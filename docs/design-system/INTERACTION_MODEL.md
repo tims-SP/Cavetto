@@ -24,7 +24,7 @@ All interactive Cavetto controls (`Button`, `Input`, `Textarea`, `Checkbox`, `Sw
 
 ## 2. Reserved Extensible Attributes (Directional / TV Pre-Allocation)
 
-Per the post-P9 TV freeze boundary ([TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md)), [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) parses and validates the following attributes now without activating D-pad geometric traversal yet:
+Per the post-P9 TV freeze boundary ([TV Platform Support Plan](../rfcs/TV_PLATFORM_SUPPORT_PLAN.md)), [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) parses and validates the following attributes now without activating D-pad geometric traversal yet:
 
 - `focusable`: `bool`
 - `tabIndex` / `tab_index`: `i32`

@@ -25,18 +25,18 @@ Owns the single Runtime Evidence Collector boundary, closed typed event/span/log
 ### Motion Trace & Presentation Evidence (candidate capability)
 - Record lifecycle and retarget/interruption events with causal links to input, Scene revision, App Generation, and renderer frame.
 - Persist selected Motion Snapshots and Presentation Snapshots with sampling/overflow metadata; do not persist every frame by default.
-- Keep renderer stages distinct from actual GPU/display presentation latency. See [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+- Keep renderer stages distinct from actual GPU/display presentation latency. See [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md).
 
 ### Persistent Evidence Storage
 - `FTR-OBS-005`: Runtime-owned SQLite Persistent Evidence Store (`DB0–DB5`) and content-addressed diagnostic artifact bundles.
 
 ## 4. Authoritative Contracts & References
 
-- [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../RUNTIME_EVIDENCE_EVENT_CATALOG.md)
-- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
-- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
-- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
-- [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](../../PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../specs/evidence-replay-and-testing.md)
+- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
+- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md)
+- [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
 - [`schemas/evidence/0.1/record.schema.json`](../../../schemas/evidence/0.1/record.schema.json)
 - [`schemas/evidence/0.1/span.schema.json`](../../../schemas/evidence/0.1/span.schema.json)
 - [`schemas/evidence/0.1/event.schema.json`](../../../schemas/evidence/0.1/event.schema.json)

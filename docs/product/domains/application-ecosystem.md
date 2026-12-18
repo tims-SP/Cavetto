@@ -3,15 +3,15 @@
 The broader architecture remains a proposal. Rust applications include [Reading desk](../features/FTR-ECO-001-reading-desk.md) with three provider Scenes and [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) with six trusted Linux applications. The SpiderMonkey development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
 
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
-- **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
-- **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
-- **Task/Event contract:** [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
+- **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- **Technical architecture:** [Application Ecosystem Architecture](../../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- **Task/Event contract:** [Application Task & Event Delivery Design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md)
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the logical application ecosystem hosted inside one Cavetto Runtime Program (GPUI UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../UI_BACKEND_ARCHITECTURE.md).
+Owns the logical application ecosystem hosted inside one Cavetto Runtime Program (GPUI UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../specs/gpui-backend.md).
 
-The [Shell and Skin proposal](../../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in DOM-CAP and input routing remains in DOM-INP.
+The [Shell and Skin proposal](../../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in DOM-CAP and input routing remains in DOM-INP.
 
 The domain covers:
 - Application, Publisher, Package, Package Source, Package Release, Installation, and Application Instance identity;
@@ -75,13 +75,13 @@ Application A and Application B are logical applications hosted by the same Runt
 
 ## 4. Authoritative References
 
-- [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
-- [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
-- [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
-- [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
-- [Cavetto Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
+- [Built-in Foundation Applications & Open Application Ecosystem Plan](../../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- [Application Ecosystem Architecture](../../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- [Application Task & Event Delivery Design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md)
+- [Host-first Platform API & Capability Authorization](../../specs/capability-and-platform.md)
+- [Cavetto Framework Host Contract](../../specs/scene-and-host.md)
 - [Cavetto UI Kit Architecture](../../ui-kit/README.md)
-- [Development Runtime Design](../../DEV_RUNTIME_DESIGN.md)
+- [Development Runtime Design](../../specs/dev-runtime-control-plane.md)
 
 ## 5. Promotion Rule
 

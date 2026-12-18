@@ -16,7 +16,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 | mutation 引擎 | `cargo test --manifest-path crates/cavetto-scene-mutation/Cargo.toml` |
 | Python 工具链 | `python3 -m unittest discover -s tools/tests -v` |
 | 架构边界 + 目录校验 | `python3 tools/docs_catalog.py --check`（改过 `catalog.json` 先 `--generate`） |
-| 功能上下文 / 影响面 | `python3 tools/docs_catalog.py --context ID` / `--impact ID` |
+| 功能上下文 / 影响面 / 全链追溯 | `python3 tools/docs_catalog.py --context ID` / `--impact ID` / `--trace QUERY` |
 
 只跑能证明本次改动边界的几项，不要每次全跑。
 
@@ -50,7 +50,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 
 单个 bug 或局部功能如果只按“最快过测试”或“网上最火的做法”去写，会在大型代码库累积不可逆的熵。**凡涉及新方案设计、技术选型、跨模块/跨层改动、修改公共契约、或存在多种解法时，动手写代码前必须完成以下 4 步推演**（单模块内部局部 bugfix 与纯测试除外）：
 
-1. **查层级归属**：先跑 `docs_catalog.py --context/--impact` 定位 owner 与直接消费者，确认问题根源在 L1–L6 哪一层。禁止在下游打补丁掩盖上游契约或抽象缺陷。
+1. **查全局关联与层级归属**：先跑 `docs_catalog.py --trace QUERY` 与 `--context/--impact` 沿「名字/概念 → Feature/Contract → Module → Code Symbol → Test」链路溯源，并对照 [架构总览](docs/ARCHITECTURE_MAP.zh-CN.md) §4.6 耦合矩阵与各规范首部的「必须联检的邻居」，确认问题根因在 L1–L6 哪一层与所有联动约束。禁止在下游打补丁掩盖上游契约或抽象缺陷，也不得只看单一局部文档做全局决策。
 2. **减法优先**：先搜仓库是否已有原语或服务；优先复用、合并或替换删除旧路径，不堆叠包装层、配置开关或兜底分支。
 3. **算全系统熵**：比较候选方案净增的概念数、跨层依赖边、状态同步面、平台差异分支与长期维护成本，选**系统总熵最低**而非当前改动行数最少的方案。
 4. **对齐方向并隔离假设**：从第 4 节方向推导方案，说明它为什么适合 Cavetto 自身边界（而非“主流框架都这么做”）；把实现假设关在所属边界内，确保未来可整体删换。
@@ -66,7 +66,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 方向冲突时按真实功能、性能、稳定性、跨平台兼容性与长期维护成本权衡，不设固定排序：
 
 1. **原生而不降级**：只共享各平台语义真正一致的部分；平台差异留在适配层，不把能力降到最低公分母。当前技术栈是手段，不是目标。
-2. **后端自治**：统一绘制语义、共享计算，但每个 UI 后端复用自己成熟的渲染、缓存与资源管理。GPUI 是当前后端，不是计算或渲染标准（边界见 [UI 后端架构](docs/UI_BACKEND_ARCHITECTURE.md)）。
+2. **后端自治**：统一绘制语义、共享计算，但每个 UI 后端复用自己成熟的渲染、缓存与资源管理。GPUI 是当前后端，不是计算或渲染标准（边界见 [GPUI 后端规范](docs/specs/gpui-backend.md)）。
 3. **宿主与应用分离**：宿主提供能力，应用拥有行为；用户能选择、组合、个性化应用与界面；默认视觉风格不限制第三方创造力。
 4. **Agent 优先**：新功能的行为、状态、错误与性能要可观测、可控制、可验证。开发工具本身就是产品。
 5. **可替换，但不预建**：依赖与边界按可移除、可替换设计，但不为“将来可能”预建抽象、兼容层或依赖。
@@ -83,20 +83,21 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 
 | 任务 | 先看 / 先做 | 拿到什么 |
 |---|---|---|
-| 功能或契约变更 | `docs_catalog.py --context ID`；改公共契约再 `--impact ID` | owner、依赖、源码、测试、直接消费者 |
-| 改模块归属、依赖或边界 | [架构总览](docs/ARCHITECTURE_MAP.zh-CN.md) + `--impact` | 六端映射与上下游影响；实质变更同步更新总览 |
-| JS 引擎设计与迁移门禁 | [SpiderMonkey 设计](docs/SPIDERMONKEY_RUNTIME_DESIGN.md)、[迁移门禁](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) | 架构与门禁（Hermes 证据不证明目标架构） |
-| 平台特定失败、CI 试错慢 | [SSH 调试](docs/SSH_DEBUG_GUIDE.md) | 复用 runner 增量诊断；干净 CI 才算验收 |
-| GUI、状态、输入问题 | [DevTools 迭代](docs/ITERATIVE_TESTING_AND_DEBUGGING.md) | 保留第一个失败步骤，选信息量最大的控制路径 |
-| 视觉 / 原生证据 | [测试标准](docs/DEBUG_FIRST_TESTING_STANDARD.md)、[视觉回归](docs/product/features/FTR-TST-009-visual-regression-testing.md) | 真实 Host 输入与渲染要求 |
-| 基准或跨平台结果 | [验收](docs/ACCEPTANCE.md) | 区分测量阶段、运行时集成与物理呈现 |
-| 以上都不是 | [开发工作流](docs/DEVELOPMENT_WORKFLOWS.md) | 问题 → 工具映射 |
+| 功能、概念、文件全链追溯 | `docs_catalog.py --trace QUERY`；改公共契约加 `--impact ID` | 名字/别名 → 功能 → 契约 → 模块 → 代码符号 → 测试 |
+| 改模块归属、依赖或边界 | [架构总览](docs/ARCHITECTURE_MAP.zh-CN.md)（含 §4.6 耦合矩阵） | 六端映射、跨域耦合与上下游影响；实质变更同步更新总览 |
+| JS 引擎与 Core（代次/三空间） | [Runtime & Core 规范](docs/specs/runtime-and-core.md) | SpiderMonkey、Core 身份/存储/代次边界与门禁 |
+| Scene / Host / Motion / GPUI 后端 | [Scene & Host](docs/specs/scene-and-host.md)、[Motion](docs/specs/motion.md)、[GPUI 后端](docs/specs/gpui-backend.md) | Mutation 事务、物理动画代理与后端自治契约 |
+| 能力网关、权限与平台边界 | [Capability & Platform](docs/specs/capability-and-platform.md) | AppGateway、NetworkGateway 与 OS 权限边界 |
+| Dev Runtime / Replay / 视觉测试 | [DevTools 控制面](docs/specs/dev-runtime-control-plane.md)、[Evidence 与测试](docs/specs/evidence-replay-and-testing.md)、[视觉回归](docs/product/features/FTR-TST-009-visual-regression-testing.md) | 单一控制面、Evidence Store 与真实渲染证据要求 |
+| SSH 调试、CI 基准与日常工作流 | [DevTools 与 CI 手册](docs/specs/devtools-and-ci-runbook.md) | SSH、T0–T3 基准分层、DevTools 迭代与工作流 |
+| 全仓文档目录与 Node 兼容 | [docs/README.md](docs/README.md)、[Node 兼容规范](docs/specs/node-compat.md) | `specs`/`rfcs`/`research`/`evidence`/`archive` 导航 |
 
-行为以所属契约为准；计划和证据文档解释顺序与历史，不是新约束。局部缺陷不遍历无关文档。
+行为以所属规范与契约为准；调研、提案与历史证据不作为新增约束。局部缺陷不遍历无关文档。
 
-## 7. 完成标准、约定与规则卫生
+## 7. 完成标准、文档约定与规则卫生
 
 - **交付汇报**：列出执行的命令与结果、未验证项与原因；结构性改动附第 3 节的 3–4 行熵评估。可复用回归放进所属测试套件。
+- **文档与引用**：新增或整理文档按角色归入 [docs/README.md](docs/README.md) 规定目录（`specs/` 唯一现行规范、`rfcs/` 提案、`research/` 调研、`evidence/` 快照、`archive/` 退役），细节留在源码与 Schema 中，不往文档抄代码或排期；代码引用一律用符号锚点（`path::Symbol` / `path#Export` / JSON Pointer），禁硬编码易漂移行号，同步维护 [catalog.json](docs/product/catalog.json) 的 `aliases`/`couplings`/`code_refs` 并过 `--check`。
 - **工具改进与反馈（`cavetto-dev*`、`dev-mcp`、`test-sdk`、`tools/`）**：遇到阻断当前任务且改动小、边界清楚的问题时先定位并改进验证；若需新功能、跨模块改造或属范围外体验摩擦（非误用），先用 `gh issue list --state open` 查重（已有则评论补充），再按[反馈模板](.github/ISSUE_TEMPLATE/devtools-feedback.md)建 `[DevTools]` 前缀 GitHub Issue（加 `devtools` 与 `enhancement`/`bug` 标签，写清场景与命令、实际卡点、期望接口与归属、环境）。无网络或 `gh` 未认证时，在汇报末尾附「待建工具 Issue 草案」，不得静默丢弃或用临时绕行掩盖缺陷。
 - **约定**：Commit / PR 用 `type(scope): 摘要`；使用 [命名规范](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md) 中的 Cavetto 词汇（上游技术名保持原样）；设计冲突交给所属契约澄清，不在本文件加全局例外。
 - **维护本文件**：新增规则须同时满足「不显而易见、反复出现、可直接执行」。工作中发现候选规则只在汇报或 PR 中建议，不顺手改本文件。

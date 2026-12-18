@@ -1,8 +1,8 @@
 # Cavetto Design System — Motion Specification (P3)
 
 - **Status:** Accepted P3 specification (implements [Design Philosophy — Spatial Continuity](./PHILOSOPHY.md#6-unified-identity-adaptive-presentation) & [Visual Language](./VISUAL_LANGUAGE.md))
-- **Technical execution architecture:** [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
-- **Host capability & audit baseline:** [Host Capability & Presentation Audit](../HOST_CAPABILITY_AND_MOTION_AUDIT.md)
+- **Technical execution architecture:** [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md)
+- **Host capability & audit baseline:** [Host Capability & Presentation Audit](../evidence/HOST_CAPABILITY_AND_MOTION_AUDIT.md)
 - **JS/TS realization:** [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) (`motion` tokens) & Rust engine defaults (`crates/cavetto-motion`)
 
 ---

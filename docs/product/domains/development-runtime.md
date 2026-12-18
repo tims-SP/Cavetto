@@ -1,6 +1,6 @@
 # DOM-DEV — Development Runtime
 
-> **Engine transition:** SpiderMonkey Debugger API and a trusted Debugger Realm are the selected target implementation; see [Runtime design](../../SPIDERMONKEY_RUNTIME_DESIGN.md) and [migration SM5](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md). Existing DevTools contracts remain authoritative; Hermes-specific descriptions/evidence below apply to the current backend only. Actual target eval, live intervention and development authorization remain intact.
+> **Engine transition:** SpiderMonkey Debugger API and a trusted Debugger Realm are the selected target implementation; see [Runtime design](../../specs/runtime-and-core.md) and [migration SM5](../../specs/runtime-and-core.md). Existing DevTools contracts remain authoritative; Hermes-specific descriptions/evidence below apply to the current backend only. Actual target eval, live intervention and development authorization remain intact.
 
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-DEV`)
 
@@ -28,7 +28,7 @@ Owns the shared Dev Runtime: Live Sessions, identities and leases, object/framew
 ### Motion Inspection & Evaluation (candidate capability)
 - Motion Inspector exposes the Runtime Motion Graph, per-track snapshots, source mappings, lifecycle events, and Presentation Snapshot references.
 - Motion Evaluator compares explicit MotionSpec constraints with independent engine and Host presentation evidence.
-- These are DevTools capabilities over the same Runtime engine, not a second motion state store or execution algorithm. See [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+- These are DevTools capabilities over the same Runtime engine, not a second motion state store or execution algorithm. See [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md).
 
 ### Execution Scope Debugging
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
@@ -47,14 +47,14 @@ Owns the shared Dev Runtime: Live Sessions, identities and leases, object/framew
 
 ## 4. Authoritative Contracts & References
 
-- [`DEV_RUNTIME_DESIGN.md`](../../DEV_RUNTIME_DESIGN.md)
-- [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](../../LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
-- [`DEBUG_FIRST_TESTING_STANDARD.md`](../../DEBUG_FIRST_TESTING_STANDARD.md)
-- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
-- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
-- [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
-- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
-- [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
-- [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](../../D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
-- [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](../../D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`D0–D3`, `D8`, `RD0–RD5`)
+- [`DEV_RUNTIME_DESIGN.md`](../../specs/dev-runtime-control-plane.md)
+- [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](../../specs/dev-runtime-control-plane.md)
+- [`DEBUG_FIRST_TESTING_STANDARD.md`](../../specs/evidence-replay-and-testing.md)
+- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
+- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
+- [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](../../specs/dev-runtime-control-plane.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md)
+- [`REMOTE_DEBUGGING_DESIGN.md`](../../specs/dev-runtime-control-plane.md)
+- [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](../../archive/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
+- [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](../../archive/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`D0–D3`, `D8`, `RD0–RD5`)

@@ -2,7 +2,7 @@
 
 > **Status:** 现行唯一全局架构入口；机器可读单元状态以 architecture-policy.json 与产品目录为准。
 
-> 本文是 Cavetto 的唯一全局架构入口：负责把 [AGENTS.md](../AGENTS.md) 中的项目方向收束为可检验的不变式、分层边界与运行时执行模型，而不是按 PR 累积的流水账。具体行为与状态分别以所属[有效契约](README.md)和[产品目录](product/catalog.json)为准；历史 PR 核查记录见 [ARCHITECTURE_PR_REVIEW.zh-CN.md](ARCHITECTURE_PR_REVIEW.zh-CN.md)。
+> 本文是 Cavetto 的唯一全局架构入口：负责把 [AGENTS.md](../AGENTS.md) 中的项目方向收束为可检验的不变式、分层边界与运行时执行模型，而不是按 PR 累积的流水账。具体行为与状态分别以所属[有效契约](README.md)和[产品目录](product/catalog.json)为准；历史 PR 核查记录见 [ARCHITECTURE_PR_REVIEW.zh-CN.md](evidence/ARCHITECTURE_PR_REVIEW.zh-CN.md)。
 
 ---
 
@@ -180,7 +180,7 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 
 <!-- END GENERATED: ARCH_MODEL -->
 
-> **文件架构补充（非 Rust/npm 单元）**：[shared/](../shared/)（`scene.js` 协议 JS 端）与 [renderers/](../renderers/)（Solid 2 universal renderer）构成 JSX 应用的 JS 侧运行时；[packages/ui-kit/](../packages/ui-kit/) 提供基于 Host 原语的组件与设计 tokens；[platforms/](../platforms/) 承载 Android Gradle 壳与 Web 运行时胶水代码；[tools/](../tools/) 承载构建、验证、E2E 与尚待收拢边界的 Node.js 兼容研究（[NODE_API_COMPAT_LINUX_FIRST_PLAN.md](NODE_API_COMPAT_LINUX_FIRST_PLAN.md)）；[schemas/](../schemas/) 存放版本化 JSON Schema；[benchmarks/](../benchmarks/) 与 [docs/evidence/](evidence/) 仅保存测量与历史证据。
+> **文件架构补充（非 Rust/npm 单元）**：[shared/](../shared/)（`scene.js` 协议 JS 端）与 [renderers/](../renderers/)（Solid 2 universal renderer）构成 JSX 应用的 JS 侧运行时；[packages/ui-kit/](../packages/ui-kit/) 提供基于 Host 原语的组件与设计 tokens；[platforms/](../platforms/) 承载 Android Gradle 壳与 Web 运行时胶水代码；[tools/](../tools/) 承载构建、验证、E2E 与尚待收拢边界的 Node.js 兼容实现（[node-compat.md](specs/node-compat.md)）；[schemas/](../schemas/) 存放版本化 JSON Schema；[benchmarks/](../benchmarks/) 与 [docs/evidence/](evidence/) 仅保存测量与历史证据。
 
 ---
 
@@ -252,7 +252,7 @@ sequenceDiagram
   end
 ```
 
-- 证据读取必须区分「已分发」「已提交」与「已绘制」，跨重载与动画帧断言需核对 generation、revision 与帧标识（详见 [FRAMEWORK_HOST_CONTRACT.md](FRAMEWORK_HOST_CONTRACT.md)）。
+- 证据读取必须区分「已分发」「已提交」与「已绘制」，跨重载与动画帧断言需核对 generation、revision 与帧标识（详见 [scene-and-host.md](specs/scene-and-host.md)）。
 
 ### 4.3 六平台执行分叉
 
@@ -289,13 +289,25 @@ gpui_web`")
 
 ### 4.4 平台能力与权限网关
 
-`capability.invoke` 与 `capability.network.request` 均经 [Capability Gateway](../crates/cavetto-capability-gateway/src/lib.rs) 核验主体的动态权限、资源范围、代次与平台可用性（OS 许可不自动授予应用权限；网络请求逐跳检查目标）；[AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs) 为各安装维护独立授权与撤销边界。**普通 App 与基础 App（内置 Shell/Skin、文件、阅读器、看板等）权限模型完全平权**——基础 App 不享有特殊的 Core 私有权限或免授权通道，仅在当前产品与生态设计中承担更多默认工作流与可复用职责。详细契约见 [PLATFORM_NATIVE_API_DESIGN.md](PLATFORM_NATIVE_API_DESIGN.md) 与 [NETWORK_GATEWAY_DESIGN.md](NETWORK_GATEWAY_DESIGN.md)。
+`capability.invoke` 与 `capability.network.request` 均经 [Capability Gateway](../crates/cavetto-capability-gateway/src/lib.rs) 核验主体的动态权限、资源范围、代次与平台可用性（OS 许可不自动授予应用权限；网络请求逐跳检查目标）；[AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 为各安装维护独立授权与撤销边界。**普通 App 与基础 App（内置 Shell/Skin、文件、阅读器、看板等）权限模型完全平权**——基础 App 不享有特殊的 Core 私有权限或免授权通道，仅在当前产品与生态设计中承担更多默认工作流与可复用职责。详细契约见 [capability-and-platform.md](specs/capability-and-platform.md)。
 
 ### 4.5 多应用协调、交互与三空间存储
 
 - **身份与生命周期（`cavetto-core`）**：将稳定应用身份（Application）、本地安装（Installation/Release）、执行代次（Generation）、挂载呈现（Presentation）与提供方任务（Task）解耦；切换 Shell/Skin 或重载时只废弃旧代次与挂载捕获，不连带破坏上游数据。
-- **三空间存储容器（`System` / `App Sandbox` / `Cavetto Home`）**：[storage.rs](../crates/cavetto-core/src/storage.rs) 隔离系统控制数据、按应用摘要隔离的私有沙箱与独立于应用安装周期的用户个人文件区；分级卸载（`RetainAppData` / `DeleteAppData` / `CleanupScope`）永不删除 `Cavetto Home`，宿主机目录同步（`storage.sync`）明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
-- **可替换 UI 后端边界（已接受长期方向）**：详见 [UI_BACKEND_ARCHITECTURE.md](UI_BACKEND_ARCHITECTURE.md)，遵循统一绘制语义、共享计算、原生渲染、后端自治原则；第三方引擎只走官方公开 API，唯一获批例外是 §3.4 的 GPUI 下游补丁集。
+- **三空间存储容器（`System` / `App Sandbox` / `Cavetto Home`）**：[storage.rs](../crates/cavetto-core/src/storage.rs::StorageSpaces) 隔离系统控制数据、按应用摘要隔离的私有沙箱与独立于应用安装周期的用户个人文件区；分级卸载（`RetainAppData` / `DeleteAppData` / `CleanupScope`）永不删除 `Cavetto Home`，宿主机目录同步（`storage.sync`）明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
+- **可替换 UI 后端边界（已接受长期方向）**：详见 [gpui-backend.md](specs/gpui-backend.md)，遵循统一绘制语义、共享计算、原生渲染、后端自治原则；第三方引擎只走官方公开 API，唯一获批例外是 §3.4 的 GPUI 下游补丁集。
+
+### 4.6 跨子系统耦合矩阵（全局决策大局观）
+
+做跨模块决策时，禁止只看当前 1 份规范，必须按本表核对联动不变量：
+
+| 变更焦点 | 必须联动的邻居子系统 | 跨系统核心不变量 |
+|---|---|---|
+| `Generation` / 热重载 / 卸载 | `Capability Gateway` + `Scene` + `DevTools` | 代次切换使旧租约、旧句柄、旧暂停栈帧与旧挂载定位器同时失效；未准备完的 Candidate 保留旧代次 |
+| `Scene` Mutation / 节点 / 几何 | `Solid Renderer` + `Motion` + `GPUI Host` + `DevTools` | `revision` 原子递增；内部数字 ID 不跨代次；2D 变换同步更新逆变换命中与语义边界 |
+| `Motion` 轨道 / 时钟 / 过渡 | `Scene` + `GPUI Host` + `Evidence/Replay` | Host 逐帧采样不每帧往返 JS；`MotionSpec` 预期与 `PresentationSnapshot` 实测严格分离 |
+| `Capability` / `NetworkGateway` | `Core` + `Platform Core` + `Evidence Store` | 应用授权 ≠ OS 权限；重定向逐跳复验防 SSRF；撤销立即停采集并释放句柄；脱敏写审计库 |
+| `DevTools` 干预 / 暂停 / 录制 | `SpiderMonkey` + `Scene` + `Evidence Store` | 单一目标控制面；干预必写溯源否则拒执行；WASI 暂停调试 fail-closed `UNSUPPORTED_CAPABILITY`；真实 GUI 必须走 Host 输入 |
 
 ---
 
@@ -303,14 +315,14 @@ gpui_web`")
 
 从全局到局部定位任意模块、契约或改动影响时，按以下四层递归下钻：
 
-1. **L0 方向**：读 [AGENTS.md](../AGENTS.md) 与本文第 1–2 节，确认不越过不变式与层边界。
-2. **L1 领域与契约**：查 [docs/README.md](README.md) 或运行 `python3 tools/docs_catalog.py --context <ID>` / `--impact <ID>`，以所属领域与有效契约为准。
-3. **L2 架构单元**：查看目标 crate/包清单（`Cargo.toml [package.metadata.cavetto]` 或 `package.json`）确认其归属层、归属域与允许依赖。
-4. **L3 验证与证据**：按变更边界选择对应检查；所有架构、目录、契约与链接改动均须通过：
+1. **L0 方向与大局观**：读 [AGENTS.md](../AGENTS.md) 与本文第 1、2、4.6 节，确认不越过不变式与跨系统耦合边界。
+2. **L1 全链路追溯**：运行 `python3 tools/docs_catalog.py --trace <名字、ID、文件或符号>`，或 `--context <ID>` / `--impact <ID>`，一次性拉出「名字/别名 → Feature → Contract/耦合 → Component → 代码符号 → 测试」。
+3. **L2 架构单元**：查看目标 crate/包清单（`Cargo.toml [package.metadata.cavetto]` 或 `package.json`）与对应 [docs/specs/](specs) 顶部耦合块。
+4. **L3 验证与证据**：按变更边界选择对应检查；所有架构、目录、契约、代码引用与链接改动均须通过：
 
 ```sh
 python3 tools/docs_catalog.py --check
 python3 -m unittest discover -s tools/tests -v
 ```
 
-> 历史 PR 演进核查（#1–#48 与收敛前背景）归档于 [ARCHITECTURE_PR_REVIEW.zh-CN.md](ARCHITECTURE_PR_REVIEW.zh-CN.md)；已退役引擎（Hermes）的旧评测数据仅保留在 [benchmarks/results/](../benchmarks/results/README.md) 与 [docs/archive/](archive/) 作历史对照，不参与现行架构判断。
+> 历史 PR 演进核查归档于 [ARCHITECTURE_PR_REVIEW.zh-CN.md](evidence/ARCHITECTURE_PR_REVIEW.zh-CN.md)；已退役引擎（Hermes）设计与旧评测仅保留在 [benchmarks/results/](../benchmarks/results/README.md) 与 [docs/archive/](archive/) 作历史对照，不参与现行架构判断。

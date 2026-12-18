@@ -1,0 +1,45 @@
+# Capability、Gateway 与平台集成规范
+
+> **Status:** 现行架构与契约（合并原 `PLATFORM_NATIVE_API_DESIGN`、`PLATFORM_INTEGRATION_ARCHITECTURE`、`NETWORK_GATEWAY_DESIGN`、`PLATFORM_CAPABILITY_INVENTORY`、`ANDROID_GPUI_PORTING`；对应 `CTR-PLATFORM-NATIVE-API`、`CTR-PLATFORM-INTEGRATION-ARCH`、`CTR-NETWORK-GATEWAY`）。
+
+## 系统位置与跨域耦合
+
+- **分层归属**：`cavetto-platform-core`（L1 平台无关状态模型/环境快照）、`cavetto-capability-gateway`（L2 注册表、动态权限引擎、网络网关）、`cavetto-gpui-android-backend`（L4 Android GPUI 适配）。
+- **必须联检的邻居**：
+  - 改授权作用域、`AppLifecyclePhase` 或撤销逻辑 → 必须联检 [Runtime & Core](runtime-and-core.md)（[`SourceGeneration`](../../crates/cavetto-core/src/execution.rs::SourceGeneration) 与安装 epoch）。
+  - 改权限/网络审计事件 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（[`EvidenceRecordEnvelope`](../../crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope) 脱敏记录）。
+  - 改测试覆盖（`D4` Stub/Fake/Fault）→ 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（明确干预来源，不得伪装为真实 OS 许可）。
+- **核心代码符号**：[`AppGateway`](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway)、[`NetworkGateway`](../../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway)、[`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState)、[`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)、[`DomainCapabilityProvider`](../../crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider)、[`EnvironmentService`](../../crates/cavetto-platform-core/src/environment.rs::EnvironmentService)、[`HostLifecyclePhase`](../../crates/cavetto-platform-core/src/environment.rs::HostLifecyclePhase)、[`AndroidDispatcher`](../../crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher)。
+
+---
+
+## 1. 统一能力准入 + Host-First 原生语义
+
+- **默认拒绝与状态机**：所有应用面对的平台与硬件能力统一注册于 Rust `Capability Registry` 并受 [`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState) 约束（`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`）。JS/TS 应用代码绝不可伪造、写入或自批准授权表。
+- **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在生产后端伪造占位数据。
+- **OS 许可与 Cavetto 授权分离**：应用级 `granted` 仅代表 Cavetto 允许调用后端；macOS TCC、Android 运行时权限、iOS Entitlements、浏览器 CORS/CSP/Permissions Policy 仍由宿主 OS/浏览器独立裁决。不可把 OS 有限授权/单次授权压平成布尔值。
+- **四维共享状态模型**：每个领域能力提供方独立报告 `Support`、`Availability`、`Authorization` 与 `Observation`，并携带来源与新鲜度。
+- **生命周期绑定**：进程、代次与 `AppLifecyclePhase` 联动；退到后台或代次销毁时立即停掉硬件采集与订阅、释放独占文件锁与句柄；OS 撤销权限时即时同步吊销缓存授权并记录审计事件。
+
+---
+
+## 2. Environment Service 与跨端 Provider 组合
+
+- **组合根模式**：平台适配器是组装入口，按实际运行时条件解析各领域 [`DomainCapabilityProvider`](../../crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider) 与 [`EnvironmentService`](../../crates/cavetto-platform-core/src/environment.rs::EnvironmentService)（Window/Display、Power/Lifecycle、Locale、Connectivity 等），不另建第二套权限系统。
+- **交付契约**：使用带 `host_revision` 的原子快照 + 有界事件流（[`BoundedEventStream`](../../crates/cavetto-platform-core/src/environment.rs::BoundedEventStream)）与有界采样环，显式区分坐标空间（逻辑像素 / 物理像素 / 安全区）。
+
+---
+
+## 3. Network Gateway（`CTR-NETWORK-GATEWAY`）
+
+- **唯一 HTTP/HTTPS 出站边界**：应用网络请求（含第一方 RTK Query）必须经 [`NetworkGateway`](../../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway)；原生端复用 `reqwest::Client` 连接池，Web 端经浏览器 `Fetch API`（不经原生代理绕过 CORS/CSP）。
+- **逐跳校验与防绕过**：
+  - 按 `scheme`、严格标签边界 `hostname`、端口、路径前缀、HTTP 方法校验 URL Scope。
+  - **每次 Redirect 必须重新鉴权**，禁止将初始 URL 授权延续至重定向目标，显式阻断未经授权的 HTTPS→HTTP 降级、跨源凭据转发，并隔离本地回环/私网与 DevTools 控制端口（防 SSRF）。
+- **流控、取消与脱敏**：请求/响应体用代次绑定的有界句柄流式消费（禁用无限缓冲）；JS `AbortSignal` 映射到 Rust 任务/浏览器 `AbortController` 取消并释放资源（取消不代表撤销远端副作用）；审计日志必须脱敏 Authorization、Cookie、Token 与敏感查询参数。
+
+---
+
+## 4. Android GPUI 后端集成边界
+
+- `crates/cavetto-gpui-android-backend` 基于固定 Zed `v1.30.2` 与 `tools/patch_zed_android.py` 实现 `gpui::Platform` 边界，采用上游 `gpui_wgpu`（Vulkan 优先、GLES 回退），在 `cavetto-dev-host-android`（L6）接线；历史 `gpui-mobile` 路线已废弃。真机 ARM64 Vulkan/GLES 切换、Activity 生命周期与 IME 仍与 AVD 模拟器严格区分验收。

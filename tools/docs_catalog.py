@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -36,6 +37,7 @@ VERIFICATION_STATUSES = {"not_verified", "partial", "verified", "regressed"}
 RELATION_KEYS = ("depends_on", "enables", "conflicts_with", "supersedes", "related_to")
 
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+CODE_SYMBOL_SUFFIXES = (".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".json")
 
 
 def _require_non_empty_str(obj: dict, key: str, ctx: str) -> str:
@@ -54,6 +56,12 @@ def _require_str_list(obj: dict, key: str, ctx: str, *, allow_empty: bool = True
     return val
 
 
+def _optional_str_list(obj: dict, key: str, ctx: str) -> list[str]:
+    if key not in obj:
+        return []
+    return _require_str_list(obj, key, ctx, allow_empty=True)
+
+
 def _check_exact_keys(obj: dict, expected: set[str], ctx: str) -> None:
     missing = sorted(expected - set(obj.keys()))
     extra = sorted(set(obj.keys()) - expected)
@@ -63,8 +71,141 @@ def _check_exact_keys(obj: dict, expected: set[str], ctx: str) -> None:
         raise ValueError(f"{ctx}: unexpected keys {extra}")
 
 
+def _check_allowed_keys(obj: dict, required: set[str], optional: set[str], ctx: str) -> None:
+    missing = sorted(required - set(obj.keys()))
+    extra = sorted(set(obj.keys()) - (required | optional))
+    if missing:
+        raise ValueError(f"{ctx}: missing required keys {missing}")
+    if extra:
+        raise ValueError(f"{ctx}: unexpected keys {extra}")
+
+
 def _strip_anchor(path_str: str) -> str:
     return path_str.split("#", 1)[0].split("::", 1)[0]
+
+
+def _split_ref(ref: str) -> tuple[str, str | None, str | None]:
+    if "::" in ref:
+        path_part, sym = ref.split("::", 1)
+        return path_part, "::", sym
+    if "#" in ref:
+        path_part, frag = ref.split("#", 1)
+        return path_part, "#", frag
+    return ref, None, None
+
+
+def _rust_symbol_exists(text: str, symbol_expr: str) -> bool:
+    parts = [p for p in symbol_expr.split("::") if p]
+    if not parts:
+        return False
+    leaf = parts[-1]
+    item_pat = re.compile(
+        rf"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:default\s+|async\s+|unsafe\s+|const\s+|extern\s+\"[^\"]+\"\s+)*"
+        rf"(?:struct|enum|trait|fn|type|const|static|mod|macro_rules!)\s+{re.escape(leaf)}\b",
+        re.MULTILINE,
+    )
+    impl_pat = re.compile(rf"\bimpl\b[^{{]*\b{re.escape(leaf)}\b", re.MULTILINE)
+    if not (item_pat.search(text) or impl_pat.search(text)):
+        return False
+    if len(parts) >= 2:
+        parent = parts[-2]
+        if not re.search(rf"\b{re.escape(parent)}\b", text):
+            return False
+    return True
+
+
+def _js_ts_symbol_exists(text: str, symbol_expr: str) -> bool:
+    parts = [p for p in symbol_expr.replace(".", "::").split("::") if p]
+    if not parts:
+        return False
+    sym = parts[-1]
+    decl_pat = re.compile(
+        rf"(?:^|\s)(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?"
+        rf"(?:function\*?|class|interface|type|enum|const|let|var|namespace)\s+{re.escape(sym)}\b",
+        re.MULTILINE,
+    )
+    export_list_pat = re.compile(rf"export\s*\{{[^}}]*\b{re.escape(sym)}\b[^}}]*\}}", re.DOTALL)
+    cjs_pat = re.compile(rf"(?:module\.exports\b[^{{;]*\b{re.escape(sym)}\b|exports\.{re.escape(sym)}\b)")
+    method_pat = re.compile(rf"^\s*(?:public\s+|private\s+|protected\s+|readonly\s+|async\s+)*{re.escape(sym)}\s*\(", re.MULTILINE)
+    if decl_pat.search(text) or export_list_pat.search(text) or cjs_pat.search(text):
+        return True
+    if len(parts) >= 2 and method_pat.search(text) and re.search(rf"\b{re.escape(parts[-2])}\b", text):
+        return True
+    return False
+
+
+def _python_symbol_exists(text: str, symbol_expr: str) -> bool:
+    parts = [p for p in symbol_expr.replace(".", "::").split("::") if p]
+    if not parts:
+        return False
+    tree = ast.parse(text)
+    if len(parts) == 1:
+        target = parts[0]
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == target:
+                return True
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id == target:
+                        return True
+        return False
+    cls_name, attr_name = parts[-2], parts[-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == cls_name:
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == attr_name:
+                    return True
+    return False
+
+
+def _json_pointer_exists(text: str, pointer: str) -> bool:
+    if not pointer.startswith("/"):
+        return False
+    data = json.loads(text)
+    cur = data
+    for raw_seg in pointer.lstrip("/").split("/"):
+        seg = raw_seg.replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, dict) and seg in cur:
+            cur = cur[seg]
+        elif isinstance(cur, list) and seg.isdigit() and int(seg) < len(cur):
+            cur = cur[int(seg)]
+        else:
+            return False
+    return True
+
+
+def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
+    path_part, sep, symbol = _split_ref(ref)
+    if not path_part:
+        raise ValueError(f"{context}: empty path in reference {ref!r}")
+    target = (repo_root / path_part).resolve()
+    try:
+        target.relative_to(repo_root.resolve())
+    except ValueError as exc:
+        raise ValueError(f"{context}: reference escapes repo root: {ref!r}") from exc
+    if not target.exists():
+        raise ValueError(f"{context}: missing target '{ref}'")
+    if sep is None or symbol is None:
+        return
+    if not symbol.strip():
+        raise ValueError(f"{context}: empty symbol anchor in '{ref}'")
+    if not target.is_file():
+        raise ValueError(f"{context}: symbol anchor requires a file target: '{ref}'")
+    text = target.read_text(encoding="utf-8")
+    suffix = target.suffix.lower()
+    if suffix == ".rs":
+        if not _rust_symbol_exists(text, symbol):
+            raise ValueError(f"{context}: missing Rust symbol '{symbol}' in '{path_part}'")
+    elif suffix in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+        if not _js_ts_symbol_exists(text, symbol):
+            raise ValueError(f"{context}: missing JS/TS symbol '{symbol}' in '{path_part}'")
+    elif suffix == ".py":
+        if not _python_symbol_exists(text, symbol):
+            raise ValueError(f"{context}: missing Python symbol '{symbol}' in '{path_part}'")
+    elif suffix == ".json":
+        if not _json_pointer_exists(text, symbol):
+            raise ValueError(f"{context}: missing JSON pointer '{symbol}' in '{path_part}'")
+
 
 
 def validate_catalog(catalog: dict, repo_root: Path) -> None:
@@ -96,7 +237,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         ctx = f"domains[{idx}]"
         if not isinstance(dom, dict):
             raise ValueError(f"{ctx} must be an object")
-        _check_exact_keys(dom, {"id", "slug", "name", "summary", "doc_path", "capabilities"}, ctx)
+        _check_allowed_keys(dom, {"id", "slug", "name", "summary", "doc_path", "capabilities"}, {"aliases", "couplings"}, ctx)
         dom_id = _require_non_empty_str(dom, "id", ctx)
         if not DOM_ID_RE.match(dom_id):
             raise ValueError(f"{ctx}: invalid domain id {dom_id!r}")
@@ -114,6 +255,8 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         caps = _require_str_list(dom, "capabilities", ctx, allow_empty=False)
         if len(set(caps)) != len(caps):
             raise ValueError(f"{ctx} ({dom_id}): duplicate capabilities")
+        _optional_str_list(dom, "aliases", ctx)
+        _optional_str_list(dom, "couplings", ctx)
         domains[dom_id] = dom
 
     # 2. Components
@@ -125,9 +268,10 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         ctx = f"components[{idx}]"
         if not isinstance(cmp_obj, dict):
             raise ValueError(f"{ctx} must be an object")
-        _check_exact_keys(
+        _check_allowed_keys(
             cmp_obj,
             {"id", "name", "kind", "status", "owner_domain", "source_paths", "summary"},
+            {"aliases", "code_refs"},
             ctx,
         )
         cmp_id = _require_non_empty_str(cmp_obj, "id", ctx)
@@ -151,6 +295,9 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
             for rel_path in source_paths:
                 if not (repo_root / rel_path).exists():
                     raise ValueError(f"{ctx} ({cmp_id}): missing source_path '{rel_path}'")
+        _optional_str_list(cmp_obj, "aliases", ctx)
+        for ref in _optional_str_list(cmp_obj, "code_refs", ctx):
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({cmp_id}).code_refs")
         components[cmp_id] = cmp_obj
 
     # 3. Contracts
@@ -162,7 +309,12 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         ctx = f"contracts[{idx}]"
         if not isinstance(ctr, dict):
             raise ValueError(f"{ctx} must be an object")
-        _check_exact_keys(ctr, {"id", "name", "kind", "status", "path", "version", "summary", "owner_domain", "depends_on"}, ctx)
+        _check_allowed_keys(
+            ctr,
+            {"id", "name", "kind", "status", "path", "version", "summary", "owner_domain", "depends_on"},
+            {"aliases", "couplings", "code_refs"},
+            ctx,
+        )
         ctr_id = _require_non_empty_str(ctr, "id", ctx)
         if not CTR_ID_RE.match(ctr_id):
             raise ValueError(f"{ctx}: invalid contract id {ctr_id!r}")
@@ -186,6 +338,10 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         dependencies = _require_str_list(ctr, "depends_on", ctx)
         if len(set(dependencies)) != len(dependencies):
             raise ValueError(f"{ctx} ({ctr_id}): duplicate contract dependencies")
+        _optional_str_list(ctr, "aliases", ctx)
+        _optional_str_list(ctr, "couplings", ctx)
+        for ref in _optional_str_list(ctr, "code_refs", ctx):
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({ctr_id}).code_refs")
         contracts[ctr_id] = ctr
 
     # Contract dependencies are direct design dependencies, not all cross-references.
@@ -207,7 +363,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         ctx = f"features[{idx}]"
         if not isinstance(ftr, dict):
             raise ValueError(f"{ctx} must be an object")
-        _check_exact_keys(
+        _check_allowed_keys(
             ftr,
             {
                 "id",
@@ -226,6 +382,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
                 "evidence",
                 "platforms",
             },
+            {"aliases", "couplings", "code_refs"},
             ctx,
         )
         ftr_id = _require_non_empty_str(ftr, "id", ctx)
@@ -284,9 +441,16 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
 
         verified_by = _require_str_list(ftr, "verified_by", ctx, allow_empty=True)
         for vb in verified_by:
-            vb_path = repo_root / _strip_anchor(vb)
-            if not vb_path.exists():
-                raise ValueError(f"{ctx} ({ftr_id}): missing verified_by target '{vb}'")
+            try:
+                verify_code_ref(repo_root, vb, context=f"{ctx} ({ftr_id}).verified_by")
+            except ValueError as exc:
+                if "missing target" in str(exc):
+                    raise ValueError(f"{ctx} ({ftr_id}): missing verified_by target '{vb}'") from exc
+                raise
+        _optional_str_list(ftr, "aliases", ctx)
+        _optional_str_list(ftr, "couplings", ctx)
+        for ref in _optional_str_list(ftr, "code_refs", ctx):
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({ftr_id}).code_refs")
         evidence = _require_str_list(ftr, "evidence", ctx, allow_empty=True)
 
         # Status invariants
@@ -376,8 +540,6 @@ RETIRED_ENGINE_NAMES = ("Hermes", "HBC")
 RETIRED_ENGINE_WAIVERS = {
     "FTR-FRM-010": "summary names Hermes only as the engine being retired after replacement gates",
     "CTR-BROWSER-BENCH-V1": "legacy benchmark schema wording, pending separate decision",
-    "CTR-RUNTIME-EVAL": "legacy runtime eval boundary wording, pending separate decision",
-    "CTR-HERMES-MAINTENANCE-PLAN": "legacy Hermes maintenance plan record, pending separate decision",
 }
 
 
@@ -420,6 +582,7 @@ def check_retired_engine_naming(catalog: dict) -> None:
 
 
 def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
+    repo_resolved = repo_root.resolve()
     for md_file in markdown_files:
         if not md_file.is_file():
             raise ValueError(f"missing markdown file for link check: {md_file.relative_to(repo_root)}")
@@ -443,12 +606,12 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                     or target.startswith("mailto:")
                 ):
                     continue
-                target_path = _strip_anchor(target)
+                target_path, sep, symbol = _split_ref(target)
                 if not target_path:
                     continue
                 resolved = (md_file.parent / target_path).resolve()
                 try:
-                    resolved.relative_to(repo_root.resolve())
+                    rel_target = resolved.relative_to(repo_resolved)
                 except ValueError as exc:
                     raise ValueError(
                         f"{md_file.relative_to(repo_root)}:{line_no}: link escapes repo root: {target}"
@@ -456,6 +619,14 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                 if not resolved.exists():
                     raise ValueError(
                         f"{md_file.relative_to(repo_root)}:{line_no}: broken link target '{target}'"
+                    )
+                if sep is not None and symbol is not None and resolved.suffix.lower() in CODE_SYMBOL_SUFFIXES:
+                    if sep == "#" and re.match(r"^L\d+(-L\d+)?$", symbol):
+                        continue
+                    verify_code_ref(
+                        repo_root,
+                        f"{rel_target.as_posix()}{sep}{symbol}",
+                        context=f"{md_file.relative_to(repo_root)}:{line_no}",
                     )
 
 
@@ -517,15 +688,32 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         lines.append("")
 
     lines.extend([
+        "## Traceability Matrix (Name / Alias → Feature → Module → Code Symbols)",
+        "",
+        "| Feature ID | Names & Aliases | Contracts | Components | Code Symbols (`code_refs`) |",
+        "|---|---|---|---|---|",
+    ])
+    for f in features:
+        if f["status"]["decision"] == "deprecated":
+            continue
+        aliases = ", ".join(f.get("aliases", [])) or "—"
+        ctrs = ", ".join(f"`{c}`" for c in f["contracts"]) or "—"
+        impls = ", ".join(f"`{c}`" for c in f["implemented_by"]) or "—"
+        refs = ", ".join(f"`{r}`" for r in f.get("code_refs", [])) or "—"
+        lines.append(f"| `{f['id']}` | {aliases} | {ctrs} | {impls} | {refs} |")
+
+    lines.extend([
+        "",
         "## Components",
         "",
-        "| Component ID | Name | Kind | Status | Owner | Source Paths |",
-        "|---|---|---|---|---|---|",
+        "| Component ID | Name | Kind | Status | Owner | Source Paths | Code Symbols |",
+        "|---|---|---|---|---|---|---|",
     ])
     for cmp_obj in catalog["components"]:
         paths = ", ".join(f"`{p}`" for p in cmp_obj["source_paths"]) or "—"
+        refs = ", ".join(f"`{r}`" for r in cmp_obj.get("code_refs", [])) or "—"
         lines.append(
-            f"| `{cmp_obj['id']}` | {cmp_obj['name']} | `{cmp_obj['kind']}` | `{cmp_obj['status']}` | `{cmp_obj['owner_domain']}` | {paths} |"
+            f"| `{cmp_obj['id']}` | {cmp_obj['name']} | `{cmp_obj['kind']}` | `{cmp_obj['status']}` | `{cmp_obj['owner_domain']}` | {paths} | {refs} |"
         )
 
     lines.extend([
@@ -553,16 +741,30 @@ def query_context(catalog: dict, entity_id: str) -> dict:
     components = {c["id"]: c for c in catalog["components"]}
     def contract_ref(cid):
         c = contracts[cid]
-        return {k: c[k] for k in ("id", "name", "path", "status", "owner_domain")}
+        out = {k: c[k] for k in ("id", "name", "path", "status", "owner_domain")}
+        if c.get("couplings"):
+            out["couplings"] = c["couplings"]
+        if c.get("code_refs"):
+            out["code_refs"] = c["code_refs"]
+        return out
     def feature_ref(fid):
         f = features[fid]
-        return {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
+        out = {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
+        if f.get("aliases"):
+            out["aliases"] = f["aliases"]
+        if f.get("code_refs"):
+            out["code_refs"] = f["code_refs"]
+        if f.get("couplings"):
+            out["couplings"] = f["couplings"]
+        return out
     if entity_id in features:
         f = features[entity_id]
         return {"feature": feature_ref(entity_id), "owner": domains[f["domain"]],
                 "contracts": [contract_ref(cid) for cid in f["contracts"]],
                 "direct_feature_dependencies": [feature_ref(fid) for fid in f["relations"]["depends_on"]],
                 "components": [components[cid] for cid in f["implemented_by"]],
+                "code_refs": f.get("code_refs", []),
+                "couplings": f.get("couplings", []),
                 "tests": f["verified_by"], "evidence": f["evidence"]}
     if entity_id in contracts:
         c = contracts[entity_id]
@@ -602,6 +804,216 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
             "direct_contract_consumers": [{k: c[k] for k in ("id", "name", "path", "owner_domain", "status")} for c in consumers],
             "direct_feature_consumers": [{k: f[k] for k in ("id", "title", "domain", "spec_path", "status")} for f in affected],
             "scope": "Registered direct edges only; candidates, not mandatory edits. Check actual consumers and propagate only if their contract changes."}
+
+
+def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
+    """Bidirectional full-chain lookup: Name/Alias <-> Feature <-> Contract/Coupling <-> Component <-> Code Symbol <-> Tests."""
+    needle = query.strip().lower()
+    if not needle:
+        raise ValueError("trace query must not be empty")
+
+    domains = {d["id"]: d for d in catalog["domains"]}
+    components = {c["id"]: c for c in catalog["components"]}
+    contracts = {c["id"]: c for c in catalog["contracts"]}
+    features = {f["id"]: f for f in catalog["features"]}
+
+    matched_dom_ids: set[str] = set()
+    matched_cmp_ids: set[str] = set()
+    matched_ctr_ids: set[str] = set()
+    matched_ftr_ids: set[str] = set()
+    matched_entities: list[dict] = []
+
+    def _matches(fields: list[tuple[str, list[str] | str | None]]) -> list[str]:
+        hits: list[str] = []
+        for label, val in fields:
+            if val is None:
+                continue
+            vals = val if isinstance(val, list) else [val]
+            if any(needle in item.lower() for item in vals):
+                hits.append(label)
+        return hits
+
+    for dom in domains.values():
+        hits = _matches([
+            ("id", dom["id"]),
+            ("name", dom["name"]),
+            ("slug", dom["slug"]),
+            ("aliases", dom.get("aliases", [])),
+            ("doc_path", dom["doc_path"]),
+            ("summary", dom["summary"]),
+            ("capabilities", dom["capabilities"]),
+        ])
+        if hits:
+            matched_dom_ids.add(dom["id"])
+            matched_entities.append({"id": dom["id"], "kind": "domain", "label": dom["name"], "matched_fields": hits})
+
+    for cmp_obj in components.values():
+        hits = _matches([
+            ("id", cmp_obj["id"]),
+            ("name", cmp_obj["name"]),
+            ("aliases", cmp_obj.get("aliases", [])),
+            ("source_paths", cmp_obj["source_paths"]),
+            ("code_refs", cmp_obj.get("code_refs", [])),
+            ("summary", cmp_obj["summary"]),
+        ])
+        if hits:
+            matched_cmp_ids.add(cmp_obj["id"])
+            matched_entities.append({"id": cmp_obj["id"], "kind": "component", "label": cmp_obj["name"], "matched_fields": hits})
+
+    for ctr in contracts.values():
+        hits = _matches([
+            ("id", ctr["id"]),
+            ("name", ctr["name"]),
+            ("aliases", ctr.get("aliases", [])),
+            ("path", ctr["path"]),
+            ("code_refs", ctr.get("code_refs", [])),
+            ("summary", ctr["summary"]),
+        ])
+        if hits:
+            matched_ctr_ids.add(ctr["id"])
+            matched_entities.append({"id": ctr["id"], "kind": "contract", "label": ctr["name"], "matched_fields": hits})
+
+    for ftr in features.values():
+        hits = _matches([
+            ("id", ftr["id"]),
+            ("title", ftr["title"]),
+            ("aliases", ftr.get("aliases", [])),
+            ("capability", ftr["capability"]),
+            ("spec_path", ftr["spec_path"]),
+            ("code_refs", ftr.get("code_refs", [])),
+            ("verified_by", ftr["verified_by"]),
+            ("summary", ftr["summary"]),
+        ])
+        if hits:
+            matched_ftr_ids.add(ftr["id"])
+            matched_entities.append({"id": ftr["id"], "kind": "feature", "label": ftr["title"], "matched_fields": hits})
+
+    if not matched_entities:
+        raise ValueError(f"no catalog entity, alias, path, or code symbol matches {query!r}")
+
+    # Expand bidirectional chain
+    expanded_ftr_ids = set(matched_ftr_ids)
+    for ftr in features.values():
+        if ftr["domain"] in matched_dom_ids:
+            expanded_ftr_ids.add(ftr["id"])
+        if any(cid in matched_cmp_ids for cid in ftr["implemented_by"]):
+            expanded_ftr_ids.add(ftr["id"])
+        if any(ctrid in matched_ctr_ids for ctrid in ftr["contracts"]):
+            expanded_ftr_ids.add(ftr["id"])
+
+    expanded_ctr_ids = set(matched_ctr_ids)
+    expanded_cmp_ids = set(matched_cmp_ids)
+    expanded_dom_ids = set(matched_dom_ids)
+    for fid in expanded_ftr_ids:
+        f = features[fid]
+        expanded_dom_ids.add(f["domain"])
+        expanded_ctr_ids.update(f["contracts"])
+        expanded_cmp_ids.update(f["implemented_by"])
+    for cid in list(expanded_ctr_ids):
+        c = contracts[cid]
+        expanded_dom_ids.add(c["owner_domain"])
+        expanded_ctr_ids.update(c["depends_on"])
+    for cid in expanded_cmp_ids:
+        expanded_dom_ids.add(components[cid]["owner_domain"])
+
+    names_and_aliases: list[str] = []
+    couplings: list[str] = []
+    code_refs: list[str] = []
+    verified_by: list[str] = []
+
+    def _extend_unique(dst: list[str], items: list[str]) -> None:
+        seen = set(dst)
+        for item in items:
+            if item not in seen:
+                seen.add(item)
+                dst.append(item)
+
+    for did in sorted(expanded_dom_ids):
+        d = domains[did]
+        _extend_unique(names_and_aliases, [d["name"], *d.get("aliases", [])])
+        _extend_unique(couplings, d.get("couplings", []))
+    for cid in sorted(expanded_ctr_ids):
+        c = contracts[cid]
+        _extend_unique(names_and_aliases, [c["name"], *c.get("aliases", [])])
+        _extend_unique(couplings, c.get("couplings", []))
+        _extend_unique(code_refs, c.get("code_refs", []))
+    for fid in sorted(expanded_ftr_ids):
+        f = features[fid]
+        _extend_unique(names_and_aliases, [f["title"], *f.get("aliases", [])])
+        _extend_unique(couplings, f.get("couplings", []))
+        _extend_unique(code_refs, f.get("code_refs", []))
+        _extend_unique(verified_by, f["verified_by"])
+    for cid in sorted(expanded_cmp_ids):
+        c = components[cid]
+        _extend_unique(names_and_aliases, [c["name"], *c.get("aliases", [])])
+        _extend_unique(code_refs, c.get("code_refs", []))
+
+    arch_units_out: list[dict] = []
+    policy_path = repo_root / ARCH_POLICY_REL
+    if policy_path.is_file():
+        arch = validate_architecture_policy(repo_root, catalog)
+        units_by_name = {u["name"]: u for u in arch["units"]}
+        rev_deps: dict[str, list[str]] = {u["name"]: [] for u in arch["units"]}
+        for u in arch["units"]:
+            for dep in u.get("internal_normal_deps", []):
+                if dep in rev_deps:
+                    rev_deps[dep].append(u["name"])
+        for u in arch["units"]:
+            if u.get("component") in expanded_cmp_ids or needle in u["dir"].lower() or needle in u["name"].lower():
+                arch_units_out.append({
+                    "name": u["name"],
+                    "layer": u["layer"],
+                    "dir": u["dir"],
+                    "component": u.get("component"),
+                    "internal_normal_deps": sorted(u.get("internal_normal_deps", [])),
+                    "reverse_dependents": sorted(rev_deps.get(u["name"], [])),
+                })
+
+    return {
+        "query": query,
+        "matched_entities": matched_entities,
+        "names_and_aliases": names_and_aliases,
+        "domains": [{k: domains[did][k] for k in ("id", "name", "doc_path")} for did in sorted(expanded_dom_ids)],
+        "features": [
+            {
+                "id": features[fid]["id"],
+                "title": features[fid]["title"],
+                "status": features[fid]["status"],
+                "spec_path": features[fid]["spec_path"],
+                "contracts": features[fid]["contracts"],
+                "implemented_by": features[fid]["implemented_by"],
+                "relations": features[fid]["relations"],
+                "code_refs": features[fid].get("code_refs", []),
+            }
+            for fid in sorted(expanded_ftr_ids)
+        ],
+        "contracts": [
+            {
+                "id": contracts[cid]["id"],
+                "name": contracts[cid]["name"],
+                "status": contracts[cid]["status"],
+                "path": contracts[cid]["path"],
+                "depends_on": contracts[cid]["depends_on"],
+                "code_refs": contracts[cid].get("code_refs", []),
+            }
+            for cid in sorted(expanded_ctr_ids)
+        ],
+        "components": [
+            {
+                "id": components[cid]["id"],
+                "name": components[cid]["name"],
+                "kind": components[cid]["kind"],
+                "status": components[cid]["status"],
+                "source_paths": components[cid]["source_paths"],
+                "code_refs": components[cid].get("code_refs", []),
+            }
+            for cid in sorted(expanded_cmp_ids)
+        ],
+        "couplings": couplings,
+        "code_refs": code_refs,
+        "verified_by": verified_by,
+        "architecture_units": arch_units_out,
+    }
 
 
 # Architecture policy, dependency graph and Mermaid checks live in the helper
@@ -646,9 +1058,10 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--context", metavar="ID", help="Show bounded context for a catalog entity")
     group.add_argument("--impact", metavar="ID", help="Show direct registered consumers")
+    group.add_argument("--trace", metavar="QUERY", help="Trace full chain by name, alias, ID, file path, or code symbol")
     args = parser.parse_args(argv)
 
-    if not args.generate and not args.check and not args.context and not args.impact:
+    if not args.generate and not args.check and not args.context and not args.impact and not args.trace:
         args.check = True
 
     repo_root = args.repo_root.resolve()
@@ -658,10 +1071,15 @@ def main(argv: list[str] | None = None) -> int:
 
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     validate_catalog(catalog, repo_root)
-    if args.context or args.impact:
+    if args.context or args.impact or args.trace:
         if args.generate or args.check:
             parser.error("query options cannot be combined with --generate or --check")
-        result = query_context(catalog, args.context) if args.context else query_impact(catalog, args.impact)
+        if args.context:
+            result = query_context(catalog, args.context)
+        elif args.impact:
+            result = query_impact(catalog, args.impact)
+        else:
+            result = query_trace(catalog, repo_root, args.trace)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     rendered = render_feature_catalog_markdown(catalog)

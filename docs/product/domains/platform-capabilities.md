@@ -26,8 +26,8 @@ Owns the application-facing **Rust Capability Registry**, **Dynamic Permission F
 
 ## 4. Authoritative Contracts & References
 
-- [`PLATFORM_NATIVE_API_DESIGN.md`](../../PLATFORM_NATIVE_API_DESIGN.md)
-- [`NETWORK_GATEWAY_DESIGN.md`](../../NETWORK_GATEWAY_DESIGN.md)
-- [`PLATFORM_CAPABILITY_INVENTORY.md`](../../PLATFORM_CAPABILITY_INVENTORY.md)
-- [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../RUNTIME_EVIDENCE_EVENT_CATALOG.md)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`CAP0–CAP2`, `P9`)
+- [`PLATFORM_NATIVE_API_DESIGN.md`](../../specs/capability-and-platform.md)
+- [`NETWORK_GATEWAY_DESIGN.md`](../../specs/capability-and-platform.md)
+- [`PLATFORM_CAPABILITY_INVENTORY.md`](../../specs/capability-and-platform.md)
+- [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../specs/evidence-replay-and-testing.md)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`CAP0–CAP2`, `P9`)

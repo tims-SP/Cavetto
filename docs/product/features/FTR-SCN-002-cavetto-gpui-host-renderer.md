@@ -17,7 +17,7 @@ Replace the retired summary-only benchmark rendering (`platforms/native/bench_vi
 
 ## 3. Preconditions
 
-- [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md) (`P0`) must freeze accepted element tags, typed layout/visual/control property schemas, public ID precedence (`id` > `testId`), and diagnostic codes.
+- [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md) (`P0`) must freeze accepted element tags, typed layout/visual/control property schemas, public ID precedence (`id` > `testId`), and diagnostic codes.
 - `FTR-SCN-001` must expose committed, monotonic `Scene` revisions so the renderer never consumes a half-applied mutation batch.
 
 ## 4. Behavior & Lifecycle

@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed and dynamic dependencies/hooks, route control, Scenario IR, independent Replay, Debug-First Test Runs, Coverage and generative testing. The same controls support load, stress, spike, soak, capacity, compound faults and recovery analysis; use the shared Runtime and Evidence. See [Test Coverage & Generative Testing Design](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
+Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed and dynamic dependencies/hooks, route control, Scenario IR, independent Replay, Debug-First Test Runs, Coverage and generative testing. The same controls support load, stress, spike, soak, capacity, compound faults and recovery analysis; use the shared Runtime and Evidence. See [Test Coverage & Generative Testing Design](../../specs/evidence-replay-and-testing.md).
 
 ## 2. Explicit Non-Goals
 
@@ -25,7 +25,7 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 ### Motion Test Control
 - `FTR-TST-006`: MotionDomain virtual-time and algorithm trajectory simulation; extend with actual timestamped Host input sequences for interactive replay (DT6). Motion-only simulation, direct framework invocation and actual Host input are distinct evidence categories.
 - Interactive motion acceptance uses actual Host input and rendering; algorithm-only trajectories prove only the motion model.
-- Reuse the shared Scenario IR and evidence rules. See [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+- Reuse the shared Scenario IR and evidence rules. See [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md).
 
 ### Scenario Authoring & Replay
 - `FTR-TST-005`: Declarative Scenario IR, trace-to-scenario authoring, independent multi-outcome assertions, and regression promotion (`D6`, `P8`).
@@ -39,13 +39,13 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 
 ## 4. Authoritative Contracts & References
 
-- [`DEV_RUNTIME_DESIGN.md`](../../DEV_RUNTIME_DESIGN.md)
-- [`DEBUG_FIRST_TESTING_STANDARD.md`](../../DEBUG_FIRST_TESTING_STANDARD.md)
-- [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](../../LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
-- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
-- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
-- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
-- [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
-- [`ITERATIVE_TESTING_AND_DEBUGGING.md`](../../ITERATIVE_TESTING_AND_DEBUGGING.md)
+- [`DEV_RUNTIME_DESIGN.md`](../../specs/dev-runtime-control-plane.md)
+- [`DEBUG_FIRST_TESTING_STANDARD.md`](../../specs/evidence-replay-and-testing.md)
+- [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](../../specs/dev-runtime-control-plane.md)
+- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
+- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../specs/evidence-replay-and-testing.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md)
+- [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../specs/devtools-and-ci-runbook.md)
+- [`ITERATIVE_TESTING_AND_DEBUGGING.md`](../../specs/devtools-and-ci-runbook.md)
 - [`schemas/dev-runtime/0.1/scenario-result.schema.json`](../../../schemas/dev-runtime/0.1/scenario-result.schema.json)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`D4`, `D6`, `P8`)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`D4`, `D6`, `P8`)

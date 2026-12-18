@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding/rollback, UI Host rendering, layout geometry bounds capture, Motion and semantic UI projection (`GCP 0.1`). The Cavetto GPUI Host Renderer remains the sole supported implementation mapping Scene revisions to actual UI. [UI Backend Architecture](../../UI_BACKEND_ARCHITECTURE.md) owns the long-term extension reservation: reusable semantics, backend-local execution, explicit capabilities and real observations. No alternate backend feature or migration is scheduled.
+Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding/rollback, UI Host rendering, layout geometry bounds capture, Motion and semantic UI projection (`GCP 0.1`). The Cavetto GPUI Host Renderer remains the sole supported implementation mapping Scene revisions to actual UI. [UI Backend Architecture](../../specs/gpui-backend.md) owns the long-term extension reservation: reusable semantics, backend-local execution, explicit capabilities and real observations. No alternate backend feature or migration is scheduled.
 
 ## 2. Explicit Non-Goals
 
@@ -25,20 +25,20 @@ Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding
 - `FTR-SCN-004`: Framework-neutral semantic projection (GCP) supporting role, name, label, testId, actual supported control states, scoped identity and bounded query (DT1).
 
 ### Motion Engine & Effective Presentation
-- `FTR-SCN-005`: [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md), shared `cavetto-motion` engine, typed values/tracks, property mixing, and effective presentation state.
+- `FTR-SCN-005`: [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md), shared `cavetto-motion` engine, typed values/tracks, property mixing, and effective presentation state.
 - The Cavetto GPUI Host Renderer owns GPUI-specific application of effective motion values, including layout invalidation where required and frame-correlated Presentation Snapshots.
 - Motion must not write a new Scene mutation for every sample. Base Scene values and effective animated presentation values remain separate.
 - Implementation and verification status are tracked by the existing feature in the catalog.
 
 ### Rendering Capabilities & Visual Effects
-- `FTR-SCN-006`: GPUI compositor, transforms and blur under the GPUI upstream plan. Remaining candidate effects are tracked in the [Rendering Capability & Visual Effects Roadmap](../../RENDERING_CAPABILITY_ROADMAP.md); the catalog owns status. `DOM-SCN` owns rendering and `DOM-UIK` consumes the capabilities.
+- `FTR-SCN-006`: GPUI compositor, transforms and blur under the GPUI upstream plan. Remaining candidate effects are tracked in the [Rendering Capability & Visual Effects Roadmap](../../specs/scene-and-host.md); the catalog owns status. `DOM-SCN` owns rendering and `DOM-UIK` consumes the capabilities.
 
 ## 4. Authoritative Contracts & References
 
-- [`UI_BACKEND_ARCHITECTURE.md`](../../UI_BACKEND_ARCHITECTURE.md) (accepted design reservation; no new feature)
-- [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md)
-- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
-- [`GUI_CONTRACT_SPEC.md`](../../GUI_CONTRACT_SPEC.md)
+- [`UI_BACKEND_ARCHITECTURE.md`](../../specs/gpui-backend.md) (accepted design reservation; no new feature)
+- [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md)
+- [`GUI_CONTRACT_SPEC.md`](../../specs/scene-and-host.md)
 - [`schemas/gcp/0.1/element.schema.json`](../../../schemas/gcp/0.1/element.schema.json)
 - [`schemas/gcp/0.1/snapshot.schema.json`](../../../schemas/gcp/0.1/snapshot.schema.json)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P0`, `P1`)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`P0`, `P1`)

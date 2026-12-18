@@ -11,7 +11,7 @@ const policyPath = path.join(__dirname, 'api-ledger-policy.json');
 const registryPath = path.join(__dirname, 'builtin-registry.json');
 const referencePath = path.join(root, 'docs/evidence/node-api-reference-v24.24.0.json');
 const ledgerPath = path.join(root, 'docs/evidence/node-api-ledger.json');
-const markdownPath = path.join(root, 'docs/NODE_API_LEDGER.md');
+const markdownPath = path.join(root, 'docs/specs/node-api-ledger.md');
 const validStatuses = new Set(['tested', 'partial', 'unimplemented', 'unsupported', 'unverified']);
 const checkMode = process.argv.includes('--check');
 
@@ -184,7 +184,7 @@ function buildLedger(reference, registeredSet) {
   return {
     schema: 'cavetto-node-api-ledger/v1',
     reference_node_version: expectedNode,
-    source_plan: 'docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md',
+    source_plan: 'docs/specs/node-compat.md',
     reference_inventory: path.relative(root, referencePath),
     methodology: 'Exports are inventoried from the pinned Node reference; status records Cavetto implementation/verification scope and never derives compatibility from export-name presence. Registered export counts are surface inventory only, not a compatibility percentage.',
     summary: {
@@ -216,9 +216,9 @@ function buildMarkdown(ledger) {
   lines.push('# Node.js API 兼容台账（Linux 优先 / 六端对齐）');
   lines.push('');
   lines.push('- **Status:** A01/A02 生成台账；参考 Node.js `v' + ledger.reference_node_version + '` 的 `node:module` 内置模块与公开导出。');
-  lines.push('- **Owning plan:** [NODE_API_COMPAT_LINUX_FIRST_PLAN.md](NODE_API_COMPAT_LINUX_FIRST_PLAN.md)');
-  lines.push('- **Reference inventory:** [evidence/node-api-reference-v24.24.0.json](evidence/node-api-reference-v24.24.0.json)');
-  lines.push('- **Machine ledger:** [evidence/node-api-ledger.json](evidence/node-api-ledger.json)');
+  lines.push('- **Owning plan:** [node-compat.md](node-compat.md)');
+  lines.push('- **Reference inventory:** [../evidence/node-api-reference-v24.24.0.json](../evidence/node-api-reference-v24.24.0.json)');
+  lines.push('- **Machine ledger:** [../evidence/node-api-ledger.json](../evidence/node-api-ledger.json)');
   lines.push('- **Generator:** `tools/node-compat/generate-api-ledger.cjs`（由 Node v' + ledger.reference_node_version + ' 运行；`--check` 可离线比对生成结果）');
   lines.push('');
   lines.push('> 公开导出名称/类型与运行时注册只表示表面清单，不表示行为兼容。实现/验证状态来自 `tools/node-compat/api-ledger-policy.json` 与既有运行证据；未列出的 Node API 不因同名导出而算作已支持。');

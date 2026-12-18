@@ -9,7 +9,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = REPO_ROOT / "docs" / "evidence" / "node-api-reference-v24.24.0.json"
 LEDGER = REPO_ROOT / "docs" / "evidence" / "node-api-ledger.json"
-MARKDOWN = REPO_ROOT / "docs" / "NODE_API_LEDGER.md"
+MARKDOWN = REPO_ROOT / "docs" / "specs" / "node-api-ledger.md"
 POLICY = REPO_ROOT / "tools" / "node-compat" / "api-ledger-policy.json"
 REGISTRY = REPO_ROOT / "tools" / "node-compat" / "builtin-registry.json"
 VALID_STATUSES = {"tested", "partial", "unimplemented", "unsupported", "unverified"}
@@ -76,8 +76,8 @@ class TestNodeApiLedger(unittest.TestCase):
         text = MARKDOWN.read_text(encoding="utf-8")
         for name in self.reference["modules"]:
             self.assertIn(f"`{name}`", text, name)
-        for link in ("NODE_API_COMPAT_LINUX_FIRST_PLAN.md", "evidence/node-api-ledger.json",
-                     "evidence/node-api-reference-v24.24.0.json"):
+        for link in ("node-compat.md", "../evidence/node-api-ledger.json",
+                     "../evidence/node-api-reference-v24.24.0.json"):
             self.assertIn(link, text)
             self.assertTrue((MARKDOWN.parent / link).exists(), link)
         self.assertIn("不是兼容率", text)

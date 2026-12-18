@@ -1,7 +1,7 @@
 {
   "schema": "cavetto-node-api-ledger/v1",
   "reference_node_version": "24.24.0",
-  "source_plan": "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md",
+  "source_plan": "docs/specs/node-compat.md",
   "reference_inventory": "docs/evidence/node-api-reference-v24.24.0.json",
   "methodology": "Exports are inventoried from the pinned Node reference; status records Cavetto implementation/verification scope and never derives compatibility from export-name presence. Registered export counts are surface inventory only, not a compatibility percentage.",
   "summary": {

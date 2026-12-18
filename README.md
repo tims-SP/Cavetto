@@ -2,11 +2,11 @@
 
 Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineering workflow. [The product catalog](docs/product/catalog.json) records decisions, implementation and verification separately. See the [unified architecture overview (中文)](docs/ARCHITECTURE_MAP.zh-CN.md) for runtime diagrams, platform boundaries and review history.
 
-[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) uses the [architecture convergence plan and evidence](docs/CAVETTO_CORE_IMPLEMENTATION_PLAN.md#7-architecture-convergence--execution-handoff-s0s7) tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. For the six trusted Rust applications, use [the Linux Desktop command](#run-the-linux-applications).
+[Cavetto Core](docs/specs/runtime-and-core.md) is tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. For the six trusted Rust applications, use [the Linux Desktop command](#run-the-linux-applications).
 
 ## Run the SpiderMonkey development build
 
-With Rust, Node and the [platform prerequisites](docs/DEVELOPMENT_WORKFLOWS.md) installed, run the following from the project root.
+With Rust, Node and the [platform prerequisites](docs/specs/devtools-and-ci-runbook.md) installed, run the following from the project root.
 
 ```sh
 npm ci
@@ -15,7 +15,7 @@ npm run dev
 npm run dev:core -- --feed /path/to/feed.xml
 ```
 
-The desktop build opens Reader, Board and Files in a shared window. The sample feed lives in [apps/foundation/welcome.xml](apps/foundation/welcome.xml). Saved files are under `.cavetto/core/apps/foundation/{Documents,Archive}` by default. Use `--data-dir` to choose a different library. Use `target/debug/cavetto-dev --ready-file .cavetto/runtime-ready.json debug targets` to check the running engine. See the [build instructions](docs/CORE_VERIFICATION.zh-CN.md) and [development packages and test results](docs/CORE_ACTIONS.zh-CN.md) for each target.
+The desktop build opens Reader, Board and Files in a shared window. The sample feed lives in [apps/foundation/welcome.xml](apps/foundation/welcome.xml). Saved files are under `.cavetto/core/apps/foundation/{Documents,Archive}` by default. Use `--data-dir` to choose a different library. Use `target/debug/cavetto-dev --ready-file .cavetto/runtime-ready.json debug targets` to check the running engine. See the [build instructions](docs/evidence/CORE_VERIFICATION.zh-CN.md) and [development packages and test results](docs/evidence/CORE_ACTIONS.zh-CN.md) for each target.
 
 The local Dev CLI can also [sign, install and restore a coordinated release](docs/product/features/FTR-ECO-004-signed-install.md). Run `python3 tools/e2e/run-foundation-cli.py --signed` after building the SpiderMonkey Host and Dev CLI to exercise the update and recovery flow.
 
@@ -31,7 +31,7 @@ python3 tools/prepare_gpui_source.py --fetch --profile android
 WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
 ```
 
-The `npm run preview:web` shortcut runs the SpiderMonkey WASI Workers directly. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
+The `npm run preview:web` shortcut runs the SpiderMonkey WASI Workers directly. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/evidence/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
 
 For Chinese, Japanese or Korean articles, install fonts covering those characters on the machine displaying the window or browser. On Ubuntu, install `fonts-noto-cjk`. Web uses the browser's fonts for missing horizontal CJK glyphs.
 
@@ -53,48 +53,40 @@ The smaller [Reading desk](docs/product/features/FTR-ECO-001-reading-desk.md) ex
 ## JavaScript development and packaged baseline
 
 - [SolidJS 2](apps/solid) uses the [Universal renderer](renderers/solid.js) and Cavetto UI Kit. [Scene](crates/cavetto-scene-mutation) applies mutation batches atomically. The [GPUI Host Renderer](crates/cavetto-gpui-host-renderer) owns layout, input and rendering.
-- The [SpiderMonkey development Host](crates/cavetto-dev-host/src/sm_host.rs) uses the [native and WASI embedding](crates/cavetto-spidermonkey/src/lib.rs) and [Cavetto-hosted toolchains](tools/matrix_spec.json) (Android NDK 30 / WASI SDK 35). The [development checks](.github/workflows/cavetto-core-acceptance.yml) exercise application behavior. [Standalone engine probes](docs/SPIDERMONKEY_RUNTIME_PROBE.md) and the [migration plan](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) track runtime convergence; historical Hermes (`d412d3bd8512` / HBC v99) artifacts remain preserved under `benchmarks/results/`.
-- Zed `v1.30.2` supplies the GPUI baseline for Linux, Windows, macOS, iOS and Web. Android uses the [Cavetto Android backend](crates/cavetto-gpui-android-backend). [Earlier Android evidence](docs/ANDROID_GPUI_PORTING.md) used `gpui-mobile` and `gpui-pre 0.3.6`.
+- The [SpiderMonkey development Host](crates/cavetto-dev-host/src/sm_host.rs) uses the [native and WASI embedding](crates/cavetto-spidermonkey/src/lib.rs) and [Cavetto-hosted toolchains](tools/matrix_spec.json) (Android NDK 30 / WASI SDK 35). The [development checks](.github/workflows/cavetto-core-acceptance.yml) exercise application behavior. [Standalone engine probes](docs/evidence/SPIDERMONKEY_RUNTIME_PROBE.md) and the [runtime & core spec](docs/specs/runtime-and-core.md) track runtime convergence; historical Hermes (`d412d3bd8512` / HBC v99) artifacts remain preserved under `benchmarks/results/`.
+- Zed `v1.30.2` supplies the GPUI baseline for Linux, Windows, macOS, iOS and Web. Android uses the [Cavetto Android backend](crates/cavetto-gpui-android-backend). See [GPUI backend spec](docs/specs/gpui-backend.md) for current backend & Android details.
 - The [target matrix](tools/matrix_spec.json) distinguishes supported package targets from unsupported targets (`windows-arm64`, `android-armeabi-v7a`). TV support and directional remote navigation remain [frozen candidates](docs/product/feature-inbox.md).
 
 ## Benchmark methodology, latency layers & G1–G5 acceptance gates
 
-[Acceptance](docs/ACCEPTANCE.md) separates build, package verification, live execution, performance and backend integrity. The [standard runtime workflow](.github/workflows/cavetto-cross-platform-runtime.yml) covers Linux and Chromium on matching PRs and adds macOS, iOS Simulator, Windows and Android Emulator on matching main pushes or full dispatch. The [performance workflow](.github/workflows/cavetto-performance-suite.yml) records separate workload measurements. Device package creation does not establish a physical-device run.
+[Acceptance & DevTools runbook](docs/specs/devtools-and-ci-runbook.md) separates build, package verification, live execution, performance and backend integrity. The [standard runtime workflow](.github/workflows/cavetto-cross-platform-runtime.yml) covers Linux and Chromium on matching PRs and adds macOS, iOS Simulator, Windows and Android Emulator on matching main pushes or full dispatch. The [performance workflow](.github/workflows/cavetto-performance-suite.yml) records separate workload measurements. Device package creation does not establish a physical-device run.
 
-The [R01–R11 record](docs/EXECUTION_STATUS.md) preserves the historical Svelte/Solid workloads, paired controls, timed and immediate bursts, and the original `120/120` callback evidence. [Current framework policy](docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md) selects Solid. In the layered benchmark, T0 is bridge entry, T1 is Scene application and T2/T3 are Render entry and completion. GPU presentation and end-to-end display latency stay `null` without independent measurement. [Motion replay](tools/bench/run_motion_host.py) captures browser batches and replays them in a separate native GPUI window. It measures neither cross-process transport nor physical presentation.
+The [R01–R11 record](docs/evidence/EXECUTION_STATUS.md) preserves the historical Svelte/Solid workloads, paired controls, timed and immediate bursts, and the original `120/120` callback evidence. [Historical Solid 2 migration archive](docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md) records the Solid selection. In the layered benchmark, T0 is bridge entry, T1 is Scene application and T2/T3 are Render entry and completion. GPU presentation and end-to-end display latency stay `null` without independent measurement. [Motion replay](tools/bench/run_motion_host.py) captures browser batches and replays them in a separate native GPUI window. It measures neither cross-process transport nor physical presentation.
 
 ## Diagnostic workflows & artifacts
 
 - **Revision-specific evidence**: [`benchmarks/results/live-hermes.json`](benchmarks/results/live-hermes.json) (`Run 46936065076`, historical R01–R11 baseline), [`benchmarks/results/standard-baseline.json`](benchmarks/results/standard-baseline.json) (`c87e8fc`), and [`benchmarks/results/perf-baseline.json`](benchmarks/results/perf-baseline.json) (`485e79e`). Early `latest.json` and `hermes-rust-apply.json` files in `benchmarks/results/` are retained historical snapshots only.
 - **Targeted Apple Metal Present Probe**: retired `.github/workflows/t4-gpu-present-probe.yml` (tools [`tools/patch_zed_apple_present.py`](tools/patch_zed_apple_present.py) and [`tools/extract_apple_present.py`](tools/extract_apple_present.py)) separated CPU `Render` from Metal GPU completion, `addPresentedHandler:` compositor latency, and iOS Simulator `GPUStartTime`/`targetPresentationTimestamp` diagnostics.
 - **Unified Six-Platform Solid 2.0 Standard CI**: [`.github/workflows/cavetto-cross-platform-runtime.yml`](.github/workflows/cavetto-cross-platform-runtime.yml) runs Gate 1 (`PR`/`push` Linux + Chrome WASM + TypeScript Solid 2.0/81-component UIKit contract) and Gate 2 (full 6-platform live execution across `gpui_linux`, `gpui_macos`, `gpui_windows`, `gpui_web`, `gpui_ios`, and `crates/cavetto-gpui-android-backend`, aggregated by [`tools/collect_standard_baseline.py`](tools/collect_standard_baseline.py)).
-- **Interactive Runner SSH Debug**: [`.github/workflows/ssh-debug.yml`](.github/workflows/ssh-debug.yml) opens an ephemeral Tailscale + public-key-only native `sshd` session on `macos-15`, `ubuntu-24.04`, `ubuntu-24.04-arm`, or `windows-latest` using repository secret `TS_API_KEY` and optional dispatch `ssh_public_key` (`prep_mode`: `none` | `zed_hbc` | `target_ready`, stop cleanly via `touch ~/STOP_DEBUG` to preserve Rust/Tailscale caches). See [docs/SSH_DEBUG_GUIDE.md](docs/SSH_DEBUG_GUIDE.md) for the step-by-step runbook (including rootless container connection).
+- **Interactive Runner SSH Debug**: [`.github/workflows/ssh-debug.yml`](.github/workflows/ssh-debug.yml) opens an ephemeral Tailscale + public-key-only native `sshd` session on `macos-15`, `ubuntu-24.04`, `ubuntu-24.04-arm`, or `windows-latest` using repository secret `TS_API_KEY` and optional dispatch `ssh_public_key` (`prep_mode`: `none` | `zed_hbc` | `target_ready`, stop cleanly via `touch ~/STOP_DEBUG` to preserve Rust/Tailscale caches). See [DevTools & CI runbook](docs/specs/devtools-and-ci-runbook.md) for the step-by-step runbook (including rootless container connection).
 
-See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md), [docs/ARCHITECTURE_DECISION.md](docs/ARCHITECTURE_DECISION.md), [docs/FRAMEWORK_COMPARISON_ANALYSIS.md](docs/FRAMEWORK_COMPARISON_ANALYSIS.md), [docs/T4_GPU_PRESENT_VALIDATION.md](docs/T4_GPU_PRESENT_VALIDATION.md), [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), [docs/SSH_DEBUG_GUIDE.md](docs/SSH_DEBUG_GUIDE.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status, decisions, and evidence constraints.
+See [DevTools & CI runbook](docs/specs/devtools-and-ci-runbook.md), [T4 GPU present validation](docs/evidence/T4_GPU_PRESENT_VALIDATION.md), [Execution status](docs/evidence/EXECUTION_STATUS.md), and [GPUI backend spec](docs/specs/gpui-backend.md) for detailed status, decisions, and evidence constraints.
 
 ## Cavetto DevTools & Dev Runtime
 
 Cavetto DevTools extends Cavetto Runtime with project-owned inspection, debugging, Test Control and Scenario capabilities. Independent third-party tools are welcome for diagnosis, research, development and verification; their success does not establish native Dev-CLI acceptance. See [AGENTS.md](AGENTS.md).
 
-- [Iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md)
-- [Accepted GUI testing, debugging and iteration plan](docs/GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
-- [Remote debugging design](docs/REMOTE_DEBUGGING_DESIGN.md)
-- [Cavetto DevTools architecture](docs/DEVTOOLS_ARCHITECTURE.md)
-- [Cavetto DevTools control plane architecture](docs/DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) — unified Agent control across application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, and Evidence
-- [Built-in foundation applications & open application ecosystem plan](docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) — broader product direction beyond the local Reading desk
-- [Application ecosystem architecture](docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md) — proposed in-runtime contracts for provider-owned operations, surfaces, data models, resources, and composition
-- [Host-first platform API design](docs/PLATFORM_NATIVE_API_DESIGN.md)
-- [Network Gateway design](docs/NETWORK_GATEWAY_DESIGN.md)
-- [Platform capability investigation inventory](docs/PLATFORM_CAPABILITY_INVENTORY.md)
-- [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
-- [Cavetto Dev Runtime design](docs/DEV_RUNTIME_DESIGN.md)
-- [Persistent evidence store design](docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- [DevTools & CI runbook](docs/specs/devtools-and-ci-runbook.md)
+- [Dev Runtime control plane spec](docs/specs/dev-runtime-control-plane.md) — unified Agent control across application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, and live development
+- [Evidence, replay & testing spec](docs/specs/evidence-replay-and-testing.md) — Persistent Evidence Store, causal trace, deterministic replay, and debug-first testing
+- [Built-in application ecosystem RFC](docs/rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) & [Application ecosystem architecture RFC](docs/rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- [Capability & platform spec](docs/specs/capability-and-platform.md) — Capability Registry, dynamic permissions, Network Gateway, and OS boundaries
+- [Scene & Host contract](docs/specs/scene-and-host.md) — Retained Scene, Mutation batches, and GPUI Host mapping
+- [Motion runtime spec](docs/specs/motion.md) — Platform-independent Motion engine and PresentationProxy
 - [Dev Runtime Operation Result 0.2 schema](schemas/dev-runtime/0.2/operation-result.schema.json)
 - [Development Runtime Scenario Result 0.1 schema](schemas/dev-runtime/0.1/scenario-result.schema.json)
 - [Development Runtime Evidence Status 0.1 schema](schemas/dev-runtime/0.1/evidence-status.schema.json)
-- [D0 Hermes scope-debugger feasibility report](docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
-- [D0 Hermes scope-debugger execution plan](docs/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
-- [Implementation plan and acceptance gates](docs/DEVTOOLS_IMPLEMENTATION_PLAN.md)
+- Historical Hermes debugger archive: [feasibility](docs/archive/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) & [execution plan](docs/archive/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 
 The linked designs include future work. Check the [feature catalog](docs/product/feature-catalog.md) and each feature’s evidence before claiming support on a specific target.
 

@@ -44,5 +44,5 @@ Every live benchmark runner executes five explicitly separated measurement phase
 
 ## 7. Acceptance Criteria
 
-- The applicable current collectors pass required G1–G5 checks and exact target/workload/artifact inventory for a single HEAD SHA; see [Acceptance](../../ACCEPTANCE.md).
+- The applicable current collectors pass required G1–G5 checks and exact target/workload/artifact inventory for a single HEAD SHA; see [Acceptance](../../specs/devtools-and-ci-runbook.md).
 - All active Python unit tests in `tools/tests/` (`test_verify_and_collect_matrix.py`, `test_collect_standard_baseline.py`, `test_collect_perf_baseline.py`) pass.

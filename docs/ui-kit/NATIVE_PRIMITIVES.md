@@ -8,7 +8,7 @@
 
 A Native Primitive is a bounded Host capability required by more than one component, implemented against GPUI today. It is not a second component framework, a duplicate Scene, or an application-facing universal platform API.
 
-Express requirements in terms of component semantics rather than GPUI internal types; the [UI backend reservation](../UI_BACKEND_ARCHITECTURE.md) does not require the UI Kit to run on another backend now. Reuse existing GPUI v1.30.2 capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
+Express requirements in terms of component semantics rather than GPUI internal types; the [UI backend reservation](../specs/gpui-backend.md) does not require the UI Kit to run on another backend now. Reuse existing GPUI v1.30.2 capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
 
 ## 2. Ownership Boundary
 
@@ -74,7 +74,7 @@ Keyboard behavior must be component-specific and testable. Do not synthesize bro
 
 ### 3.4 Animation and Lifecycle
 
-Use the existing [Cavetto Motion Runtime](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) for authoritative animation evaluation and GPUI's frame scheduling/presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
+Use the existing [Cavetto Motion Runtime](../specs/motion.md) for authoritative animation evaluation and GPUI's frame scheduling/presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
 
 - target node/primitive;
 - property or typed presentation track;
@@ -116,7 +116,7 @@ Reuse GPUI native drawing/resource support for:
 
 Do not build a general CSS effects engine as a prerequisite for the component kit.
 
-Advanced compositor, GPU effect, subtree-transform and mask requirements are tracked by the [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md). Those rendering primitives are owned by `DOM-SCN`; the UI Kit consumes them through the Host Contract and must not implement a parallel rendering pipeline.
+Advanced compositor, GPU effect, subtree-transform and mask requirements are tracked by the [Cavetto Rendering Capability & Visual Effects Roadmap](../specs/scene-and-host.md). Those rendering primitives are owned by `DOM-SCN`; the UI Kit consumes them through the Host Contract and must not implement a parallel rendering pipeline.
 
 ## 4. Cross-Cutting Invariants
 

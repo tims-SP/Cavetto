@@ -20,4 +20,4 @@ The installer checks format, engine, version, data schema, roles, Feature versio
 
 ## Acceptance
 
-Run [the Dev CLI workflow](../../../tools/e2e/run-foundation-cli.py) with `--signed`. Check the visible versions and actual file contents after failure, update, rollback and restore. Check busy and tampered-package rejections. [Installer tests](../../../crates/cavetto-install/src/foundation/tests.rs) additionally check compatibility and identity. See [instructions and verified targets](../../CORE_VERIFICATION.zh-CN.md).
+Run [the Dev CLI workflow](../../../tools/e2e/run-foundation-cli.py) with `--signed`. Check the visible versions and actual file contents after failure, update, rollback and restore. Check busy and tampered-package rejections. [Installer tests](../../../crates/cavetto-install/src/foundation/tests.rs) additionally check compatibility and identity. See [instructions and verified targets](../../evidence/CORE_VERIFICATION.zh-CN.md).

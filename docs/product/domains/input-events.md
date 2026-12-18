@@ -1,12 +1,12 @@
 # DOM-INP — Input & Event
 
-> **Runtime transition:** [SpiderMonkey target architecture](../../SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+> **Runtime transition:** [SpiderMonkey target architecture](../../specs/runtime-and-core.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../specs/runtime-and-core.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
 
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-INP`)
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns real Host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse Host-to-runtime event routing, owner-thread or Worker command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals. GPUI is the current implementation. The [UI backend reservation](../../UI_BACKEND_ARCHITECTURE.md) preserves actual hit/routing authority and event semantics without adding an alternate input path.
+Owns real Host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse Host-to-runtime event routing, owner-thread or Worker command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals. GPUI is the current implementation. The [UI backend reservation](../../specs/gpui-backend.md) preserves actual hit/routing authority and event semantics without adding an alternate input path.
 
 FTR-INP-001/002 retain the Hermes implementation and its verification scope. SpiderMonkey delivery uses the same listener and revision checks with its own owner thread or Web Worker. Verify it under FTR-FRM-010 before migration. A permission prompt can consume Host input, but headless permission decisions have no input dependency.
 
@@ -28,7 +28,7 @@ FTR-INP-001/002 retain the Hermes implementation and its verification scope. Spi
 
 ## 4. Authoritative Contracts & References
 
-- [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md) (Sections 5–6)
-- [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
+- [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md) (Sections 5–6)
+- [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../specs/devtools-and-ci-runbook.md)
 - [`schemas/gcp/0.1/event.schema.json`](../../../schemas/gcp/0.1/event.schema.json)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P2`, `P3`)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`P2`, `P3`)

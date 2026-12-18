@@ -25,9 +25,9 @@ Owns target OS × architecture support boundaries, official Zed `v1.30.2` vs bou
 
 ## 4. Authoritative Contracts & References
 
-- [`EXECUTION_STATUS.md`](../../EXECUTION_STATUS.md)
-- [`ACCEPTANCE.md`](../../ACCEPTANCE.md)
-- [`ANDROID_GPUI_PORTING.md`](../../ANDROID_GPUI_PORTING.md)
-- [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](../../R07_MACOS_LATENCY_ROOT_CAUSE.md)
-- [`T4_GPU_PRESENT_VALIDATION.md`](../../T4_GPU_PRESENT_VALIDATION.md)
+- [`EXECUTION_STATUS.md`](../../evidence/EXECUTION_STATUS.md)
+- [`ACCEPTANCE.md`](../../specs/devtools-and-ci-runbook.md)
+- [`ANDROID_GPUI_PORTING.md`](../../specs/gpui-backend.md)
+- [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](../../evidence/R07_MACOS_LATENCY_ROOT_CAUSE.md)
+- [`T4_GPU_PRESENT_VALIDATION.md`](../../evidence/T4_GPU_PRESENT_VALIDATION.md)
 - [`tools/matrix_spec.json`](../../../tools/matrix_spec.json)

@@ -2,8 +2,8 @@
 
 - **Status:** Accepted design direction; implementation and verification are tracked by the product Catalog.
 - **Scope:** Actual Host pixels, frame/observation provenance, Golden comparisons, structural and animation assertions.
-- **Authority:** Subordinate to [DevTools Control Plane](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md), [Host Contract](../../FRAMEWORK_HOST_CONTRACT.md) and [Debug-First Testing Standard](../../DEBUG_FIRST_TESTING_STANDARD.md).
-- **Execution:** [DT3 / DT4 / DT6](../../DEVTOOLS_IMPLEMENTATION_PLAN.md).
+- **Authority:** Subordinate to [DevTools Control Plane](../../specs/dev-runtime-control-plane.md), [Host Contract](../../specs/scene-and-host.md) and [Debug-First Testing Standard](../../specs/evidence-replay-and-testing.md).
+- **Execution:** [DT3 / DT4 / DT6](../../specs/dev-runtime-control-plane.md).
 
 ## Purpose and boundaries
 

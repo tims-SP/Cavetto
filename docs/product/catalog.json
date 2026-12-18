@@ -15,6 +15,21 @@
         "Hermes Engine Sys & Artifact Verification",
         "Six-Platform Hermes Runtime Conformance",
         "SpiderMonkey Runtime Migration"
+      ],
+      "aliases": [
+        "Framework Runtime",
+        "SpiderMonkey",
+        "Solid 2",
+        "SolidJS",
+        "JS 运行时",
+        "WASI Worker"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-INP",
+        "DOM-DEV",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-HOST-CONTRACT-0.1"
       ]
     },
     {
@@ -28,6 +43,24 @@
         "GPUI Host Rendering",
         "Geometry & Semantics",
         "GPUI Compositor & Visual Effects"
+      ],
+      "aliases": [
+        "Scene & Rendering",
+        "Scene Graph",
+        "GPUI Host",
+        "Motion",
+        "场景图",
+        "保留场景",
+        "动效引擎"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-UIK",
+        "DOM-PLT",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UI-BACKEND-ARCH",
+        "CTR-MOTION-ARCH"
       ]
     },
     {
@@ -39,6 +72,19 @@
       "capabilities": [
         "Host-to-Framework Event Bridge",
         "Listener & Commit Synchronization"
+      ],
+      "aliases": [
+        "Input & Event",
+        "Event Bridge",
+        "HostEvent",
+        "输入与事件桥"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-FRM",
+        "DOM-OBS",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-GCP-EVENT-0.1"
       ]
     },
     {
@@ -55,6 +101,23 @@
         "First-Party Application State Adapter",
         "Live Development & Runtime Intervention",
         "Application Update Protocol"
+      ],
+      "aliases": [
+        "Development Runtime",
+        "DevRuntime",
+        "Artifact Reload",
+        "Replay",
+        "Redux Adapter",
+        "开发运行时",
+        "热更新"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-TST",
+        "DOM-OBS",
+        "DOM-IFC",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-APP-UPDATE-0.1"
       ]
     },
     {
@@ -70,6 +133,22 @@
         "Behavior Coverage & Generative Testing",
         "Debug-First Test Run & Durable Test Suite",
         "Visual Regression Testing"
+      ],
+      "aliases": [
+        "Test Control",
+        "Scenario",
+        "CoverageLedger",
+        "Visual Regression",
+        "测试控制",
+        "场景回放",
+        "视觉回归"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS",
+        "DOM-SCN",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-VISUAL-TESTING-0.1"
       ]
     },
     {
@@ -82,6 +161,20 @@
         "Invocation & Log Recording",
         "Causal Correlation & Observations",
         "Persistent Evidence Storage"
+      ],
+      "aliases": [
+        "Observability & Evidence",
+        "Evidence Store",
+        "SQLite Evidence",
+        "证据存储",
+        "因果追踪"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "DOM-CAP",
+        "CTR-EVIDENCE-STORE",
+        "CTR-RUNTIME-EVENT-CATALOG"
       ]
     },
     {
@@ -95,6 +188,21 @@
         "Agent & Developer Entrypoints",
         "Cloud Diagnostics",
         "Catalog & Traceability Tooling"
+      ],
+      "aliases": [
+        "Developer Interface",
+        "cavetto-dev CLI",
+        "MCP",
+        "Test SDK",
+        "SSH Diagnostics",
+        "开发者接口"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "DOM-PLT",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-AGENT-OP-0.2"
       ]
     },
     {
@@ -107,6 +215,21 @@
         "Cross-Platform Packaging & Backends",
         "Performance & Acceptance Gates",
         "Canonical GPUI Upstream Source Governance"
+      ],
+      "aliases": [
+        "Platform & Benchmark",
+        "GPUI Upstream",
+        "Matrix Gate",
+        "六端平台",
+        "性能基线",
+        "Android GPUI"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-CAP",
+        "DOM-FRM",
+        "CTR-MATRIX-SPEC-V1",
+        "CTR-GPUI-UPSTREAM-PLAN"
       ]
     },
     {
@@ -122,6 +245,19 @@
         "Base and Composite Components",
         "Data, Date & Content Components",
         "Registry & Framework Conformance"
+      ],
+      "aliases": [
+        "UI Kit",
+        "Design System",
+        "Native Primitives",
+        "组件库",
+        "设计系统"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-FRM",
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-PRIM-0.1"
       ]
     },
     {
@@ -136,6 +272,23 @@
         "Host-First OS & Device Capabilities",
         "Extensible Platform Integration Core",
         "Multi-Platform Domain Providers & Verification"
+      ],
+      "aliases": [
+        "Platform Capabilities",
+        "Capability Gateway",
+        "AppGateway",
+        "Network Gateway",
+        "EnvironmentService",
+        "能力网关",
+        "动态权限"
+      ],
+      "couplings": [
+        "DOM-ECO",
+        "DOM-PLT",
+        "DOM-OBS",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-INTEGRATION-ARCH"
       ]
     },
     {
@@ -150,6 +303,25 @@
         "Application Data Models",
         "Resource & Task Exchange",
         "Provider-owned Surface & Composition"
+      ],
+      "aliases": [
+        "Application Ecosystem",
+        "Core",
+        "Three-Space Storage",
+        "Generation",
+        "Foundation",
+        "Desktop Workspace",
+        "应用生态",
+        "三空间存储",
+        "代次"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-SCN",
+        "DOM-DEV",
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-PLATFORM-NATIVE-API"
       ]
     }
   ],
@@ -166,7 +338,18 @@
         "crates/cavetto-scene-mutation/src/contract.rs",
         "crates/cavetto-scene-mutation/src/bin/verify-trace.rs"
       ],
-      "summary": "Typed Mutation enum decoder and transactional retained Scene graph."
+      "summary": "Typed Mutation enum decoder and transactional retained Scene graph.",
+      "aliases": [
+        "cavetto-scene-mutation",
+        "Scene",
+        "Mutation"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/lib.rs::Mutation",
+        "crates/cavetto-scene-mutation/src/lib.rs::Scene",
+        "crates/cavetto-scene-mutation/src/lib.rs::apply_batch",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
+      ]
     },
     {
       "id": "CMP-SHARED-SCENE",
@@ -178,7 +361,16 @@
         "shared/scene.js",
         "shared/workload.js"
       ],
-      "summary": "Non-DOM JS retained Scene graph, listener table, and shared benchmark workloads."
+      "summary": "Non-DOM JS retained Scene graph, listener table, and shared benchmark workloads.",
+      "aliases": [
+        "shared/scene.js",
+        "SceneJS"
+      ],
+      "code_refs": [
+        "shared/scene.js#makeNode",
+        "shared/scene.d.ts#SceneNode",
+        "shared/workload.ts#runBenchmark"
+      ]
     },
     {
       "id": "CMP-SOLID-ADAPTER",
@@ -192,7 +384,14 @@
         "apps/solid/App.tsx",
         "apps/solid/main.tsx"
       ],
-      "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer targeting shared Scene."
+      "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer targeting shared Scene.",
+      "aliases": [
+        "Solid 2 Renderer",
+        "renderers/solid"
+      ],
+      "code_refs": [
+        "renderers/solid.ts#createComponent"
+      ]
     },
     {
       "id": "CMP-PLATFORM-NATIVE",
@@ -209,7 +408,15 @@
         "crates/cavetto-bench-runner/Cargo.toml",
         "crates/cavetto-bench-runner/src/main.rs"
       ],
-      "summary": "Desktop/iOS standalone Release benchmark binaries (`cavetto-bench-runner`) and screenshot verification scripts."
+      "summary": "Desktop/iOS standalone Release benchmark binaries (`cavetto-bench-runner`) and screenshot verification scripts.",
+      "aliases": [
+        "Native Benchmark Runner",
+        "Desktop Bench"
+      ],
+      "code_refs": [
+        "tools/collect_standard_baseline.py::main",
+        "tools/collect_perf_baseline.py::main"
+      ]
     },
     {
       "id": "CMP-PLATFORM-WEB",
@@ -233,7 +440,15 @@
         "platforms/web/verify-cavetto-canvas.py",
         "platforms/web/verify-cavetto-live.py"
       ],
-      "summary": "Cavetto Web Preview: dedicated SpiderMonkey WASI Worker (JS source plus Stencil cache, single VM per generation) driving a single-threaded Zed v1.30.2 gpui_web WebGL2 host over the `cavetto_web_*` wasm ABI, COOP/COEP bridge, OPFS three-space storage (system/app_sandbox/cavetto_home), read-only Cavetto Preview Inspector, and Chrome E2E verification."
+      "summary": "Cavetto Web Preview: dedicated SpiderMonkey WASI Worker (JS source plus Stencil cache, single VM per generation) driving a single-threaded Zed v1.30.2 gpui_web WebGL2 host over the `cavetto_web_*` wasm ABI, COOP/COEP bridge, OPFS three-space storage (system/app_sandbox/cavetto_home), read-only Cavetto Preview Inspector, and Chrome E2E verification.",
+      "aliases": [
+        "Web Runner",
+        "gpui_web"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_start",
+        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_commit_batch"
+      ]
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
@@ -260,7 +475,16 @@
         "platforms/mobile/cavetto-bench/app/src/main/AndroidManifest.xml",
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs"
       ],
-      "summary": "Zed v1.30.2 gpui_ios Simulator/device & cavetto-gpui-android-backend KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners."
+      "summary": "Zed v1.30.2 gpui_ios Simulator/device & cavetto-gpui-android-backend KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners.",
+      "aliases": [
+        "Mobile Runner",
+        "Android GPUI",
+        "gpui_ios"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher",
+        "crates/cavetto-gpui-android-backend/src/android/display.rs::AndroidDisplay"
+      ]
     },
     {
       "id": "CMP-CI-TOOLS",
@@ -309,7 +533,17 @@
         "tools/patch_zed_compositor.py",
         "tools/tests/test_prepare_gpui_source.py"
       ],
-      "summary": "Bundle builder, 6-platform Solid 2.0 Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
+      "summary": "Bundle builder, 6-platform Solid 2.0 Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator.",
+      "aliases": [
+        "CI Tools",
+        "Catalog Tools",
+        "GPUI Patch Tools"
+      ],
+      "code_refs": [
+        "tools/docs_catalog.py::query_trace",
+        "tools/verify_package.py::main",
+        "tools/prepare_gpui_source.py::main"
+      ]
     },
     {
       "id": "CMP-HOST-RENDERER",
@@ -332,7 +566,19 @@
         "crates/cavetto-gpui-host-renderer/src/viewport.rs",
         "crates/cavetto-dev-host/src/js_queue.rs"
       ],
-      "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1)."
+      "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1).",
+      "aliases": [
+        "cavetto-gpui-host-renderer",
+        "RootHostView",
+        "GpuiUiBackend"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView",
+        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
+      ]
     },
     {
       "id": "CMP-EVENT-BRIDGE",
@@ -348,7 +594,17 @@
         "crates/cavetto-dev-host/src/sm_host.rs",
         "shared/scene.js"
       ],
-      "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __cavettoDispatchEvent bridge (P2)."
+      "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __cavettoDispatchEvent bridge (P2).",
+      "aliases": [
+        "Event Bridge",
+        "JsQueue",
+        "HostEvent"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-dev-host/src/js_queue.rs::JsQueue"
+      ]
     },
     {
       "id": "CMP-AGENT-RUNTIME",
@@ -372,7 +628,18 @@
         "crates/cavetto-dev-runtime/src/test_run.rs",
         "crates/cavetto-dev-runtime/src/update.rs"
       ],
-      "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and SpiderMonkey debugger controller (P5, P8, D1-D8)."
+      "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and SpiderMonkey debugger controller (P5, P8, D1-D8).",
+      "aliases": [
+        "cavetto-dev-runtime",
+        "DevRuntimeCore"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore",
+        "crates/cavetto-dev-runtime/src/session.rs::SessionState",
+        "crates/cavetto-dev-runtime/src/debugger.rs::DebugPauseController",
+        "crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession",
+        "crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine"
+      ]
     },
     {
       "id": "CMP-EVIDENCE-STORE",
@@ -386,7 +653,16 @@
         "crates/cavetto-evidence-store/src/envelope.rs",
         "crates/cavetto-evidence-store/src/store.rs"
       ],
-      "summary": "Runtime-owned SQLite WAL evidence store, single-writer fencing token, SHA-256 content-addressed artifact store, and online backup diagnostic bundle export (DB0-DB4)."
+      "summary": "Runtime-owned SQLite WAL evidence store, single-writer fencing token, SHA-256 content-addressed artifact store, and online backup diagnostic bundle export (DB0-DB4).",
+      "aliases": [
+        "cavetto-evidence-store",
+        "SqliteEvidenceStore"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore",
+        "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
+        "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest"
+      ]
     },
     {
       "id": "CMP-CLI-MCP-SDK",
@@ -405,7 +681,18 @@
         "packages/cavetto-test-sdk/src/index.ts",
         "packages/cavetto-test-sdk/index.d.ts"
       ],
-      "summary": "Unified external control clients: cavetto-dev CLI, stdio & RD3 loopback HTTPS MCP server, and Rust/Node Test SDKs sharing Agent 0.2 RPC (P6, P7, RD3, D7)."
+      "summary": "Unified external control clients: cavetto-dev CLI, stdio & RD3 loopback HTTPS MCP server, and Rust/Node Test SDKs sharing Agent 0.2 RPC (P6, P7, RD3, D7).",
+      "aliases": [
+        "cavetto-dev",
+        "cavetto-dev-mcp",
+        "cavetto-test-sdk"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-cli/src/main.rs::Cli",
+        "crates/cavetto-dev-mcp/src/lib.rs::handle_mcp_jsonrpc",
+        "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient",
+        "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
+      ]
     },
     {
       "id": "CMP-UIK-UPSTREAM",
@@ -417,7 +704,13 @@
         "docs/ui-kit/UPSTREAM_BASELINE.md",
         "docs/ui-kit/baseline-pin.json"
       ],
-      "summary": "Immutable upstream shadcn-ui/ui commit f171c8ff pin with SHA-256 verified file provenance manifest (U0)."
+      "summary": "Immutable upstream shadcn-ui/ui commit f171c8ff pin with SHA-256 verified file provenance manifest (U0).",
+      "aliases": [
+        "shadcn Baseline Pin"
+      ],
+      "code_refs": [
+        "docs/ui-kit/baseline-pin.json#/commit"
+      ]
     },
     {
       "id": "CMP-UIK-DESIGN",
@@ -429,7 +722,13 @@
         "packages/ui-kit/tokens.ts",
         "docs/ui-kit/README.md"
       ],
-      "summary": "Typed light/dark semantic design tokens, typography scale, radius, and variant recipes (U1)."
+      "summary": "Typed light/dark semantic design tokens, typography scale, radius, and variant recipes (U1).",
+      "aliases": [
+        "UI Kit Design Tokens"
+      ],
+      "code_refs": [
+        "packages/ui-kit/tokens.ts#themes"
+      ]
     },
     {
       "id": "CMP-UIK-PRIMITIVES",
@@ -442,7 +741,14 @@
         "crates/cavetto-gpui-host-renderer/src/renderer.rs",
         "docs/ui-kit/NATIVE_PRIMITIVES.md"
       ],
-      "summary": "P0 Host Contract categories and GPUI v1.30.2 primitives for layout, overlay, focus, input, collection, scroll, and animation (U2)."
+      "summary": "P0 Host Contract categories and GPUI v1.30.2 primitives for layout, overlay, focus, input, collection, scroll, and animation (U2).",
+      "aliases": [
+        "GPUI Native Primitives"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree"
+      ]
     },
     {
       "id": "CMP-UIK-COMPONENTS",
@@ -457,7 +763,18 @@
         "apps/uikit-showcase/App.tsx",
         "apps/uikit-showcase/main.tsx"
       ],
-      "summary": "81 project-owned shadcn/ui + extended UI Kit components implemented in Solid 2.0 with Settings/Retry/Capability + Redux demos and 81-component showcase (U3-U7)."
+      "summary": "81 project-owned shadcn/ui + extended UI Kit components implemented in Solid 2.0 with Settings/Retry/Capability + Redux demos and 81-component showcase (U3-U7).",
+      "aliases": [
+        "Solid UI Kit Components",
+        "uikit-showcase"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/base.tsx#Button",
+        "packages/ui-kit/solid/overlays.tsx#Dialog",
+        "packages/ui-kit/solid/data_content.tsx#DataTable",
+        "apps/settings-solid/App.tsx#App",
+        "apps/uikit-showcase/App.tsx#UIKitShowcaseApp"
+      ]
     },
     {
       "id": "CMP-UIK-REGISTRY",
@@ -469,7 +786,13 @@
         "packages/ui-kit/registry.json",
         "docs/ui-kit/COMPONENT_CATALOG.md"
       ],
-      "summary": "Machine-readable UI Kit component metadata, categories, and Solid 2.0 export registry (U6)."
+      "summary": "Machine-readable UI Kit component metadata, categories, and Solid 2.0 export registry (U6).",
+      "aliases": [
+        "UI Kit Registry"
+      ],
+      "code_refs": [
+        "packages/ui-kit/registry.json#/components"
+      ]
     },
     {
       "id": "CMP-UIK-CONFORMANCE",
@@ -483,7 +806,13 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
-      "summary": "Automated 81-component Solid 2.0 export check, Settings/Retry/Capability conformance, live Xvfb GPUI E2E, and Chrome WASM 81-component verification suite (U8)."
+      "summary": "Automated 81-component Solid 2.0 export check, Settings/Retry/Capability conformance, live Xvfb GPUI E2E, and Chrome WASM 81-component verification suite (U8).",
+      "aliases": [
+        "UI Kit Conformance"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/index.jsx#Button"
+      ]
     },
     {
       "id": "CMP-CAPABILITY-GATEWAY",
@@ -502,7 +831,18 @@
         "crates/cavetto-capability-gateway/src/app_gateway.rs",
         "crates/cavetto-capability-gateway/src/persistence.rs"
       ],
-      "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
+      "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2).",
+      "aliases": [
+        "cavetto-capability-gateway",
+        "AppGateway",
+        "NetworkGateway"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway",
+        "crates/cavetto-capability-gateway/src/network.rs::NetworkGateway",
+        "crates/cavetto-capability-gateway/src/permission.rs::PermissionState",
+        "crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider"
+      ]
     },
     {
       "id": "CMP-MOTION-ENGINE",
@@ -522,7 +862,18 @@
         "crates/cavetto-motion/src/domain.rs",
         "crates/cavetto-motion/src/inspector.rs"
       ],
-      "summary": "Platform-independent Rust Motion Engine crate (no GPUI/JS-engine deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly."
+      "summary": "Platform-independent Rust Motion Engine crate (no GPUI/JS-engine deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly.",
+      "aliases": [
+        "cavetto-motion",
+        "MotionEngine",
+        "PresentationProxy"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/clock.rs::MotionClock",
+        "crates/cavetto-motion/src/domain.rs::PresentationProxy",
+        "crates/cavetto-motion/src/solver.rs::step_analytical_spring",
+        "crates/cavetto-motion/src/inspector.rs::MotionGraphView"
+      ]
     },
     {
       "id": "CMP-REDUX-DEVTOOLS-ADAPTER",
@@ -538,7 +889,15 @@
         "apps/settings-redux/App.tsx",
         "apps/settings-redux/main.tsx"
       ],
-      "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
+      "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries.",
+      "aliases": [
+        "cavetto-devtools-redux",
+        "Redux Adapter"
+      ],
+      "code_refs": [
+        "packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware",
+        "apps/settings-redux/store.js#createSettingsReduxApp"
+      ]
     },
     {
       "id": "CMP-APP-UPDATE-MANAGER",
@@ -552,7 +911,15 @@
         "shared/scene.js",
         "tools/build.mjs"
       ],
-      "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery."
+      "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery.",
+      "aliases": [
+        "UpdateManager",
+        "Hot Reload"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/update.rs::UpdateManager",
+        "crates/cavetto-dev-host/src/sm_host.rs::load_bundle"
+      ]
     },
     {
       "id": "CMP-PLATFORM-CORE",
@@ -568,7 +935,16 @@
         "crates/cavetto-platform-core/src/environment.rs",
         "crates/cavetto-platform-core/src/permission.rs"
       ],
-      "summary": "Platform-independent ProviderRegistry, four-dimensional state model (Support/Availability/Authorization/Observation), EnvironmentService atomic snapshots/streams, and OsPermissionProvider trait."
+      "summary": "Platform-independent ProviderRegistry, four-dimensional state model (Support/Availability/Authorization/Observation), EnvironmentService atomic snapshots/streams, and OsPermissionProvider trait.",
+      "aliases": [
+        "cavetto-platform-core",
+        "EnvironmentService"
+      ],
+      "code_refs": [
+        "crates/cavetto-platform-core/src/environment.rs::EnvironmentService",
+        "crates/cavetto-platform-core/src/provider.rs::ProviderRegistry",
+        "crates/cavetto-platform-core/src/permission.rs::OsPermissionProvider"
+      ]
     },
     {
       "id": "CMP-CAVETTO-CORE",
@@ -588,7 +964,21 @@
         "crates/cavetto-core/src/storage.rs",
         "crates/cavetto-core/src/tasks.rs"
       ],
-      "summary": "Trusted package verification, dependency resolution, migration, Three-Space Storage Container (System, App Sandbox, Cavetto Home), tiered uninstall, isolated task queues, scoped operations and resources, save receipts and presentation ownership."
+      "summary": "Trusted package verification, dependency resolution, migration, Three-Space Storage Container (System, App Sandbox, Cavetto Home), tiered uninstall, isolated task queues, scoped operations and resources, save receipts and presentation ownership.",
+      "aliases": [
+        "cavetto-core",
+        "Core",
+        "SourceGeneration",
+        "Three-Space Storage"
+      ],
+      "code_refs": [
+        "crates/cavetto-core/src/lib.rs::Core",
+        "crates/cavetto-core/src/execution.rs::SourceGeneration",
+        "crates/cavetto-core/src/storage.rs::StorageSpaces",
+        "crates/cavetto-core/src/exchange.rs::Operation",
+        "crates/cavetto-core/src/presentation.rs::Presentation",
+        "crates/cavetto-core/src/tasks.rs::SaveReceipt"
+      ]
     },
     {
       "id": "CMP-FOUNDATION",
@@ -601,7 +991,15 @@
         "apps/foundation/src/feed.rs",
         "apps/foundation/src/lib.rs"
       ],
-      "summary": "Bundled Feed Reader, Staging Board and File Manager with two layout choices."
+      "summary": "Bundled Feed Reader, Staging Board and File Manager with two layout choices.",
+      "aliases": [
+        "apps/foundation",
+        "Reading Desk"
+      ],
+      "code_refs": [
+        "apps/foundation/src/lib.rs::Workspace",
+        "apps/foundation/src/feed.rs::Article"
+      ]
     },
     {
       "id": "CMP-DESKTOP-WORKSPACE",
@@ -633,7 +1031,14 @@
         "crates/cavetto-desktop-host/src/widgets.rs",
         "crates/cavetto-desktop-host/src/video/cast.py"
       ],
-      "summary": "Linux GPUI shell, six trusted applications, shared library, private state and explicit transfers."
+      "summary": "Linux GPUI shell, six trusted applications, shared library, private state and explicit transfers.",
+      "aliases": [
+        "cavetto-desktop-host",
+        "Desktop Workspace (Transitional)"
+      ],
+      "code_refs": [
+        "crates/cavetto-desktop-host/src/board.rs::Content"
+      ]
     },
     {
       "id": "CMP-CAVETTO-SPIDERMONKEY",
@@ -656,7 +1061,18 @@
         "platforms/web/cavetto-spidermonkey.js",
         "tools/build-core-web.sh"
       ],
-      "summary": "Runs trusted JS source in thread-owned SpiderMonkey contexts, delivers input to transactional Scenes and supports a dedicated WASI Worker."
+      "summary": "Runs trusted JS source in thread-owned SpiderMonkey contexts, delivers input to transactional Scenes and supports a dedicated WASI Worker.",
+      "aliases": [
+        "cavetto-spidermonkey",
+        "SpiderMonkey",
+        "mozjs"
+      ],
+      "code_refs": [
+        "crates/cavetto-spidermonkey/src/native.rs::Runtime",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker",
+        "crates/cavetto-spidermonkey/src/debug.rs::DebugControl",
+        "crates/cavetto-spidermonkey/src/lib.rs::Bundle"
+      ]
     },
     {
       "id": "CMP-FOUNDATION-APPS",
@@ -678,7 +1094,16 @@
         "apps/foundation/staging-board.tsx",
         "apps/foundation/welcome.xml"
       ],
-      "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export."
+      "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export.",
+      "aliases": [
+        "cavetto-foundation-host",
+        "Bundled Apps"
+      ],
+      "code_refs": [
+        "crates/cavetto-foundation-host/src/lib.rs::Sources",
+        "crates/cavetto-foundation-host/src/storage.rs::read_feed",
+        "apps/foundation/app.tsx#start"
+      ]
     },
     {
       "id": "CMP-CAVETTO-INSTALL",
@@ -695,7 +1120,17 @@
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs"
       ],
-      "summary": "Shared release authentication, version pins, installation leases, tiered uninstall policies (retain vs delete-app-data preserving Cavetto Home), group signing, staged selection and first-frame recovery."
+      "summary": "Shared release authentication, version pins, installation leases, tiered uninstall policies (retain vs delete-app-data preserving Cavetto Home), group signing, staged selection and first-frame recovery.",
+      "aliases": [
+        "cavetto-install",
+        "Signed Install",
+        "UninstallPolicy"
+      ],
+      "code_refs": [
+        "crates/cavetto-install/src/lib.rs::InstallError",
+        "crates/cavetto-install/src/foundation/registry.rs::UninstallPolicy",
+        "crates/cavetto-dev-cli/src/release.rs::Command"
+      ]
     }
   ],
   "contracts": [
@@ -704,12 +1139,31 @@
       "name": "Cavetto Framework Host Contract — GPUI Implementation",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
+      "path": "docs/specs/scene-and-host.md",
       "version": "0.1",
       "summary": "Portable Host semantics, typed properties, layout/geometry coordinates and event contract; current GPUI mapping.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "Host Contract",
+        "Mutation Protocol",
+        "宿主契约",
+        "Scene Mutation 协议"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-INP",
+        "DOM-FRM",
+        "CTR-UI-BACKEND-ARCH",
+        "CTR-GCP-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/lib.rs::Mutation",
+        "crates/cavetto-scene-mutation/src/lib.rs::Scene",
+        "crates/cavetto-scene-mutation/src/lib.rs::apply_batch",
+        "shared/scene.js#makeNode"
       ]
     },
     {
@@ -717,12 +1171,27 @@
       "name": "GUI Contract Protocol (GCP) 0.1",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/GUI_CONTRACT_SPEC.md",
+      "path": "docs/specs/scene-and-host.md",
       "version": "0.1",
       "summary": "Semantic UI projection and observation model.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1"
+      ],
+      "aliases": [
+        "GCP",
+        "GUI Contract Protocol",
+        "语义投影协议"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-INP",
+        "DOM-OBS",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable"
       ]
     },
     {
@@ -736,6 +1205,17 @@
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-GCP-0.1"
+      ],
+      "aliases": [
+        "GCP Element",
+        "Semantic Element Schema"
+      ],
+      "couplings": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-SNAPSHOT-0.1"
+      ],
+      "code_refs": [
+        "schemas/gcp/0.1/element.schema.json#/$defs/bounds"
       ]
     },
     {
@@ -749,6 +1229,20 @@
       "owner_domain": "DOM-INP",
       "depends_on": [
         "CTR-GCP-0.1"
+      ],
+      "aliases": [
+        "GCP Event",
+        "HostEvent Schema",
+        "事件契约"
+      ],
+      "couplings": [
+        "CTR-GCP-0.1",
+        "DOM-INP",
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "schemas/gcp/0.1/event.schema.json#/properties/type",
+        "crates/cavetto-scene-mutation/src/contract.rs::EventPhase"
       ]
     },
     {
@@ -762,6 +1256,18 @@
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-GCP-ELEMENT-0.1"
+      ],
+      "aliases": [
+        "GCP Snapshot",
+        "Semantic Snapshot",
+        "语义快照"
+      ],
+      "couplings": [
+        "CTR-GCP-0.1",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "code_refs": [
+        "schemas/gcp/0.1/snapshot.schema.json#/properties/revision"
       ]
     },
     {
@@ -775,6 +1281,21 @@
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "aliases": [
+        "OperationResult",
+        "Stage-Aware Receipt",
+        "阶段回执"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-OBS",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "schemas/dev-runtime/0.2/operation-result.schema.json#/properties/operationId",
+        "crates/cavetto-dev-runtime/src/operations.rs::OperationTracker"
       ]
     },
     {
@@ -782,14 +1303,31 @@
       "name": "Cavetto Dev Runtime Design",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/DEV_RUNTIME_DESIGN.md",
+      "path": "docs/specs/dev-runtime-control-plane.md",
       "version": "0.3",
       "summary": "Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol contracts.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1",
-        "CTR-RUNTIME-EVAL",
+        "CTR-SPIDERMONKEY-RUNTIME",
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "DevRuntime",
+        "Dev Runtime Control Plane",
+        "开发运行时"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "DOM-IFC",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore",
+        "crates/cavetto-dev-runtime/src/session.rs::SessionState",
+        "crates/cavetto-dev-runtime/src/protocol.rs::HostDriver"
       ]
     },
     {
@@ -803,6 +1341,21 @@
       "owner_domain": "DOM-TST",
       "depends_on": [
         "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "aliases": [
+        "Scenario IR",
+        "ScenarioResult",
+        "场景脚本"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-DEV",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "schemas/dev-runtime/0.1/scenario-result.schema.json#/properties/scenarioId",
+        "crates/cavetto-dev-runtime/src/scenario.rs::ScenarioOutcome",
+        "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
       ]
     },
     {
@@ -816,6 +1369,18 @@
       "owner_domain": "DOM-OBS",
       "depends_on": [
         "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "aliases": [
+        "EvidenceStatus",
+        "证据状态"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "DOM-TST",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "code_refs": [
+        "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
       ]
     },
     {
@@ -823,11 +1388,25 @@
       "name": "Runtime Evidence Event Catalog",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md",
+      "path": "docs/specs/evidence-replay-and-testing.md",
       "version": "0.1",
       "summary": "Closed envelope and exact payload catalog for Spans, Events, Logs, and Observations.",
       "owner_domain": "DOM-OBS",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Evidence Event Catalog",
+        "运行时事件目录"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "DOM-DEV",
+        "DOM-CAP",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "code_refs": [
+        "schemas/evidence/0.1/event.schema.json#/$defs/sceneCommitted",
+        "schemas/evidence/0.1/event.schema.json#/$defs/capabilityPermissionEvaluated"
+      ]
     },
     {
       "id": "CTR-EVIDENCE-RECORD-0.1",
@@ -838,7 +1417,19 @@
       "version": "0.1",
       "summary": "Common record envelope binding record_kind, event_name, and payload_version.",
       "owner_domain": "DOM-OBS",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "EvidenceRecordEnvelope",
+        "证据信封"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "code_refs": [
+        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
+        "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope"
+      ]
     },
     {
       "id": "CTR-EVIDENCE-SPAN-0.1",
@@ -849,7 +1440,18 @@
       "version": "0.1",
       "summary": "Span lifecycle and invocation payload schema.",
       "owner_domain": "DOM-OBS",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "EvidenceSpan",
+        "调用跨度"
+      ],
+      "couplings": [
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "schemas/evidence/0.1/span.schema.json#/$defs/started",
+        "crates/cavetto-evidence-store/src/store.rs::StoredSpan"
+      ]
     },
     {
       "id": "CTR-EVIDENCE-EVENT-0.1",
@@ -860,7 +1462,18 @@
       "version": "0.1",
       "summary": "Closed evidence event payload variants.",
       "owner_domain": "DOM-OBS",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "EvidenceEvent",
+        "审计事件"
+      ],
+      "couplings": [
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
+        "crates/cavetto-evidence-store/src/store.rs::StoredEvent"
+      ]
     },
     {
       "id": "CTR-EVIDENCE-LOG-0.1",
@@ -871,7 +1484,17 @@
       "version": "0.1",
       "summary": "Structured diagnostic log schema.",
       "owner_domain": "DOM-OBS",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "EvidenceLog",
+        "结构化日志"
+      ],
+      "couplings": [
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "schemas/evidence/0.1/log.schema.json#/properties/severity"
+      ]
     },
     {
       "id": "CTR-EVIDENCE-OBS-0.1",
@@ -882,19 +1505,46 @@
       "version": "0.1",
       "summary": "Bounded point-in-time observation schema.",
       "owner_domain": "DOM-OBS",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Observation",
+        "Frame Observation",
+        "帧观测"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "DOM-TST",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "code_refs": [
+        "schemas/evidence/0.1/observation.schema.json#/properties/observation_id"
+      ]
     },
     {
       "id": "CTR-EVIDENCE-STORE",
       "name": "Persistent Evidence Store Design",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md",
+      "path": "docs/specs/evidence-replay-and-testing.md",
       "version": "0.2",
       "summary": "SQLite local store ownership, multi-process fencing, DB0-DB5 lifecycle.",
       "owner_domain": "DOM-OBS",
       "depends_on": [
         "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "aliases": [
+        "SqliteEvidenceStore",
+        "Evidence Store",
+        "证据库"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "DOM-DEV",
+        "DOM-TST"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore",
+        "crates/cavetto-evidence-store/src/store.rs::TestRunRecord"
       ]
     },
     {
@@ -902,13 +1552,31 @@
       "name": "Remote Debugging Design",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/REMOTE_DEBUGGING_DESIGN.md",
+      "path": "docs/specs/dev-runtime-control-plane.md",
       "version": "0.1",
       "summary": "Interactive pause controller, remote leases, and MCP Streamable HTTP endpoint.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-DEV-RUNTIME-DESIGN",
-        "CTR-RUNTIME-EVAL"
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "aliases": [
+        "Remote Debugging",
+        "Scope Debugger",
+        "远程调试",
+        "MCP Endpoint"
+      ],
+      "couplings": [
+        "DOM-IFC",
+        "DOM-DEV",
+        "DOM-FRM",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-mcp/src/lib.rs::handle_mcp_jsonrpc",
+        "crates/cavetto-dev-mcp/src/lib.rs::RemoteEndpointConfig",
+        "crates/cavetto-dev-runtime/src/debugger.rs::DebugPauseController",
+        "crates/cavetto-spidermonkey/src/debug.rs::DebugControl"
       ]
     },
     {
@@ -920,7 +1588,22 @@
       "version": "1",
       "summary": "Authoritative target matrix: supported targets, SpiderMonkey target pins and prebuilt sources, and unsupported target exclusions.",
       "owner_domain": "DOM-PLT",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Matrix Spec",
+        "Six-Platform Matrix",
+        "六端矩阵"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "DOM-IFC",
+        "DOM-FRM"
+      ],
+      "code_refs": [
+        "tools/matrix_spec.json#/targets",
+        "tools/verify_package.py::main",
+        "tools/collect_standard_baseline.py::main"
+      ]
     },
     {
       "id": "CTR-BROWSER-BENCH-V1",
@@ -931,7 +1614,18 @@
       "version": "1",
       "summary": "Schema for Chrome/Firefox/Safari Native-JS vs Hermes-WASM-HBC + Native Hermes reference across B1-B4 and T5 stress limits.",
       "owner_domain": "DOM-PLT",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Browser Benchmark Schema",
+        "Web 基准"
+      ],
+      "couplings": [
+        "DOM-PLT"
+      ],
+      "code_refs": [
+        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics",
+        "tools/collect_perf_baseline.py::main"
+      ]
     },
     {
       "id": "CTR-DOCS-CATALOG-0.1",
@@ -942,7 +1636,20 @@
       "version": "0.1",
       "summary": "Single structured source of truth schema for Domains, Components, Contracts, and Features.",
       "owner_domain": "DOM-IFC",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Catalog Schema",
+        "Traceability Validator",
+        "目录与溯源校验"
+      ],
+      "couplings": [
+        "DOM-IFC"
+      ],
+      "code_refs": [
+        "schemas/docs/0.1/catalog.schema.json#/$defs/feature",
+        "tools/docs_catalog.py::query_trace",
+        "tools/docs_catalog.py::verify_code_ref"
+      ]
     },
     {
       "id": "CTR-UIK-ARCH-0.1",
@@ -955,6 +1662,19 @@
       "owner_domain": "DOM-UIK",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1"
+      ],
+      "aliases": [
+        "UI Kit Architecture",
+        "Design Tokens",
+        "组件库架构"
+      ],
+      "couplings": [
+        "DOM-UIK",
+        "DOM-SCN"
+      ],
+      "code_refs": [
+        "packages/ui-kit/tokens.ts#themes",
+        "packages/ui-kit/registry.json#/components"
       ]
     },
     {
@@ -969,6 +1689,21 @@
       "depends_on": [
         "CTR-UIK-ARCH-0.1",
         "CTR-UIK-PRIM-0.1"
+      ],
+      "aliases": [
+        "UI Kit Adaptation",
+        "Solid UI Kit",
+        "组件适配契约"
+      ],
+      "couplings": [
+        "DOM-UIK",
+        "DOM-FRM",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/base.tsx#Button",
+        "packages/ui-kit/solid/overlays.tsx#Dialog",
+        "packages/ui-kit/solid/data_content.tsx#DataTable"
       ]
     },
     {
@@ -983,6 +1718,19 @@
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1",
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "Native Primitives",
+        "原生图元契约"
+      ],
+      "couplings": [
+        "DOM-UIK",
+        "DOM-SCN",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree"
       ]
     },
     {
@@ -994,30 +1742,71 @@
       "version": "0.1",
       "summary": "Reproducible upstream selection, pinning, source provenance, licensing and update policy.",
       "owner_domain": "DOM-UIK",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "shadcn Baseline",
+        "上游基线"
+      ],
+      "couplings": [
+        "DOM-UIK"
+      ],
+      "code_refs": [
+        "docs/ui-kit/baseline-pin.json#/commit"
+      ]
     },
     {
       "id": "CTR-PLATFORM-NATIVE-API",
       "name": "Platform Native API & Capability Permission Contract",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/PLATFORM_NATIVE_API_DESIGN.md",
+      "path": "docs/specs/capability-and-platform.md",
       "version": "0.1",
       "summary": "Host-first native OS API design, unified Rust Capability Registry, Dynamic Permission Engine, honest unsupported hardware probing, async prompt/stream handles, and AppLifecyclePhase synchronization.",
       "owner_domain": "DOM-CAP",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Platform Native API",
+        "AppGateway",
+        "Capability Gateway",
+        "能力网关",
+        "动态权限"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-ECO",
+        "DOM-OBS",
+        "CTR-NETWORK-GATEWAY"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway",
+        "crates/cavetto-capability-gateway/src/permission.rs::PermissionState",
+        "crates/cavetto-capability-gateway/src/permission.rs::CapabilityDescriptor"
+      ]
     },
     {
       "id": "CTR-NETWORK-GATEWAY",
       "name": "Cavetto Network Gateway Boundary",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/NETWORK_GATEWAY_DESIGN.md",
+      "path": "docs/specs/capability-and-platform.md",
       "version": "0.1",
       "summary": "Controlled HTTP/HTTPS application egress gateway with default-deny URL scopes, redirect re-authorization, loopback/SSRF isolation, and capability audit logging.",
       "owner_domain": "DOM-CAP",
       "depends_on": [
         "CTR-PLATFORM-NATIVE-API"
+      ],
+      "aliases": [
+        "NetworkGateway",
+        "网络网关",
+        "Scoped HTTP"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/network.rs::NetworkGateway",
+        "crates/cavetto-capability-gateway/src/network.rs::HttpRequestSpec"
       ]
     },
     {
@@ -1025,12 +1814,37 @@
       "name": "In-Program Application Ecosystem Architecture",
       "kind": "spec",
       "status": "draft",
-      "path": "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+      "path": "docs/rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
       "version": "0.1",
       "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition.",
       "owner_domain": "DOM-ECO",
       "depends_on": [
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "Application Ecosystem",
+        "Three-Space Storage",
+        "Generation",
+        "Desktop Workspace",
+        "应用生态",
+        "三空间存储",
+        "代次"
+      ],
+      "couplings": [
+        "DOM-ECO",
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-SCN",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-core/src/lib.rs::Core",
+        "crates/cavetto-core/src/execution.rs::SourceGeneration",
+        "crates/cavetto-core/src/storage.rs::StorageSpaces",
+        "crates/cavetto-core/src/exchange.rs::Operation",
+        "crates/cavetto-core/src/presentation.rs::Presentation",
+        "crates/cavetto-install/src/foundation/registry.rs::UninstallPolicy"
       ]
     },
     {
@@ -1038,13 +1852,35 @@
       "name": "Cavetto Motion Runtime & DevTools Architecture",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md",
+      "path": "docs/specs/motion.md",
       "version": "0.2",
       "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1",
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "Motion",
+        "PresentationProxy",
+        "MotionClock",
+        "动画引擎",
+        "表现代理"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-DEV",
+        "DOM-TST",
+        "DOM-OBS",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/clock.rs::MotionClock",
+        "crates/cavetto-motion/src/domain.rs::PresentationProxy",
+        "crates/cavetto-motion/src/solver.rs::step_analytical_spring",
+        "crates/cavetto-motion/src/inspector.rs::MotionGraphView",
+        "packages/ui-kit/solid/motion.tsx#MotionGroup"
       ]
     },
     {
@@ -1056,31 +1892,48 @@
       "version": "0.1",
       "summary": "Apple-grounded fluid spring dynamics ((duration, bounce) analytic model), smooth/snappy/bouncy/interactive presets, inertial decay, interruption continuity, and reduced-motion rules.",
       "owner_domain": "DOM-UIK",
-      "depends_on": []
-    },
-    {
-      "id": "CTR-RUNTIME-EVAL",
-      "name": "Cavetto Runtime Dynamic Eval & Execution Boundary",
-      "kind": "spec",
-      "status": "accepted",
-      "path": "docs/CAVETTO_RUNTIME_EVAL_DESIGN.md",
-      "version": "0.1",
-      "summary": "Frozen Cavetto Runtime boundary for Full Hermes VM across all 6 targets, host eval_source vs default-off withEnableEval, two-tier SceneRuntime/EvalRuntime isolation, heap bounds, and honest timeout semantics.",
-      "owner_domain": "DOM-FRM",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "Motion Tokens",
+        "PhysicalSpring",
+        "动效令牌"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-UIK",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/tokens.rs::PhysicalSpring"
+      ]
     },
     {
       "id": "CTR-REPLAY-0.1",
       "name": "Deterministic Recording & Time-Travel Debugging",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
+      "path": "docs/specs/evidence-replay-and-testing.md",
       "version": "0.1",
       "summary": "Recording manifest and deterministic input boundary, ordered segment journal, fresh-target replay, logical cursor, divergence and immutable branch semantics.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-EVIDENCE-STORE"
+      ],
+      "aliases": [
+        "Deterministic Replay",
+        "Time Travel",
+        "时间旅行回放"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "DOM-OBS",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession",
+        "crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps"
       ]
     },
     {
@@ -1088,13 +1941,28 @@
       "name": "Test Coverage & Generative Testing",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "path": "docs/specs/evidence-replay-and-testing.md",
       "version": "0.1",
       "summary": "Evidence-derived Coverage Ledger, first-party Redux Toolkit state adapter, property/model testing, mutation testing, combinatorial testing and Agent-guided gap closure.",
       "owner_domain": "DOM-TST",
       "depends_on": [
         "CTR-DEBUG-FIRST-TEST-0.1",
         "CTR-REPLAY-0.1"
+      ],
+      "aliases": [
+        "CoverageLedger",
+        "Generative Testing",
+        "Redux Adapter",
+        "行为覆盖率"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-DEV",
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger",
+        "packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware"
       ]
     },
     {
@@ -1102,13 +1970,29 @@
       "name": "Live Development Session Contract",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "path": "docs/specs/dev-runtime-control-plane.md",
       "version": "0.1",
       "summary": "Live Dev Session ownership and identity, interactive Agent debugging, shared Test Run context, and typed live-development operations.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-DEV-RUNTIME-DESIGN",
-        "CTR-RUNTIME-EVAL"
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "aliases": [
+        "Live Development",
+        "Artifact Reload",
+        "热更新",
+        "实时开发"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-APP-UPDATE-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore",
+        "crates/cavetto-dev-host/src/sm_host.rs::load_bundle"
       ]
     },
     {
@@ -1116,12 +2000,23 @@
       "name": "Runtime Intervention Contract",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "path": "docs/specs/dev-runtime-control-plane.md",
       "version": "0.1",
       "summary": "Provider/Store state edits, scoped Fixture/Stub/Fake/Mock/Spy/Fault interventions, provenance, authorization, readback, expiry and guarded rollback.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-LIVE-DEV-0.1"
+      ],
+      "aliases": [
+        "Runtime Intervention",
+        "运行时干预"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/intervention.rs::InterventionScope"
       ]
     },
     {
@@ -1129,13 +2024,29 @@
       "name": "Application Update Protocol",
       "kind": "protocol",
       "status": "accepted",
-      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "path": "docs/specs/dev-runtime-control-plane.md",
       "version": "0.1",
       "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-LIVE-DEV-0.1",
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "Application Update Protocol",
+        "UpdateManager",
+        "Artifact Update",
+        "应用热更新协议"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-ECO",
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/update.rs::UpdateManager",
+        "crates/cavetto-core/src/execution.rs::SourceGeneration"
       ]
     },
     {
@@ -1143,12 +2054,25 @@
       "name": "Debug-First Testing Standard",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
+      "path": "docs/specs/evidence-replay-and-testing.md",
       "version": "0.1",
       "summary": "Repository-wide standard for source-controlled, inspectable and reproducible tests that preserve first-failure evidence and promote regressions.",
       "owner_domain": "DOM-TST",
       "depends_on": [
         "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "aliases": [
+        "Debug-First Testing",
+        "Durable Test Suite",
+        "诊断优先测试"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine",
+        "crates/cavetto-dev-runtime/src/test_control.rs::FaultRule"
       ]
     },
     {
@@ -1156,36 +2080,52 @@
       "name": "Test Run and Step Execution Contract",
       "kind": "protocol",
       "status": "accepted",
-      "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
+      "path": "docs/specs/evidence-replay-and-testing.md",
       "version": "0.1",
       "summary": "Test Run/Attempt/Step identities, source mapping, explicit barriers, receipts, pause/inspect/resume, failure evidence and retry semantics.",
       "owner_domain": "DOM-TST",
       "depends_on": [
         "CTR-DEBUG-FIRST-TEST-0.1"
+      ],
+      "aliases": [
+        "TestRunEngine",
+        "测试运行协议"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "CTR-DEBUG-FIRST-TEST-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine"
       ]
-    },
-    {
-      "id": "CTR-HERMES-MAINTENANCE-PLAN",
-      "name": "Cavetto Hermes Runtime Maintenance Plan",
-      "kind": "spec",
-      "status": "accepted",
-      "path": "docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md",
-      "version": "0.1",
-      "summary": "Self-maintenance architecture, engine sys ownership, six-platform artifact consistency, and P0-P5 migration plan.",
-      "owner_domain": "DOM-FRM",
-      "depends_on": []
     },
     {
       "id": "CTR-GPUI-UPSTREAM-PLAN",
       "name": "GPUI Upstream Integration & Renderer Extension Plan",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md",
+      "path": "docs/specs/gpui-backend.md",
       "version": "0.1",
       "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "GPUI Upstream Pin",
+        "EX-GPUI-UPSTREAM",
+        "Zed GPUI v1.30.2",
+        "GPUI 补丁治理"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "DOM-SCN",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "code_refs": [
+        "tools/prepare_gpui_source.py::main",
+        "tools/patch_zed_android.py::main",
+        "tools/patch_zed_macos.py::main"
       ]
     },
     {
@@ -1193,13 +2133,29 @@
       "name": "Extensible Platform Integration Architecture",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/PLATFORM_INTEGRATION_ARCHITECTURE.md",
+      "path": "docs/specs/capability-and-platform.md",
       "version": "0.1",
       "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry.",
       "owner_domain": "DOM-CAP",
       "depends_on": [
         "CTR-PLATFORM-NATIVE-API",
         "CTR-UI-BACKEND-ARCH"
+      ],
+      "aliases": [
+        "Platform Integration Core",
+        "EnvironmentService",
+        "OS Permission Boundary",
+        "平台集成架构"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-PLT",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "code_refs": [
+        "crates/cavetto-platform-core/src/environment.rs::EnvironmentService",
+        "crates/cavetto-platform-core/src/provider.rs::ProviderRegistry",
+        "crates/cavetto-platform-core/src/permission.rs::OsPermissionProvider"
       ]
     },
     {
@@ -1215,6 +2171,21 @@
         "CTR-HOST-CONTRACT-0.1",
         "CTR-DEBUG-FIRST-TEST-0.1",
         "CTR-GCP-SNAPSHOT-0.1"
+      ],
+      "aliases": [
+        "Visual Regression Testing",
+        "Golden Frame",
+        "视觉回归"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-OBS",
+        "DOM-SCN",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
+        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
       ]
     },
     {
@@ -1222,14 +2193,33 @@
       "name": "SpiderMonkey Runtime Target Architecture",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/SPIDERMONKEY_RUNTIME_DESIGN.md",
+      "path": "docs/specs/runtime-and-core.md",
       "version": "0.1",
       "summary": "Selected engine, source/Stencil cache, isolation, Rust Host, six-platform execution and authorized debugging; actual replacement requires independent verification.",
       "owner_domain": "DOM-FRM",
       "depends_on": [
-        "CTR-RUNTIME-EVAL",
         "CTR-HOST-CONTRACT-0.1",
         "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "aliases": [
+        "SpiderMonkey",
+        "mozjs",
+        "WASI Worker",
+        "Stencil",
+        "JS 运行时"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-DEV",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "crates/cavetto-spidermonkey/src/native.rs::Runtime",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker",
+        "crates/cavetto-spidermonkey/src/lib.rs::Bundle",
+        "crates/cavetto-spidermonkey/src/debug.rs::DebugControl"
       ]
     },
     {
@@ -1237,11 +2227,31 @@
       "name": "Cavetto UI Backend Architecture Reservation",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/UI_BACKEND_ARCHITECTURE.md",
+      "path": "docs/specs/gpui-backend.md",
       "version": "0.1",
       "summary": "Long-term UI Host extension boundary and delegated execution, capability and observation ownership; GPUI remains sole supported backend, no second implementation scheduled.",
       "owner_domain": "DOM-SCN",
-      "depends_on": []
+      "depends_on": [],
+      "aliases": [
+        "UI Backend",
+        "RootHostView",
+        "GpuiUiBackend",
+        "Backend Autonomy",
+        "UI 后端架构"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-PLT",
+        "DOM-UIK",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d",
+        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView",
+        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend"
+      ]
     }
   ],
   "features": [
@@ -1281,8 +2291,7 @@
       },
       "implemented_by": [],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1",
-        "CTR-RUNTIME-EVAL"
+        "CTR-MATRIX-SPEC-V1"
       ],
       "verified_by": [],
       "evidence": [
@@ -1336,7 +2345,7 @@
       "title": "Svelte 5 Custom Renderer (Deprecated)",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "Retired Svelte 5.59 experimental custom renderer; removed in Solid 2.0 single-framework migration (docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
+      "summary": "Retired Svelte 5.59 experimental custom renderer; removed in Solid 2.0 single-framework migration (docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
       "complexity": "simple",
       "status": {
         "decision": "deprecated",
@@ -1420,16 +2429,29 @@
       ],
       "evidence": [
         "npm run ci (CAVETTO_MUTATION_PROTOCOL_OK, NODE_FRAMEWORK_OK:solid, TS_CONTRACT_AND_PARITY_PASS uikit_components=81)",
-        "docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md"
+        "docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md"
       ],
-      "platforms": "Sole authoritative frontend framework across Linux, Web WASM, macOS, iOS, Windows, and Android."
+      "platforms": "Sole authoritative frontend framework across Linux, Web WASM, macOS, iOS, Windows, and Android.",
+      "aliases": [
+        "Solid 2 Renderer",
+        "SolidJS 2.0",
+        "通用渲染器"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "code_refs": [
+        "renderers/solid.ts#createComponent",
+        "shared/scene.js#makeNode"
+      ]
     },
     {
       "id": "FTR-FRM-005",
       "title": "Vue Custom Renderer Adapter (Deprecated)",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "Retired Vue custom renderer adapter; removed in Solid 2.0 single-framework migration (docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
+      "summary": "Retired Vue custom renderer adapter; removed in Solid 2.0 single-framework migration (docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
       "complexity": "simple",
       "status": {
         "decision": "deprecated",
@@ -1462,7 +2484,7 @@
       "title": "React Reconciler Adapter (Deprecated)",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "Retired React reconciler host-config adapter; removed in Solid 2.0 single-framework migration (docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
+      "summary": "Retired React reconciler host-config adapter; removed in Solid 2.0 single-framework migration (docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
       "complexity": "simple",
       "status": {
         "decision": "deprecated",
@@ -1577,7 +2599,22 @@
         "10 cargo tests in crates/cavetto-scene-mutation",
         "Run 46936065076"
       ],
-      "platforms": "Platform-independent Rust crate and JS module shared across native, Web/WASM, iOS, and Android."
+      "platforms": "Platform-independent Rust crate and JS module shared across native, Web/WASM, iOS, and Android.",
+      "aliases": [
+        "Scene Mutation Engine",
+        "Transactional Scene",
+        "场景变更引擎"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-INP",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/lib.rs::Mutation",
+        "crates/cavetto-scene-mutation/src/lib.rs::Scene",
+        "crates/cavetto-scene-mutation/src/lib.rs::apply_batch"
+      ]
     },
     {
       "id": "FTR-SCN-002",
@@ -1648,7 +2685,22 @@
         "GitHub Actions Run 47639392930 (5/5 jobs pass, 43/43 standardized cells across Linux/Web/macOS/iOS/Windows/Android x Solid/Svelte/Vue/React + UIKit recorded in benchmarks/results/standard-baseline.json)",
         "GitHub Actions Run 47664606635 (5/5 jobs pass, 24/24 standalone Release packages across all 6 platforms x 4 frameworks recorded in benchmarks/results/perf-baseline.json + benchmarks/results/PERFORMANCE_REPORT.md with Scene CoW & UIKit reactivity parity)"
       ],
-      "platforms": "Zed GPUI v1.30.2 across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web), iOS Simulator Metal (gpui_ios), and Android gpui_android (Vulkan-first / GLES fallback)."
+      "platforms": "Zed GPUI v1.30.2 across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web), iOS Simulator Metal (gpui_ios), and Android gpui_android (Vulkan-first / GLES fallback).",
+      "aliases": [
+        "GPUI Host Renderer",
+        "RootHostView",
+        "GPUI 宿主渲染器"
+      ],
+      "couplings": [
+        "DOM-INP",
+        "DOM-UIK",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView",
+        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree"
+      ]
     },
     {
       "id": "FTR-SCN-003",
@@ -1702,7 +2754,21 @@
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live GPUI BoundsRect layout hit-test via xdotool click)"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android)."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android).",
+      "aliases": [
+        "Geometry Bounds Projection",
+        "Layout Bounds",
+        "几何边界投影"
+      ],
+      "couplings": [
+        "DOM-INP",
+        "DOM-TST",
+        "CTR-GCP-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable",
+        "crates/cavetto-gpui-host-renderer/src/viewport.rs::Viewport"
+      ]
     },
     {
       "id": "FTR-SCN-004",
@@ -1754,7 +2820,21 @@
         "cargo test -p cavetto-scene-mutation (p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection)",
         "python3 tools/e2e/run-xvfb-e2e.py (ui.observe & ui.query GCP 0.1)"
       ],
-      "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets."
+      "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets.",
+      "aliases": [
+        "Semantic Projection",
+        "GCP Snapshot",
+        "语义投影"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "DOM-TST",
+        "CTR-GCP-SNAPSHOT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
+        "schemas/gcp/0.1/snapshot.schema.json#/properties/revision"
+      ]
     },
     {
       "id": "FTR-INP-001",
@@ -1819,7 +2899,21 @@
         "cargo test -p cavetto-spidermonkey --test runtime (live_generations_permissions_jobs_and_failure_recovery)",
         "GitHub Actions Run 47558965029 (XVFB_E2E_PASS, WEB_CHROME_E2E_PASS xdotool, XPLAT_E2E_PASS & XPLAT_REPLAY_20X_PASS macOS/Windows, IOS_E2E_PASS Simulator, ANDROID_E2E_PASS real_input_tap on KVM AVD)"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android)."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android).",
+      "aliases": [
+        "GPUI Event Bridge",
+        "HostEvent",
+        "双向事件桥"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-SCN",
+        "CTR-GCP-EVENT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn"
+      ]
     },
     {
       "id": "FTR-INP-002",
@@ -1906,7 +3000,19 @@
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
         "npm run test:protocol (CAVETTO_MUTATION_PROTOCOL_OK)"
       ],
-      "platforms": "Shared across all four framework adapters."
+      "platforms": "Shared across all four framework adapters.",
+      "aliases": [
+        "Event Listener Lifecycle",
+        "事件监听生命周期"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-SCN"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
+        "shared/scene.js#makeNode"
+      ]
     },
     {
       "id": "FTR-INP-004",
@@ -1956,7 +3062,20 @@
         "python3 tools/e2e/run-xvfb-e2e.py (FrameComplete stage receipt synchronized on RootHostView paint)",
         "DT2/R1.6 clean-break ui.act removal -> host.input/framework.invoke/ui.wait verified across cargo test -p cavetto-dev-runtime (slice2_host_input_framework_invoke_and_ui_wait) and run-web-chrome-e2e.py --all --tls --full-suite"
       ],
-      "platforms": "Shared across native, Web, and mobile GPUI targets."
+      "platforms": "Shared across native, Web, and mobile GPUI targets.",
+      "aliases": [
+        "Flush & Commit Barrier",
+        "提交栅栏"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable"
+      ]
     },
     {
       "id": "FTR-DEV-001",
@@ -2012,7 +3131,21 @@
         "cargo test -p cavetto-dev-runtime",
         "python3 tools/e2e/run-xvfb-e2e.py (controller lease retained across app.reload gen-1->gen-2)"
       ],
-      "platforms": "Core Rust Agent Runtime service."
+      "platforms": "Core Rust Agent Runtime service.",
+      "aliases": [
+        "Runtime Session & Lease",
+        "App Generation Lease",
+        "会话与代次租约"
+      ],
+      "couplings": [
+        "DOM-ECO",
+        "DOM-OBS",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/session.rs::SessionState",
+        "crates/cavetto-dev-runtime/src/session.rs::LeaseRole"
+      ]
     },
     {
       "id": "FTR-DEV-002",
@@ -2059,7 +3192,18 @@
         "cargo test -p cavetto-dev-runtime",
         "python3 tools/e2e/run-xvfb-e2e.py (apiKey redacted to [REDACTED] & stale gen-1 handle rejected)"
       ],
-      "platforms": "Platform-independent Rust Inspection service and JS registration boundary."
+      "platforms": "Platform-independent Rust Inspection service and JS registration boundary.",
+      "aliases": [
+        "Bounded Object Inspector",
+        "受限对象检查器"
+      ],
+      "couplings": [
+        "DOM-IFC",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/inspector.rs::ExpandPage"
+      ]
     },
     {
       "id": "FTR-DEV-003",
@@ -2103,7 +3247,19 @@
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live __cavettoInspectorPublish read & expand)"
       ],
-      "platforms": "Solid 2.0 single-framework inspection across all host targets."
+      "platforms": "Solid 2.0 single-framework inspection across all host targets.",
+      "aliases": [
+        "Solid 2 Inspection Adapter",
+        "Solid 检查适配"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "renderers/solid.ts#createComponent",
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore"
+      ]
     },
     {
       "id": "FTR-DEV-004",
@@ -2147,7 +3303,20 @@
       "evidence": [
         "cargo test -p cavetto-dev-runtime (bounded watch/diff history across generations)"
       ],
-      "platforms": "Shared JS/Rust registration surface."
+      "platforms": "Shared JS/Rust registration surface.",
+      "aliases": [
+        "Debug Providers",
+        "Watch & Diff",
+        "调试观测与差异"
+      ],
+      "couplings": [
+        "DOM-OBS",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/lib.rs::ObserveOptions",
+        "crates/cavetto-dev-runtime/src/lib.rs::QueryCriteria"
+      ]
     },
     {
       "id": "FTR-DEV-005",
@@ -2204,7 +3373,20 @@
         "cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features devtools (includes sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness)",
         "Web Preview bridge reports the scope debugger as UNSUPPORTED_CAPABILITY: the browser SpiderMonkey WASI worker does not expose it"
       ],
-      "platforms": "Opt-in native scope-debug profile; the Cavetto Web Preview bridge reports the scope debugger as UNSUPPORTED_CAPABILITY. Strictly gated by D0/D8 verification and the recorded engine evidence."
+      "platforms": "Opt-in native scope-debug profile; the Cavetto Web Preview bridge reports the scope debugger as UNSUPPORTED_CAPABILITY. Strictly gated by D0/D8 verification and the recorded engine evidence.",
+      "aliases": [
+        "Scope Debugger",
+        "断点与单步调试"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-IFC",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/debugger.rs::DebugPauseController",
+        "crates/cavetto-spidermonkey/src/debug.rs::DebugControl"
+      ]
     },
     {
       "id": "FTR-TST-001",
@@ -2255,7 +3437,18 @@
       "evidence": [
         "cargo test -p cavetto-dev-runtime"
       ],
-      "platforms": "Shared Test Control subsystem."
+      "platforms": "Shared Test Control subsystem.",
+      "aliases": [
+        "Scoped Fixture Lifecycle",
+        "夹具生命周期"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/test_control.rs::DependencyOverride"
+      ]
     },
     {
       "id": "FTR-TST-002",
@@ -2311,7 +3504,20 @@
         "cargo test -p cavetto-dev-runtime (slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap: stateful dev.fake + scriptedResponses; slice9_tier4_r4_r6_r7_stress_gesture_fuzz_shrink_and_matrix: R4 multi-worker compound fault stress & cleanup)",
         "node tools/e2e/run-sdk-and-replay.mjs"
       ],
-      "platforms": "Opt-in development builds only; disabled in release binaries."
+      "platforms": "Opt-in development builds only; disabled in release binaries.",
+      "aliases": [
+        "Dependency Overrides",
+        "Fault Injection",
+        "依赖覆写与故障注入"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/test_control.rs::FaultRule",
+        "crates/cavetto-dev-runtime/src/test_control.rs::DependencyOverride"
+      ]
     },
     {
       "id": "FTR-TST-003",
@@ -2356,7 +3562,18 @@
       "evidence": [
         "cargo test -p cavetto-dev-runtime (dev.hook.install/list/remove target JS function wrapping & reload teardown in slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap)"
       ],
-      "platforms": "Opt-in development builds only."
+      "platforms": "Opt-in development builds only.",
+      "aliases": [
+        "Typed Hooks",
+        "类型化钩子"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore"
+      ]
     },
     {
       "id": "FTR-TST-004",
@@ -2398,7 +3615,17 @@
       "evidence": [
         "cargo test -p cavetto-dev-runtime"
       ],
-      "platforms": "Optional per application."
+      "platforms": "Optional per application.",
+      "aliases": [
+        "Route Provider",
+        "路由控制"
+      ],
+      "couplings": [
+        "DOM-DEV"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore"
+      ]
     },
     {
       "id": "FTR-TST-005",
@@ -2460,7 +3687,21 @@
         "node tools/e2e/run-sdk-and-replay.mjs (20x replay OK)",
         "cargo test -p cavetto-test-sdk"
       ],
-      "platforms": "Shared across CLI, MCP, and Test SDK."
+      "platforms": "Shared across CLI, MCP, and Test SDK.",
+      "aliases": [
+        "Scenario IR",
+        "Scenario Replay",
+        "场景回放"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS",
+        "CTR-DEV-SCENARIO-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/scenario.rs::ScenarioOutcome",
+        "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
+      ]
     },
     {
       "id": "FTR-OBS-001",
@@ -2510,7 +3751,20 @@
         "cargo test -p cavetto-dev-runtime",
         "cargo test -p cavetto-evidence-store"
       ],
-      "platforms": "All Development Runtime builds."
+      "platforms": "All Development Runtime builds.",
+      "aliases": [
+        "Call Tracing",
+        "Evidence Spans",
+        "调用跨度追踪"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "CTR-EVIDENCE-SPAN-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/store.rs::StoredSpan",
+        "schemas/evidence/0.1/span.schema.json#/$defs/started"
+      ]
     },
     {
       "id": "FTR-OBS-002",
@@ -2561,7 +3815,21 @@
         "cargo test -p cavetto-evidence-store",
         "cargo test -p cavetto-test-sdk"
       ],
-      "platforms": "All Development Runtime builds."
+      "platforms": "All Development Runtime builds.",
+      "aliases": [
+        "Structured Logging",
+        "Audit Events",
+        "结构化日志与审计"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-CAP",
+        "CTR-EVIDENCE-EVENT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/store.rs::StoredEvent",
+        "schemas/evidence/0.1/log.schema.json#/properties/severity"
+      ]
     },
     {
       "id": "FTR-OBS-003",
@@ -2622,7 +3890,21 @@
         "cargo test -p cavetto-dev-runtime",
         "cargo test -p cavetto-test-sdk (trace_query spans/events)"
       ],
-      "platforms": "Full UI E2E trace gated by P1/P2 Host Renderer & Event Bridge."
+      "platforms": "Full UI E2E trace gated by P1/P2 Host Renderer & Event Bridge.",
+      "aliases": [
+        "Causal Trace",
+        "Operation Receipts",
+        "因果链与阶段回执"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/operations.rs::OperationTracker",
+        "schemas/dev-runtime/0.2/operation-result.schema.json#/properties/operationId"
+      ]
     },
     {
       "id": "FTR-OBS-004",
@@ -2686,7 +3968,21 @@
         "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)",
         "GitHub Actions Run 47558965029 (IOS_E2E_PASS 1206x2622 Metal screencapture max_stddev 52.15..74.54; ANDROID_E2E_PASS 1920x1200 AVD screencap max_stddev 34.83..48.61)"
       ],
-      "platforms": "Per-target capture capability reported honestly in P9 capability matrix."
+      "platforms": "Per-target capture capability reported honestly in P9 capability matrix.",
+      "aliases": [
+        "Frame Capture",
+        "Observation",
+        "真实帧捕获"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-TST",
+        "CTR-EVIDENCE-OBS-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs::NativeFrameCapture",
+        "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope"
+      ]
     },
     {
       "id": "FTR-OBS-005",
@@ -2762,7 +4058,20 @@
         "GitHub Actions Run 47469291426 (DB5 native_sqlite_wal on Linux/macOS/Windows + web_volatile_memory on 4/4 Web Chrome E2E)",
         "GitHub Actions Run 47558965029 (DB5 verified live across all 6 platforms: native_sqlite_wal on Linux/macOS/Windows, web_opfs_worker + web_volatile_memory reload persistence on Chrome Web, mobile_sandbox_sqlite on iOS Simulator & Android KVM AVD)"
       ],
-      "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9)."
+      "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9).",
+      "aliases": [
+        "SQLite Evidence Store",
+        "证据持久化库"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore",
+        "crates/cavetto-evidence-store/src/store.rs::TestRunRecord"
+      ]
     },
     {
       "id": "FTR-IFC-001",
@@ -2815,7 +4124,19 @@
         "cargo test -p cavetto-dev-runtime",
         "cargo test -p cavetto-dev-mcp"
       ],
-      "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9."
+      "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9.",
+      "aliases": [
+        "Dev Runtime Protocol",
+        "HostDriver",
+        "开发运行时协议"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/protocol.rs::HostDriver"
+      ]
     },
     {
       "id": "FTR-IFC-002",
@@ -2871,7 +4192,20 @@
         "python3 tools/e2e/run-xvfb-e2e.py (cavetto-dev CLI drives full Xvfb E2E)",
         "cargo test -p cavetto-test-sdk (cavetto-dev mcp-stdio subprocess)"
       ],
-      "platforms": "Desktop development hosts."
+      "platforms": "Desktop development hosts.",
+      "aliases": [
+        "cavetto-dev CLI",
+        "Dev CLI"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-cli/src/main.rs::Cli",
+        "crates/cavetto-dev-cli/src/main.rs::Cmd"
+      ]
     },
     {
       "id": "FTR-IFC-003",
@@ -2925,7 +4259,20 @@
         "cargo test -p cavetto-test-sdk",
         "python3 tools/e2e/run-xvfb-e2e.py (--tls /mcp check)"
       ],
-      "platforms": "Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol)."
+      "platforms": "Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol).",
+      "aliases": [
+        "MCP Adapter",
+        "Remote MCP Endpoint",
+        "MCP 接口"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-mcp/src/lib.rs::handle_mcp_jsonrpc",
+        "crates/cavetto-dev-mcp/src/lib.rs::RemoteEndpointConfig"
+      ]
     },
     {
       "id": "FTR-IFC-004",
@@ -2979,14 +4326,28 @@
         "cargo test -p cavetto-test-sdk",
         "node tools/e2e/run-sdk-and-replay.mjs"
       ],
-      "platforms": "Cross-entrypoint conformance verified in D7."
+      "platforms": "Cross-entrypoint conformance verified in D7.",
+      "aliases": [
+        "Test SDK",
+        "CavettoTestClient",
+        "测试 SDK"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-DEV",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "code_refs": [
+        "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient",
+        "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
+      ]
     },
     {
       "id": "FTR-IFC-005",
       "title": "Interactive CI Runner SSH Diagnostics",
       "domain": "DOM-IFC",
       "capability": "Cloud Diagnostics",
-      "summary": "Ephemeral Tailscale + public-key-only native sshd session workflow across macos-15, ubuntu-24.04, ubuntu-24.04-arm, and windows-latest (runbook: docs/SSH_DEBUG_GUIDE.md).",
+      "summary": "Ephemeral Tailscale + public-key-only native sshd session workflow across macos-15, ubuntu-24.04, ubuntu-24.04-arm, and windows-latest (runbook: docs/specs/devtools-and-ci-runbook.md).",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -3016,13 +4377,24 @@
         ".github/workflows/ssh-debug.yml"
       ],
       "evidence": [
-        "docs/SSH_DEBUG_GUIDE.md",
+        "docs/specs/devtools-and-ci-runbook.md",
         "Run 46987028728 (macos-15)",
         "Run 46992486979 (ubuntu-24.04)",
         "Run 46992491684 (ubuntu-24.04-arm)",
         "Run 46992495463 (windows-latest)"
       ],
-      "platforms": "CI diagnostics across macOS, Linux x86_64/arm64, and Windows runners."
+      "platforms": "CI diagnostics across macOS, Linux x86_64/arm64, and Windows runners.",
+      "aliases": [
+        "CI SSH Diagnostics",
+        "SSH 调试"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "code_refs": [
+        "tools/matrix_spec.json#/targets"
+      ]
     },
     {
       "id": "FTR-IFC-006",
@@ -3062,7 +4434,22 @@
         "python3 -m unittest discover -s tools/tests -v (50/50 tests pass)",
         "Governance revision: docs_catalog --generate/--check and 17 catalog unit tests passed on Linux; complete Python tools suite 40 tests, 1 skipped (missing .zed-source)."
       ],
-      "platforms": "Pure Python 3 stdlib tooling running locally and on ubuntu-24.04 CI."
+      "platforms": "Pure Python 3 stdlib tooling running locally and on ubuntu-24.04 CI.",
+      "aliases": [
+        "Feature Catalog",
+        "Traceability Validator",
+        "目录与架构边界校验",
+        "全局追溯"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "code_refs": [
+        "tools/docs_catalog.py::query_trace",
+        "tools/docs_catalog.py::verify_code_ref",
+        "schemas/docs/0.1/catalog.schema.json#/$defs/feature"
+      ]
     },
     {
       "id": "FTR-PLT-001",
@@ -3114,7 +4501,20 @@
       "evidence": [
         "Run 46936065076 (19/19 Release packages verified)"
       ],
-      "platforms": "11 supported build/package targets; windows-arm64 & android-armeabi-v7a explicitly unsupported."
+      "platforms": "11 supported build/package targets; windows-arm64 & android-armeabi-v7a explicitly unsupported.",
+      "aliases": [
+        "Six-Platform Release",
+        "Package Verification",
+        "六端发布校验"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "code_refs": [
+        "tools/verify_package.py::main",
+        "tools/verify_core_targets.py::main"
+      ]
     },
     {
       "id": "FTR-PLT-002",
@@ -3166,10 +4566,23 @@
       ],
       "evidence": [
         "Run 46936065076 (G5 pass; 0/120 >50ms outliers on macOS)",
-        "docs/R07_MACOS_LATENCY_ROOT_CAUSE.md",
+        "docs/evidence/R07_MACOS_LATENCY_ROOT_CAUSE.md",
         "GitHub Actions Run 47558965029 (official Zed v1.30.2 runtime E2E passing on all 6 targets including gpui_ios Simulator & gpui_android KVM AVD + arm64-v8a NDK)"
       ],
-      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device), and Android (arm64-v8a, x86_64 via crates/cavetto-gpui-android-backend)."
+      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device), and Android (arm64-v8a, x86_64 via crates/cavetto-gpui-android-backend).",
+      "aliases": [
+        "Zed GPUI Alignment",
+        "GPUI v1.30.2",
+        "六端 GPUI 对齐"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "code_refs": [
+        "tools/patch_zed_macos.py::main",
+        "tools/patch_zed_android.py::main"
+      ]
     },
     {
       "id": "FTR-PLT-003",
@@ -3215,10 +4628,23 @@
       ],
       "evidence": [
         "Run 46936065076 (arm64-v8a & x86_64 AVD live cells)",
-        "docs/ANDROID_GPUI_PORTING.md",
+        "docs/specs/gpui-backend.md",
         "GitHub Actions Run 47558965029 (P9 Runtime: official Zed v1.30.2 crates/cavetto-gpui-android-backend ANDROID_E2E_PASS 5/5 on KVM Android 35 AVD + arm64-v8a NDK APK; kept distinct from G5 R03 benchmark Run 46936065076)"
       ],
-      "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded."
+      "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded.",
+      "aliases": [
+        "Android GPUI Backend",
+        "AndroidDispatcher",
+        "Android 后端"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "code_refs": [
+        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher",
+        "crates/cavetto-gpui-android-backend/src/android/display.rs::AndroidDisplay"
+      ]
     },
     {
       "id": "FTR-PLT-004",
@@ -3305,7 +4731,22 @@
         "历史（Hermes 时期）：GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)",
         "benchmarks/results/motion-host/README.md — local Linux Chromium and GPUI Host stages, 1,260 paint observations and 42 B4 clicks. No T4 measurement."
       ],
-      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference."
+      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference.",
+      "aliases": [
+        "Layered Benchmark",
+        "T0-T3 Matrix Gate",
+        "性能基线门禁"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-FRM",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "code_refs": [
+        "tools/collect_standard_baseline.py::main",
+        "tools/collect_perf_baseline.py::main",
+        "shared/workload.ts#runBenchmark"
+      ]
     },
     {
       "id": "FTR-PLT-005",
@@ -3350,9 +4791,20 @@
       "evidence": [
         "Run 46970934870",
         "Run 46992482234",
-        "docs/T4_GPU_PRESENT_VALIDATION.md"
+        "docs/evidence/T4_GPU_PRESENT_VALIDATION.md"
       ],
-      "platforms": "Targeted diagnostic probe for macOS Apple Silicon / x86_64 and iOS Simulator."
+      "platforms": "Targeted diagnostic probe for macOS Apple Silicon / x86_64 and iOS Simulator.",
+      "aliases": [
+        "Apple Metal T4 Probe",
+        "Metal 呈现探针"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "code_refs": [
+        "tools/patch_zed_apple_present.py::main"
+      ]
     },
     {
       "id": "FTR-UIK-001",
@@ -3394,7 +4846,17 @@
       "evidence": [
         "docs/ui-kit/baseline-pin.json (65 upstream shadcn-ui/ui files SHA-256 verified against commit f171c8ffcd10316e1133fc176d5c67cbe862c03c)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "shadcn Upstream Baseline",
+        "UI Kit 上游基线"
+      ],
+      "couplings": [
+        "CTR-UIK-UPSTREAM-0.1"
+      ],
+      "code_refs": [
+        "docs/ui-kit/baseline-pin.json#/commit"
+      ]
     },
     {
       "id": "FTR-UIK-002",
@@ -3438,7 +4900,19 @@
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "UI Kit Design System",
+        "Design Tokens",
+        "UI Kit 设计系统"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/tokens.ts#themes"
+      ]
     },
     {
       "id": "FTR-UIK-003",
@@ -3486,7 +4960,19 @@
         "cargo test -p cavetto-scene-mutation",
         "cargo test -p cavetto-gpui-host-renderer"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "GPUI Native UI Primitives",
+        "原生 UI 图元"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree"
+      ]
     },
     {
       "id": "FTR-UIK-004",
@@ -3537,7 +5023,18 @@
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (Avatar PNG + fallback, Slider track, Spinner pulse, Skeleton shimmer)",
         "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "GPUI Base Components",
+        "基础组件"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/base.tsx#Button"
+      ]
     },
     {
       "id": "FTR-UIK-005",
@@ -3588,7 +5085,18 @@
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (10/10 interactive overlays + ActionSheet/BottomSheet + X11 Escape dismissal + Animated/Transition/AnimatedPresence)",
         "python3 tools/e2e/run-xvfb-e2e.py (Dialog/Toast/Tabs overlays & focus)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "GPUI Overlay Components",
+        "浮层与复合组件"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/overlays.tsx#Dialog"
+      ]
     },
     {
       "id": "FTR-UIK-006",
@@ -3638,7 +5146,18 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_79X4_OK & Demo Table/Chart/MessageScroller)",
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (24 Collections/Data + TitleBar/Toolbar/SplitPane/StatusBar/TreeView/SafeArea/TopBar/BottomTabBar)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "GPUI Data Components",
+        "数据与内容组件"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/data_content.tsx#DataTable"
+      ]
     },
     {
       "id": "FTR-UIK-007",
@@ -3679,7 +5198,17 @@
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (79 components verified across Solid, Svelte, Vue, React)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "aliases": [
+        "UI Kit Component Registry",
+        "组件注册表"
+      ],
+      "couplings": [
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/registry.json#/components"
+      ]
     },
     {
       "id": "FTR-UIK-008",
@@ -3732,7 +5261,20 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_81_SOLID_OK & DEMO_CONFORMANCE_OK:solid)",
         "npm run test:ts (TS_CONTRACT_AND_PARITY_PASS uikit_components=81 frameworks=[solid] + redux-fast-check-properties)"
       ],
-      "platforms": "Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer."
+      "platforms": "Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer.",
+      "aliases": [
+        "Solid 2 UI Kit Conformance",
+        "UI Kit 一致性"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-SCN",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "code_refs": [
+        "packages/ui-kit/solid/index.jsx#Button",
+        "apps/uikit-showcase/App.tsx#UIKitShowcaseApp"
+      ]
     },
     {
       "id": "FTR-CAP-001",
@@ -3785,7 +5327,22 @@
         "cargo test -p cavetto-capability-gateway (default_deny_prompt_persistence_revoke_and_lifecycle_cleanup)",
         "python3 tools/e2e/run-xvfb-e2e.py"
       ],
-      "platforms": "Core Rust security kernel implemented first on Linux, then shared across P9 targets."
+      "platforms": "Core Rust security kernel implemented first on Linux, then shared across P9 targets.",
+      "aliases": [
+        "Capability Registry",
+        "Dynamic Permission Engine",
+        "能力注册与动态权限"
+      ],
+      "couplings": [
+        "DOM-ECO",
+        "DOM-OBS",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway",
+        "crates/cavetto-capability-gateway/src/permission.rs::PermissionState",
+        "crates/cavetto-capability-gateway/src/permission.rs::CapabilityDescriptor"
+      ]
     },
     {
       "id": "FTR-CAP-002",
@@ -3830,7 +5387,21 @@
         "cargo test -p cavetto-capability-gateway (network_gateway_enforces_ssrf_and_host_locked_scopes)",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome Fetch Gateway default-deny, SSRF metadata/private IP block, host-locked allow, and 302 redirect-to-private block)"
       ],
-      "platforms": "Linux reqwest gateway and Chrome Fetch adapter verified live; mobile transports use host-locked clients."
+      "platforms": "Linux reqwest gateway and Chrome Fetch adapter verified live; mobile transports use host-locked clients.",
+      "aliases": [
+        "NetworkGateway",
+        "Scope Enforcement",
+        "网络网关"
+      ],
+      "couplings": [
+        "DOM-ECO",
+        "DOM-OBS",
+        "CTR-NETWORK-GATEWAY"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/network.rs::NetworkGateway",
+        "crates/cavetto-capability-gateway/src/network.rs::HttpRequestSpec"
+      ]
     },
     {
       "id": "FTR-CAP-003",
@@ -3889,7 +5460,20 @@
         "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)",
         "GitHub Actions Run 47558965029 (all 6 platforms verified live: Linux/macOS/Windows host backends, Chrome web_opfs_worker + web_volatile_memory + fetch gateway, iOS Simulator & Android KVM AVD mobile_sandbox_sqlite)"
       ],
-      "platforms": "Host-first Linux/macOS/Windows/Chrome Web/iOS Simulator/Android KVM AVD backends verified live across all 6 target profiles."
+      "platforms": "Host-first Linux/macOS/Windows/Chrome Web/iOS Simulator/Android KVM AVD backends verified live across all 6 target profiles.",
+      "aliases": [
+        "Linux Native Capabilities",
+        "Honest Support Probing",
+        "Linux 原生能力"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/linux_host.rs::LinuxStorageAppProvider",
+        "crates/cavetto-capability-gateway/src/native_hosts.rs::StorageAppProvider"
+      ]
     },
     {
       "id": "FTR-SCN-005",
@@ -3955,7 +5539,25 @@
         "UIKIT_CLI_ACCEPTANCE_PASS (shared_element_flip: true, tween_lifecycle: paused/finished/cancelled)",
         "WEB_CHROME_E2E_PASS (5/5 targets: solid, svelte, vue, react, uikit) & XVFB_E2E_PASS"
       ],
-      "platforms": "Verified across Zed GPUI v1.30.2 Native and Chrome WebGL2 WASM (gpui_web) via isomorphic crates/cavetto-motion."
+      "platforms": "Verified across Zed GPUI v1.30.2 Native and Chrome WebGL2 WASM (gpui_web) via isomorphic crates/cavetto-motion.",
+      "aliases": [
+        "Motion Engine",
+        "PresentationProxy",
+        "动效引擎",
+        "表现代理"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-TST",
+        "DOM-OBS",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/clock.rs::MotionClock",
+        "crates/cavetto-motion/src/domain.rs::PresentationProxy",
+        "crates/cavetto-motion/src/solver.rs::step_analytical_spring",
+        "crates/cavetto-motion/src/tokens.rs::PhysicalSpring"
+      ]
     },
     {
       "id": "FTR-OBS-006",
@@ -4006,7 +5608,21 @@
         "cargo test -p cavetto-dev-runtime (3 passed including motion_virtual_clock_profiling_ban_and_report_persistence)",
         "UIKIT_CLI_ACCEPTANCE_PASS (motion.trace + motion.report persisted)"
       ],
-      "platforms": "Shared Runtime Evidence Collector and SQLite Evidence Store."
+      "platforms": "Shared Runtime Evidence Collector and SQLite Evidence Store.",
+      "aliases": [
+        "MotionTrace Evidence",
+        "PresentationSnapshot",
+        "动效轨迹证据"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-DEV",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/inspector.rs::MotionSnapshot",
+        "crates/cavetto-motion/src/mixer.rs::PropertyMixer"
+      ]
     },
     {
       "id": "FTR-DEV-006",
@@ -4058,7 +5674,21 @@
         "cargo test -p cavetto-motion -p cavetto-dev-runtime",
         "UIKIT_CLI_ACCEPTANCE_PASS (motion.graph + motion.evaluate spec_id=uikit-motion-acceptance passed=true)"
       ],
-      "platforms": "In-process Native Host & proxied Web Bridge read-only Motion Inspector."
+      "platforms": "In-process Native Host & proxied Web Bridge read-only Motion Inspector.",
+      "aliases": [
+        "Motion Graph Inspection",
+        "MotionSpec Evaluator",
+        "动效图检查"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-OBS",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/inspector.rs::MotionGraphView",
+        "crates/cavetto-motion/src/inspector.rs::MotionSnapshot"
+      ]
     },
     {
       "id": "FTR-TST-006",
@@ -4107,7 +5737,20 @@
         "cargo test -p cavetto-dev-runtime -p cavetto-gpui-host-renderer (VIRTUAL_CLOCK_PROFILING_FORBIDDEN verified)",
         "UIKIT_CLI_ACCEPTANCE_PASS (virtual_clock_and_trajectory: true)"
       ],
-      "platforms": "Native and Chrome WASM Test Control & Scenario runner."
+      "platforms": "Native and Chrome WASM Test Control & Scenario runner.",
+      "aliases": [
+        "Deterministic Motion Clock",
+        "Trajectory Replay",
+        "确定性动效时钟"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-motion/src/clock.rs::MotionClock",
+        "crates/cavetto-motion/src/clock.rs::ClockMode"
+      ]
     },
     {
       "id": "FTR-IFC-007",
@@ -4155,7 +5798,20 @@
         "cargo test -p cavetto-dev-mcp -p cavetto-test-sdk (3 passed including E2E)",
         "UIKIT_CLI_ACCEPTANCE_PASS (cavetto-dev clock & motion CLI E2E)"
       ],
-      "platforms": "Shared CLI, MCP, and Rust/TS Test SDK."
+      "platforms": "Shared CLI, MCP, and Rust/TS Test SDK.",
+      "aliases": [
+        "Motion CLI & MCP",
+        "动效调试接口"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-DEV",
+        "CTR-MOTION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-cli/src/main.rs::Cmd",
+        "crates/cavetto-motion/src/inspector.rs::MotionGraphView"
+      ]
     },
     {
       "id": "FTR-DEV-007",
@@ -4219,7 +5875,20 @@
         "python3 tools/e2e/run-web-chrome-e2e.py --framework redux --tls",
         "python3 tools/e2e/run-xvfb-e2e.py --framework redux --bundle dist/settings-redux.debug.js --tls"
       ],
-      "platforms": "Initial deterministic application Replay is capability-gated per target. Native instruction-level recording and restorable VM checkpoint support are not implied across desktop, mobile and Web."
+      "platforms": "Initial deterministic application Replay is capability-gated per target. Native instruction-level recording and restorable VM checkpoint support are not implied across desktop, mobile and Web.",
+      "aliases": [
+        "Time-Travel Replay",
+        "Deterministic Recording",
+        "确定性时间旅行回放"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-OBS",
+        "CTR-REPLAY-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession"
+      ]
     },
     {
       "id": "FTR-DEV-008",
@@ -4273,7 +5942,20 @@
         "python3 tools/e2e/run-web-chrome-e2e.py --framework redux --tls",
         "python3 tools/e2e/run-xvfb-e2e.py --framework redux --bundle dist/settings-redux.debug.js --tls"
       ],
-      "platforms": "First-party app adapter for SpiderMonkey-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers."
+      "platforms": "First-party app adapter for SpiderMonkey-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers.",
+      "aliases": [
+        "Redux Toolkit Adapter",
+        "Redux 调试适配"
+      ],
+      "couplings": [
+        "DOM-TST",
+        "DOM-OBS",
+        "CTR-COVERAGE-0.1"
+      ],
+      "code_refs": [
+        "packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware",
+        "apps/settings-redux/store.js#createSettingsReduxApp"
+      ]
     },
     {
       "id": "FTR-TST-007",
@@ -4339,7 +6021,21 @@
         "npm run test:redux",
         "npm run test:mutation (135 killed, 2 timeout, 510 survived, 0 errors -> target/stryker-mutation-report.json)"
       ],
-      "platforms": "Coverage is scoped by supported framework, platform and environment profile. fast-check/StrykerJS/PICT run in language-native test/CI layers, not inside the Runtime."
+      "platforms": "Coverage is scoped by supported framework, platform and environment profile. fast-check/StrykerJS/PICT run in language-native test/CI layers, not inside the Runtime.",
+      "aliases": [
+        "Coverage Ledger",
+        "Generative Testing",
+        "行为覆盖率与生成式测试"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS",
+        "CTR-COVERAGE-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger",
+        "crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps"
+      ]
     },
     {
       "id": "FTR-DEV-009",
@@ -4409,7 +6105,21 @@
         "R1.8 safety verified in cargo test -p cavetto-dev-runtime (slice4_r1_8_through_r1_9_intervention_rollback_revoke_digest_and_ttl): sealed rollback_secrets for redacted fields, TTL auto-prune on list queries, and REVOKE_FAILED visibility on host remove failure.",
         "R2 open dev JS eval/hooks/fakes/reload + DT4.1-4.3 Babel->esbuild chained .jsx sourcemaps & Solid 2.0 component ownership lookup verified in slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap."
       ],
-      "platforms": "Interactive development capabilities are reported honestly per target/profile via session.capabilities (L4 debug.eval_frame active on Native devtools builds; UNSUPPORTED_CAPABILITY on vanilla builds and on the Web Preview bridge)."
+      "platforms": "Interactive development capabilities are reported honestly per target/profile via session.capabilities (L4 debug.eval_frame active on Native devtools builds; UNSUPPORTED_CAPABILITY on vanilla builds and on the Web Preview bridge).",
+      "aliases": [
+        "Live Development",
+        "Runtime Intervention",
+        "实时干预与热开发"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-TST",
+        "CTR-LIVE-DEV-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/intervention.rs::InterventionScope",
+        "crates/cavetto-dev-host/src/sm_host.rs::load_bundle"
+      ]
     },
     {
       "id": "FTR-DEV-010",
@@ -4470,7 +6180,20 @@
         "U0-U5 verified: artifact manifests, reliable Full Reload, __cavettoHmrApply module updates preserving Redux state on Native GPUI & Chrome WASM Worker, and pause-escalation to Full Reload",
         "R1.9 validate/digest integrity verified in cargo test -p cavetto-dev-runtime: non-mutating app.update.validate + SHA-256 verification before reload commit"
       ],
-      "platforms": "Full Reload and Module HMR are declared per target on the Solid 2.0 runtime."
+      "platforms": "Full Reload and Module HMR are declared per target on the Solid 2.0 runtime.",
+      "aliases": [
+        "Application Update Protocol",
+        "Artifact Reload",
+        "应用热更新协议"
+      ],
+      "couplings": [
+        "DOM-FRM",
+        "DOM-ECO",
+        "CTR-APP-UPDATE-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/update.rs::UpdateManager"
+      ]
     },
     {
       "id": "FTR-TST-008",
@@ -4541,7 +6264,21 @@
         "Tier 3 R3/DT5.1-5.2 & R5/DT4/DT5 verified in slice7 & slice8 (long jobs surviving transport timeout/reconnect, configurable budgets, operation.batch, cursor.*, paged artifacts, ui.inspect_node, ui.hit_test_inspect, capture.annotated, diagnostics.query, perf.* with t4=null, flight.*)",
         "Tier 4 R4/R6/R7 verified in slice9 (stress.run compound faults, gesture.trajectory, seeded fuzz.explore, ddmin replay.shrink, and 6-platform L0-L4 platform.matrix)"
       ],
-      "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied."
+      "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied.",
+      "aliases": [
+        "Debug-First Test Run",
+        "Durable Test Suites",
+        "诊断优先测试运行"
+      ],
+      "couplings": [
+        "DOM-DEV",
+        "DOM-OBS",
+        "CTR-DEBUG-FIRST-TEST-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine",
+        "crates/cavetto-dev-runtime/src/jobs.rs::JobManager"
+      ]
     },
     {
       "id": "FTR-FRM-008",
@@ -4572,7 +6309,6 @@
       },
       "implemented_by": [],
       "contracts": [
-        "CTR-HERMES-MAINTENANCE-PLAN",
         "CTR-MATRIX-SPEC-V1"
       ],
       "verified_by": [],
@@ -4611,9 +6347,7 @@
         "related_to": []
       },
       "implemented_by": [],
-      "contracts": [
-        "CTR-HERMES-MAINTENANCE-PLAN"
-      ],
+      "contracts": [],
       "verified_by": [],
       "evidence": [
         "cargo test -p cavetto-hermes-bridge --test conformance (5/5 pass)",
@@ -4667,7 +6401,6 @@
       ],
       "contracts": [
         "CTR-SPIDERMONKEY-RUNTIME",
-        "CTR-RUNTIME-EVAL",
         "CTR-HOST-CONTRACT-0.1",
         "CTR-DEV-RUNTIME-DESIGN"
       ],
@@ -4687,15 +6420,33 @@
         "tools/e2e/run-spidermonkey-cli.py"
       ],
       "evidence": [
-        "docs/CORE_VERIFICATION.zh-CN.md",
-        "docs/CORE_ACTIONS.zh-CN.md",
-        "docs/DEVTOOLS_CLI_ERGONOMICS_LOG.md",
+        "docs/evidence/CORE_VERIFICATION.zh-CN.md",
+        "docs/evidence/CORE_ACTIONS.zh-CN.md",
+        "docs/evidence/DEVTOOLS_CLI_ERGONOMICS_LOG.md",
         "cargo test --locked --features node-compat,devtools --manifest-path crates/cavetto-spidermonkey/Cargo.toml --lib debug::tests",
         "cargo test --locked --features devtools --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness",
-    "docs/evidence/sm5-release-verification.md",
-    "docs/WASI_WORKER_SCOPE_DEBUG_BOUNDARY.md"
+        "docs/evidence/sm5-release-verification.md",
+        "docs/specs/dev-runtime-control-plane.md"
       ],
-      "platforms": "SpiderMonkey development Hosts on Linux, Windows, macOS, Web, Android Emulator and iOS Simulator. Check the evidence for the specific revision and engine. Physical-device and release verification remain open."
+      "platforms": "SpiderMonkey development Hosts on Linux, Windows, macOS, Web, Android Emulator and iOS Simulator. Check the evidence for the specific revision and engine. Physical-device and release verification remain open.",
+      "aliases": [
+        "SpiderMonkey Migration",
+        "mozjs Runtime",
+        "WASI Worker",
+        "JS 引擎迁移"
+      ],
+      "couplings": [
+        "DOM-INP",
+        "DOM-DEV",
+        "DOM-PLT",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-spidermonkey/src/native.rs::Runtime",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker",
+        "crates/cavetto-spidermonkey/src/debug.rs::DebugControl",
+        "crates/cavetto-spidermonkey/src/lib.rs::Bundle"
+      ]
     },
     {
       "id": "FTR-PLT-006",
@@ -4737,7 +6488,19 @@
         "python3 -m unittest discover -s tools/tests -v (test_prepare_gpui_source pass)",
         "python3 tools/prepare_gpui_source.py --fetch --profile base"
       ],
-      "platforms": "Shared source governance across Linux, macOS, Windows, iOS, Android, and Web CI runners."
+      "platforms": "Shared source governance across Linux, macOS, Windows, iOS, Android, and Web CI runners.",
+      "aliases": [
+        "EX-GPUI-UPSTREAM",
+        "GPUI Upstream Pin",
+        "GPUI 上游补丁治理"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "CTR-GPUI-UPSTREAM-PLAN"
+      ],
+      "code_refs": [
+        "tools/prepare_gpui_source.py::main"
+      ]
     },
     {
       "id": "FTR-SCN-006",
@@ -4803,10 +6566,25 @@
         "cargo test --workspace on macOS & Windows CI (metal_g2_g5_compositor_and_blur_parity and dx11_g2_g5_compositor_and_blur_parity pass)",
         "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): all 6 platforms (linux, web, macos, ios, windows, android) + gate2-collect-standard-baseline-and-gate passed green including UIKit tab-compositor-btn + render.stats + render.set_blur_override",
         "python3 -m unittest discover -s tools/tests -v",
-        "docs/GPUI_DONOR_AUDIT_G1.md",
+        "docs/evidence/GPUI_DONOR_AUDIT_G1.md",
         "benchmarks/surface-effects/README.md — Linux software Vulkan, pixel checks and X11 hits across layouts with four animated roots."
       ],
-      "platforms": "Verified across all 6 platforms (`linux`, `web`, `macos`, `ios`, `windows`, `android`): Linux/Android/Web via `gpui_wgpu` (`shaders.wgsl` + `wgpu_renderer.rs`), macOS/iOS via `gpui_apple` Metal (`shaders.metal` + `metal_renderer.rs`, `metal_g2_g5_compositor_and_blur_parity`), and Windows via `gpui_windows` DirectX 11 (`shaders.hlsl` + `directx_renderer.rs`, `dx11_g2_g5_compositor_and_blur_parity`), with `RendererCapabilities::for_host_platform()` enabled and verified live."
+      "platforms": "Verified across all 6 platforms (`linux`, `web`, `macos`, `ios`, `windows`, `android`): Linux/Android/Web via `gpui_wgpu` (`shaders.wgsl` + `wgpu_renderer.rs`), macOS/iOS via `gpui_apple` Metal (`shaders.metal` + `metal_renderer.rs`, `metal_g2_g5_compositor_and_blur_parity`), and Windows via `gpui_windows` DirectX 11 (`shaders.hlsl` + `directx_renderer.rs`, `dx11_g2_g5_compositor_and_blur_parity`), with `RendererCapabilities::for_host_platform()` enabled and verified live.",
+      "aliases": [
+        "GPUI Compositor",
+        "2D Transform",
+        "Backdrop Blur",
+        "合成器与模糊"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::inverse_apply",
+        "crates/cavetto-gpui-host-renderer/src/render_target.rs::RenderPixelFormat"
+      ]
     },
     {
       "id": "FTR-CAP-004",
@@ -4853,7 +6631,23 @@
         "cargo test -p cavetto-platform-core (3/3 pass)",
         "cargo test -p cavetto-capability-gateway (5/5 unit pass)"
       ],
-      "platforms": "Core crates platform-independent; first-wave composed domain providers verified on Linux."
+      "platforms": "Core crates platform-independent; first-wave composed domain providers verified on Linux.",
+      "aliases": [
+        "EnvironmentService",
+        "ProviderRegistry",
+        "OS Permission Boundary",
+        "平台核心边界"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "DOM-ECO",
+        "CTR-PLATFORM-INTEGRATION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-platform-core/src/environment.rs::EnvironmentService",
+        "crates/cavetto-platform-core/src/provider.rs::ProviderRegistry",
+        "crates/cavetto-platform-core/src/permission.rs::OsPermissionProvider"
+      ]
     },
     {
       "id": "FTR-CAP-005",
@@ -4904,7 +6698,19 @@
         "cargo test -p cavetto-dev-runtime",
         "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): 6-platform DomainCapabilityProvider & Standard Runtime Gate passed green across linux, web, macos, ios, windows, and android."
       ],
-      "platforms": "Verified across macOS, Windows, iOS, Android, Linux, and Web in `cargo test --workspace` and CI run 48457867935 (`cavetto-cross-platform-runtime.yml`); physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners."
+      "platforms": "Verified across macOS, Windows, iOS, Android, Linux, and Web in `cargo test --workspace` and CI run 48457867935 (`cavetto-cross-platform-runtime.yml`); physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners.",
+      "aliases": [
+        "Cross-Platform Domain Providers",
+        "跨平台域提供者"
+      ],
+      "couplings": [
+        "DOM-PLT",
+        "CTR-PLATFORM-INTEGRATION-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider",
+        "crates/cavetto-capability-gateway/src/providers.rs::ComposedHostBackend"
+      ]
     },
     {
       "id": "FTR-TST-009",
@@ -4968,7 +6774,22 @@
         "cargo test -p cavetto-gpui-host-renderer --test visual_golden (per-OS Linux Vulkan Lavapipe, macOS Metal, and Windows DX12 WARP calibration + button-card/confirm-dialog Goldens)",
         "python3 tools/e2e/verify-devtools-convergence.py --profile debug (live host offscreen/annotated capture, golden.diff, inspect-node, hit-test, perf.snapshot with t4=null, dev.eval, and 6-platform matrix)"
       ],
-      "platforms": "Per-OS headless WGPU Golden baselines verified on Linux (Lavapipe), macOS (Metal), and Windows (DX12 WARP) plus live host convergence E2E and Web canvas readback."
+      "platforms": "Per-OS headless WGPU Golden baselines verified on Linux (Lavapipe), macOS (Metal), and Windows (DX12 WARP) plus live host convergence E2E and Web canvas readback.",
+      "aliases": [
+        "Visual Regression Testing",
+        "Golden Frame",
+        "视觉回归测试"
+      ],
+      "couplings": [
+        "DOM-SCN",
+        "DOM-OBS",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "code_refs": [
+        "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
+        "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
+        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
+      ]
     },
     {
       "id": "FTR-ECO-001",
@@ -5023,7 +6844,24 @@
       "evidence": [
         "benchmarks/panel-cost/README.md — controlled one- and twenty-placement diagnostics, eight isolated provider identities in the larger case."
       ],
-      "platforms": "Linux desktop and headless tests with trusted bundled Rust applications. No JS engine, hardware or six-platform acceptance inferred."
+      "platforms": "Linux desktop and headless tests with trusted bundled Rust applications. No JS engine, hardware or six-platform acceptance inferred.",
+      "aliases": [
+        "Reading Desk",
+        "Three Trusted Applications",
+        "阅读桌",
+        "三应用协作"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-SCN",
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-core/src/lib.rs::Core",
+        "crates/cavetto-core/src/exchange.rs::Operation",
+        "crates/cavetto-core/src/presentation.rs::Presentation",
+        "crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway"
+      ]
     },
     {
       "id": "FTR-ECO-002",
@@ -5075,7 +6913,21 @@
       "evidence": [
         "Local GPUI on Linux with Xvfb and Mesa. The workspace, Home, inspection, Files, libraries and video test scripts verify application workflows using isolated fixtures."
       ],
-      "platforms": "Linux with GPUI, Xvfb, Mesa and trusted Rust bindings. Playback needs mpv. Physical outputs and other platforms require separate verification."
+      "platforms": "Linux with GPUI, Xvfb, Mesa and trusted Rust bindings. Playback needs mpv. Physical outputs and other platforms require separate verification.",
+      "aliases": [
+        "Desktop Workspace",
+        "Bundled Apps",
+        "桌面工作区"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-SCN",
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-core/src/package.rs::Feature",
+        "crates/cavetto-desktop-host/src/board.rs::Content"
+      ]
     },
     {
       "id": "FTR-ECO-003",
@@ -5136,10 +6988,31 @@
         "tools/e2e/foundation_references.py"
       ],
       "evidence": [
-        "docs/CORE_VERIFICATION.zh-CN.md",
-        "docs/CORE_ACTIONS.zh-CN.md"
+        "docs/evidence/CORE_VERIFICATION.zh-CN.md",
+        "docs/evidence/CORE_ACTIONS.zh-CN.md"
       ],
-      "platforms": "SpiderMonkey development Hosts on Linux, Windows, macOS, Web, Android Emulator and iOS Simulator. Check the evidence for the specific revision and engine. Physical-device and release verification remain open."
+      "platforms": "SpiderMonkey development Hosts on Linux, Windows, macOS, Web, Android Emulator and iOS Simulator. Check the evidence for the specific revision and engine. Physical-device and release verification remain open.",
+      "aliases": [
+        "Article Save",
+        "Three-Space Storage",
+        "SourceGeneration",
+        "三空间存储",
+        "代次",
+        "文章保存"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-SCN",
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-core/src/tasks.rs::SaveReceipt",
+        "crates/cavetto-core/src/storage.rs::StorageSpaces",
+        "crates/cavetto-core/src/execution.rs::SourceGeneration",
+        "crates/cavetto-foundation-host/src/storage.rs::read_feed",
+        "crates/cavetto-scene-mutation/src/surface.rs::WebSurfaces"
+      ]
     },
     {
       "id": "FTR-ECO-004",
@@ -5185,10 +7058,28 @@
         "tools/verify_core_targets.py"
       ],
       "evidence": [
-        "docs/CORE_VERIFICATION.zh-CN.md",
-        "docs/CORE_ACTIONS.zh-CN.md"
+        "docs/evidence/CORE_VERIFICATION.zh-CN.md",
+        "docs/evidence/CORE_ACTIONS.zh-CN.md"
       ],
-      "platforms": "Signed Foundation application releases on Linux, Windows, macOS and Web. Mobile development packages use embedded sources."
+      "platforms": "Signed Foundation application releases on Linux, Windows, macOS and Web. Mobile development packages use embedded sources.",
+      "aliases": [
+        "Signed Install",
+        "Rollback",
+        "UninstallPolicy",
+        "签名安装与回滚"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-install/src/foundation/registry.rs::UninstallPolicy",
+        "crates/cavetto-install/src/foundation/registry.rs::stage",
+        "crates/cavetto-install/src/foundation/registry.rs::rollback",
+        "crates/cavetto-core/src/install.rs::InstallStore",
+        "crates/cavetto-dev-cli/src/release.rs::Command"
+      ]
     }
   ]
 }

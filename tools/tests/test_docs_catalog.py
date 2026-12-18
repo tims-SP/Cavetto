@@ -168,13 +168,13 @@ class TestDocsCatalog(unittest.TestCase):
 
     def test_impact_returns_direct_edges_not_transitive_closure(self):
         cat = self._load_repo_catalog()
-        impact = docs_catalog.query_impact(cat, "CTR-RUNTIME-EVAL")
+        impact = docs_catalog.query_impact(cat, "CTR-SPIDERMONKEY-RUNTIME")
         ids = {c["id"] for c in impact["direct_contract_consumers"]}
         self.assertIn("CTR-LIVE-DEV-0.1", ids)
         self.assertNotIn("CTR-APP-UPDATE-0.1", ids)
         self.assertNotIn("CTR-UIK-ARCH-0.1", ids)
         self.assertEqual({f["id"] for f in impact["direct_feature_consumers"]}, {
-            f["id"] for f in cat["features"] if "CTR-RUNTIME-EVAL" in f["contracts"]
+            f["id"] for f in cat["features"] if "CTR-SPIDERMONKEY-RUNTIME" in f["contracts"]
         })
 
     def test_unknown_context_id_fails(self):
@@ -608,6 +608,37 @@ class TestDocsCatalog(unittest.TestCase):
         files = docs_catalog.collect_repo_markdown_files(REPO_ROOT)
         count = docs_catalog.check_mermaid_blocks(REPO_ROOT, files)
         self.assertGreaterEqual(count, 4)
+
+    def test_verify_code_ref_validates_symbols_and_json_pointers(self):
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "renderers/solid.ts#createComponent", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "tools/docs_catalog.py::query_trace", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/feature", context="test")
+        with self.assertRaises(ValueError):
+            docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::NoSuchSymbol", context="test")
+        with self.assertRaises(ValueError):
+            docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/missing", context="test")
+
+    def test_query_trace_resolves_alias_feature_and_reverse_file_path(self):
+        cat = self._load_repo_catalog()
+        by_alias = docs_catalog.query_trace(cat, REPO_ROOT, "三空间存储")
+        self.assertIn("FTR-ECO-003", [f["id"] for f in by_alias["features"]])
+        self.assertTrue(any("StorageSpaces" in r for r in by_alias["code_refs"]))
+
+        by_file = docs_catalog.query_trace(cat, REPO_ROOT, "crates/cavetto-core/src/storage.rs")
+        self.assertIn("DOM-ECO", [d["id"] for d in by_file["domains"]])
+        self.assertIn("CMP-CAVETTO-CORE", [c["id"] for c in by_file["components"]])
+        self.assertIn("FTR-ECO-003", [f["id"] for f in by_file["features"]])
+
+    def test_active_repo_features_have_aliases_and_code_refs(self):
+        cat = self._load_repo_catalog()
+        missing = [
+            f["id"]
+            for f in cat["features"]
+            if f["status"]["decision"] != "deprecated"
+            and (not f.get("aliases") or not f.get("code_refs"))
+        ]
+        self.assertEqual(missing, [])
 
 
 if __name__ == "__main__":

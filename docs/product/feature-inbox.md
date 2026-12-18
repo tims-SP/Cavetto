@@ -15,11 +15,11 @@ Upper-layer candidates outside the Runtime eval contract: TypeScript compiler/an
 
 ### Responsiveness architecture and validation (cross-domain)
 
-See [Cavetto Responsiveness Architecture Research](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md). R6-C1 through R6-C7 and the [R7 handoff](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) are complete. The research maps 13 findings to 20 scenarios. [Local implementation and evidence](../RESPONSIVENESS_IMPLEMENTATION.md) covers the scenarios. Subsequent engineering work includes [Scene publication](../../crates/cavetto-scene-mutation/examples/publication.rs), [Host interaction](../../crates/cavetto-dev-host/tests/renderer_responsiveness.rs), [worker isolation](../../crates/cavetto-dev-host/tests/responsiveness.rs) and [Motion workloads](../../benchmarks/results/motion-host/README.md). Keep physical display latency and engine migration separate from these local results.
+See [Cavetto Responsiveness Architecture Research](../research/RESPONSIVENESS_ARCHITECTURE_RESEARCH.md). R6-C1 through R6-C7 and the [R7 handoff](../research/RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) are complete. The research maps 13 findings to 20 scenarios. [Local implementation and evidence](../evidence/RESPONSIVENESS_IMPLEMENTATION.md) covers the scenarios. Subsequent engineering work includes [Scene publication](../../crates/cavetto-scene-mutation/examples/publication.rs), [Host interaction](../../crates/cavetto-dev-host/tests/renderer_responsiveness.rs), [worker isolation](../../crates/cavetto-dev-host/tests/responsiveness.rs) and [Motion workloads](../../benchmarks/results/motion-host/README.md). Keep physical display latency and engine migration separate from these local results.
 
 ### GPUI Rendering & Visual Effects (DOM-SCN)
 
-See [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md).
+See [Cavetto Rendering Capability & Visual Effects Roadmap](../specs/scene-and-host.md).
 
 Implementation references are consolidated in the roadmap: [GPUI-CE](https://github.com/gpui-ce/gpui-ce) for Scene filter boundaries, offscreen subtree isolation and backdrop filtering; [Sonora GPUI](https://github.com/sonorahq/gpui) for blur strategies, neighboring-layer merging, paint-only transforms and offscreen resource reuse; and the pinned [Zed GPUI v1.30.2](https://github.com/zed-industries/zed/tree/v1.30.2/crates/gpui) as the compatibility baseline. The roadmap records source-level findings, per-task difficulty, feasibility, limitations and acceptance evidence. These are reference implementations, not dependencies approved for wholesale replacement. This is a candidate task group owned by `DOM-SCN`; `DOM-UIK` consumes the resulting Host capabilities. Already-promoted capabilities are tracked in the catalog; only distinct remaining gaps are candidates.
 
@@ -31,7 +31,7 @@ The completed M0/G1 audit is historical evidence. Check FTR-SCN-006 and the road
 
 ### Motion Engine & DevTools Motion
 
-See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime. Motion declarations live beside normal application source; the existing project Build Toolchain validates and compiles them into the same immutable Application Build Artifact as JS/HBC and resources. Runtime activation, App Generation, testing, Trace, Evidence, and source mapping all follow the existing application/DevTools lifecycle. There is no separate Motion workspace, compiler service, package activation lifecycle, or Motion-only test runner.
+See [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md). This is a cross-domain candidate group, not a separate product or test runtime. Motion declarations live beside normal application source; the existing project Build Toolchain validates and compiles them into the same immutable Application Build Artifact as JS/HBC and resources. Runtime activation, App Generation, testing, Trace, Evidence, and source mapping all follow the existing application/DevTools lifecycle. There is no separate Motion workspace, compiler service, package activation lifecycle, or Motion-only test runner.
 
 Ownership boundaries:
 
@@ -53,26 +53,26 @@ Current Motion features and verification are tracked under FTR-SCN-005, FTR-DEV-
 
 [Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Desktop workspace](features/FTR-ECO-002-desktop-workspace.md) covers six trusted applications with explicit file, text, excerpt and subtitle transfers. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover four trusted JavaScript bundles. The general contracts beyond these features remain candidates.
 
-See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. First-party capability sharing is the initial scope; broader third-party distribution is deferred pending isolation and capability contracts, not rejected. Candidate behaviors:
+See [Application Ecosystem Architecture](../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. First-party capability sharing is the initial scope; broader third-party distribution is deferred pending isolation and capability contracts, not rejected. Candidate behaviors:
 
 - *First-Party Feature Discovery & Bounded Invocation*: Feature Contract, Application API Broker, provider-owned Operations, Invocation Session, application-level authorization, and lifecycle.
 - *Application Data Model Contracts*: semantic Models, EntityRef, relationships, projections, query/cursors, Events, Drafts/Transactions, Context Bundles, and explicit Model Mapping.
 - *Resource & Task Exchange*: Resource ID/Handle/Lease, ownership, bounded streams, backpressure, cancellation, quotas, Task progress, and Artifact results.
 - *Provider-owned Surface & Composition*: provider-owned interactive workflows, Surfaces/Embeddable Components, private backend ownership, independent UI roots, and bounded composition.
 
-- *Replaceable application shell*: select and restore a home App, launch and return, compose provider views and recover from a failed selection. Verify owner-scoped grants and multi-root routing before enabling shared hosting. See [Shell and Skin acceptance](../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md#7-delivery-and-acceptance).
+- *Replaceable application shell*: select and restore a home App, launch and return, compose provider views and recover from a failed selection. Verify owner-scoped grants and multi-root routing before enabling shared hosting. See [Shell and Skin acceptance](../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md#7-delivery-and-acceptance).
 
 Do not promote every term into an independent Feature. Promote only behavior with a distinct owner, contract, dependency boundary, and acceptance criteria.
 
 ### Platform & Focus Candidates
 
-- *TV Platform Support (Android TV + Apple TV/tvOS — Frozen post-P9)*: Candidate post-P9 platform expansion. Track remote-only operation, TV application packaging, lifecycle and physical-device acceptance separately from phone targets; see [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domains: DOM-PLT and DOM-INP. Do not promote to a permanent FTR until the focus/input contract, dependencies and independent acceptance criteria are frozen.
+- *TV Platform Support (Android TV + Apple TV/tvOS — Frozen post-P9)*: Candidate post-P9 platform expansion. Track remote-only operation, TV application packaging, lifecycle and physical-device acceptance separately from phone targets; see [TV Platform Support Plan](../rfcs/TV_PLATFORM_SUPPORT_PLAN.md). Owning domains: DOM-PLT and DOM-INP. Do not promote to a permanent FTR until the focus/input contract, dependencies and independent acceptance criteria are frozen.
 - *Directional Focus Navigation & Remote Input (Reserved / Pre-Frozen)*: Design System P2 + `contract.rs` delivers minimal `FocusScope` / `Focusable` / keyboard `Tab` / `Esc` restoration first and reserves extensible directional-focus attribute slots; full 4-way D-pad traversal and TV remote input remain frozen with TV. Owning domain: DOM-INP; depends on the Host Renderer and real GPUI input path.
 
 
 ### Browser Engine Differential & Extreme Stress Benchmark (DOM-PLT — Baseline Merged in PR #18)
 
-See [Browser Engine Differential & Extreme Stress Benchmark Plan](../BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) and [`FTR-PLT-004`](features/FTR-PLT-004-layered-benchmark-matrix-gate.md).
+See [Browser Engine Differential & Extreme Stress Benchmark Plan](../specs/devtools-and-ci-runbook.md) and [`FTR-PLT-004`](features/FTR-PLT-004-layered-benchmark-matrix-gate.md).
 
 - Baseline P0–P6 implementation merged to `main` via PR #18 (`ea85e7c`).
 - The [Motion Host baseline](../../benchmarks/results/motion-host/README.md) runs B4 and T5.6 workload sequences from Chromium through GPUI in separate measured stages. Preserve the JS/rAF samples for historical comparison. Paint intervals, trace eviction and command delivery are independent observations.

@@ -1,6 +1,6 @@
 # DOM-FRM — Framework Runtime
 
-> **Accepted target:** [SpiderMonkey Runtime Design](../../SPIDERMONKEY_RUNTIME_DESIGN.md) and [migration plan](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md), FTR-FRM-010. The descriptions of Hermes, HBC and JSI below describe the currently implemented baseline. Do not extend Hermes as the long-term engine or claim SpiderMonkey has inherited its verification.
+> **Accepted target:** [SpiderMonkey Runtime Design](../../specs/runtime-and-core.md) and [migration plan](../../specs/runtime-and-core.md), FTR-FRM-010. The descriptions of Hermes, HBC and JSI below describe the currently implemented baseline. Do not extend Hermes as the long-term engine or claim SpiderMonkey has inherited its verification.
 
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-FRM`)
 
@@ -31,8 +31,8 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), the SolidJS 2.0 
 
 ## 4. Authoritative Contracts & References
 
-- [`ARCHITECTURE_DECISION.md`](../../ARCHITECTURE_DECISION.md)
-- [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](../../CAVETTO_RUNTIME_EVAL_DESIGN.md)
-- [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md)
-- [`DEVTOOLS_ARCHITECTURE.md`](../../DEVTOOLS_ARCHITECTURE.md)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P0`, `P4`)
+- [`ARCHITECTURE_DECISION.md`](../../archive/ARCHITECTURE_DECISION.md)
+- [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](../../archive/CAVETTO_RUNTIME_EVAL_DESIGN.md)
+- [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md)
+- [`DEVTOOLS_ARCHITECTURE.md`](../../specs/dev-runtime-control-plane.md)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`P0`, `P4`)

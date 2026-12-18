@@ -60,7 +60,7 @@ A listed planned document is a roadmap entry, not a claim that the file or speci
 
 ### P3 technical architecture reference
 
-The Runtime and developer-tooling architecture is specified separately in [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). That document defines execution, observation, deterministic testing, and evidence contracts; it does not replace the P3 design specification or define product motion token values.
+The Runtime and developer-tooling architecture is specified separately in [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md). That document defines execution, observation, deterministic testing, and evidence contracts; it does not replace the P3 design specification or define product motion token values.
 
 ## 5. Relationship to Cavetto Brand
 
