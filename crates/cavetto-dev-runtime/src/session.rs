@@ -323,7 +323,7 @@ mod ready_tests {
         let dir = tempfile::TempDir::new().unwrap();
         let mut s = SessionState::new("cavetto", "web-wasm32", "dist/uikit.js", "solid", "debug");
         s.preview_url = Some("http://127.0.0.1:41000/".into());
-        let desc = RuntimeReadyDescriptor::from_session(&s, "hermes", "http://127.0.0.1:41001", s.preview_url.clone(), false);
+        let desc = RuntimeReadyDescriptor::from_session(&s, "spidermonkey", "http://127.0.0.1:41001", s.preview_url.clone(), false);
         let p = dir.path().join("target-self.json");
         std::fs::write(&p, serde_json::to_string_pretty(&desc).unwrap()).unwrap();
         let found = discover_ready_targets(Some(dir.path()));

@@ -5,7 +5,7 @@ Real Xvfb + Mesa LIBGL_ALWAYS_SOFTWARE=1 Standard Test & Benchmark Launcher.
 Thin platform launcher responsible for:
 1. Booting headless Xvfb + Lavapipe Vulkan/OpenGL and `cavetto-dev-host`
 2. Running real X11 `xdotool` OS mouse input Smoke + root PNG screenshot check (`stddev > 1.0`)
-3. Optionally verifying interactive Hermes scope-debugger pause/stack/step/continue
+3. Optionally verifying interactive SpiderMonkey scope-debugger pause/stack/step/continue
 4. Delegating L4/L5/L6 verification + 20x replay + latency baseline capture to
    the unified TypeScript suite (`tests/ts/run-runtime-suite.ts`)
 """

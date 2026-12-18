@@ -54,7 +54,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -72,7 +72,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -90,7 +90,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -108,7 +108,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -126,7 +126,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -144,7 +144,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -162,7 +162,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -180,7 +180,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -198,7 +198,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -216,7 +216,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -234,7 +234,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -252,7 +252,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -270,7 +270,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -288,7 +288,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "internal binding"
@@ -401,7 +401,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -419,7 +419,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -439,7 +439,7 @@
         "crates/cavetto-spidermonkey/src/bootstrap.js"
       ],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -525,7 +525,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -609,7 +609,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": "deprecated legacy API"
@@ -780,7 +780,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -798,7 +798,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -816,7 +816,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -861,7 +861,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -879,7 +879,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -897,7 +897,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -913,7 +913,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -971,7 +971,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -989,7 +989,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1009,7 +1009,7 @@
         "tools/node-compat/bootstrap.cjs"
       ],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1048,7 +1048,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1084,7 +1084,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1100,7 +1100,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1116,7 +1116,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1158,7 +1158,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1196,7 +1196,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1234,7 +1234,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1323,7 +1323,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1339,7 +1339,7 @@
       "restrictions": [],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1420,7 +1420,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1438,7 +1438,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md",
+        "docs/specs/node-compat.md",
         "tools/node-compat/README.md"
       ],
       "tested_surfaces": [],
@@ -1457,7 +1457,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md"
+        "docs/specs/node-compat.md"
       ],
       "tested_surfaces": [],
       "note": ""
@@ -1475,7 +1475,7 @@
       ],
       "source_refs": [],
       "evidence": [
-        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md",
+        "docs/specs/node-compat.md",
         "tools/node-compat/README.md"
       ],
       "tested_surfaces": [],

@@ -187,7 +187,11 @@ if ($owner -ne {pid}) {{ throw "Expected Cavetto Dev Host PID {pid}, foreground 
         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
     else:
         cmd = ["xdotool", "key", key]
-    subprocess.check_call(cmd, env=env, timeout=12)
+    # Windows PowerShell cold-starts, loads WinForms, compiles the Win32 focus
+    # helper with Add-Type, then may wait up to 5s for foreground activation.
+    # That budget can exceed 12s on a loaded CI runner before the key is sent.
+    timeout = 30 if sys.platform == "win32" else 12
+    subprocess.check_call(cmd, env=env, timeout=timeout)
 
 
 def run_suite(args: argparse.Namespace) -> dict:

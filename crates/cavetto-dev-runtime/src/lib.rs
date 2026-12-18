@@ -528,13 +528,13 @@ impl DevRuntimeCore {
                     }
                     _ => None,
                 };
-                let reload = match (&target.engine, &manifest, &payload_bytes) {
-                    (EngineIdentity::SpiderMonkey { .. }, Some(m), Some(bytes)) => {
+                let reload = match (&manifest, &payload_bytes) {
+                    (Some(m), Some(bytes)) => {
                         let source = std::str::from_utf8(bytes)
                             .map_err(|e| ("ARTIFACT_INVALID", e.to_string(), false))?;
                         self.host.reload_source(source, &m.artifact_id)
                     }
-                    (EngineIdentity::SpiderMonkey { .. }, None, Some(_)) => {
+                    (None, Some(_)) => {
                         return Err(("ARTIFACT_INVALID", "source reload requires a manifest".into(), false));
                     }
                     _ => self.host.trigger_hot_reload(),
@@ -580,11 +580,7 @@ impl DevRuntimeCore {
                 }
                 // Re-running the same source resets the generation, not its content identity.
                 let manifest = manifest.or_else(|| {
-                    if matches!(target.engine, EngineIdentity::SpiderMonkey { .. }) {
-                        self.update_manager.status(self.host.hmr_supported()).active_artifact
-                    } else {
-                        None
-                    }
+                    self.update_manager.status(self.host.hmr_supported()).active_artifact
                 });
                 let reason = if reload.is_err() {
                     "committed_without_host_confirmation"
@@ -3583,7 +3579,7 @@ impl DevRuntimeCore {
                 if let Some(obj) = meta.as_object_mut() {
                     obj.entry("framework").or_insert(json!(td.framework));
                     obj.entry("build_profile").or_insert(json!(td.build_profile));
-                    for key in ["engine", "engine_version", "execution_mode", "hermes_engine_digest", "bytecode_version"] {
+                    for key in ["engine", "engine_version", "execution_mode"] {
                         obj.remove(key);
                     }
                     if let Value::Object(identity) = json!(td.engine) {
@@ -5618,15 +5614,18 @@ mod tests {
             }
             Ok(self.scene.lock().revision())
         }
+        fn reload_source(&self, _source: &str, _source_url: &str) -> Result<u64, String> {
+            self.trigger_hot_reload()
+        }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
             DebugTargetDescriptor {
                 session_id: "sess".into(),
                 generation_id: format!("gen-{}", *self.generation.lock()),
                 process_instance_id: "proc".into(),
                 framework: "solid".into(),
-                engine: crate::EngineIdentity::Hermes {
-                    hermes_engine_digest: "sha256-test".into(),
-                    bytecode_version: "99".into(),
+                engine: crate::EngineIdentity::SpiderMonkey {
+                    engine_version: "test".into(),
+                    execution_mode: "headless".into(),
                 },
                 build_profile: "debug".into(),
                 scope_debug_supported: self.supports_debug,
@@ -5831,7 +5830,7 @@ mod tests {
     }
 
     #[test]
-    fn hermes_identity_and_server_side_engine_guards() {
+    fn spidermonkey_identity_and_server_side_engine_guards() {
         let (_dir, rt) = make_runtime(false);
         let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
             request_id: format!("engine-{method}"),
@@ -5842,31 +5841,32 @@ mod tests {
         });
         let status = call("session.status", json!({}));
         let target = &status["data"]["target"];
-        assert_eq!(target["engine"], "hermes");
-        assert_eq!(target["bytecode_version"], "99");
-        assert_eq!(target["hermes_engine_digest"], "sha256-test");
+        assert_eq!(target["engine"], "spidermonkey");
+        assert_eq!(target["engine_version"], "test");
+        assert_eq!(target["execution_mode"], "headless");
+        assert!(target.get("hermes_engine_digest").is_none());
         let matrix = call("platform.matrix", json!({}));
         let active = &matrix["data"]["activeTarget"];
-        assert_eq!(active["engine"], "hermes");
+        assert_eq!(active["engine"], "spidermonkey");
         assert_eq!(active["freshVmReplay"], true);
         assert_eq!(active["l0_l4_tiers"]["L2_eval_hooks_fakes"], true);
         assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
-        let blocked = call("dev.eval", json!({"expectedEngine":"spidermonkey","source":"1"}));
+        let blocked = call("dev.eval", json!({"expectedEngine":"hermes","source":"1"}));
         assert_eq!(blocked["error"]["code"], "ENGINE_MISMATCH");
-        let allowed = call("dev.eval", json!({"expectedEngine":"hermes","source":"1"}));
-        assert_eq!(allowed["data"]["engine"], "hermes");
-        let bundle = json!({
+        let allowed = call("dev.eval", json!({"expectedEngine":"spidermonkey","source":"1"}));
+        assert_eq!(allowed["data"]["engine"], "spidermonkey");
+        let bad_bundle = json!({
             "manifest": {
                 "artifact_id":"example.js", "artifact_format":"source_js",
                 "artifact_digest": ArtifactManifest::compute_digest(b"42"),
-                "code_revision":"next", "framework":"solid", "build_profile":"debug",
+                "code_revision":"next", "framework":"wrong", "build_profile":"debug",
             },
             "bundleBase64":"NDI=",
         });
         for method in ["app.update.validate", "app.update.reload"] {
-            let rejected = call(method, bundle.clone());
+            let rejected = call(method, bad_bundle.clone());
             assert_eq!(rejected["error"]["code"], "ARTIFACT_INVALID");
-            assert!(rejected["error"]["message"].as_str().unwrap().contains("incompatible artifact"));
+            assert!(rejected["error"]["message"].as_str().unwrap().contains("source framework"));
         }
         assert_eq!(rt.session_snapshot().generation_id, "gen-1");
     }
@@ -6327,6 +6327,7 @@ mod tests {
 
     #[test]
     fn app_update_hmr_escalation_and_l4_debugger_eval_locking() {
+        use base64::Engine as _;
         let (_dir, rt) = make_runtime(true);
         let acq = rt.handle_request(RuntimeRequest {
             request_id: "u-acq".into(),
@@ -6337,35 +6338,39 @@ mod tests {
         });
         let epoch = acq["data"]["lease_epoch"].as_u64().unwrap();
 
-        // U0: invalid HBC bytecode version manifest must be rejected before activation
+        // U0: mismatched framework / missing source payload must be rejected before activation
         let bad_val = rt.handle_request(RuntimeRequest {
             request_id: "u-bad".into(),
             principal_id: "upd-agent".into(),
             lease_epoch: Some(epoch),
             method: "app.update.validate".into(),
             params: json!({
-                "artifact_id": "settings-redux:debug",
+                "artifact_id": "settings-solid:debug",
                 "artifact_digest": "abcdef123456",
                 "code_revision": "rev-1",
-                "framework": "redux",
-                "hermes_bytecode_version": 95
+                "framework": "wrong"
             }),
         });
         assert_eq!(bad_val["ok"], false);
         assert_eq!(bad_val["error"]["code"], "ARTIFACT_INVALID");
 
+        let source_bytes = b"console.log('settings');";
+        let source_digest = format!("sha256:{}", ArtifactManifest::compute_digest(source_bytes));
+        let source_b64 = base64::engine::general_purpose::STANDARD.encode(source_bytes);
         let ok_val = rt.handle_request(RuntimeRequest {
             request_id: "u-ok".into(),
             principal_id: "upd-agent".into(),
             lease_epoch: Some(epoch),
             method: "app.update.validate".into(),
             params: json!({
-                "artifact_id": "settings-redux:debug",
-                "artifact_digest": "abcdef123456",
-                "code_revision": "rev-1",
-                "framework": "redux",
-                "hermes_bytecode_version": 99,
-                "modules": [{ "module_id": "apps/settings-redux/App.jsx", "digest": "m1", "hmr_accepted": true, "state_policy": "preserve" }]
+                "manifest": {
+                    "artifact_id": "settings-solid:debug",
+                    "artifact_digest": source_digest,
+                    "code_revision": "rev-1",
+                    "framework": "solid",
+                    "modules": [{ "module_id": "apps/settings-redux/App.jsx", "digest": "m1", "hmr_accepted": true, "state_policy": "preserve" }]
+                },
+                "bundleBytesBase64": source_b64
             }),
         });
         assert_eq!(ok_val["ok"], true);
@@ -7181,9 +7186,9 @@ mod tests {
                     generation_id: "gen-1".into(),
                     process_instance_id: "p-s3".into(),
                     framework: "solid".into(),
-                    engine: crate::EngineIdentity::Hermes {
-                        hermes_engine_digest: "sha256-test".into(),
-                        bytecode_version: "99".into(),
+                    engine: crate::EngineIdentity::SpiderMonkey {
+                        engine_version: "test".into(),
+                        execution_mode: "headless".into(),
                     },
                     build_profile: "debug".into(),
                     scope_debug_supported: false,
@@ -7418,6 +7423,9 @@ mod tests {
                 }
                 self.inner.trigger_hot_reload()
             }
+            fn reload_source(&self, _source: &str, _source_url: &str) -> Result<u64, String> {
+                self.trigger_hot_reload()
+            }
             fn target_descriptor(&self) -> DebugTargetDescriptor {
                 self.inner.target_descriptor()
             }
@@ -7627,7 +7635,7 @@ mod tests {
         });
         let init_rev = status_before["data"]["active_code_revision"].as_str().unwrap().to_string();
 
-        let payload = b"actual-hbc-payload-bytes";
+        let payload = b"/* actual-source-js-payload */";
         let real_digest = ArtifactManifest::compute_digest(payload);
         let b64_payload = base64::engine::general_purpose::STANDARD.encode(payload);
 
@@ -7641,8 +7649,7 @@ mod tests {
                     "artifact_id": "app-s4:debug",
                     "artifact_digest": "00000000deadbeef",
                     "code_revision": "rev-never-commit",
-                    "framework": "solid",
-                    "hermes_bytecode_version": 99
+                    "framework": "solid"
                 },
                 "bundleBytesBase64": b64_payload
             }),
@@ -7660,8 +7667,7 @@ mod tests {
                     "artifact_id": "app-s4:debug",
                     "artifact_digest": format!("sha256:{real_digest}"),
                     "code_revision": "rev-validated-only",
-                    "framework": "solid",
-                    "hermes_bytecode_version": 99
+                    "framework": "solid"
                 },
                 "bundleBytesBase64": b64_payload
             }),
@@ -7688,8 +7694,7 @@ mod tests {
                     "artifact_id": "app-s4:debug",
                     "artifact_digest": real_digest,
                     "code_revision": "rev-failed-reload",
-                    "framework": "solid",
-                    "hermes_bytecode_version": 99
+                    "framework": "solid"
                 },
                 "bundleBytesBase64": b64_payload
             }),
@@ -7717,8 +7722,7 @@ mod tests {
                     "artifact_id": "app-s4:debug",
                     "artifact_digest": real_digest,
                     "code_revision": "rev-committed-1",
-                    "framework": "solid",
-                    "hermes_bytecode_version": 99
+                    "framework": "solid"
                 },
                 "bundleBytesBase64": b64_payload
             }),
