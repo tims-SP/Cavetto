@@ -8,22 +8,15 @@ on:
       - 'crates/cavetto-bench-runner/**'
       - 'crates/cavetto-bench-android/**'
       - 'crates/cavetto-bench-web/**'
-      - 'crates/cavetto-scene-mutation/**'
-      - 'crates/cavetto-gpui-host-renderer/**'
-      - 'crates/cavetto-spidermonkey/**'
       - 'platforms/mobile/cavetto-bench/**'
       - 'platforms/web/bench-index.html'
-      - 'packages/ui-kit/**'
-      - 'renderers/**'
-      - 'shared/**'
       - 'tools/bench/**'
-      - 'tools/matrix_spec.json'
-      - 'tools/prepare_android_ndk.py'
       - 'tools/build_bench.mjs'
       - 'tools/collect_perf_baseline.py'
       - 'tools/tests/test_collect_perf_baseline.py'
-      - 'Cargo.*'
       - '.github/workflows/cavetto-performance-suite.yml'
+      - '!benchmarks/**/*.md'
+      - '!benchmarks/results/standard-baseline.json'
   push:
     branches: [main]
     paths:
@@ -48,6 +41,9 @@ on:
       - 'tools/tests/test_collect_perf_baseline.py'
       - 'Cargo.*'
       - '.github/workflows/cavetto-performance-suite.yml'
+      - '!benchmarks/**/*.md'
+      - '!benchmarks/results/standard-baseline.json'
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       full_matrix:
@@ -127,7 +123,7 @@ jobs:
 
   macos-and-ios-perf:
     name: perf-macos-15-and-ios-sim (2 pkgs)
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: macos-15
     timeout-minutes: 75
     steps:
@@ -179,7 +175,7 @@ jobs:
 
   windows-perf:
     name: perf-windows-dx11 (1 pkg)
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -225,7 +221,7 @@ jobs:
 
   android-perf:
     name: perf-android-kvm-avd-apks (1 pkg)
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
