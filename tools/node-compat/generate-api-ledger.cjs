@@ -186,7 +186,7 @@ function buildLedger(reference, registeredSet) {
     schema: 'cavetto-node-api-ledger/v1',
     reference_node_version: expectedNode,
     source_plan: 'docs/specs/node-compat.md',
-    reference_inventory: path.relative(root, referencePath),
+    reference_inventory: path.relative(root, referencePath).split(path.sep).join('/'),
     methodology: 'Exports are inventoried from the pinned Node reference; status records Cavetto implementation/verification scope and never derives compatibility from export-name presence. Registered export counts are surface inventory only, not a compatibility percentage.',
     summary: {
       reference_builtin_modules: reference.builtin_module_count,
@@ -293,6 +293,6 @@ if (checkMode) {
   console.log(`OK: ${ledger.summary.reference_builtin_modules} builtin modules, ${ledger.summary.reference_public_exports} exports; ledger and reference inventory are fresh`);
 } else {
   for (const [file, content] of files) fs.writeFileSync(file, content);
-  console.log(`Generated ${[...files.keys()].map(f => path.relative(root, f)).join(', ')}`);
+  console.log(`Generated ${[...files.keys()].map(f => path.relative(root, f).split(path.sep).join('/')).join(', ')}`);
   console.log(JSON.stringify(ledger.summary, null, 2));
 }
