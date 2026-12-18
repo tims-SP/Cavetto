@@ -1,14 +1,14 @@
 # Cavetto UI Kit — Native Primitive Requirements
 
 - **Status:** Draft requirements; implementation remains owned by the relevant Host/Scene/Input features.
-- **Owner:** `DOM-UIK`
-- **Authority:** This document states what the UI Kit needs. It does not create a second runtime or override the Host Contract.
+- **Owner:** [`DOM-UIK`](../product/domains/ui-kit.md)
+- **Authority:** This document states what the [UI Kit](README.md) needs. It does not create a second runtime or override the Host Contract.
 
 ## 1. Design Rule
 
-A Native Primitive is a bounded Host capability required by more than one component, implemented against GPUI today. It is not a second component framework, a duplicate Scene, or an application-facing universal platform API.
+A Native Primitive is a bounded Host capability required by more than one component, implemented against [GPUI](../specs/gpui-backend.md) today. It is not a second component framework, a duplicate [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene), or an application-facing universal platform API.
 
-Express requirements in terms of component semantics rather than GPUI internal types; the [UI backend reservation](../UI_BACKEND_ARCHITECTURE.md) does not require the UI Kit to run on another backend now. Reuse existing GPUI v1.30.2 capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
+Express requirements in terms of component semantics rather than GPUI internal types; the [UI backend reservation](../specs/gpui-backend.md) does not require the UI Kit to run on another backend now. Reuse existing GPUI [v1.30.2](../specs/gpui-backend.md) capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
 
 ## 2. Ownership Boundary
 
@@ -20,11 +20,11 @@ Express requirements in terms of component semantics rather than GPUI internal t
 | Hit testing and physical pointer/keyboard input | GPUI Host |
 | Focus execution and pointer capture | GPUI Host |
 | Overlay presentation, positioning and dismissal machinery | GPUI Host |
-| Animation evaluation and lifecycle | Cavetto Motion Runtime |
+| Animation evaluation and lifecycle | Cavetto [Motion](../specs/motion.md) Runtime |
 | Frame scheduling and actual presentation of Motion values | GPUI Host |
 | Actual layout, text layout and painting | GPUI |
 | Accessible component meaning | Component contract + semantic projection |
-| Framework callback execution | Hermes framework listener bridge |
+| Framework callback execution | [SpiderMonkey](../specs/runtime-and-core.md) framework listener bridge |
 
 Do not store framework state twice in Rust. Host transient state is allowed only for physical interaction and presentation mechanics.
 
@@ -74,7 +74,7 @@ Keyboard behavior must be component-specific and testable. Do not synthesize bro
 
 ### 3.4 Animation and Lifecycle
 
-Use the existing [Cavetto Motion Runtime](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) for authoritative animation evaluation and GPUI's frame scheduling/presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
+Use the existing [Cavetto Motion Runtime](../specs/motion.md) for authoritative animation evaluation and GPUI's frame scheduling/presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
 
 - target node/primitive;
 - property or typed presentation track;
@@ -116,14 +116,14 @@ Reuse GPUI native drawing/resource support for:
 
 Do not build a general CSS effects engine as a prerequisite for the component kit.
 
-Advanced compositor, GPU effect, subtree-transform and mask requirements are tracked by the [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md). Those rendering primitives are owned by `DOM-SCN`; the UI Kit consumes them through the Host Contract and must not implement a parallel rendering pipeline.
+Advanced compositor, GPU effect, subtree-transform and mask requirements are tracked by the [Cavetto Rendering Capability & Visual Effects Roadmap](../specs/scene-and-host.md). Those rendering primitives are owned by [`DOM-SCN`](../product/domains/scene-rendering.md); the UI Kit consumes them through the Host Contract and must not implement a parallel rendering pipeline.
 
 ## 4. Cross-Cutting Invariants
 
 1. Shared Scene remains the only retained logical node tree.
 2. Layout order, paint order and hit-test order are separate concepts.
 3. Overlay presentation must preserve source-node identity and framework ownership.
-4. Animation updates presentation values without sending a Scene Mutation every frame.
+4. Animation updates presentation values without sending a Scene [Mutation](../../crates/cavetto-scene-mutation/src/lib.rs::Mutation::Create) every frame.
 5. A component can use several primitives, but primitive implementation must not be duplicated inside components.
 6. Each primitive has an explicit capability/fallback diagnostic for unsupported target backends.
 7. Native primitive APIs remain internal to the Host Runtime unless a concrete application-facing API is justified.

@@ -1,3 +1,4 @@
+//! Spec: docs/specs/evidence-replay-and-testing.md, docs/specs/dev-runtime-control-plane.md (CON-TEST-CONTROL, CON-DEV-RUNTIME, CTR-TEST-RUN-0.1, CTR-DEBUG-FIRST-TEST-0.1)
 //! D7: Rust Core Test SDK client communicating over the versioned
 //! `/runtime/v1/rpc` protocol endpoint or in-process `DevRuntimeCore`.
 

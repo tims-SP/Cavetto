@@ -1,7 +1,7 @@
 # Cavetto UI Kit Component Adaptation Contract
 
 - **Status:** Draft contract for implementation planning
-- **Owner:** `DOM-UIK`
+- **Owner:** [`DOM-UIK`](../product/domains/ui-kit.md)
 - **Consumers:** Design System, Native Primitives, framework component packages, component tests and registry.
 
 ## 1. Purpose
@@ -12,14 +12,14 @@ The adapted component is the product implementation. The upstream component is e
 
 ## 2. Preserve, Replace, Remove
 
-| Upstream concept | GPUI adaptation | Decision |
+| Upstream concept | [GPUI](../specs/gpui-backend.md) adaptation | Decision |
 |---|---|---|
 | Component inventory and taxonomy | Same catalog where useful | Preserve |
 | Root / Trigger / Content / Item composition | Framework-native compound components | Preserve when useful |
 | Variants and sizes | Typed component variants | Preserve semantics |
 | Controlled/uncontrolled state | Framework-owned state | Preserve |
 | onOpenChange / onValueChange | Framework callbacks | Preserve semantics |
-| Theme tokens | Typed Design Tokens | Reimplement |
+| Theme tokens | Typed [Design Tokens](README.md) | Reimplement |
 | Tailwind classes | Style Recipes and slots | Replace |
 | CVA class generation | Typed variant resolution | Replace |
 | Radix / Base UI DOM primitives | GPUI Native Primitives | Replace |
@@ -64,13 +64,13 @@ Follow [DOM-FRM](../product/domains/framework-runtime.md) for the supported fram
 
 - Framework owns component state such as `open`, `value`, `selected`, and business validation.
 - GPUI owns physical input, hit testing, focus execution, pointer capture, native text input, and presentation.
-- Host callbacks notify the framework; framework state changes flow back through the normal adapter/Scene commit path.
+- Host callbacks notify the framework; framework state changes flow back through the normal adapter/[Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) commit path.
 - GPUI may maintain transient interaction machinery (for example, a focus scope or pointer capture) but must not become a second authoritative copy of component state.
 - Native interaction must not bypass the framework's controlled state.
 
 ## 6. Styling Contract
 
-The Cavetto UI Kit does not require general CSS or Tailwind runtime support.
+The Cavetto [UI Kit](README.md) does not require general CSS or Tailwind runtime support.
 
 Style is expressed by:
 

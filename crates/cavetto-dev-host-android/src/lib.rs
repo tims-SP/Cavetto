@@ -1,3 +1,4 @@
+//! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/gpui-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-GPUI, CTR-DEV-RUNTIME-DESIGN, CTR-REMOTE-DEBUG)
 //! `cavetto-dev-host-android`: Official Zed `v1.30.2` (`crates/cavetto-gpui-android-backend` + `gpui_wgpu`)
 //! including `cavetto-gpui-host-renderer`, `DevRuntimeCore` and `SqliteEvidenceStore` (`MobileSandboxSqlite`)
 //! Android runtime host.

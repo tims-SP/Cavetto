@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md (CON-LIVE-INTERVENTION, FTR-DEV-009)
 //! L0–L3: Live Development Capability Inventory, Editable Provider Registry,
 //! Store Action Dispatch, Scoped Fixture/Dependency Interventions, Write-Before-Apply
 //! Provenance, Expiry, and Guarded CAS Rollback (`FTR-DEV-009`).

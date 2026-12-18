@@ -1,17 +1,17 @@
 # DOM-ECO — In-Program Application Ecosystem
 
-The broader architecture remains a proposal. The minimal Rust [Reading desk](../features/FTR-ECO-001-reading-desk.md) uses three provider Scenes, while the production [Foundation workspace](../features/FTR-ECO-002-foundation-workspace.md) hosts eight trusted SolidJS applications across desktop and Web. The SpiderMonkey development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
+The broader architecture remains a proposal. The minimal Rust [Reading desk](../features/FTR-ECO-001-reading-desk.md) uses three provider Scenes, while the production [Foundation workspace](../features/FTR-ECO-002-foundation-workspace.md) hosts eight trusted SolidJS applications across desktop and Web. The [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
 
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
-- **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
-- **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
-- **Task/Event contract:** [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
+- **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- **Technical architecture:** [Application Ecosystem Architecture](../../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- **Task/Event contract:** [Application Task & Event Delivery Design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md)
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the logical application ecosystem hosted inside one Cavetto Runtime Program (GPUI UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../UI_BACKEND_ARCHITECTURE.md).
+Owns the logical application ecosystem hosted inside one Cavetto Runtime Program ([GPUI](../../specs/gpui-backend.md) UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../specs/gpui-backend.md).
 
-The [Shell and Skin proposal](../../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in DOM-CAP and input routing remains in DOM-INP.
+The [Shell and Skin proposal](../../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in [DOM-CAP](platform-capabilities.md) and input routing remains in DOM-INP.
 
 The domain covers:
 - Application, Publisher, Package, Package Source, Package Release, Installation, and Application Instance identity;
@@ -28,8 +28,8 @@ Application A and Application B are logical applications hosted by the same Runt
 ## 2. Explicit Non-Goals
 
 - Does not define OS-level IPC, external native application integration, external app installation, or platform-native application identity mapping.
-- Does not replace the Host Capability Registry, Dynamic Permission Engine, or Network Gateway.
-- Does not merge Application business data with the Development Runtime Evidence Store.
+- Does not replace the Host Capability Registry, Dynamic Permission Engine, or [Network Gateway](../../specs/capability-and-platform.md).
+- Does not merge Application business data with the Development Runtime [Evidence Store](../../specs/evidence-replay-and-testing.md).
 - Does not expose provider-private databases, credentials, secrets, internal objects, or component trees.
 - Does not require every Application to publish Features, Models, Operations, or Surfaces.
 - Does not make every Domain Model a Resource or every Operation a CRUD endpoint.
@@ -75,13 +75,13 @@ Application A and Application B are logical applications hosted by the same Runt
 
 ## 4. Authoritative References
 
-- [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
-- [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
-- [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
-- [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
-- [Cavetto Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
+- [Built-in Foundation Applications & Open Application Ecosystem Plan](../../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- [Application Ecosystem Architecture](../../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- [Application Task & Event Delivery Design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md)
+- [Host-first Platform API & Capability Authorization](../../specs/capability-and-platform.md)
+- [Cavetto Framework Host Contract](../../specs/scene-and-host.md)
 - [Cavetto UI Kit Architecture](../../ui-kit/README.md)
-- [Development Runtime Design](../../DEV_RUNTIME_DESIGN.md)
+- [Development Runtime Design](../../specs/dev-runtime-control-plane.md)
 
 ## 5. Promotion Rule
 

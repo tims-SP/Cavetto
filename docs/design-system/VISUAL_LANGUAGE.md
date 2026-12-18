@@ -1,7 +1,7 @@
 # Cavetto Visual Language (P1)
 
 - **Status:** Accepted P1 specification (implements [Design Philosophy](./PHILOSOPHY.md) & [Brand Color System](../brand/color-system.md))
-- **Scope:** Geometry, color semantics, surfaces, borders, typography, spacing, and flat elevation rules for Cavetto-owned interfaces and the Cavetto UI Kit
+- **Scope:** Geometry, color semantics, surfaces, borders, typography, spacing, and flat elevation rules for Cavetto-owned interfaces and the Cavetto [UI Kit](../ui-kit/README.md)
 - **Token authority:** [Semantic Tokens (TOKENS.md)](./TOKENS.md)
 
 ## 1. Visual Direction: Architectural Geometric

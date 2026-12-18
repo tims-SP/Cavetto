@@ -17,13 +17,13 @@ Provide reproducible, same-SHA cross-platform performance measurement and strict
 ## 3. Preconditions
 
 - All target definitions and backend tiers conform to [`tools/matrix_spec.json`](../../../tools/matrix_spec.json).
-- Live runners execute JS/SpiderMonkey bundles (`FTR-FRM-010`) into `Scene` (`FTR-SCN-001`) (historically compiled `v99` HBC inside Hermes VMs).
+- Live runners execute JS/[SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) bundles ([`FTR-FRM-010`](../feature-catalog.md#ftr-frm-010)) into [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) ([`FTR-SCN-001`](FTR-SCN-001-scene-mutation-engine.md)) (historically compiled `v99` HBC inside Hermes VMs).
 
 ## 4. Behavior & Lifecycle
 
 Every live benchmark runner executes five explicitly separated measurement phases:
 1. **Raw Framework Workload (`120/120` batches)**: Synchronized framework callback updates preserving natural mutation counts.
-2. **Dynamic GPUI Window Workload (`8` steps)**: Counter, theme toggle, slide window, 1000-row keyed reorder, and collapse/expand.
+2. **Dynamic [GPUI](../../specs/gpui-backend.md) Window Workload (`8` steps)**: Counter, theme toggle, slide window, 1000-row keyed reorder, and collapse/expand.
 3. **Matched Equal-Volume Controls**:
    - `matched_framework_control`: `60 × 3 = 180` identical ops through the supported application renderer.
    - `matched_mutation_control`: `60 × 4 = 240` direct Rust `cavetto-scene-mutation` ops.
@@ -40,9 +40,9 @@ Every live benchmark runner executes five explicitly separated measurement phase
 
 - **Strict `T4=null` Enforcement**: [`tools/collect_standard_baseline.py`](../../../tools/collect_standard_baseline.py) and [`tools/collect_perf_baseline.py`](../../../tools/collect_perf_baseline.py) (and historically `tools/collect_matrix.py`) reject any cell reporting non-`null` `gpu_present_latency_ms`, `end_to_end_latency_ms`, or `t4_gpu_present_latency_ms`.
 - **Same-SHA & Anti-Falsification**: Rejects mismatched `GITHUB_SHA`, missing required target/workload cells, `live_hermes_vm != true`, `live_jsi_to_gpui != true`, fewer than `120` mutations/renders, non-Release builds, or malformed JSON.
-- **Explicit Boundary**: The retired R01–R11 `BenchView` and `click.hbc` measured benchmark rendering and JS callback dispatch without claiming P1 Host Renderer (`FTR-SCN-002`) or P2 real GPUI input (`FTR-INP-001`).
+- **Explicit Boundary**: The retired R01–R11 `BenchView` and `click.hbc` measured benchmark rendering and JS callback dispatch without claiming P1 Host Renderer ([`FTR-SCN-002`](FTR-SCN-002-cavetto-gpui-host-renderer.md)) or P2 real GPUI input ([`FTR-INP-001`](../feature-catalog.md#ftr-inp-001)).
 
 ## 7. Acceptance Criteria
 
-- The applicable current collectors pass required G1–G5 checks and exact target/workload/artifact inventory for a single HEAD SHA; see [Acceptance](../../ACCEPTANCE.md).
+- The applicable current collectors pass required G1–G5 checks and exact target/workload/artifact inventory for a single HEAD SHA; see [Acceptance](../../specs/devtools-and-ci-runbook.md).
 - All active Python unit tests in `tools/tests/` (`test_verify_and_collect_matrix.py`, `test_collect_standard_baseline.py`, `test_collect_perf_baseline.py`) pass.

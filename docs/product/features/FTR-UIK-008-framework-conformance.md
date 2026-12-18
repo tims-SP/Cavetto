@@ -7,7 +7,7 @@
 
 ## 1. Purpose
 
-Ensure the 81-component UI Kit contract behaves consistently on Solid 2.0 (`@solidjs/universal` + `@solidjs/babel-plugin`) while preserving native fine-grained reactivity and lifecycle conventions across all 6 host platforms.
+Ensure the 81-component [UI Kit](../../ui-kit/README.md) contract behaves consistently on [Solid 2](../../specs/scene-and-host.md).0 (`@solidjs/universal` + `@solidjs/babel-plugin`) while preserving native fine-grained reactivity and lifecycle conventions across all 6 host platforms.
 
 ## 2. Conformance Model
 
@@ -23,9 +23,9 @@ Define host-level and TypeScript contract test vectors for:
 - visual variants and theme;
 - error and unsupported-host behavior.
 
-Do not create a synthetic multi-framework runtime abstraction and do not add framework-specific branches inside Rust Scene or Host Renderer.
+Do not create a synthetic multi-framework runtime abstraction and do not add framework-specific branches inside Rust [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) or Host Renderer.
 
 ## 3. Acceptance Criteria
 
 - All 81 components export from `packages/ui-kit/solid/index.js` and pass TS contract validation.
-- Interactive Settings/Retry/Capability and Redux apps pass real GPUI Host input E2E tests, not JS-only callback dispatch.
+- Interactive Settings/Retry/Capability and [Redux](../../specs/evidence-replay-and-testing.md) apps pass real [GPUI](../../specs/gpui-backend.md) Host input E2E tests, not JS-only callback dispatch.

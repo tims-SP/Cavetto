@@ -9,13 +9,33 @@ on:
       - 'packages/**'
       - 'shared/**'
       - 'renderers/**'
-      - 'tests/**'
       - 'tools/**'
       - 'schemas/**'
       - 'Cargo.*'
       - 'package*.json'
       - '.github/workflows/cavetto-core-acceptance.yml'
       - '.github/workflows/cavetto-core-target.yml'
+      - '!crates/cavetto-bench-*/**'
+      - '!crates/cavetto-dev-cli/**'
+      - '!crates/cavetto-dev-mcp/**'
+      - '!crates/cavetto-dev-runtime/**'
+      - '!crates/cavetto-test-sdk/**'
+      - '!packages/cavetto-test-sdk/**'
+      - '!packages/cavetto-devtools-redux/**'
+      - '!tools/docs_catalog.py'
+      - '!tools/architecture_check.py'
+      - '!tools/collect_*.py'
+      - '!tools/node-compat/**'
+      - '!tools/bench/**'
+      - '!tools/build_bench.mjs'
+      - '!tools/tests/**'
+      - '!tools/e2e/run-spidermonkey-cli.py'
+      - '!tools/e2e/verify-devtools-convergence.py'
+      - '!tools/e2e/run-xvfb-e2e.py'
+      - '!tools/e2e/run-web-chrome-e2e.py'
+      - '!tools/e2e/run-cross-platform-e2e.py'
+      - '!tools/e2e/run-sdk-and-replay.mjs'
+      - '!**/*.md'
   pull_request:
     paths:
       - 'apps/**'
@@ -24,13 +44,33 @@ on:
       - 'packages/**'
       - 'shared/**'
       - 'renderers/**'
-      - 'tests/**'
       - 'tools/**'
       - 'schemas/**'
       - 'Cargo.*'
       - 'package*.json'
       - '.github/workflows/cavetto-core-acceptance.yml'
       - '.github/workflows/cavetto-core-target.yml'
+      - '!crates/cavetto-bench-*/**'
+      - '!crates/cavetto-dev-cli/**'
+      - '!crates/cavetto-dev-mcp/**'
+      - '!crates/cavetto-dev-runtime/**'
+      - '!crates/cavetto-test-sdk/**'
+      - '!packages/cavetto-test-sdk/**'
+      - '!packages/cavetto-devtools-redux/**'
+      - '!tools/docs_catalog.py'
+      - '!tools/architecture_check.py'
+      - '!tools/collect_*.py'
+      - '!tools/node-compat/**'
+      - '!tools/bench/**'
+      - '!tools/build_bench.mjs'
+      - '!tools/tests/**'
+      - '!tools/e2e/run-spidermonkey-cli.py'
+      - '!tools/e2e/verify-devtools-convergence.py'
+      - '!tools/e2e/run-xvfb-e2e.py'
+      - '!tools/e2e/run-web-chrome-e2e.py'
+      - '!tools/e2e/run-cross-platform-e2e.py'
+      - '!tools/e2e/run-sdk-and-replay.mjs'
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       targets:
@@ -69,6 +109,7 @@ jobs:
   windows:
     name: windows
     if: >-
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'windows')) &&
       (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'windows'))
     uses: ./.github/workflows/cavetto-core-target.yml
@@ -79,6 +120,7 @@ jobs:
   macos:
     name: macos
     if: >-
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'macos')) &&
       (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'macos'))
     uses: ./.github/workflows/cavetto-core-target.yml
@@ -89,6 +131,7 @@ jobs:
   ios-simulator:
     name: ios-simulator
     if: >-
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'ios-simulator')) &&
       (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'ios-simulator'))
     uses: ./.github/workflows/cavetto-core-target.yml
@@ -99,6 +142,7 @@ jobs:
   android-emulator:
     name: android-emulator
     if: >-
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'android-emulator')) &&
       (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'android-emulator'))
     uses: ./.github/workflows/cavetto-core-target.yml

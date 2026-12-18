@@ -1,3 +1,4 @@
+//! Spec: docs/specs/capability-and-platform.md (CON-NETWORK-GATEWAY, CTR-NETWORK-GATEWAY)
 //! CAP1: Cavetto Network Gateway (reqwest native transport, host-locked scopes,
 //! per-redirect re-authorization, loopback/SSRF isolation, bounded bodies, redacted audits).
 

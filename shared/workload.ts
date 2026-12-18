@@ -1,3 +1,4 @@
+// Spec: docs/specs/scene-and-host.md, docs/specs/devtools-and-ci-runbook.md (CON-SCENE-MUTATION, CON-BENCHMARK-MATRIX, CTR-HOST-CONTRACT-0.1, CTR-GCP-0.1)
 import {
   assertScene,
   assertEventClicks,

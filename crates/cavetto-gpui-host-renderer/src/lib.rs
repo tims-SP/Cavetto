@@ -1,3 +1,4 @@
+//! Spec: docs/specs/scene-and-host.md, docs/specs/gpui-backend.md, docs/product/features/FTR-TST-009-visual-regression-testing.md (CON-HOST-EVENT-BRIDGE, CON-GPUI-HOST-RENDERER, CON-GPUI-COMPOSITOR, CTR-HOST-CONTRACT-0.1, CTR-GCP-EVENT-0.1)
 mod drag;
 mod viewport;
 #[cfg(not(target_family = "wasm"))]

@@ -3,7 +3,7 @@
 - **Status:** P0, P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md`), minimal P2 (`INTERACTION_MODEL.md`), and P3 (`MOTION.md`) established; `PLATFORM_ADAPTATION.md` and P4–P5 specifications pending
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
-- **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto UI Kit.
+- **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto [UI Kit](../ui-kit/README.md).
 
 ## 1. Purpose
 
@@ -15,7 +15,7 @@ It separates product design decisions from their platform-specific implementatio
 - **Visual language** defines geometry, color semantics, typography, iconography, spacing, and surfaces.
 - **Interaction model** defines semantic actions and how input capabilities map to them.
 - **Platform adaptation** defines layout and interaction changes for different environments.
-- **Motion system** defines transitions, feedback, gesture motion, and accessibility behavior.
+- **[Motion](../specs/motion.md) system** defines transitions, feedback, gesture motion, and accessibility behavior.
 - **Component guidelines** define reusable component anatomy, variants, states, and adaptive presentation.
 - **Validation** proves the design on representative devices and real interactions.
 
@@ -26,7 +26,7 @@ It separates product design decisions from their platform-specific implementatio
 | Brand mark, wordmark, brand assets, retained brand palette | [Brand documentation](../brand/README.md) | Protect the Cavetto identity assets |
 | Product design philosophy and cross-platform principles | [PHILOSOPHY.md](PHILOSOPHY.md) | Define design decisions and product scope |
 | Detailed visual, interaction, motion, and component rules | Documents in this directory | Specify the design system |
-| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Implement the approved design specifications on the GPUI backend |
+| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Implement the approved design specifications on the [GPUI](../specs/gpui-backend.md) backend |
 | Operating-system services and system-owned behavior | Platform capability and host specifications | Preserve native OS behavior and capability boundaries |
 | Feature status and dependency metadata | [Product catalog](../product/catalog.json) | Single source of truth for tracked feature status |
 
@@ -60,7 +60,7 @@ A listed planned document is a roadmap entry, not a claim that the file or speci
 
 ### P3 technical architecture reference
 
-The Runtime and developer-tooling architecture is specified separately in [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). That document defines execution, observation, deterministic testing, and evidence contracts; it does not replace the P3 design specification or define product motion token values.
+The Runtime and developer-tooling architecture is specified separately in [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md). That document defines execution, observation, deterministic testing, and evidence contracts; it does not replace the P3 design specification or define product motion token values.
 
 ## 5. Relationship to Cavetto Brand
 

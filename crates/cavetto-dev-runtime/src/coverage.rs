@@ -1,3 +1,4 @@
+//! Spec: docs/specs/evidence-replay-and-testing.md (CON-REPLAY-COVERAGE, FTR-TST-007)
 //! C0–C5: Evidence-Derived Coverage Ledger, Gap Prioritization, and Generative/Mutation
 //! Report Ingestion (`FTR-TST-007`).
 

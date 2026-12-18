@@ -3,7 +3,7 @@
 - **Status:** Accepted design direction; P0 baseline v0.1
 - **Scope:** Cavetto platform product interfaces, including the Cavetto application and first-party built-in applications
 - **Authority:** Product design principles and scope. Concrete visual values, interaction contracts, motion parameters, and component specifications are defined in the downstream Design System documents.
-- **Related references:** [Cavetto Brand](../brand/README.md), [Cavetto UI Kit](../ui-kit/README.md), [Built-in Foundation Applications](../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md), [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- **Related references:** [Cavetto Brand](../brand/README.md), [Cavetto UI Kit](../ui-kit/README.md), [Built-in Foundation Applications](../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md), [Application Ecosystem Architecture](../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 
 ## 1. Purpose
 
@@ -134,7 +134,7 @@ Across Cavetto desktop, tablet, and mobile interfaces, preserve:
 - Component roles and state meaning.
 - Content hierarchy and information architecture where the task is the same.
 - Color and typography token semantics.
-- Motion principles and feedback meaning.
+- [Motion](../specs/motion.md) principles and feedback meaning.
 - Accessibility intent and alternative ways to complete important tasks.
 
 ### 6.2 What may adapt
@@ -239,7 +239,7 @@ The motion system must be:
 - **Interruptible:** non-essential motion does not block the next action.
 - **Accessible:** reduced-motion preferences are respected, and meaning is not conveyed by motion alone.
 
-Motion durations, easing curves, springs, gesture thresholds, and per-component recipes are not defined here. They belong to the dedicated [P3 Motion specification](README.md#4-specification-map) and must be validated with real components and devices. The separate [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) document defines execution, inspection, testing, and diagnostics; it does not define visual token values.
+Motion durations, easing curves, springs, gesture thresholds, and per-component recipes are not defined here. They belong to the dedicated [P3 Motion specification](README.md#4-specification-map) and must be validated with real components and devices. The separate [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md) document defines execution, inspection, testing, and diagnostics; it does not define visual token values.
 
 ## 10. Product and Application Scope
 
@@ -259,7 +259,7 @@ Third-party applications remain independent products with their own identity and
 
 Cavetto may provide optional tokens, components, patterns, and conformance guidance. It must not force third-party applications to use Cavetto branding or visual design.
 
-This boundary is consistent with [Cavetto Brand Usage](../brand/brand-usage.md) and the [Built-in Foundation Applications & Open Application Ecosystem Plan](../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md).
+This boundary is consistent with [Cavetto Brand Usage](../brand/brand-usage.md) and the [Built-in Foundation Applications & Open Application Ecosystem Plan](../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md).
 
 ## 11. Design Review Requirements
 
@@ -290,7 +290,7 @@ This philosophy does not require:
 - Hiding features to achieve visual minimalism.
 - Introducing gestures solely for novelty.
 - Replacing system-owned permission, navigation, picker, sharing, or accessibility behavior.
-- Rewriting the existing UI Kit or building a second component runtime.
+- Rewriting the existing [UI Kit](../ui-kit/README.md) or building a second component runtime.
 - Forcing third-party applications to adopt Cavetto branding or interface styling.
 - Freezing detailed colors, typography, geometry, breakpoints, motion parameters, or component APIs before their dedicated validation.
 

@@ -1,3 +1,4 @@
+// Spec: docs/specs/evidence-replay-and-testing.md (CON-REPLAY-COVERAGE, CTR-REPLAY-0.1, CTR-COVERAGE-0.1)
 import {
   getActiveHostOverride,
   registerDebugProvider,

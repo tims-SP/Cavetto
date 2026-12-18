@@ -10,6 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-NATIVE"
 role = "纯 Release 性能基准核心（剥离所有 DevTools 开销）"
 
+specs = ["docs/specs/devtools-and-ci-runbook.md"]
+contracts = ["CTR-MATRIX-SPEC-V1", "CTR-BROWSER-BENCH-V1"]
+concepts = ["CON-BENCHMARK-MATRIX"]
 [features]
 default = []
 fw-solid = []

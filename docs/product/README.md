@@ -59,6 +59,6 @@ The `DOM-UIK` domain tracks the in-repository GPUI-native component system adapt
 
 ## 6. Application Ecosystem Domain
 
-The proposed in-program Application Ecosystem is tracked under [DOM-ECO](domains/application-ecosystem.md). Its consolidated technical proposal is [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md).
+The proposed in-program Application Ecosystem is tracked under [DOM-ECO](domains/application-ecosystem.md). Its consolidated technical proposal is [Application Ecosystem Architecture](../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md).
 
 See the owning architecture for scope and catalog for implementation evidence. Do not assign implemented status to its logical services or create one catalog Feature for each terminology item. Promote independently testable behaviors from the Feature Inbox when their contracts and acceptance criteria are ready.

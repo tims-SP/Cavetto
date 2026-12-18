@@ -5,7 +5,17 @@
     "layer": "L6-dev-composition",
     "owner_domain": "DOM-DEV",
     "component": "CMP-REDUX-DEVTOOLS-ADAPTER",
-    "role": "仅在开发/测试组装中运行的 Redux Toolkit 设置示例（L5 devtools 适配器示例）"
+    "role": "仅在开发/测试组装中运行的 Redux Toolkit 设置示例（L5 devtools 适配器示例）",
+    "specs": [
+      "docs/specs/evidence-replay-and-testing.md"
+    ],
+    "contracts": [
+      "CTR-REPLAY-0.1",
+      "CTR-COVERAGE-0.1"
+    ],
+    "concepts": [
+      "CON-REPLAY-COVERAGE"
+    ]
   },
   "version": "0.1.0",
   "type": "module"

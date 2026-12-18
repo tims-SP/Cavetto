@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
 //! Text projection only. Never fetch linked resources, run scripts or extract ZIP paths.
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};

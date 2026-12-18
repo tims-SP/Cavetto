@@ -5,7 +5,19 @@
     "layer": "L3-core",
     "owner_domain": "DOM-FRM",
     "component": "CMP-SHARED-SCENE",
-    "role": "Scene 协议与工作负载分析的 JS 共享模块"
+    "role": "Scene 协议与工作负载分析的 JS 共享模块",
+    "specs": [
+      "docs/specs/scene-and-host.md",
+      "docs/specs/devtools-and-ci-runbook.md"
+    ],
+    "contracts": [
+      "CTR-HOST-CONTRACT-0.1",
+      "CTR-GCP-0.1"
+    ],
+    "concepts": [
+      "CON-SCENE-MUTATION",
+      "CON-BENCHMARK-MATRIX"
+    ]
   },
   "version": "0.1.0",
   "type": "module"

@@ -1,6 +1,6 @@
 # Platform Test Runtime — Historical Design
 
-> **Status:** Superseded as an architecture document by [Agent-Native GUI Runtime Architecture](../DEVTOOLS_ARCHITECTURE.md). Retained for source material. Do not implement the older per-platform GUI Driver hierarchy.
+> **Status:** Superseded as an architecture document by [Agent-Native GUI Runtime Architecture](../specs/dev-runtime-control-plane.md). Retained for source material. Do not implement the older per-platform GUI Driver hierarchy.
 
 - **Current authority:** DEVTOOLS_ARCHITECTURE.md
 - **Current plan:** DEVTOOLS_IMPLEMENTATION_PLAN.md

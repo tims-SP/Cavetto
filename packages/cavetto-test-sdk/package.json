@@ -15,6 +15,18 @@
     "layer": "L5-devtools",
     "owner_domain": "DOM-IFC",
     "component": "CMP-CLI-MCP-SDK",
-    "role": "TypeScript 测试 SDK（/runtime/v1/rpc 客户端）"
+    "role": "TypeScript 测试 SDK（/runtime/v1/rpc 客户端）",
+    "specs": [
+      "docs/specs/evidence-replay-and-testing.md",
+      "docs/specs/dev-runtime-control-plane.md"
+    ],
+    "contracts": [
+      "CTR-TEST-RUN-0.1",
+      "CTR-DEBUG-FIRST-TEST-0.1"
+    ],
+    "concepts": [
+      "CON-TEST-CONTROL",
+      "CON-TEST-HOOKS-AND-ROUTES"
+    ]
   }
 }

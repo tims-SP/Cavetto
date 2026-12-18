@@ -1,6 +1,6 @@
 # FTR-ECO-003 — Read, collect and save a local feed article
 
-The first [Core product slice](../../CAVETTO_CORE_IMPLEMENTATION_PLAN.md#3-first-vertical-product-slice) runs four trusted, separately loaded bundles. Delivery status and test ownership live in [the product catalog](../catalog.json).
+The first [Core product slice](../../specs/runtime-and-core.md) runs four trusted, separately loaded bundles. Delivery status and test ownership live in [the product catalog](../catalog.json).
 
 ## User contract
 
@@ -18,7 +18,7 @@ The Host coalesces intermediate progress into one current snapshot. Opening File
 
 Cancel save is offered while waiting or preparing. The request may race with the decision to publish. If cancellation wins, the provider stops before publication. After the final cancellation check only the storage outcome determines the receipt. A waiter cancelled before it owns the lock does not replace the current writer's journal. Reload is rejected while the task is pending. Killing the process stops observation and uses the normal journal recovery policy. There is no resumable background execution guarantee.
 
-This is a local provider projection. Revision is scoped to one task. Durable stream cursors, replay, multiple subscribers, provider-independent Task operations and remote cancellation are still open in [Task and Event design](../../APPLICATION_TASK_EVENT_DESIGN.md).
+This is a local provider projection. Revision is scoped to one task. Durable stream cursors, replay, multiple subscribers, provider-independent Task operations and remote cancellation are still open in [Task and Event design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md).
 
 ## Platform storage and animation
 
@@ -28,7 +28,7 @@ Shell owns a 180 ms selection indicator for each destination. The app providers 
 
 ## Acceptance
 
-Run [the real Host flow](../../../tools/e2e/run-foundation-cli.py) using two articles and a fresh library. Verify input routing, layout bounds, provider switch, cancellation without files, real bytes and receipt, no overwrite after an external edit, reload, restart, alternate destination and removal. On desktop, Web, a fresh iOS Simulator or a debuggable Android emulator add `--task` to occupy the real writer lock, detach and reattach Files, cancel the confirmed request, verify no export, release the lock and verify a new save. Use `--motion` to retarget the Shell indicator after 90 ms, compare resolved widths against rendered layout, and require interruption, restart and completion on both tracks. A virtual clock does not measure physical display time. Repeat on each declared platform. See [evidence and limitations](../../CORE_VERIFICATION.zh-CN.md).
+Run [the real Host flow](../../../tools/e2e/run-foundation-cli.py) using two articles and a fresh library. Verify input routing, layout bounds, provider switch, cancellation without files, real bytes and receipt, no overwrite after an external edit, reload, restart, alternate destination and removal. On desktop, Web, a fresh iOS Simulator or a debuggable Android emulator add `--task` to occupy the real writer lock, detach and reattach Files, cancel the confirmed request, verify no export, release the lock and verify a new save. Use `--motion` to retarget the Shell indicator after 90 ms, compare resolved widths against rendered layout, and require interruption, restart and completion on both tracks. A virtual clock does not measure physical display time. Repeat on each declared platform. See [evidence and limitations](../../evidence/CORE_VERIFICATION.zh-CN.md).
 
 Run `--references` separately on desktop and Web. The driver restarts the application three times using its own temporary RSS inputs. The second input has an identical title and link but different text. Check deduplication, leaving an unconfirmed picker, invalid Shell preference recovery, refusal to save through a stale reference, independent saved bytes and file retention when removing both references.
 

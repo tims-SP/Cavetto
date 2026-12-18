@@ -12,11 +12,14 @@ owner_domain = "DOM-FRM"
 component = "CMP-CAVETTO-SPIDERMONKEY"
 role = "SpiderMonkey JS 引擎适配器、Stencil 缓存与原生/WASI 执行"
 
+specs = ["docs/specs/runtime-and-core.md", "docs/specs/dev-runtime-control-plane.md", "docs/specs/node-compat.md"]
+contracts = ["CTR-SPIDERMONKEY-RUNTIME", "CTR-REMOTE-DEBUG", "CTR-DEV-RUNTIME-DESIGN"]
+concepts = ["CON-SPIDERMONKEY-RUNTIME", "CON-WASI-WORKER", "CON-STENCIL-CACHE", "CON-SCOPE-DEBUGGER", "CON-NODE-COMPAT"]
 [features]
 devtools = []
 node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:scrypt","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:getrandom","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
 node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:scrypt","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:getrandom","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
-node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs","rustls/prefer-post-quantum"]
+node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs"]
 
 [workspace]
 resolver = "2"

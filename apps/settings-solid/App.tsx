@@ -1,3 +1,4 @@
+// Spec: docs/ui-kit/README.md (CON-UI-KIT, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
 import { createMemo, createSignal, flush as solidFlush, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 declare global {

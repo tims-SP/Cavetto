@@ -1,3 +1,4 @@
+//! Spec: docs/specs/evidence-replay-and-testing.md (CON-REPLAY-COVERAGE, FTR-DEV-007)
 //! R0–R5: Deterministic Recording Manifest, Bounded Segment Journal, Fresh-VM Replay
 //! Target, Logical Time-Travel Cursors, First-Divergence Reporting, and Branch Replay (`FTR-DEV-007`).
 
@@ -70,7 +71,7 @@ pub trait ReplayTargetSession: Send + Sync {
 }
 
 /// Deterministic fallback replay target used when a headless unit test HostDriver
-/// does not instantiate a full Hermes VM.
+/// does not instantiate a full SpiderMonkey runtime.
 pub struct InMemoryReplayTarget {
     bundle_digest: String,
     last_seq: u64,

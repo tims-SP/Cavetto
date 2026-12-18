@@ -226,7 +226,7 @@ interface TraceData { events?: unknown[] }
     const camProbe = await sdk.capInvoke("media.camera", "probe");
     assert.equal(camProbe.ok, false, "media.camera must deny or report unsupported");
 
-    // 4. Optional live Hermes debugger verification
+    // 4. Optional live SpiderMonkey debugger verification
     if (expectScopeDebug) {
       const tgts = await sdk.call<{ targets?: { scope_debug_supported?: boolean }[] }>("debug.targets", {});
       assert.equal(tgts.ok, true);
@@ -243,7 +243,7 @@ interface TraceData { events?: unknown[] }
     assert.equal(relData.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${relData.new_generation}`);
     postReloadGeneration = relData.new_generation ?? null;
 
-    // 6. Matched host benchmark (live Hermes + cavetto-gpui-host-renderer OR SDK timed host.input fallback on Web)
+    // 6. Matched host benchmark (live SpiderMonkey + cavetto-gpui-host-renderer OR SDK timed host.input fallback on Web)
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
     if (matchedRes.ok && matchedRes.data) {
       assert.equal(matchedRes.data.t4_gpu_present_latency_ms, null, "T4 must remain null");

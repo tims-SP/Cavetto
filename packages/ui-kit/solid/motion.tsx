@@ -1,4 +1,5 @@
-import { createContext, createEffect, onSettled, Show, useContext } from "solid-js";
+// Spec: docs/ui-kit/README.md, docs/design-system/TOKENS.md (CON-UI-KIT, CON-DESIGN-SYSTEM, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
+import { createContext, createEffect, createMemo, onSettled, Show, useContext } from "solid-js";
 import { motion } from "../tokens.js";
 import {
   emitMotion,
@@ -78,7 +79,7 @@ interface AnimatedPresenceProps extends MotionStyleProps {
   spring?: unknown;
 }
 
-const MotionGroupContext = createContext<string | null>(null);
+const MotionGroupContext = createContext<(() => string) | null>(null);
 
 /** UI Kit primitive for the `MotionGroup` component. */
 export function MotionGroup(props: MotionGroupProps) {
@@ -96,7 +97,7 @@ export function MotionGroup(props: MotionGroupProps) {
   });
 
   return (
-    <MotionGroupContext value={groupId()}>
+    <MotionGroupContext value={groupId}>
       <panel
         id={props.id}
         motionGroup={groupId()}
@@ -139,7 +140,7 @@ export function SharedElement(props: SharedElementProps) {
     <panel
       id={elId()}
       sharedId={props.sharedId}
-      motionGroup={groupId}
+      motionGroup={groupId?.() ?? null}
       ref={(el: SceneNode) => {
         nodeRef = el;
       }}
@@ -165,7 +166,7 @@ export function SharedElement(props: SharedElementProps) {
 /** UI Kit primitive for the `Animated` component. */
 export function Animated(props: AnimatedProps) {
   let nodeRef: SceneNode | null = null;
-  let lastVal = props.from ?? 0;
+  let lastVal: number | undefined;
   const groupId = useContext(MotionGroupContext);
 
   const emitForNode = (el: SceneNode, fromVal: unknown) => {
@@ -188,7 +189,7 @@ export function Animated(props: AnimatedProps) {
       repeatCount: props.repeatCount,
       autoReverse: props.autoReverse,
       declaredFallback: props.declaredFallback,
-      groupId: props.groupId ?? groupId,
+      groupId: props.groupId ?? groupId?.() ?? null,
       actionOp: props.action,
     });
     lastVal = target;
@@ -200,21 +201,25 @@ export function Animated(props: AnimatedProps) {
     }
   });
 
+  const trackedAnimated = createMemo(
+    () => [props.channel || props.prop || "opacity", props.value ?? props.to ?? 1, props.action] as const,
+    { equals: (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] }
+  );
+
   createEffect(
-    () => [props.channel || props.prop || "opacity", props.value ?? props.to ?? 1, props.action],
+    trackedAnimated,
     () => {
       if (nodeRef) {
-        emitForNode(nodeRef, props.from ?? lastVal);
+        emitForNode(nodeRef, props.from ?? lastVal ?? 0);
       }
     },
-    // Solid 2 typings omit equals, but the runtime accepts this effect option.
-    { defer: true, equals: (a: unknown[], b: unknown[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] } as unknown as never
+    { defer: true }
   );
 
   return (
     <panel
       id={props.id}
-      motionGroup={groupId}
+      motionGroup={groupId?.() ?? null}
       ref={(el: SceneNode) => {
         nodeRef = el;
       }}
@@ -257,13 +262,13 @@ export function Transition(props: TransitionProps) {
             durationMs: enterMs(),
             easing: props.easing || "ease_out",
             spring: props.spring,
-            groupId: props.groupId ?? groupId,
+            groupId: props.groupId ?? groupId?.() ?? null,
           });
         });
         return (
           <panel
             id={props.id}
-            motionGroup={groupId}
+            motionGroup={groupId?.() ?? null}
             padding={props.padding}
             gap={props.gap}
             ref={(el: SceneNode) => {

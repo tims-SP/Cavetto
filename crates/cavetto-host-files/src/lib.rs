@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
 //! Reusable host storage capability for local libraries and optional WebDAV.
 //!
 //! This crate contains no UI or runtime ownership. Upper-layer applications

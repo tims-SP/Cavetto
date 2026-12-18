@@ -1,0 +1,46 @@
+# DevTools、CI 调试与验收操作手册
+
+> **Status:** 现行工程导航与验收规则（合并原 `DEVELOPMENT_WORKFLOWS`、`ITERATIVE_TESTING_AND_DEBUGGING`、`GUI_TESTING_DEBUGGING_ITERATION_PLAN`、`DEVTOOLS_IMPLEMENTATION_PLAN`、`SSH_DEBUG_GUIDE`、`ACCEPTANCE`）。具体功能状态以 [`catalog.json`](../product/catalog.json) 为准，不以本手册覆盖源码。
+
+## 系统位置与跨域耦合
+
+- **分层归属**：`cavetto-dev-cli`（L5 CLI 入口）、`tools/`（构建/矩阵/打包/采集/SSH 与 E2E 脚本）、`.github/workflows/`（六端与性能 CI 门禁）。
+- **必须联检的邻居**：
+  - 改目标构建、打包或门禁口径 → 必须联检 [`tools/matrix_spec.json`](../../tools/matrix_spec.json) 与对应 `.github/workflows/*.yml`。
+  - 改 `cavetto-dev` CLI 行为 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（所有操作走共享 [`DevRuntimeCore`](../../crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new)，不在 CLI 单独保留状态）。
+- **核心代码符号**：[`Cli`](../../crates/cavetto-dev-cli/src/main.rs::Cli)、[`Cmd`](../../crates/cavetto-dev-cli/src/main.rs::Cmd)、[`collect_standard_baseline.py`](../../tools/collect_standard_baseline.py::main)、[`collect_perf_baseline.py`](../../tools/collect_perf_baseline.py::main)、[`verify_package.py`](../../tools/verify_package.py::main)。
+
+---
+
+## 1. 最短可靠反馈回路（按问题找工具）
+
+| 问题场景 | 最短路径 |
+|---|---|
+| 平台特定失败、本地无目标 OS、CI 反复试错慢 | 使用 [`.github/workflows/ssh-debug.yml`](../../.github/workflows/ssh-debug.yml)（一次性 Tailscale authkey + 公钥 `sshd`）在真实 runner 上增量诊断；**最终仍须干净 CI 独立验收** |
+| UI 元素、布局、命中、事件或状态异常 | `cavetto-dev targets` → `acquire` → `observe` / `query` / `act` / `capture`；从能区分根因的最小观测开始，保留首败现场 |
+| 需实时改 JS、查看/修改状态、Mock/故障注入或热更新 | 使用 [DevTools 控制面](dev-runtime-control-plane.md)：`dev eval`、`app update-validate` → `app update-reload`、Provider/Fixture/Mock（记录干预来源） |
+| 长测试卡死或偶发失败 | 遵循 [Evidence、回放与测试](evidence-replay-and-testing.md)：锁定首次失败步骤、保留 Trace/Recording，缩小复现后再晋升为仓库回归测试 |
+| 视觉截图、几何或动画比对 | 使用真帧采集与虚拟时钟固定采样（[`FTR-TST-009`](../product/features/FTR-TST-009-visual-regression-testing.md)），不自动覆盖基线 |
+
+**改善工具环境**：遇到缓慢、重复或盲目流程时先查根因；若对 `cavetto-dev*` / `tools/` 改动小且边界清楚则当场改进并验证，属范围外体验摩擦或新功能需求则按 [AGENTS.md](../../AGENTS.md#L100) 查重后建 `[DevTools]` Issue。
+
+---
+
+## 2. 六端验收门禁（G1–G5）
+
+每道门禁互相独立，前一道通过**不能推断**后一道通过：
+
+| 门禁 | 校验内容 | 不可越过的红线 |
+|---|---|---|
+| **G1** 跨架构构建 | 按 [`matrix_spec.json`](../../tools/matrix_spec.json) 目标与 profile 同 SHA 构建 | 不把仅编译通过当运行成功 |
+| **G2** 产物与二进制校验 | [`verify_package.py`](../../tools/verify_package.py) 校验架构、签名与 [SpiderMonkey](runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) 打包完整性 | 打包成功不代表运行/渲染成功 |
+| **G3** 运行时集成 | 真实 SpiderMonkey Native/WASI-Worker 运行 `JS Bundle → [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) → [GPUI](gpui-backend.md)` | Benchmark 渲染或直接回调不代表真实 Host GUI 输入 |
+| **G4** 分层性能与压测 | 记录 T0–T3 阶段统计、`outliers_gt_50ms`、timed vs immediate burst | **非真实物理显示硬件测量时，`t4_gpu_present_latency_ms` 必须严格为 `null`** |
+| **G5** 同 SHA 与后端一致性 | [`collect_standard_baseline.py`](../../tools/collect_standard_baseline.py) 与 [`collect_perf_baseline.py`](../../tools/collect_perf_baseline.py) 校验 | 诚实报告缺失格与不支持目标（如 Windows ARM64 / Android armeabi-v7a） |
+
+---
+
+## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
+
+- 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进生产制品。
+- 诊断完后必须退回干净无交互 CI 验证才算验收。

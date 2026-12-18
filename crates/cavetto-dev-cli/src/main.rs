@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
 mod release;
@@ -75,7 +76,7 @@ enum Cmd {
     Status,
     /// Inspect the connected engine and optionally fail on a mismatch.
     Engine {
-        #[arg(long, value_parser = ["hermes", "spidermonkey"])]
+        #[arg(long, value_parser = ["spidermonkey"])]
         expect: Option<String>,
     },
     Acquire {
@@ -235,7 +236,7 @@ enum Cmd {
         file: Option<PathBuf>,
         #[arg(long)]
         source_url: Option<String>,
-        #[arg(long, value_parser = ["hermes", "spidermonkey"])]
+        #[arg(long, value_parser = ["spidermonkey"])]
         expect_engine: Option<String>,
         #[arg(long)]
         max_output_bytes: Option<u64>,
@@ -1791,7 +1792,6 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Doctor => {
             let zed = PathBuf::from(".zed-source/Cargo.toml").exists();
-            let hermes_dbg = PathBuf::from("linux/Frameworks-vanilla/hermes-input-receipt.json").exists();
             let xvfb = std::env::var("DISPLAY").ok();
             let live = discover_live_targets(false);
             let resolved = resolve_endpoint(cli).ok();
@@ -1801,7 +1801,6 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }).unwrap_or(Value::Null);
             Ok(json!({
                 "zed_v1_30_2_staged": zed,
-                "hermes_debug_staged": hermes_dbg,
                 "display": xvfb,
                 "resolved_endpoint": resolved,
                 "target": status["data"]["target"],
@@ -1822,6 +1821,8 @@ mod tests {
         assert!(Cli::try_parse_from(["cli", "dev", "eval", "1", "--file", "x.js"]).is_err());
         assert!(Cli::try_parse_from(["cli", "app", "update-reload", "--source-file", "x.js", "--file", "x.json"]).is_err());
         assert!(Cli::try_parse_from(["cli", "engine", "--expect", "unknown"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "engine", "--expect", "hermes"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "dev", "eval", "--file", "x.js", "--expect-engine", "hermes"]).is_err());
         assert!(Cli::try_parse_from(["cli", "dev", "eval", "--file", "x.js", "--expect-engine", "spidermonkey"]).is_ok());
     }
 

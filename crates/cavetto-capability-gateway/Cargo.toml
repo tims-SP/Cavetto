@@ -10,6 +10,9 @@ owner_domain = "DOM-CAP"
 component = "CMP-CAPABILITY-GATEWAY"
 role = "能力注册、动态权限引擎、网络网关与平台 Provider 调度"
 
+specs = ["docs/specs/capability-and-platform.md"]
+contracts = ["CTR-PLATFORM-NATIVE-API", "CTR-NETWORK-GATEWAY", "CTR-PLATFORM-INTEGRATION-ARCH"]
+concepts = ["CON-APP-GATEWAY", "CON-NETWORK-GATEWAY", "CON-PLATFORM-CORE"]
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }

@@ -1,3 +1,4 @@
+//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V1, CTR-BROWSER-BENCH-V1)
 //! `cavetto-bench-core`: Pure Release Performance Benchmark Engine.
 //! Strictly strips all dev RPC/HTTP/TLS/Inspector/Debugger/Multi-bundle runtime overhead.
 //! Executes a single embedded Production JS bundle through SpiderMonkey + StencilCache +

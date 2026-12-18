@@ -168,13 +168,13 @@ class TestDocsCatalog(unittest.TestCase):
 
     def test_impact_returns_direct_edges_not_transitive_closure(self):
         cat = self._load_repo_catalog()
-        impact = docs_catalog.query_impact(cat, "CTR-RUNTIME-EVAL")
+        impact = docs_catalog.query_impact(cat, "CTR-SPIDERMONKEY-RUNTIME")
         ids = {c["id"] for c in impact["direct_contract_consumers"]}
         self.assertIn("CTR-LIVE-DEV-0.1", ids)
         self.assertNotIn("CTR-APP-UPDATE-0.1", ids)
         self.assertNotIn("CTR-UIK-ARCH-0.1", ids)
         self.assertEqual({f["id"] for f in impact["direct_feature_consumers"]}, {
-            f["id"] for f in cat["features"] if "CTR-RUNTIME-EVAL" in f["contracts"]
+            f["id"] for f in cat["features"] if "CTR-SPIDERMONKEY-RUNTIME" in f["contracts"]
         })
 
     def test_unknown_context_id_fails(self):
@@ -641,6 +641,141 @@ class TestDocsCatalog(unittest.TestCase):
         files = docs_catalog.collect_repo_markdown_files(REPO_ROOT)
         count = docs_catalog.check_mermaid_blocks(REPO_ROOT, files)
         self.assertGreaterEqual(count, 4)
+
+    def test_verify_code_ref_validates_symbols_and_json_pointers(self):
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces::unified", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::UninstallLevel::RetainAppData", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/tasks.rs::SaveReceipt::sha256", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/tests/lifecycle.rs::failed_bind_or_update_preserves_the_live_generation_but_cutover_retires_it", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "renderers/solid.ts#createComponent", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "tools/docs_catalog.py::query_trace", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/concept", context="test")
+        with self.assertRaises(ValueError):
+            docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces::no_such_method", context="test")
+        with self.assertRaises(ValueError):
+            docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::UninstallLevel::NoSuchVariant", context="test")
+        with self.assertRaises(ValueError):
+            docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/missing", context="test")
+
+    def test_query_trace_resolves_alias_feature_and_reverse_file_path(self):
+        cat = self._load_repo_catalog()
+        by_alias = docs_catalog.query_trace(cat, REPO_ROOT, "三空间存储")
+        self.assertIn("CON-THREE-SPACE-STORAGE", [c["id"] for c in by_alias["concepts"]])
+        self.assertIn("FTR-ECO-003", [f["id"] for f in by_alias["features"]])
+        self.assertTrue(any("StorageSpaces::unified" in r for r in by_alias["code_refs"]))
+
+        by_file = docs_catalog.query_trace(cat, REPO_ROOT, "crates/cavetto-core/src/storage.rs")
+        self.assertIn("CON-THREE-SPACE-STORAGE", [c["id"] for c in by_file["concepts"]])
+        self.assertIn("DOM-ECO", [d["id"] for d in by_file["domains"]])
+        self.assertIn("CMP-CAVETTO-CORE", [c["id"] for c in by_file["components"]])
+        self.assertIn("FTR-ECO-003", [f["id"] for f in by_file["features"]])
+
+    def test_active_repo_features_have_aliases_and_code_refs(self):
+        cat = self._load_repo_catalog()
+        missing = [
+            f["id"]
+            for f in cat["features"]
+            if f["status"]["decision"] != "deprecated"
+            and (not f.get("aliases") or not f.get("code_refs"))
+        ]
+        self.assertEqual(missing, [])
+        self.assertGreaterEqual(len(cat.get("concepts", [])), 30)
+
+    def test_inline_concept_citations_rejects_uncited_mention_and_passes_repo(self):
+        cat = self._load_repo_catalog()
+        docs = docs_catalog.collect_repo_markdown_files(REPO_ROOT)
+        checked = docs_catalog.check_inline_concept_citations(REPO_ROOT, cat, docs)
+        self.assertGreaterEqual(checked, 40)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            spec = tmp_root / "docs" / "specs" / "sample.md"
+            spec.parent.mkdir(parents=True)
+            spec.write_text("# Sample\n\nUses StorageSpaces without linking it.\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"(?s)uncited core concept mentions.*CON-THREE-SPACE-STORAGE"):
+                docs_catalog.check_inline_concept_citations(tmp_root, cat, [spec])
+
+    def test_concept_coverage_gates_reject_uncovered_entities(self):
+        cat = self._load_repo_catalog()
+        cat["concepts"] = [c for c in cat["concepts"] if c["id"] != "CON-TEST-HOOKS-AND-ROUTES"]
+        with self.assertRaisesRegex(ValueError, r"active features not covered by any concept.*FTR-TST-003"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_query_trace_expands_pr_and_commit_history(self):
+        cat = self._load_repo_catalog()
+        pr_trace = docs_catalog.query_trace(cat, REPO_ROOT, "PR#161")
+        self.assertEqual(pr_trace["matched_entities"][0]["id"], "PR#161")
+        self.assertEqual(pr_trace["history"][0]["id"], "PR#161")
+        self.assertIn("CON-WASI-WORKER", {c["id"] for c in pr_trace["concepts"]})
+        self.assertIn("FTR-FRM-010", {f["id"] for f in pr_trace["features"]})
+
+        commit_trace = docs_catalog.query_trace(cat, REPO_ROOT, "fbe81e9")
+        self.assertEqual(commit_trace["matched_entities"][0]["id"], "PR#161")
+        self.assertEqual(commit_trace["history"][0]["id"], "PR#161")
+
+        storage_trace = docs_catalog.query_trace(cat, REPO_ROOT, "StorageSpaces")
+        self.assertTrue(storage_trace["history"])
+        self.assertTrue(any(h["id"].startswith(("PR#", "COMMIT#")) for h in storage_trace["history"]))
+
+        pr_ctx = docs_catalog.query_context(cat, "PR#161")
+        self.assertEqual(pr_ctx["history_entry"]["id"], "PR#161")
+        ftr_ctx = docs_catalog.query_context(cat, "FTR-FRM-010")
+        self.assertIn("PR#161", {h["id"] for h in ftr_ctx["history"]})
+
+    def test_validate_catalog_rejects_invalid_history_and_verifies_coverage(self):
+        cat = self._load_repo_catalog()
+        history = cat.get("history", [])
+        self.assertGreaterEqual(len(history), 100)
+        covered_domains = {d for h in history for d in h["domains"]}
+        self.assertEqual(covered_domains, {d["id"] for d in cat["domains"]})
+
+        bad_sha = self._load_repo_catalog()
+        bad_sha["history"][0]["commit"] = "not-a-sha"
+        with self.assertRaisesRegex(ValueError, r"invalid commit SHA"):
+            docs_catalog.validate_catalog(bad_sha, REPO_ROOT)
+
+        bad_feature = self._load_repo_catalog()
+        bad_feature["history"][0]["features"].append("FTR-ZZZ-999")
+        with self.assertRaisesRegex(ValueError, r"unknown feature 'FTR-ZZZ-999'"):
+            docs_catalog.validate_catalog(bad_feature, REPO_ROOT)
+
+    def test_query_trace_reverse_lookup_from_arbitrary_source_paths(self):
+        cat = self._load_repo_catalog()
+        res = docs_catalog.query_trace(cat, REPO_ROOT, "crates/cavetto-core/src/future_submodule.rs")
+        self.assertIn("CMP-CAVETTO-CORE", {e["id"] for e in res["matched_entities"]})
+        self.assertIn("CON-THREE-SPACE-STORAGE", {c["id"] for c in res["concepts"]})
+        self.assertIn("docs/specs/runtime-and-core.md", {d for u in res["architecture_units"] for d in u["specs"]})
+
+        js_res = docs_catalog.query_trace(cat, REPO_ROOT, "apps/foundation/feed-reader.tsx")
+        self.assertEqual([u["kind"] for u in js_res["architecture_units"] if u["dir"] == "apps/foundation" and u["component"] == "CMP-FOUNDATION-APPS"], ["npm"])
+
+    def test_code_doc_citations_rejects_missing_or_invalid_links(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            for rel_doc in ("docs/specs", "docs/product", "docs/design-system", "docs/ui-kit"):
+                src_dir = REPO_ROOT / rel_doc
+                if src_dir.is_dir():
+                    shutil.copytree(src_dir, tmp_root / rel_doc)
+            for u_dir_pat in ("crates/*/src", "apps/*/src"):
+                for src_dir in REPO_ROOT.glob(u_dir_pat):
+                    dst_dir = tmp_root / src_dir.relative_to(REPO_ROOT)
+                    shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
+            arch = docs_catalog.validate_architecture_policy(tmp_root, cat)
+            self.assertGreaterEqual(docs_catalog.check_code_doc_citations(tmp_root, cat, arch), 34)
+
+            # Removing Spec: comment from an entry file must fail
+            lib_rs = tmp_root / "crates" / "cavetto-install" / "src" / "lib.rs"
+            lib_rs.write_text("// no spec header\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"entry file missing `Spec:"):
+                docs_catalog.check_code_doc_citations(tmp_root, cat, arch)
+
+            # Broken doc path or unknown concept ID in a source comment must fail
+            lib_rs.write_text("//! Spec: docs/specs/missing-spec.md (CON-UNKNOWN)\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"(?s)missing doc 'docs/specs/missing-spec\.md'.*unknown catalog ID 'CON-UNKNOWN'"):
+                docs_catalog.check_code_doc_citations(tmp_root, cat, arch)
 
 
 if __name__ == "__main__":

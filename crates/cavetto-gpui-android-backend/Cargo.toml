@@ -10,6 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-MOBILE"
 role = "Zed GPUI v1.30.2 的 Android 平台后端适配"
 
+specs = ["docs/specs/gpui-backend.md"]
+contracts = ["CTR-MATRIX-SPEC-V1", "CTR-UI-BACKEND-ARCH"]
+concepts = ["CON-ANDROID-GPUI"]
 [lib]
 doctest = false
 

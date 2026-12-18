@@ -1,15 +1,15 @@
 # Cavetto UI Kit — Implementation Plan
 
 - **Status:** Historical U0–U8 delivery sequence and reusable acceptance gates. Current status: FTR-UIK-* in the catalog; framework selection: DOM-FRM.
-- **Owner:** `DOM-UIK`
+- **Owner:** [`DOM-UIK`](../product/domains/ui-kit.md)
 - **Precondition:** Real Host Renderer and Host Input are required for runtime acceptance.
 
 ## 1. Execution Principles
 
 - First establish upstream provenance and component contracts; do not mass-copy components.
-- Build inside this repository, but keep UI Kit demo/build/tests isolated from benchmark workloads.
+- Build inside this repository, but keep [UI Kit](README.md) demo/build/tests isolated from benchmark workloads.
 - Implement and verify the supported application framework identified by DOM-FRM.
-- Build shared native primitives only when multiple components require them or a component's core behavior cannot be represented faithfully by existing GPUI APIs.
+- Build shared native primitives only when multiple components require them or a component's core behavior cannot be represented faithfully by existing [GPUI](../specs/gpui-backend.md) APIs.
 - Do not create a general CSS/Tailwind runtime.
 - Every stage has a real observable acceptance gate. Documentation alone is not implementation evidence.
 
@@ -53,14 +53,14 @@ Deliver:
 
 Gate:
 - every required primitive has an exact pinned-GPUI API assessment: reuse, minimal extension, or unsupported with reason.
-- no duplicate Scene tree or duplicate component state is introduced.
+- no duplicate [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) tree or duplicate component state is introduced.
 
 ### U3 — Host Runtime Vertical Slice
 
 Depends on existing planned Host features:
-- FTR-SCN-002: real GPUI Host Renderer;
-- FTR-INP-001: real GPUI-to-Hermes event bridge;
-- FTR-SCN-003 where actual bounds/anchor geometry is required.
+- [FTR-SCN-002](../product/features/FTR-SCN-002-cavetto-gpui-host-renderer.md): real GPUI Host Renderer;
+- [FTR-INP-001](../product/feature-catalog.md#ftr-inp-001): real GPUI-to-[SpiderMonkey](../specs/runtime-and-core.md) event bridge;
+- [FTR-SCN-003](../product/feature-catalog.md#ftr-scn-003) where actual bounds/anchor geometry is required.
 
 Deliver:
 - isolated UI Kit Solid demo;
@@ -147,6 +147,6 @@ Measure construction/update cost, input-to-commit, layout, paint, allocations an
 
 - Arbitrary browser CSS/Tailwind compatibility.
 - Running upstream Radix/Base UI DOM components unchanged.
-- Importing the full shadcn web app or its build toolchain.
+- Importing the full [shadcn](README.md) web app or its build toolchain.
 - Changing six-platform benchmark workloads to make UI Kit appear implemented.
 - Adding unsupported framework packages as speculative compatibility.

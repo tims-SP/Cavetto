@@ -10,6 +10,9 @@ owner_domain = "DOM-SCN"
 component = "CMP-UI-MUTATION"
 role = "强类型 Mutation 协议解码与事务性 retained Scene 图"
 
+specs = ["docs/specs/runtime-and-core.md", "docs/specs/scene-and-host.md", "docs/specs/gpui-backend.md"]
+contracts = ["CTR-APP-ECOSYSTEM-ARCH", "CTR-HOST-CONTRACT-0.1", "CTR-GCP-0.1", "CTR-GCP-ELEMENT-0.1", "CTR-GCP-SNAPSHOT-0.1"]
+concepts = ["CON-PRESENTATION-MOUNT", "CON-SCENE-MUTATION", "CON-GCP-SEMANTICS", "CON-GPUI-COMPOSITOR"]
 [dependencies]
 async-channel = "2"
 cavetto-motion = { path = "../cavetto-motion" }

@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
 //! Bounded feed parsing and subscription state. Article descriptions are
 //! projected to plain text; links are never fetched during parsing.
 use roxmltree::Node;

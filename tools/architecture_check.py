@@ -23,6 +23,7 @@ ARCH_BEGIN_MARKER = "<!-- BEGIN GENERATED: ARCH_MODEL -->"
 ARCH_END_MARKER = "<!-- END GENERATED: ARCH_MODEL -->"
 
 META_KEYS = {"layer", "owner_domain", "component", "role"}
+OPTIONAL_META_KEYS = {"specs", "contracts", "concepts"}
 
 # Six delivery targets. "web" maps to the wasm32 WASI/browser targets; the
 # native targets model the Rust cfg keys that current manifests use.
@@ -181,10 +182,14 @@ def _target_matches(cfg: str | None, profile_name: str, ctx: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def _validate_unit_meta(meta: object, ctx: str, layers: dict, domain_ids: set[str],
-                        component_map: dict[str, dict], layer_names: list[str]) -> tuple[str, str, str, str]:
+                        component_map: dict[str, dict], layer_names: list[str], *,
+                        repo_root: Path | None = None,
+                        known_doc_paths: set[str] | None = None,
+                        contract_ids: set[str] | None = None,
+                        concept_ids: set[str] | None = None) -> dict[str, object]:
     if not isinstance(meta, dict):
         raise ValueError(f"{ctx}: missing cavetto unit metadata")
-    _check_exact_keys(meta, META_KEYS, ctx)
+    _check_exact_keys(meta, META_KEYS, ctx, optional=OPTIONAL_META_KEYS)
     layer = _require_non_empty_str(meta, "layer", ctx)
     if layer not in layers:
         raise ValueError(f"{ctx}: unknown layer {layer!r}")
@@ -201,7 +206,41 @@ def _validate_unit_meta(meta: object, ctx: str, layers: dict, domain_ids: set[st
             f"{component} owner_domain {catalog_component.get('owner_domain')!r}"
         )
     role = _require_non_empty_str(meta, "role", ctx)
-    return layer, owner_domain, component, role
+
+    specs: list[str] = []
+    if "specs" in meta:
+        specs = _require_str_list(meta, "specs", ctx, allow_empty=False)
+        for sp in specs:
+            if not sp.endswith(".md"):
+                raise ValueError(f"{ctx}: spec doc {sp!r} must be a markdown path")
+            if known_doc_paths is not None and sp not in known_doc_paths:
+                raise ValueError(f"{ctx}: spec doc {sp!r} is not registered in catalog.json")
+            if repo_root is not None and (repo_root / "docs" / "specs").is_dir() and not (repo_root / sp).is_file():
+                raise ValueError(f"{ctx}: missing spec doc {sp!r}")
+
+    unit_contracts: list[str] = []
+    if "contracts" in meta:
+        unit_contracts = _require_str_list(meta, "contracts", ctx, allow_empty=True)
+        for cid in unit_contracts:
+            if contract_ids is not None and cid not in contract_ids:
+                raise ValueError(f"{ctx}: unknown contract {cid!r}")
+
+    unit_concepts: list[str] = []
+    if "concepts" in meta:
+        unit_concepts = _require_str_list(meta, "concepts", ctx, allow_empty=True)
+        for con_id in unit_concepts:
+            if concept_ids and con_id not in concept_ids:
+                raise ValueError(f"{ctx}: unknown concept {con_id!r}")
+
+    return {
+        "layer": layer,
+        "owner_domain": owner_domain,
+        "component": component,
+        "role": role,
+        "specs": specs,
+        "contracts": unit_contracts,
+        "concepts": unit_concepts,
+    }
 
 
 def _parse_dep_table(
@@ -320,7 +359,10 @@ def _iter_repo_cargo_manifests(repo_root: Path) -> set[Path]:
 
 
 def _load_js_unit(repo_root: Path, rel_dir: str, layers: dict, domain_ids: set[str],
-                  component_map: dict[str, dict], layer_names: list[str]) -> dict:
+                  component_map: dict[str, dict], layer_names: list[str], *,
+                  known_doc_paths: set[str] | None = None,
+                  contract_ids: set[str] | None = None,
+                  concept_ids: set[str] | None = None) -> dict:
     manifest = repo_root / rel_dir / "package.json"
     ctx = f"{rel_dir}/package.json"
     if not manifest.is_file():
@@ -330,9 +372,19 @@ def _load_js_unit(repo_root: Path, rel_dir: str, layers: dict, domain_ids: set[s
     meta = data.get("cavetto")
     if not isinstance(meta, dict):
         raise ValueError(f"{ctx}: missing 'cavetto' metadata object")
-    layer, owner_domain, component, role = _validate_unit_meta(
-        meta, f"{ctx} cavetto", layers, domain_ids, component_map, layer_names
+    meta_fields = _validate_unit_meta(
+        meta,
+        f"{ctx} cavetto",
+        layers,
+        domain_ids,
+        component_map,
+        layer_names,
+        repo_root=repo_root,
+        known_doc_paths=known_doc_paths,
+        contract_ids=contract_ids,
+        concept_ids=concept_ids,
     )
+    component = meta_fields["component"]
     catalog_component = component_map[component]
     covered = any(
         sp == rel_dir or sp.startswith(rel_dir + "/")
@@ -347,10 +399,7 @@ def _load_js_unit(repo_root: Path, rel_dir: str, layers: dict, domain_ids: set[s
         "dir": rel_dir,
         "name": pkg_name,
         "manifest": f"{rel_dir}/package.json",
-        "layer": layer,
-        "owner_domain": owner_domain,
-        "component": component,
-        "role": role,
+        **meta_fields,
         "edges": [],
         "imports": [],
     }
@@ -796,6 +845,15 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
 
     domain_ids = {d["id"] for d in catalog["domains"]}
     component_map = {c["id"]: c for c in catalog["components"]}
+    contract_ids = {c["id"] for c in catalog["contracts"]}
+    concept_ids = {c["id"] for c in catalog.get("concepts", [])}
+    known_doc_paths = {d["doc_path"] for d in catalog["domains"]}
+    known_doc_paths.update(c["path"] for c in catalog["contracts"])
+    known_doc_paths.update(f["spec_path"] for f in catalog["features"] if f.get("spec_path"))
+    known_doc_paths.update(
+        c["canonical_doc"].split("#", 1)[0].split("::", 1)[0]
+        for c in catalog.get("concepts", [])
+    )
 
     rust_units_by_pkg: dict[str, dict] = {}
     rust_units: list[dict] = []
@@ -812,15 +870,25 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
             raise ValueError(f"duplicate Rust package name {unit['name']!r}")
         if not isinstance(unit["meta"], dict):
             raise ValueError(f"{rel_manifest}: missing [package.metadata.cavetto]")
-        layer, owner_domain, component, role = _validate_unit_meta(
-            unit["meta"], f"{rel_manifest} [package.metadata.cavetto]", layers, domain_ids, component_map, list(layers)
+        meta_fields = _validate_unit_meta(
+            unit["meta"],
+            f"{rel_manifest} [package.metadata.cavetto]",
+            layers,
+            domain_ids,
+            component_map,
+            list(layers),
+            repo_root=repo_root,
+            known_doc_paths=known_doc_paths,
+            contract_ids=contract_ids,
+            concept_ids=concept_ids,
         )
+        component = meta_fields["component"]
         catalog_component = component_map[component]
         if rel_manifest not in catalog_component.get("source_paths", []):
             raise ValueError(
                 f"{rel_manifest}: catalog component {component} source_paths does not include the manifest"
             )
-        unit.update({"layer": layer, "owner_domain": owner_domain, "component": component, "role": role})
+        unit.update(meta_fields)
         unit.pop("meta", None)
         rust_units_by_pkg[unit["name"]] = unit
         rust_units.append(unit)
@@ -863,7 +931,17 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
     for rel_dir in js_dirs:
         if not (repo_root / rel_dir).is_dir():
             raise ValueError(f"{ctx}: js_unit_dirs entry {rel_dir!r} does not exist")
-        js_units.append(_load_js_unit(repo_root, rel_dir, layers, domain_ids, component_map, list(layers)))
+        js_units.append(_load_js_unit(
+            repo_root,
+            rel_dir,
+            layers,
+            domain_ids,
+            component_map,
+            list(layers),
+            known_doc_paths=known_doc_paths,
+            contract_ids=contract_ids,
+            concept_ids=concept_ids,
+        ))
 
     units: list[dict] = [*rust_units, *js_units]
     units_by_dir = {u["dir"]: u for u in units}
@@ -1183,11 +1261,13 @@ def render_architecture_model_block(arch: dict, catalog: dict | None = None) -> 
     lines.extend([
         f"### {'3.2' if catalog is not None else '3.1'} 分层单元清单（自动生成，请勿手改）",
         "",
-        "| 层级 | 类型 | 单元路径 | 包名 | 归属域 | Component | 内部依赖（normal） | 合规状态 |",
-        "|---|---|---|---|---|---|---|---|",
+        "| 层级 | 类型 | 单元路径 | 包名 | 归属域 | Component | 规范文档 | 内部依赖（normal） | 合规状态 |",
+        "|---|---|---|---|---|---|---|---|---|",
     ])
     for u in units:
         deps_str = ", ".join(f"`{d}`" for d in u.get("internal_normal_deps", [])) or "—"
+        specs = u.get("specs") or []
+        specs_str = "、".join(f"[`{Path(s).name}`](../{s})" for s in specs) or "—"
         exs = unit_exceptions.get(u["name"], [])
         if exs:
             ids = []
@@ -1202,7 +1282,7 @@ def render_architecture_model_block(arch: dict, catalog: dict | None = None) -> 
         kind_label = "Rust" if u["kind"] == "rust" else "JS/TS"
         lines.append(
             f"| `{u['layer']}` | {kind_label} | [`{u['dir']}`](../{u['dir']}) | `{u['name']}` | "
-            f"`{u['owner_domain']}` | `{u['component']}` | {deps_str} | {status_str} |"
+            f"`{u['owner_domain']}` | `{u['component']}` | {specs_str} | {deps_str} | {status_str} |"
         )
 
     sec = "3.3" if catalog is not None else "3.2"

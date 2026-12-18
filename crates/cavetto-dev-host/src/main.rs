@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/scene-and-host.md (CON-DEV-RUNTIME, CON-HOST-EVENT-BRIDGE, CTR-HOST-CONTRACT-0.1, CTR-DEV-RUNTIME-DESIGN)
 //! `cavetto-dev-host`: Live Agent-Native GPUI Development Runtime Host (Desktop).
 
 use clap::Parser;

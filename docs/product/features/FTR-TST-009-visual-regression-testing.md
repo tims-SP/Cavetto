@@ -2,12 +2,12 @@
 
 - **Status:** Accepted design direction; implementation and verification are tracked by the product Catalog.
 - **Scope:** Actual Host pixels, frame/observation provenance, Golden comparisons, structural and animation assertions.
-- **Authority:** Subordinate to [DevTools Control Plane](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md), [Host Contract](../../FRAMEWORK_HOST_CONTRACT.md) and [Debug-First Testing Standard](../../DEBUG_FIRST_TESTING_STANDARD.md).
-- **Execution:** [DT3 / DT4 / DT6](../../DEVTOOLS_IMPLEMENTATION_PLAN.md).
+- **Authority:** Subordinate to [DevTools Control Plane](../../specs/dev-runtime-control-plane.md), [Host Contract](../../specs/scene-and-host.md) and [Debug-First Testing Standard](../../specs/evidence-replay-and-testing.md).
+- **Execution:** [DT3 / DT4 / DT6](../../specs/dev-runtime-control-plane.md).
 
 ## Purpose and boundaries
 
-A Golden is a reviewed expected image compared with actual output under an identified rendering profile. A screenshot alone, file existence, PNG signature, reconstructed Scene or successful application callback is not a visual regression pass. Visual, semantic, geometry, state, persistence, motion and performance assertions are independent. Reuse the actual GPUI Host, Development Runtime, MotionClock, Test SDK and Evidence Store; no independent test runner, fake renderer or duplicate database.
+A Golden is a reviewed expected image compared with actual output under an identified rendering profile. A screenshot alone, file existence, PNG signature, reconstructed [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) or successful application callback is not a visual regression pass. Visual, semantic, geometry, state, persistence, motion and performance assertions are independent. Reuse the actual [GPUI](../../specs/gpui-backend.md) Host, Development Runtime, [MotionClock](../../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us), Test SDK and [Evidence Store](../../specs/evidence-replay-and-testing.md); no independent test runner, fake renderer or duplicate database.
 
 ## Capture contract
 
@@ -31,7 +31,7 @@ Keep expected PNG/manifest and test source in the owning repository suite (for e
 
 - capture [--window ID] [--element ID | --region x,y,w,h] [--out file] [--class render|window|screen]; capture at declared observation/frame or wait barrier.
 - golden compare NAME; golden diff NAME; golden update NAME (explicit reviewed baseline change).
-- SDK expectGolden(name, profile/options), semantic/geometry assertions and MotionSpec; CLI/MCP/SDK share Rust Runtime operations. Large images are artifact references, fetched on demand.
+- SDK expectGolden(name, profile/options), semantic/geometry assertions and [MotionSpec](../../specs/motion.md); CLI/MCP/SDK share Rust Runtime operations. Large images are artifact references, fetched on demand.
 - tree/inspect can link node bounds, effective style and Component/source mapping to the diff; do not infer source from pixels alone.
 
 ## Tests and acceptance

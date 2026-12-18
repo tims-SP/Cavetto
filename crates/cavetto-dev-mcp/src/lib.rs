@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md (CON-SCOPE-DEBUGGER, CTR-REMOTE-DEBUG, CTR-DEV-RUNTIME-DESIGN)
 //! P7 (local stdio MCP) & RD3 (remote Streamable HTTP over HTTPS) adapter
 //! over the single Rust DevRuntimeCore. No separate debugger or control engine.
 
@@ -737,9 +738,9 @@ mod tests {
             DebugTargetDescriptor {
                 session_id: "s".into(), generation_id: "g".into(), process_instance_id: "p".into(),
                 framework: "solid".into(),
-                engine: cavetto_dev_runtime::EngineIdentity::Hermes {
-                    hermes_engine_digest: "d".into(),
-                    bytecode_version: "99".into(),
+                engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                    engine_version: "test".into(),
+                    execution_mode: "headless".into(),
                 },
                 build_profile: "debug".into(), scope_debug_supported: false, source_breakpoints_supported: false,
             }

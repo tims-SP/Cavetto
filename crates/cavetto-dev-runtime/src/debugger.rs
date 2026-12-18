@@ -16,10 +16,6 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "engine", rename_all = "lowercase")]
 pub enum EngineIdentity {
-    Hermes {
-        hermes_engine_digest: String,
-        bytecode_version: String,
-    },
     SpiderMonkey {
         engine_version: String,
         execution_mode: String,
@@ -29,7 +25,6 @@ pub enum EngineIdentity {
 impl EngineIdentity {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Hermes { .. } => "hermes",
             Self::SpiderMonkey { .. } => "spidermonkey",
         }
     }

@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
 //! Home owns placement and layout only. Provider widgets and count grants are
 //! never serialized into a layout; imported documents cannot create authority.
 use serde::{Deserialize, Serialize};

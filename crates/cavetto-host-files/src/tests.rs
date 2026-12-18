@@ -3,7 +3,25 @@ use crate::local::{self, Entry, Local, Progress};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::symlink;
+#[cfg(unix)]
+fn create_dir_symlink(original: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(original, link)
+}
+
+#[cfg(windows)]
+fn create_dir_symlink(original: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(original, link)
+}
+
+#[cfg(windows)]
+fn symlink_privilege_unavailable(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(1314) || error.raw_os_error() == Some(5)
+}
+
+#[cfg(not(windows))]
+fn symlink_privilege_unavailable(_error: &std::io::Error) -> bool {
+    false
+}
 use std::path::Path;
 use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
@@ -50,8 +68,11 @@ fn local_management_round_trip_preserves_data_and_refuses_overwrite() {
     let doc = &result.entries[0];
     assert_eq!(local::preview(local.read(doc).unwrap()).unwrap(), "Chapter");
     assert_eq!(
-        local.share(doc).unwrap(),
-        dir.path().join("library/Drafts/A File.txt")
+        local.share(doc).unwrap().canonicalize().unwrap(),
+        dir.path()
+            .join("library/Drafts/A File.txt")
+            .canonicalize()
+            .unwrap()
     );
     assert!(local
         .save(
@@ -92,13 +113,17 @@ fn untrusted_names_changed_selections_links_and_special_files_are_rejected() {
     let root = dir.path().join("library");
     let protected = dir.path().join("private/secret");
     fs::write(&protected, b"private").unwrap();
-    symlink(dir.path().join("private"), root.join("link")).unwrap();
+    let link_ok = match create_dir_symlink(&dir.path().join("private"), &root.join("link")) {
+        Ok(()) => true,
+        Err(error) if symlink_privilege_unavailable(&error) => false,
+        Err(error) => panic!("failed to create directory symlink: {error}"),
+    };
     fs::hard_link(&protected, root.join("hard")).unwrap();
     fs::write(root.join("visible"), b"first").unwrap();
     let progress = Progress::default();
     let listing = local.list(here(), "", &progress).unwrap();
     assert_eq!(listing.entries.len(), 1);
-    assert_eq!(listing.skipped, 2);
+    assert_eq!(listing.skipped, if link_ok { 2 } else { 1 });
     for f in [
         "",
         ".",
@@ -386,7 +411,11 @@ fn mixed_folder_copy_fails_without_exposing_a_partial_tree() {
     local.mkdir(here(), "source").unwrap();
     let source = dir.path().join("library/source");
     fs::write(source.join("regular"), b"example").unwrap();
-    symlink(dir.path().join("private"), source.join("unsafe")).unwrap();
+    match create_dir_symlink(&dir.path().join("private"), &source.join("unsafe")) {
+        Ok(()) => {}
+        Err(error) if symlink_privilege_unavailable(&error) => return,
+        Err(error) => panic!("failed to create directory symlink: {error}"),
+    }
     let item = entry(&local, "source");
     assert!(local
         .copy(&item, here(), "new", &Progress::default())

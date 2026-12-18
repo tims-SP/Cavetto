@@ -1,3 +1,4 @@
+// Spec: docs/specs/evidence-replay-and-testing.md (CON-REPLAY-COVERAGE, CTR-REPLAY-0.1, CTR-COVERAGE-0.1)
 import { createSignal, onCleanup, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 import {

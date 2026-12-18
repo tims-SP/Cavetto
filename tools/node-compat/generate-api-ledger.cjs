@@ -11,9 +11,10 @@ const policyPath = path.join(__dirname, 'api-ledger-policy.json');
 const registryPath = path.join(__dirname, 'builtin-registry.json');
 const referencePath = path.join(root, 'docs/evidence/node-api-reference-v24.24.0.json');
 const ledgerPath = path.join(root, 'docs/evidence/node-api-ledger.json');
-const markdownPath = path.join(root, 'docs/NODE_API_LEDGER.md');
+const markdownPath = path.join(root, 'docs/specs/node-api-ledger.md');
 const validStatuses = new Set(['tested', 'partial', 'unimplemented', 'unsupported', 'unverified']);
 const checkMode = process.argv.includes('--check');
+const fromReferenceMode = process.argv.includes('--from-reference');
 
 function fail(message) {
   console.error(`api-ledger: ${message}`);
@@ -29,8 +30,8 @@ const policy = readJson(policyPath);
 const registry = readJson(registryPath);
 const expectedNode = String(policy.reference_node_version || registry.reference_node_version || '');
 if (!expectedNode) fail('missing reference_node_version');
-if (process.versions.node !== expectedNode && process.env.CAVETTO_NODE_LEDGER_ALLOW_OTHER !== '1') {
-  fail(`expected Node v${expectedNode}, got v${process.versions.node}; set CAVETTO_NODE_LEDGER_ALLOW_OTHER=1 for an explicit non-reference check`);
+if (!fromReferenceMode && process.versions.node !== expectedNode && process.env.CAVETTO_NODE_LEDGER_ALLOW_OTHER !== '1') {
+  fail(`expected Node v${expectedNode}, got v${process.versions.node}; pass --from-reference or set CAVETTO_NODE_LEDGER_ALLOW_OTHER=1`);
 }
 if (policy.schema !== 'cavetto-node-api-ledger-policy/v1') fail('unexpected policy schema');
 if (registry.schema !== 'cavetto-node-builtin-registry/v1') fail('unexpected registry schema');
@@ -184,8 +185,8 @@ function buildLedger(reference, registeredSet) {
   return {
     schema: 'cavetto-node-api-ledger/v1',
     reference_node_version: expectedNode,
-    source_plan: 'docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md',
-    reference_inventory: path.relative(root, referencePath),
+    source_plan: 'docs/specs/node-compat.md',
+    reference_inventory: path.relative(root, referencePath).split(path.sep).join('/'),
     methodology: 'Exports are inventoried from the pinned Node reference; status records Cavetto implementation/verification scope and never derives compatibility from export-name presence. Registered export counts are surface inventory only, not a compatibility percentage.',
     summary: {
       reference_builtin_modules: reference.builtin_module_count,
@@ -216,9 +217,9 @@ function buildMarkdown(ledger) {
   lines.push('# Node.js API 兼容台账（Linux 优先 / 六端对齐）');
   lines.push('');
   lines.push('- **Status:** A01/A02 生成台账；参考 Node.js `v' + ledger.reference_node_version + '` 的 `node:module` 内置模块与公开导出。');
-  lines.push('- **Owning plan:** [NODE_API_COMPAT_LINUX_FIRST_PLAN.md](NODE_API_COMPAT_LINUX_FIRST_PLAN.md)');
-  lines.push('- **Reference inventory:** [evidence/node-api-reference-v24.24.0.json](evidence/node-api-reference-v24.24.0.json)');
-  lines.push('- **Machine ledger:** [evidence/node-api-ledger.json](evidence/node-api-ledger.json)');
+  lines.push('- **Owning plan:** [node-compat.md](node-compat.md)');
+  lines.push('- **Reference inventory:** [../evidence/node-api-reference-v24.24.0.json](../evidence/node-api-reference-v24.24.0.json)');
+  lines.push('- **Machine ledger:** [../evidence/node-api-ledger.json](../evidence/node-api-ledger.json)');
   lines.push('- **Generator:** `tools/node-compat/generate-api-ledger.cjs`（由 Node v' + ledger.reference_node_version + ' 运行；`--check` 可离线比对生成结果）');
   lines.push('');
   lines.push('> 公开导出名称/类型与运行时注册只表示表面清单，不表示行为兼容。实现/验证状态来自 `tools/node-compat/api-ledger-policy.json` 与既有运行证据；未列出的 Node API 不因同名导出而算作已支持。');
@@ -271,10 +272,13 @@ function buildMarkdown(ledger) {
 }
 
 const registeredSet = validateRegistry();
-const reference = buildReference();
+const reference = fromReferenceMode ? readJson(referencePath) : buildReference();
+if (reference.reference_node_version !== expectedNode) {
+  fail(`reference inventory version ${reference.reference_node_version} does not match expected ${expectedNode}`);
+}
 const ledger = buildLedger(reference, registeredSet);
 const files = new Map([
-  [referencePath, JSON.stringify(reference, null, 2) + '\n'],
+  ...(fromReferenceMode ? [] : [[referencePath, JSON.stringify(reference, null, 2) + '\n']]),
   [ledgerPath, JSON.stringify(ledger, null, 2) + '\n'],
   [markdownPath, buildMarkdown(ledger)],
 ]);
@@ -289,6 +293,6 @@ if (checkMode) {
   console.log(`OK: ${ledger.summary.reference_builtin_modules} builtin modules, ${ledger.summary.reference_public_exports} exports; ledger and reference inventory are fresh`);
 } else {
   for (const [file, content] of files) fs.writeFileSync(file, content);
-  console.log(`Generated ${path.relative(root, referencePath)}, ${path.relative(root, ledgerPath)}, ${path.relative(root, markdownPath)}`);
+  console.log(`Generated ${[...files.keys()].map(f => path.relative(root, f).split(path.sep).join('/')).join(', ')}`);
   console.log(JSON.stringify(ledger.summary, null, 2));
 }

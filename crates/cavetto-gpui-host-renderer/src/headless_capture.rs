@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-TST-009-visual-regression-testing.md (CON-VISUAL-TESTING, CON-GPUI-HOST-RENDERER)
 //! DT3 (`FTR-TST-009`): Headless Offscreen GPUI Render & Readback Helpers.
 //! Renders a committed `cavetto_scene_mutation::Scene` through the real `render_scene_tree`
 //! pipeline and `gpui_wgpu::WgpuHeadlessRenderer` without touching host window management.
