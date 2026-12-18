@@ -30,6 +30,9 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
     js_abs = (Path("dist") / f"bench-{fw}.prod.js").resolve()
     assert js_abs.is_file(), f"Missing JS bundle: {js_abs}"
     env["CAVETTO_BENCH_JS"] = str(js_abs)
+    # SpiderMonkey's C++ runtime is libc++_shared on Android; without this
+    # mozjs_sys emits `-lstdc++`, which the NDK sysroot does not provide.
+    env["CXXSTDLIB"] = "c++_shared"
 
     flavor_jni = android_proj / "app" / "src" / fw / "jniLibs"
     if flavor_jni.exists():

@@ -12,6 +12,9 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+import ios_spidermonkey  # noqa: E402
+
 FRAMEWORKS = ("solid",)
 
 
@@ -41,29 +44,27 @@ def find_booted_or_available_iphone() -> str:
     return udid
 
 
-def build_ios_app(fw: str, pkg_root: Path, profile: str, target: str = "aarch64-apple-ios-sim") -> tuple[Path, str]:
+def build_ios_app(
+    fw: str,
+    pkg_root: Path,
+    profile: str,
+    target: str = "aarch64-apple-ios-sim",
+    source_override: str | None = None,
+) -> tuple[Path, str]:
     env = os.environ.copy()
     env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
     js_abs = (Path("dist") / f"bench-{fw}.prod.js").resolve()
     assert js_abs.is_file(), f"Missing JS bundle: {js_abs}"
     env["CAVETTO_BENCH_JS"] = str(js_abs)
 
-    subprocess.check_call(
-        [
-            "cargo",
-            "build",
-            "-p",
-            "cavetto-bench-runner",
-            "--target",
-            target,
-            "--profile",
-            profile,
-            "--no-default-features",
-            "--features",
-            f"fw-{fw}",
-        ],
-        env=env,
-    )
+    cmd = ["cargo", "build", "-p", "cavetto-bench-runner", "--target", target]
+    if source_override:
+        # JITless iOS SpiderMonkey needs the audited mozjs_sys source patch and
+        # explicit clang target environment, same as the iOS e2e host build.
+        cmd.extend(["--config", source_override])
+        env = ios_spidermonkey.target_environment(env)
+    cmd.extend(["--profile", profile, "--no-default-features", "--features", f"fw-{fw}"])
+    subprocess.check_call(cmd, env=env)
     exe = Path("target") / target / profile / "cavetto-bench-runner"
     assert exe.is_file(), f"Missing iOS binary: {exe}"
 
@@ -189,8 +190,15 @@ def main() -> int:
 
     udid = find_booted_or_available_iphone()
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
+    mozjs_scratch = Path("target/ios-bench-mozjs-src")
+    if mozjs_scratch.exists():
+        shutil.rmtree(mozjs_scratch)
+    mozjs_scratch.mkdir(parents=True, exist_ok=True)
+    source_override = ios_spidermonkey.prepare(mozjs_scratch)
     for fw in fws:
-        app_dir, bundle_id = build_ios_app(fw, pkg_root, args.profile, target="aarch64-apple-ios-sim")
+        app_dir, bundle_id = build_ios_app(
+            fw, pkg_root, args.profile, target="aarch64-apple-ios-sim", source_override=source_override
+        )
         payload = run_ios_package(udid, app_dir, bundle_id, fw, out_dir, shot_dir)
         out_json = out_dir / f"ios-arm64-sim-{fw}.json"
         out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -203,7 +211,9 @@ def main() -> int:
         ipa_dir.mkdir(parents=True, exist_ok=True)
         for fw in fws:
             cap = fw.capitalize()
-            dev_app_dir, _ = build_ios_app(fw, dev_stage, args.profile, target="aarch64-apple-ios")
+            dev_app_dir, _ = build_ios_app(
+                fw, dev_stage, args.profile, target="aarch64-apple-ios", source_override=source_override
+            )
             ipa_path = package_device_ipa(dev_app_dir, ipa_dir / f"CavettoBench{cap}.ipa")
             print(f"IOS_DEVICE_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
     return 0
