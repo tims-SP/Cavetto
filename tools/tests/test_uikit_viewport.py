@@ -49,13 +49,13 @@ class ViewportTest(unittest.TestCase):
 
 
 class KeyboardTest(unittest.TestCase):
-    def check_script(self, platform, key, shell, steps):
+    def check_script(self, platform, key, shell, steps, timeout):
         with patch.object(suite.sys, "platform", platform), patch.object(suite.subprocess, "check_call") as call:
             suite.os_key(key, 28269, {})
         call.assert_called_once()
         cmd = call.call_args.args[0]
         self.assertEqual(cmd[0], shell)
-        self.assertEqual(call.call_args.kwargs["timeout"], 12)
+        self.assertEqual(call.call_args.kwargs["timeout"], timeout)
         script = cmd[-1]
         pos = 0
         for step in steps:
@@ -66,14 +66,14 @@ class KeyboardTest(unittest.TestCase):
             "whose unix id is 28269", "set frontmost of hostProcess to true",
             "repeat 50 times", "delay 0.1", "end repeat",
             "whose frontmost is true", "if activePid is not 28269 then error", "key code 53",
-        ])
+        ], 12)
 
     def test_windows_activates_and_rechecks_owner_before_key(self):
         self.check_script("win32", "Tab", "powershell", [
             "Get-Process -Id 28269", "ElapsedMilliseconds -lt 5000", "$target.MainWindowHandle",
             "SetForegroundWindow($window)", "$owner = [ActiveWindow]::Owner()",
             "if ($owner -ne 28269) { throw", "SendWait('{TAB}')",
-        ])
+        ], 30)
 
     def test_focus_or_permission_error_stops_without_fallback(self):
         for platform in ("darwin", "win32"):

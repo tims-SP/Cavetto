@@ -189,16 +189,9 @@ if ($owner -ne {pid}) {{ throw "Expected Cavetto Dev Host PID {pid}, foreground 
         cmd = ["xdotool", "key", key]
     # Windows PowerShell cold-starts, loads WinForms, compiles the Win32 focus
     # helper with Add-Type, then may wait up to 5s for foreground activation.
-    # On a loaded CI runner that budget exceeds 12s before the key is sent.
+    # That budget can exceed 12s on a loaded CI runner before the key is sent.
     timeout = 30 if sys.platform == "win32" else 12
-    try:
-        subprocess.run(cmd, env=env, timeout=timeout, check=True, capture_output=True, text=True)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"os_key({key!r}) timed out after {timeout}s") from exc
-    except subprocess.CalledProcessError as exc:
-        raise RuntimeError(
-            f"os_key({key!r}) failed (rc={exc.returncode}): {(exc.stderr or '').strip()}"
-        ) from exc
+    subprocess.check_call(cmd, env=env, timeout=timeout)
 
 
 def run_suite(args: argparse.Namespace) -> dict:
