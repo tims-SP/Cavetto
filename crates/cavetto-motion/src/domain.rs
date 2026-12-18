@@ -4,6 +4,7 @@
 //! PointerArbitrator (H09/H18), ReduceMotion, and PresentationScene emission.
 
 use crate::clock::MotionClock;
+use crate::error::MotionError;
 use crate::graph::{
     CompositionNode, DriverKind, InterruptionPolicy, MotionIdentity,
     MotionTrackDescriptor, StateMachineSpec, TrackState,
@@ -798,7 +799,7 @@ impl MotionDomain {
         }
     }
 
-    pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), String> {
+    pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), MotionError> {
         let result = self.stage_track(desc);
         self.resolve_frame_channels();
         result
@@ -814,7 +815,7 @@ impl MotionDomain {
         self.resolve_frame_channels();
     }
 
-    fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), String> {
+    fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), MotionError> {
         let now_us = self.clock.now_us;
         self.identities
             .entry(desc.identity.element_id.clone())
@@ -882,7 +883,7 @@ impl MotionDomain {
                     downgraded_by_reduce_motion: false,
                 },
             );
-            return Err(msg);
+            return Err(MotionError::UnsupportedCapability { reason: msg });
         }
 
         // H12 PathOps topology validation
@@ -898,7 +899,7 @@ impl MotionDomain {
                     desc.identity.element_id.clone(),
                     Some(desc.channel),
                     vec![desc.track_id.clone()],
-                    err.clone(),
+                    err.to_string(),
                     now_us,
                 );
                 self.diagnostics.push(diag);
@@ -1039,16 +1040,18 @@ impl MotionDomain {
         Ok(())
     }
 
-    pub fn control_track(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), String> {
+    pub fn control_track(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), MotionError> {
         self.stage_control(track_id, op)?;
         self.resolve_frame_channels();
         Ok(())
     }
 
-    fn stage_control(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), String> {
+    fn stage_control(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), MotionError> {
         let now_us = self.clock.now_us;
         let Some(track) = self.tracks.get_mut(track_id) else {
-            return Err(format!("unknown track_id '{track_id}'"));
+            return Err(MotionError::UnknownTrack {
+                track_id: track_id.to_string(),
+            });
         };
         if track.state.is_terminal() {
             return Ok(());
@@ -1125,7 +1128,7 @@ impl MotionDomain {
         target_element_id: impl Into<String>,
         proxy_kind: ProxyKind,
         preset: SpringPreset,
-    ) -> Result<SharedSessionView, String> {
+    ) -> Result<SharedSessionView, MotionError> {
         let now_us = self.clock.now_us;
         let session_id = session_id.into();
         let shared_id = shared_id.into();
@@ -1261,7 +1264,7 @@ impl MotionDomain {
 
         let view = session_to_view(&session);
         if is_unsupported {
-            return Err("Zed v1.30.2 cannot rasterize SnapshotProxy".into());
+            return Err(MotionError::SnapshotProxyUnsupported);
         }
         Ok(view)
     }

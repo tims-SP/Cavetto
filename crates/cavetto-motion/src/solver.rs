@@ -1,5 +1,6 @@
 //! Closed-form analytical Spring, Cubic-Bezier Tween, Keyframes, and Inertial Decay/RubberBand solvers.
 
+use crate::error::MotionError;
 use crate::tokens::{
     EasingCurve, InertialDecayConfig, PhysicalSpring, RubberBandConfig,
 };
@@ -192,9 +193,9 @@ pub struct KeyframeStop {
     pub easing: EasingCurve,
 }
 
-pub fn sample_keyframes(stops: &[KeyframeStop], progress: f32) -> Result<MotionValue, String> {
+pub fn sample_keyframes(stops: &[KeyframeStop], progress: f32) -> Result<MotionValue, MotionError> {
     if stops.is_empty() {
-        return Err("keyframes track must have at least 1 stop".into());
+        return Err(MotionError::EmptyKeyframes);
     }
     let p = progress.clamp(0.0, 1.0);
     if stops.len() == 1 || p <= stops[0].offset {

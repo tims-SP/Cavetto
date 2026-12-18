@@ -12,9 +12,9 @@ use cavetto_core::{
 };
 mod providers;
 mod storage;
-use providers::{BooksState, HomeState, ImagesState, VideosState};
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
+use providers::{BooksState, HomeState, ImagesState, VideosState};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -43,7 +43,9 @@ const APPS: [&str; 8] = [
     "books",
     "video",
 ];
-const SELECTED: [&str; 8] = ["", "reader", "board", "files", "home", "images", "books", "video"];
+const SELECTED: [&str; 8] = [
+    "", "reader", "board", "files", "home", "images", "books", "video",
+];
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -414,8 +416,7 @@ fn reconcile_startup_receipt(
 ) -> Result<(Option<Receipt>, String), String> {
     let mut receipt = None;
     let mut status = "Ready".to_string();
-    let last_save: Option<LastSave> =
-        read_private(&files_state_dir.join("last-save.json"))?;
+    let last_save: Option<LastSave> = read_private(&files_state_dir.join("last-save.json"))?;
     if let Some(last) = last_save {
         if let Some(saved_receipt) = last.result {
             receipt = Some(saved_receipt);
@@ -451,7 +452,10 @@ fn reconcile_startup_receipt(
     Ok((receipt, status))
 }
 
-#[expect(clippy::type_complexity, reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch")]
+#[expect(
+    clippy::type_complexity,
+    reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch"
+)]
 fn setup_core_generation(
     core: &mut Core,
     runtime: &mut Runtime,
@@ -467,7 +471,12 @@ fn setup_core_generation(
         "shell:foundation",
         Vec::new(),
         vec![
-            Dependency::new("staging-board", collect, Requirement::Optional, Phase::OnDemand),
+            Dependency::new(
+                "staging-board",
+                collect,
+                Requirement::Optional,
+                Phase::OnDemand,
+            ),
             Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand),
         ],
         Vec::new(),
@@ -549,24 +558,19 @@ fn setup_core_generation(
         vec!["storage.app".into()],
     )?;
     let mut subjects = [
-        shell_sub,
-        reader_sub,
-        board_sub,
-        files_sub,
-        home_sub,
-        images_sub,
-        books_sub,
-        video_sub,
+        shell_sub, reader_sub, board_sub, files_sub, home_sub, images_sub, books_sub, video_sub,
     ];
 
-    core.exchange().register(&subjects[BOARD], Operation::Collect, 1)?;
-    core.exchange().register(&subjects[FILES], Operation::Save, 1)?;
-    core.exchange().resolve(Operation::Collect, 1, None)?;
-    core.exchange().resolve(Operation::Save, 1, None)?;
     core.exchange()
-        .grant(&subjects[READER], &subjects[BOARD], Operation::Collect, 1)?;
+        .register(&subjects[BOARD], Operation::Collect, 1)?;
     core.exchange()
-        .grant(&subjects[BOARD], &subjects[FILES], Operation::Save, 1)?;
+        .register(&subjects[FILES], Operation::Save, 1)?;
+    let board_provider = core.resolve_dependency(&subjects[READER], Operation::Collect, 1)?;
+    let files_provider = core.resolve_dependency(&board_provider, Operation::Save, 1)?;
+    core.exchange()
+        .grant(&subjects[READER], &board_provider, Operation::Collect, 1)?;
+    core.exchange()
+        .grant(&board_provider, &files_provider, Operation::Save, 1)?;
     let resources = articles
         .iter_mut()
         .map(|a| {
@@ -602,7 +606,8 @@ fn setup_core_generation(
                     Vec::new(),
                     Vec::new(),
                 )?;
-                core.presentation().switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
+                core.presentation()
+                    .switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
                 let old_target = std::mem::replace(&mut targets[SHELL], cand_target);
                 let _ = runtime.close(old_target);
                 subjects[SHELL] = cand_sub;
@@ -639,18 +644,13 @@ fn setup_core_generation(
         let sc = runtime.scene(targets[FILES])?.clone();
         core.presentation().mount(&subjects[FILES], sc, true)?
     };
-    let extra_mounts = [
-        HOME,
-        IMAGES,
-        BOOKS,
-        VIDEO,
-    ]
-    .into_iter()
-    .map(|index| -> Result<MountId, String> {
-        let sc = runtime.scene(targets[index])?.clone();
-        core.presentation().mount(&subjects[index], sc, true)
-    })
-    .collect::<Result<Vec<_>, _>>()?;
+    let extra_mounts = [HOME, IMAGES, BOOKS, VIDEO]
+        .into_iter()
+        .map(|index| -> Result<MountId, String> {
+            let sc = runtime.scene(targets[index])?.clone();
+            core.presentation().mount(&subjects[index], sc, true)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mounts = [
         home_mount,
         reader_mount,
@@ -678,8 +678,12 @@ impl Workspace {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         fs::create_dir_all(&system_root).map_err(|e| e.to_string())?;
         let mut core = if root != system_root {
-            let sandbox_root = system_root.parent().unwrap_or(&system_root).join("sandboxes");
-            let spaces = StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
+            let sandbox_root = system_root
+                .parent()
+                .unwrap_or(&system_root)
+                .join("sandboxes");
+            let spaces =
+                StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
             Core::open_spaces(spaces)?
         } else {
             Core::open(&system_root)?
@@ -718,12 +722,9 @@ impl Workspace {
             let board: Vec<String> =
                 read_private(&core.data_dir(&subjects[BOARD])?.join("board.json"))?;
             let files_state_dir = core.data_dir(&subjects[FILES])?;
-            let (receipt, status) = reconcile_startup_receipt(
-                &root,
-                &files_state_dir,
-                &mut core,
-                &subjects[FILES],
-            )?;
+            let files_provider = core.resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
+            let (receipt, status) =
+                reconcile_startup_receipt(&root, &files_state_dir, &mut core, &files_provider)?;
             let home = HomeState::load(&core.data_dir(&subjects[HOME])?)?;
             let images = ImagesState::load(&core.data_dir(&subjects[IMAGES])?)?;
             let books = BooksState::load(&core.data_dir(&subjects[BOOKS])?)?;
@@ -833,15 +834,17 @@ impl Workspace {
             &shell_bundles,
             &mut articles,
         )?;
-        let board: Vec<String> = read_private(
-            &self.core.data_dir(&subjects[BOARD])?.join("board.json"),
-        )?;
+        let board: Vec<String> =
+            read_private(&self.core.data_dir(&subjects[BOARD])?.join("board.json"))?;
         let files_state_dir = self.core.data_dir(&subjects[FILES])?;
+        let files_provider = self
+            .core
+            .resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
         let (receipt, status) = reconcile_startup_receipt(
             &self.root,
             &files_state_dir,
             &mut self.core,
-            &subjects[FILES],
+            &files_provider,
         )?;
         let home = HomeState::load(&self.core.data_dir(&subjects[HOME])?)?;
         let images = ImagesState::load(&self.core.data_dir(&subjects[IMAGES])?)?;
@@ -889,7 +892,9 @@ impl Workspace {
     }
     pub fn close(mut self, runtime: &mut Runtime) {
         if let Some((ref task_id, _)) = self.active_task {
-            let _ = self.core.tasks().cancel(&self.subjects[FILES], task_id);
+            if let Ok(files_provider) = self.save_provider() {
+                let _ = self.core.tasks().cancel(&files_provider, task_id);
+            }
         }
         for target in self.targets {
             let _ = runtime.close(target);
@@ -922,7 +927,10 @@ impl Workspace {
             .presentation()
             .switch_skin(&self.subjects[SHELL], Skin::columns(), |_| Ok(()))?;
         let sc = runtime.scene(self.targets[SHELL])?.clone();
-        self.mounts[SHELL] = self.core.presentation().mount_home(&self.subjects[SHELL], sc)?;
+        self.mounts[SHELL] = self
+            .core
+            .presentation()
+            .mount_home(&self.subjects[SHELL], sc)?;
         self.status = "Recovered default layout".into();
         self.publish(runtime)
     }
@@ -954,9 +962,11 @@ impl Workspace {
         let mut out = vec![("app-surface", self.mounts[self.active], self.active as u16)];
         if let Some(aux) = self.companion() {
             if aux != self.active {
-                let shell_has_aux = self.core.presentation_state().scene(self.mounts[SHELL]).is_ok_and(|s| {
-                    s.find_by_public_id("aux-surface").is_some()
-                });
+                let shell_has_aux = self
+                    .core
+                    .presentation_state()
+                    .scene(self.mounts[SHELL])
+                    .is_ok_and(|s| s.find_by_public_id("aux-surface").is_some());
                 if shell_has_aux {
                     out.push(("aux-surface", self.mounts[aux], aux as u16));
                 }
@@ -1031,11 +1041,7 @@ impl Workspace {
         serde_json::to_value(receipt).map_err(|e| e.to_string())
     }
 
-    pub fn export_home(
-        &self,
-        dest_dir: &str,
-        paths: Option<&[String]>,
-    ) -> Result<Value, String> {
+    pub fn export_home(&self, dest_dir: &str, paths: Option<&[String]>) -> Result<Value, String> {
         let receipt = self.core.export_home(paths, Path::new(dest_dir))?;
         serde_json::to_value(receipt).map_err(|e| e.to_string())
     }
@@ -1081,7 +1087,10 @@ impl Workspace {
             self.update(runtime, SHELL, shell_state)?;
         } else if msgs.len() == 1 {
             let (target, payload) = msgs.remove(0);
-            let [content, chrome] = runtime.messages([(target, &payload), (self.shell(), &json!({"type":"state","value":shell_state}))]);
+            let [content, chrome] = runtime.messages([
+                (target, &payload),
+                (self.shell(), &json!({"type":"state","value":shell_state})),
+            ]);
             content?;
             chrome?;
         } else {
@@ -1114,6 +1123,16 @@ impl Workspace {
             .presentation()
             .compose(self.mounts[SHELL], &bindings, next_rev)?;
         Ok(())
+    }
+
+    fn collect_provider(&self) -> Result<Subject, String> {
+        self.core
+            .resolve_dependency(&self.subjects[READER], Operation::Collect, 1)
+    }
+
+    fn save_provider(&self) -> Result<Subject, String> {
+        let board = self.collect_provider()?;
+        self.core.resolve_dependency(&board, Operation::Save, 1)
     }
 
     pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
@@ -1176,7 +1195,8 @@ impl Workspace {
         if current_skin == next_skin {
             return Ok(());
         }
-        let want_app = if next_skin == Skin::deck() && self.shell_bundles.contains_key("shell-deck") {
+        let want_app = if next_skin == Skin::deck() && self.shell_bundles.contains_key("shell-deck")
+        {
             "shell-deck"
         } else {
             "shell"
@@ -1253,7 +1273,10 @@ impl Workspace {
                     Ok(())
                 },
             )?;
-            let next_home = self.core.presentation().mount_home(&shell_sub, home_scene)?;
+            let next_home = self
+                .core
+                .presentation()
+                .mount_home(&shell_sub, home_scene)?;
             self.mounts[SHELL] = next_home;
             let _ = home_mount;
             self.status = format!("Skin · {}", next_skin.as_str());
@@ -1298,9 +1321,10 @@ impl Workspace {
                     .iter()
                     .position(|a| a.id == id)
                     .ok_or("operation denied for this provider or task state")?;
+                let board_provider = self.collect_provider()?;
                 let lease = self.core.exchange().collect(
                     &self.subjects[READER],
-                    &self.subjects[BOARD],
+                    &board_provider,
                     &self.resources[index],
                     std::time::Duration::from_secs(300),
                 )?;
@@ -1327,22 +1351,22 @@ impl Workspace {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());
                 };
+                let board_provider = self.collect_provider()?;
+                let files_provider = self.save_provider()?;
                 let lease = self.core.exchange().collect(
                     &self.subjects[READER],
-                    &self.subjects[BOARD],
+                    &board_provider,
                     &self.resources[index],
                     std::time::Duration::from_secs(300),
                 )?;
                 let req = self
                     .core
                     .exchange()
-                    .delegate_save(&self.subjects[READER], &lease, &self.subjects[FILES])
+                    .delegate_save(&self.subjects[READER], &lease, &files_provider)
                     .and_then(|()| {
-                        self.core.exchange().request_save(
-                            &self.subjects[BOARD],
-                            &self.subjects[FILES],
-                            &lease,
-                        )
+                        self.core
+                            .exchange()
+                            .request_save(&board_provider, &files_provider, &lease)
                     });
                 match req {
                     Ok(request) => {
@@ -1374,7 +1398,7 @@ impl Workspace {
                 if requested != active_id.as_str() {
                     return Err("stale save task".into());
                 }
-                let files_sub = self.subjects[FILES].clone();
+                let files_sub = self.save_provider()?;
                 if self.core.tasks().cancel(&files_sub, active_id)? {
                     self.status = "Cancelling…".into();
                 }
@@ -1384,10 +1408,11 @@ impl Workspace {
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
                 let picker = self.picker.take().ok_or("no save request")?;
+                let files_provider = self.save_provider()?;
                 let result = self
                     .core
                     .exchange()
-                    .accept_save(&self.subjects[FILES], picker.request);
+                    .accept_save(&files_provider, picker.request);
                 self.core.exchange().release(&picker.lease);
                 let data = match result {
                     Ok(bytes) => bytes,
@@ -1415,8 +1440,8 @@ impl Workspace {
                 let file_name = format!("article-{}.txt", &sha256_hex(&data)[..16]);
                 let expected_sha = sha256_hex(&data);
                 let rel_file = format!("{}/{file_name}", folder.name());
-                let board_sub = self.subjects[BOARD].clone();
-                let files_sub = self.subjects[FILES].clone();
+                let board_sub = self.collect_provider()?;
+                let files_sub = self.save_provider()?;
                 let task_id = match self
                     .core
                     .tasks()
@@ -1601,10 +1626,8 @@ impl Workspace {
         let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
-        let snap = self
-            .core
-            .tasks()
-            .snapshot(&self.subjects[FILES], task_id)?;
+        let files_provider = self.save_provider()?;
+        let snap = self.core.tasks().snapshot(&files_provider, task_id)?;
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {
                 return Ok(false);
@@ -1634,7 +1657,10 @@ impl Workspace {
                     },
                 )?;
             }
-            Receipt::Conflict { .. } | Receipt::Unknown | Receipt::Failed { .. } | Receipt::Recovered { .. } => {
+            Receipt::Conflict { .. }
+            | Receipt::Unknown
+            | Receipt::Failed { .. }
+            | Receipt::Recovered { .. } => {
                 let state_file = files_state_dir.join("last-save.json");
                 if let Some(mut existing) = read_private::<Option<LastSave>>(&state_file)? {
                     existing.result = Some(receipt.clone());

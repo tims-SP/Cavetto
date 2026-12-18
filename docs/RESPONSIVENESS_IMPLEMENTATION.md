@@ -1,8 +1,15 @@
 # Host responsiveness implementation and local evidence
 
-> **Status:** Implementation evidence snapshot (Hermes-era development Host); current status belongs to the catalog and DOM-SCN.
+> **Status:** Implementation evidence snapshot (historical Hermes-era measurements with current SpiderMonkey Host behavior audit); current status belongs to the catalog and DOM-SCN.
 
-This is the implementation companion to the [IR01–IR20 research questions](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#7-future-validation-plan-not-executed). It covers the Rust Scene, the shared GPUI renderer and the native Hermes development Host. The probes use Linux x86-64, Rust 1.100.1, five virtual CPUs on AMD EPYC 9V45, the pinned Zed v1.30.2 checkout and Mesa software Vulkan. Only the Scene comparison used an optimized build. All other timings below are diagnostic samples in the unoptimized Cargo test profile. Physical input, display presentation, hardware refresh rates and cross-platform parity remain unmeasured.
+This is the implementation companion to the [IR01–IR20 research questions](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#7-future-validation-plan-not-executed). It covers the Rust Scene, the shared GPUI renderer and the native development Host. The historical probes below used the Hermes-era Host, Linux x86-64, Rust 1.100.1, five virtual CPUs on AMD EPYC 9V45, the pinned Zed v1.30.2 checkout and Mesa software Vulkan. Only the Scene comparison used an optimized build. All other historical timings are diagnostic samples in the unoptimized Cargo test profile; they are not SM5 performance claims. Current default Host tests execute SpiderMonkey bundles. Physical input, display presentation, hardware refresh rates and cross-platform physical parity remain unmeasured.
+
+## Current SpiderMonkey Host audit (2026-12)
+
+- `crates/cavetto-dev-host/Cargo.toml` now has `default = ["spidermonkey"]` and no Hermes feature; [responsiveness tests](../crates/cavetto-dev-host/tests/responsiveness.rs) compile `cavetto_spidermonkey::Bundle` and start the dev Host through the current SpiderMonkey worker path.
+- Desktop acceptance invokes the non-ignored responsiveness suite (`--lib --test responsiveness --test renderer_responsiveness --bin cavetto-web-bridge`) and explicitly runs the 100 ms / 500 ms input-overlap probe on Linux. Cross-platform runtime workflows also run the desktop responsiveness tests on their matrix targets.
+- The behavior checks in the scenario table remain the executable mapping for IR01–IR20 under the current Host; numeric timings and Scene CPU tables in this document are preserved as the earlier Hermes-era snapshot, not a fresh SM5 measurement.
+- Still open: release-build comparison, scenario-by-scenario SM5 timing capture and review, debugger-paused / expired-prefetch / fair-scheduling R6-C5 evidence, and real input, IME, touch arbitration, thermal/power and physical display latency measurements.
 
 ## What changed
 
@@ -36,12 +43,12 @@ Render statistics expose cache bytes, hits, conversions, conversion time, evicti
 
 ## Reproduce
 
-Use the [Linux prerequisites](../README.md#run-the-linux-applications) and the existing Hermes native archive setup. The two timed probes run explicitly to avoid making scheduler timing and a software Vulkan driver mandatory for a normal unit run. The existing Linux text Goldens initially differed with this machine's default font fallback. A process-local DejaVu font configuration reproduced the checked-in images with the original tolerances.
+Use the [Linux prerequisites](../README.md#run-the-linux-applications) and the current SpiderMonkey Host archive setup. The two timed probes are ignored by default and run explicitly to avoid making scheduler timing and a software Vulkan driver mandatory for a normal unit run. The existing Linux text Goldens initially differed with this machine's default font fallback. A process-local DejaVu font configuration reproduced the checked-in images with the original tolerances.
 
 ```sh
 python3 tools/prepare_gpui_source.py --fetch --profile android
 cargo test --locked -p cavetto-motion -p cavetto-scene-mutation
-cargo test --locked -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness -- --include-ignored --test-threads=1 --nocapture
+cargo test --locked -p cavetto-dev-host --lib --test responsiveness -- --include-ignored --test-threads=1 --nocapture
 fonts=$(mktemp)
 printf '%s\n' '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir></fontconfig>' > "$fonts"
 FONTCONFIG_FILE="$fonts" cargo test --locked -p cavetto-gpui-host-renderer --lib --tests -- --include-ignored --test-threads=1 --nocapture
@@ -91,7 +98,7 @@ The WGPU counter advanced once per capture. The last two stages overlap. The pro
 
 | ID | Executable check | Evidence boundary |
 |---|---|---|
-| IR01, IR02 | [Native worker and GPUI test window](../crates/cavetto-dev-host/tests/responsiveness.rs) | Real Hermes loops lasted 100 and 500 ms. Click and key injection through local text state took 3,341 and 4,535 µs in one run. The first visible row advanced 0 → 2 → 4 inside the measured JS intervals. |
+| IR01, IR02 | [Native worker and GPUI test window](../crates/cavetto-dev-host/tests/responsiveness.rs) | Current test runs real SpiderMonkey loops of 100 and 500 ms; Linux CI asserts both overlap samples. Historical Hermes-era run took 3,341 and 4,535 µs for click/key injection and advanced the first visible row 0 → 2 → 4 inside the measured JS intervals. |
 | IR03, IR17 | [Virtual list and media tests](../crates/cavetto-gpui-host-renderer/src/viewport.rs) | A 100,000-item list with only three Scene nodes jumped to 90,000, reversed to 89,980 and returned. Eleven visible rows requested ranges 89,997..90,020, 89,971..89,994 and 89,997..90,020. The sparse test intentionally includes unbound rows. |
 | IR04, IR16 | [Media probes](../crates/cavetto-gpui-host-renderer/src/viewport.rs) | Decoded pixels, reversal, cache pressure and submitted offscreen frames are measured above. |
 | IR05, IR10 | [Worker isolation and reload tests](../crates/cavetto-dev-host/tests/responsiveness.rs) | Two workers publish 65 batches each. Holding one inspector still permits reads and peer progress. A blocked worker receives start, the latest of 4,096 moves and release, then surfaces a JS exception. A due timer fires ahead of 16 queued controls. Failed startup retains the old operational VM. Successful reload rejects old dispatch. Terminating a permanently hung VM is a separate engine concern. |

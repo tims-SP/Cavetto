@@ -1,6 +1,7 @@
 //! Typed MotionValue families, property channels, application stages,
 //! and explicit RendererCapability negotiation (H01–H20).
 
+use crate::error::MotionError;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -163,7 +164,7 @@ impl MotionValue {
         }
     }
 
-    pub fn to_scalars(&self) -> Result<Vec<f32>, String> {
+    pub fn to_scalars(&self) -> Result<Vec<f32>, MotionError> {
         match self {
             Self::Scalar { value } => Ok(vec![*value]),
             Self::Point { x, y } => Ok(vec![*x, *y]),
@@ -202,14 +203,13 @@ impl MotionValue {
                 t.scale[2],
             ]),
             Self::NumericText { value, .. } => Ok(vec![*value]),
-            Self::LinearGradient(_) | Self::PathOps { .. } => Err(format!(
-                "MotionValue::{} uses structured interpolation rather than scalar vector",
-                self.kind_name()
-            )),
+            Self::LinearGradient(_) | Self::PathOps { .. } => Err(MotionError::StructuredValue {
+                kind: self.kind_name(),
+            }),
         }
     }
 
-    pub fn from_scalars(&self, scalars: &[f32]) -> Result<Self, String> {
+    pub fn from_scalars(&self, scalars: &[f32]) -> Result<Self, MotionError> {
         match self {
             Self::Scalar { .. } if scalars.len() == 1 => Ok(Self::Scalar { value: scalars[0] }),
             Self::Point { .. } if scalars.len() == 2 => Ok(Self::Point {
@@ -280,15 +280,14 @@ impl MotionValue {
                 value: scalars[0],
                 decimals: *decimals,
             }),
-            _ => Err(format!(
-                "scalar slice length {} incompatible with MotionValue::{}",
-                scalars.len(),
-                self.kind_name()
-            )),
+            _ => Err(MotionError::ScalarCount {
+                kind: self.kind_name(),
+                actual: scalars.len(),
+            }),
         }
     }
 
-    pub fn interpolate(&self, to: &Self, t: f32) -> Result<Self, String> {
+    pub fn interpolate(&self, to: &Self, t: f32) -> Result<Self, MotionError> {
         match (self, to) {
             (Self::Scalar { value: a }, Self::Scalar { value: b }) => Ok(Self::Scalar {
                 value: a + (b - a) * t,
@@ -325,7 +324,7 @@ impl MotionValue {
             }
             (Self::BoxShadow(a), Self::BoxShadow(b)) => {
                 if a.inset != b.inset {
-                    return Err("cannot interpolate between inset and outset BoxShadow".into());
+                    return Err(MotionError::IncompatibleShadowInset);
                 }
                 Ok(Self::BoxShadow(BoxShadowValue {
                     offset_x: a.offset_x + (b.offset_x - a.offset_x) * t,
@@ -338,11 +337,10 @@ impl MotionValue {
             }
             (Self::LinearGradient(a), Self::LinearGradient(b)) => {
                 if a.stops.len() != b.stops.len() {
-                    return Err(format!(
-                        "LinearGradient stop count mismatch: {} vs {}",
-                        a.stops.len(),
-                        b.stops.len()
-                    ));
+                    return Err(MotionError::GradientStopCount {
+                        from: a.stops.len(),
+                        to: b.stops.len(),
+                    });
                 }
                 let stops = a
                     .stops
@@ -417,32 +415,30 @@ impl MotionValue {
                 value: a + (b - a) * t,
                 decimals: (*db).max(*da),
             }),
-            _ => Err(format!(
-                "incompatible MotionValue types: {} vs {}",
-                self.kind_name(),
-                to.kind_name()
-            )),
+            _ => Err(MotionError::IncompatibleValues {
+                from: self.kind_name(),
+                to: to.kind_name(),
+            }),
         }
     }
 
-    pub fn add_delta(&self, delta: &Self) -> Result<Self, String> {
+    pub fn add_delta(&self, delta: &Self) -> Result<Self, MotionError> {
         let a = self.to_scalars()?;
         let b = delta.to_scalars()?;
         if a.len() != b.len() {
-            return Err("dimension mismatch in additive composition".into());
+            return Err(MotionError::DimensionMismatch);
         }
         let summed: Vec<f32> = a.into_iter().zip(b).map(|(x, y)| x + y).collect();
         self.from_scalars(&summed)
     }
 }
 
-pub fn validate_path_topology(from: &[PathSegment], to: &[PathSegment]) -> Result<(), String> {
+pub fn validate_path_topology(from: &[PathSegment], to: &[PathSegment]) -> Result<(), MotionError> {
     if from.len() != to.len() {
-        return Err(format!(
-            "incompatible PathOps topology: {} vs {} segments",
-            from.len(),
-            to.len()
-        ));
+        return Err(MotionError::PathSegmentCount {
+            from: from.len(),
+            to: to.len(),
+        });
     }
     for (idx, (a, b)) in from.iter().zip(to.iter()).enumerate() {
         let same = matches!(
@@ -453,7 +449,7 @@ pub fn validate_path_topology(from: &[PathSegment], to: &[PathSegment]) -> Resul
                 | (PathSegment::Close, PathSegment::Close)
         );
         if !same {
-            return Err(format!("PathSegment mismatch at index {idx}"));
+            return Err(MotionError::PathSegmentKind { index: idx });
         }
     }
     Ok(())
@@ -463,7 +459,7 @@ pub fn interpolate_path_ops(
     from: &[PathSegment],
     to: &[PathSegment],
     t: f32,
-) -> Result<Vec<PathSegment>, String> {
+) -> Result<Vec<PathSegment>, MotionError> {
     validate_path_topology(from, to)?;
     Ok(from
         .iter()
