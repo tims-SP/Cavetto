@@ -12,7 +12,7 @@
     }
   },
   "cavetto": {
-    "layer": "L5-devtools",
+    "layer": "L5-control-plane",
     "owner_domain": "DOM-IFC",
     "component": "CMP-CLI-MCP-SDK",
     "role": "TypeScript 测试 SDK（/runtime/v1/rpc 客户端）"

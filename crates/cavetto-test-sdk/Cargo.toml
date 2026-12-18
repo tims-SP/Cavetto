@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [package.metadata.cavetto]
-layer = "L5-devtools"
+layer = "L5-control-plane"
 owner_domain = "DOM-IFC"
 component = "CMP-CLI-MCP-SDK"
 role = "Rust 测试 SDK（/runtime/v1/rpc 与进程内控制）"

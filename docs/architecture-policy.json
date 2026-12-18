@@ -23,8 +23,8 @@
     },
     {
       "id": "I4",
-      "title": "单一 Dev Runtime 与开发/生产组装隔离",
-      "summary": "全仓只有一套 Dev Runtime 观察真实宿主；L5 开发工具与开发权限不得进入生产或基准组装。",
+      "title": "单一控制面与基准隔离",
+      "summary": "全仓只有一套控制面（DevRuntimeCore）观察与控制真实宿主；L5 控制面支持生产与开发共用，高权限调试/干预受权限与租约约束，基准组装保持隔离。",
       "source": "AGENTS.md#项目方向"
     },
     {
@@ -97,15 +97,15 @@
       ],
       "forbidden_external_deps": []
     },
-    "L5-devtools": {
+    "L5-control-plane": {
       "order": 5,
-      "label": "L5 开发工具与测试控制",
-      "description": "DevRuntimeCore、MCP、CLI、Test SDK 与框架开发期适配；仅允许进入开发组装，禁止进入生产或基准组装。",
+      "label": "L5 控制面",
+      "description": "DevRuntimeCore、MCP、CLI、Test SDK 与状态适配器；支持生产与开发共用，高权限操作受权限与租约约束，禁止进入基准组装。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
         "L3-core",
-        "L5-devtools"
+        "L5-control-plane"
       ],
       "forbidden_external_deps": [
         "gpui*",
@@ -115,12 +115,13 @@
     "L6-prod-composition": {
       "order": 6,
       "label": "L6 生产组装入口",
-      "description": "生产宿主与多应用 Shell/Web 宿主组装根，负责接线 Core 与 L4 适配器；严禁引入 L5 开发工具。",
+      "description": "生产宿主与多应用 Shell/Web 宿主组装根，负责接线 Core、L4 适配器与 L5 控制面。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
         "L3-core",
         "L4-adapter",
+        "L5-control-plane",
         "L6-prod-composition"
       ],
       "forbidden_external_deps": []
@@ -128,13 +129,13 @@
     "L6-dev-composition": {
       "order": 6,
       "label": "L6 开发组装入口",
-      "description": "桌面、iOS、Android 开发宿主入口，接线 L4 适配器与 L5 开发工具。",
+      "description": "桌面、iOS、Android 开发宿主入口，接线 L4 适配器与 L5 控制面。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
         "L3-core",
         "L4-adapter",
-        "L5-devtools",
+        "L5-control-plane",
         "L6-prod-composition",
         "L6-dev-composition",
         "app"
@@ -144,7 +145,7 @@
     "L6-bench-composition": {
       "order": 6,
       "label": "L6 基准组装入口",
-      "description": "纯 Release 性能基准宿主，仅接线 L4 与 Core/Scene，严禁引入 L5 开发开销。",
+      "description": "纯 Release 性能基准宿主，仅接线 L4 与 Core/Scene，严禁引入 L5 控制面开销。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",

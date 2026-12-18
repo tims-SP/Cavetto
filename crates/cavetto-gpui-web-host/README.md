@@ -8,7 +8,7 @@
 - 浏览器 WASM 宿主：单线程 Stable Rust 的 `gpui_web` + `cavetto-gpui-host-renderer`，编译为 `cdylib`（wasm32-unknown-unknown），支持 Chrome WebGL2/WebGPU canvas 渲染、双向真实 Pointer/Keyboard 分发、GPUI prepaint bounds 捕获与 GCP 0.1 telemetry。
 
 ## 非职责与边界
-- 不包含 DevTools/开发桥；不承载 Android/iOS 平台逻辑。
+- 不承载 Android/iOS 平台逻辑；不越界引入纯基准或非授权开发特权。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

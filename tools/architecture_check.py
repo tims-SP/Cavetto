@@ -955,12 +955,12 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
             target_unit = js_by_pkg[imp["target"]]
             target_layer = target_unit["layer"]
             if target_layer not in allowed_layers:
-                is_prod_to_dev = target_layer == "L5-devtools" and unit["layer"] in {
-                    "app", "L6-prod-composition", "L6-bench-composition"
+                is_restricted_to_l5 = target_layer == "L5-control-plane" and unit["layer"] in {
+                    "app", "L6-bench-composition"
                 }
                 ex_key = (unit["name"], "internal_normal", target_unit["name"])
                 if ex_key not in exceptions_by_key:
-                    detail = " (production unit imports L5 dev-only tool)" if is_prod_to_dev else ""
+                    detail = " (app/benchmark unit imports L5 control-plane)" if is_restricted_to_l5 else ""
                     raise ValueError(
                         f"architecture dependency violation (JS): {unit['name']} ({unit['layer']}) -> "
                         f"{target_unit['name']} ({target_layer}) [{imp['file']}:{imp['line']} imports {imp['spec']!r}] "
@@ -1005,13 +1005,13 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
     for name in graph:
         _visit(name, [])
 
-    # G02: production / benchmark assembly closure must not reach L5 devtools.
+    # G02: benchmark assembly closure must not reach L5 control-plane.
     for profile_name in PROFILE_NAMES:
         for root_unit in rust_units:
-            if root_unit["layer"] not in ("L6-prod-composition", "L6-bench-composition"):
+            if root_unit["layer"] != "L6-bench-composition":
                 continue
             # BFS over active normal edges only (dev/build deps never enter a
-            # production artifact).
+            # benchmark artifact).
             queue: list[tuple[str, list[str]]] = [(root_unit["name"], [root_unit["name"]])]
             seen = {root_unit["name"]}
             while queue:
@@ -1027,10 +1027,10 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
                     new_path = path + [target]
                     if len(new_path) > MAX_CLOSURE_PATH:
                         raise ValueError(f"dependency closure path too deep from {root_unit['name']}: {new_path}")
-                    if rust_units_by_pkg[target]["layer"] == "L5-devtools":
+                    if rust_units_by_pkg[target]["layer"] == "L5-control-plane":
                         raise ValueError(
-                            f"production assembly closure violation: {root_unit['name']} "
-                            f"({root_unit['layer']}) reaches L5 devtools {target} via "
+                            f"benchmark assembly closure violation: {root_unit['name']} "
+                            f"({root_unit['layer']}) reaches L5 control-plane {target} via "
                             f"{' -> '.join(new_path)} [{profile_name}]"
                         )
                     if target not in seen:
