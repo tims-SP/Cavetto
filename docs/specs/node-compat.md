@@ -7,7 +7,7 @@
 - **分层归属**：`crates/cavetto-spidermonkey`（L4 Node 兼容原生 Provider：`node_crypto.rs`、`node_asymmetric.rs`、`node_io.rs`、`node_host.rs` 等）、`tools/node-compat/`（CJS 兼容垫片、台账生成器与 Stage-A 测试）。
 - **必须联检的邻居**：
   - 改加密/网络/文件系统权限边界 → 必须联检 [Capability & Platform](capability-and-platform.md)（[`AppGateway`](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 与三空间 [`StorageSpaces`](../../crates/cavetto-core/src/storage.rs::StorageSpaces)，`node-files` 固定挂载于 `<app_sandbox>/storage/node-files`）。
-  - 改 SpiderMonkey 宿主机宿主回调/WASI 构建 → 必须联检 [Runtime & Core](runtime-and-core.md)。
+  - 改 [SpiderMonkey](runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) 宿主机宿主回调/WASI 构建 → 必须联检 [Runtime & Core](runtime-and-core.md)。
 - **核心代码符号**：[`NodeConfig`](../../crates/cavetto-spidermonkey/src/node_host.rs::NodeConfig)、[`BinaryMetrics`](../../crates/cavetto-spidermonkey/src/node_binary.rs::BinaryMetrics)、[`Wake`](../../crates/cavetto-spidermonkey/src/node_io.rs::Wake)、[`api-ledger-policy.json`](../../tools/node-compat/api-ledger-policy.json)、[`run-stage-a.py`](../../tools/node-compat/run-stage-a.py::main)。
 
 ---

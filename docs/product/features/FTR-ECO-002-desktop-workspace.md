@@ -1,6 +1,6 @@
 # Desktop workspace
 
-Use the six bundled applications independently, or pin Staging board beside the current view to collect an article, a file or an excerpt. This Linux entry point uses the same [Core](../../../crates/cavetto-core/README.md) as [Reading desk](FTR-ECO-001-reading-desk.md). Desktop mounts native GPUI views as an **explicit transitional host**—future upper-layer UI will only be written with SolidJS (TSX) via SpiderMonkey and Scene/Host. Reading desk exercises three retained Scene roots and a delegated article lease.
+Use the six bundled applications independently, or pin Staging board beside the current view to collect an article, a file or an excerpt. This Linux entry point uses the same [Core](../../../crates/cavetto-core/README.md) as [Reading desk](FTR-ECO-001-reading-desk.md). Desktop mounts native [GPUI](../../specs/gpui-backend.md) views as an **explicit transitional host**—future upper-layer UI will only be written with [SolidJS](../../specs/scene-and-host.md) (TSX) via [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) and Scene/Host. Reading desk exercises three retained [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) roots and a delegated article lease.
 
 ## Start and recover
 

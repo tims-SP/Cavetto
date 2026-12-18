@@ -12,10 +12,10 @@
 
 | 编号 | 不变式 | 方向出处（AGENTS.md） |
 |---|---|---|
-| **I1** | **应用与 Core 只依赖 Cavetto 自有契约**（Host/Scene 契约、SDK、Capability），不得直接引入 JS 引擎（`mozjs`）或 UI 后端（`gpui*`）类型。 | 当前技术栈是手段而非目标；实现假设限制在所属边界内 |
-| **I2** | **第三方引擎只走官方公开 API**。除 GPUI UI 后端这一唯一获批例外外，严禁 fork、依赖私有 API 或新增侵入式补丁；GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 Zed GPUI v1.30.2 与受控下游补丁集，扩展须经架构评审并具备退出条件。 | Graphics 与 UI backend evolution（规则 A13）；GPUI 例外见 `architecture-policy.json` 的 `gpui_exception` |
+| **I1** | **应用与 [Core](../crates/cavetto-core/src/lib.rs::Core) 只依赖 Cavetto 自有契约**（Host/Scene 契约、SDK、Capability），不得直接引入 JS 引擎（[`mozjs`](specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎)）或 UI 后端（`gpui*`）类型。 | 当前技术栈是手段而非目标；实现假设限制在所属边界内 |
+| **I2** | **第三方引擎只走官方公开 API**。除 [GPUI](specs/gpui-backend.md) UI 后端这一唯一获批例外外，严禁 fork、依赖私有 API 或新增侵入式补丁；GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 [Zed GPUI](specs/gpui-backend.md) [v1.30.2](specs/gpui-backend.md) 与受控下游补丁集，扩展须经架构评审并具备退出条件。 | Graphics 与 UI backend evolution（规则 A13）；GPUI 例外见 `architecture-policy.json` 的 `gpui_exception` |
 | **I3** | **宿主能力与应用行为分离**。应用只能经 Capability Gateway 与动态权限获得平台能力；Core 负责协调，不持有业务状态。 | Application ecosystem：宿主能力与应用自有行为分开 |
-| **I4** | **全仓只有一套 Dev Runtime 观察真实宿主**。`L5` 开发工具与可信开发权限不得进入生产或基准组装。 | Agent-first；可信开发权限与普通生产权限不同 |
+| **I4** | **全仓只有一套 [Dev Runtime](specs/dev-runtime-control-plane.md) 观察真实宿主**。`L5` 开发工具与可信开发权限不得进入生产或基准组装。 | Agent-first；可信开发权限与普通生产权限不同 |
 | **I5** | **每项能力只保留单一现行实现**。过时路径（例如已退役的 Hermes）清理并归入证据/存档，不保留双轨或推测性兼容。 | Engineering intent：只保留一个正确现行实现 |
 | **I6** | **依赖单向且实现细节在组装入口接线**。依赖只能从上层指向下层；引擎、UI 后端与平台适配只在 `L6` 组装入口接线。 | Architectural evolvability：开闭原则与可替换边界 |
 | **I7** | **只维护一份全局架构总览**，显式区分「现行实现 / 已接受方向 / 探索研究」，不累积竞争叙事。 | Architecture documentation |
@@ -75,9 +75,9 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 | Linux | `cavetto-foundation-host`、`cavetto-desktop`（过渡）、`cavetto-gpui-web-host`（非本目标） | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-spidermonkey`、`cavetto-gpui-host-renderer`（`cfg(target_os = "linux")` 引入 `gpui` / `gpui_platform`） |
 | Windows | `cavetto-foundation-host` | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-gpui-host-renderer`（`cfg(target_os = "windows")` 引入 `gpui`，dev 目标 `gpui_windows`） |
 | macOS | `cavetto-foundation-host` | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-gpui-host-renderer`（`cfg(target_os = "macos")` 引入 `gpui_platform`，dev 目标 `gpui_apple`） |
-| Android | `cavetto-foundation-host`（跨目标库） | `cavetto-dev-host-android` | `cavetto-bench-android` | `cavetto-gpui-android-backend`（由 `cavetto-dev-host-android` 在 L6 组装入口直接接线） |
+| Android | `cavetto-foundation-host`（跨目标库） | `cavetto-dev-host-android` | `cavetto-bench-android` | [`cavetto-gpui-android-backend`](specs/gpui-backend.md)（由 `cavetto-dev-host-android` 在 L6 组装入口直接接线） |
 | iOS | `cavetto-foundation-host`（跨目标库） | `cavetto-dev-host`（`cavetto-dev-host-ios` 二进制） | `cavetto-bench-runner`（`cfg(target_os = "ios")` 引入 `gpui_ios`） | `cavetto-gpui-host-renderer`（`cfg(target_os = "ios")` 引入 `gpui_ios`）、`cavetto-spidermonkey`（iOS `mozjs` 分支） |
-| Web / WASM | `cavetto-gpui-web-host` | `cavetto-dev-host`（web bridge 二进制） | `cavetto-bench-web` | `cavetto-spidermonkey`（wasm/WASI 分支）、`gpui_web`、`cavetto-gpui-host-renderer`（`target_family = "wasm"`） |
+| Web / WASM | `cavetto-gpui-web-host` | `cavetto-dev-host`（web bridge 二进制） | `cavetto-bench-web` | `cavetto-spidermonkey`（wasm/WASI 分支）、[`gpui_web`](specs/runtime-and-core.md#11-wasi-worker-调试边界ctr-spidermonkey-runtime)、`cavetto-gpui-host-renderer`（`target_family = "wasm"`） |
 
 > 本表只描述“哪个组装单元接到哪个目标”，不代表六端真机验收已完成；各能力验证状态以 [catalog.json](product/catalog.json) 的 `verification` 字段为准。
 
@@ -180,7 +180,7 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 
 <!-- END GENERATED: ARCH_MODEL -->
 
-> **文件架构补充（非 Rust/npm 单元）**：[shared/](../shared/)（`scene.js` 协议 JS 端）与 [renderers/](../renderers/)（Solid 2 universal renderer）构成 JSX 应用的 JS 侧运行时；[packages/ui-kit/](../packages/ui-kit/) 提供基于 Host 原语的组件与设计 tokens；[platforms/](../platforms/) 承载 Android Gradle 壳与 Web 运行时胶水代码；[tools/](../tools/) 承载构建、验证、E2E 与尚待收拢边界的 Node.js 兼容实现（[node-compat.md](specs/node-compat.md)）；[schemas/](../schemas/) 存放版本化 JSON Schema；[benchmarks/](../benchmarks/) 与 [docs/evidence/](evidence/) 仅保存测量与历史证据。
+> **文件架构补充（非 Rust/npm 单元）**：[shared/](../shared/)（`scene.js` 协议 JS 端）与 [renderers/](../renderers/)（[Solid 2](specs/scene-and-host.md) universal renderer）构成 JSX 应用的 JS 侧运行时；[packages/ui-kit/](../packages/ui-kit/) 提供基于 Host 原语的组件与设计 tokens；[platforms/](../platforms/) 承载 Android Gradle 壳与 Web 运行时胶水代码；[tools/](../tools/) 承载构建、验证、E2E 与尚待收拢边界的 Node.js 兼容实现（[node-compat.md](specs/node-compat.md)）；[schemas/](../schemas/) 存放版本化 JSON Schema；[benchmarks/](../benchmarks/) 与 [docs/evidence/](evidence/) 仅保存测量与历史证据。
 
 ---
 
@@ -188,7 +188,7 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 
 ### 4.1 宿主、应用与开发控制全景
 
-**应用决定业务状态，Rust Scene 保存已提交的界面结构，GPUI Host 负责实际交互与呈现，Dev Runtime 观察并控制同一个运行目标。**
+**应用决定业务状态，Rust [Scene](../crates/cavetto-scene-mutation/src/lib.rs::Scene) 保存已提交的界面结构，GPUI Host 负责实际交互与呈现，Dev Runtime 观察并控制同一个运行目标。**
 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false, "curve": "linear"}}}%%
@@ -221,11 +221,11 @@ SQLite 与制品`")]
   class Clients,DevRuntime,Evidence dev
 ```
 
-- **现行与待收敛边界**：上层 JS 应用经 SolidJS（TSX）→ `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。Linux 桌面工作区组装根已迁入 L6 生产组装 `crates/cavetto-desktop-host`（`cavetto-desktop`，不再作为 app 单元登记 EX-001/EX-002），但其内部的 Rust/GPUI 原生视图（含尚未迁入 TSX 端的照片、视频、电子书模块）属于**明确过渡实现**——**后续所有上层 UI 只使用 SolidJS 编写**，不再新增 Rust/GPUI 直连上层应用视图（待完成项见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md) §4）。[Reading desk](../crates/cavetto-dev-host/examples/core_desktop.rs) 与渲染器响应性集成测试已迁入 L6 开发宿主 `cavetto-dev-host`，L4 不再反向依赖上层 app（EX-004 已清理）。
+- **现行与待收敛边界**：上层 JS 应用经 [SolidJS](specs/scene-and-host.md)（TSX）→ `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。Linux 桌面工作区组装根已迁入 L6 生产组装 `crates/cavetto-desktop-host`（`cavetto-desktop`，不再作为 app 单元登记 EX-001/EX-002），但其内部的 Rust/GPUI 原生视图（含尚未迁入 TSX 端的照片、视频、电子书模块）属于**明确过渡实现**——**后续所有上层 UI 只使用 SolidJS 编写**，不再新增 Rust/GPUI 直连上层应用视图（待完成项见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md) §4）。[Reading desk](../crates/cavetto-dev-host/examples/core_desktop.rs) 与渲染器响应性集成测试已迁入 L6 开发宿主 `cavetto-dev-host`，L4 不再反向依赖上层 app（EX-004 已清理）。
 
 ### 4.2 一次点击到一帧的线程、事务与动画边界
 
-GPUI UI 线程负责命中与绘制，Host 工作线程协调事件与快照发布，SpiderMonkey 实例在各自执行所有者内运行 JS 监听器、Promise jobs 与 `__cavettoCheckpoint`，一次性提交 Mutation 批次（失败时整体保留旧 revision，JS 副作用不自动回滚）。实时动画由 Host 逐帧采样 [Motion](../crates/cavetto-motion/src/lib.rs) 轨道，不每帧往返 JS。
+GPUI UI 线程负责命中与绘制，Host 工作线程协调事件与快照发布，[SpiderMonkey](specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) 实例在各自执行所有者内运行 JS 监听器、Promise jobs 与 `__cavettoCheckpoint`，一次性提交 [Mutation](../crates/cavetto-scene-mutation/src/lib.rs::Mutation::Create) 批次（失败时整体保留旧 revision，JS 副作用不自动回滚）。实时动画由 Host 逐帧采样 [Motion](../crates/cavetto-motion/src/lib.rs) 轨道，不每帧往返 JS。
 
 ```mermaid
 sequenceDiagram
@@ -256,7 +256,7 @@ sequenceDiagram
 
 ### 4.3 六平台执行分叉
 
-**原生路径**在进程内通过 SpiderMonkey 工作线程提交 `SharedHostState` 并经 `RootHostView` 渲染；**Web 路径**在浏览器 Worker 中运行 SpiderMonkey WASI，将批次消息发回浏览器主线程上的 `gpui_web` WASM 执行提交与绘制（Windows ARM64 与 Android armeabi-v7a 仍标记为 unsupported，真机 iOS/Android 与独立 Safari 仍属待实测范围）。
+**原生路径**在进程内通过 SpiderMonkey 工作线程提交 [`SharedHostState`](specs/gpui-backend.md) 并经 [`RootHostView`](../crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render) 渲染；**Web 路径**在浏览器 Worker 中运行 SpiderMonkey WASI，将批次消息发回浏览器主线程上的 `gpui_web` WASM 执行提交与绘制（Windows ARM64 与 Android armeabi-v7a 仍标记为 unsupported，真机 iOS/Android 与独立 Safari 仍属待实测范围）。
 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false, "curve": "linear"}}}%%
@@ -289,12 +289,12 @@ gpui_web`")
 
 ### 4.4 平台能力与权限网关
 
-`capability.invoke` 与 `capability.network.request` 均经 [Capability Gateway](../crates/cavetto-capability-gateway/src/lib.rs) 核验主体的动态权限、资源范围、代次与平台可用性（OS 许可不自动授予应用权限；网络请求逐跳检查目标）；[AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 为各安装维护独立授权与撤销边界。**普通 App 与基础 App（内置 Shell/Skin、文件、阅读器、看板等）权限模型完全平权**——基础 App 不享有特殊的 Core 私有权限或免授权通道，仅在当前产品与生态设计中承担更多默认工作流与可复用职责。详细契约见 [capability-and-platform.md](specs/capability-and-platform.md)。
+`capability.invoke` 与 `capability.network.request` 均经 [Capability Gateway](../crates/cavetto-capability-gateway/src/lib.rs) 核验主体的动态权限、资源范围、[代次](specs/runtime-and-core.md)与平台可用性（OS 许可不自动授予应用权限；网络请求逐跳检查目标）；[AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 为各安装维护独立授权与撤销边界。**普通 App 与基础 App（内置 [Shell/Skin](specs/runtime-and-core.md)、文件、阅读器、看板等）权限模型完全平权**——基础 App 不享有特殊的 Core 私有权限或免授权通道，仅在当前产品与生态设计中承担更多默认工作流与可复用职责。详细契约见 [capability-and-platform.md](specs/capability-and-platform.md)。
 
 ### 4.5 多应用协调、交互与三空间存储
 
-- **身份与生命周期（`cavetto-core`）**：将稳定应用身份（Application）、本地安装（Installation/Release）、执行代次（Generation）、挂载呈现（Presentation）与提供方任务（Task）解耦；切换 Shell/Skin 或重载时只废弃旧代次与挂载捕获，不连带破坏上游数据。
-- **三空间存储容器（`System` / `App Sandbox` / `Cavetto Home`）**：[storage.rs](../crates/cavetto-core/src/storage.rs::StorageSpaces) 隔离系统控制数据、按应用摘要隔离的私有沙箱与独立于应用安装周期的用户个人文件区；分级卸载（`RetainAppData` / `DeleteAppData` / `CleanupScope`）永不删除 `Cavetto Home`，宿主机目录同步（`storage.sync`）明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
+- **身份与生命周期（[`cavetto-core`](specs/runtime-and-core.md)）**：将稳定应用身份（Application）、本地安装（Installation/Release）、执行代次（[Generation](specs/runtime-and-core.md)）、挂载呈现（[Presentation](../crates/cavetto-core/src/presentation.rs::Presentation)）与提供方任务（Task）解耦；切换 Shell/Skin 或重载时只废弃旧代次与挂载捕获，不连带破坏上游数据。
+- **[三空间存储](specs/runtime-and-core.md)容器（`System` / [`App Sandbox`](specs/runtime-and-core.md) / [`Cavetto Home`](specs/runtime-and-core.md)）**：[storage.rs](../crates/cavetto-core/src/storage.rs::StorageSpaces) 隔离系统控制数据、按应用摘要隔离的私有沙箱与独立于应用安装周期的用户个人文件区；分级卸载（`RetainAppData` / `DeleteAppData` / `CleanupScope`）永不删除 `Cavetto Home`，宿主机目录同步（[`storage.sync`](specs/runtime-and-core.md)）明确延后并在全平台返回 [`UNSUPPORTED_CAPABILITY`](specs/dev-runtime-control-plane.md)。
 - **可替换 UI 后端边界（已接受长期方向）**：详见 [gpui-backend.md](specs/gpui-backend.md)，遵循统一绘制语义、共享计算、原生渲染、后端自治原则；第三方引擎只走官方公开 API，唯一获批例外是 §3.4 的 GPUI 下游补丁集。
 
 ### 4.6 跨子系统耦合矩阵（全局决策大局观）
@@ -305,8 +305,8 @@ gpui_web`")
 |---|---|---|
 | `Generation` / 热重载 / 卸载 | `Capability Gateway` + `Scene` + `DevTools` | 代次切换使旧租约、旧句柄、旧暂停栈帧与旧挂载定位器同时失效；未准备完的 Candidate 保留旧代次 |
 | `Scene` Mutation / 节点 / 几何 | `Solid Renderer` + `Motion` + `GPUI Host` + `DevTools` | `revision` 原子递增；内部数字 ID 不跨代次；2D 变换同步更新逆变换命中与语义边界 |
-| `Motion` 轨道 / 时钟 / 过渡 | `Scene` + `GPUI Host` + `Evidence/Replay` | Host 逐帧采样不每帧往返 JS；`MotionSpec` 预期与 `PresentationSnapshot` 实测严格分离 |
-| `Capability` / `NetworkGateway` | `Core` + `Platform Core` + `Evidence Store` | 应用授权 ≠ OS 权限；重定向逐跳复验防 SSRF；撤销立即停采集并释放句柄；脱敏写审计库 |
+| `Motion` 轨道 / 时钟 / 过渡 | `Scene` + `GPUI Host` + `Evidence/Replay` | Host 逐帧采样不每帧往返 JS；[`MotionSpec`](specs/motion.md) 预期与 [`PresentationSnapshot`](../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 实测严格分离 |
+| `Capability` / [`NetworkGateway`](../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway::redact_url) | `Core` + `Platform Core` + [`Evidence Store`](specs/evidence-replay-and-testing.md) | 应用授权 ≠ OS 权限；重定向逐跳复验防 SSRF；撤销立即停采集并释放句柄；脱敏写审计库 |
 | `DevTools` 干预 / 暂停 / 录制 | `SpiderMonkey` + `Scene` + `Evidence Store` | 单一目标控制面；干预必写溯源否则拒执行；WASI 暂停调试 fail-closed `UNSUPPORTED_CAPABILITY`；真实 GUI 必须走 Host 输入 |
 
 ---
@@ -316,7 +316,7 @@ gpui_web`")
 从全局到局部定位任意模块、契约或改动影响时，按以下四层递归下钻：
 
 1. **L0 方向与大局观**：读 [AGENTS.md](../AGENTS.md) 与本文第 1、2、4.6 节，确认不越过不变式与跨系统耦合边界。
-2. **L1 全链路追溯**：运行 `python3 tools/docs_catalog.py --trace <名字、ID、文件或符号>`，或 `--context <ID>` / `--impact <ID>`，一次性拉出「名字/别名 → Feature → Contract/耦合 → Component → 代码符号 → 测试」。
+2. **L1 全链路追溯**：运行 [`docs_catalog.py`](../tools/docs_catalog.py::query_trace)（`python3 tools/docs_catalog.py --trace <名字、ID、文件或符号>`，或 `--context <ID>` / `--impact <ID>`），一次性拉出「名字/别名 → Feature → Contract/耦合 → Component → 代码符号 → 测试」（覆盖 [UI Kit](ui-kit/README.md) 与 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 等全部领域）。
 3. **L2 架构单元**：查看目标 crate/包清单（`Cargo.toml [package.metadata.cavetto]` 或 `package.json`）与对应 [docs/specs/](specs) 顶部耦合块。
 4. **L3 验证与证据**：按变更边界选择对应检查；所有架构、目录、契约、代码引用与链接改动均须通过：
 

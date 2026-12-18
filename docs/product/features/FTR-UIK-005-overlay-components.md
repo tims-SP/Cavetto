@@ -1,13 +1,13 @@
 # FTR-UIK-005 — Overlay and Composite Interaction Components
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-UIK-005`)
-- **Domain:** [`Cavetto UI Kit & Components`](../domains/ui-kit.md)
+- **Domain:** [`Cavetto UI Kit & Components`](../domains/ui-kit.md) ([UI Kit](../../ui-kit/README.md))
 
 > Status, dependencies, component paths, and verification evidence are maintained only in catalog.json.
 
 ## 1. Purpose
 
-Provide GPUI-native behavior for shadcn-derived Dialog, Alert Dialog, Popover, Tooltip, Dropdown Menu, Context Menu, Select surfaces, Sheet and Drawer without importing browser Portal, z-index, DOM focus, or Dismissable Layer implementations.
+Provide GPUI-native behavior for shadcn-derived [`Dialog`](../../../packages/ui-kit/solid/overlays.tsx#Dialog), Alert Dialog, Popover, Tooltip, Dropdown Menu, Context Menu, Select surfaces, Sheet and Drawer without importing browser Portal, z-index, DOM focus, or Dismissable Layer implementations.
 
 ## 2. Required Behavior
 
@@ -24,9 +24,9 @@ Provide GPUI-native behavior for shadcn-derived Dialog, Alert Dialog, Popover, T
 
 ## 3. Layering Decision
 
-Components request semantic overlay intent. They do not provide global z-index integers. The Host uses pinned GPUI facilities where possible and owns the ordering of overlay scopes.
+Components request semantic overlay intent. They do not provide global z-index integers. The Host uses pinned [GPUI](../../specs/gpui-backend.md) facilities where possible and owns the ordering of overlay scopes.
 
-The implementation must not mutate Scene child order to simulate overlay order. Logical ownership and visual presentation are separate. Layout order, paint order and hit-test order must remain coherent.
+The implementation must not mutate [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) child order to simulate overlay order. Logical ownership and visual presentation are separate. Layout order, paint order and hit-test order must remain coherent.
 
 ## 4. Lifecycle
 

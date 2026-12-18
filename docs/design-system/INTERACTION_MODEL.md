@@ -34,5 +34,5 @@ Per the post-P9 TV freeze boundary ([TV Platform Support Plan](../rfcs/TV_PLATFO
 ## 3. Platform & Accessibility Boundary
 
 - Respect OS-owned text entry / IME (`InputHostState` anti-bounce epoch guard).
-- Visual focus rings (`ring` token `#829D89` dark / `#4E6B56` light) are rendered directly by the Host Renderer from `focus_handle.is_focused(window)` so focus state matches actual GPUI focus.
+- Visual focus rings (`ring` token `#829D89` dark / `#4E6B56` light) are rendered directly by the Host Renderer from `focus_handle.is_focused(window)` so focus state matches actual [GPUI](../specs/gpui-backend.md) focus.
 - Visual focus remains distinct from platform screen-reader accessibility focus until full native AT-SPI / VoiceOver / TalkBack integration is completed.

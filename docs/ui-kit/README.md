@@ -1,7 +1,7 @@
 # Cavetto UI Kit
 
-- **Status:** Current UI Kit architecture; status in the product catalog.
-- **Product Domain:** `DOM-UIK`
+- **Status:** Current [UI Kit](../../packages/ui-kit/tokens.ts#themes) architecture; status in the product catalog.
+- **Product Domain:** [`DOM-UIK`](../product/domains/ui-kit.md)
 - **Authority:** Feature metadata is owned by [`docs/product/catalog.json`](../product/catalog.json); this document is the UI Kit architecture entry point.
 - **Scope:** An in-repository, GPUI-native component system adapted from shadcn/ui for the current Cavetto application runtime.
 
@@ -11,8 +11,8 @@ Build a project-owned **Cavetto UI Kit** inside this repository. Use shadcn/ui a
 
 The two codebases have different purposes:
 
-- **Upstream reference:** pinned, read-only evidence used to understand and selectively track shadcn changes.
-- **GPUI adaptation:** project-owned components, design tokens, component recipes, contracts, tests, and registry data implemented against this repository's Host Runtime.
+- **Upstream reference:** pinned, read-only evidence used to understand and selectively track [shadcn](../../packages/ui-kit/tokens.ts#themes) changes.
+- **[GPUI](../specs/gpui-backend.md) adaptation:** project-owned components, design tokens, component recipes, contracts, tests, and registry data implemented against this repository's Host Runtime.
 
 The GPUI adaptation is not a browser-compatible port of shadcn. It is a native component system that preserves familiar component concepts where they remain useful. Component semantics and the concrete Host implementation remain distinct under the [UI backend architecture](../specs/gpui-backend.md). The UI Kit targets GPUI today; this does not require a second implementation or a lowest-common-denominator component API.
 
@@ -23,7 +23,7 @@ The plan must respect the current repository state:
 - Framework selection belongs to [DOM-FRM](../product/domains/framework-runtime.md).
 - The existing root build and six-platform benchmark pipeline are not the UI Kit build system.
 - Real Host rendering and input are governed by the Host/Input contracts; verify the capability and target in the product catalog.
-- The current Scene is a framework-neutral retained host graph, not a browser DOM.
+- The current [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) is a framework-neutral retained host graph, not a browser DOM.
 - The UI Kit must not claim successful real GPUI rendering or interaction until those host capabilities are implemented and verified.
 
 The UI Kit is developed in this repository, but its demo/build/test flow must remain isolated from the benchmark workload and benchmark acceptance evidence.
@@ -73,7 +73,7 @@ Ownership boundaries:
 | Initial reference flavor | Base UI behavior + base-nova visual source, subject to pinning an exact upstream commit |
 | Component model | Preserve Root / Trigger / Content / Item composition where useful |
 | Framework model | Follow DOM-FRM; preserve native framework semantics |
-| Styling | Typed Design Tokens + Style Recipes + component slots/variants |
+| Styling | Typed [Design Tokens](../../packages/ui-kit/tokens.ts#themes) + Style Recipes + component slots/variants |
 | Tailwind | No Tailwind runtime and no general Tailwind compatibility commitment |
 | CSS | No general CSS parser, selector engine, cascade engine, or browser CSS runtime |
 | Native behavior | Use or extend GPUI-native host capabilities |

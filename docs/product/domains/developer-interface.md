@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the shared versioned Cavetto Dev Runtime protocol, cavetto-dev CLI, local/remote MCP, Test SDK and CI SSH diagnostic tooling. Commands and capability status follow actual source/catalog. Independent external tools are permitted under AGENTS.md; native capability acceptance remains separate.
+Owns the shared versioned Cavetto [Dev Runtime](../../specs/dev-runtime-control-plane.md) protocol, cavetto-dev CLI, local/remote MCP, Test SDK and CI SSH diagnostic tooling. Commands and capability status follow actual source/catalog. Independent external tools are permitted under AGENTS.md; native capability acceptance remains separate.
 
 ## 2. Explicit Non-Goals
 
@@ -14,18 +14,18 @@ Owns the shared versioned Cavetto Dev Runtime protocol, cavetto-dev CLI, local/r
 ## 3. Capabilities
 
 ### Shared Control Protocol
-- `FTR-IFC-001`: Authenticated JSON Runtime control protocol with typed request/receipt, method-specific MCP schemas, shared client/Scenario types and on-demand artifact retrieval (DT0/DT5).
+- [`FTR-IFC-001`](../feature-catalog.md#ftr-ifc-001): Authenticated JSON Runtime control protocol with typed request/receipt, method-specific MCP schemas, shared client/Scenario types and on-demand artifact retrieval (DT0/DT5).
 
 ### Agent & Developer Entrypoints
-- `FTR-IFC-002`: cavetto-dev CLI for session, observe, inspect, act, wait, trace, Test Control, recording/replay/coverage and doctor. Expanded live execution and configurable long jobs use the same Runtime; consult catalog status.
-- `FTR-IFC-003`: MCP adapter and authenticated Streamable HTTP remote endpoint (`P7`, `RD3`).
-- `FTR-IFC-004`: Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
+- [`FTR-IFC-002`](../feature-catalog.md#ftr-ifc-002): cavetto-dev CLI for session, observe, inspect, act, wait, trace, Test Control, recording/replay/coverage and doctor. Expanded live execution and configurable long jobs use the same Runtime; consult catalog status.
+- [`FTR-IFC-003`](../feature-catalog.md#ftr-ifc-003): MCP adapter and authenticated Streamable HTTP remote endpoint (`P7`, `RD3`).
+- [`FTR-IFC-004`](../feature-catalog.md#ftr-ifc-004): Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
 
 ### Cloud Diagnostics
-- `FTR-IFC-005`: Ephemeral Tailscale + public-key-only `sshd` cloud runner debugging workflow (`.github/workflows/ssh-debug.yml`, runbook: [`SSH_DEBUG_GUIDE.md`](../../specs/devtools-and-ci-runbook.md)).
+- [`FTR-IFC-005`](../feature-catalog.md#ftr-ifc-005): Ephemeral Tailscale + public-key-only `sshd` cloud runner debugging workflow (`.github/workflows/ssh-debug.yml`, runbook: [`SSH_DEBUG_GUIDE.md`](../../specs/devtools-and-ci-runbook.md)).
 
 ### Catalog & Traceability Tooling
-- `FTR-IFC-006`: Single-source-of-truth feature catalog validation (`schemas/docs/0.1/catalog.schema.json`, DAG/symmetry/path/link checks), read-only Markdown index generation, contract ownership and direct dependencies, bounded context/impact queries, and CI drift gate (`tools/docs_catalog.py`).
+- [`FTR-IFC-006`](../feature-catalog.md#ftr-ifc-006): Single-source-of-truth feature catalog validation (`schemas/docs/0.1/catalog.schema.json`, DAG/symmetry/path/link checks), read-only Markdown index generation, contract ownership and direct dependencies, bounded context/impact queries, and CI drift gate (`tools/docs_catalog.py`).
 
 ### Motion Developer Interface (candidate capability)
 - Add `cavetto-dev motion` as a command group over the existing Cavetto Dev Runtime protocol.

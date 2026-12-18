@@ -23,6 +23,7 @@ DOM_ID_RE = re.compile(r"^DOM-[A-Z]{3}$")
 CMP_ID_RE = re.compile(r"^CMP-[A-Z0-9-]+$")
 CTR_ID_RE = re.compile(r"^CTR-[A-Z0-9.-]+$")
 FTR_ID_RE = re.compile(r"^FTR-[A-Z]{3}-\d{3}$")
+CON_ID_RE = re.compile(r"^CON-[A-Z0-9-]+$")
 SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -94,6 +95,53 @@ def _split_ref(ref: str) -> tuple[str, str | None, str | None]:
     return ref, None, None
 
 
+def _extract_brace_blocks(text: str, header_re: re.Pattern[str]) -> list[str]:
+    blocks: list[str] = []
+    n = len(text)
+    for m in header_re.finditer(text):
+        idx = text.find("{", m.end() - 1)
+        if idx == -1:
+            continue
+        depth = 0
+        i = idx
+        in_str = False
+        escaped = False
+        in_line_comment = False
+        while i < n:
+            ch = text[i]
+            if in_line_comment:
+                if ch == "\n":
+                    in_line_comment = False
+                i += 1
+                continue
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+                i += 1
+                continue
+            if ch == "/" and i + 1 < n and text[i + 1] == "/":
+                in_line_comment = True
+                i += 2
+                continue
+            if ch == '"':
+                in_str = True
+                i += 1
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    blocks.append(text[idx + 1 : i])
+                    break
+            i += 1
+    return blocks
+
+
 def _rust_symbol_exists(text: str, symbol_expr: str) -> bool:
     parts = [p for p in symbol_expr.split("::") if p]
     if not parts:
@@ -105,13 +153,46 @@ def _rust_symbol_exists(text: str, symbol_expr: str) -> bool:
         re.MULTILINE,
     )
     impl_pat = re.compile(rf"\bimpl\b[^{{]*\b{re.escape(leaf)}\b", re.MULTILINE)
-    if not (item_pat.search(text) or impl_pat.search(text)):
-        return False
-    if len(parts) >= 2:
-        parent = parts[-2]
-        if not re.search(rf"\b{re.escape(parent)}\b", text):
-            return False
-    return True
+    if len(parts) == 1:
+        return bool(item_pat.search(text) or impl_pat.search(text))
+
+    parent = parts[-2]
+    # 1. Methods / associated items inside `impl ... Parent` or `trait Parent`
+    impl_trait_pat = re.compile(
+        rf"(?:^|\s)(?:unsafe\s+)?(?:trait\s+{re.escape(parent)}\b|impl(?:<[^>]+>)?\s+(?:[A-Za-z0-9_:<>]+\s+for\s+)?{re.escape(parent)}\b)[^{{;]*\{{",
+        re.MULTILINE,
+    )
+    for body in _extract_brace_blocks(text, impl_trait_pat):
+        if re.search(rf"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:default\s+|async\s+|unsafe\s+|const\s+)?(?:fn|type|const)\s+{re.escape(leaf)}\b", body, re.MULTILINE):
+            return True
+
+    # 2. Enum variants inside `enum Parent { ... }`
+    enum_pat = re.compile(rf"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?enum\s+{re.escape(parent)}\b[^{{;]*\{{", re.MULTILINE)
+    for body in _extract_brace_blocks(text, enum_pat):
+        # Match top-level variant identifiers (outside nested braces)
+        depth = 0
+        top_chars: list[str] = []
+        for ch in body:
+            if ch in "{([":
+                depth += 1
+            elif ch in "})]":
+                depth = max(0, depth - 1)
+            elif depth == 0:
+                top_chars.append(ch)
+        top_text = "".join(top_chars)
+        if re.search(rf"(?:^|,|\s){re.escape(leaf)}\b", top_text, re.MULTILINE):
+            return True
+
+    # 3. Struct fields inside `struct Parent { ... }`
+    struct_pat = re.compile(rf"(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?struct\s+{re.escape(parent)}\b[^{{;]*\{{", re.MULTILINE)
+    for body in _extract_brace_blocks(text, struct_pat):
+        if re.search(rf"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?{re.escape(leaf)}\s*:", body, re.MULTILINE):
+            return True
+
+    # 4. Module-qualified fallback (mod Parent { ... } or file-level item)
+    if (item_pat.search(text) or impl_pat.search(text)) and re.search(rf"\b{re.escape(parent)}\b", text):
+        return True
+    return False
 
 
 def _js_ts_symbol_exists(text: str, symbol_expr: str) -> bool:
@@ -212,9 +293,10 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     if not isinstance(catalog, dict):
         raise ValueError("catalog root must be a JSON object")
 
-    _check_exact_keys(
+    _check_allowed_keys(
         catalog,
         {"schema", "version", "domains", "components", "contracts", "features"},
+        {"concepts"},
         "catalog",
     )
     if catalog["schema"] != "cavetto-docs-catalog/0.1":
@@ -525,6 +607,63 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     for ftr_id in features:
         _visit(ftr_id, [])
 
+    # 6. Concepts (optional in test fixtures, full dictionary in repo catalog)
+    concepts_raw = catalog.get("concepts", [])
+    if not isinstance(concepts_raw, list):
+        raise ValueError("catalog.concepts must be a list")
+    concepts: dict[str, dict] = {}
+    for idx, con in enumerate(concepts_raw):
+        ctx = f"concepts[{idx}]"
+        if not isinstance(con, dict):
+            raise ValueError(f"{ctx} must be an object")
+        _check_allowed_keys(
+            con,
+            {
+                "id",
+                "name",
+                "aliases",
+                "summary",
+                "canonical_doc",
+                "domain",
+                "features",
+                "contracts",
+                "components",
+                "code_refs",
+                "verified_by",
+            },
+            {"match_terms", "couplings"},
+            ctx,
+        )
+        con_id = _require_non_empty_str(con, "id", ctx)
+        if not CON_ID_RE.match(con_id):
+            raise ValueError(f"{ctx}: invalid concept id {con_id!r}")
+        if con_id in concepts:
+            raise ValueError(f"duplicate concept id {con_id!r}")
+        _require_non_empty_str(con, "name", ctx)
+        _require_str_list(con, "aliases", ctx, allow_empty=False)
+        _optional_str_list(con, "match_terms", ctx)
+        _require_non_empty_str(con, "summary", ctx)
+        canonical_doc = _require_non_empty_str(con, "canonical_doc", ctx)
+        verify_code_ref(repo_root, canonical_doc, context=f"{ctx} ({con_id}).canonical_doc")
+        dom_id = _require_non_empty_str(con, "domain", ctx)
+        if dom_id not in domains:
+            raise ValueError(f"{ctx} ({con_id}): unknown domain {dom_id!r}")
+        for fid in _require_str_list(con, "features", ctx, allow_empty=True):
+            if fid not in features:
+                raise ValueError(f"{ctx} ({con_id}): unknown feature {fid!r}")
+        for cid in _require_str_list(con, "contracts", ctx, allow_empty=True):
+            if cid not in contracts:
+                raise ValueError(f"{ctx} ({con_id}): unknown contract {cid!r}")
+        for cmp_id in _require_str_list(con, "components", ctx, allow_empty=True):
+            if cmp_id not in components:
+                raise ValueError(f"{ctx} ({con_id}): unknown component {cmp_id!r}")
+        for ref in _require_str_list(con, "code_refs", ctx, allow_empty=False):
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({con_id}).code_refs")
+        for vb in _require_str_list(con, "verified_by", ctx, allow_empty=True):
+            verify_code_ref(repo_root, vb, context=f"{ctx} ({con_id}).verified_by")
+        _optional_str_list(con, "couplings", ctx)
+        concepts[con_id] = con
+
     check_retired_engine_naming(catalog)
 
 
@@ -630,17 +769,163 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                     )
 
 
+ACTIVE_CITATION_SKIP_FILES = {
+    "docs/product/feature-catalog.md",
+    "docs/specs/node-api-ledger.md",
+    "docs/ui-kit/COMPONENT_CATALOG.md",
+    "docs/ui-kit/UPSTREAM_BASELINE.md",
+}
+
+
+def _is_active_citation_doc(rel_posix: str) -> bool:
+    if rel_posix in ACTIVE_CITATION_SKIP_FILES:
+        return False
+    if rel_posix == "docs/ARCHITECTURE_MAP.zh-CN.md":
+        return True
+    if rel_posix.startswith("docs/specs/"):
+        return True
+    if rel_posix.startswith("docs/product/domains/"):
+        return True
+    if rel_posix.startswith("docs/product/features/"):
+        # Deprecated Hermes historical feature specs do not participate in active citation gating
+        return not Path(rel_posix).name.startswith("FTR-FRM-00")
+    if rel_posix.startswith(("docs/design-system/", "docs/ui-kit/")):
+        return True
+    return False
+
+
+def check_inline_concept_citations(repo_root: Path, catalog: dict, markdown_files: list[Path]) -> int:
+    """Verify active docs do not mention registered core concept terms without citing at least one linked reference."""
+    concepts = catalog.get("concepts") or []
+    if not concepts:
+        return 0
+    domains = {d["id"]: d for d in catalog["domains"]}
+    contracts = {c["id"]: c for c in catalog["contracts"]}
+    components = {c["id"]: c for c in catalog["components"]}
+    features = {f["id"]: f for f in catalog["features"]}
+
+    repo_resolved = repo_root.resolve()
+    concept_rules: list[tuple[dict, list[str], set[str]]] = []
+    for con in concepts:
+        terms = [t for t in con.get("match_terms", []) if t.strip()]
+        if not terms:
+            continue
+        targets: set[str] = {_strip_anchor(con["canonical_doc"])}
+        targets.update(_strip_anchor(r) for r in con.get("code_refs", []))
+        targets.update(_strip_anchor(v) for v in con.get("verified_by", []))
+        for cid in con.get("contracts", []):
+            targets.add(contracts[cid]["path"])
+        for fid in con.get("features", []):
+            sp = features[fid].get("spec_path")
+            if sp:
+                targets.add(sp)
+        concept_rules.append((con, terms, {t for t in targets if t}))
+
+    if not concept_rules:
+        return 0
+
+    checked_docs = 0
+    missing: list[str] = []
+    for md_file in markdown_files:
+        rel_posix = md_file.resolve().relative_to(repo_resolved).as_posix()
+        if not _is_active_citation_doc(rel_posix):
+            continue
+        checked_docs += 1
+        text = md_file.read_text(encoding="utf-8")
+        # Collect resolved link targets (and code/doc targets) present in this doc
+        linked_paths: set[str] = set()
+        prose_lines: list[str] = []
+        in_fence = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for m in MD_LINK_RE.finditer(line):
+                target = m.group(1).strip()
+                if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+                    continue
+                target_path, _, _ = _split_ref(target)
+                if not target_path:
+                    continue
+                resolved = (md_file.parent / target_path).resolve()
+                try:
+                    linked_paths.add(resolved.relative_to(repo_resolved).as_posix())
+                except ValueError:
+                    pass
+            # Skip headings when checking prose mentions; keep backticks so unlinked code names are caught
+            if stripped.startswith("#"):
+                continue
+            # Strip URLs inside markdown links so URL substrings don't trigger match_terms
+            prose_lines.append(re.sub(r"\[([^\]]*)\]\([^)]+\)", r"\1", line))
+        prose = "\n".join(prose_lines)
+
+        for con, terms, targets in concept_rules:
+            # In a concept's canonical doc, require linking to at least one code/feature/contract/test target (not just self-path)
+            effective_targets = targets - {rel_posix} if _strip_anchor(con["canonical_doc"]) == rel_posix else targets
+            if not effective_targets:
+                effective_targets = targets
+            hit_term = None
+            for term in terms:
+                if term.isascii() and re.fullmatch(r"[A-Za-z0-9_.-]+", term):
+                    if re.search(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", prose):
+                        hit_term = term
+                        break
+                elif term in prose:
+                    hit_term = term
+                    break
+            if hit_term and not (linked_paths & effective_targets):
+                missing.append(
+                    f"{rel_posix}: mentions concept {con['id']} ({hit_term!r}) without linking any reference in {sorted(effective_targets)[:4]}"
+                )
+
+    if missing:
+        raise ValueError("uncited core concept mentions in active docs:\n  " + "\n  ".join(missing))
+    return checked_docs
+
+
 def render_feature_catalog_markdown(catalog: dict) -> str:
     domains = catalog["domains"]
     components = {c["id"]: c for c in catalog["components"]}
     contracts = {c["id"]: c for c in catalog["contracts"]}
     features = catalog["features"]
+    features_by_id = {f["id"]: f for f in features}
+    concepts = catalog.get("concepts", [])
 
     dev_counts = {k: 0 for k in ("implemented", "in_progress", "not_started", "blocked")}
     ver_counts = {k: 0 for k in ("verified", "partial", "not_verified", "regressed")}
     for f in features:
         dev_counts[f["status"]["development"]] += 1
         ver_counts[f["status"]["verification"]] += 1
+
+    def _short_ref_label(ref: str) -> str:
+        path_part, sep, sym = _split_ref(ref)
+        name = Path(path_part).name
+        return f"{name}{sep}{sym}" if sep and sym else path_part
+
+    def _link_code_ref(ref: str) -> str:
+        return f"[`{_short_ref_label(ref)}`](../../{ref})"
+
+    def _link_feature(fid: str) -> str:
+        f = features_by_id.get(fid)
+        if f and f["spec_path"]:
+            spec_rel = Path(f["spec_path"]).relative_to("docs/product").as_posix()
+            return f"[`{fid}`]({spec_rel})"
+        return f"[`{fid}`](#{fid.lower()})"
+
+    def _link_contract(cid: str) -> str:
+        c = contracts.get(cid)
+        if c:
+            return f"[`{cid}`](../../{c['path']})"
+        return f"`{cid}`"
+
+    def _link_component(cmp_id: str) -> str:
+        return f"[`{cmp_id}`](#{cmp_id.lower()})"
+
+    def _link_doc_from_product(doc_ref: str, label: str) -> str:
+        return f"[{label}](../../{doc_ref})"
 
     lines: list[str] = [
         "<!-- GENERATED FROM docs/product/catalog.json BY tools/docs_catalog.py — DO NOT EDIT -->",
@@ -656,6 +941,7 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         f"- **Components:** {len(components)} ({sum(1 for c in components.values() if c['status'] == 'existing')} existing, {sum(1 for c in components.values() if c['status'] == 'planned')} planned)",
         f"- **Contracts:** {len(contracts)}",
         f"- **Features:** {len(features)} total — Development: `{dev_counts['implemented']}` implemented, `{dev_counts['in_progress']}` in_progress, `{dev_counts['not_started']}` not_started, `{dev_counts['blocked']}` blocked | Verification: `{ver_counts['verified']}` verified, `{ver_counts['partial']}` partial, `{ver_counts['not_verified']}` not_verified, `{ver_counts['regressed']}` regressed",
+        f"- **Concepts (名字词典):** {len(concepts)}",
         "",
         "## Domains & Features",
         "",
@@ -667,7 +953,7 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
 
     for dom in domains:
         dom_doc_rel = Path(dom["doc_path"]).relative_to("docs/product").as_posix()
-        lines.append(f"### {dom['id']} — [{dom['name']}]({dom_doc_rel})")
+        lines.append(f"### <a id=\"{dom['id'].lower()}\"></a>{dom['id']} — [{dom['name']}]({dom_doc_rel})")
         lines.append("")
         lines.append(dom["summary"])
         lines.append("")
@@ -680,27 +966,48 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
                 spec_cell = f"[Spec]({spec_rel})"
             else:
                 spec_cell = "—"
-            deps = ", ".join(f"`{d}`" for d in f["relations"]["depends_on"]) or "—"
-            impls = ", ".join(f"`{c}`" for c in f["implemented_by"]) or "—"
+            deps = ", ".join(_link_feature(d) for d in f["relations"]["depends_on"]) or "—"
+            impls = ", ".join(_link_component(c) for c in f["implemented_by"]) or "—"
             lines.append(
-                f"| `{f['id']}` | {f['title']} | {f['capability']} | `{st['decision']}` | `{st['development']}` | `{st['verification']}` | {spec_cell} | {deps} | {impls} |"
+                f"| <a id=\"{f['id'].lower()}\"></a>{_link_feature(f['id'])} | {f['title']} | {f['capability']} | `{st['decision']}` | `{st['development']}` | `{st['verification']}` | {spec_cell} | {deps} | {impls} |"
+            )
+        lines.append("")
+
+    if concepts:
+        lines.extend([
+            "## Concepts & Names Index (名字 → 功能 → 契约 → 模块 → 细粒度代码与测试)",
+            "",
+            "| Concept ID | Canonical Name & Aliases | Spec Anchor | Features | Contracts | Components | Code Symbols | Tests |",
+            "|---|---|---|---|---|---|---|---|",
+        ])
+        for con in concepts:
+            aliases_str = ", ".join(con["aliases"])
+            doc_link = _link_doc_from_product(con["canonical_doc"], Path(_strip_anchor(con["canonical_doc"])).name)
+            ftrs = ", ".join(_link_feature(fid) for fid in con["features"]) or "—"
+            ctrs = ", ".join(_link_contract(cid) for cid in con["contracts"]) or "—"
+            cmps = ", ".join(_link_component(cid) for cid in con["components"]) or "—"
+            refs = ", ".join(_link_code_ref(r) for r in con["code_refs"]) or "—"
+            tests = ", ".join(_link_code_ref(v) for v in con["verified_by"]) or "—"
+            lines.append(
+                f"| <a id=\"{con['id'].lower()}\"></a>`{con['id']}` | **{con['name']}** ({aliases_str}) | {doc_link} | {ftrs} | {ctrs} | {cmps} | {refs} | {tests} |"
             )
         lines.append("")
 
     lines.extend([
-        "## Traceability Matrix (Name / Alias → Feature → Module → Code Symbols)",
+        "## Traceability Matrix (Name / Alias → Feature → Module → Code Symbols & Tests)",
         "",
-        "| Feature ID | Names & Aliases | Contracts | Components | Code Symbols (`code_refs`) |",
-        "|---|---|---|---|---|",
+        "| Feature ID | Names & Aliases | Contracts | Components | Code Symbols (`code_refs`) | Tests (`verified_by`) |",
+        "|---|---|---|---|---|---|",
     ])
     for f in features:
         if f["status"]["decision"] == "deprecated":
             continue
         aliases = ", ".join(f.get("aliases", [])) or "—"
-        ctrs = ", ".join(f"`{c}`" for c in f["contracts"]) or "—"
-        impls = ", ".join(f"`{c}`" for c in f["implemented_by"]) or "—"
-        refs = ", ".join(f"`{r}`" for r in f.get("code_refs", [])) or "—"
-        lines.append(f"| `{f['id']}` | {aliases} | {ctrs} | {impls} | {refs} |")
+        ctrs = ", ".join(_link_contract(c) for c in f["contracts"]) or "—"
+        impls = ", ".join(_link_component(c) for c in f["implemented_by"]) or "—"
+        refs = ", ".join(_link_code_ref(r) for r in f.get("code_refs", [])) or "—"
+        vbs = ", ".join(_link_code_ref(v) for v in f.get("verified_by", [])) or "—"
+        lines.append(f"| {_link_feature(f['id'])} | {aliases} | {ctrs} | {impls} | {refs} | {vbs} |")
 
     lines.extend([
         "",
@@ -710,24 +1017,28 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         "|---|---|---|---|---|---|---|",
     ])
     for cmp_obj in catalog["components"]:
-        paths = ", ".join(f"`{p}`" for p in cmp_obj["source_paths"]) or "—"
-        refs = ", ".join(f"`{r}`" for r in cmp_obj.get("code_refs", [])) or "—"
+        paths = ", ".join(_link_code_ref(p) for p in cmp_obj["source_paths"]) or "—"
+        refs = ", ".join(_link_code_ref(r) for r in cmp_obj.get("code_refs", [])) or "—"
+        owner_link = f"[`{cmp_obj['owner_domain']}`](#{cmp_obj['owner_domain'].lower()})"
         lines.append(
-            f"| `{cmp_obj['id']}` | {cmp_obj['name']} | `{cmp_obj['kind']}` | `{cmp_obj['status']}` | `{cmp_obj['owner_domain']}` | {paths} | {refs} |"
+            f"| <a id=\"{cmp_obj['id'].lower()}\"></a>`{cmp_obj['id']}` | {cmp_obj['name']} | `{cmp_obj['kind']}` | `{cmp_obj['status']}` | {owner_link} | {paths} | {refs} |"
         )
 
     lines.extend([
         "",
         "## Contracts & Schemas",
         "",
-        "| Contract ID | Name | Kind | Status | Version | Owner | Direct dependencies | Path |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Contract ID | Name | Kind | Status | Version | Owner | Direct dependencies | Path | Code Symbols |",
+        "|---|---|---|---|---|---|---|---|---|",
     ])
     for ctr in catalog["contracts"]:
         ctr_rel = Path(ctr["path"]).as_posix()
-        deps = ", ".join(f"`{dep}`" for dep in ctr["depends_on"]) or "—"
+        deps = ", ".join(_link_contract(dep) for dep in ctr["depends_on"]) or "—"
+        owner_link = f"[`{ctr['owner_domain']}`](#{ctr['owner_domain'].lower()})"
+        path_link = f"[`{ctr_rel}`](../../{ctr_rel})"
+        refs = ", ".join(_link_code_ref(r) for r in ctr.get("code_refs", [])) or "—"
         lines.append(
-            f"| `{ctr['id']}` | {ctr['name']} | `{ctr['kind']}` | `{ctr['status']}` | `{ctr['version']}` | `{ctr['owner_domain']}` | {deps} | `{ctr_rel}` |"
+            f"| <a id=\"{ctr['id'].lower()}\"></a>`{ctr['id']}` | {ctr['name']} | `{ctr['kind']}` | `{ctr['status']}` | `{ctr['version']}` | {owner_link} | {deps} | {path_link} | {refs} |"
         )
     lines.append("")
     return "\n".join(lines)
@@ -807,7 +1118,7 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
 
 
 def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
-    """Bidirectional full-chain lookup: Name/Alias <-> Feature <-> Contract/Coupling <-> Component <-> Code Symbol <-> Tests."""
+    """Bidirectional full-chain lookup: Name/Concept/Alias <-> Feature <-> Contract/Coupling <-> Component <-> Code Symbol <-> Tests."""
     needle = query.strip().lower()
     if not needle:
         raise ValueError("trace query must not be empty")
@@ -816,7 +1127,9 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     components = {c["id"]: c for c in catalog["components"]}
     contracts = {c["id"]: c for c in catalog["contracts"]}
     features = {f["id"]: f for f in catalog["features"]}
+    concepts = {c["id"]: c for c in catalog.get("concepts", [])}
 
+    matched_con_ids: set[str] = set()
     matched_dom_ids: set[str] = set()
     matched_cmp_ids: set[str] = set()
     matched_ctr_ids: set[str] = set()
@@ -832,6 +1145,21 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             if any(needle in item.lower() for item in vals):
                 hits.append(label)
         return hits
+
+    for con in concepts.values():
+        hits = _matches([
+            ("id", con["id"]),
+            ("name", con["name"]),
+            ("aliases", con["aliases"]),
+            ("match_terms", con.get("match_terms", [])),
+            ("summary", con["summary"]),
+            ("canonical_doc", con["canonical_doc"]),
+            ("code_refs", con["code_refs"]),
+            ("verified_by", con["verified_by"]),
+        ])
+        if hits:
+            matched_con_ids.add(con["id"])
+            matched_entities.append({"id": con["id"], "kind": "concept", "label": con["name"], "matched_fields": hits})
 
     for dom in domains.values():
         hits = _matches([
@@ -889,10 +1217,22 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             matched_entities.append({"id": ftr["id"], "kind": "feature", "label": ftr["title"], "matched_fields": hits})
 
     if not matched_entities:
-        raise ValueError(f"no catalog entity, alias, path, or code symbol matches {query!r}")
+        raise ValueError(f"no catalog entity, concept, alias, path, or code symbol matches {query!r}")
 
     # Expand bidirectional chain
+    expanded_con_ids = set(matched_con_ids)
     expanded_ftr_ids = set(matched_ftr_ids)
+    expanded_ctr_ids = set(matched_ctr_ids)
+    expanded_cmp_ids = set(matched_cmp_ids)
+    expanded_dom_ids = set(matched_dom_ids)
+
+    for con_id in matched_con_ids:
+        con = concepts[con_id]
+        expanded_dom_ids.add(con["domain"])
+        expanded_ftr_ids.update(con["features"])
+        expanded_ctr_ids.update(con["contracts"])
+        expanded_cmp_ids.update(con["components"])
+
     for ftr in features.values():
         if ftr["domain"] in matched_dom_ids:
             expanded_ftr_ids.add(ftr["id"])
@@ -901,9 +1241,6 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
         if any(ctrid in matched_ctr_ids for ctrid in ftr["contracts"]):
             expanded_ftr_ids.add(ftr["id"])
 
-    expanded_ctr_ids = set(matched_ctr_ids)
-    expanded_cmp_ids = set(matched_cmp_ids)
-    expanded_dom_ids = set(matched_dom_ids)
     for fid in expanded_ftr_ids:
         f = features[fid]
         expanded_dom_ids.add(f["domain"])
@@ -915,6 +1252,15 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
         expanded_ctr_ids.update(c["depends_on"])
     for cid in expanded_cmp_ids:
         expanded_dom_ids.add(components[cid]["owner_domain"])
+
+    # Reverse-link related concepts from expanded features/contracts/components
+    for con in concepts.values():
+        if (
+            any(fid in expanded_ftr_ids for fid in con["features"])
+            or any(cid in expanded_cmp_ids for cid in con["components"])
+            or any(ctrid in expanded_ctr_ids for ctrid in con["contracts"])
+        ):
+            expanded_con_ids.add(con["id"])
 
     names_and_aliases: list[str] = []
     couplings: list[str] = []
@@ -928,6 +1274,12 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
                 seen.add(item)
                 dst.append(item)
 
+    for con_id in sorted(expanded_con_ids):
+        con = concepts[con_id]
+        _extend_unique(names_and_aliases, [con["name"], *con["aliases"]])
+        _extend_unique(couplings, con.get("couplings", []))
+        _extend_unique(code_refs, con["code_refs"])
+        _extend_unique(verified_by, con["verified_by"])
     for did in sorted(expanded_dom_ids):
         d = domains[did]
         _extend_unique(names_and_aliases, [d["name"], *d.get("aliases", [])])
@@ -952,7 +1304,6 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     policy_path = repo_root / ARCH_POLICY_REL
     if policy_path.is_file():
         arch = validate_architecture_policy(repo_root, catalog)
-        units_by_name = {u["name"]: u for u in arch["units"]}
         rev_deps: dict[str, list[str]] = {u["name"]: [] for u in arch["units"]}
         for u in arch["units"]:
             for dep in u.get("internal_normal_deps", []):
@@ -973,6 +1324,20 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
         "query": query,
         "matched_entities": matched_entities,
         "names_and_aliases": names_and_aliases,
+        "concepts": [
+            {
+                "id": concepts[cid]["id"],
+                "name": concepts[cid]["name"],
+                "aliases": concepts[cid]["aliases"],
+                "canonical_doc": concepts[cid]["canonical_doc"],
+                "features": concepts[cid]["features"],
+                "contracts": concepts[cid]["contracts"],
+                "components": concepts[cid]["components"],
+                "code_refs": concepts[cid]["code_refs"],
+                "verified_by": concepts[cid]["verified_by"],
+            }
+            for cid in sorted(expanded_con_ids)
+        ],
         "domains": [{k: domains[did][k] for k in ("id", "name", "doc_path")} for did in sorted(expanded_dom_ids)],
         "features": [
             {
@@ -1120,10 +1485,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         markdown_files = collect_repo_markdown_files(repo_root)
         check_markdown_links(repo_root, markdown_files)
+        cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)
         mermaid_blocks = check_mermaid_blocks(repo_root, markdown_files)
         print(
             f"OK: validated {len(catalog['domains'])} domains, {len(catalog['components'])} components, "
             f"{len(catalog['contracts'])} contracts, {len(catalog['features'])} features, "
+            f"{len(catalog.get('concepts', []))} concepts ({cited_docs} cited active docs), "
             f"{len(arch['units'])} architecture units, {mermaid_blocks} Mermaid blocks, and markdown links."
         )
     return 0

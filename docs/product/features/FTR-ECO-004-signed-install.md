@@ -4,7 +4,7 @@ This is the first-party deployment path for [the article workflow](FTR-ECO-003-a
 
 ## Trust and compatibility
 
-The [installer](../../../crates/cavetto-install/src/lib.rs) owns envelope authentication, version checks and exclusive OS leases for both trusted Rust and Foundation releases. Core owns the Rust schema and data migration. The [Foundation registry](../../../crates/cavetto-install/src/foundation/registry.rs) owns group trials and first-frame recovery. Inconsistent version pins, overlapping trials and invalid grant epochs block launch and publication.
+The [installer](../../../crates/cavetto-install/src/lib.rs) owns envelope authentication, version checks and exclusive OS leases for both trusted Rust and [Foundation](FTR-ECO-003-article-save.md) releases. [Core](../../../crates/cavetto-core/src/lib.rs::Core) owns the Rust schema and data migration. The [Foundation registry](../../../crates/cavetto-install/src/foundation/registry.rs) owns group trials and first-frame recovery. Inconsistent version pins, overlapping trials and invalid grant epochs block launch and publication.
 
 The local Dev CLI signs the release with Ed25519. Keep the private key outside the repository, distribution and served directories. The installer takes a separate raw public key and pins its SHA-256 on first successful staging. The Host checks it on every launch. The signed message consists of the ASCII header `Cavetto/Foundation/v1\n` and the exact UTF-8 JSON bytes. The last 64 bytes are the signature. The maximum total size is 16 MiB and each source is limited to 3 MiB.
 

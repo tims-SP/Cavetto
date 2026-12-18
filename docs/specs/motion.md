@@ -1,13 +1,13 @@
 # Motion 引擎与 DevTools 动效规范
 
-> **Status:** 现行架构与契约（精炼自原 87 KB `MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md`，对应 `CTR-MOTION-ARCH` / `FTR-SCN-005` / `FTR-DEV-006` / `FTR-TST-006` / `FTR-IFC-007` / `FTR-OBS-006`）。
+> **Status:** 现行架构与契约（精炼自原 87 KB `MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md`，对应 `CTR-MOTION-ARCH` / [`FTR-SCN-005`](../product/feature-catalog.md#ftr-scn-005) / [`FTR-DEV-006`](../product/feature-catalog.md#ftr-dev-006) / [`FTR-TST-006`](../product/feature-catalog.md#ftr-tst-006) / [`FTR-IFC-007`](../product/feature-catalog.md#ftr-ifc-007) / [`FTR-OBS-006`](../product/feature-catalog.md#ftr-obs-006)）。
 
 ## 系统位置与跨域耦合
 
 - **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-gpui-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-dev-runtime`（L5 检查/时钟控制/评估）。
 - **必须联检的邻居**：
   - 改属性通道或渲染变换 → 必须联检 [Scene & Host](scene-and-host.md) 与 [GPUI 后端规范](gpui-backend.md)（确保物理像素/合成与命中测试同帧对齐）。
-  - 改时钟/采样/快照格式 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（虚拟时钟确定性与 `MotionTrace`/`PresentationSnapshot` 关联）。
+  - 改时钟/采样/快照格式 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（虚拟时钟确定性与 [`MotionTrace`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)/[`PresentationSnapshot`](../../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 关联）。
   - 视觉令牌定义 → 见 [Design System Motion](../design-system/MOTION.md)。
 - **核心代码符号**：[`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock)、[`PresentationProxy`](../../crates/cavetto-motion/src/domain.rs::PresentationProxy)、[`MotionIdentity`](../../crates/cavetto-motion/src/graph.rs::MotionIdentity)、[`PropertyMixer`](../../crates/cavetto-motion/src/mixer.rs::PropertyMixer)、[`step_analytical_spring`](../../crates/cavetto-motion/src/solver.rs::step_analytical_spring)、[`MotionGraphView`](../../crates/cavetto-motion/src/inspector.rs::MotionGraphView)、[`MotionGroup`](../../packages/ui-kit/solid/motion.tsx#MotionGroup)、[`SharedElement`](../../packages/ui-kit/solid/motion.tsx#SharedElement)。
 
@@ -15,9 +15,9 @@
 
 ## 1. 三分离模型与所有权硬约束
 
-1. **三棵分离的场景/数据边界**：应用框架声明 `MotionDescriptor` / `MotionIR`（语义意图），`cavetto-motion` 拥有运行时轨道状态（`MotionSnapshot` / `MotionGraphView`），`cavetto-gpui-host-renderer` 拥有混合后的真实帧呈现（`PresentationSnapshot`）。**预期规则（`MotionSpec`）绝不能复用被测对象自身作为通过证明**。
+1. **三棵分离的场景/数据边界**：应用框架声明 `MotionDescriptor` / `MotionIR`（语义意图），`cavetto-motion` 拥有运行时轨道状态（[`MotionSnapshot`](../../crates/cavetto-motion/src/inspector.rs::MotionSnapshot) / `MotionGraphView`），`cavetto-gpui-host-renderer` 拥有混合后的真实帧呈现（`PresentationSnapshot`）。**预期规则（[`MotionSpec`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)）绝不能复用被测对象自身作为通过证明**。
 2. **不每帧往返 JS**：实时动画由 Host 在渲染帧中直接驱动 [`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock) 与求解器（解析弹簧/缓动/惯性衰减）逐帧采样；JS 只在声明、打断、手势接管或终态提交时参与。
-3. **稳定身份**：动效目标使用代次安全的 `MotionIdentity`（含应用 `generation`、稳定公共 ID、源映射位置），禁止跨代次裸用内部数字 `node_id`。
+3. **稳定身份**：动效目标使用[代次](runtime-and-core.md)安全的 `MotionIdentity`（含应用 `generation`、稳定公共 ID、源映射位置），禁止跨代次裸用内部数字 `node_id`。
 
 ---
 
@@ -36,7 +36,7 @@
 
 | 编号组 | 涵盖场景 | 必须守住的架构要求 |
 |---|---|---|
-| H01–H03 | 跨无关组件 / 跨页面切换共享元素、多元素协同展开 | 窗口级 Motion Domain、Transition Session 生命周期、源/目标快照代理 |
+| H01–H03 | 跨无关组件 / 跨页面切换共享元素、多元素协同展开 | 窗口级 [Motion](../../crates/cavetto-motion/src/domain.rs::PresentationProxy) Domain、Transition Session 生命周期、源/目标快照代理 |
 | H04–H06 | iOS 边缘侧滑返回、Android 预测性返回、Bottom Sheet 拖拽嵌套 | 交互手势驱动器、OS 进度所有权边界、嵌套滚动速度交接与仲裁 |
 | H07–H09 | 列表重排/虚拟化、折叠顶栏嵌套滚动、多指缩放旋转 | 布局前/后快照、增量消费与多点手势仲裁 |
 | H10–H12 | 飞行中改变 Spring 目标、多动画同写关联属性、路径/遮罩揭露 | 中断速度连续性、[`PropertyMixer`](../../crates/cavetto-motion/src/mixer.rs::PropertyMixer) 类型化混合、形状裁切通道 |
@@ -48,4 +48,4 @@
 ## 4. DevTools 动效观测与评估
 
 - **虚拟时钟（[`ClockMode`](../../crates/cavetto-motion/src/clock.rs::ClockMode)）**：测试/回放可显式切换确定性虚拟步进时钟，固定帧与 `PresentationSnapshot` 对齐后再截帧比对，不得靠随机 sleep 测动画。
-- **可观测面**：通过 `DevRuntimeCore` 与 `cavetto-dev motion` 暴露 `MotionGraphView`、轨道生命周期事件（`MotionTrace`）与实时属性覆盖，但所有干预必须留痕且不绕过 Host 呈现边界。
+- **可观测面**：通过 [`DevRuntimeCore`](../../crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new) 与 `cavetto-dev motion` 暴露 `MotionGraphView`、轨道生命周期事件（`MotionTrace`）与实时属性覆盖，但所有干预必须留痕且不绕过 Host 呈现边界。

@@ -7,18 +7,18 @@
 
 ## 1. Purpose
 
-Replace the retired summary-only benchmark rendering (`platforms/native/bench_view.rs`) with a reusable, framework-neutral Rust GPUI Host Renderer (`cavetto-gpui-host-renderer`) that renders complete committed `Scene` revisions into real interactive GPUI elements and controls.
+Replace the retired summary-only benchmark rendering (`platforms/native/bench_view.rs`) with a reusable, framework-neutral Rust [GPUI](../../specs/gpui-backend.md) Host Renderer (`cavetto-gpui-host-renderer`) that renders complete committed [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) revisions into real interactive GPUI elements and controls.
 
 ## 2. Actors & Scenarios
 
 - **Live GPUI Application**: Subscribes to committed `Scene` revisions and paints the real UI hierarchy in a GPUI window.
-- **Reverse Event Bridge (`FTR-INP-001`)**: Attaches GPUI element identity and event handlers to rendered host controls so user and Agent inputs route back to Hermes listeners.
-- **Agent Runtime Observation (`FTR-SCN-003`, `FTR-SCN-004`)**: Reads revision-consistent layout bounds and semantic roles/states produced by the Host Renderer.
+- **Reverse Event Bridge ([`FTR-INP-001`](../feature-catalog.md#ftr-inp-001))**: Attaches GPUI element identity and event handlers to rendered host controls so user and Agent inputs route back to Hermes listeners.
+- **Agent Runtime Observation ([`FTR-SCN-003`](../feature-catalog.md#ftr-scn-003), [`FTR-SCN-004`](../feature-catalog.md#ftr-scn-004))**: Reads revision-consistent layout bounds and semantic roles/states produced by the Host Renderer.
 
 ## 3. Preconditions
 
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md) (`P0`) must freeze accepted element tags, typed layout/visual/control property schemas, public ID precedence (`id` > `testId`), and diagnostic codes.
-- `FTR-SCN-001` must expose committed, monotonic `Scene` revisions so the renderer never consumes a half-applied mutation batch.
+- [`FTR-SCN-001`](FTR-SCN-001-scene-mutation-engine.md) must expose committed, monotonic `Scene` revisions so the renderer never consumes a half-applied mutation batch.
 
 ## 4. Behavior & Lifecycle
 
@@ -44,7 +44,7 @@ Replace the retired summary-only benchmark rendering (`platforms/native/bench_vi
 
 ## 7. Acceptance Criteria
 
-- Renders complete applications of the supported framework (DOM-FRM) (nested containers, text, button/counter, text input, checkbox/switch, scrollable/virtualized list with keyed insert/move/remove, overlay dialogs) through one Rust Host Renderer crate (`cavetto-gpui-host-renderer`).
+- Renders complete applications of the supported framework ([DOM-FRM](../domains/framework-runtime.md)) (nested containers, text, button/counter, text input, checkbox/switch, scrollable/virtualized list with keyed insert/move/remove, overlay dialogs) through one Rust Host Renderer crate (`cavetto-gpui-host-renderer`).
 - Recorded layout bounds match actual GPUI-laid-out coordinates and are tagged with the exact committed `Scene` revision.
 - Unsupported elements and invalid property values emit structured diagnostics without crashing or corrupting the `Scene`.
 - Zero benchmark-specific hardcoded field extraction exists inside `cavetto-gpui-host-renderer`.

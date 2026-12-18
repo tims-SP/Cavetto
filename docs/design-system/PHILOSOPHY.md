@@ -134,7 +134,7 @@ Across Cavetto desktop, tablet, and mobile interfaces, preserve:
 - Component roles and state meaning.
 - Content hierarchy and information architecture where the task is the same.
 - Color and typography token semantics.
-- Motion principles and feedback meaning.
+- [Motion](../specs/motion.md) principles and feedback meaning.
 - Accessibility intent and alternative ways to complete important tasks.
 
 ### 6.2 What may adapt
@@ -290,7 +290,7 @@ This philosophy does not require:
 - Hiding features to achieve visual minimalism.
 - Introducing gestures solely for novelty.
 - Replacing system-owned permission, navigation, picker, sharing, or accessibility behavior.
-- Rewriting the existing UI Kit or building a second component runtime.
+- Rewriting the existing [UI Kit](../ui-kit/README.md) or building a second component runtime.
 - Forcing third-party applications to adopt Cavetto branding or interface styling.
 - Freezing detailed colors, typography, geometry, breakpoints, motion parameters, or component APIs before their dedicated validation.
 

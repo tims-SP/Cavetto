@@ -1,12 +1,12 @@
 # Runtime & Core 规范（SpiderMonkey + Cavetto Core）
 
-> **Status:** 现行架构与契约（合并原 `CAVETTO_CORE_ARCHITECTURE`、`SPIDERMONKEY_RUNTIME_DESIGN`、`SPIDERMONKEY_RUNTIME_MIGRATION_PLAN`、`WASI_WORKER_SCOPE_DEBUG_BOUNDARY` 及 Core 实施约束）。元数据与状态以 [`catalog.json`](../product/catalog.json)（`DOM-FRM` / `DOM-ECO` / `CTR-SPIDERMONKEY-RUNTIME`）为准。
+> **Status:** 现行架构与契约（合并原 `CAVETTO_CORE_ARCHITECTURE`、`SPIDERMONKEY_RUNTIME_DESIGN`、`SPIDERMONKEY_RUNTIME_MIGRATION_PLAN`、`WASI_WORKER_SCOPE_DEBUG_BOUNDARY` 及 Core 实施约束）。元数据与状态以 [`catalog.json`](../product/catalog.json)（[`DOM-FRM`](../product/domains/framework-runtime.md) / [`DOM-ECO`](../product/domains/application-ecosystem.md) / `CTR-SPIDERMONKEY-RUNTIME`）为准。
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-core`（L3 应用协调）、`cavetto-install`（L1 安装信任）、`cavetto-spidermonkey`（L4 JS 引擎适配器）、`shared/scene.js` + `renderers/solid.ts`（L3 JS 共享/Solid 2 渲染器）。
+- **分层归属**：[`cavetto-core`](../../crates/cavetto-core/src/lib.rs::Core)（L3 应用协调）、`cavetto-install`（L1 安装信任）、`cavetto-spidermonkey`（L4 JS 引擎适配器）、`shared/scene.js` + `renderers/solid.ts`（L3 JS 共享/[Solid 2](scene-and-host.md) 渲染器）。
 - **必须联检的邻居**：
-  - 改 `Generation` / `Subject` / 安装与卸载 → 必须联检 [Capability & Platform](capability-and-platform.md)（[`AppGateway`](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权 epoch 失效）与 [DevTools 控制面](dev-runtime-control-plane.md)（Session 租约与 pause 失效）。
+  - 改 [`Generation`](../../crates/cavetto-core/src/execution.rs::SourceGeneration) / [`Subject`](../../crates/cavetto-core/src/lib.rs::Subject::app) / 安装与卸载 → 必须联检 [Capability & Platform](capability-and-platform.md)（[`AppGateway`](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权 epoch 失效）与 [DevTools 控制面](dev-runtime-control-plane.md)（Session 租约与 pause 失效）。
   - 改 JS ↔ Host 帧批次或事件调度 → 必须联检 [Scene & Host](scene-and-host.md)（[`Scene`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 原子 revision）。
   - Node.js 兼容 API 与 `tools/node-compat` → 见 [Node 兼容规范](node-compat.md)。
 - **核心代码符号**：[`Core`](../../crates/cavetto-core/src/lib.rs::Core)、[`SourceGeneration`](../../crates/cavetto-core/src/execution.rs::SourceGeneration)、[`StorageSpaces`](../../crates/cavetto-core/src/storage.rs::StorageSpaces)、[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)、[`Runtime`](../../crates/cavetto-spidermonkey/src/native.rs::Runtime)、[`DebugControl`](../../crates/cavetto-spidermonkey/src/debug.rs::DebugControl)、[`createComponent`](../../renderers/solid.ts#createComponent)、[`makeNode`](../../shared/scene.js#makeNode)。
@@ -15,17 +15,17 @@
 
 ## 1. SpiderMonkey JS 运行时（单一现行引擎）
 
-- **引擎定位**：Mozilla SpiderMonkey（Servo `mozjs` Rust 绑定）为 Windows / Linux / macOS / Android / iOS / Web 唯一现行 JS 引擎；已退役的 Hermes 仅保留归档对照，不再维持双引擎。
+- **引擎定位**：Mozilla [SpiderMonkey](../../crates/cavetto-spidermonkey/src/native.rs::Runtime)（Servo [`mozjs`](../../crates/cavetto-spidermonkey/src/native.rs::Runtime) Rust 绑定）为 Windows / Linux / macOS / Android / iOS / Web 唯一现行 JS 引擎；已退役的 Hermes 仅保留归档对照，不再维持双引擎。
 - **六端执行边界**：
   - **桌面 / Android**：Native SpiderMonkey（允许 JIT）。
-  - **iOS**：Native JITless / PBL（禁止依赖调试器授权可执行内存或未授权 entitlement）；真机普通签名运行必须与模拟器分开验收。
+  - **iOS**：Native [JITless](../../crates/cavetto-spidermonkey/src/native.rs::Runtime) / PBL（禁止依赖调试器授权可执行内存或未授权 entitlement）；真机普通签名运行必须与模拟器分开验收。
   - **Web**：独立应用 Worker + SpiderMonkey WASI WASM 实例；禁止悄悄回退为浏览器主线程普通 JS。
-- **源码与编译缓存**：规范分发物为 JS Bundle + Manifest + SourceMap（不要求可移植字节码）；支持不执行应用代码的 Stencil 编译与本地缓存（按源码摘要、引擎 ABI、目标配置隔离，损坏时安全重建）。JSAPI 安全回调禁止普通应用调用动态字符串编译（含间接 `eval` / `Function` 构造器）；受信任的 DevTools 调试输入走独立授权路径。
+- **源码与编译缓存**：规范分发物为 JS Bundle + Manifest + SourceMap（不要求可移植字节码）；支持不执行应用代码的 [Stencil](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::compile_stencil_only) 编译与本地缓存（按源码摘要、引擎 ABI、目标配置隔离，损坏时安全重建）。JSAPI 安全回调禁止普通应用调用动态字符串编译（含间接 `eval` / `Function` 构造器）；受信任的 DevTools 调试输入走独立授权路径。
 - **隔离与调度**：每个独立 App Instance 默认拥有独立 JS Runtime（Realm/Compartment/Zone 仅作逻辑隔离，不单独宣称安全沙箱）；引擎句柄严格留在所属线程/Worker 内；Host 拥有事件循环、Promise jobs drain、`__cavettoCheckpoint`、预算与中断恢复。
 
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）
 
-- 当前 Web/WASI Worker **不提供** paused VM 栈帧与作用域变量调试。对 `debug.snapshot`、`debug.set_variable`、`debug.eval_frame`、`debug.breakpoints.set` 必须 **fail-closed** 返回 `UNSUPPORTED_CAPABILITY`，不得伪造快照或静默成功。
+- 当前 Web/[WASI Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) **不提供** paused VM 栈帧与作用域变量调试。对 `debug.snapshot`、`debug.set_variable`、`debug.eval_frame`、`debug.breakpoints.set` 必须 **fail-closed** 返回 [`UNSUPPORTED_CAPABILITY`](dev-runtime-control-plane.md)，不得伪造快照或静默成功。
 - 原生开发宿主继续提供完整暂停调试（断点、单步、帧求值、变量读写）；两条路径差异必须在协议层显式可见。
 
 ### 1.2 迁移与验收门禁（SM0–SM7）
@@ -34,7 +34,7 @@
 |---|---|---|
 | SM0–SM2 | 版本钉死、最高风险平台（iOS JITless/WASI Worker）、基准对照 | 同版本构建证据；分离真实引擎执行与合成微基准 |
 | SM3–SM4 | Runtime/Realm 隔离、Promise/中断、无执行 Stencil 编译与缓存命中 | 跨应用拒绝、OOM/超时恢复、缓存损坏重建 |
-| SM5–SM6 | 原生 Debugger API 断点/帧/变量、接入 Solid/Scene/Capability/Motion/Redux | 真实 Host 输入 → JS → 事务型 Scene → GPUI 渲染 |
+| SM5–SM6 | 原生 Debugger API 断点/帧/变量、接入 Solid/Scene/Capability/Motion/Redux | 真实 Host 输入 → JS → 事务型 Scene → [GPUI](gpui-backend.md) 渲染 |
 | SM7 | 六端同 SHA 打包与运行验收、清理旧 Hermes 现役路径 | 六端构建/运行与真实物理设备限制诚实记录 |
 
 ---
@@ -43,13 +43,13 @@
 
 Core 只提供协调机制，**不持有应用业务状态**，不维护全局业务数据库，也不引入引擎/UI 后端类型：
 
-- **身份拆分**：`Application`（稳定身份）↔ `Installation/Release`（本地安装与不可变版本）↔ `Instance / SourceGeneration`（执行代次）↔ `Presentation / MountId`（挂载呈现）↔ `TaskId`（提供方任务）。
-- **代次与热切换**：切换 Shell/Skin、重载或替换版本时，只废弃旧 `SourceGeneration`、取消其悬挂挂载与捕获、释放关联 `Lease`，**不连带破坏上游数据**；安装校验失败或未准备完的 Candidate 保留旧代次运行。
+- **身份拆分**：`Application`（稳定身份）↔ `Installation/Release`（本地安装与不可变版本）↔ `Instance / SourceGeneration`（执行[代次](../../crates/cavetto-core/src/execution.rs::SourceGeneration)）↔ `[Presentation](../../crates/cavetto-core/src/presentation.rs::Presentation) / [MountId](../../crates/cavetto-core/src/presentation.rs::MountId)`（挂载呈现）↔ [`TaskId`](../../crates/cavetto-core/src/tasks.rs::TaskId::new)（提供方任务）。
+- **代次与热切换**：切换 [Shell/Skin](../../crates/cavetto-core/src/presentation.rs::Presentation)、重载或替换版本时，只废弃旧 `SourceGeneration`、取消其悬挂挂载与捕获、释放关联 `Lease`，**不连带破坏上游数据**；安装校验失败或未准备完的 Candidate 保留旧代次运行。
 - **应用间互操作与权限平权**：
   - 优先进程内类型化协作（[`Operation`](../../crates/cavetto-core/src/exchange.rs::Operation) / [`ResourceRef`](../../crates/cavetto-core/src/exchange.rs::ResourceRef) / [`Lease`](../../crates/cavetto-core/src/exchange.rs::Lease)）；`ResourceRef` 不是路径也不是权限。
   - **基础 App（Shell、Files、Reader 等）与三方 App 权限模型完全平权**，同经 `AppGateway` 授权，无 Core 私有免授权后门。
-- **三空间存储（[`StorageSpaces`](../../crates/cavetto-core/src/storage.rs::StorageSpaces)）**：
-  - `System`（安装与系统元数据）、`App Sandbox`（按应用摘要隔离的私有目录）、`Cavetto Home`（用户个人文件区）。
-  - 分级卸载（[`UninstallLevel`](../../crates/cavetto-core/src/storage.rs::UninstallLevel)）**永不删除 `Cavetto Home`**；`storage.sync` 当前明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
+- **[三空间存储](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（[`StorageSpaces`](../../crates/cavetto-core/src/storage.rs::StorageSpaces)）**：
+  - `System`（安装与系统元数据）、[`App Sandbox`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（按应用摘要隔离的私有目录）、[`Cavetto Home`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（用户个人文件区）。
+  - 分级卸载（[`UninstallLevel`](../../crates/cavetto-core/src/storage.rs::UninstallLevel)）**永不删除 `Cavetto Home`**；[`storage.sync`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified) 当前明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
 - **安装信任（[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)）**：激活 Release 前校验发布者签名、完整性与兼容基线，原子发布并在崩溃时保留旧有效版本。
-- **上层 UI 与状态约定**：Solid 2 为唯一现行 UI 框架；第一方应用默认按“每应用实例独立 Redux Store”（不建全局共享 Store），瞬时 UI/动画状态留在 Solid 信号或 Motion 域，网络请求走 Network Gateway。
+- **上层 UI 与状态约定**：Solid 2 为唯一现行 UI 框架；第一方应用默认按“每应用实例独立 [Redux](evidence-replay-and-testing.md) Store”（不建全局共享 Store），瞬时 UI/动画状态留在 Solid 信号或 [Motion](motion.md) 域，网络请求走 [Network Gateway](capability-and-platform.md)。

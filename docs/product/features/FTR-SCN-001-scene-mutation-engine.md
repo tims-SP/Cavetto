@@ -7,7 +7,7 @@
 
 ## 1. Purpose
 
-Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic mutation batch engine shared across JS adapters (`shared/scene.js`) and Rust host runtimes (`crates/cavetto-scene-mutation`). It decouples framework reactivity from GPUI rendering so malformed batches never leave a half-mutated UI tree visible.
+Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic mutation batch engine shared across JS adapters (`shared/scene.js`) and Rust host runtimes (`crates/cavetto-scene-mutation`). It decouples framework reactivity from [GPUI](../../specs/gpui-backend.md) rendering so malformed batches never leave a half-mutated UI tree visible.
 
 ## 2. Actors & Scenarios
 
@@ -32,7 +32,7 @@ Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic
 
 ## 5. Inputs / Outputs
 
-- **Inputs**: JSON batch slice `&[Value]` via `Scene::apply_batch` or typed `&[Mutation]` via `Scene::apply_mutations`.
+- **Inputs**: JSON batch slice `&[Value]` via `Scene::[apply_batch](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene::apply_batch)` or typed `&[Mutation]` via `Scene::apply_mutations`.
 - **Supported Operations**:
   - `create`: `(id: u64, kind: str, name: str, text: str)`
   - `insert`: `(parent: u64, id: u64, before: Option<u64>)`
@@ -45,7 +45,7 @@ Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic
 ## 6. Failure Semantics & Constraints
 
 - **Atomic Rollback**: Any decode error or mid-batch invariant violation (duplicate ID, unsupported node kind, missing node, self-parenting, ancestor cycle, invalid `before` anchor, `remove` parent mismatch, `text` applied to non-`text`/`comment` node) aborts the entire batch and leaves `nodes`, `root`, and `operations()` unchanged.
-- **Boundary Scope**: `Scene` only records boolean event-listener presence; full listener lifecycle identity, stable public ID projection, and monotonic `Scene` revision tracking for GPUI Host rendering extend on top of this engine under `FTR-SCN-002` and `FTR-INP-003`.
+- **Boundary Scope**: `Scene` only records boolean event-listener presence; full listener lifecycle identity, stable public ID projection, and monotonic `Scene` revision tracking for GPUI Host rendering extend on top of this engine under [`FTR-SCN-002`](FTR-SCN-002-cavetto-gpui-host-renderer.md) and [`FTR-INP-003`](../feature-catalog.md#ftr-inp-003).
 
 ## 7. Acceptance Criteria
 

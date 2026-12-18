@@ -1,20 +1,20 @@
 # Cavetto Design System — Motion Specification (P3)
 
 - **Status:** Accepted P3 specification (implements [Design Philosophy — Spatial Continuity](./PHILOSOPHY.md#6-unified-identity-adaptive-presentation) & [Visual Language](./VISUAL_LANGUAGE.md))
-- **Technical execution architecture:** [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md)
+- **Technical execution architecture:** [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md) & [Core Presentation](../../crates/cavetto-core/src/presentation.rs::Presentation)
 - **Host capability & audit baseline:** [Host Capability & Presentation Audit](../evidence/HOST_CAPABILITY_AND_MOTION_AUDIT.md)
-- **JS/TS realization:** [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) (`motion` tokens) & Rust engine defaults (`crates/cavetto-motion`)
+- **JS/TS realization:** [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) (`motion` tokens) & Rust engine ([`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock))
 
 ---
 
 ## 1. Motion Direction: Apple Fluid Continuity on Architectural Geometry
 
-Cavetto adopts **Apple Human Interface Guidelines / SwiftUI fluid spring dynamics and spatial continuity principles** as its normative motion standard, mapped honestly onto Zed GPUI `v1.30.2` capabilities:
+Cavetto adopts **Apple Human Interface Guidelines / SwiftUI fluid spring dynamics and spatial continuity principles** as its normative motion standard, mapped honestly onto [Zed GPUI](../specs/gpui-backend.md) [`v1.30.2`](../specs/gpui-backend.md) capabilities:
 
 1. **Interruptible & velocity-conserving by default:** Interactive and transition properties are driven by continuous physical springs rather than non-interruptible fixed timers whenever spatial or layout feedback is involved. Retargeting mid-flight preserves current position and instantaneous velocity.
 2. **Spatial origin & continuity (`SharedElement` / `Container Transform`):** Moving surfaces retain continuous geometry (`bounds`, `cornerRadius`, `opacity`, `background`, `boxShadow`) from their source anchor to their target destination. Elements do not pop abruptly or vanish without a continuous handoff.
 3. **Gesture velocity projection:** Direct manipulation (`interactiveSpring`) tracks pointer/touch displacement 1:1 during drag and projects release velocity into the settling spring (`smooth` / `snappy`) so commit/cancel transitions feel physically continuous.
-4. **Honest renderer boundary (Zed `v1.30.2`):** Animation never claims unsupported GPU effects. Where Zed GPUI `v1.30.2` lacks subtree 2D/3D matrix transforms, offscreen framebuffer capture (`SnapshotProxy`), or backdrop blur, Host presentation executes **Bounds/Lookahead FLIP + `deferred()` `LiveProxy`/`ResourceProxy` + declared cross-fade/scrim fallbacks** with explicit capability reporting.
+4. **Honest renderer boundary (Zed `v1.30.2`):** Animation never claims unsupported GPU effects. Where Zed [GPUI](../specs/gpui-backend.md) `v1.30.2` lacks subtree 2D/3D matrix transforms, offscreen framebuffer capture (`SnapshotProxy`), or backdrop blur, Host presentation executes **Bounds/Lookahead FLIP + `deferred()` `LiveProxy`/`ResourceProxy` + declared cross-fade/scrim fallbacks** with explicit capability reporting.
 5. **Accessibility (`reduceMotion`):** Spatial displacement, overshoot bounce, and container scaling collapse cleanly to subtle, short opacity cross-fades (`<= 140ms`) or immediate `Finish`, always preserving semantic navigation, focus restoration, and completion state.
 
 ---
@@ -90,14 +90,14 @@ Reserve time-based easing for non-physical optical channels (`opacity`, `backgro
 
 ## 5. Semantic Choreography & Interruption Defaults
 
-| Scenario | Recommended Preset | Default Interruption Policy |
+| [Scenario](../specs/evidence-replay-and-testing.md) | Recommended Preset | Default Interruption Policy |
 |---|---|---|
 | Control state (`Switch`, `Toggle`, `Tabs` pill, `Slider` snap) | `motion.spring.snappy` | `Retarget` (preserve position & velocity) |
 | Shared Element / Container Transform (`SharedElement`, `Card` -> `Detail`) | `motion.spring.smooth` | `ContinueVelocity` / `Reverse` if cancelled mid-flight |
 | Bottom Sheet / Edge Drag release | Track with `motion.spring.interactive` -> settle with `motion.spring.smooth` (injecting release velocity) | `Retarget` on re-grab |
 | Layout Reflow / List Reorder (Lookahead FLIP) | `motion.spring.smooth` | `Retarget` |
 | Modal Backdrop Scrim | `opacity` (`compact: 180ms`, `easeOut` enter / `150ms`, `easeIn` exit) | `Blend` / `Retarget` |
-| Reduced Motion Active (`reduceMotion: true`) | Spatial tracks -> `Finish`; optical opacity fade `micro: 90ms`–`140ms` | `Replace` |
+| Reduced [Motion](../specs/motion.md) Active (`reduceMotion: true`) | Spatial tracks -> `Finish`; optical opacity fade `micro: 90ms`–`140ms` | `Replace` |
 
 ---
 

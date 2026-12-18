@@ -611,21 +611,29 @@ class TestDocsCatalog(unittest.TestCase):
 
     def test_verify_code_ref_validates_symbols_and_json_pointers(self):
         docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces::unified", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::UninstallLevel::RetainAppData", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/tasks.rs::SaveReceipt::sha256", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/tests/lifecycle.rs::failed_bind_or_update_preserves_the_live_generation_but_cutover_retires_it", context="test")
         docs_catalog.verify_code_ref(REPO_ROOT, "renderers/solid.ts#createComponent", context="test")
         docs_catalog.verify_code_ref(REPO_ROOT, "tools/docs_catalog.py::query_trace", context="test")
-        docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/feature", context="test")
+        docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/concept", context="test")
         with self.assertRaises(ValueError):
-            docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::NoSuchSymbol", context="test")
+            docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces::no_such_method", context="test")
+        with self.assertRaises(ValueError):
+            docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::UninstallLevel::NoSuchVariant", context="test")
         with self.assertRaises(ValueError):
             docs_catalog.verify_code_ref(REPO_ROOT, "schemas/docs/0.1/catalog.schema.json#/$defs/missing", context="test")
 
     def test_query_trace_resolves_alias_feature_and_reverse_file_path(self):
         cat = self._load_repo_catalog()
         by_alias = docs_catalog.query_trace(cat, REPO_ROOT, "三空间存储")
+        self.assertIn("CON-THREE-SPACE-STORAGE", [c["id"] for c in by_alias["concepts"]])
         self.assertIn("FTR-ECO-003", [f["id"] for f in by_alias["features"]])
-        self.assertTrue(any("StorageSpaces" in r for r in by_alias["code_refs"]))
+        self.assertTrue(any("StorageSpaces::unified" in r for r in by_alias["code_refs"]))
 
         by_file = docs_catalog.query_trace(cat, REPO_ROOT, "crates/cavetto-core/src/storage.rs")
+        self.assertIn("CON-THREE-SPACE-STORAGE", [c["id"] for c in by_file["concepts"]])
         self.assertIn("DOM-ECO", [d["id"] for d in by_file["domains"]])
         self.assertIn("CMP-CAVETTO-CORE", [c["id"] for c in by_file["components"]])
         self.assertIn("FTR-ECO-003", [f["id"] for f in by_file["features"]])
@@ -639,6 +647,21 @@ class TestDocsCatalog(unittest.TestCase):
             and (not f.get("aliases") or not f.get("code_refs"))
         ]
         self.assertEqual(missing, [])
+        self.assertGreaterEqual(len(cat.get("concepts", [])), 30)
+
+    def test_inline_concept_citations_rejects_uncited_mention_and_passes_repo(self):
+        cat = self._load_repo_catalog()
+        docs = docs_catalog.collect_repo_markdown_files(REPO_ROOT)
+        checked = docs_catalog.check_inline_concept_citations(REPO_ROOT, cat, docs)
+        self.assertGreaterEqual(checked, 40)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            spec = tmp_root / "docs" / "specs" / "sample.md"
+            spec.parent.mkdir(parents=True)
+            spec.write_text("# Sample\n\nUses StorageSpaces without linking it.\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"(?s)uncited core concept mentions.*CON-THREE-SPACE-STORAGE"):
+                docs_catalog.check_inline_concept_citations(tmp_root, cat, [spec])
 
 
 if __name__ == "__main__":

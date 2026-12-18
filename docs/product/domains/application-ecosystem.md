@@ -1,6 +1,6 @@
 # DOM-ECO — In-Program Application Ecosystem
 
-The broader architecture remains a proposal. Rust applications include [Reading desk](../features/FTR-ECO-001-reading-desk.md) with three provider Scenes and [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) with six trusted Linux applications. The SpiderMonkey development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
+The broader architecture remains a proposal. Rust applications include [Reading desk](../features/FTR-ECO-001-reading-desk.md) with three provider Scenes and [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) with six trusted Linux applications. The [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
 
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
@@ -9,9 +9,9 @@ The broader architecture remains a proposal. Rust applications include [Reading 
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the logical application ecosystem hosted inside one Cavetto Runtime Program (GPUI UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../specs/gpui-backend.md).
+Owns the logical application ecosystem hosted inside one Cavetto Runtime Program ([GPUI](../../specs/gpui-backend.md) UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../specs/gpui-backend.md).
 
-The [Shell and Skin proposal](../../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in DOM-CAP and input routing remains in DOM-INP.
+The [Shell and Skin proposal](../../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in [DOM-CAP](platform-capabilities.md) and input routing remains in DOM-INP.
 
 The domain covers:
 - Application, Publisher, Package, Package Source, Package Release, Installation, and Application Instance identity;
@@ -28,8 +28,8 @@ Application A and Application B are logical applications hosted by the same Runt
 ## 2. Explicit Non-Goals
 
 - Does not define OS-level IPC, external native application integration, external app installation, or platform-native application identity mapping.
-- Does not replace the Host Capability Registry, Dynamic Permission Engine, or Network Gateway.
-- Does not merge Application business data with the Development Runtime Evidence Store.
+- Does not replace the Host Capability Registry, Dynamic Permission Engine, or [Network Gateway](../../specs/capability-and-platform.md).
+- Does not merge Application business data with the Development Runtime [Evidence Store](../../specs/evidence-replay-and-testing.md).
 - Does not expose provider-private databases, credentials, secrets, internal objects, or component trees.
 - Does not require every Application to publish Features, Models, Operations, or Surfaces.
 - Does not make every Domain Model a Resource or every Operation a CRUD endpoint.

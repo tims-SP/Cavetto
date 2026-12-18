@@ -7,7 +7,7 @@
 - **分层归属**：`cavetto-dev-cli`（L5 CLI 入口）、`tools/`（构建/矩阵/打包/采集/SSH 与 E2E 脚本）、`.github/workflows/`（六端与性能 CI 门禁）。
 - **必须联检的邻居**：
   - 改目标构建、打包或门禁口径 → 必须联检 [`tools/matrix_spec.json`](../../tools/matrix_spec.json) 与对应 `.github/workflows/*.yml`。
-  - 改 `cavetto-dev` CLI 行为 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（所有操作走共享 `DevRuntimeCore`，不在 CLI 单独保留状态）。
+  - 改 `cavetto-dev` CLI 行为 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（所有操作走共享 [`DevRuntimeCore`](../../crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new)，不在 CLI 单独保留状态）。
 - **核心代码符号**：[`Cli`](../../crates/cavetto-dev-cli/src/main.rs::Cli)、[`Cmd`](../../crates/cavetto-dev-cli/src/main.rs::Cmd)、[`collect_standard_baseline.py`](../../tools/collect_standard_baseline.py::main)、[`collect_perf_baseline.py`](../../tools/collect_perf_baseline.py::main)、[`verify_package.py`](../../tools/verify_package.py::main)。
 
 ---
@@ -33,8 +33,8 @@
 | 门禁 | 校验内容 | 不可越过的红线 |
 |---|---|---|
 | **G1** 跨架构构建 | 按 [`matrix_spec.json`](../../tools/matrix_spec.json) 目标与 profile 同 SHA 构建 | 不把仅编译通过当运行成功 |
-| **G2** 产物与二进制校验 | [`verify_package.py`](../../tools/verify_package.py) 校验架构、签名与 SpiderMonkey 打包完整性 | 打包成功不代表运行/渲染成功 |
-| **G3** 运行时集成 | 真实 SpiderMonkey Native/WASI-Worker 运行 `JS Bundle → Scene → GPUI` | Benchmark 渲染或直接回调不代表真实 Host GUI 输入 |
+| **G2** 产物与二进制校验 | [`verify_package.py`](../../tools/verify_package.py) 校验架构、签名与 [SpiderMonkey](runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) 打包完整性 | 打包成功不代表运行/渲染成功 |
+| **G3** 运行时集成 | 真实 SpiderMonkey Native/WASI-Worker 运行 `JS Bundle → [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) → [GPUI](gpui-backend.md)` | Benchmark 渲染或直接回调不代表真实 Host GUI 输入 |
 | **G4** 分层性能与压测 | 记录 T0–T3 阶段统计、`outliers_gt_50ms`、timed vs immediate burst | **非真实物理显示硬件测量时，`t4_gpu_present_latency_ms` 必须严格为 `null`** |
 | **G5** 同 SHA 与后端一致性 | [`collect_standard_baseline.py`](../../tools/collect_standard_baseline.py) 与 [`collect_perf_baseline.py`](../../tools/collect_perf_baseline.py) 校验 | 诚实报告缺失格与不支持目标（如 Windows ARM64 / Android armeabi-v7a） |
 
