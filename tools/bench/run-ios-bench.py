@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import ios_spidermonkey  # noqa: E402
 
 FRAMEWORKS = ("solid",)
+_CLEANED_MOZJS_BUILD_TARGETS: set[tuple[str, str]] = set()
 
 
 def dir_size_bytes(path: Path) -> int:
@@ -63,6 +64,14 @@ def build_ios_app(
         # explicit clang target environment, same as the iOS e2e host build.
         cmd.extend(["--config", source_override])
         env = ios_spidermonkey.target_environment(env)
+        # CI rust-cache may restore an old mozjs_sys build dir without its
+        # Python virtualenv, so drop it once per target and let configure
+        # recreate a clean tree (subsequent frameworks reuse the build).
+        build_key = (target, profile)
+        if build_key not in _CLEANED_MOZJS_BUILD_TARGETS:
+            for stale in (Path("target") / target / profile / "build").glob("mozjs_sys-*"):
+                shutil.rmtree(stale, ignore_errors=True)
+            _CLEANED_MOZJS_BUILD_TARGETS.add(build_key)
     cmd.extend(["--profile", profile, "--no-default-features", "--features", f"fw-{fw}"])
     subprocess.check_call(cmd, env=env)
     exe = Path("target") / target / profile / "cavetto-bench-runner"
