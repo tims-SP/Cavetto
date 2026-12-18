@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [package.metadata.cavetto]
-layer = "L5-control-plane"
+layer = "L5-devtools"
 owner_domain = "DOM-DEV"
 component = "CMP-AGENT-RUNTIME"
 role = "DevRuntimeCore：会话、调试、检查、干预、录制回放与覆盖率"

@@ -1,14 +1,14 @@
 # cavetto-dev-runtime
 
-> 架构定位：`L5-control-plane` · `DOM-DEV` · `CMP-AGENT-RUNTIME` · **DevRuntimeCore：控制面会话、检查、调试、干预、录制回放与覆盖率**
+> 架构定位：`L5-devtools` · `DOM-DEV` · `CMP-AGENT-RUNTIME` · **DevRuntimeCore：会话、调试、检查、干预、录制回放与覆盖率**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 
 ## 职责
-- 提供全仓唯一运行时控制面核心：会话与层级租约、检查、断点/单步调试、实时干预、确定性录制回放、覆盖率与响应协议；观察与控制真实宿主执行而非模拟宿主。
+- 提供全仓唯一 Dev Runtime 核心：会话与层级租约、检查、断点/单步调试、实时干预、确定性录制回放、覆盖率与响应协议；观察真实宿主执行而非模拟宿主。
 
 ## 非职责与边界
-- 不进入基准组装（`L6-bench-composition`）；生产组装可按权限与租约边界引入；不直接依赖 GPUI 或具体 UI 后端；不实现应用自身业务规则。
+- 不进入生产/基准组装（I4）；不直接依赖 GPUI 或具体 UI 后端；不实现应用自身业务规则。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

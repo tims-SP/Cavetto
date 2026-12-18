@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [package.metadata.cavetto]
-layer = "L5-control-plane"
+layer = "L5-devtools"
 owner_domain = "DOM-IFC"
 component = "CMP-CLI-MCP-SDK"
 role = "面向 DevRuntimeCore 的本地 stdio 与远程 Streamable HTTP MCP 适配"

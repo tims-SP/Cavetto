@@ -4,7 +4,7 @@
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-dev-runtime`（L5 控制面核心）、`cavetto-dev-mcp` / `cavetto-dev-cli` / `cavetto-test-sdk` / `@cavetto/test-sdk` / `@cavetto/devtools-redux`（L5 控制面接入端）、`cavetto-dev-host` / `cavetto-dev-host-android`（L6 开发宿主）以及可接入 L5 控制面的 `L6-prod-composition` 生产宿主。
+- **分层归属**：`cavetto-dev-runtime`（L5 控制面核心）、`cavetto-dev-mcp` / `cavetto-dev-cli` / `cavetto-test-sdk` / `@cavetto/test-sdk` / `@cavetto/devtools-redux`（L5 接入端）、`cavetto-dev-host` / `cavetto-dev-host-android`（L6 开发宿主）。
 - **必须联检的邻居**：
   - 改 `LeaseRole` / `SessionState` / `UpdateManager` → 必须联检 [Runtime & Core](runtime-and-core.md)（代次替换与 SpiderMonkey 调试状态失效）与 [Evidence、回放与测试](evidence-replay-and-testing.md)（操作回执与干预溯源入库）。
   - 改 UI 观察、点击或输入控制 → 必须联检 [Scene & Host](scene-and-host.md)（[`HostDriver`](../../crates/cavetto-dev-runtime/src/protocol.rs::HostDriver) 与真窗口渲染一致性）。
@@ -24,13 +24,13 @@
 
 严格区分互不混淆的四层生命周期：
 
-1. **Runtime Process Instance**：单次宿主进程。
-2. **Development Session（[`SessionState`](../../crates/cavetto-dev-runtime/src/session.rs::SessionState)）**：逻辑控制会话，可跨越多次应用重载。
+1. **Runtime Process Instance**：单次开发宿主进程。
+2. **Development Session（[`SessionState`](../../crates/cavetto-dev-runtime/src/session.rs::SessionState)）**：逻辑开发会话，可跨越多次应用重载。
 3. **App Generation**：单次 VM/宿主实例化身；**Full Reload** 必然产生新代次，旧代次句柄、暂停栈帧与定位器立即失效。
 4. **Code / Module Revision**：同一代次内经安全验证的增量模块更新（HMR）；**绝不允许热更伪装成整包重载，也不允许激活中携带旧暂停栈帧**。
 
 - **租约与抢占（[`LeaseRole`](../../crates/cavetto-dev-runtime/src/session.rs::LeaseRole)）**：写操作（输入控制、干预、调试步进、更新）必须持有有效的 `Controller` / `Owner` 租约与匹配 `lease_epoch`；过期或被抢占的租约立刻 fail-closed 拒绝。
-- **本地与远程安全边界**：L5 控制面支持生产与开发共用；高权限调试/干预能力（如任意 JS 求值、断点、故障注入）默认未授权，必须按身份、目标、能力与会话租约显式授权并受撤销控制，不赋予绕过 OS 安全或跨 App 隔离的权利。
+- **本地与远程安全边界**：开发期调试/干预能力在生产 Release 默认关闭；高权限开发 JS 求值仅授予已认证的 `Controller`/`Owner` 会话，不授予 `Observer`，也不赋予绕过 OS 安全或未授权网络隔离的权利。
 
 ---
 

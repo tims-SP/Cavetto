@@ -32,7 +32,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 | **L2 宿主服务** | Capability 注册表、动态权限、网络网关、受控持久化 | `capability-gateway` | 依赖 L1–L2；禁 `mozjs`/`gpui*` |
 | **L3 应用协调与 JS 共享层** | 应用身份/生命周期/代次/租约、三空间存储；Solid 2 渲染器与 UI Kit | `core`、`shared`、`renderers`、`packages/ui-kit` | 依赖 L1–L3；禁 `mozjs`/`gpui*`；Core 不持有业务状态 |
 | **L4 可替换适配器** | 实现 L1–L3 契约；彼此独立 | `spidermonkey`、`gpui-host-renderer`、`gpui-android-backend` | 依赖 L1–L3；**唯一允许触碰 `mozjs` 与 `gpui*` 的层** |
-| **L5 控制面** | 运行时控制面、MCP、CLI、Test SDK 与状态适配 | `dev-runtime`、`dev-mcp`、`dev-cli`、`test-sdk`、`devtools-redux` | 依赖 L1–L3, L5；禁 `mozjs`/`gpui*`；生产与开发共用（高危能力受权限/租约约束） |
+| **L5 开发工具** | 单一 Dev Runtime、MCP、CLI、Test SDK | `dev-runtime`、`dev-mcp`、`dev-cli`、`test-sdk`、`devtools-redux` | 依赖 L1–L3, L5；禁 `mozjs`/`gpui*` |
 | **L6 组装入口** | 接线 Core + L4 适配器 + 平台后端（生产 / 开发 / 基准宿主） | `foundation-host`、`desktop-host`(过渡)、`gpui-web-host`、`dev-host*`、`bench-*` | **唯一允许接线具体引擎与后端的层** |
 | **App 应用层** | 业务应用与内置基础 App（Shell/Reader/Files 等） | `apps/foundation`、`apps/solid`、`apps/settings-solid`、`apps/uikit-showcase` | 依赖 L1–L3；基础 App 与三方 App 权限平权 |
 

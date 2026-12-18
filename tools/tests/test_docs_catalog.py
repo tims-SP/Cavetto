@@ -419,21 +419,17 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> cavetto-gpui-host-renderer \(L4-adapter\) \[build"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_allows_production_and_rejects_benchmark_reaching_control_plane(self):
+    def test_arch_policy_rejects_production_closure_reaching_devtools(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            prod_manifest = tmp_root / "crates" / "cavetto-foundation-host" / "Cargo.toml"
-            self._insert_dep(prod_manifest, 'cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }')
-            docs_catalog.validate_architecture_policy(tmp_root, cat)
-
             policy_path = tmp_root / "docs" / "architecture-policy.json"
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
-            policy["layers"]["L6-bench-composition"]["allowed_internal_layers"].append("L5-control-plane")
+            policy["layers"]["L6-prod-composition"]["allowed_internal_layers"].append("L5-devtools")
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
-            bench_manifest = tmp_root / "crates" / "cavetto-bench-core" / "Cargo.toml"
-            self._insert_dep(bench_manifest, 'cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }')
-            with self.assertRaisesRegex(ValueError, r"benchmark assembly closure violation: cavetto-bench-[a-z-]+ \(L6-bench-composition\) reaches L5 control-plane cavetto-dev-runtime via .*cavetto-bench-core -> cavetto-dev-runtime \[linux-x86_64\]"):
+            manifest = tmp_root / "crates" / "cavetto-foundation-host" / "Cargo.toml"
+            self._insert_dep(manifest, 'cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }')
+            with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-runtime via cavetto-foundation-host -> cavetto-dev-runtime \[linux-x86_64\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_gpui_wildcard_external_dependency(self):
@@ -551,7 +547,7 @@ class TestDocsCatalog(unittest.TestCase):
             cat = self._copy_arch_fixture(tmp_root)
             target = tmp_root / "apps" / "solid" / "App.tsx"
             target.write_text(target.read_text(encoding="utf-8") + '\nimport "@cavetto/devtools-redux";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, r"architecture dependency violation \(JS\): @cavetto/app-solid \(app\) -> @cavetto/devtools-redux \(L5-control-plane\).*app/benchmark unit imports L5 control-plane"):
+            with self.assertRaisesRegex(ValueError, r"architecture dependency violation \(JS\): @cavetto/app-solid \(app\) -> @cavetto/devtools-redux \(L5-devtools\).*production unit imports L5 dev-only tool"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_js_package_subpath_public_entry_bypass(self):
@@ -569,7 +565,7 @@ class TestDocsCatalog(unittest.TestCase):
             cat = self._copy_arch_fixture(tmp_root)
             target = tmp_root / "apps" / "solid" / "App.tsx"
             target.write_text(target.read_text(encoding="utf-8") + '\nimport "@cavetto/devtools-redux/index.js";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, r"architecture dependency violation \(JS\): @cavetto/app-solid \(app\) -> @cavetto/devtools-redux \(L5-control-plane\).*app/benchmark unit imports L5 control-plane"):
+            with self.assertRaisesRegex(ValueError, r"architecture dependency violation \(JS\): @cavetto/app-solid \(app\) -> @cavetto/devtools-redux \(L5-devtools\).*production unit imports L5 dev-only tool"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_js_forbidden_external_dependency(self):

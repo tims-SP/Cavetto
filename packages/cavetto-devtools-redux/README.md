@@ -1,14 +1,14 @@
 # @cavetto/devtools-redux
 
-> 架构定位：`L5-control-plane` · `DOM-DEV` · `CMP-REDUX-DEVTOOLS-ADAPTER` · **第一方 Redux Toolkit 状态控制与调试适配器**
+> 架构定位：`L5-devtools` · `DOM-DEV` · `CMP-REDUX-DEVTOOLS-ADAPTER` · **第一方 Redux Toolkit 开发调试适配器**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 
 ## 职责
-- FTR-DEV-008 第一方 Redux Toolkit & Listener 控制面适配器：向控制面发布有界 Action、选中 State 的 diff/hash 与异步状态，供观测/调试/回放使用。
+- FTR-DEV-008 第一方 Redux Toolkit & Listener DevTools 适配器：向 DevTools 发布有界 Action、选中 State 的 diff/hash 与异步状态，供 Redux 调试/回放使用。
 
 ## 非职责与边界
-- 不得被业务 `app` 单元直接 import；`apps/settings-redux` 示例已明确归类为 `L6-dev-composition` 开发组装样例，不替代应用自身 store。
+- 仅供 L5 开发组装使用，不得被生产应用直接 import；`apps/settings-redux` 示例已明确归类为 `L6-dev-composition` 开发组装样例，不替代应用自身 store。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

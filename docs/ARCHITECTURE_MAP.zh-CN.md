@@ -15,7 +15,7 @@
 | **I1** | **应用与 Core 只依赖 Cavetto 自有契约**（Host/Scene 契约、SDK、Capability），不得直接引入 JS 引擎（`mozjs`）或 UI 后端（`gpui*`）类型。 | 当前技术栈是手段而非目标；实现假设限制在所属边界内 |
 | **I2** | **第三方引擎只走官方公开 API**。除 GPUI UI 后端这一唯一获批例外外，严禁 fork、依赖私有 API 或新增侵入式补丁；GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 Zed GPUI v1.30.2 与受控下游补丁集，扩展须经架构评审并具备退出条件。 | Graphics 与 UI backend evolution（规则 A13）；GPUI 例外见 `architecture-policy.json` 的 `gpui_exception` |
 | **I3** | **宿主能力与应用行为分离**。应用只能经 Capability Gateway 与动态权限获得平台能力；Core 负责协调，不持有业务状态。 | Application ecosystem：宿主能力与应用自有行为分开 |
-| **I4** | **全仓只有一套控制面（`DevRuntimeCore`）观察与控制真实宿主**。`L5` 控制面支持生产与开发共用，高权限调试/干预受权限与租约约束，基准组装保持隔离。 | 统一控制面；生产可用与高权限隔离 |
+| **I4** | **全仓只有一套 Dev Runtime 观察真实宿主**。`L5` 开发工具与可信开发权限不得进入生产或基准组装。 | Agent-first；可信开发权限与普通生产权限不同 |
 | **I5** | **每项能力只保留单一现行实现**。过时路径（例如已退役的 Hermes）清理并归入证据/存档，不保留双轨或推测性兼容。 | Engineering intent：只保留一个正确现行实现 |
 | **I6** | **依赖单向且实现细节在组装入口接线**。依赖只能从上层指向下层；引擎、UI 后端与平台适配只在 `L6` 组装入口接线。 | Architectural evolvability：开闭原则与可替换边界 |
 | **I7** | **只维护一份全局架构总览**，显式区分「现行实现 / 已接受方向 / 探索研究」，不累积竞争叙事。 | Architecture documentation |
@@ -37,7 +37,7 @@ capability-gateway`")
 core · shared(scene/workload) · renderers/solid · packages/ui-kit`")
   L4("`**L4 可替换适配器**
 引擎：spidermonkey ｜ UI 后端：gpui-host-renderer · gpui-android-backend`")
-  L5("`**L5 控制面（生产与开发共用）**
+  L5("`**L5 开发工具（仅限开发组装）**
 dev-runtime · dev-mcp · test-sdk · dev-cli · JS SDK/DevTools`")
   L6P("`**L6 生产组装**
 foundation-host · desktop-host(过渡) · gpui-web-host`")
@@ -53,7 +53,6 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
   L4 --> L3
   L5 --> L2
   L6P --> L4
-  L6P --> L5
   L6D --> L4
   L6D --> L5
   L6B --> L4
@@ -62,11 +61,11 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 
 **强约束规则**（由 `docs_catalog.py --check` 检查所有 `Cargo.toml` 与 `package.json` 对应的真实依赖/导入关系）：
 
-- **自底向上单向依赖**：`L1 → L1`、`L2 → L1..L2`、`L3 → L1..L3`、`L4 → L1..L3`（适配器彼此独立）、`L5 → L1..L3,L5`、`L6-prod → L1..L5,L6-prod`、`L6-dev → L1..L5,L6-*`、`L6-bench → L1..L4,L6-bench`、`App → L1..L3`。
-- **基准隔离（I4 / G02）**：对每个目标配置按 normal 依赖计算传递闭包，`L6-bench` 的组装闭包不得到达任何 `L5-control-plane` 单元；`L6-prod` 允许接入 `L5-control-plane`（高权限能力受运行时权限与租约约束）。
+- **自底向上单向依赖**：`L1 → L1`、`L2 → L1..L2`、`L3 → L1..L3`、`L4 → L1..L3`（适配器彼此独立）、`L5 → L1..L3,L5`、`L6-prod → L1..L4,L6-prod`、`L6-dev → L1..L5,L6-*`、`L6-bench → L1..L4,L6-bench`、`App → L1..L3`。
+- **生产与基准隔离（I4 / G02）**：对每个目标配置按 normal 依赖计算传递闭包，`L6-prod` 与 `L6-bench` 的组装闭包不得到达任何 `L5-devtools` 单元；dev/build 依赖单独检查，不混入生产闭包。
 - **第三方引擎隔离（I1）**：`L1`、`L2`、`L3`、`L5` 与 `App` 禁止直接依赖 `gpui*` 或 `mozjs`（按通配规则匹配）。
 - **依赖解析口径（G01）**：从每个 Cargo 清单解析 normal/dev/build 依赖、重命名（`package =`）、`workspace = true` 继承、`[target.'cfg(...)']` 条件与 optional/feature 门控；按六个目标配置（Linux、Windows、macOS、Android、iOS、Web/WASM）与 `default` / `all-features` 两种 feature 模式分别校验，并区分“清单声明的依赖图”与“按目标/特性解析后的活动边”。本仓库校验器不执行 Cargo，真实验证以 CI 的 `cargo metadata` 输出为补充。
-- **JS/TS 真实导入（G03）**：每个 JS/TS 单元通过自身的 `package.json` `cavetto` 元数据登记层级；检查真实 `import`/`require` 边（相对路径与内部包名/子路径解析到文件）、循环依赖、跨层导入、应用/基准单元导入 `L5-control-plane` 以及绕过 `js_public_entries` 公共入口的深层导入。
+- **JS/TS 真实导入（G03）**：每个 JS/TS 单元通过自身的 `package.json` `cavetto` 元数据登记层级；检查真实 `import`/`require` 边（相对路径与内部包名/子路径解析到文件）、循环依赖、跨层导入、生产单元导入 L5 开发工具以及绕过 `js_public_entries` 公共入口的深层导入。
 - **待清理违规必须显式登记（G06）**：任何历史遗留越界必须在 [architecture-policy.json](architecture-policy.json) 的 `known_violations` 中登记并关联清理 Issue、到期日与违反的不变式；新增未登记越界、已修复未删除的过期登记、或已过期的登记都会触发 CI 失败。「例外」一词仅用于 §3.4 的 GPUI 上游补丁集。待清理项的合并顺序与退出条件见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md)。
 
 ### 2.1 六端组装映射（按 Cargo 清单整理）
@@ -103,11 +102,11 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 | `DOM-SCN` Scene & Rendering | `CMP-HOST-RENDERER` cavetto-gpui-host-renderer Renderer Crate | `cavetto-gpui-host-renderer` (L4-adapter)、`cavetto-dev-host` (L6-dev-composition) |
 | `DOM-SCN` Scene & Rendering | `CMP-MOTION-ENGINE` cavetto-motion Engine crate (M1) | `cavetto-motion` (L1-primitives) |
 | `DOM-INP` Input & Event | `CMP-EVENT-BRIDGE` Bidirectional GPUI-to-SpiderMonkey Event Bridge | —（文档/契约型 Component） |
-| `DOM-DEV` Development Runtime | `CMP-AGENT-RUNTIME` cavetto-dev-runtime Core Library | `cavetto-dev-runtime` (L5-control-plane) |
-| `DOM-DEV` Development Runtime | `CMP-REDUX-DEVTOOLS-ADAPTER` Cavetto First-Party Redux Toolkit DevTools Adapter | `@cavetto/devtools-redux` (L5-control-plane)、`@cavetto/app-settings-redux` (L6-dev-composition) |
+| `DOM-DEV` Development Runtime | `CMP-AGENT-RUNTIME` cavetto-dev-runtime Core Library | `cavetto-dev-runtime` (L5-devtools) |
+| `DOM-DEV` Development Runtime | `CMP-REDUX-DEVTOOLS-ADAPTER` Cavetto First-Party Redux Toolkit DevTools Adapter | `@cavetto/devtools-redux` (L5-devtools)、`@cavetto/app-settings-redux` (L6-dev-composition) |
 | `DOM-DEV` Development Runtime | `CMP-APP-UPDATE-MANAGER` Cavetto Application Update Manager | —（文档/契约型 Component） |
 | `DOM-OBS` Observability & Evidence | `CMP-EVIDENCE-STORE` SQLite Persistent Evidence Store | `cavetto-evidence-store` (L1-primitives) |
-| `DOM-IFC` Developer Interface | `CMP-CLI-MCP-SDK` cavetto-dev CLI, MCP Server & Test SDK | `cavetto-dev-cli` (L5-control-plane)、`cavetto-dev-mcp` (L5-control-plane)、`cavetto-test-sdk` (L5-control-plane)、`@cavetto/test-sdk` (L5-control-plane) |
+| `DOM-IFC` Developer Interface | `CMP-CLI-MCP-SDK` cavetto-dev CLI, MCP Server & Test SDK | `cavetto-dev-cli` (L5-devtools)、`cavetto-dev-mcp` (L5-devtools)、`cavetto-test-sdk` (L5-devtools)、`@cavetto/test-sdk` (L5-devtools) |
 | `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-NATIVE` Native Cavetto Benchmark Runner | `cavetto-bench-core` (L6-bench-composition)、`cavetto-bench-runner` (L6-bench-composition) |
 | `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-WEB` Web/WASM SpiderMonkey & gpui_web Runner | `cavetto-bench-web` (L6-bench-composition)、`cavetto-gpui-web-host` (L6-prod-composition) |
 | `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-MOBILE` iOS gpui_ios and Cavetto Android GPUI Runners | `cavetto-gpui-android-backend` (L4-adapter)、`cavetto-bench-android` (L6-bench-composition)、`cavetto-dev-host-android` (L6-dev-composition) |
@@ -143,12 +142,12 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 | `L4-adapter` | Rust | [`crates/cavetto-gpui-android-backend`](../crates/cavetto-gpui-android-backend) | `cavetto-gpui-android-backend` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | — | 合规 |
 | `L4-adapter` | Rust | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 合规 |
 | `L4-adapter` | Rust | [`crates/cavetto-spidermonkey`](../crates/cavetto-spidermonkey) | `cavetto-spidermonkey` | `DOM-FRM` | `CMP-CAVETTO-SPIDERMONKEY` | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-evidence-store`, `cavetto-scene-mutation` | 合规 |
-| `L5-control-plane` | Rust | [`crates/cavetto-dev-cli`](../crates/cavetto-dev-cli) | `cavetto-dev-cli` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-install` | 合规 |
-| `L5-control-plane` | Rust | [`crates/cavetto-dev-mcp`](../crates/cavetto-dev-mcp) | `cavetto-dev-mcp` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
-| `L5-control-plane` | Rust | [`crates/cavetto-dev-runtime`](../crates/cavetto-dev-runtime) | `cavetto-dev-runtime` | `DOM-DEV` | `CMP-AGENT-RUNTIME` | `cavetto-capability-gateway`, `cavetto-evidence-store`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 合规 |
-| `L5-control-plane` | Rust | [`crates/cavetto-test-sdk`](../crates/cavetto-test-sdk) | `cavetto-test-sdk` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
-| `L5-control-plane` | JS/TS | [`packages/cavetto-devtools-redux`](../packages/cavetto-devtools-redux) | `@cavetto/devtools-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | `@cavetto/shared-scene` | 合规 |
-| `L5-control-plane` | JS/TS | [`packages/cavetto-test-sdk`](../packages/cavetto-test-sdk) | `@cavetto/test-sdk` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | — | 合规 |
+| `L5-devtools` | Rust | [`crates/cavetto-dev-cli`](../crates/cavetto-dev-cli) | `cavetto-dev-cli` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-install` | 合规 |
+| `L5-devtools` | Rust | [`crates/cavetto-dev-mcp`](../crates/cavetto-dev-mcp) | `cavetto-dev-mcp` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
+| `L5-devtools` | Rust | [`crates/cavetto-dev-runtime`](../crates/cavetto-dev-runtime) | `cavetto-dev-runtime` | `DOM-DEV` | `CMP-AGENT-RUNTIME` | `cavetto-capability-gateway`, `cavetto-evidence-store`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 合规 |
+| `L5-devtools` | Rust | [`crates/cavetto-test-sdk`](../crates/cavetto-test-sdk) | `cavetto-test-sdk` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
+| `L5-devtools` | JS/TS | [`packages/cavetto-devtools-redux`](../packages/cavetto-devtools-redux) | `@cavetto/devtools-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | `@cavetto/shared-scene` | 合规 |
+| `L5-devtools` | JS/TS | [`packages/cavetto-test-sdk`](../packages/cavetto-test-sdk) | `@cavetto/test-sdk` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | — | 合规 |
 | `L6-bench-composition` | Rust | [`crates/cavetto-bench-android`](../crates/cavetto-bench-android) | `cavetto-bench-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | `cavetto-bench-core`, `cavetto-gpui-android-backend` | 合规 |
 | `L6-bench-composition` | Rust | [`crates/cavetto-bench-core`](../crates/cavetto-bench-core) | `cavetto-bench-core` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | `cavetto-gpui-host-renderer`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6-bench-composition` | Rust | [`crates/cavetto-bench-runner`](../crates/cavetto-bench-runner) | `cavetto-bench-runner` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | `cavetto-bench-core` | 合规 |
