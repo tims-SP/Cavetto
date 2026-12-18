@@ -26,7 +26,7 @@ Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic
 2. **Tree Insertion & Reordering**: `Insert` attaches `id` under `parent` before an optional `before` sibling anchor. If `id` already belongs to an old parent, it is detached first (cross-parent move). Inserting `id` before itself when already under `parent` is an idempotent no-op.
 3. **Removal**: `Remove` detaches `id` from `parent` (or its current parent if `parent` is `None` in tagged-object form) while verifying parent match when `Some(parent)` is supplied.
 4. **Content & Attribute Updates**: `Text` mutates `text` or `comment` node data; `Attribute` sets or removes (`null`) named attributes.
-5. **Event Presence Metadata**: `Event` validates target node existence; actual JS callback closures stay inside Hermes rather than crossing the JSI boundary.
+5. **Event Presence Metadata**: `Event` validates target node existence; actual JS callback closures stay inside the JS runtime ([SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎)) rather than crossing the JS-to-Rust boundary.
 6. **Transactional Batch Commit**: `Scene::apply_mutations` clones the candidate `Scene` before applying any operation and swaps `*self = candidate` only if **every** mutation in the batch succeeds.
 7. **Snapshot Projection**: `Scene::snapshot()` exports a normalized tree stripping `on*` event attributes for cross-framework parity verification.
 

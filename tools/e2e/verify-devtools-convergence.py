@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Debug-first Tier 1-4 DevTools convergence verification against a live cavetto-dev-host.
 
-Exercises the real GPUI + Hermes debug host (`dist/settings-solid.debug.js`) and `cavetto-dev` CLI
+Exercises the real GPUI + SpiderMonkey debug host (`dist/settings-solid.debug.js`) and `cavetto-dev` CLI
 across observation, node inspection, inverse hit-testing, offscreen + annotated GPUI capture,
 per-OS golden diff verification, perf snapshot (`T4` strictly null), debug `dev eval`, flight recorder,
 diagnostics, budgets, and 6-platform matrix reporting.

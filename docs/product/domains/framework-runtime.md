@@ -6,12 +6,12 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), the [SolidJS](../../specs/scene-and-host.md) 2.0 custom universal renderer, and the forward JSI/WASM mutation emission sink into Rust [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene).
+Owns JavaScript VM lifecycle ([SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) Native & WASI Worker + Stencil cache), the [SolidJS](../../specs/scene-and-host.md) 2.0 custom universal renderer, and the forward JS-to-Rust mutation emission sink into Rust [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene).
 
 ## 2. Explicit Non-Goals
 
 - Does **not** interpret [GPUI](../../specs/gpui-backend.md) layout/paint primitives or render UI elements ([`DOM-SCN`](scene-rendering.md)).
-- Does **not** own GPUI host input hit-testing or reverse host-to-Hermes event routing ([`DOM-INP`](input-events.md)).
+- Does **not** own GPUI host input hit-testing or reverse host-to-SpiderMonkey event routing ([`DOM-INP`](input-events.md)).
 - Does **not** normalize framework reactive internals into one synthetic state engine; [Solid 2](../../specs/scene-and-host.md).0 keeps native reactivity (`DEVTOOLS_ARCHITECTURE.md`).
 
 ## 3. Capabilities

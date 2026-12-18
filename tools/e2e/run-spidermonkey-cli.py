@@ -72,7 +72,11 @@ def accept(cli, env, work, endpoint):
     assert ready["rpc_endpoint"] == endpoint and ready["engine"] == "spidermonkey"
     assert call("--target", "spidermonkey", "engine") == target
     assert 'data.engine\t"spidermonkey"' in call("--format", "table", "engine")
-    call("engine", "--expect", "hermes", error="ENGINE_MISMATCH")
+    def cli_rejects(*args):
+        proc = subprocess.run([cli, *args], text=True, capture_output=True, timeout=20, cwd=work, env=env)
+        assert proc.returncode == 2, (args, proc.returncode, proc.stderr, proc.stdout[:600])
+
+    cli_rejects("engine", "--expect", "hermes")
     caps = call("capabilities")
     supported = {e["capability"] for e in caps["capabilities"] if e["supported"]}
     assert caps["engine"] == "spidermonkey" and {"source_reload", "dev_eval"} <= supported
@@ -82,7 +86,7 @@ def accept(cli, env, work, endpoint):
     call("dev", "eval", "globalThis.n = -1", error="PERMISSION_DENIED")
     call("acquire")
     call("--lease-epoch", "0", "dev", "eval", "globalThis.n = -1", error="PERMISSION_DENIED")
-    call("dev", "eval", "globalThis.n = -1", "--expect-engine", "hermes", error="ENGINE_MISMATCH")
+    cli_rejects("dev", "eval", "globalThis.n = -1", "--expect-engine", "hermes")
     assert call("dev", "eval", "typeof n")["result"]["value"] == "undefined"
     code = work / "probe.js"
     code.write_text("globalThis.n = 41; Promise.resolve().then(() => ++n); '测试🕸️'")
@@ -107,8 +111,8 @@ def accept(cli, env, work, endpoint):
     assert call("dev", "eval", "n")["result"]["value"] == 42
     bad = work / "invalid.json"
     small = {**manifest, "artifact_digest": hashlib.sha256(b"42").hexdigest()}
-    for patch in ({"artifact_format": "hbc", "hermes_bytecode_version": 99},
-                  {"hermes_bytecode_version": 99}, {"framework": "wrong"},
+    for patch in ({"artifact_format": "hbc"},
+                  {"framework": "wrong"},
                   {"artifact_digest": "0" * 64}):
         bad.write_text(json.dumps({"manifest": {**small, **patch}, "bundleBase64": "NDI="}))
         call("app", "update-reload", "--file", bad, error="ARTIFACT_INVALID")

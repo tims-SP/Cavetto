@@ -14,6 +14,7 @@ const ledgerPath = path.join(root, 'docs/evidence/node-api-ledger.json');
 const markdownPath = path.join(root, 'docs/specs/node-api-ledger.md');
 const validStatuses = new Set(['tested', 'partial', 'unimplemented', 'unsupported', 'unverified']);
 const checkMode = process.argv.includes('--check');
+const fromReferenceMode = process.argv.includes('--from-reference');
 
 function fail(message) {
   console.error(`api-ledger: ${message}`);
@@ -29,8 +30,8 @@ const policy = readJson(policyPath);
 const registry = readJson(registryPath);
 const expectedNode = String(policy.reference_node_version || registry.reference_node_version || '');
 if (!expectedNode) fail('missing reference_node_version');
-if (process.versions.node !== expectedNode && process.env.CAVETTO_NODE_LEDGER_ALLOW_OTHER !== '1') {
-  fail(`expected Node v${expectedNode}, got v${process.versions.node}; set CAVETTO_NODE_LEDGER_ALLOW_OTHER=1 for an explicit non-reference check`);
+if (!fromReferenceMode && process.versions.node !== expectedNode && process.env.CAVETTO_NODE_LEDGER_ALLOW_OTHER !== '1') {
+  fail(`expected Node v${expectedNode}, got v${process.versions.node}; pass --from-reference or set CAVETTO_NODE_LEDGER_ALLOW_OTHER=1`);
 }
 if (policy.schema !== 'cavetto-node-api-ledger-policy/v1') fail('unexpected policy schema');
 if (registry.schema !== 'cavetto-node-builtin-registry/v1') fail('unexpected registry schema');
@@ -271,10 +272,13 @@ function buildMarkdown(ledger) {
 }
 
 const registeredSet = validateRegistry();
-const reference = buildReference();
+const reference = fromReferenceMode ? readJson(referencePath) : buildReference();
+if (reference.reference_node_version !== expectedNode) {
+  fail(`reference inventory version ${reference.reference_node_version} does not match expected ${expectedNode}`);
+}
 const ledger = buildLedger(reference, registeredSet);
 const files = new Map([
-  [referencePath, JSON.stringify(reference, null, 2) + '\n'],
+  ...(fromReferenceMode ? [] : [[referencePath, JSON.stringify(reference, null, 2) + '\n']]),
   [ledgerPath, JSON.stringify(ledger, null, 2) + '\n'],
   [markdownPath, buildMarkdown(ledger)],
 ]);
@@ -289,6 +293,6 @@ if (checkMode) {
   console.log(`OK: ${ledger.summary.reference_builtin_modules} builtin modules, ${ledger.summary.reference_public_exports} exports; ledger and reference inventory are fresh`);
 } else {
   for (const [file, content] of files) fs.writeFileSync(file, content);
-  console.log(`Generated ${path.relative(root, referencePath)}, ${path.relative(root, ledgerPath)}, ${path.relative(root, markdownPath)}`);
+  console.log(`Generated ${[...files.keys()].map(f => path.relative(root, f)).join(', ')}`);
   console.log(JSON.stringify(ledger.summary, null, 2));
 }

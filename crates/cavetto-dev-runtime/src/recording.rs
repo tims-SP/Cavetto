@@ -71,7 +71,7 @@ pub trait ReplayTargetSession: Send + Sync {
 }
 
 /// Deterministic fallback replay target used when a headless unit test HostDriver
-/// does not instantiate a full Hermes VM.
+/// does not instantiate a full SpiderMonkey runtime.
 pub struct InMemoryReplayTarget {
     bundle_digest: String,
     last_seq: u64,
