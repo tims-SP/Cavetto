@@ -532,32 +532,6 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!(e))?;
     assert!(dlg_cmp.matched, "confirm-dialog golden mismatch: {dlg_cmp:?}");
 
-    // Remaining feature PNG baselines: custom paint text, linear gradient, box shadow, root text mode.
-    for (name, scene, width, height) in extended_golden_scenes()? {
-        let entry = manifest.entries.iter().find(|e| e.name == name)
-            .ok_or_else(|| anyhow::anyhow!("missing manifest entry for {name}"))?;
-        let img = render_offscreen(&scene, width, height, 1.0)?;
-        let png = encode_rgba_png(&img).map_err(|e| anyhow::anyhow!(e))?;
-        let expected = std::fs::read(dir.join(&entry.png_file))?;
-        let profile = VisualProfile {
-            os: std::env::consts::OS.to_string(),
-            gpu_renderer: Some(format!("{}-wgpu-headless", std::env::consts::OS)),
-            width: img.width(),
-            height: img.height(),
-            scale_factor: 1.0,
-        };
-        verify_visual_profile(entry.profile.as_ref().unwrap_or(&manifest.profile), &profile)
-            .map_err(|e| anyhow::anyhow!(e))?;
-        let cmp = compare_png_bytes(
-            &expected,
-            &png,
-            entry.max_channel_diff,
-            entry.max_mismatch_ratio,
-        )
-        .map_err(|e| anyhow::anyhow!(e))?;
-        assert!(cmp.matched, "{name} golden mismatch: {cmp:?}");
-    }
-
     // Negative defect 1: Color defect
     let color_defect = encode_rgba_png(&render_offscreen(
         &button_card_scene("#ff3366", 0.0, "Save Settings", true)?,
@@ -613,6 +587,56 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
     };
     let err = verify_visual_profile(card_entry.profile.as_ref().unwrap(), &bad_profile).unwrap_err();
     assert!(err.starts_with("PROFILE_MISMATCH:"), "expected PROFILE_MISMATCH, got: {err}");
+
+    Ok(())
+}
+
+/// Extended feature goldens: custom paint text, linear gradient, box shadow and
+/// root text mode. They are recorded under `tests/visual/settings/golden/linux/`
+/// only today; other hosts regenerate them with `CAVETTO_UPDATE_GOLDEN=1`.
+/// Linux must carry the full set; elsewhere an entry is compared when present
+/// and skipped when the platform has not recorded it yet (the semantic pixel
+/// tests for each feature still run on every platform).
+#[test]
+fn extended_feature_goldens_match_manifest() -> anyhow::Result<()> {
+    let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = golden_dir();
+    let raw_manifest = std::fs::read_to_string(dir.join("manifest.json"))?;
+    let manifest: GoldenManifest = serde_json::from_str(&raw_manifest)?;
+    let require_recorded = cfg!(target_os = "linux");
+
+    for (name, scene, width, height) in extended_golden_scenes()? {
+        let Some(entry) = manifest.entries.iter().find(|e| e.name == name) else {
+            if require_recorded {
+                anyhow::bail!("missing manifest entry for {name}");
+            }
+            eprintln!(
+                "visual golden '{name}' is not recorded for {}; skipping PNG comparison",
+                std::env::consts::OS
+            );
+            continue;
+        };
+        let img = render_offscreen(&scene, width, height, 1.0)?;
+        let png = encode_rgba_png(&img).map_err(|e| anyhow::anyhow!(e))?;
+        let expected = std::fs::read(dir.join(&entry.png_file))?;
+        let profile = VisualProfile {
+            os: std::env::consts::OS.to_string(),
+            gpu_renderer: Some(format!("{}-wgpu-headless", std::env::consts::OS)),
+            width: img.width(),
+            height: img.height(),
+            scale_factor: 1.0,
+        };
+        verify_visual_profile(entry.profile.as_ref().unwrap_or(&manifest.profile), &profile)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let cmp = compare_png_bytes(
+            &expected,
+            &png,
+            entry.max_channel_diff,
+            entry.max_mismatch_ratio,
+        )
+        .map_err(|e| anyhow::anyhow!(e))?;
+        assert!(cmp.matched, "{name} golden mismatch: {cmp:?}");
+    }
 
     Ok(())
 }
