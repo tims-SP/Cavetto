@@ -316,7 +316,7 @@ gpui_web`")
 从全局到局部定位任意模块、契约或改动影响时，按以下四层递归下钻：
 
 1. **L0 方向与大局观**：读 [AGENTS.md](../AGENTS.md) 与本文第 1、2、4.6 节，确认不越过不变式与跨系统耦合边界。
-2. **L1 全链路追溯**：运行 [`docs_catalog.py`](../tools/docs_catalog.py::query_trace)（`python3 tools/docs_catalog.py --trace <名字、ID、文件或符号>`，或 `--context <ID>` / `--impact <ID>`），一次性拉出「名字/别名 → Feature → Contract/耦合 → Component → 代码符号 → 测试」（覆盖 [UI Kit](ui-kit/README.md) 与 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 等全部领域）。
+2. **L1 全链路追溯**：运行 [`docs_catalog.py`](../tools/docs_catalog.py::query_trace)（`python3 tools/docs_catalog.py --trace <名字、ID、文件、符号或 PR#/Commit>`，或 `--context <ID>` / `--impact <ID>`），一次性拉出「名字/别名 → Feature → Contract/耦合 → Component → 代码符号 → 测试 → PR/Commit 历史」（覆盖 [UI Kit](ui-kit/README.md) 与 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 等全部领域）。
 3. **L2 架构单元**：查看目标 crate/包清单（`Cargo.toml [package.metadata.cavetto]` 或 `package.json`）与对应 [docs/specs/](specs) 顶部耦合块。
 4. **L3 验证与证据**：按变更边界选择对应检查；所有架构、目录、契约、代码引用与链接改动均须通过：
 

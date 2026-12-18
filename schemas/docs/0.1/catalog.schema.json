@@ -54,6 +54,12 @@
       "items": {
         "$ref": "#/$defs/concept"
       }
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/history_entry"
+      }
     }
   },
   "$defs": {
@@ -561,6 +567,98 @@
           }
         },
         "couplings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "history_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "commit",
+        "title",
+        "url",
+        "domains",
+        "concepts",
+        "features",
+        "contracts",
+        "components",
+        "paths"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(PR#\\d+|COMMIT#[0-9a-f]{7,40})$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "pr",
+            "commit"
+          ]
+        },
+        "pr_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "merged_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://github\\.com/[^/]+/[^/]+/(pull/\\d+|commit/[0-9a-f]{7,40})$"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^DOM-[A-Z]{3}$"
+          }
+        },
+        "concepts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^CON-[A-Z0-9-]+$"
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^FTR-[A-Z]{3}-\\d{3}$"
+          }
+        },
+        "contracts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^CTR-[A-Z0-9.-]+$"
+          }
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^CMP-[A-Z0-9-]+$"
+          }
+        },
+        "paths": {
           "type": "array",
           "items": {
             "type": "string",

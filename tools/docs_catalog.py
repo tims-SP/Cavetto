@@ -7,6 +7,7 @@ import ast
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -24,6 +25,10 @@ CMP_ID_RE = re.compile(r"^CMP-[A-Z0-9-]+$")
 CTR_ID_RE = re.compile(r"^CTR-[A-Z0-9.-]+$")
 FTR_ID_RE = re.compile(r"^FTR-[A-Z]{3}-\d{3}$")
 CON_ID_RE = re.compile(r"^CON-[A-Z0-9-]+$")
+HIST_ID_RE = re.compile(r"^(PR#\d+|COMMIT#[0-9a-f]{7,40})$")
+COMMIT_HEX_RE = re.compile(r"^[0-9a-f]{7,40}$")
+HIST_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/(pull/\d+|commit/[0-9a-f]{7,40})$")
+HIST_KINDS = {"pr", "commit"}
 SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -296,7 +301,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     _check_allowed_keys(
         catalog,
         {"schema", "version", "domains", "components", "contracts", "features"},
-        {"concepts"},
+        {"concepts", "history"},
         "catalog",
     )
     if catalog["schema"] != "cavetto-docs-catalog/0.1":
@@ -692,6 +697,106 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
             if uncovered_specs:
                 raise ValueError(f"docs/specs/*.md not registered as canonical_doc of any concept: {uncovered_specs}")
 
+    # 7. PR & Commit History (optional in catalog, validated strictly when present)
+    history_raw = catalog.get("history", [])
+    if not isinstance(history_raw, list):
+        raise ValueError("catalog.history must be a list when present")
+    history_ids: set[str] = set()
+    commits_to_verify: list[tuple[str, str, str]] = []
+    for idx, hist in enumerate(history_raw):
+        ctx = f"history[{idx}]"
+        if not isinstance(hist, dict):
+            raise ValueError(f"{ctx} must be an object")
+        _check_allowed_keys(
+            hist,
+            {"id", "kind", "commit", "title", "url", "domains", "concepts", "features", "contracts", "components", "paths"},
+            {"pr_number", "merged_at"},
+            ctx,
+        )
+        hist_id = _require_non_empty_str(hist, "id", ctx)
+        if not HIST_ID_RE.match(hist_id):
+            raise ValueError(f"{ctx}: invalid history id {hist_id!r}")
+        if hist_id in history_ids:
+            raise ValueError(f"duplicate history id {hist_id!r}")
+        history_ids.add(hist_id)
+        kind = _require_non_empty_str(hist, "kind", ctx)
+        if kind not in HIST_KINDS:
+            raise ValueError(f"{ctx} ({hist_id}): invalid kind {kind!r}")
+        commit = _require_non_empty_str(hist, "commit", ctx)
+        if not COMMIT_HEX_RE.match(commit):
+            raise ValueError(f"{ctx} ({hist_id}): invalid commit SHA {commit!r}")
+        _require_non_empty_str(hist, "title", ctx)
+        if "merged_at" in hist:
+            _require_non_empty_str(hist, "merged_at", ctx)
+        url = _require_non_empty_str(hist, "url", ctx)
+        if not HIST_URL_RE.match(url):
+            raise ValueError(f"{ctx} ({hist_id}): invalid url {url!r}")
+        if kind == "pr":
+            if "pr_number" not in hist:
+                raise ValueError(f"{ctx} ({hist_id}): pr_number is required when kind == 'pr'")
+            pr_num = hist["pr_number"]
+            if not isinstance(pr_num, int) or isinstance(pr_num, bool) or pr_num < 1:
+                raise ValueError(f"{ctx} ({hist_id}): invalid pr_number {pr_num!r}")
+            if hist_id != f"PR#{pr_num}":
+                raise ValueError(f"{ctx} ({hist_id}): pr_number {pr_num} mismatches id")
+            if not url.endswith(f"/pull/{pr_num}"):
+                raise ValueError(f"{ctx} ({hist_id}): url {url!r} mismatches PR#{pr_num}")
+        else:
+            if "pr_number" in hist:
+                raise ValueError(f"{ctx} ({hist_id}): pr_number is not allowed when kind == 'commit'")
+            if not hist_id.startswith("COMMIT#"):
+                raise ValueError(f"{ctx} ({hist_id}): kind 'commit' requires COMMIT# id")
+            short_sha = hist_id.split("#", 1)[1]
+            if not commit.startswith(short_sha):
+                raise ValueError(f"{ctx} ({hist_id}): commit {commit!r} mismatches id prefix {short_sha!r}")
+            if not (url.endswith(f"/commit/{commit}") or url.endswith(f"/commit/{short_sha}")):
+                raise ValueError(f"{ctx} ({hist_id}): url {url!r} mismatches commit {commit!r}")
+
+        for dom_id in _require_str_list(hist, "domains", ctx, allow_empty=True):
+            if dom_id not in domains:
+                raise ValueError(f"{ctx} ({hist_id}): unknown domain {dom_id!r}")
+        for con_id in _require_str_list(hist, "concepts", ctx, allow_empty=True):
+            if not CON_ID_RE.match(con_id) or (concepts and con_id not in concepts):
+                raise ValueError(f"{ctx} ({hist_id}): unknown concept {con_id!r}")
+        for fid in _require_str_list(hist, "features", ctx, allow_empty=True):
+            if fid not in features:
+                raise ValueError(f"{ctx} ({hist_id}): unknown feature {fid!r}")
+        for cid in _require_str_list(hist, "contracts", ctx, allow_empty=True):
+            if cid not in contracts:
+                raise ValueError(f"{ctx} ({hist_id}): unknown contract {cid!r}")
+        for cmp_id in _require_str_list(hist, "components", ctx, allow_empty=True):
+            if cmp_id not in components:
+                raise ValueError(f"{ctx} ({hist_id}): unknown component {cmp_id!r}")
+        _require_str_list(hist, "paths", ctx, allow_empty=True)
+        commits_to_verify.append((ctx, hist_id, commit))
+
+    if commits_to_verify and (repo_root / ".git").exists():
+        shallow_proc = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--is-shallow-repository"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        is_shallow = shallow_proc.returncode == 0 and shallow_proc.stdout.strip() == "true"
+        batch_input = "\n".join(c for _, _, c in commits_to_verify) + "\n"
+        cat_proc = subprocess.run(
+            ["git", "-C", str(repo_root), "cat-file", "--batch-check=%(objecttype)"],
+            input=batch_input,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cat_proc.returncode == 0:
+            lines = cat_proc.stdout.splitlines()
+            if len(lines) == len(commits_to_verify):
+                for (ctx, hist_id, commit), status in zip(commits_to_verify, lines):
+                    status = status.strip()
+                    if status == "commit":
+                        continue
+                    if is_shallow and status.endswith(" missing"):
+                        continue
+                    raise ValueError(f"{ctx} ({hist_id}): git commit {commit!r} resolved as {status!r}")
+
     check_retired_engine_naming(catalog)
 
 
@@ -921,6 +1026,7 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
     features = catalog["features"]
     features_by_id = {f["id"]: f for f in features}
     concepts = catalog.get("concepts", [])
+    history = catalog.get("history", [])
 
     dev_counts = {k: 0 for k in ("implemented", "in_progress", "not_started", "blocked")}
     ver_counts = {k: 0 for k in ("verified", "partial", "not_verified", "regressed")}
@@ -955,6 +1061,18 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
     def _link_doc_from_product(doc_ref: str, label: str) -> str:
         return f"[{label}](../../{doc_ref})"
 
+    def _history_anchor(hid: str) -> str:
+        return hid.lower().replace("#", "-")
+
+    def _link_history_short(field: str, entity_id: str, limit: int = 4) -> str:
+        matches = [h for h in history if entity_id in h.get(field, [])]
+        if not matches:
+            return "—"
+        links = [f"[`{h['id']}`](#{_history_anchor(h['id'])})" for h in matches[:limit]]
+        if len(matches) > limit:
+            links.append(f"+{len(matches) - limit}")
+        return ", ".join(links)
+
     lines: list[str] = [
         "<!-- GENERATED FROM docs/product/catalog.json BY tools/docs_catalog.py — DO NOT EDIT -->",
         "",
@@ -970,6 +1088,7 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         f"- **Contracts:** {len(contracts)}",
         f"- **Features:** {len(features)} total — Development: `{dev_counts['implemented']}` implemented, `{dev_counts['in_progress']}` in_progress, `{dev_counts['not_started']}` not_started, `{dev_counts['blocked']}` blocked | Verification: `{ver_counts['verified']}` verified, `{ver_counts['partial']}` partial, `{ver_counts['not_verified']}` not_verified, `{ver_counts['regressed']}` regressed",
         f"- **Concepts (名字词典):** {len(concepts)}",
+        f"- **PR & Commit History:** {len(history)}",
         "",
         "## Domains & Features",
         "",
@@ -1003,10 +1122,10 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
 
     if concepts:
         lines.extend([
-            "## Concepts & Names Index (名字 → 功能 → 契约 → 模块 → 细粒度代码与测试)",
+            "## Concepts & Names Index (名字 → 功能 → 契约 → 模块 → 细粒度代码与测试 → PR/Commit)",
             "",
-            "| Concept ID | Canonical Name & Aliases | Spec Anchor | Features | Contracts | Components | Code Symbols | Tests |",
-            "|---|---|---|---|---|---|---|---|",
+            "| Concept ID | Canonical Name & Aliases | Spec Anchor | Features | Contracts | Components | Code Symbols | Tests | PR / Commit |",
+            "|---|---|---|---|---|---|---|---|---|",
         ])
         for con in concepts:
             aliases_str = ", ".join(con["aliases"])
@@ -1016,16 +1135,17 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
             cmps = ", ".join(_link_component(cid) for cid in con["components"]) or "—"
             refs = ", ".join(_link_code_ref(r) for r in con["code_refs"]) or "—"
             tests = ", ".join(_link_code_ref(v) for v in con["verified_by"]) or "—"
+            hist = _link_history_short("concepts", con["id"])
             lines.append(
-                f"| <a id=\"{con['id'].lower()}\"></a>`{con['id']}` | **{con['name']}** ({aliases_str}) | {doc_link} | {ftrs} | {ctrs} | {cmps} | {refs} | {tests} |"
+                f"| <a id=\"{con['id'].lower()}\"></a>`{con['id']}` | **{con['name']}** ({aliases_str}) | {doc_link} | {ftrs} | {ctrs} | {cmps} | {refs} | {tests} | {hist} |"
             )
         lines.append("")
 
     lines.extend([
-        "## Traceability Matrix (Name / Alias → Feature → Module → Code Symbols & Tests)",
+        "## Traceability Matrix (Name / Alias → Feature → Module → Code Symbols & Tests → PR/Commit)",
         "",
-        "| Feature ID | Names & Aliases | Contracts | Components | Code Symbols (`code_refs`) | Tests (`verified_by`) |",
-        "|---|---|---|---|---|---|",
+        "| Feature ID | Names & Aliases | Contracts | Components | Code Symbols (`code_refs`) | Tests (`verified_by`) | PR / Commit |",
+        "|---|---|---|---|---|---|---|",
     ])
     for f in features:
         if f["status"]["decision"] == "deprecated":
@@ -1045,7 +1165,8 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
                         raw_vbs.append(v)
         refs = ", ".join(_link_code_ref(r) for r in raw_refs) or "—"
         vbs = ", ".join(_link_code_ref(v) for v in raw_vbs) or "—"
-        lines.append(f"| {_link_feature(f['id'])} | {aliases} | {ctrs} | {impls} | {refs} | {vbs} |")
+        hist = _link_history_short("features", f["id"])
+        lines.append(f"| {_link_feature(f['id'])} | {aliases} | {ctrs} | {impls} | {refs} | {vbs} | {hist} |")
 
     lines.extend([
         "",
@@ -1078,8 +1199,50 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         lines.append(
             f"| <a id=\"{ctr['id'].lower()}\"></a>`{ctr['id']}` | {ctr['name']} | `{ctr['kind']}` | `{ctr['status']}` | `{ctr['version']}` | {owner_link} | {deps} | {path_link} | {refs} |"
         )
+
+    if history:
+        lines.extend([
+            "",
+            "## PR & Commit History Index (PR / Commit → 概念 → 功能 → 模块)",
+            "",
+            "| ID | Commit | Date | Title | Concepts | Features | Components | Key Paths |",
+            "|---|---|---|---|---|---|---|---|",
+        ])
+        for h in history:
+            hid_anchor = _history_anchor(h["id"])
+            id_link = f"<a id=\"{hid_anchor}\"></a>[`{h['id']}`]({h['url']})"
+            sha_short = h["commit"][:7]
+            date_str = h.get("merged_at", "—")[:10]
+            title_escaped = h["title"].replace("|", "\\|")
+            cons = ", ".join(f"[`{cid}`](#{cid.lower()})" for cid in h["concepts"]) or "—"
+            ftrs = ", ".join(_link_feature(fid) for fid in h["features"]) or "—"
+            cmps = ", ".join(_link_component(cid) for cid in h["components"]) or "—"
+            paths = ", ".join(f"`{p}`" for p in h["paths"][:6]) or "—"
+            if len(h["paths"]) > 6:
+                paths += f", +{len(h['paths']) - 6}"
+            lines.append(
+                f"| {id_link} | `{sha_short}` | `{date_str}` | {title_escaped} | {cons} | {ftrs} | {cmps} | {paths} |"
+            )
     lines.append("")
     return "\n".join(lines)
+
+
+def _history_for_entity(history: list[dict], *, field: str, entity_id: str, limit: int | None = 15) -> list[dict]:
+    hits = [
+        {
+            "id": h["id"],
+            "kind": h["kind"],
+            **({"pr_number": h["pr_number"]} if "pr_number" in h else {}),
+            "commit": h["commit"],
+            "title": h["title"],
+            **({"merged_at": h["merged_at"]} if "merged_at" in h else {}),
+            "url": h["url"],
+            "paths": h["paths"],
+        }
+        for h in history
+        if entity_id in h.get(field, [])
+    ]
+    return hits[:limit] if limit is not None else hits
 
 
 def query_context(catalog: dict, entity_id: str) -> dict:
@@ -1088,6 +1251,9 @@ def query_context(catalog: dict, entity_id: str) -> dict:
     features = {f["id"]: f for f in catalog["features"]}
     contracts = {c["id"]: c for c in catalog["contracts"]}
     components = {c["id"]: c for c in catalog["components"]}
+    history = catalog.get("history", [])
+    history_by_id = {h["id"]: h for h in history}
+
     def contract_ref(cid):
         c = contracts[cid]
         out = {k: c[k] for k in ("id", "name", "path", "status", "owner_domain")}
@@ -1096,6 +1262,7 @@ def query_context(catalog: dict, entity_id: str) -> dict:
         if c.get("code_refs"):
             out["code_refs"] = c["code_refs"]
         return out
+
     def feature_ref(fid):
         f = features[fid]
         out = {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
@@ -1106,6 +1273,7 @@ def query_context(catalog: dict, entity_id: str) -> dict:
         if f.get("couplings"):
             out["couplings"] = f["couplings"]
         return out
+
     if entity_id in features:
         f = features[entity_id]
         return {"feature": feature_ref(entity_id), "owner": domains[f["domain"]],
@@ -1114,19 +1282,32 @@ def query_context(catalog: dict, entity_id: str) -> dict:
                 "components": [components[cid] for cid in f["implemented_by"]],
                 "code_refs": f.get("code_refs", []),
                 "couplings": f.get("couplings", []),
+                "history": _history_for_entity(history, field="features", entity_id=entity_id),
                 "tests": f["verified_by"], "evidence": f["evidence"]}
     if entity_id in contracts:
         c = contracts[entity_id]
         return {"contract": c, "owner": domains[c["owner_domain"]],
-                "direct_contract_dependencies": [contract_ref(cid) for cid in c["depends_on"]]}
+                "direct_contract_dependencies": [contract_ref(cid) for cid in c["depends_on"]],
+                "history": _history_for_entity(history, field="contracts", entity_id=entity_id)}
     if entity_id in domains:
         return {"owner": domains[entity_id],
                 "owned_contracts": [contract_ref(c["id"]) for c in contracts.values() if c["owner_domain"] == entity_id],
-                "features": [feature_ref(f["id"]) for f in features.values() if f["domain"] == entity_id]}
+                "features": [feature_ref(f["id"]) for f in features.values() if f["domain"] == entity_id],
+                "history": _history_for_entity(history, field="domains", entity_id=entity_id)}
     if entity_id in components:
         c = components[entity_id]
         return {"component": c, "owner": domains[c["owner_domain"]],
-                "features": [feature_ref(f["id"]) for f in features.values() if entity_id in f["implemented_by"]]}
+                "features": [feature_ref(f["id"]) for f in features.values() if entity_id in f["implemented_by"]],
+                "history": _history_for_entity(history, field="components", entity_id=entity_id)}
+    if entity_id in history_by_id:
+        h = history_by_id[entity_id]
+        return {
+            "history_entry": h,
+            "domains": [domains[did] for did in h["domains"]],
+            "features": [feature_ref(fid) for fid in h["features"]],
+            "contracts": [contract_ref(cid) for cid in h["contracts"]],
+            "components": [components[cid] for cid in h["components"]],
+        }
     raise ValueError(f"unknown catalog entity {entity_id!r}")
 
 
@@ -1135,6 +1316,21 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
     context = query_context(catalog, entity_id)
     features = catalog["features"]
     contracts = catalog["contracts"]
+    if "history_entry" in context:
+        h = context["history_entry"]
+        return {
+            "entity": entity_id,
+            "direct_contract_consumers": [
+                {k: c[k] for k in ("id", "name", "path", "owner_domain", "status")}
+                for c in contracts if c["id"] in h["contracts"]
+            ],
+            "direct_feature_consumers": [
+                {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
+                for f in features if f["id"] in h["features"]
+            ],
+            "recent_history": [h],
+            "scope": "Registered direct history targets; inspect actual changed paths and contracts.",
+        }
     if "contract" in context:
         consumers = [c for c in contracts if entity_id in c["depends_on"]]
         affected = [f for f in features if entity_id in f["contracts"]]
@@ -1152,11 +1348,12 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
     return {"entity": entity_id,
             "direct_contract_consumers": [{k: c[k] for k in ("id", "name", "path", "owner_domain", "status")} for c in consumers],
             "direct_feature_consumers": [{k: f[k] for k in ("id", "title", "domain", "spec_path", "status")} for f in affected],
+            "recent_history": context.get("history", [])[:10],
             "scope": "Registered direct edges only; candidates, not mandatory edits. Check actual consumers and propagate only if their contract changes."}
 
 
 def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
-    """Bidirectional full-chain lookup: Name/Concept/Alias <-> Feature <-> Contract/Coupling <-> Component <-> Code Symbol <-> Tests."""
+    """Bidirectional full-chain lookup: Name/Concept/Alias <-> Feature <-> Contract/Coupling <-> Component <-> Code Symbol <-> Tests <-> PR/Commit History."""
     needle = query.strip().lower()
     if not needle:
         raise ValueError("trace query must not be empty")
@@ -1166,12 +1363,15 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     contracts = {c["id"]: c for c in catalog["contracts"]}
     features = {f["id"]: f for f in catalog["features"]}
     concepts = {c["id"]: c for c in catalog.get("concepts", [])}
+    history = catalog.get("history", [])
+    history_by_id = {h["id"]: h for h in history}
 
     matched_con_ids: set[str] = set()
     matched_dom_ids: set[str] = set()
     matched_cmp_ids: set[str] = set()
     matched_ctr_ids: set[str] = set()
     matched_ftr_ids: set[str] = set()
+    matched_hist_ids: set[str] = set()
     matched_entities: list[dict] = []
 
     def _matches(fields: list[tuple[str, list[str] | str | None]]) -> list[str]:
@@ -1180,9 +1380,22 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             if val is None:
                 continue
             vals = val if isinstance(val, list) else [val]
-            if any(needle in item.lower() for item in vals):
+            if any(needle in str(item).lower() for item in vals):
                 hits.append(label)
         return hits
+
+    for h in history:
+        hits = _matches([
+            ("id", h["id"]),
+            ("pr_number", f"#{h['pr_number']}" if "pr_number" in h else None),
+            ("commit", h["commit"]),
+            ("title", h["title"]),
+            ("url", h["url"]),
+            ("paths", h["paths"]),
+        ])
+        if hits:
+            matched_hist_ids.add(h["id"])
+            matched_entities.append({"id": h["id"], "kind": h["kind"], "label": h["title"], "matched_fields": hits})
 
     for con in concepts.values():
         hits = _matches([
@@ -1255,7 +1468,7 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             matched_entities.append({"id": ftr["id"], "kind": "feature", "label": ftr["title"], "matched_fields": hits})
 
     if not matched_entities:
-        raise ValueError(f"no catalog entity, concept, alias, path, or code symbol matches {query!r}")
+        raise ValueError(f"no catalog entity, concept, alias, path, code symbol, or PR/commit matches {query!r}")
 
     # Expand bidirectional chain
     expanded_con_ids = set(matched_con_ids)
@@ -1263,8 +1476,17 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     expanded_ctr_ids = set(matched_ctr_ids)
     expanded_cmp_ids = set(matched_cmp_ids)
     expanded_dom_ids = set(matched_dom_ids)
+    expanded_hist_ids = set(matched_hist_ids)
 
-    for con_id in matched_con_ids:
+    for hid in matched_hist_ids:
+        h = history_by_id[hid]
+        expanded_dom_ids.update(h["domains"])
+        expanded_con_ids.update(h["concepts"])
+        expanded_ftr_ids.update(h["features"])
+        expanded_ctr_ids.update(h["contracts"])
+        expanded_cmp_ids.update(h["components"])
+
+    for con_id in list(expanded_con_ids):
         con = concepts[con_id]
         expanded_dom_ids.add(con["domain"])
         expanded_ftr_ids.update(con["features"])
@@ -1291,7 +1513,7 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     for cid in expanded_cmp_ids:
         expanded_dom_ids.add(components[cid]["owner_domain"])
 
-    # Reverse-link related concepts from expanded features/contracts/components
+    # Reverse-link related concepts and PR/commit history from expanded entities
     for con in concepts.values():
         if (
             any(fid in expanded_ftr_ids for fid in con["features"])
@@ -1299,6 +1521,15 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             or any(ctrid in expanded_ctr_ids for ctrid in con["contracts"])
         ):
             expanded_con_ids.add(con["id"])
+
+    for h in history:
+        if (
+            any(cid in expanded_con_ids for cid in h["concepts"])
+            or any(fid in expanded_ftr_ids for fid in h["features"])
+            or any(cid in expanded_cmp_ids for cid in h["components"])
+            or any(ctrid in expanded_ctr_ids for ctrid in h["contracts"])
+        ):
+            expanded_hist_ids.add(h["id"])
 
     names_and_aliases: list[str] = []
     couplings: list[str] = []
@@ -1358,6 +1589,23 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
                     "reverse_dependents": sorted(rev_deps.get(u["name"], [])),
                 })
 
+    history_out = [
+        {
+            "id": h["id"],
+            "kind": h["kind"],
+            **({"pr_number": h["pr_number"]} if "pr_number" in h else {}),
+            "commit": h["commit"],
+            "title": h["title"],
+            **({"merged_at": h["merged_at"]} if "merged_at" in h else {}),
+            "url": h["url"],
+            "paths": h["paths"],
+        }
+        for h in sorted(
+            (item for item in history if item["id"] in expanded_hist_ids),
+            key=lambda item: (0 if item["id"] in matched_hist_ids else 1),
+        )
+    ]
+
     return {
         "query": query,
         "matched_entities": matched_entities,
@@ -1415,6 +1663,7 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
         "couplings": couplings,
         "code_refs": code_refs,
         "verified_by": verified_by,
+        "history": history_out,
         "architecture_units": arch_units_out,
     }
 

@@ -669,6 +669,44 @@ class TestDocsCatalog(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"active features not covered by any concept.*FTR-TST-003"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
+    def test_query_trace_expands_pr_and_commit_history(self):
+        cat = self._load_repo_catalog()
+        pr_trace = docs_catalog.query_trace(cat, REPO_ROOT, "PR#161")
+        self.assertEqual(pr_trace["matched_entities"][0]["id"], "PR#161")
+        self.assertEqual(pr_trace["history"][0]["id"], "PR#161")
+        self.assertIn("CON-WASI-WORKER", {c["id"] for c in pr_trace["concepts"]})
+        self.assertIn("FTR-FRM-010", {f["id"] for f in pr_trace["features"]})
+
+        commit_trace = docs_catalog.query_trace(cat, REPO_ROOT, "fbe81e9")
+        self.assertEqual(commit_trace["matched_entities"][0]["id"], "PR#161")
+        self.assertEqual(commit_trace["history"][0]["id"], "PR#161")
+
+        storage_trace = docs_catalog.query_trace(cat, REPO_ROOT, "StorageSpaces")
+        self.assertTrue(storage_trace["history"])
+        self.assertTrue(any(h["id"].startswith(("PR#", "COMMIT#")) for h in storage_trace["history"]))
+
+        pr_ctx = docs_catalog.query_context(cat, "PR#161")
+        self.assertEqual(pr_ctx["history_entry"]["id"], "PR#161")
+        ftr_ctx = docs_catalog.query_context(cat, "FTR-FRM-010")
+        self.assertIn("PR#161", {h["id"] for h in ftr_ctx["history"]})
+
+    def test_validate_catalog_rejects_invalid_history_and_verifies_coverage(self):
+        cat = self._load_repo_catalog()
+        history = cat.get("history", [])
+        self.assertGreaterEqual(len(history), 100)
+        covered_domains = {d for h in history for d in h["domains"]}
+        self.assertEqual(covered_domains, {d["id"] for d in cat["domains"]})
+
+        bad_sha = self._load_repo_catalog()
+        bad_sha["history"][0]["commit"] = "not-a-sha"
+        with self.assertRaisesRegex(ValueError, r"invalid commit SHA"):
+            docs_catalog.validate_catalog(bad_sha, REPO_ROOT)
+
+        bad_feature = self._load_repo_catalog()
+        bad_feature["history"][0]["features"].append("FTR-ZZZ-999")
+        with self.assertRaisesRegex(ValueError, r"unknown feature 'FTR-ZZZ-999'"):
+            docs_catalog.validate_catalog(bad_feature, REPO_ROOT)
+
 
 if __name__ == "__main__":
     unittest.main()

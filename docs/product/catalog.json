@@ -9553,5 +9553,6760 @@
         "CON-MOTION-ENGINE"
       ]
     }
+  ],
+  "history": [
+    {
+      "id": "COMMIT#f68f36f",
+      "kind": "commit",
+      "commit": "f68f36f5bc76bdf79753f44a5351c7923bdee2d4",
+      "title": "docs(traceability): close coverage gaps and enforce 100% concept gates",
+      "url": "https://github.com/tims-SP/Cavetto/commit/f68f36f5bc76bdf79753f44a5351c7923bdee2d4",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/docs_catalog.py",
+        "tools/tests/test_docs_catalog.py"
+      ],
+      "merged_at": "2026-12-18T17:39:24Z"
+    },
+    {
+      "id": "COMMIT#3bde89f",
+      "kind": "commit",
+      "commit": "3bde89fa14b7c0861679fb04ce0cc709a6ab8105",
+      "title": "docs(traceability): add concept index, fine-grained symbol refs, and inline doc citations",
+      "url": "https://github.com/tims-SP/Cavetto/commit/3bde89fa14b7c0861679fb04ce0cc709a6ab8105",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-ANDROID-GPUI",
+        "CON-APP-GATEWAY",
+        "CON-BENCHMARK-MATRIX",
+        "CON-CI-SSH-AND-METAL-PROBE",
+        "CON-CORE-IDENTITY",
+        "CON-DESIGN-SYSTEM",
+        "CON-DEV-RUNTIME",
+        "CON-DOCS-TRACEABILITY",
+        "CON-EVIDENCE-STORE",
+        "CON-EXCHANGE-LEASE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-GPUI-UPSTREAM-PIN",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-INSTALL-TRUST",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-MOTION-ENGINE",
+        "CON-NETWORK-GATEWAY",
+        "CON-NODE-COMPAT",
+        "CON-PLATFORM-CORE",
+        "CON-PRESENTATION-MOUNT",
+        "CON-PROVIDER-TASK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCENE-MUTATION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SOLID-RENDERER",
+        "CON-SOURCE-GENERATION",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-THREE-SPACE-STORAGE",
+        "CON-UI-KIT",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-ECO-001",
+        "FTR-ECO-002",
+        "FTR-ECO-004",
+        "FTR-FRM-010",
+        "FTR-IFC-005",
+        "FTR-IFC-006",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-006",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-COVERAGE-0.1",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DOCS-CATALOG-0.1",
+        "CTR-DS-MOTION-P3",
+        "CTR-EVIDENCE-STORE",
+        "CTR-GCP-0.1",
+        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-MOTION-ARCH",
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-REMOTE-DEBUG",
+        "CTR-REPLAY-0.1",
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-TEST-RUN-0.1",
+        "CTR-UI-BACKEND-ARCH",
+        "CTR-UIK-ADAPT-0.1",
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-PRIM-0.1",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-UIK-DESIGN",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "docs/specs/capability-and-platform.md",
+        "docs/specs/dev-runtime-control-plane.md",
+        "docs/specs/devtools-and-ci-runbook.md",
+        "docs/specs/evidence-replay-and-testing.md",
+        "docs/specs/gpui-backend.md",
+        "docs/specs/motion.md",
+        "docs/specs/node-compat.md",
+        "docs/specs/runtime-and-core.md",
+        "docs/specs/scene-and-host.md",
+        "schemas/docs/0.1/catalog.schema.json",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/design-system/INTERACTION_MODEL.md"
+      ],
+      "merged_at": "2026-12-18T17:31:25Z"
+    },
+    {
+      "id": "COMMIT#299a3d3",
+      "kind": "commit",
+      "commit": "299a3d3a3aa1c7c3c602e6916b3a8bbce105109e",
+      "title": "Revert \"refactor(arch): promote L5 from dev-only tools to L5-control-plane for prod\"",
+      "url": "https://github.com/tims-SP/Cavetto/commit/299a3d3a3aa1c7c3c602e6916b3a8bbce105109e",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-DOCS-TRACEABILITY",
+        "CON-LIVE-INTERVENTION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-FRM-010",
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-PLATFORM-WEB",
+        "CMP-REDUX-DEVTOOLS-ADAPTER"
+      ],
+      "paths": [
+        "apps/settings-redux/README.md",
+        "crates/cavetto-dev-cli/Cargo.toml",
+        "crates/cavetto-dev-cli/README.md",
+        "crates/cavetto-dev-mcp/Cargo.toml",
+        "crates/cavetto-dev-mcp/README.md",
+        "crates/cavetto-dev-runtime/Cargo.toml",
+        "crates/cavetto-dev-runtime/README.md",
+        "crates/cavetto-gpui-web-host/README.md",
+        "crates/cavetto-test-sdk/Cargo.toml",
+        "crates/cavetto-test-sdk/README.md",
+        "docs/specs/dev-runtime-control-plane.md",
+        "packages/cavetto-devtools-redux/README.md"
+      ],
+      "merged_at": "2026-12-18T17:10:17Z"
+    },
+    {
+      "id": "COMMIT#fc20794",
+      "kind": "commit",
+      "commit": "fc20794cae43ad49ecb666e88270485381831fd6",
+      "title": "refactor(arch): promote L5 from dev-only tools to L5-control-plane for prod",
+      "url": "https://github.com/tims-SP/Cavetto/commit/fc20794cae43ad49ecb666e88270485381831fd6",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-DOCS-TRACEABILITY",
+        "CON-LIVE-INTERVENTION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-FRM-010",
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-PLATFORM-WEB",
+        "CMP-REDUX-DEVTOOLS-ADAPTER"
+      ],
+      "paths": [
+        "apps/settings-redux/README.md",
+        "crates/cavetto-dev-cli/Cargo.toml",
+        "crates/cavetto-dev-cli/README.md",
+        "crates/cavetto-dev-mcp/Cargo.toml",
+        "crates/cavetto-dev-mcp/README.md",
+        "crates/cavetto-dev-runtime/Cargo.toml",
+        "crates/cavetto-dev-runtime/README.md",
+        "crates/cavetto-gpui-web-host/README.md",
+        "crates/cavetto-test-sdk/Cargo.toml",
+        "crates/cavetto-test-sdk/README.md",
+        "docs/specs/dev-runtime-control-plane.md",
+        "packages/cavetto-devtools-redux/README.md"
+      ],
+      "merged_at": "2026-12-18T17:01:03Z"
+    },
+    {
+      "id": "COMMIT#d709d06",
+      "kind": "commit",
+      "commit": "d709d06c32ac705647aa74aeb4d58efaa8ad4200",
+      "title": "docs(catalog): consolidate docs into 5 roles and add full-chain --trace",
+      "url": "https://github.com/tims-SP/Cavetto/commit/d709d06c32ac705647aa74aeb4d58efaa8ad4200",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-ANDROID-GPUI",
+        "CON-APP-GATEWAY",
+        "CON-BENCHMARK-MATRIX",
+        "CON-CI-SSH-AND-METAL-PROBE",
+        "CON-CORE-IDENTITY",
+        "CON-DESIGN-SYSTEM",
+        "CON-DEV-RUNTIME",
+        "CON-DOCS-TRACEABILITY",
+        "CON-EVIDENCE-STORE",
+        "CON-EXCHANGE-LEASE",
+        "CON-FOUNDATION-SLICE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-GPUI-UPSTREAM-PIN",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-INSTALL-TRUST",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-MOTION-ENGINE",
+        "CON-NETWORK-GATEWAY",
+        "CON-NODE-API-LEDGER",
+        "CON-NODE-COMPAT",
+        "CON-PLATFORM-CORE",
+        "CON-PRESENTATION-MOUNT",
+        "CON-PROVIDER-TASK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCENE-MUTATION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SOLID-RENDERER",
+        "CON-SOURCE-GENERATION",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-THREE-SPACE-STORAGE",
+        "CON-UI-KIT",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-ECO-003",
+        "FTR-ECO-004",
+        "FTR-FRM-001",
+        "FTR-FRM-004",
+        "FTR-FRM-009",
+        "FTR-FRM-010",
+        "FTR-IFC-005",
+        "FTR-IFC-006",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-PLT-005",
+        "FTR-SCN-002",
+        "FTR-SCN-006",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-APP-UPDATE-0.1",
+        "CTR-COVERAGE-0.1",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DOCS-CATALOG-0.1",
+        "CTR-DS-MOTION-P3",
+        "CTR-EVIDENCE-STORE",
+        "CTR-GCP-0.1",
+        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-MOTION-ARCH",
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-REMOTE-DEBUG",
+        "CTR-REPLAY-0.1",
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-TEST-RUN-0.1",
+        "CTR-UI-BACKEND-ARCH",
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-PRIM-0.1",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UIK-DESIGN",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "docs/specs/capability-and-platform.md",
+        "docs/specs/dev-runtime-control-plane.md",
+        "docs/specs/devtools-and-ci-runbook.md",
+        "docs/specs/evidence-replay-and-testing.md",
+        "docs/specs/gpui-backend.md",
+        "docs/specs/motion.md",
+        "docs/specs/node-api-ledger.md",
+        "docs/specs/node-compat.md",
+        "docs/specs/runtime-and-core.md",
+        "docs/specs/scene-and-host.md",
+        "schemas/docs/0.1/catalog.schema.json",
+        "AGENTS.md"
+      ],
+      "merged_at": "2026-12-18T15:31:20Z"
+    },
+    {
+      "id": "COMMIT#3669400",
+      "kind": "commit",
+      "commit": "3669400d98f52994c06277ab9ce74768883e6b34",
+      "title": "docs(agents): 补充开发工具摩擦与新功能 Issue 反馈规则",
+      "url": "https://github.com/tims-SP/Cavetto/commit/3669400d98f52994c06277ab9ce74768883e6b34",
+      "domains": [
+        "DOM-DEV",
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "AGENTS.md",
+        ".github/ISSUE_TEMPLATE/devtools-feedback.md"
+      ],
+      "merged_at": "2026-12-18T14:33:45Z"
+    },
+    {
+      "id": "COMMIT#bf67b86",
+      "kind": "commit",
+      "commit": "bf67b8622f45016e559c03e81a28b0a7045a7863",
+      "title": "docs(agents): 重构 AGENTS.md 为宏观架构与熵控制单一入口",
+      "url": "https://github.com/tims-SP/Cavetto/commit/bf67b8622f45016e559c03e81a28b0a7045a7863",
+      "domains": [
+        "DOM-DEV",
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "AGENTS.md",
+        "tools/tests/test_agents_md.py"
+      ],
+      "merged_at": "2026-12-18T14:26:51Z"
+    },
+    {
+      "id": "PR#166",
+      "kind": "pr",
+      "commit": "6d859256268f123bf2fc2b8235a2a3b5acc14ab1",
+      "title": "fix(bench): drop cached iOS mozjs build dir before source build",
+      "url": "https://github.com/tims-SP/Cavetto/pull/166",
+      "domains": [
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "tools/bench/run-ios-bench.py"
+      ],
+      "pr_number": 166,
+      "merged_at": "2026-12-18T12:18:05Z"
+    },
+    {
+      "id": "PR#165",
+      "kind": "pr",
+      "commit": "6b2ff6aa1fd33d409dfbdc87d6ecdb0ce94927e5",
+      "title": "chore(perf): refresh 6-platform Solid baseline after SpiderMonkey migration",
+      "url": "https://github.com/tims-SP/Cavetto/pull/165",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "benchmarks/results/PERFORMANCE_REPORT.md",
+        "benchmarks/results/perf-baseline.json"
+      ],
+      "pr_number": 165,
+      "merged_at": "2026-12-18T12:00:32Z"
+    },
+    {
+      "id": "PR#164",
+      "kind": "pr",
+      "commit": "d6e384a337e0bd1780ec5e12d08d8372c0a719fb",
+      "title": "fix(bench): restore Android and iOS release benchmark builds",
+      "url": "https://github.com/tims-SP/Cavetto/pull/164",
+      "domains": [
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "tools/bench/run-android-bench.py",
+        "tools/bench/run-ios-bench.py"
+      ],
+      "pr_number": 164,
+      "merged_at": "2026-12-18T10:59:59Z"
+    },
+    {
+      "id": "PR#163",
+      "kind": "pr",
+      "commit": "62bc57e6d5bb65737b4a0f7984c5e89874c5f08f",
+      "title": "fix(renderer): gate extended visual goldens to recorded platforms",
+      "url": "https://github.com/tims-SP/Cavetto/pull/163",
+      "domains": [
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-GPUI-HOST-RENDERER",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-OBS-004",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-TST-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs"
+      ],
+      "pr_number": 163,
+      "merged_at": "2026-12-18T03:59:17Z"
+    },
+    {
+      "id": "PR#128",
+      "kind": "pr",
+      "commit": "1a64d25a8220126c7cff46221c5dfaa859799070",
+      "title": "feat(foundation): resolve JS host providers through Core dependencies",
+      "url": "https://github.com/tims-SP/Cavetto/pull/128",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-FOUNDATION",
+        "CMP-FOUNDATION-APPS",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-foundation-host/src/lib.rs",
+        "docs/CORE_VERIFICATION.zh-CN.md"
+      ],
+      "pr_number": 128,
+      "merged_at": "2026-12-18T02:40:07Z"
+    },
+    {
+      "id": "PR#129",
+      "kind": "pr",
+      "commit": "c4a4dea7d8ab2d4d942b6b8ae86e2cfc7150dcaa",
+      "title": "docs(responsiveness): audit current SpiderMonkey Host evidence",
+      "url": "https://github.com/tims-SP/Cavetto/pull/129",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-FOUNDATION",
+        "CMP-FOUNDATION-APPS",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-foundation-host/src/lib.rs",
+        "docs/CORE_VERIFICATION.zh-CN.md",
+        "docs/RESPONSIVENESS_IMPLEMENTATION.md"
+      ],
+      "pr_number": 129,
+      "merged_at": "2026-12-17T23:27:52Z"
+    },
+    {
+      "id": "PR#143",
+      "kind": "pr",
+      "commit": "4410c7ec36d673a4766c301bee55dfbd62327853",
+      "title": "refactor(platform-core): type OS authorization errors (P17.4)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/143",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-PLATFORM-CORE"
+      ],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-004"
+      ],
+      "contracts": [
+        "CTR-PLATFORM-INTEGRATION-ARCH"
+      ],
+      "components": [
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-PLATFORM-CORE"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/src/native_hosts.rs",
+        "crates/cavetto-platform-core/Cargo.toml",
+        "crates/cavetto-platform-core/src/lib.rs",
+        "crates/cavetto-platform-core/src/permission.rs"
+      ],
+      "pr_number": 143,
+      "merged_at": "2026-12-17T23:05:57Z"
+    },
+    {
+      "id": "PR#144",
+      "kind": "pr",
+      "commit": "cef0e334596ab08c008a5fd03790048637e3e84d",
+      "title": "fix(evidence-store): remove non-test unwraps in persistence paths (P11 slice)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/144",
+      "domains": [
+        "DOM-OBS"
+      ],
+      "concepts": [
+        "CON-EVIDENCE-STORE"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-SPAN-0.1",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "components": [
+        "CMP-EVIDENCE-STORE"
+      ],
+      "paths": [
+        "crates/cavetto-evidence-store/src/store.rs"
+      ],
+      "pr_number": 144,
+      "merged_at": "2026-12-17T23:00:25Z"
+    },
+    {
+      "id": "PR#142",
+      "kind": "pr",
+      "commit": "d46e30cbcd921514b81e9a4d05419b1ce1b9a035",
+      "title": "refactor(motion): type public errors with MotionError (P17.3)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/142",
+      "domains": [
+        "DOM-FRM",
+        "DOM-SCN",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-MOTION-ENGINE"
+      ],
+      "features": [
+        "FTR-SCN-005",
+        "FTR-SCN-006"
+      ],
+      "contracts": [
+        "CTR-DS-MOTION-P3",
+        "CTR-MOTION-ARCH"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-MOTION-ENGINE"
+      ],
+      "paths": [
+        "crates/cavetto-motion/Cargo.toml",
+        "crates/cavetto-motion/src/domain.rs",
+        "crates/cavetto-motion/src/error.rs",
+        "crates/cavetto-motion/src/lib.rs",
+        "crates/cavetto-motion/src/mixer.rs",
+        "crates/cavetto-motion/src/solver.rs",
+        "crates/cavetto-motion/src/tokens.rs",
+        "crates/cavetto-motion/src/value.rs"
+      ],
+      "pr_number": 142,
+      "merged_at": "2026-12-17T22:37:02Z"
+    },
+    {
+      "id": "PR#161",
+      "kind": "pr",
+      "commit": "fbe81e95ffba89fa2b1f24ea5e5176e4a38bdbed",
+      "title": "docs(runtime): record WASI worker scope debugger boundary decision (#57)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/161",
+      "domains": [
+        "DOM-FRM",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-FRM-010"
+      ],
+      "contracts": [
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "docs/WASI_WORKER_SCOPE_DEBUG_BOUNDARY.md",
+        "docs/product/catalog.json"
+      ],
+      "pr_number": 161,
+      "merged_at": "2026-12-17T22:14:13Z"
+    },
+    {
+      "id": "PR#159",
+      "kind": "pr",
+      "commit": "235ff1f7e9bf312c4f3b9e02b4fd4a3afc780f0a",
+      "title": "docs(node-compat): reconcile remaining scope with R8.2-R8.5 implementation",
+      "url": "https://github.com/tims-SP/Cavetto/pull/159",
+      "domains": [
+        "DOM-DEV",
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "tools/node-compat/README.md"
+      ],
+      "pr_number": 159,
+      "merged_at": "2026-12-17T22:05:01Z"
+    },
+    {
+      "id": "PR#160",
+      "kind": "pr",
+      "commit": "a119321a2a074f663976e43f28389fd5e3477429",
+      "title": "docs(catalog): 清理现役条目里的 Hermes 残留表述并扩展现役引擎命名校验",
+      "url": "https://github.com/tims-SP/Cavetto/pull/160",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/product/catalog.json",
+        "tools/docs_catalog.py",
+        "tools/tests/test_docs_catalog.py"
+      ],
+      "pr_number": 160,
+      "merged_at": "2026-12-17T21:04:23Z"
+    },
+    {
+      "id": "PR#158",
+      "kind": "pr",
+      "commit": "c395cff83314e9c237fd82a2d43feda92fb57173",
+      "title": "docs(runtime): record SpiderMonkey prebuilt release verification witness (#57)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/158",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-FRM-010"
+      ],
+      "contracts": [],
+      "components": [],
+      "paths": [
+        "docs/evidence/sm5-release-verification.md",
+        "docs/product/catalog.json"
+      ],
+      "pr_number": 158,
+      "merged_at": "2026-12-17T20:29:35Z"
+    },
+    {
+      "id": "PR#146",
+      "kind": "pr",
+      "commit": "b8719a5e48570b93bab8c141cc7cc203eeb05db1",
+      "title": "refactor(capability-gateway): type permission errors (P17.5)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/146",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-APP-GATEWAY",
+        "CON-DEV-RUNTIME",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-NETWORK-GATEWAY",
+        "CON-PLATFORM-CORE",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/Cargo.toml",
+        "crates/cavetto-capability-gateway/src/app_gateway.rs",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/network.rs",
+        "crates/cavetto-capability-gateway/src/permission.rs",
+        "crates/cavetto-capability-gateway/src/providers.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs"
+      ],
+      "pr_number": 146,
+      "merged_at": "2026-12-17T20:27:21Z"
+    },
+    {
+      "id": "PR#141",
+      "kind": "pr",
+      "commit": "b353f374fd402fb5e78532ef55bbd5eef3ba985c",
+      "title": "refactor(install): type public errors with thiserror (P17.2)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/141",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-EXCHANGE-LEASE",
+        "CON-INSTALL-TRUST"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "components": [
+        "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-core/src/install.rs",
+        "crates/cavetto-core/src/package.rs",
+        "crates/cavetto-install/Cargo.toml",
+        "crates/cavetto-install/src/foundation/mod.rs",
+        "crates/cavetto-install/src/foundation/registry.rs",
+        "crates/cavetto-install/src/lib.rs"
+      ],
+      "pr_number": 141,
+      "merged_at": "2026-12-17T20:27:15Z"
+    },
+    {
+      "id": "PR#152",
+      "kind": "pr",
+      "commit": "e112671768e4417233fcbdbc19265441d76259a7",
+      "title": "fix(debugger): refresh paused snapshot scopes and cover variable write boundaries (#57)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/152",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-SCOPE-DEBUGGER",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE"
+      ],
+      "features": [
+        "FTR-DEV-005",
+        "FTR-FRM-010",
+        "FTR-IFC-003",
+        "FTR-PLT-001"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/src/debugger_inspector.js",
+        "crates/cavetto-spidermonkey/tests/runtime.rs"
+      ],
+      "pr_number": 152,
+      "merged_at": "2026-12-17T20:10:23Z"
+    },
+    {
+      "id": "PR#150",
+      "kind": "pr",
+      "commit": "5af16239302545f48a3205571624bc45622742a7",
+      "title": "feat(node-compat): encrypted PKCS#8 PEM/DER keys with PBES2 PBKDF2-SHA256 (R8.5 partial)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/150",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-NODE-API-LEDGER"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/Cargo.toml",
+        "crates/cavetto-spidermonkey/src/node_asymmetric.rs",
+        "crates/cavetto-spidermonkey/src/node_crypto.rs",
+        "crates/cavetto-spidermonkey/tests/node_crypto.rs",
+        "docs/NODE_API_LEDGER.md",
+        "docs/evidence/node-api-ledger.json",
+        "docs/evidence/node-r85-encrypted-pkcs8.json",
+        "tools/node-compat/README.md",
+        "tools/node-compat/api-ledger-policy.json",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/crypto-asymmetric.cjs",
+        "tools/node-compat/r82-rsa-workload.cjs"
+      ],
+      "pr_number": 150,
+      "merged_at": "2026-12-17T18:03:04Z"
+    },
+    {
+      "id": "PR#145",
+      "kind": "pr",
+      "commit": "e7c797dafc43cdd07dd174aeeb30718f3cb45059",
+      "title": "fix(dev-runtime): surface UNSUPPORTED_CAPABILITY for WASI scope debugger boundaries (#57)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/145",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-LIVE-DEV-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER"
+      ],
+      "paths": [
+        "crates/cavetto-dev-runtime/src/lib.rs"
+      ],
+      "pr_number": 145,
+      "merged_at": "2026-12-17T18:02:59Z"
+    },
+    {
+      "id": "PR#135",
+      "kind": "pr",
+      "commit": "ea709bab21826b98a1f7e6a6e948a08edd0104f0",
+      "title": "test(renderer): add Linux PNG goldens for gradient, shadow, text mode and custom text (#61)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/135",
+      "domains": [
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-GPUI-HOST-RENDERER",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-OBS-004",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-TST-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md",
+        "tests/visual/settings/golden/linux/box-shadow.png",
+        "tests/visual/settings/golden/linux/custom-paint-text.png",
+        "tests/visual/settings/golden/linux/linear-gradient.png",
+        "tests/visual/settings/golden/linux/manifest.json",
+        "tests/visual/settings/golden/linux/root-text-mode.png"
+      ],
+      "pr_number": 135,
+      "merged_at": "2026-12-17T18:02:54Z"
+    },
+    {
+      "id": "PR#156",
+      "kind": "pr",
+      "commit": "ce5ce4c669aa35e9195a0172d36e537500a16cd9",
+      "title": "ci: 控制 Rust 缓存配额并仅在 main 保存缓存",
+      "url": "https://github.com/tims-SP/Cavetto/pull/156",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-FRM-004",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-UIK-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/cavetto-core-target.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-performance-suite.yml"
+      ],
+      "pr_number": 156,
+      "merged_at": "2026-12-17T17:00:43Z"
+    },
+    {
+      "id": "PR#155",
+      "kind": "pr",
+      "commit": "31909800d7293b4bf9f059aedc770ac5c7c6818c",
+      "title": "ci: 精简 PR 触发与作业并补齐核心验收缓存",
+      "url": "https://github.com/tims-SP/Cavetto/pull/155",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-FRM-004",
+        "FTR-IFC-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-UIK-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/cavetto-core-acceptance.yml",
+        ".github/workflows/cavetto-core-target.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-performance-suite.yml",
+        ".github/workflows/docs-catalog-check.yml"
+      ],
+      "pr_number": 155,
+      "merged_at": "2026-12-17T16:39:47Z"
+    },
+    {
+      "id": "PR#154",
+      "kind": "pr",
+      "commit": "f70369d2919b9036729e4d36d396a4e55ee80996",
+      "title": "feat(web): 抽出浏览器适配器并补 Firefox/WebKit 分级结果",
+      "url": "https://github.com/tims-SP/Cavetto/pull/154",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX"
+      ],
+      "features": [
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-004",
+        "FTR-INP-001",
+        "FTR-INP-004",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "docs/CORE_VERIFICATION.zh-CN.md",
+        "docs/evidence/web-preview-e2e-local.json",
+        "tools/collect_standard_baseline.py",
+        "tools/e2e/browser_launcher.py",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/webkit_driver.py",
+        "tools/tests/test_browser_metrics.py",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        "platforms/web/cavetto-web-runtime.js"
+      ],
+      "pr_number": 154,
+      "merged_at": "2026-12-17T15:54:19Z"
+    },
+    {
+      "id": "PR#153",
+      "kind": "pr",
+      "commit": "b8f2b374a64f84b7ea6fcc8995fc4804e6bc2254",
+      "title": "feat(web): 为 Web Preview 报告首帧耗时与浏览器内存指标",
+      "url": "https://github.com/tims-SP/Cavetto/pull/153",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX"
+      ],
+      "features": [
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-INP-001",
+        "FTR-INP-004",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "docs/CORE_VERIFICATION.zh-CN.md",
+        "tools/collect_standard_baseline.py",
+        "tools/e2e/browser_metrics.py",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/tests/test_browser_metrics.py",
+        "platforms/web/cavetto-web-runtime.js"
+      ],
+      "pr_number": 153,
+      "merged_at": "2026-12-17T14:48:19Z"
+    },
+    {
+      "id": "PR#151",
+      "kind": "pr",
+      "commit": "b3101fbe8fb13c0eab0b247a1985a7b40463aa3f",
+      "title": "docs(verification): 补全 Web Preview 本地构建与真机 e2e 复现路径",
+      "url": "https://github.com/tims-SP/Cavetto/pull/151",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "docs/CORE_VERIFICATION.zh-CN.md",
+        "docs/evidence/web-preview-e2e-local.json"
+      ],
+      "pr_number": 151,
+      "merged_at": "2026-12-17T14:03:35Z"
+    },
+    {
+      "id": "PR#148",
+      "kind": "pr",
+      "commit": "54132fd02eda385589eccb626128a914f822778d",
+      "title": "test(web): CI 校验 Web Preview wasm 导出与浏览器运行时导入一致",
+      "url": "https://github.com/tims-SP/Cavetto/pull/148",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-FRM-004",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-UIK-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/verify-web-abi.mjs",
+        ".github/workflows/cavetto-core-acceptance.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
+      ],
+      "pr_number": 148,
+      "merged_at": "2026-12-17T14:02:32Z"
+    },
+    {
+      "id": "PR#149",
+      "kind": "pr",
+      "commit": "ddbfbd0b8b53238cfd43fd4b5fa3232d813a077c",
+      "title": "docs(catalog): 清理合同与特性里的退役引擎命名",
+      "url": "https://github.com/tims-SP/Cavetto/pull/149",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/product/catalog.json",
+        "docs/product/domains/input-events.md",
+        "docs/product/feature-catalog.md"
+      ],
+      "pr_number": 149,
+      "merged_at": "2026-12-17T14:01:58Z"
+    },
+    {
+      "id": "PR#147",
+      "kind": "pr",
+      "commit": "832113a6af1aae24820ba21026cea058689c9a9c",
+      "title": "docs(web): Web Preview 台账与文案对齐 SpiderMonkey 收敛",
+      "url": "https://github.com/tims-SP/Cavetto/pull/147",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-DEV-006",
+        "FTR-IFC-006",
+        "FTR-PLT-004"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/docs_catalog.py",
+        "tools/tests/test_docs_catalog.py",
+        "platforms/web/cavetto-web-runtime.js",
+        "platforms/web/verify-cavetto-canvas.py"
+      ],
+      "pr_number": 147,
+      "merged_at": "2026-12-17T13:53:41Z"
+    },
+    {
+      "id": "PR#139",
+      "kind": "pr",
+      "commit": "300075f21276d65250cc7d9c1fd998bfb9f74e6e",
+      "title": "docs(spidermonkey): document SAFETY invariants in core runtime and debugger example (P09b)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/139",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-STENCIL-CACHE"
+      ],
+      "features": [
+        "FTR-FRM-010"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/examples/debugger.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
+      ],
+      "pr_number": 139,
+      "merged_at": "2026-12-17T13:53:10Z"
+    },
+    {
+      "id": "PR#132",
+      "kind": "pr",
+      "commit": "652b59a0e574b4a0d155328e31d809ab316b3807",
+      "title": "feat(renderer): add reusable RenderTarget and texture sampling contract (#61)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/132",
+      "domains": [
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-GPUI-COMPOSITOR",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-OBS-004",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
+        "crates/cavetto-gpui-host-renderer/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/render_target.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md"
+      ],
+      "pr_number": 132,
+      "merged_at": "2026-12-17T13:43:11Z"
+    },
+    {
+      "id": "PR#137",
+      "kind": "pr",
+      "commit": "27b1a701dc9403fb9109f8ff2be1450758b36404",
+      "title": "feat(node-compat): add ECDH P-256/P-384 and X25519 key agreement (R8.3)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/137",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-NODE-API-LEDGER",
+        "CON-STENCIL-CACHE"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/Cargo.toml",
+        "crates/cavetto-spidermonkey/src/node_asymmetric.rs",
+        "crates/cavetto-spidermonkey/src/node_crypto.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "crates/cavetto-spidermonkey/tests/node_crypto.rs",
+        "docs/NODE_API_LEDGER.md",
+        "docs/evidence/node-api-ledger.json",
+        "docs/evidence/node-r83-ecdh.json",
+        "tools/node-compat/README.md",
+        "tools/node-compat/api-ledger-policy.json",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/crypto-asymmetric.cjs"
+      ],
+      "pr_number": 137,
+      "merged_at": "2026-12-17T13:42:12Z"
+    },
+    {
+      "id": "PR#138",
+      "kind": "pr",
+      "commit": "6027af0d908578b87b2dcdac390cbf8780e9512d",
+      "title": "docs(spidermonkey): add SAFETY comments for async context, stencil, native and worker (P09a)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/138",
+      "domains": [
+        "DOM-FRM",
+        "DOM-INP"
+      ],
+      "concepts": [
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-INP-001"
+      ],
+      "contracts": [
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/async_context.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs",
+        "crates/cavetto-spidermonkey/src/stencil.rs"
+      ],
+      "pr_number": 138,
+      "merged_at": "2026-12-17T13:34:09Z"
+    },
+    {
+      "id": "PR#130",
+      "kind": "pr",
+      "commit": "25ed3f9ab6537204f5208844124558078693e325",
+      "title": "docs(rust): add SAFETY comments to non-SpiderMonkey unsafe (P10)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/130",
+      "domains": [
+        "DOM-PLT",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE"
+      ],
+      "paths": [
+        "crates/cavetto-bench-android/src/lib.rs",
+        "crates/cavetto-bench-core/src/lib.rs",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-gpui-android-backend/src/android/window.rs"
+      ],
+      "pr_number": 130,
+      "merged_at": "2026-12-17T12:32:12Z"
+    },
+    {
+      "id": "PR#133",
+      "kind": "pr",
+      "commit": "1069f22ddd509d2bfc51f7a3d7d9c80d051ba316",
+      "title": "test(spidermonkey): cover paused VM snapshot and variable write in live debugger (#57)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/133",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-SCOPE-DEBUGGER",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE"
+      ],
+      "features": [
+        "FTR-DEV-005",
+        "FTR-FRM-010",
+        "FTR-IFC-003",
+        "FTR-PLT-001"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/tests/runtime.rs",
+        "docs/product/catalog.json"
+      ],
+      "pr_number": 133,
+      "merged_at": "2026-12-17T12:26:41Z"
+    },
+    {
+      "id": "PR#140",
+      "kind": "pr",
+      "commit": "298e71992323a4547b6416aad56ae832e333b166",
+      "title": "docs(rust): codify Zed-style error handling rules (P17.1)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/140",
+      "domains": [
+        "DOM-DEV",
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/RUST_STYLE.md"
+      ],
+      "pr_number": 140,
+      "merged_at": "2026-12-17T12:06:57Z"
+    },
+    {
+      "id": "PR#134",
+      "kind": "pr",
+      "commit": "a09e5d90a1a14d4ae4feae3f02dbf8917b55884f",
+      "title": "docs(node-compat): record pinned Node v24.24.0 official cohort and Stage A evidence (#59)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/134",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-NODE-API-LEDGER"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [],
+      "paths": [
+        "docs/NODE_API_LEDGER.md",
+        "docs/evidence/node-api-ledger.json",
+        "docs/evidence/node-official-baseline-v24.24.0.json",
+        "docs/evidence/node-r82-rsa.json",
+        "docs/evidence/node-stage-a-local.json"
+      ],
+      "pr_number": 134,
+      "merged_at": "2026-12-17T11:38:34Z"
+    },
+    {
+      "id": "PR#122",
+      "kind": "pr",
+      "commit": "ef30d0d1b0c25311faa34126ce69b61b1492066a",
+      "title": "feat(renderer): allow one custom-paint path command to fill and stroke together",
+      "url": "https://github.com/tims-SP/Cavetto/pull/122",
+      "domains": [
+        "DOM-ECO",
+        "DOM-INP",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE"
+      ],
+      "features": [
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md",
+        "platforms/web/cavetto-foundation.js"
+      ],
+      "pr_number": 122,
+      "merged_at": "2026-12-17T11:38:28Z"
+    },
+    {
+      "id": "PR#131",
+      "kind": "pr",
+      "commit": "26d1d2d8335f849fd6f5968697ea3d7f03ef2da3",
+      "title": "feat(node-compat): add scrypt and WebCrypto HKDF deriveBits/deriveKey (R8.4)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/131",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-STENCIL-CACHE"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/Cargo.toml",
+        "crates/cavetto-spidermonkey/src/node_crypto.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "crates/cavetto-spidermonkey/tests/node_crypto.rs",
+        "docs/evidence/node-r84-scrypt-hkdf.json",
+        "tools/node-compat/api-ledger-policy.json",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/crypto.cjs",
+        "tools/node-compat/r84-scrypt-hkdf.cjs"
+      ],
+      "pr_number": 131,
+      "merged_at": "2026-12-17T11:16:13Z"
+    },
+    {
+      "id": "PR#119",
+      "kind": "pr",
+      "commit": "54c37bcaf5263fb4f35f6605f49a15919716c950",
+      "title": "feat(node-compat): RSA-OAEP, WebCrypto RSA-OAEP, RSA keygen, RSA-PSS params and JOSE interop (R8.2.1–R8.2.5/R8.2.8)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/119",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-STENCIL-CACHE",
+        "CON-WASI-WORKER"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-FOUNDATION-APPS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/Cargo.toml",
+        "crates/cavetto-spidermonkey/src/node_asymmetric.rs",
+        "crates/cavetto-spidermonkey/src/node_crypto.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs",
+        "crates/cavetto-spidermonkey/tests/node_crypto.rs",
+        "docs/evidence/node-r82-rsa.json",
+        "tools/node-compat/api-ledger-policy.json",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/crypto-asymmetric.cjs",
+        "tools/node-compat/crypto.cjs",
+        "tools/node-compat/r82-rsa-workload.cjs"
+      ],
+      "pr_number": 119,
+      "merged_at": "2026-12-17T10:27:32Z"
+    },
+    {
+      "id": "PR#110",
+      "kind": "pr",
+      "commit": "982f569e7769abcb4ac1d5a5dd6bda91b80fc19f",
+      "title": "feat(node-compat): Stage A acceptance entry, predeclared cohorts and unified evidence format",
+      "url": "https://github.com/tims-SP/Cavetto/pull/110",
+      "domains": [
+        "DOM-ECO",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-FOUNDATION-APPS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md",
+        "docs/evidence/node-stage-a-local.json",
+        "tools/node-compat/README.md",
+        "tools/node-compat/evidence-schema.json",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/run-stage-a.py",
+        "tools/node-compat/validate-evidence.py",
+        "tools/tests/test_node_stage_a.py",
+        "platforms/web/cavetto-foundation.js"
+      ],
+      "pr_number": 110,
+      "merged_at": "2026-12-17T10:27:07Z"
+    },
+    {
+      "id": "PR#125",
+      "kind": "pr",
+      "commit": "afbbdce740f7c4e7394ff0c1fa024f8c9d0bbc50",
+      "title": "feat(debugger): wire paused VM snapshot and frame variable writes through DevHost (#57)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/125",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-CAP-002",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CLI-MCP-SDK",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/intervention.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/protocol.rs"
+      ],
+      "pr_number": 125,
+      "merged_at": "2026-12-17T10:26:35Z"
+    },
+    {
+      "id": "PR#118",
+      "kind": "pr",
+      "commit": "4323f962993c185c9d15e88d4172fdf7e158ee3a",
+      "title": "fix(core): preserve live provider capture across shell switch",
+      "url": "https://github.com/tims-SP/Cavetto/pull/118",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-PRESENTATION-MOUNT"
+      ],
+      "features": [
+        "FTR-ECO-001",
+        "FTR-ECO-003"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "components": [
+        "CMP-CAVETTO-CORE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-core/src/presentation.rs",
+        "docs/CORE_VERIFICATION.zh-CN.md"
+      ],
+      "pr_number": 118,
+      "merged_at": "2026-12-17T03:13:43Z"
+    },
+    {
+      "id": "PR#126",
+      "kind": "pr",
+      "commit": "d479321a75b465aedd0e118266d10e4cc3ff9d0e",
+      "title": "style(rust): route dev-host worker errors to shared telemetry (P08)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/126",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-LIVE-INTERVENTION"
+      ],
+      "features": [
+        "FTR-DEV-005",
+        "FTR-DEV-007",
+        "FTR-DEV-009",
+        "FTR-INP-001"
+      ],
+      "contracts": [
+        "CTR-LIVE-DEV-0.1",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-UI-MUTATION"
+      ],
+      "paths": [
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs"
+      ],
+      "pr_number": 126,
+      "merged_at": "2026-12-17T03:05:31Z"
+    },
+    {
+      "id": "PR#121",
+      "kind": "pr",
+      "commit": "cbceee873ab2762e1ccf96dfa1eb666546d05bdd",
+      "title": "fix(web): pre-create and retry OPFS folder/file handles during save",
+      "url": "https://github.com/tims-SP/Cavetto/pull/121",
+      "domains": [
+        "DOM-ECO",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-FOUNDATION-APPS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "platforms/web/cavetto-foundation.js"
+      ],
+      "pr_number": 121,
+      "merged_at": "2026-12-17T02:54:50Z"
+    },
+    {
+      "id": "PR#124",
+      "kind": "pr",
+      "commit": "22962e6e813ad633cbac308a8de3b6d502c09341",
+      "title": "style(rust): explicit re-exports for six crates (P07)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/124",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-002",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-LIVE-DEV-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-EVIDENCE-STORE",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-MOBILE"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-evidence-store/src/lib.rs",
+        "crates/cavetto-gpui-android-backend/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/lib.rs",
+        "crates/cavetto-platform-core/src/lib.rs"
+      ],
+      "pr_number": 124,
+      "merged_at": "2026-12-17T02:32:25Z"
+    },
+    {
+      "id": "PR#113",
+      "kind": "pr",
+      "commit": "e9a89df39f71f4dc3cbf9c1a6874f370c9c365f7",
+      "title": "feat(runtime): SM5 paused VM snapshot and frame scope variable writes",
+      "url": "https://github.com/tims-SP/Cavetto/pull/113",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-SCOPE-DEBUGGER"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-REMOTE-DEBUG",
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY"
+      ],
+      "paths": [
+        "crates/cavetto-spidermonkey/src/debug.rs",
+        "crates/cavetto-spidermonkey/src/debugger_inspector.js",
+        "crates/cavetto-spidermonkey/src/node_files.rs"
+      ],
+      "pr_number": 113,
+      "merged_at": "2026-12-17T02:20:18Z"
+    },
+    {
+      "id": "PR#123",
+      "kind": "pr",
+      "commit": "696c13db00c70c726eb8543a108c5b1902efd4e8",
+      "title": "style(ts): consolidate JSX types into renderer package (P06)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/123",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-FOUNDATION-APPS",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "apps/foundation/README.md",
+        "apps/foundation/jsx.d.ts",
+        "apps/settings-redux/README.md",
+        "apps/settings-redux/jsx.d.ts",
+        "apps/settings-solid/README.md",
+        "apps/settings-solid/jsx.d.ts",
+        "apps/solid/README.md",
+        "apps/solid/jsx.d.ts",
+        "apps/uikit-showcase/README.md",
+        "apps/uikit-showcase/jsx.d.ts",
+        "packages/ui-kit/solid/collections.tsx",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md"
+      ],
+      "pr_number": 123,
+      "merged_at": "2026-12-17T02:08:10Z"
+    },
+    {
+      "id": "PR#120",
+      "kind": "pr",
+      "commit": "acebb61236cb11083a399f011d28b1075159c1b4",
+      "title": "style(ts): explicit entry re-exports and TS hygiene cleanup (P05)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/120",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [
+        "FTR-DEV-006",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-FRM-004",
+        "FTR-INP-003",
+        "FTR-PLT-004",
+        "FTR-TST-007",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SHARED-SCENE",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "apps/solid/solid-renderer.js",
+        "packages/ui-kit/solid/base.jsx",
+        "packages/ui-kit/solid/collections.jsx",
+        "packages/ui-kit/solid/companions.jsx",
+        "packages/ui-kit/solid/companions.tsx",
+        "packages/ui-kit/solid/data_content.jsx",
+        "packages/ui-kit/solid/index.js",
+        "packages/ui-kit/solid/index.jsx",
+        "packages/ui-kit/solid/inputs.jsx",
+        "packages/ui-kit/solid/motion.jsx",
+        "packages/ui-kit/solid/overlays.jsx",
+        "packages/ui-kit/tokens.js"
+      ],
+      "pr_number": 120,
+      "merged_at": "2026-12-17T01:47:21Z"
+    },
+    {
+      "id": "PR#102",
+      "kind": "pr",
+      "commit": "4398187c4cad235abd5635b5f40ac6f6081f12ea",
+      "title": "feat(render): map custom paint path stroke options and cubic curves",
+      "url": "https://github.com/tims-SP/Cavetto/pull/102",
+      "domains": [
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-SCENE-MUTATION",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-OBS-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-scene-mutation/src/lib.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md"
+      ],
+      "pr_number": 102,
+      "merged_at": "2026-12-17T01:47:16Z"
+    },
+    {
+      "id": "PR#117",
+      "kind": "pr",
+      "commit": "b4156101d69543769ff12b5f11ec1ab0f51295e3",
+      "title": "style(ts): clear explicit any in cavetto-test-sdk and align tests (P04)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/117",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-TEST-CONTROL"
+      ],
+      "features": [
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-007",
+        "FTR-PLT-004",
+        "FTR-SCN-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-DEV-SCENARIO-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "paths": [
+        "packages/cavetto-test-sdk/index.d.ts",
+        "packages/cavetto-test-sdk/index.mjs",
+        "packages/cavetto-test-sdk/src/index.ts",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts",
+        "tests/ts/run-runtime-suite.ts",
+        "tests/ts/run-sdk-r1-contract.ts"
+      ],
+      "pr_number": 117,
+      "merged_at": "2026-12-17T01:27:10Z"
+    },
+    {
+      "id": "PR#115",
+      "kind": "pr",
+      "commit": "d37cc7c9517757c7b4913e9ac71f3a9b9f6278e3",
+      "title": "style(rust): 清零 clippy 基线警告（审计批次 02）",
+      "url": "https://github.com/tims-SP/Cavetto/pull/115",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-APP-GATEWAY",
+        "CON-DEV-RUNTIME",
+        "CON-EVIDENCE-STORE",
+        "CON-FOUNDATION-SLICE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003"
+      ],
+      "contracts": [
+        "CTR-AGENT-OP-0.2",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-SPAN-0.1",
+        "CTR-EVIDENCE-STORE",
+        "CTR-GCP-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-REPLAY-0.1",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-EVENT-BRIDGE",
+        "CMP-EVIDENCE-STORE",
+        "CMP-FOUNDATION",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-WEB",
+        "CMP-UI-MUTATION"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/src/permission.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/diagnostics.rs",
+        "crates/cavetto-dev-runtime/src/intervention.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/operations.rs",
+        "crates/cavetto-dev-runtime/src/recording.rs",
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-evidence-store/src/store.rs",
+        "crates/cavetto-foundation-host/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs"
+      ],
+      "pr_number": 115,
+      "merged_at": "2026-12-17T01:07:01Z"
+    },
+    {
+      "id": "PR#114",
+      "kind": "pr",
+      "commit": "676a42fbe253fab9b5c4644aa1ff505e08e06061",
+      "title": "style(rust): 无 reason 的 #[allow] 转 #[expect(..., reason)]（审计批次 03）",
+      "url": "https://github.com/tims-SP/Cavetto/pull/114",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-LIVE-INTERVENTION",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCOPE-DEBUGGER",
+        "CON-TEST-CONTROL"
+      ],
+      "features": [
+        "FTR-CAP-002",
+        "FTR-DEV-005",
+        "FTR-IFC-001",
+        "FTR-IFC-003",
+        "FTR-IFC-007",
+        "FTR-TST-005"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-COVERAGE-0.1",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-REMOTE-DEBUG",
+        "CTR-REPLAY-0.1",
+        "CTR-TEST-RUN-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CLI-MCP-SDK",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE"
+      ],
+      "paths": [
+        "crates/cavetto-bench-android/src/lib.rs",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/coverage.rs",
+        "crates/cavetto-dev-runtime/src/intervention.rs",
+        "crates/cavetto-dev-runtime/src/recording.rs",
+        "crates/cavetto-dev-runtime/src/scenario.rs",
+        "crates/cavetto-dev-runtime/src/test_run.rs",
+        "crates/cavetto-dev-runtime/src/update.rs",
+        "crates/cavetto-spidermonkey/src/node_crypto.rs",
+        "crates/cavetto-spidermonkey/src/node_files.rs",
+        "crates/cavetto-spidermonkey/tests/node_server.rs"
+      ],
+      "pr_number": 114,
+      "merged_at": "2026-12-17T00:48:55Z"
+    },
+    {
+      "id": "PR#112",
+      "kind": "pr",
+      "commit": "9abc9d22b558d91934908c560fe6760febe71042",
+      "title": "style(rust,ts): 清理残留 allow/调试输出/未使用导入并说明 unreachable 分支（审计批次 01）",
+      "url": "https://github.com/tims-SP/Cavetto/pull/112",
+      "domains": [
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GPUI-HOST-RENDERER",
+        "CON-SCOPE-DEBUGGER",
+        "CON-UI-KIT"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-REMOTE-DEBUG",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-UI-BACKEND-ARCH",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-DESKTOP-WORKSPACE",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "crates/cavetto-desktop-host/src/files.rs",
+        "crates/cavetto-gpui-host-renderer/src/backend.rs",
+        "crates/cavetto-motion/src/value.rs",
+        "crates/cavetto-spidermonkey/src/debug.rs",
+        "crates/cavetto-spidermonkey/src/node_asymmetric.rs",
+        "packages/ui-kit/solid/base.tsx"
+      ],
+      "pr_number": 112,
+      "merged_at": "2026-12-17T00:32:01Z"
+    },
+    {
+      "id": "PR#108",
+      "kind": "pr",
+      "commit": "eb0ee0a5917db123b390909047a461a408c6adb9",
+      "title": "feat(renderer): execute ClipRect and PathProgress motion channels",
+      "url": "https://github.com/tims-SP/Cavetto/pull/108",
+      "domains": [
+        "DOM-INP",
+        "DOM-SCN",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE"
+      ],
+      "features": [
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md"
+      ],
+      "pr_number": 108,
+      "merged_at": "2026-12-17T00:15:09Z"
+    },
+    {
+      "id": "PR#111",
+      "kind": "pr",
+      "commit": "a8a9baf46733ac1a3b5dee21cf41f203b9791592",
+      "title": "docs(node-compat): R8.2.0 RSA provider selection decision",
+      "url": "https://github.com/tims-SP/Cavetto/pull/111",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-NODE-COMPAT"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "components": [],
+      "paths": [
+        "docs/NODE_R82_CRYPTO_PROVIDER_DECISION.md"
+      ],
+      "pr_number": 111,
+      "merged_at": "2026-12-16T23:53:37Z"
+    },
+    {
+      "id": "PR#100",
+      "kind": "pr",
+      "commit": "c0bd875ef8e5f4e5a09838c9ab8daf1f9ffd2c18",
+      "title": "arch(governance): 收敛 PR #63 验收遗留项、明确桌面宿主过渡与 SolidJS 唯一上层 UI 口径",
+      "url": "https://github.com/tims-SP/Cavetto/pull/100",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-ECO-002",
+        "FTR-FRM-004",
+        "FTR-IFC-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-UIK-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-DESKTOP-WORKSPACE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "crates/cavetto-desktop-host/Cargo.toml",
+        "crates/cavetto-desktop-host/README.md",
+        "packages/ui-kit/solid/inputs.tsx",
+        "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md",
+        "docs/product/features/FTR-ECO-002-desktop-workspace.md",
+        "tools/architecture_check.py",
+        "tools/tests/test_docs_catalog.py",
+        ".github/workflows/cavetto-core-acceptance.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
+      ],
+      "pr_number": 100,
+      "merged_at": "2026-12-16T23:29:40Z"
+    },
+    {
+      "id": "PR#107",
+      "kind": "pr",
+      "commit": "34fd36c264e9530174c1a939ba8ee766abfe36d8",
+      "title": "ci(runtime): verify SpiderMonkey prebuilt manifest and release digests",
+      "url": "https://github.com/tims-SP/Cavetto/pull/107",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-FRM-004",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-UIK-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
+      ],
+      "pr_number": 107,
+      "merged_at": "2026-12-16T22:14:52Z"
+    },
+    {
+      "id": "PR#106",
+      "kind": "pr",
+      "commit": "9fbef81183af39b51a7dd214930baff859105ac9",
+      "title": "test(renderer): close gradient, shadow, text-mode and paint-text pixel goldens",
+      "url": "https://github.com/tims-SP/Cavetto/pull/106",
+      "domains": [
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-OBS-004",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
+        "crates/cavetto-motion/src/lib.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md"
+      ],
+      "pr_number": 106,
+      "merged_at": "2026-12-16T21:52:12Z"
+    },
+    {
+      "id": "PR#103",
+      "kind": "pr",
+      "commit": "58ee9dcc56f1a5b8fe56de234b808bffc77430d5",
+      "title": "feat(render): preserve per-corner radii in visual contract and Host",
+      "url": "https://github.com/tims-SP/Cavetto/pull/103",
+      "domains": [
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-SCN",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-SCENE-MUTATION"
+      ],
+      "features": [
+        "FTR-FRM-010",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-scene-mutation/src/lib.rs",
+        "crates/cavetto-spidermonkey/examples/debugger.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md"
+      ],
+      "pr_number": 103,
+      "merged_at": "2026-12-16T19:47:16Z"
+    },
+    {
+      "id": "PR#105",
+      "kind": "pr",
+      "commit": "d0fe315be516655b8e1eabf7b498801ea4a99c27",
+      "title": "docs(arch): 明确基础 App 与普通 App 权限完全平权",
+      "url": "https://github.com/tims-SP/Cavetto/pull/105",
+      "domains": [
+        "DOM-ECO"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-FOUNDATION-APPS"
+      ],
+      "paths": [
+        "apps/foundation/README.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md"
+      ],
+      "pr_number": 105,
+      "merged_at": "2026-12-16T19:32:11Z"
+    },
+    {
+      "id": "PR#98",
+      "kind": "pr",
+      "commit": "0ada102540b3d74d40a69d25d5e9ffc3e5ca13b9",
+      "title": "Add Node.js v24.24.0 API inventory and compatibility ledger (A01/A02)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/98",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-NODE-API-LEDGER"
+      ],
+      "features": [
+        "FTR-FRM-010"
+      ],
+      "contracts": [],
+      "components": [],
+      "paths": [
+        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md",
+        "docs/NODE_API_LEDGER.md",
+        "docs/evidence/node-api-ledger.json",
+        "docs/evidence/node-api-reference-v24.24.0.json",
+        "tools/node-compat/README.md",
+        "tools/node-compat/api-ledger-policy.json",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/generate-api-ledger.cjs",
+        "tools/tests/test_node_api_ledger.py"
+      ],
+      "pr_number": 98,
+      "merged_at": "2026-12-16T18:55:36Z"
+    },
+    {
+      "id": "PR#101",
+      "kind": "pr",
+      "commit": "945ddae9fc4e3565045d10ff866cb6a474e80a3d",
+      "title": "Add deterministic Host animation control tests (P0.6)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/101",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-MOTION-CLOCK",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-006",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-006",
+        "FTR-UIK-003"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1"
+      ],
+      "components": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/tests/motion_resync.rs",
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md"
+      ],
+      "pr_number": 101,
+      "merged_at": "2026-12-16T18:33:54Z"
+    },
+    {
+      "id": "PR#99",
+      "kind": "pr",
+      "commit": "a1e0979af121cef311dc737cd218066a0368e25f",
+      "title": "Fix unused storage test import under -D warnings",
+      "url": "https://github.com/tims-SP/Cavetto/pull/99",
+      "domains": [
+        "DOM-ECO",
+        "DOM-FRM"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CAVETTO-CORE"
+      ],
+      "paths": [
+        "crates/cavetto-core/tests/storage_container.rs"
+      ],
+      "pr_number": 99,
+      "merged_at": "2026-12-16T18:20:58Z"
+    },
+    {
+      "id": "PR#97",
+      "kind": "pr",
+      "commit": "63c7c79a66abe1756fc368d0698c4d857cd26840",
+      "title": "Document GPUI rendering capability audit and Host mappings",
+      "url": "https://github.com/tims-SP/Cavetto/pull/97",
+      "domains": [
+        "DOM-SCN"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "docs/RENDERING_CAPABILITY_AUDIT.zh-CN.md",
+        "docs/RENDERING_CAPABILITY_ROADMAP.md"
+      ],
+      "pr_number": 97,
+      "merged_at": "2026-12-16T18:20:07Z"
+    },
+    {
+      "id": "PR#96",
+      "kind": "pr",
+      "commit": "8675117106e0eb1b69f18a97e265c2a037a72d29",
+      "title": "Add full-platform mozjs prebuilt validation chain",
+      "url": "https://github.com/tims-SP/Cavetto/pull/96",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "docs/CORE_VERIFICATION.zh-CN.md",
+        "tools/mozjs_prebuilt_manifest.json",
+        "tools/tests/test_verify_mozjs_prebuilt.py",
+        "tools/verify_mozjs_prebuilt.py"
+      ],
+      "pr_number": 96,
+      "merged_at": "2026-12-16T17:49:01Z"
+    },
+    {
+      "id": "PR#95",
+      "kind": "pr",
+      "commit": "881670ff55c6c038af2172c403be5ece4f0c2685",
+      "title": "ci: run docs catalog check on source path changes",
+      "url": "https://github.com/tims-SP/Cavetto/pull/95",
+      "domains": [
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-IFC-006"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/docs-catalog-check.yml"
+      ],
+      "pr_number": 95,
+      "merged_at": "2026-12-16T17:40:37Z"
+    },
+    {
+      "id": "PR#94",
+      "kind": "pr",
+      "commit": "06b275f98790e2640a7e96e110a393828a316556",
+      "title": "chore(rust): apply clippy auto-fixes and refresh spidermonkey lockfile",
+      "url": "https://github.com/tims-SP/Cavetto/pull/94",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-DEV-RUNTIME",
+        "CON-EVIDENCE-STORE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-MOTION-ENGINE",
+        "CON-PLATFORM-CORE",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCENE-MUTATION",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DS-MOTION-P3",
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-SPAN-0.1",
+        "CTR-EVIDENCE-STORE",
+        "CTR-GCP-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-MOTION-ARCH",
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-REPLAY-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-EVIDENCE-STORE",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-bench-core/src/lib.rs",
+        "crates/cavetto-core/tests/storage_container.rs",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/intervention.rs",
+        "crates/cavetto-dev-runtime/src/jobs.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/stress_replay.rs",
+        "crates/cavetto-evidence-store/src/store.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs"
+      ],
+      "pr_number": 94,
+      "merged_at": "2026-12-16T17:23:24Z"
+    },
+    {
+      "id": "PR#93",
+      "kind": "pr",
+      "commit": "67c2e58e34848e17ae3e4bb3ae1fde6a1968e71d",
+      "title": "fix(ci): support TSX in benchmark build and update sourcemap test",
+      "url": "https://github.com/tims-SP/Cavetto/pull/93",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-LIVE-DEV-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "tools/build_bench.mjs"
+      ],
+      "pr_number": 93,
+      "merged_at": "2026-12-16T16:58:52Z"
+    },
+    {
+      "id": "PR#92",
+      "kind": "pr",
+      "commit": "23e12e5f3cc513c6cf7a9feb2e3802bf6c4985e7",
+      "title": "docs(arch): decide not to start R6.4-R8 for now",
+      "url": "https://github.com/tims-SP/Cavetto/pull/92",
+      "domains": [
+        "DOM-SCN"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "docs/RENDER_BACKEND_R6_HANDOFF.zh-CN.md"
+      ],
+      "pr_number": 92,
+      "merged_at": "2026-12-16T16:15:06Z"
+    },
+    {
+      "id": "PR#91",
+      "kind": "pr",
+      "commit": "5cef52d2ac38db6455050dcd585203192234a590",
+      "title": "docs: add status headers to remaining top-level docs",
+      "url": "https://github.com/tims-SP/Cavetto/pull/91",
+      "domains": [
+        "DOM-SCN"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/ARCHITECTURE_PR_REVIEW.zh-CN.md",
+        "docs/FRAMEWORK_HOST_CONTRACT.md",
+        "docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md",
+        "docs/RENDER_BACKEND_R6_HANDOFF.zh-CN.md"
+      ],
+      "pr_number": 91,
+      "merged_at": "2026-12-16T16:14:07Z"
+    },
+    {
+      "id": "PR#90",
+      "kind": "pr",
+      "commit": "4978a6d3c4fce01e3927e8627d7523423e2e3385",
+      "title": "refactor(arch): move desktop workspace into L6 host (EX-001/EX-002)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/90",
+      "domains": [
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY",
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [
+        "FTR-ECO-001",
+        "FTR-ECO-002",
+        "FTR-IFC-006"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-DESKTOP-WORKSPACE",
+        "CMP-PLATFORM-NATIVE"
+      ],
+      "paths": [
+        "crates/cavetto-desktop-host/Cargo.toml",
+        "crates/cavetto-desktop-host/FEEDS.md",
+        "crates/cavetto-desktop-host/FILES.md",
+        "crates/cavetto-desktop-host/HOME.md",
+        "crates/cavetto-desktop-host/LIBRARIES.md",
+        "crates/cavetto-desktop-host/README.md",
+        "crates/cavetto-desktop-host/VIDEO.md",
+        "crates/cavetto-desktop-host/src/board.rs",
+        "crates/cavetto-desktop-host/src/books.rs",
+        "crates/cavetto-desktop-host/src/books/parse.rs",
+        "crates/cavetto-desktop-host/src/files.rs",
+        "crates/cavetto-desktop-host/src/files/dav.rs"
+      ],
+      "pr_number": 90,
+      "merged_at": "2026-12-16T16:12:58Z"
+    },
+    {
+      "id": "PR#89",
+      "kind": "pr",
+      "commit": "90cfea4a84fa54b6ddc2889ffa12462ec62f52f9",
+      "title": "refactor(arch): 对齐 crates/cavetto-foundation-host 目录名与包名",
+      "url": "https://github.com/tims-SP/Cavetto/pull/89",
+      "domains": [
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY",
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [
+        "FTR-ECO-003",
+        "FTR-IFC-006"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-FOUNDATION",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "apps/foundation/README.md",
+        "crates/cavetto-dev-host/Cargo.toml",
+        "crates/cavetto-foundation-host/Cargo.toml",
+        "crates/cavetto-foundation-host/README.md",
+        "crates/cavetto-foundation-host/examples/library.rs",
+        "crates/cavetto-foundation-host/src/lib.rs",
+        "crates/cavetto-foundation-host/src/permissions.rs",
+        "crates/cavetto-foundation-host/src/storage.rs",
+        "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/CAVETTO_CORE_IMPLEMENTATION_PLAN.md"
+      ],
+      "pr_number": 89,
+      "merged_at": "2026-12-16T15:52:33Z"
+    },
+    {
+      "id": "PR#88",
+      "kind": "pr",
+      "commit": "f5b9866cea150627d56c4eac664f25744cf68aa0",
+      "title": "refactor(arch): 清理 EX-006，settings-redux 示例归类为 L6 开发组装",
+      "url": "https://github.com/tims-SP/Cavetto/pull/88",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "apps/settings-redux/README.md",
+        "apps/settings-redux/package.json",
+        "packages/cavetto-devtools-redux/README.md",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/architecture-policy.json"
+      ],
+      "pr_number": 88,
+      "merged_at": "2026-12-16T15:51:48Z"
+    },
+    {
+      "id": "PR#87",
+      "kind": "pr",
+      "commit": "e341f9783875aab6362f05fbbe97c382bb1d4b5f",
+      "title": "refactor(arch): 清理 EX-004，Reading desk 与渲染器集成测试迁入 L6 dev-host",
+      "url": "https://github.com/tims-SP/Cavetto/pull/87",
+      "domains": [
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-SCN"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-ECO-001",
+        "FTR-SCN-002"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "crates/cavetto-dev-host/Cargo.toml",
+        "crates/cavetto-dev-host/examples/core_desktop.rs",
+        "crates/cavetto-dev-host/tests/renderer_responsiveness.rs",
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/RESPONSIVENESS_IMPLEMENTATION.md",
+        "docs/architecture-policy.json",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "docs/product/feature-inbox.md",
+        "docs/product/features/FTR-ECO-001-reading-desk.md"
+      ],
+      "pr_number": 87,
+      "merged_at": "2026-12-16T15:51:12Z"
+    },
+    {
+      "id": "PR#86",
+      "kind": "pr",
+      "commit": "c7c2798e538ff32eb5a21efdc691f5ef70bb2489",
+      "title": "refactor(arch): 清理 EX-005，视觉对比原语下移到 L1 evidence-store",
+      "url": "https://github.com/tims-SP/Cavetto/pull/86",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-002",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-EVIDENCE-STORE",
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "crates/cavetto-dev-runtime/README.md",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-evidence-store/Cargo.toml",
+        "crates/cavetto-evidence-store/README.md",
+        "crates/cavetto-evidence-store/src/lib.rs",
+        "crates/cavetto-evidence-store/src/visual.rs",
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/architecture-policy.json",
+        "docs/product/catalog.json"
+      ],
+      "pr_number": 86,
+      "merged_at": "2026-12-16T15:50:17Z"
+    },
+    {
+      "id": "PR#85",
+      "kind": "pr",
+      "commit": "13cc5b911ba2595af5d2275f676d318480317dc3",
+      "title": "feat(ts): 第 15 批 JS→TS 迁移：ui-kit solid/companions 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/85",
+      "domains": [
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-FRM-004",
+        "FTR-PLT-004",
+        "FTR-UIK-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/companions.jsx",
+        "packages/ui-kit/solid/companions.tsx",
+        "packages/ui-kit/solid/index.jsx",
+        "docs/TYPESCRIPT_STYLE.md",
+        "tests/ts/run-contract-and-parity.ts"
+      ],
+      "pr_number": 85,
+      "merged_at": "2026-12-16T15:49:23Z"
+    },
+    {
+      "id": "PR#84",
+      "kind": "pr",
+      "commit": "6b2e8ef8f0d8ffa12cb27a3868959850b8aa6919",
+      "title": "feat(ts): 第 14 批 JS→TS 迁移：ui-kit solid/motion 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/84",
+      "domains": [
+        "DOM-SCN",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-UI-KIT"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-MOTION-ARCH"
+      ],
+      "components": [
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/motion.jsx",
+        "packages/ui-kit/solid/motion.tsx",
+        "docs/TYPESCRIPT_STYLE.md"
+      ],
+      "pr_number": 84,
+      "merged_at": "2026-12-16T15:49:16Z"
+    },
+    {
+      "id": "PR#83",
+      "kind": "pr",
+      "commit": "8d329bc7da8c2531b0b209cf3d0859b384173ecb",
+      "title": "feat(ts): 第 13 批 JS→TS 迁移：ui-kit solid/inputs 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/83",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/inputs.jsx",
+        "packages/ui-kit/solid/inputs.tsx",
+        "docs/TYPESCRIPT_STYLE.md"
+      ],
+      "pr_number": 83,
+      "merged_at": "2026-12-16T15:49:08Z"
+    },
+    {
+      "id": "PR#82",
+      "kind": "pr",
+      "commit": "f0a1c5c35dd70d7429d4a11d36ca162eb4177580",
+      "title": "feat(ts): 第 12 批 JS→TS 迁移：ui-kit solid/data_content 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/82",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-UI-KIT"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "components": [
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/data_content.jsx",
+        "packages/ui-kit/solid/data_content.tsx",
+        "docs/TYPESCRIPT_STYLE.md"
+      ],
+      "pr_number": 82,
+      "merged_at": "2026-12-16T15:49:00Z"
+    },
+    {
+      "id": "PR#81",
+      "kind": "pr",
+      "commit": "d792e3f8fe2378724f8cafb642b5fe5fdc8f0ed4",
+      "title": "feat(ts): 第 11 批 JS→TS 迁移：ui-kit solid/collections 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/81",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/collections.jsx",
+        "packages/ui-kit/solid/collections.tsx",
+        "docs/TYPESCRIPT_STYLE.md"
+      ],
+      "pr_number": 81,
+      "merged_at": "2026-12-16T15:48:52Z"
+    },
+    {
+      "id": "PR#80",
+      "kind": "pr",
+      "commit": "aaca3d52915dd0002fe888ae276a7106d89ce33c",
+      "title": "feat(ts): 第 10 批 JS→TS 迁移：ui-kit solid/overlays 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/80",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-UI-KIT"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "components": [
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/overlays.jsx",
+        "packages/ui-kit/solid/overlays.tsx",
+        "docs/TYPESCRIPT_STYLE.md"
+      ],
+      "pr_number": 80,
+      "merged_at": "2026-12-16T15:48:45Z"
+    },
+    {
+      "id": "PR#79",
+      "kind": "pr",
+      "commit": "2614e44c4806f3e74788676ea58fb28772961cfc",
+      "title": "feat(ts): 第 9 批 JS→TS 迁移：ui-kit solid/base 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/79",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-DESIGN-SYSTEM",
+        "CON-UI-KIT"
+      ],
+      "features": [
+        "FTR-UIK-002"
+      ],
+      "contracts": [
+        "CTR-UIK-ADAPT-0.1",
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "components": [
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-DESIGN"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/base.jsx",
+        "packages/ui-kit/solid/base.tsx",
+        "packages/ui-kit/tokens.ts",
+        "docs/TYPESCRIPT_STYLE.md",
+        "tsconfig.json"
+      ],
+      "pr_number": 79,
+      "merged_at": "2026-12-16T15:48:36Z"
+    },
+    {
+      "id": "PR#78",
+      "kind": "pr",
+      "commit": "787d53d8879a80fe478a4fd30fe706493c81765e",
+      "title": "feat(ts): 第 8 批 JS→TS 迁移：ui-kit tokens 转为 TS",
+      "url": "https://github.com/tims-SP/Cavetto/pull/78",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-DESIGN-SYSTEM",
+        "CON-UI-KIT"
+      ],
+      "features": [
+        "FTR-UIK-002"
+      ],
+      "contracts": [
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "components": [
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-DESIGN"
+      ],
+      "paths": [
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/tokens.js",
+        "packages/ui-kit/tokens.ts",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tsconfig.json"
+      ],
+      "pr_number": 78,
+      "merged_at": "2026-12-16T15:48:29Z"
+    },
+    {
+      "id": "PR#77",
+      "kind": "pr",
+      "commit": "5ba92c63f79d7d1c09099c2b60e844016a582337",
+      "title": "feat(ts): 第 7 批 JS→TS 迁移：renderers/solid 转为 TS 实现",
+      "url": "https://github.com/tims-SP/Cavetto/pull/77",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [
+        "FTR-DEV-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-SHARED-SCENE",
+        "CMP-SOLID-ADAPTER"
+      ],
+      "paths": [
+        "shared/scene.d.ts",
+        "docs/TYPESCRIPT_STYLE.md",
+        "renderers/README.md",
+        "renderers/solid.js",
+        "renderers/solid.ts",
+        "tsconfig.json"
+      ],
+      "pr_number": 77,
+      "merged_at": "2026-12-16T15:48:21Z"
+    },
+    {
+      "id": "PR#76",
+      "kind": "pr",
+      "commit": "e750deb3aa99d50dc10bc737f59987da68228772",
+      "title": "feat(ts): 第 6 批 JS→TS 迁移：shared/workload 转为 TS 并补 scene.d.ts",
+      "url": "https://github.com/tims-SP/Cavetto/pull/76",
+      "domains": [
+        "DOM-FRM",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-SHARED-SCENE"
+      ],
+      "paths": [
+        "shared/README.md",
+        "shared/scene.d.ts",
+        "shared/workload.js",
+        "shared/workload.ts",
+        "docs/TYPESCRIPT_STYLE.md",
+        "tsconfig.json"
+      ],
+      "pr_number": 76,
+      "merged_at": "2026-12-16T15:48:11Z"
+    },
+    {
+      "id": "PR#75",
+      "kind": "pr",
+      "commit": "a391ad3f1ce2ece46b511a7265c414e77b8bdb95",
+      "title": "feat(ts): 第 5 批 JS→TS 迁移：apps/foundation 内置应用转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/75",
+      "domains": [
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [
+        "FTR-DEV-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-FOUNDATION-APPS"
+      ],
+      "paths": [
+        "apps/foundation/README.md",
+        "apps/foundation/app.jsx",
+        "apps/foundation/app.tsx",
+        "apps/foundation/feed-reader.tsx",
+        "apps/foundation/file-manager.tsx",
+        "apps/foundation/jsx.d.ts",
+        "apps/foundation/shell-deck.tsx",
+        "apps/foundation/shell.tsx",
+        "apps/foundation/staging-board.tsx",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md"
+      ],
+      "pr_number": 75,
+      "merged_at": "2026-12-16T15:48:03Z"
+    },
+    {
+      "id": "PR#74",
+      "kind": "pr",
+      "commit": "70dc45555e0efe31015353154341e2f629d48609",
+      "title": "feat(ts): 第 4 批 JS→TS 迁移：apps/uikit-showcase 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/74",
+      "domains": [
+        "DOM-DEV",
+        "DOM-PLT",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-UI-KIT"
+      ],
+      "features": [
+        "FTR-DEV-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "apps/uikit-showcase/App.tsx",
+        "apps/uikit-showcase/README.md",
+        "apps/uikit-showcase/jsx.d.ts",
+        "apps/uikit-showcase/main.tsx",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/build.mjs",
+        "tsconfig.json"
+      ],
+      "pr_number": 74,
+      "merged_at": "2026-12-16T15:47:55Z"
+    },
+    {
+      "id": "PR#73",
+      "kind": "pr",
+      "commit": "42b0a8ef5d45da90c164980f59eb3c77a30192b5",
+      "title": "feat(ts): 第 3 批 JS→TS 迁移：apps/settings-redux 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/73",
+      "domains": [
+        "DOM-DEV",
+        "DOM-PLT",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-TST-007",
+        "FTR-TST-008"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-REDUX-DEVTOOLS-ADAPTER",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "apps/settings-redux/App.tsx",
+        "apps/settings-redux/README.md",
+        "apps/settings-redux/jsx.d.ts",
+        "apps/settings-redux/main.tsx",
+        "apps/settings-redux/store.d.ts",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/build.mjs",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts",
+        "tsconfig.json"
+      ],
+      "pr_number": 73,
+      "merged_at": "2026-12-16T15:47:46Z"
+    },
+    {
+      "id": "PR#72",
+      "kind": "pr",
+      "commit": "fa2e5401b6c47b860da8ec375db5b9621f8b8a54",
+      "title": "feat(ts): 第 2 批 JS→TS 迁移：apps/settings-solid 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/72",
+      "domains": [
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-PLT",
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-DEV-003",
+        "FTR-DEV-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-FOUNDATION-APPS",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "apps/settings-solid/App.tsx",
+        "apps/settings-solid/README.md",
+        "apps/settings-solid/jsx.d.ts",
+        "apps/settings-solid/main.tsx",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/build.mjs",
+        "tsconfig.json"
+      ],
+      "pr_number": 72,
+      "merged_at": "2026-12-16T15:47:38Z"
+    },
+    {
+      "id": "PR#71",
+      "kind": "pr",
+      "commit": "9ee2d1e1c818c3d7f975b73cbd2732b6c1856d11",
+      "title": "feat(ts): 第 1 批 JS→TS 迁移：apps/solid 转为 TSX",
+      "url": "https://github.com/tims-SP/Cavetto/pull/71",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY",
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [
+        "FTR-DEV-009",
+        "FTR-IFC-006"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-SOLID-ADAPTER"
+      ],
+      "paths": [
+        "apps/solid/App.tsx",
+        "apps/solid/README.md",
+        "apps/solid/jsx.d.ts",
+        "apps/solid/main.tsx",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/build.mjs",
+        "tools/tests/test_docs_catalog.py",
+        "package.json",
+        "tsconfig.json"
+      ],
+      "pr_number": 71,
+      "merged_at": "2026-12-16T15:47:21Z"
+    },
+    {
+      "id": "PR#69",
+      "kind": "pr",
+      "commit": "4f6c0d6122ab22cf36c0a8eb2d3ee583b79a8f31",
+      "title": "arch(EX-003): 移除 host-renderer → android-backend 依赖，改由 dev-host-android 在 L6 接线",
+      "url": "https://github.com/tims-SP/Cavetto/pull/69",
+      "domains": [
+        "DOM-PLT",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-GPUI-HOST-RENDERER"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "components": [
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE"
+      ],
+      "paths": [
+        "crates/cavetto-dev-host-android/Cargo.toml",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "crates/cavetto-gpui-host-renderer/src/backend.rs",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/architecture-policy.json"
+      ],
+      "pr_number": 69,
+      "merged_at": "2026-12-16T15:47:15Z"
+    },
+    {
+      "id": "PR#63",
+      "kind": "pr",
+      "commit": "5cbc12c40f657c045aa3f458f20e21f01495e9d4",
+      "title": "arch(governance): direction-derived layered policy, colocated metadata, and CI checks",
+      "url": "https://github.com/tims-SP/Cavetto/pull/63",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-STENCIL-CACHE"
+      ],
+      "features": [
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-GPUI-UPSTREAM-PLAN"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVIDENCE-STORE",
+        "CMP-FOUNDATION",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-COMPONENTS"
+      ],
+      "paths": [
+        "apps/desktop/Cargo.toml",
+        "apps/desktop/README.md",
+        "apps/foundation/Cargo.toml",
+        "apps/foundation/README.md",
+        "apps/foundation/package.json",
+        "apps/settings-redux/README.md",
+        "apps/settings-redux/package.json",
+        "apps/settings-redux/store.d.ts",
+        "apps/settings-solid/README.md",
+        "apps/settings-solid/package.json",
+        "apps/solid/README.md",
+        "apps/solid/package.json"
+      ],
+      "pr_number": 63,
+      "merged_at": "2026-12-16T15:46:51Z"
+    },
+    {
+      "id": "PR#54",
+      "kind": "pr",
+      "commit": "e20a666d2aba37658ad3cf2a1f6a4cc5b6931254",
+      "title": "docs(research): GPUI / Flutter GPU 后端 R6 研究进度与续接验收",
+      "url": "https://github.com/tims-SP/Cavetto/pull/54",
+      "domains": [
+        "DOM-SCN"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        "docs/README.md",
+        "docs/RENDER_BACKEND_R6_HANDOFF.zh-CN.md"
+      ],
+      "pr_number": 54,
+      "merged_at": "2026-12-15T14:17:35Z"
+    },
+    {
+      "id": "PR#52",
+      "kind": "pr",
+      "commit": "79d3f3fb23a4365873c808ce2e1fc0a60c7caf10",
+      "title": "research: scoped Node API compatibility, Hyper ingress and six-target R5 verification",
+      "url": "https://github.com/tims-SP/Cavetto/pull/52",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-APP-GATEWAY",
+        "CON-NETWORK-GATEWAY",
+        "CON-NODE-COMPAT",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-FRM-010",
+        "FTR-INP-001"
+      ],
+      "contracts": [
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/src/app_gateway.rs",
+        "crates/cavetto-capability-gateway/src/permission.rs",
+        "crates/cavetto-spidermonkey/Cargo.toml",
+        "crates/cavetto-spidermonkey/examples/node_async.rs",
+        "crates/cavetto-spidermonkey/examples/node_server.rs",
+        "crates/cavetto-spidermonkey/src/lib.rs",
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "crates/cavetto-spidermonkey/src/node_asymmetric.rs",
+        "crates/cavetto-spidermonkey/src/node_binary.rs",
+        "crates/cavetto-spidermonkey/src/node_cipher.rs",
+        "crates/cavetto-spidermonkey/src/node_crypto.rs",
+        "crates/cavetto-spidermonkey/src/node_files.rs"
+      ],
+      "pr_number": 52,
+      "merged_at": "2026-12-15T13:18:58Z"
+    },
+    {
+      "id": "PR#56",
+      "kind": "pr",
+      "commit": "6d278e3803da1a84e4f0a8634c021381939a7262",
+      "title": "feat(storage): Unified Three-Space Storage Container & Tiered Uninstall across 6 platforms",
+      "url": "https://github.com/tims-SP/Cavetto/pull/56",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-CORE-IDENTITY",
+        "CON-DEV-RUNTIME",
+        "CON-INSTALL-TRUST",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-PLATFORM-CORE",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SOURCE-GENERATION",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-THREE-SPACE-STORAGE"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-003",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-ECO-001",
+        "FTR-ECO-003",
+        "FTR-ECO-004",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-004",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "apps/foundation/file-manager.jsx",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/linux_host.rs",
+        "crates/cavetto-capability-gateway/src/native_hosts.rs",
+        "crates/cavetto-capability-gateway/src/providers.rs",
+        "crates/cavetto-capability-gateway/tests/platform_providers.rs",
+        "crates/cavetto-core/src/install.rs",
+        "crates/cavetto-core/src/lib.rs",
+        "crates/cavetto-core/src/migration.rs",
+        "crates/cavetto-core/src/storage.rs",
+        "crates/cavetto-core/tests/storage_container.rs",
+        "crates/cavetto-dev-cli/src/main.rs"
+      ],
+      "pr_number": 56,
+      "merged_at": "2026-12-15T10:44:58Z"
+    },
+    {
+      "id": "PR#55",
+      "kind": "pr",
+      "commit": "e3b90946469b793a7bdb131ec6570ef99cf7f2b9",
+      "title": "feat(core): #44/#45/#48 architecture convergence, SM4–SM7 cutover & 6-platform acceptance",
+      "url": "https://github.com/tims-SP/Cavetto/pull/55",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-CORE-IDENTITY",
+        "CON-DEV-RUNTIME",
+        "CON-FOUNDATION-SLICE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-INSTALL-TRUST",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-PRESENTATION-MOUNT",
+        "CON-PROVIDER-TASK",
+        "CON-SCENE-MUTATION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SOURCE-GENERATION",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-DEV-003",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-ECO-001",
+        "FTR-ECO-002",
+        "FTR-ECO-003",
+        "FTR-FRM-001",
+        "FTR-FRM-004",
+        "FTR-FRM-010",
+        "FTR-IFC-001",
+        "FTR-IFC-003",
+        "FTR-IFC-005",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-UIK-003",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-GCP-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-UI-BACKEND-ARCH"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UI-MUTATION"
+      ],
+      "paths": [
+        "apps/desktop/src/inspect.rs",
+        "apps/desktop/src/main.rs",
+        "apps/desktop/tests/inspect_desktop.py",
+        "apps/desktop/tests/workspace.py",
+        "apps/foundation/shell-deck.jsx",
+        "apps/foundation/shell.jsx",
+        "apps/foundation/tests/reading_desk.rs",
+        "crates/cavetto-bench-android/src/lib.rs",
+        "crates/cavetto-bench-core/Cargo.toml",
+        "crates/cavetto-bench-core/build.rs",
+        "crates/cavetto-bench-core/src/lib.rs",
+        "crates/cavetto-bench-runner/src/main.rs"
+      ],
+      "pr_number": 55,
+      "merged_at": "2026-12-15T03:05:18Z"
+    },
+    {
+      "id": "PR#53",
+      "kind": "pr",
+      "commit": "c3244cf6d9f98171f93fbeda323f260eb75fe9c3",
+      "title": "docs: Cavetto architecture convergence and cross-workstream execution plan (S0–S7)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/53",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-APP-GATEWAY",
+        "CON-CORE-IDENTITY",
+        "CON-DEV-RUNTIME",
+        "CON-EXCHANGE-LEASE",
+        "CON-FOUNDATION-SLICE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-INSTALL-TRUST",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-MOTION-ENGINE",
+        "CON-NETWORK-GATEWAY",
+        "CON-PRESENTATION-MOUNT",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCENE-MUTATION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SOURCE-GENERATION",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-THREE-SPACE-STORAGE",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-003",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-ECO-001",
+        "FTR-ECO-002",
+        "FTR-ECO-003",
+        "FTR-ECO-004",
+        "FTR-FRM-004",
+        "FTR-FRM-010",
+        "FTR-IFC-001",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-006",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-APP-UPDATE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-GCP-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-MOTION-ARCH",
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-REMOTE-DEBUG",
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "apps/desktop/tests/files.py",
+        "apps/desktop/tests/libraries.py",
+        "apps/desktop/tests/video.py",
+        "apps/foundation/feed-reader.jsx",
+        "crates/cavetto-bench-runner/Cargo.toml",
+        "crates/cavetto-capability-gateway/Cargo.toml",
+        "crates/cavetto-capability-gateway/src/app_gateway.rs",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/linux_host.rs",
+        "crates/cavetto-capability-gateway/src/native_hosts.rs",
+        "crates/cavetto-capability-gateway/src/network.rs",
+        "crates/cavetto-capability-gateway/src/permission.rs"
+      ],
+      "pr_number": 53,
+      "merged_at": "2026-12-14T01:38:39Z"
+    },
+    {
+      "id": "PR#51",
+      "kind": "pr",
+      "commit": "b93fc8a5c08fe661048ceb2587380683216c25c7",
+      "title": "Run Cavetto Foundation on SpiderMonkey across desktop, mobile and Web",
+      "url": "https://github.com/tims-SP/Cavetto/pull/51",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-DEV-RUNTIME",
+        "CON-EVIDENCE-STORE",
+        "CON-EXCHANGE-LEASE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-INSTALL-TRUST",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-PRESENTATION-MOUNT",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCENE-MUTATION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-STENCIL-CACHE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-003",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-ECO-001",
+        "FTR-ECO-002",
+        "FTR-ECO-003",
+        "FTR-FRM-004",
+        "FTR-FRM-010",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-002",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-REMOTE-DEBUG",
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "apps/desktop/src/board.rs",
+        "apps/desktop/src/video.rs",
+        "apps/desktop/src/video/player.rs",
+        "apps/desktop/tests/files.py",
+        "apps/desktop/tests/home.py",
+        "apps/desktop/tests/inspect_desktop.py",
+        "apps/desktop/tests/libraries.py",
+        "apps/desktop/tests/video.py",
+        "apps/desktop/tests/workspace.py",
+        "apps/foundation/app.jsx",
+        "apps/foundation/feed-reader.jsx",
+        "apps/foundation/file-manager.jsx"
+      ],
+      "pr_number": 51,
+      "merged_at": "2026-12-13T00:50:13Z"
+    },
+    {
+      "id": "PR#50",
+      "kind": "pr",
+      "commit": "d7c799423968373cb6aab11f72b1f6a72b6f6421",
+      "title": "feat(dev-cli): support SpiderMonkey source updates and Linux acceptance",
+      "url": "https://github.com/tims-SP/Cavetto/pull/50",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-EVIDENCE-STORE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SOURCE-GENERATION",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-002",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-010",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-002",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-SCN-004",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-dev-cli/Cargo.toml",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-mcp/examples/spidermonkey.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/debugger.rs",
+        "crates/cavetto-dev-runtime/src/intervention.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/protocol.rs",
+        "crates/cavetto-dev-runtime/src/session.rs",
+        "crates/cavetto-dev-runtime/src/update.rs"
+      ],
+      "pr_number": 50,
+      "merged_at": "2026-12-12T21:59:17Z"
+    },
+    {
+      "id": "PR#46",
+      "kind": "pr",
+      "commit": "68883c612e0e376a99250b86dce7c29182477191",
+      "title": "docs(runtime): select SpiderMonkey and define six-platform migration",
+      "url": "https://github.com/tims-SP/Cavetto/pull/46",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-SPIDERMONKEY-RUNTIME"
+      ],
+      "features": [
+        "FTR-FRM-001",
+        "FTR-FRM-009"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "AGENTS.md",
+        "docs/ACCEPTANCE.md",
+        "docs/ARCHITECTURE_DECISION.md",
+        "docs/CAVETTO_RUNTIME_EVAL_DESIGN.md",
+        "docs/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md",
+        "docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md",
+        "docs/DEVTOOLS_IMPLEMENTATION_PLAN.md",
+        "docs/FRAMEWORK_HOST_CONTRACT.md",
+        "docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md",
+        "docs/HERMES_RUNTIME_P0_BASELINE.md",
+        "docs/README.md",
+        "docs/SPIDERMONKEY_RUNTIME_DESIGN.md"
+      ],
+      "pr_number": 46,
+      "merged_at": "2026-12-12T17:50:37Z"
+    },
+    {
+      "id": "PR#47",
+      "kind": "pr",
+      "commit": "048a00082d3d32a3509a7017c9314908b15c3507",
+      "title": "research: Cavetto responsiveness architecture (Windows Phone, APZ, Chromium, iOS)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/47",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/README.md",
+        "docs/RESPONSIVENESS_ARCHITECTURE_RESEARCH.md",
+        "docs/product/feature-inbox.md"
+      ],
+      "pr_number": 47,
+      "merged_at": "2026-12-12T17:38:07Z"
+    },
+    {
+      "id": "PR#49",
+      "kind": "pr",
+      "commit": "b61b9206ad9721f345a3e5b4a10c4858fd8722e5",
+      "title": "docs: add Cavetto architecture flows and PR review snapshot (zh-CN)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/49",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/ARCHITECTURE_PR_REVIEW.zh-CN.md",
+        "docs/README.md",
+        "README.md"
+      ],
+      "pr_number": 49,
+      "merged_at": "2026-12-12T17:34:41Z"
+    },
+    {
+      "id": "PR#43",
+      "kind": "pr",
+      "commit": "caa65ac486a665d41239f23844fe1918a46da97d",
+      "title": "fix(android): align Hermes and APK builds on NDK 30 and reject unresolved symbols",
+      "url": "https://github.com/tims-SP/Cavetto/pull/43",
+      "domains": [
+        "DOM-CAP",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-ANDROID-GPUI",
+        "CON-CI-SSH-AND-METAL-PROBE"
+      ],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-FRM-004",
+        "FTR-INP-001",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-SCN-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "tools/bench/run-android-bench.py",
+        "tools/e2e/run-android-e2e.py",
+        "tools/matrix_spec.json",
+        "tools/prepare_android_ndk.py",
+        "tools/tests/test_prepare_android_ndk.py",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-performance-suite.yml",
+        ".github/workflows/hermes-build-release.yml"
+      ],
+      "pr_number": 43,
+      "merged_at": "2026-12-12T15:29:46Z"
+    },
+    {
+      "id": "PR#42",
+      "kind": "pr",
+      "commit": "50857b799175fd81dd3aa5cfd6652dc53e4e92fa",
+      "title": "docs(catalog): converge 26 verified features in catalog.json",
+      "url": "https://github.com/tims-SP/Cavetto/pull/42",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md"
+      ],
+      "pr_number": 42,
+      "merged_at": "2026-12-12T02:40:27Z"
+    },
+    {
+      "id": "PR#35",
+      "kind": "pr",
+      "commit": "67c584880d1548d73df866903d0c68cb1c255670",
+      "title": "chore(benchmarks): refresh standard 6-platform baseline from main CI run 48699782897",
+      "url": "https://github.com/tims-SP/Cavetto/pull/35",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "benchmarks/results/README.md",
+        "benchmarks/results/standard-baseline.json"
+      ],
+      "pr_number": 35,
+      "merged_at": "2026-12-12T02:39:37Z"
+    },
+    {
+      "id": "PR#41",
+      "kind": "pr",
+      "commit": "322b58350a461376fd202af6e715f61fdc4abcd7",
+      "title": "perf(b4): align B4 spring retargeting to cavetto-motion emitMotion",
+      "url": "https://github.com/tims-SP/Cavetto/pull/41",
+      "domains": [
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [
+        "CTR-BROWSER-BENCH-V1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-MOTION-ENGINE"
+      ],
+      "paths": [
+        "benchmarks/browser/b4_animation.js"
+      ],
+      "pr_number": 41,
+      "merged_at": "2026-12-12T02:39:32Z"
+    },
+    {
+      "id": "PR#40",
+      "kind": "pr",
+      "commit": "f97f9afc7405f6b07edf02579bc78d6ec0fa1649",
+      "title": "ci: switch Hermes prebuilts to self-hosted hermes-d412d3bd8512-cavetto-v1",
+      "url": "https://github.com/tims-SP/Cavetto/pull/40",
+      "domains": [
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-CI-SSH-AND-METAL-PROBE"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "crates/cavetto-hermes-sys/build.rs",
+        "tools/matrix_spec.json"
+      ],
+      "pr_number": 40,
+      "merged_at": "2026-12-12T00:51:14Z"
+    },
+    {
+      "id": "PR#39",
+      "kind": "pr",
+      "commit": "299edb1a0981df43e7c8960f89ee2ecd0f61b219",
+      "title": "ci: fix Windows MSVC and Android static Hermes builds",
+      "url": "https://github.com/tims-SP/Cavetto/pull/39",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/hermes-build-release.yml"
+      ],
+      "pr_number": 39,
+      "merged_at": "2026-12-12T00:21:23Z"
+    },
+    {
+      "id": "PR#38",
+      "kind": "pr",
+      "commit": "c1f5e266847a956ea42611848df448da426cf35d",
+      "title": "ci: fix Android static Hermes build without fbjni",
+      "url": "https://github.com/tims-SP/Cavetto/pull/38",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/hermes-build-release.yml"
+      ],
+      "pr_number": 38,
+      "merged_at": "2026-12-11T23:51:04Z"
+    },
+    {
+      "id": "PR#37",
+      "kind": "pr",
+      "commit": "698ecbad8fc2d426a965116b62ee622eea580326",
+      "title": "ci: fetch .zed-source before cargo test in hermes-build-release",
+      "url": "https://github.com/tims-SP/Cavetto/pull/37",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/hermes-build-release.yml"
+      ],
+      "pr_number": 37,
+      "merged_at": "2026-12-11T22:53:29Z"
+    },
+    {
+      "id": "PR#36",
+      "kind": "pr",
+      "commit": "3661157a6345272640796ae0e0a3969f0cf8b13d",
+      "title": "ci: expand hermes-build-release to all 9 matrix targets",
+      "url": "https://github.com/tims-SP/Cavetto/pull/36",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/hermes-build-release.yml"
+      ],
+      "pr_number": 36,
+      "merged_at": "2026-12-11T22:42:47Z"
+    },
+    {
+      "id": "PR#34",
+      "kind": "pr",
+      "commit": "c6fa4b08d473c582d23cba0c299dbfee2e8c0619",
+      "title": "docs: Agent-first engineering direction and scoped knowledge governance",
+      "url": "https://github.com/tims-SP/Cavetto/pull/34",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-DESIGN-SYSTEM",
+        "CON-DOCS-TRACEABILITY",
+        "CON-SPIDERMONKEY-RUNTIME",
+        "CON-UI-KIT"
+      ],
+      "features": [
+        "FTR-IFC-006",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-UIK-005"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1",
+        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-UIK-ADAPT-0.1",
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UIK-DESIGN",
+        "CMP-UIK-REGISTRY"
+      ],
+      "paths": [
+        "schemas/docs/0.1/catalog.schema.json",
+        "AGENTS.md",
+        "docs/ACCEPTANCE.md",
+        "docs/ANDROID_GPUI_PORTING.md",
+        "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+        "docs/APPLICATION_TASK_EVENT_DESIGN.md",
+        "docs/ARCHITECTURE_DECISION.md",
+        "docs/BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md",
+        "docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md",
+        "docs/CAVETTO_RUNTIME_EVAL_DESIGN.md",
+        "docs/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md",
+        "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md"
+      ],
+      "pr_number": 34,
+      "merged_at": "2026-12-11T22:29:53Z"
+    },
+    {
+      "id": "PR#33",
+      "kind": "pr",
+      "commit": "c87e8fcc3f725263c667875711cb46a89c9597fc",
+      "title": "feat(devtools): converge Tier 1-4 runtime/DevTools implementation and 6-platform CI gates",
+      "url": "https://github.com/tims-SP/Cavetto/pull/33",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-DEV-RUNTIME",
+        "CON-EVIDENCE-STORE",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-003",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-004",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-002",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-004",
+        "FTR-UIK-005",
+        "FTR-UIK-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-AGENT-OP-0.2",
+        "CTR-APP-UPDATE-0.1",
+        "CTR-COVERAGE-0.1",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-RECORD-0.1",
+        "CTR-EVIDENCE-SPAN-0.1",
+        "CTR-EVIDENCE-STORE",
+        "CTR-INTERVENTION-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-REMOTE-DEBUG",
+        "CTR-REPLAY-0.1",
+        "CTR-TEST-RUN-0.1",
+        "CTR-UIK-PRIM-0.1",
+        "CTR-VISUAL-TESTING-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-EVIDENCE-STORE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-CONFORMANCE",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "apps/settings-solid/App.jsx",
+        "apps/uikit-showcase/App.jsx",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-dev-host/Cargo.toml",
+        "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-host/src/main.rs",
+        "crates/cavetto-dev-host/src/replay_target.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-dev-runtime/Cargo.toml"
+      ],
+      "pr_number": 33,
+      "merged_at": "2026-12-11T02:39:00Z"
+    },
+    {
+      "id": "PR#30",
+      "kind": "pr",
+      "commit": "4269c45303715b329a4509a5a38b1af1f2e712d5",
+      "title": "feat: six-platform GPUI compositor (WGPU/Metal/DX11), host capabilities, and alignment cleanup",
+      "url": "https://github.com/tims-SP/Cavetto/pull/30",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-ANDROID-GPUI",
+        "CON-CI-SSH-AND-METAL-PROBE",
+        "CON-DESIGN-SYSTEM",
+        "CON-DEV-RUNTIME",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-PLATFORM-CORE",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-SOLID-RENDERER",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-UI-KIT",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-003",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-004",
+        "FTR-FRM-009",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-005",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-PLT-005",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-001",
+        "FTR-UIK-002",
+        "FTR-UIK-003",
+        "FTR-UIK-004",
+        "FTR-UIK-005",
+        "FTR-UIK-006",
+        "FTR-UIK-007",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-GCP-0.1",
+        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-CONFORMANCE",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "apps/uikit-showcase/App.jsx",
+        "crates/cavetto-capability-gateway/tests/platform_providers.rs",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/protocol.rs",
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs",
+        "crates/cavetto-gpui-web-host/src/lib.rs"
+      ],
+      "pr_number": 30,
+      "merged_at": "2026-12-10T03:12:04Z"
+    },
+    {
+      "id": "PR#29",
+      "kind": "pr",
+      "commit": "dc6689d303782e9122405e47982775dd88298f63",
+      "title": "feat(gpui): G1-G6 compositor, 2D subtree transforms, and blur (FTR-SCN-006)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/29",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-GPUI-UPSTREAM-PIN",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-MOTION-CLOCK",
+        "CON-SCENE-MUTATION",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-PLT-002",
+        "FTR-PLT-006",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-006",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs",
+        "crates/cavetto-motion/src/lib.rs",
+        "crates/cavetto-motion/src/value.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-scene-mutation/src/lib.rs",
+        "docs/GPUI_DONOR_AUDIT_G1.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md"
+      ],
+      "pr_number": 29,
+      "merged_at": "2026-12-09T21:36:49Z"
+    },
+    {
+      "id": "PR#28",
+      "kind": "pr",
+      "commit": "2d49e91c45df74b13780b011317aa03bb70d0f9e",
+      "title": "feat(platform-core,hermes): Platform Core runtime wiring & Hermes P2-P5 conformance/release (FTR-CAP-005, FTR-FRM-009)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/28",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-MOTION-ENGINE",
+        "CON-PLATFORM-CORE",
+        "CON-REPLAY-COVERAGE",
+        "CON-SESSION-LEASE",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-004",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-009",
+        "FTR-IFC-001",
+        "FTR-IFC-004",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-006",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-GCP-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-MOTION-ARCH",
+        "CTR-PLATFORM-INTEGRATION-ARCH"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/linux_host.rs",
+        "crates/cavetto-capability-gateway/src/native_hosts.rs",
+        "crates/cavetto-capability-gateway/src/providers.rs",
+        "crates/cavetto-dev-runtime/Cargo.toml",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-hermes-bridge/build.rs",
+        "crates/cavetto-hermes-bridge/include/cavetto_hermes_common.hpp",
+        "crates/cavetto-hermes-bridge/src/hermes_shim.cc",
+        "crates/cavetto-hermes-bridge/tests/conformance.rs"
+      ],
+      "pr_number": 28,
+      "merged_at": "2026-12-09T20:54:04Z"
+    },
+    {
+      "id": "PR#27",
+      "kind": "pr",
+      "commit": "b687ac2d0bf951915e1f06f1df681990283460a2",
+      "title": "feat: migrate to SolidJS 2.0 single-framework runtime and remove Svelte/Vue/React",
+      "url": "https://github.com/tims-SP/Cavetto/pull/27",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-SCENE-MUTATION",
+        "CON-UI-KIT"
+      ],
+      "features": [
+        "FTR-CAP-003",
+        "FTR-CAP-005",
+        "FTR-DEV-003",
+        "FTR-DEV-007",
+        "FTR-FRM-004",
+        "FTR-INP-004",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-UIK-007",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CI-TOOLS",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-REGISTRY"
+      ],
+      "paths": [
+        "apps/react/App.jsx",
+        "apps/react/main.jsx",
+        "apps/settings-react/main.jsx",
+        "apps/settings-redux/main.jsx",
+        "apps/settings-solid/App.jsx",
+        "apps/settings-solid/main.jsx",
+        "apps/settings-svelte/App.svelte",
+        "apps/settings-svelte/main.js",
+        "apps/settings-vue/main.js",
+        "apps/solid/main.jsx",
+        "apps/svelte/App.svelte",
+        "apps/svelte/main.js"
+      ],
+      "pr_number": 27,
+      "merged_at": "2026-12-09T20:27:07Z"
+    },
+    {
+      "id": "PR#26",
+      "kind": "pr",
+      "commit": "67356ddba999b5c50a22ecec7f47c046f6823776",
+      "title": "feat: Hermes P1 (cavetto-hermes-sys), GPUI G0 源码治理, Platform Core 骨架与 npm lockfile 修复",
+      "url": "https://github.com/tims-SP/Cavetto/pull/26",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-APP-GATEWAY",
+        "CON-CI-SSH-AND-METAL-PROBE",
+        "CON-GPUI-UPSTREAM-PIN",
+        "CON-PLATFORM-CORE"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-003",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-004",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-005",
+        "FTR-INP-001",
+        "FTR-INP-004",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-PLT-006",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-UIK-004",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-BROWSER-BENCH-V1",
+        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-MATRIX-SPEC-V1",
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "components": [
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CI-TOOLS",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-CORE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "paths": [
+        "crates/cavetto-capability-gateway/Cargo.toml",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/linux_host.rs",
+        "crates/cavetto-capability-gateway/src/permission.rs",
+        "crates/cavetto-capability-gateway/src/providers.rs",
+        "crates/cavetto-hermes-bridge/Cargo.toml",
+        "crates/cavetto-hermes-bridge/build.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "crates/cavetto-hermes-sys/Cargo.toml",
+        "crates/cavetto-hermes-sys/build.rs",
+        "crates/cavetto-hermes-sys/src/lib.rs",
+        "crates/cavetto-hermes-sys/src/spec.rs"
+      ],
+      "pr_number": 26,
+      "merged_at": "2026-12-09T18:03:09Z"
+    },
+    {
+      "id": "PR#25",
+      "kind": "pr",
+      "commit": "d961e4c593b145fd39d18048667e29ac8a145e58",
+      "title": "docs: plan single-framework Solid 2.0 migration",
+      "url": "https://github.com/tims-SP/Cavetto/pull/25",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-SOLID-ADAPTER"
+      ],
+      "paths": [
+        "docs/README.md",
+        "docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md"
+      ],
+      "pr_number": 25,
+      "merged_at": "2026-12-09T15:39:33Z"
+    },
+    {
+      "id": "PR#22",
+      "kind": "pr",
+      "commit": "fa8af115c9f09ce2433a1e6d1886f4c873b8fe5d",
+      "title": "docs: define extensible platform integration architecture",
+      "url": "https://github.com/tims-SP/Cavetto/pull/22",
+      "domains": [
+        "DOM-CAP",
+        "DOM-PLT"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "components": [
+        "CMP-PLATFORM-CORE"
+      ],
+      "paths": [
+        "docs/PLATFORM_CAPABILITY_INVENTORY.md",
+        "docs/PLATFORM_INTEGRATION_ARCHITECTURE.md",
+        "docs/PLATFORM_NATIVE_API_DESIGN.md",
+        "docs/README.md"
+      ],
+      "pr_number": 22,
+      "merged_at": "2026-12-08T22:51:47Z"
+    },
+    {
+      "id": "PR#23",
+      "kind": "pr",
+      "commit": "e3dcd367254542cde202a095ab8952a8e4724318",
+      "title": "docs: define GPUI upstream integration and renderer extension plan",
+      "url": "https://github.com/tims-SP/Cavetto/pull/23",
+      "domains": [
+        "DOM-PLT",
+        "DOM-SCN"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [
+        "CTR-GPUI-UPSTREAM-PLAN"
+      ],
+      "components": [
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE"
+      ],
+      "paths": [
+        "docs/ANDROID_GPUI_PORTING.md",
+        "docs/ARCHITECTURE_DECISION.md",
+        "docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md",
+        "docs/README.md",
+        "docs/RENDERING_CAPABILITY_ROADMAP.md"
+      ],
+      "pr_number": 23,
+      "merged_at": "2026-12-08T22:50:59Z"
+    },
+    {
+      "id": "PR#24",
+      "kind": "pr",
+      "commit": "9e906d979a73b213879d4b0d2372ae1aaad76dc8",
+      "title": "docs(runtime): add Hermes maintenance plan and P0 audit",
+      "url": "https://github.com/tims-SP/Cavetto/pull/24",
+      "domains": [
+        "DOM-FRM"
+      ],
+      "concepts": [
+        "CON-SPIDERMONKEY-RUNTIME"
+      ],
+      "features": [],
+      "contracts": [],
+      "components": [],
+      "paths": [
+        "docs/ARCHITECTURE_DECISION.md",
+        "docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md",
+        "docs/HERMES_RUNTIME_P0_BASELINE.md",
+        "docs/README.md"
+      ],
+      "pr_number": 24,
+      "merged_at": "2026-12-08T22:49:48Z"
+    },
+    {
+      "id": "PR#20",
+      "kind": "pr",
+      "commit": "97bdb7b501ef3d4ea5c1802522ae27ff5538718b",
+      "title": "docs(devtools): unify recording, time travel, Redux and coverage design",
+      "url": "https://github.com/tims-SP/Cavetto/pull/20",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/ARCHITECTURE_DECISION.md",
+        "docs/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md",
+        "docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md",
+        "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
+        "docs/DEVTOOLS_ARCHITECTURE.md",
+        "docs/DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md",
+        "docs/DEVTOOLS_IMPLEMENTATION_PLAN.md",
+        "docs/DEV_RUNTIME_DESIGN.md",
+        "docs/GUI_TESTING_DEBUGGING_ITERATION_PLAN.md",
+        "docs/ITERATIVE_TESTING_AND_DEBUGGING.md",
+        "docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md",
+        "docs/README.md"
+      ],
+      "pr_number": 20,
+      "merged_at": "2026-12-08T14:26:15Z"
+    },
+    {
+      "id": "PR#18",
+      "kind": "pr",
+      "commit": "ea85e7c3f47802d30c63cc5d5b25b27e67961769",
+      "title": "feat(bench): Browser Engine Differential & Extreme Stress Benchmark (P0-P6)",
+      "url": "https://github.com/tims-SP/Cavetto/pull/18",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-BENCHMARK-MATRIX",
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [
+        "FTR-INP-003"
+      ],
+      "contracts": [
+        "CTR-BROWSER-BENCH-V1",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE",
+        "CMP-MOTION-ENGINE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SHARED-SCENE"
+      ],
+      "paths": [
+        "crates/cavetto-bench-web/src/lib.rs",
+        "crates/cavetto-hermes-bridge/src/bin/native-hermes-bench.rs",
+        "crates/cavetto-hermes-bridge/src/hermes_shim.cc",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "schemas/bench/cavetto-browser-benchmark-v1.schema.json",
+        "shared/scene.js",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "tools/bench/build_browser_bench.py",
+        "tools/bench/build_hermes_wasm.py",
+        "tools/bench/run_browser_matrix.py",
+        "tools/collect_browser_benchmark.py"
+      ],
+      "pr_number": 18,
+      "merged_at": "2026-12-07T03:27:42Z"
+    },
+    {
+      "id": "PR#19",
+      "kind": "pr",
+      "commit": "d2221728b5cb5c5545f148d4a2db3a4fec9ee88f",
+      "title": "docs: add unified DevTools control plane architecture",
+      "url": "https://github.com/tims-SP/Cavetto/pull/19",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md",
+        "docs/README.md",
+        "docs/product/domains/developer-interface.md",
+        "docs/product/domains/development-runtime.md",
+        "README.md"
+      ],
+      "pr_number": 19,
+      "merged_at": "2026-12-07T03:10:27Z"
+    },
+    {
+      "id": "PR#17",
+      "kind": "pr",
+      "commit": "3e74619c627c64bee947a2eb0325f4991cd5f850",
+      "title": "refactor: clean-break rebrand to Cavetto",
+      "url": "https://github.com/tims-SP/Cavetto/pull/17",
+      "domains": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "DOM-ECO",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-ANDROID-GPUI",
+        "CON-APP-GATEWAY",
+        "CON-BENCHMARK-MATRIX",
+        "CON-DEV-RUNTIME",
+        "CON-EVIDENCE-STORE",
+        "CON-GCP-SEMANTICS",
+        "CON-GPUI-COMPOSITOR",
+        "CON-GPUI-HOST-RENDERER",
+        "CON-HOST-EVENT-BRIDGE",
+        "CON-LIVE-INTERVENTION",
+        "CON-MOTION-CLOCK",
+        "CON-NETWORK-GATEWAY",
+        "CON-REPLAY-COVERAGE",
+        "CON-SCENE-MUTATION",
+        "CON-SCOPE-DEBUGGER",
+        "CON-SESSION-LEASE",
+        "CON-SOURCE-GENERATION",
+        "CON-TEST-CONTROL",
+        "CON-TEST-HOOKS-AND-ROUTES",
+        "CON-VISUAL-TESTING",
+        "CON-WASI-WORKER"
+      ],
+      "features": [
+        "FTR-CAP-001",
+        "FTR-CAP-002",
+        "FTR-CAP-003",
+        "FTR-CAP-004",
+        "FTR-CAP-005",
+        "FTR-DEV-001",
+        "FTR-DEV-002",
+        "FTR-DEV-003",
+        "FTR-DEV-004",
+        "FTR-DEV-005",
+        "FTR-DEV-006",
+        "FTR-DEV-007",
+        "FTR-DEV-008",
+        "FTR-DEV-009",
+        "FTR-DEV-010",
+        "FTR-FRM-004",
+        "FTR-FRM-010",
+        "FTR-IFC-001",
+        "FTR-IFC-002",
+        "FTR-IFC-003",
+        "FTR-IFC-004",
+        "FTR-IFC-005",
+        "FTR-IFC-007",
+        "FTR-INP-001",
+        "FTR-INP-003",
+        "FTR-INP-004",
+        "FTR-OBS-001",
+        "FTR-OBS-002",
+        "FTR-OBS-003",
+        "FTR-OBS-004",
+        "FTR-OBS-005",
+        "FTR-OBS-006",
+        "FTR-PLT-001",
+        "FTR-PLT-002",
+        "FTR-PLT-003",
+        "FTR-PLT-004",
+        "FTR-SCN-001",
+        "FTR-SCN-002",
+        "FTR-SCN-003",
+        "FTR-SCN-004",
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-TST-001",
+        "FTR-TST-002",
+        "FTR-TST-003",
+        "FTR-TST-004",
+        "FTR-TST-005",
+        "FTR-TST-006",
+        "FTR-TST-007",
+        "FTR-TST-008",
+        "FTR-TST-009",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-AGENT-OP-0.2",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-RECORD-0.1",
+        "CTR-EVIDENCE-SPAN-0.1",
+        "CTR-EVIDENCE-STORE",
+        "CTR-GCP-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-LIVE-DEV-0.1",
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-REMOTE-DEBUG",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK",
+        "CMP-EVENT-BRIDGE",
+        "CMP-EVIDENCE-STORE",
+        "CMP-FOUNDATION-APPS",
+        "CMP-HOST-RENDERER",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SOLID-ADAPTER",
+        "CMP-UI-MUTATION",
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "paths": [
+        "apps/react/App.jsx",
+        "apps/react/main.jsx",
+        "apps/settings-react/main.jsx",
+        "apps/settings-solid/App.jsx",
+        "apps/settings-solid/main.jsx",
+        "apps/settings-svelte/App.svelte",
+        "apps/settings-svelte/main.js",
+        "apps/settings-vue/main.js",
+        "apps/solid/App.jsx",
+        "apps/solid/main.jsx",
+        "apps/svelte/App.svelte",
+        "apps/svelte/main.js"
+      ],
+      "pr_number": 17,
+      "merged_at": "2026-12-06T20:45:12Z"
+    },
+    {
+      "id": "PR#16",
+      "kind": "pr",
+      "commit": "db684cb1a266988ce6eb7dedde086c1678a62d0a",
+      "title": "docs(ui-kit): add GPUI-native shadcn adaptation plan",
+      "url": "https://github.com/tims-SP/Cavetto/pull/16",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-UI-KIT"
+      ],
+      "features": [
+        "FTR-UIK-001",
+        "FTR-UIK-003",
+        "FTR-UIK-005",
+        "FTR-UIK-006",
+        "FTR-UIK-008"
+      ],
+      "contracts": [
+        "CTR-UIK-ADAPT-0.1",
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-PRIM-0.1",
+        "CTR-UIK-UPSTREAM-0.1"
+      ],
+      "components": [
+        "CMP-UIK-DESIGN",
+        "CMP-UIK-PRIMITIVES",
+        "CMP-UIK-REGISTRY",
+        "CMP-UIK-UPSTREAM"
+      ],
+      "paths": [
+        "docs/README.md",
+        "docs/product/README.md",
+        "docs/product/catalog.json",
+        "docs/product/domains/ui-kit.md",
+        "docs/product/feature-catalog.md",
+        "docs/product/features/FTR-UIK-003-native-primitives.md",
+        "docs/product/features/FTR-UIK-005-overlay-components.md",
+        "docs/product/features/FTR-UIK-006-data-content-components.md",
+        "docs/product/features/FTR-UIK-008-framework-conformance.md",
+        "docs/ui-kit/ADAPTATION_CONTRACT.md",
+        "docs/ui-kit/COMPONENT_CATALOG.md",
+        "docs/ui-kit/IMPLEMENTATION_PLAN.md"
+      ],
+      "pr_number": 16,
+      "merged_at": "2026-12-04T20:15:55Z"
+    },
+    {
+      "id": "PR#14",
+      "kind": "pr",
+      "commit": "3f47e771a5c1567074272ae7e8b3f010864ad63f",
+      "title": "docs: add Cavetto brand identity assets and guidelines",
+      "url": "https://github.com/tims-SP/Cavetto/pull/14",
+      "domains": [
+        "DOM-UIK"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-UIK-DESIGN"
+      ],
+      "paths": [
+        "docs/README.md",
+        "docs/brand/README.md",
+        "docs/brand/apple-app-icons.md",
+        "docs/brand/brand-usage.md",
+        "docs/brand/color-system.md",
+        "docs/brand/logo.md",
+        "README.md",
+        "assets/brand/cavetto/app-icons/cavetto-app-icon-dark-1024.svg",
+        "assets/brand/cavetto/app-icons/cavetto-app-icon-light-1024.svg",
+        "assets/brand/cavetto/app-icons/cavetto-app-icon-monochrome-1024.svg",
+        "assets/brand/cavetto/logo/cavetto-lockup-horizontal.svg",
+        "assets/brand/cavetto/logo/cavetto-lockup-reverse.svg"
+      ],
+      "pr_number": 14,
+      "merged_at": "2026-12-04T19:21:39Z"
+    },
+    {
+      "id": "PR#13",
+      "kind": "pr",
+      "commit": "6bf7425aa58b29c78507fc6ac120a9d7c5de3640",
+      "title": "docs: index SSH_DEBUG_GUIDE.md in docs map and FTR-IFC-005",
+      "url": "https://github.com/tims-SP/Cavetto/pull/13",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-PLT"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-IFC-005"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "docs/README.md",
+        "docs/product/catalog.json",
+        "docs/product/domains/developer-interface.md"
+      ],
+      "pr_number": 13,
+      "merged_at": "2026-12-03T03:41:55Z"
+    },
+    {
+      "id": "PR#12",
+      "kind": "pr",
+      "commit": "4b812c3435072d9e1eb9b4b3543df2434c956587",
+      "title": "docs: add feature specification catalog, Agent guide, and drift checks",
+      "url": "https://github.com/tims-SP/Cavetto/pull/12",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-FRM-001",
+        "FTR-IFC-006",
+        "FTR-PLT-004",
+        "FTR-SCN-001"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "schemas/docs/0.1/catalog.schema.json",
+        "AGENTS.md",
+        "docs/ARCHITECTURE_DECISION.md",
+        "docs/README.md",
+        "docs/archive/AGENT_DEVELOPMENT_INTERFACE.md",
+        "docs/archive/JS_TS_UI_TESTING_SPEC.md",
+        "docs/archive/PLATFORM_TEST_RUNTIME_SPEC.md",
+        "docs/product/README.md",
+        "docs/product/catalog.json",
+        "docs/product/domains/developer-interface.md",
+        "docs/product/domains/development-runtime.md",
+        "docs/product/domains/framework-runtime.md"
+      ],
+      "pr_number": 12,
+      "merged_at": "2026-12-03T02:13:18Z"
+    },
+    {
+      "id": "PR#11",
+      "kind": "pr",
+      "commit": "34cc29a70d96aea5bfe0f5fcc9b24e2fc1485735",
+      "title": "Design: Agent GUI Development Runtime v0.1 specs, architecture & evidence schemas",
+      "url": "https://github.com/tims-SP/Cavetto/pull/11",
+      "domains": [
+        "DOM-IFC",
+        "DOM-INP",
+        "DOM-OBS",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [
+        "CON-EVIDENCE-STORE",
+        "CON-GCP-SEMANTICS",
+        "CON-HOST-EVENT-BRIDGE"
+      ],
+      "features": [
+        "FTR-PLT-004"
+      ],
+      "contracts": [
+        "CTR-DEV-EVIDENCE-0.1",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-LOG-0.1",
+        "CTR-EVIDENCE-OBS-0.1",
+        "CTR-EVIDENCE-RECORD-0.1",
+        "CTR-EVIDENCE-SPAN-0.1",
+        "CTR-GCP-ELEMENT-0.1",
+        "CTR-GCP-EVENT-0.1",
+        "CTR-GCP-SNAPSHOT-0.1",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "schemas/agent/0.1/operation-result.schema.json",
+        "schemas/agent/0.2/operation-result.schema.json",
+        "schemas/dev-runtime/0.1/evidence-status.schema.json",
+        "schemas/dev-runtime/0.1/scenario-result.schema.json",
+        "schemas/evidence/0.1/event.schema.json",
+        "schemas/evidence/0.1/log.schema.json",
+        "schemas/evidence/0.1/observation.schema.json",
+        "schemas/evidence/0.1/record.schema.json",
+        "schemas/evidence/0.1/span.schema.json",
+        "schemas/gcp/0.1/element.schema.json",
+        "schemas/gcp/0.1/event.schema.json",
+        "schemas/gcp/0.1/snapshot.schema.json"
+      ],
+      "pr_number": 11,
+      "merged_at": "2026-12-03T00:31:12Z"
+    },
+    {
+      "id": "PR#10",
+      "kind": "pr",
+      "commit": "8d9cff54e073a26bae349b84f31cfc52b7b36e00",
+      "title": "Align: upgrade GPUI to Zed v1.30.2, migrate iOS to gpui_ios, enable Hermes Lean VM & typed Mutation",
+      "url": "https://github.com/tims-SP/Cavetto/pull/10",
+      "domains": [
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-FRM-001",
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-NATIVE"
+      ],
+      "paths": [
+        "crates/hermes-gpui-spike/Cargo.toml",
+        "crates/ui-mutation/src/lib.rs",
+        "docs/EXECUTION_STATUS.md",
+        ".github/workflows/gpui-macos-real.yml",
+        ".github/workflows/gpui-native-linux.yml",
+        ".github/workflows/gpui-platform-probes.yml",
+        ".github/workflows/gpui-web-canvas.yml",
+        ".github/workflows/gpui-windows-real.yml",
+        ".github/workflows/hermes-gpui-live-spike.yml",
+        "README.md",
+        "benchmarks/results/README.md",
+        "benchmarks/results/live-hermes.json"
+      ],
+      "pr_number": 10,
+      "merged_at": "2026-12-02T00:46:57Z"
+    },
+    {
+      "id": "PR#9",
+      "kind": "pr",
+      "commit": "4b5d5a43d5b9557fe047af10d0458a02bc5df437",
+      "title": "Benchmark: GPUI scheduled update to Render metrics + six-platform evidence matrix",
+      "url": "https://github.com/tims-SP/Cavetto/pull/9",
+      "domains": [
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-FRM-001",
+        "FTR-PLT-003",
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SHARED-SCENE"
+      ],
+      "paths": [
+        "crates/hermes-gpui-spike/Cargo.toml",
+        "crates/hermes-gpui-spike/bootstrap.js",
+        "crates/hermes-gpui-spike/build.rs",
+        "crates/hermes-gpui-spike/click.js",
+        "crates/hermes-gpui-spike/src/hermes_shim.cc",
+        "crates/hermes-gpui-spike/src/lib.rs",
+        "crates/hermes-gpui-spike/src/main.rs",
+        "crates/ui-mutation/src/bin/verify-trace.rs",
+        "shared/workload.js",
+        "docs/EXECUTION_STATUS.md",
+        "tools/collect-six-platform.py",
+        "tools/extract-gpui-replay.py"
+      ],
+      "pr_number": 9,
+      "merged_at": "2026-12-01T23:14:35Z"
+    },
+    {
+      "id": "PR#8",
+      "kind": "pr",
+      "commit": "65e46e2c9a7062510e939f70e2d7d4b6153bf704",
+      "title": "Hermes HBC: export actual runtime Mutation batches and verify in Rust",
+      "url": "https://github.com/tims-SP/Cavetto/pull/8",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "tools/hermes-mutation-trace.sh",
+        "tools/parse-hermes-mutations.py",
+        ".github/workflows/framework-hermes.yml"
+      ],
+      "pr_number": 8,
+      "merged_at": "2026-11-23T16:28:51Z"
+    },
+    {
+      "id": "PR#7",
+      "kind": "pr",
+      "commit": "e0afb0335af0a544de9a83644d872525a14623f3",
+      "title": "Rust: replay actual Svelte/Solid Mutation batches with exact scene parity",
+      "url": "https://github.com/tims-SP/Cavetto/pull/7",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        "crates/ui-mutation/Cargo.toml",
+        "crates/ui-mutation/src/bin/verify-trace.rs",
+        "crates/ui-mutation/src/lib.rs",
+        "tools/emit-mutations.mjs",
+        "tools/export-mutations.mjs",
+        ".github/workflows/framework-hermes.yml"
+      ],
+      "pr_number": 7,
+      "merged_at": "2026-11-23T16:21:30Z"
+    },
+    {
+      "id": "PR#6",
+      "kind": "pr",
+      "commit": "b6122ea79063f79f4bd55bb1e5b6a99b83b570fc",
+      "title": "macOS: test native GPUI Svelte/Solid Hermes scenes with real windows and screenshots",
+      "url": "https://github.com/tims-SP/Cavetto/pull/6",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [
+        "FTR-PLT-004"
+      ],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-NATIVE"
+      ],
+      "paths": [
+        ".github/workflows/gpui-macos-real.yml",
+        "platforms/native/verify-macos-image.py"
+      ],
+      "pr_number": 6,
+      "merged_at": "2026-11-23T16:04:07Z"
+    },
+    {
+      "id": "PR#4",
+      "kind": "pr",
+      "commit": "b04e7ea0082eccc9a23e5e8c67bde824239e440d",
+      "title": "Android GPUI Mobile: build and verify ARM64 APK rather than cargo check only",
+      "url": "https://github.com/tims-SP/Cavetto/pull/4",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/gpui-platform-probes.yml"
+      ],
+      "pr_number": 4,
+      "merged_at": "2026-11-23T15:45:27Z"
+    },
+    {
+      "id": "PR#3",
+      "kind": "pr",
+      "commit": "a85a672a90c14587cf74277be49f730e86901465",
+      "title": "Fix false-negative GPUI Web Canvas screenshot acceptance",
+      "url": "https://github.com/tims-SP/Cavetto/pull/3",
+      "domains": [
+        "DOM-PLT",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "paths": [
+        "platforms/web/verify-gpui-canvas.py"
+      ],
+      "pr_number": 3,
+      "merged_at": "2026-11-23T15:22:20Z"
+    },
+    {
+      "id": "PR#2",
+      "kind": "pr",
+      "commit": "46c80243a13af40d9d871dfb6a34fc023cbc7e20",
+      "title": "Web Hermes JSI: browser event to real Svelte/Solid mutation batches",
+      "url": "https://github.com/tims-SP/Cavetto/pull/2",
+      "domains": [
+        "DOM-FRM",
+        "DOM-PLT",
+        "DOM-SCN",
+        "DOM-TST"
+      ],
+      "concepts": [],
+      "features": [],
+      "contracts": [],
+      "components": [
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-SHARED-SCENE"
+      ],
+      "paths": [
+        "shared/workload.js",
+        "platforms/web/host-polyfill.js",
+        "platforms/web/index.html",
+        "platforms/web/node-hbc.cjs",
+        "platforms/web/verify-browser.py"
+      ],
+      "pr_number": 2,
+      "merged_at": "2026-11-23T15:11:29Z"
+    },
+    {
+      "id": "PR#1",
+      "kind": "pr",
+      "commit": "6257d8691e00311162fadd5cd724db4c9d73f731",
+      "title": "P0 extension: Hermes event roundtrip + 1000-key reorder parity",
+      "url": "https://github.com/tims-SP/Cavetto/pull/1",
+      "domains": [
+        "DOM-DEV",
+        "DOM-FRM",
+        "DOM-INP",
+        "DOM-PLT",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-SOLID-RENDERER"
+      ],
+      "features": [
+        "FTR-DEV-009",
+        "FTR-FRM-004",
+        "FTR-INP-003",
+        "FTR-SCN-001",
+        "FTR-SCN-005"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "components": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-CI-TOOLS",
+        "CMP-EVENT-BRIDGE",
+        "CMP-SHARED-SCENE",
+        "CMP-SOLID-ADAPTER"
+      ],
+      "paths": [
+        "apps/solid/App.jsx",
+        "apps/svelte/App.svelte",
+        "shared/scene.js",
+        "shared/workload.js",
+        "tools/test-protocol.mjs",
+        "renderers/solid.js",
+        "renderers/svelte.js"
+      ],
+      "pr_number": 1,
+      "merged_at": "2026-11-23T14:57:24Z"
+    }
   ]
 }
