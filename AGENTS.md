@@ -1,70 +1,102 @@
 # Cavetto — Agent 指南
 
-## 项目方向
+Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用环境（Rust 运行时 + SpiderMonkey `mozjs` + GPUI UI 后端 + Solid 2 / TypeScript SDK）。全仓仅维护这一份 `AGENTS.md`。
 
-Cavetto 是一个轻量、可扩展的应用环境，覆盖 Windows、Linux、macOS、Android、iOS 和 Web。它致力于降低 Cavetto 应用的创建、交付与演进成本，包括可复用的应用界面与用户可自定义的 Shell。它的价值在于用户和开发者能用它完成什么：应用运行经济、易于开发与分发、可组合，并能使用有意义的原生平台能力。
+## 1. 命令
 
-- **运行时与可移植性：** 共享各平台真正语义一致的部分，不把原生能力降到最低公分母，也不付出不必要的运行时成本。当前技术栈是达成这一目标的手段，而非目标本身。GPUI 是当前 UI 后端；[UI 后端架构](docs/UI_BACKEND_ARCHITECTURE.md)定义长期扩展边界，而非强制要求实现另一个后端。
-- **图形与 UI 后端演进：** 遵循统一绘制语义、共享计算、原生渲染、后端自治与可插拔演进。让每个后端复用自身成熟的计算、渲染、缓存与资源管理能力，而不是强迫它们采用完全相同的内部算法/数据结构，或把 GPUI 当作唯一的计算提供者与渲染标准。只有在官方公开 API 允许且确有收益时，才允许共享计算与后端之间按需双向交换计算结果与资源引用。对第三方引擎与库，只使用官方公开 API 或经确认的公开扩展点，禁止依赖私有 API，禁止 fork 或维护第三方引擎分支，禁止引入侵入式补丁——所有适配与优化都应建立在 Cavetto 自身边界内的官方公开 API 之上，优先采用公开 API 组合、非侵入式扩展与优雅降级，而不是修改引擎。**唯一获批例外是当前 GPUI UI 后端**：Cavetto 在固定版本的 Zed GPUI v1.30.2 上维护下游补丁集（范围与记录见 [architecture-policy.json](docs/architecture-policy.json)），用于提供上游尚未暴露的合成层、2D 变换与滤镜能力。该例外仅限 L4 UI 后端适配器，不得将 GPUI 类型泄漏到 L1–L3、Core 或应用；进一步扩展补丁集须经显式架构评审；当上游或替代后端覆盖这些能力后，应缩减或退出该例外。按真实功能、性能、稳定性、跨平台兼容性与长期维护成本决策（开闭原则 + 最小充分实现），而非理论零拷贝或局部微优化。
-- **应用生态：** 使用户能够选择、组织、个性化与组合应用，以及可复用的资源、服务和界面。将宿主能力与应用自有行为分离；默认视觉风格不限制渲染引擎或第三方创造力。
-- **Agent 优先开发：** 让应用行为、状态、交互、错误与性能可观测、可控、可验证。开发工具既是产品，也是我们构建 Cavetto 所使用的工具。
-- **工程经济学：** 优先选择正确、有用的结果、短反馈回路、低运行时与维护成本，以及有意义的未来演进。针对具体问题选择恰当的权衡，而不是固定的全局排序。
-
-JavaScript 引擎相关工作使用已接受的 [SpiderMonkey 目标架构](docs/SPIDERMONKEY_RUNTIME_DESIGN.md)与[迁移门禁](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。现有 Hermes 证据仅适用于当前实现，不能验证目标架构。
-
-## 工程意图
-
-把代码、工具、接口、架构、文档和工作流都视为可改变的手段。使用当下最好的方法，包括外部工具、实验与临时诊断。当某种方法缓慢、重复、盲目或不足时，先调查原因并考虑更好的方法，而不是机械重复。如果对工具或工作流的可复用改进对任务有实质帮助，在范围内实施并验证，再用它解决原始问题。一次性脚本可能成本更低；不要只为展示主动性而构建基础设施或抽象。
-
-Cavetto 处于活跃开发中。替换内部设计时，优先只保留一个正确的现行实现，并同步更新其实际消费者、测试与契约；移除过时路径，而不是维护推测性的历史兼容。保留必需的外部契约、用户数据和有价值的历史证据。用户当前明确的指示可以改变已接受的设计；仅凭研究不能授权无关实现或改变公共/安全契约。
-
-**架构可演进性：** 有策略地应用开闭原则。将代码、依赖、库、模块和架构子系统设计为可扩展、可移除、可替换、可重构，且对系统无关部分的影响最小。把实现特有的假设限制在其所属边界内。没有内部实现或架构决策是永久的。实现可替换性时，不引入推测性抽象、不必要的兼容层或无根据的性能与维护成本。
-
-**架构文档：** 维护[架构总览](docs/ARCHITECTURE_MAP.zh-CN.md)，作为 Cavetto 架构统一且持续更新的总览。当变更实质影响架构职责、依赖、执行流、归属、平台边界或扩展与替换边界时，作为变更的一部分更新受影响的架构描述。让图表和描述立足于当前实现与权威契约；区分已实现架构、已接受方向与探索性提案。移除过时描述，而不是累积相互竞争的架构叙事。
-
-架构文档用于解释系统并支持其演进；不得冻结实现选择、复制所属契约，或对局部变更施加不必要的文档工作。
-
-**架构变更审查：** 变更模块归属、依赖、执行流或边界时，必须同时检查其上下层单元与横向关联模块，确认 [architecture-policy.json](docs/architecture-policy.json) 的声明、[catalog.json](docs/product/catalog.json) 的归属与实现无关的描述仍然成立；局部跨域关系变化必须向上检查全局影响，并从全局入口反向追溯到实际实现与测试证据。新增模块、抽象或兼容层必须说明实际必要性，不能仅以“依赖合规”代替架构合理性与最小充分实现。
-
-## 工作位置
-
-| 领域 | 入口 |
+| 目的 | 命令 |
 |---|---|
-| 运行时、Scene、Host、Motion、能力与 DevTools | [crates/](crates/) |
-| 应用框架与示例 | [apps/](apps/)、[renderers/](renderers/)、[shared/](shared/) |
-| UI Kit 与 SDK | [packages/](packages/) |
-| 构建、平台准备与验证 | [tools/](tools/)、[CI workflows](.github/workflows/) |
-| 测试与证据 | [tests/](tests/)、[benchmarks/](benchmarks/) |
-| 产品需求与当前设计 | [产品指南](docs/product/README.md)、[文档地图](docs/README.md) |
+| 构建 / 开发运行 | `npm run build` / `npm run dev`（Web 预览：`npm run preview:web`） |
+| 本地 CI 等价 | `npm run ci` |
+| TS 类型检查 | `npm run typecheck` |
+| Scene 协议 | `npm run test:protocol` |
+| TS 契约、Redux、SDK | `npm run test:ts` |
+| Node 兼容 | `npm run test:node` |
+| Core + SpiderMonkey（慢） | `npm run test:core` |
+| mutation 引擎 | `cargo test --manifest-path crates/cavetto-scene-mutation/Cargo.toml` |
+| Python 工具链 | `python3 -m unittest discover -s tools/tests -v` |
+| 架构边界 + 目录校验 | `python3 tools/docs_catalog.py --check`（改过 `catalog.json` 先 `--generate`） |
+| 功能上下文 / 影响面 | `python3 tools/docs_catalog.py --context ID` / `--impact ID` |
 
-功能或契约相关工作，先在 [catalog.json](docs/product/catalog.json) 中定位相关 ID。使用 `python3 tools/docs_catalog.py --context ID` 查询其所属方（owner）、直接依赖、源码与测试。修改公共契约时，使用 `--impact ID` 找出直接消费者，只在契约确实变化时才继续向下追踪。局部缺陷或研究任务无需遍历无关文档。所属领域与当前契约定义行为；计划与证据用于解释顺序和历史，不是新的约束。
+只跑能证明本次改动边界的几项，不要每次全跑。
 
-## 开发、诊断与验证
+## 2. 宏观架构（硬约束）
 
-选择最短的可靠反馈回路。[开发工作流指南](docs/DEVELOPMENT_WORKFLOWS.md)把真实问题映射到可用工具和详细操作手册。
+### 2.1 六层物理边界与依赖方向
 
-| 情况 | 起点 |
-|---|---|
-| 平台特定失败、缺少本地目标、CI 试错缓慢 | [交互式 CI runner SSH](docs/SSH_DEBUG_GUIDE.md)、`.github/workflows/ssh-debug.yml`。复用环境做增量构建和聚焦诊断；干净 CI 才是独立验收。 |
-| GUI/状态/输入失败、流程漫长脆弱 | [DevTools 迭代指南](docs/ITERATIVE_TESTING_AND_DEBUGGING.md)；检查活动目标，保留第一个失败步骤，并选择信息量最大的控制路径。 |
-| 需要实时 JS/状态/hook/mock 或故障探索 | [实时开发](docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)与[覆盖率/测试](docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)。可信开发权限与普通生产权限不同。 |
-| 原生 GUI 或视觉证据 | [测试标准](docs/DEBUG_FIRST_TESTING_STANDARD.md)、[视觉测试](docs/product/features/FTR-TST-009-visual-regression-testing.md)。声称完成时必须使用真实的 Host 输入/渲染。 |
-| 基准或跨平台结果 | [验收](docs/ACCEPTANCE.md)；区分已测量阶段、运行时集成与物理呈现。 |
+依赖**只能从上层指向下层**（`App → L1..L3`；`L4` 适配器彼此独立；详情以 [architecture-policy.json](docs/architecture-policy.json) 为准，由 `docs_catalog.py --check` 阻断检查）：
 
-快速检查（选取能证明被改动边界的那几项）：
-- `npm run test:protocol` — Scene 协议。
-- `npm run test:ts` — TS 契约、Redux 与 SDK 测试。
-- `cargo test --manifest-path crates/cavetto-scene-mutation/Cargo.toml` — mutation 引擎。
-- `python3 -m unittest discover -s tools/tests -v` — Python 工具链。
-- `python3 tools/docs_catalog.py --generate` 再 `--check` — 目录变更后；仅文档修改只需 `--check`。
+| 层级 | 职责边界 | 核心单元 | 允许/禁止 |
+|---|---|---|---|
+| **L1 契约与原语** | 平台无关数据结构、协议解码、动画求解、证据、安装信任 | `platform-core`、`scene-mutation`、`motion`、`evidence-store`、`install` | 只依赖 L1；禁 `mozjs`/`gpui*` |
+| **L2 宿主服务** | Capability 注册表、动态权限、网络网关、受控持久化 | `capability-gateway` | 依赖 L1–L2；禁 `mozjs`/`gpui*` |
+| **L3 应用协调与 JS 共享层** | 应用身份/生命周期/代次/租约、三空间存储；Solid 2 渲染器与 UI Kit | `core`、`shared`、`renderers`、`packages/ui-kit` | 依赖 L1–L3；禁 `mozjs`/`gpui*`；Core 不持有业务状态 |
+| **L4 可替换适配器** | 实现 L1–L3 契约；彼此独立 | `spidermonkey`、`gpui-host-renderer`、`gpui-android-backend` | 依赖 L1–L3；**唯一允许触碰 `mozjs` 与 `gpui*` 的层** |
+| **L5 开发工具** | 单一 Dev Runtime、MCP、CLI、Test SDK | `dev-runtime`、`dev-mcp`、`dev-cli`、`test-sdk`、`devtools-redux` | 依赖 L1–L3, L5；禁 `mozjs`/`gpui*` |
+| **L6 组装入口** | 接线 Core + L4 适配器 + 平台后端（生产 / 开发 / 基准宿主） | `foundation-host`、`desktop-host`(过渡)、`gpui-web-host`、`dev-host*`、`bench-*` | **唯一允许接线具体引擎与后端的层** |
+| **App 应用层** | 业务应用与内置基础 App（Shell/Reader/Files 等） | `apps/foundation`、`apps/solid`、`apps/settings-solid`、`apps/uikit-showcase` | 依赖 L1–L3；基础 App 与三方 App 权限平权 |
 
-根据当前源码与目标能力选择实际命令。区分实现、已验证与不支持的路径；成功的 mock 或基准不能证明原生产品行为。把可复用的回归保留在所属测试套件中。报告通过了什么、哪些仍未验证以及原因。
+### 2.2 核心执行流与边界不变式
 
-## 仓库约定
+- **渲染与事件环**：`Solid 2 (TSX) → shared/scene.js → SpiderMonkey (L4) → Mutation 批次 → Rust Scene (L1，原子 revision) → GPUI Host (L4) 布局/命中/绘制`。实时动画由 Host 逐帧采样 `Motion (L1)` 轨道，不每帧往返 JS；`HostEvent` 回传 JS。批次失败保留旧 revision（JS 副作用不自动回滚）。
+- **六端执行分叉**：原生端进程内由 SpiderMonkey 线程提交 `SharedHostState`；Web 端在浏览器 Worker 运行 SpiderMonkey WASI，将批次消息发回主线程 `gpui_web` WASM。
+- **能力与三空间存储**：`capability.invoke` / `capability.network.request` 必须经 `Capability Gateway` 核验主体、动态权限、代次与平台可用性（OS 许可 ≠ 应用权限）。`System` / `App Sandbox` / `Cavetto Home` 三空间中，分级卸载永不删除 `Cavetto Home`。
+- **不改第三方引擎**：禁 fork、禁私有 API、禁侵入式补丁。唯一例外 `EX-GPUI-UPSTREAM`（Zed GPUI v1.30.2，仅限 L4）：只能修改 `architecture-policy.json` 列出的 `tools/patch_zed_*.py`，改动必须同步更新哈希并请求架构评审；不得新增补丁脚本。
+- **允许破坏式更新，不兼容旧数据**：项目处于早期活跃开发，替换内部设计或格式时直接删除旧路径并同步更新消费者与测试，不为旧实现、旧接口或存量数据留双轨、兼容层或迁移垫片（用户明确要求保留外部契约或迁移时除外）。
+- **生成物只读**：`docs/product/feature-catalog.md` 与 `ARCHITECTURE_MAP` 中的 `BEGIN GENERATED` 区块不得手改；改 `catalog.json` / `architecture-policy.json` 后运行 `--generate` + `--check`。
+- **mock 不算原生**：单测、mock 或基准通过不证明原生产品行为；声称 GUI / 视觉完成必须有真实 Host 输入与渲染证据（区分「已分发 / 已提交 / 已绘制」）。
 
-- 使用 [命名规范](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md)中的 Cavetto 自有词汇；上游技术名称保持原样。
-- 代码风格遵循仓库内的 [Rust Style](docs/RUST_STYLE.md) 与 [TypeScript / JavaScript Style](docs/TYPESCRIPT_STYLE.md)；两者按本项目实际取舍，新增与修改代码优先执行，存量按清理计划收敛。
-- **按需自动读取规范：** 修改 Rust 代码前自动读取 `docs/RUST_STYLE.md`；修改 TS/TSX/JS/JSX 或 Solid 代码、公共 API 文档前自动读取 `docs/TYPESCRIPT_STYLE.md`，无需等待用户提醒。需要在规范归档中核对上游原文或取舍理由时，再读取 `docs/references/` 下对应 README 与归档；参考归档本身不是自动生效的规则。
-- 功能元数据保存在 `catalog.json`；生成的功能目录是只读的。只更新本次变更实际影响的元数据或行为契约。
-- 安全、协议与平台语义遵循所属契约。不要通过向本文件添加全局例外来解决设计冲突。
-- 当出现稳定且普遍有用的导航缺口时，改进本指南。工具限制在 tools 中修复，含混契约由其所属方澄清，重复出现的失败在测试中修复，详细操作知识放进 runbook。
+## 3. 宏观工程责任与熵控制（设计、规划、跨边界改动必做）
+
+单个 bug 或局部功能如果只按“最快过测试”或“网上最火的做法”去写，会在大型代码库累积不可逆的熵。**凡涉及新方案设计、技术选型、跨模块/跨层改动、修改公共契约、或存在多种解法时，动手写代码前必须完成以下 4 步推演**（单模块内部局部 bugfix 与纯测试除外）：
+
+1. **查层级归属**：先跑 `docs_catalog.py --context/--impact` 定位 owner 与直接消费者，确认问题根源在 L1–L6 哪一层。禁止在下游打补丁掩盖上游契约或抽象缺陷。
+2. **减法优先**：先搜仓库是否已有原语或服务；优先复用、合并或替换删除旧路径，不堆叠包装层、配置开关或兜底分支。
+3. **算全系统熵**：比较候选方案净增的概念数、跨层依赖边、状态同步面、平台差异分支与长期维护成本，选**系统总熵最低**而非当前改动行数最少的方案。
+4. **对齐方向并隔离假设**：从第 4 节方向推导方案，说明它为什么适合 Cavetto 自身边界（而非“主流框架都这么做”）；把实现假设关在所属边界内，确保未来可整体删换。
+
+**过程可审计：** 上述结构性改动在出方案和交付汇报时，用 3–4 行写明：**架构归属（层/模块）｜否决的局部或流行方案｜净增与净减的熵**。
+
+**禁止模仿的存量模式（Do Not Imitate）：**
+- `crates/cavetto-desktop-host` 内的原生 Rust/GPUI 视图是已标记退役的过渡实现（见 [清理计划](docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md) §4.1）——**新上层 UI 一律走 SolidJS + Scene/Host**，不得模仿或扩展原生直连视图。
+- 存量未迁完的 `Result<T, String>`、非测试 `.unwrap()`、`export *`、遗留 `.js` 不得作为新代码模板。
+
+## 4. 宏观方向（决策罗盘）
+
+方向冲突时按真实功能、性能、稳定性、跨平台兼容性与长期维护成本权衡，不设固定排序：
+
+1. **原生而不降级**：只共享各平台语义真正一致的部分；平台差异留在适配层，不把能力降到最低公分母。当前技术栈是手段，不是目标。
+2. **后端自治**：统一绘制语义、共享计算，但每个 UI 后端复用自己成熟的渲染、缓存与资源管理。GPUI 是当前后端，不是计算或渲染标准（边界见 [UI 后端架构](docs/UI_BACKEND_ARCHITECTURE.md)）。
+3. **宿主与应用分离**：宿主提供能力，应用拥有行为；用户能选择、组合、个性化应用与界面；默认视觉风格不限制第三方创造力。
+4. **Agent 优先**：新功能的行为、状态、错误与性能要可观测、可控制、可验证。开发工具本身就是产品。
+5. **可替换，但不预建**：依赖与边界按可移除、可替换设计，但不为“将来可能”预建抽象、兼容层或依赖。
+6. **测量胜过理论**：性能决策以实测为准，不追求理论零拷贝或局部微优化。
+
+## 5. 语言红线（按需深查全文）
+
+日常改动先守以下红线；遇到并发、FFI、`unsafe`、Solid 响应式疑难、Redux 或公共 API 文档时，再读取 [RUST_STYLE.md](docs/RUST_STYLE.md) 或 [TYPESCRIPT_STYLE.md](docs/TYPESCRIPT_STYLE.md) 对应章节：
+
+- **Rust**：内部错误用 `anyhow::Result` + `.context(...)`（禁 `map_err(|e| format!(...))` 压平）；跨 crate 需分类错误用 `thiserror`；非测试禁 `let _ =` 吞错、禁裸 `.unwrap()`；`unsafe` 紧邻 `// SAFETY:` 且原则上只放 FFI/引擎/平台边界（L1–L3 新增须说明原因）；每个 `tokio::spawn` 须有所有者与取消/超时；覆盖 lint 用 `#[expect(lint, reason = "...")]`。
+- **TS / Solid 2**：自研新代码优先 `.ts`/`.tsx`；禁新增 `any`、`as any`、`@ts-ignore`、`@ts-nocheck`、空 `catch`、floating promise；Solid 组件**禁止解构 `props` 或在组件体顶层一次性读取动态 prop**；公共入口显式导出，不写单行 `export *`。
+
+## 6. 按任务找入口
+
+| 任务 | 先看 / 先做 | 拿到什么 |
+|---|---|---|
+| 功能或契约变更 | `docs_catalog.py --context ID`；改公共契约再 `--impact ID` | owner、依赖、源码、测试、直接消费者 |
+| 改模块归属、依赖或边界 | [架构总览](docs/ARCHITECTURE_MAP.zh-CN.md) + `--impact` | 六端映射与上下游影响；实质变更同步更新总览 |
+| JS 引擎设计与迁移门禁 | [SpiderMonkey 设计](docs/SPIDERMONKEY_RUNTIME_DESIGN.md)、[迁移门禁](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) | 架构与门禁（Hermes 证据不证明目标架构） |
+| 平台特定失败、CI 试错慢 | [SSH 调试](docs/SSH_DEBUG_GUIDE.md) | 复用 runner 增量诊断；干净 CI 才算验收 |
+| GUI、状态、输入问题 | [DevTools 迭代](docs/ITERATIVE_TESTING_AND_DEBUGGING.md) | 保留第一个失败步骤，选信息量最大的控制路径 |
+| 视觉 / 原生证据 | [测试标准](docs/DEBUG_FIRST_TESTING_STANDARD.md)、[视觉回归](docs/product/features/FTR-TST-009-visual-regression-testing.md) | 真实 Host 输入与渲染要求 |
+| 基准或跨平台结果 | [验收](docs/ACCEPTANCE.md) | 区分测量阶段、运行时集成与物理呈现 |
+| 以上都不是 | [开发工作流](docs/DEVELOPMENT_WORKFLOWS.md) | 问题 → 工具映射 |
+
+行为以所属契约为准；计划和证据文档解释顺序与历史，不是新约束。局部缺陷不遍历无关文档。
+
+## 7. 完成标准、约定与规则卫生
+
+- **交付汇报**：列出执行的命令与结果、未验证项与原因；结构性改动附第 3 节的 3–4 行熵评估。可复用回归放进所属测试套件。
+- **工具改进**：遇到缓慢、重复或盲目流程时，先定位原因；改进工具/脚本对当前任务有实质收益且维护成本合理时先改进再验证。
+- **约定**：Commit / PR 用 `type(scope): 摘要`；使用 [命名规范](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md) 中的 Cavetto 词汇（上游技术名保持原样）；设计冲突交给所属契约澄清，不在本文件加全局例外。
+- **维护本文件**：新增规则须同时满足「不显而易见、反复出现、可直接执行」。工作中发现候选规则只在汇报或 PR 中建议，不顺手改本文件。
