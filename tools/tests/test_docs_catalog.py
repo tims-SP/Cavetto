@@ -663,6 +663,12 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"(?s)uncited core concept mentions.*CON-THREE-SPACE-STORAGE"):
                 docs_catalog.check_inline_concept_citations(tmp_root, cat, [spec])
 
+    def test_concept_coverage_gates_reject_uncovered_entities(self):
+        cat = self._load_repo_catalog()
+        cat["concepts"] = [c for c in cat["concepts"] if c["id"] != "CON-TEST-HOOKS-AND-ROUTES"]
+        with self.assertRaisesRegex(ValueError, r"active features not covered by any concept.*FTR-TST-003"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
 
 if __name__ == "__main__":
     unittest.main()

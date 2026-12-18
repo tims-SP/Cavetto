@@ -664,6 +664,34 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(con, "couplings", ctx)
         concepts[con_id] = con
 
+    if concepts:
+        covered_doms = {c["domain"] for c in concepts.values()}
+        covered_ftrs = {fid for c in concepts.values() for fid in c["features"]}
+        covered_ctrs = {cid for c in concepts.values() for cid in c["contracts"]}
+        covered_cmps = {cid for c in concepts.values() for cid in c["components"]}
+        covered_specs = {_strip_anchor(c["canonical_doc"]) for c in concepts.values()}
+
+        uncovered_doms = sorted(set(domains) - covered_doms)
+        if uncovered_doms:
+            raise ValueError(f"domains not covered by any concept (CON-*): {uncovered_doms}")
+        active_ftr_ids = {fid for fid, f in features.items() if f["status"]["decision"] != "deprecated"}
+        uncovered_ftrs = sorted(active_ftr_ids - covered_ftrs)
+        if uncovered_ftrs:
+            raise ValueError(f"active features not covered by any concept (CON-*): {uncovered_ftrs}")
+        uncovered_ctrs = sorted(set(contracts) - covered_ctrs)
+        if uncovered_ctrs:
+            raise ValueError(f"contracts not covered by any concept (CON-*): {uncovered_ctrs}")
+        uncovered_cmps = sorted(set(components) - covered_cmps)
+        if uncovered_cmps:
+            raise ValueError(f"components not covered by any concept (CON-*): {uncovered_cmps}")
+
+        specs_dir = repo_root / "docs" / "specs"
+        if specs_dir.is_dir():
+            spec_files = {p.relative_to(repo_root).as_posix() for p in specs_dir.glob("*.md")}
+            uncovered_specs = sorted(spec_files - covered_specs)
+            if uncovered_specs:
+                raise ValueError(f"docs/specs/*.md not registered as canonical_doc of any concept: {uncovered_specs}")
+
     check_retired_engine_naming(catalog)
 
 
@@ -1005,8 +1033,18 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         aliases = ", ".join(f.get("aliases", [])) or "—"
         ctrs = ", ".join(_link_contract(c) for c in f["contracts"]) or "—"
         impls = ", ".join(_link_component(c) for c in f["implemented_by"]) or "—"
-        refs = ", ".join(_link_code_ref(r) for r in f.get("code_refs", [])) or "—"
-        vbs = ", ".join(_link_code_ref(v) for v in f.get("verified_by", [])) or "—"
+        raw_refs = list(f.get("code_refs", []))
+        raw_vbs = list(f.get("verified_by", []))
+        for con in concepts:
+            if f["id"] in con["features"]:
+                for r in con["code_refs"]:
+                    if r not in raw_refs:
+                        raw_refs.append(r)
+                for v in con["verified_by"]:
+                    if v not in raw_vbs:
+                        raw_vbs.append(v)
+        refs = ", ".join(_link_code_ref(r) for r in raw_refs) or "—"
+        vbs = ", ".join(_link_code_ref(v) for v in raw_vbs) or "—"
         lines.append(f"| {_link_feature(f['id'])} | {aliases} | {ctrs} | {impls} | {refs} | {vbs} |")
 
     lines.extend([
@@ -1483,6 +1521,22 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(
                 f"ERROR: {ARCH_MAP_REL.as_posix()} generated inventory is out of sync; run --generate"
             )
+        if catalog.get("concepts"):
+            ref_files = {
+                _strip_anchor(r)
+                for sec in ("concepts", "contracts", "components", "features")
+                for item in catalog.get(sec, [])
+                for r in item.get("code_refs", []) + item.get("verified_by", [])
+            }
+            uncovered_units = [
+                f"{u['name']} ({u['dir']})"
+                for u in arch["units"]
+                if not any(rf == u["dir"] or rf.startswith(u["dir"] + "/") for rf in ref_files)
+            ]
+            if uncovered_units:
+                raise SystemExit(
+                    f"ERROR: architecture units missing from catalog code_refs/verified_by: {uncovered_units}"
+                )
         markdown_files = collect_repo_markdown_files(repo_root)
         check_markdown_links(repo_root, markdown_files)
         cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)
