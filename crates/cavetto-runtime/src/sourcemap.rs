@@ -300,7 +300,146 @@ pub struct ComponentOwnershipEntry {
 struct RegistryInner {
     sourcemap: Option<ParsedSourceMap>,
     components: Vec<ComponentOwnershipEntry>,
+    index: OwnershipIndex,
     ownership_revision: Option<String>,
+}
+
+// Component IDs are local to one VM generation. Build the links once, from
+// one ownership snapshot. An ambiguous parent must not join unrelated trees.
+#[derive(Default)]
+struct OwnershipIndex {
+    direct: BTreeMap<u64, Vec<usize>>,
+    parents: Vec<Option<usize>>,
+    children: Vec<Vec<usize>>,
+}
+
+enum Direction {
+    Ancestors,
+    Descendants,
+}
+
+impl OwnershipIndex {
+    fn new(entries: &[ComponentOwnershipEntry]) -> Self {
+        let mut ids = BTreeMap::new();
+        let mut direct = BTreeMap::<_, Vec<_>>::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if !entry.instance_id.is_empty() {
+                ids.entry(&entry.instance_id)
+                    .and_modify(|found| *found = None)
+                    .or_insert(Some(index));
+            }
+            for id in &entry.node_ids {
+                direct.entry(*id).or_default().push(index);
+            }
+        }
+        let mut parents = vec![None; entries.len()];
+        let mut children = vec![Vec::new(); entries.len()];
+        for (index, entry) in entries.iter().enumerate() {
+            let Some(parent_id) = &entry.parent_instance_id else {
+                continue;
+            };
+            if let Some(&Some(parent)) = ids.get(parent_id) {
+                parents[index] = Some(parent);
+                children[parent].push(index);
+            }
+        }
+        Self {
+            direct,
+            parents,
+            children,
+        }
+    }
+
+    /// Breadth first so that direct owners precede wrappers, even if several
+    /// components own a node. Untrusted loops or deep chains cannot recurse.
+    fn walk(
+        &self,
+        seeds: impl IntoIterator<Item = usize>,
+        direction: Direction,
+        visible: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
+        let mut seen = BTreeSet::new();
+        let mut result: Vec<_> = seeds
+            .into_iter()
+            .filter(|&i| seen.insert(i) && visible(i))
+            .collect();
+        let mut start = 0;
+        for _ in 0..128 {
+            let end = result.len();
+            if start == end {
+                break;
+            }
+            for cursor in start..end {
+                let i = result[cursor];
+                let next = match direction {
+                    Direction::Ancestors => self.parents[i].as_slice(),
+                    Direction::Descendants => self.children[i].as_slice(),
+                };
+                result.extend(
+                    next.iter()
+                        .copied()
+                        .filter(|&item| seen.insert(item) && visible(item)),
+                );
+            }
+            start = end;
+        }
+        result
+    }
+}
+
+/// The owning VM can describe its own attached nodes, including disabled
+/// controls, but not another application's mounted surface or detached JSX.
+fn mounted_nodes(scene: &Scene) -> BTreeSet<u64> {
+    let mut nodes = BTreeSet::new();
+    let Some(root) = scene.root_id() else {
+        return nodes;
+    };
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        if !scene.same_surface(id, root) || !nodes.insert(id) {
+            continue;
+        }
+        if let Some(node) = scene.node(id) {
+            pending.extend(&node.children);
+        }
+    }
+    nodes
+}
+
+impl RegistryInner {
+    fn stale(&self, revision: &str) -> bool {
+        self.sourcemap
+            .as_ref()
+            .is_some_and(|sm| sm.code_revision != revision)
+            || self
+                .ownership_revision
+                .as_deref()
+                .is_some_and(|r| r != revision)
+    }
+
+    // A wrapper can create no nodes of its own. An entry whose nodes all
+    // belong to another mounted app must not bridge two otherwise local trees.
+    fn visible(&self, i: usize, scene: &Scene) -> bool {
+        let ids = &self.components[i].node_ids;
+        ids.is_empty()
+            || scene
+                .root_id()
+                .is_some_and(|root| ids.iter().any(|&id| scene.same_surface(root, id)))
+    }
+
+    fn mounted_entry(
+        &self,
+        i: usize,
+        scene: &Scene,
+        mounted: &BTreeSet<u64>,
+    ) -> ComponentOwnershipEntry {
+        let mut entry = self.components[i].clone();
+        entry.node_ids.retain(|id| mounted.contains(id));
+        if self.index.parents[i].is_some_and(|parent| !self.visible(parent, scene)) {
+            entry.parent_instance_id = None;
+        }
+        entry
+    }
 }
 
 pub struct SourceLookupRegistry {
@@ -319,6 +458,7 @@ impl SourceLookupRegistry {
             inner: Mutex::new(RegistryInner {
                 sourcemap: None,
                 components: Vec::new(),
+                index: OwnershipIndex::default(),
                 ownership_revision: None,
             }),
         }
@@ -353,6 +493,7 @@ impl SourceLookupRegistry {
         let mut g = self.inner.lock();
         g.sourcemap = map;
         g.components.clear();
+        g.index = OwnershipIndex::default();
         g.ownership_revision = None;
     }
 
@@ -366,6 +507,12 @@ impl SourceLookupRegistry {
 
     pub fn sync_ownership(&self, code_revision: &str, entries: Vec<ComponentOwnershipEntry>) {
         let mut g = self.inner.lock();
+        if g.sourcemap
+            .as_ref()
+            .is_some_and(|map| map.code_revision != code_revision)
+        {
+            return;
+        }
         let mut resolved_entries = Vec::with_capacity(entries.len());
         for mut e in entries {
             if e.source_file.is_none() {
@@ -379,6 +526,7 @@ impl SourceLookupRegistry {
             }
             resolved_entries.push(e);
         }
+        g.index = OwnershipIndex::new(&resolved_entries);
         g.components = resolved_entries;
         g.ownership_revision = Some(code_revision.to_string());
     }
@@ -391,8 +539,9 @@ impl SourceLookupRegistry {
         node_id: Option<u64>,
         public_id: Option<&str>,
     ) -> Value {
+        let mounted = mounted_nodes(scene);
         let target_ids: Vec<u64> = if let Some(nid) = node_id {
-            if scene.node(nid).is_some() {
+            if mounted.contains(&nid) {
                 vec![nid]
             } else {
                 vec![]
@@ -401,6 +550,7 @@ impl SourceLookupRegistry {
             scene
                 .nodes()
                 .iter()
+                .filter(|(id, _)| mounted.contains(id))
                 .filter_map(|(&id, n)| {
                     if cavetto_scene_mutation::contract::extract_public_id(&n.attrs).as_deref()
                         == Some(pid)
@@ -424,15 +574,7 @@ impl SourceLookupRegistry {
         }
 
         let g = self.inner.lock();
-        let stale = g
-            .sourcemap
-            .as_ref()
-            .map(|sm| sm.code_revision != active_code_revision)
-            .unwrap_or(false)
-            || g.ownership_revision
-                .as_deref()
-                .map(|r| r != active_code_revision)
-                .unwrap_or(false);
+        let stale = g.stale(active_code_revision);
 
         if g.components.is_empty() && g.sourcemap.is_none() {
             return json!({
@@ -446,10 +588,16 @@ impl SourceLookupRegistry {
 
         let mut matches = Vec::new();
         for nid in &target_ids {
-            let comps: Vec<&ComponentOwnershipEntry> = g
-                .components
-                .iter()
-                .filter(|c| c.node_ids.contains(nid))
+            let direct = g.index.direct.get(nid).filter(|_| !stale);
+            let comps: Vec<_> = g
+                .index
+                .walk(
+                    direct.into_iter().flatten().copied(),
+                    Direction::Ancestors,
+                    |i| g.visible(i, scene),
+                )
+                .into_iter()
+                .map(|i| g.mounted_entry(i, scene, &mounted))
                 .collect();
             let node = scene.node(*nid);
             let node_pub =
@@ -481,21 +629,15 @@ impl SourceLookupRegistry {
         source_file_query: &str,
         line_filter: Option<u32>,
     ) -> Value {
+        let mounted = mounted_nodes(scene);
         let g = self.inner.lock();
-        let stale = g
-            .sourcemap
-            .as_ref()
-            .map(|sm| sm.code_revision != active_code_revision)
-            .unwrap_or(false)
-            || g.ownership_revision
-                .as_deref()
-                .map(|r| r != active_code_revision)
-                .unwrap_or(false);
+        let stale = g.stale(active_code_revision);
 
-        let matching: Vec<&ComponentOwnershipEntry> = g
+        let matching: Vec<_> = g
             .components
             .iter()
-            .filter(|c| {
+            .enumerate()
+            .filter(|(i, c)| {
                 let file_ok = c
                     .source_file
                     .as_deref()
@@ -504,15 +646,21 @@ impl SourceLookupRegistry {
                 let line_ok = line_filter
                     .map(|lf| c.source_line == Some(lf))
                     .unwrap_or(true);
-                file_ok && line_ok
+                !stale && file_ok && line_ok && g.visible(*i, scene)
             })
+            .map(|(i, _)| i)
             .collect();
 
         let mut produced_nodes = Vec::new();
         let mut seen = BTreeSet::new();
-        for comp in &matching {
-            for &nid in &comp.node_ids {
-                if seen.insert(nid) {
+        for i in g
+            .index
+            .walk(matching.iter().copied(), Direction::Descendants, |i| {
+                g.visible(i, scene)
+            })
+        {
+            for &nid in &g.components[i].node_ids {
+                if mounted.contains(&nid) && seen.insert(nid) {
                     if let Some(n) = scene.node(nid) {
                         produced_nodes.push(json!({
                             "nodeId": nid,
@@ -531,7 +679,7 @@ impl SourceLookupRegistry {
             "activeCodeRevision": active_code_revision,
             "sourceQuery": source_file_query,
             "line": line_filter,
-            "instances": matching,
+            "instances": matching.iter().map(|&i| g.mounted_entry(i, scene, &mounted)).collect::<Vec<_>>(),
             "sceneNodes": produced_nodes,
         })
     }
@@ -540,6 +688,119 @@ impl SourceLookupRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn component(
+        id: &str,
+        parent: Option<&str>,
+        nodes: &[u64],
+        line: u32,
+    ) -> ComponentOwnershipEntry {
+        ComponentOwnershipEntry {
+            instance_id: id.into(),
+            component_name: id.into(),
+            parent_instance_id: parent.map(str::to_owned),
+            node_ids: nodes.into(),
+            generated_line: None,
+            generated_column: None,
+            source_file: Some("src/main.tsx".into()),
+            source_line: Some(line),
+            source_column: Some(1),
+        }
+    }
+
+    #[test]
+    fn nested_source_lookup_keeps_direct_order_and_filters_other_surfaces() {
+        let mut shell = Scene::default();
+        shell
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "row", ""]),
+                json!(["attr", 2, "id", "zoom"]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "slot"]),
+                json!(["insert", 1, 3, null]),
+                json!(["create", 4, "element", "button", ""]),
+            ])
+            .unwrap();
+        let mut app = Scene::default();
+        app.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "button", ""]),
+            json!(["attr", 2, "id", "zoom"]),
+            json!(["insert", 1, 2, null]),
+        ])
+        .unwrap();
+        let scene = shell.mount_surfaces(&[("slot", &app, 5)], 8).unwrap();
+        let other = (5u64 << 32) | 2;
+        let bounds = BTreeMap::new();
+        let reg = SourceLookupRegistry::new();
+        reg.sync_ownership(
+            "v1",
+            vec![
+                component("Slider", Some("Provider"), &[3], 24),
+                component("Provider", None, &[other], 91),
+                component("Show", Some("Slider"), &[2, 4, other], 51),
+                component("Track", Some("Show"), &[2], 58),
+            ],
+        );
+        let by_node = reg.lookup_by_node("v1", &scene, &bounds, None, Some("zoom"));
+        let matches = by_node["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        let owners = matches[0]["components"].as_array().unwrap();
+        assert_eq!(owners.len(), 3);
+        assert_eq!(owners[0]["component_name"], "Show");
+        assert_eq!(owners[0]["node_ids"], json!([2]));
+        assert_eq!(owners[1]["component_name"], "Track");
+        assert_eq!(owners[2]["component_name"], "Slider");
+        assert_eq!(owners[2]["parent_instance_id"], Value::Null);
+        let foreign = reg.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(91));
+        assert_eq!(foreign["status"], "unavailable");
+        assert_eq!(foreign["sceneNodes"], json!([]));
+        for id in [other, 4] {
+            assert_eq!(
+                reg.lookup_by_node("v1", &scene, &bounds, Some(id), None)["reason"],
+                "NODE_NOT_FOUND"
+            );
+        }
+        let reverse = reg.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(24));
+        assert_eq!(reverse["instances"].as_array().unwrap().len(), 1);
+        assert_eq!(reverse["sceneNodes"].as_array().unwrap().len(), 2);
+        assert_eq!(reverse["sceneNodes"][0]["nodeId"], 3);
+        assert_eq!(reverse["sceneNodes"][1]["nodeId"], 2);
+        let stale = reg.lookup_by_node("v2", &scene, &bounds, Some(2), None);
+        assert_eq!(stale["matches"][0]["components"], json!([]));
+        let reverse = reg.lookup_by_source("v2", &scene, &bounds, "main.tsx", Some(24));
+        assert_eq!(reverse["status"], "stale");
+        assert_eq!(reverse["instances"], json!([]));
+        assert_eq!(reverse["sceneNodes"], json!([]));
+        reg.replace_for_generation(None);
+        assert_eq!(
+            reg.lookup_by_node("v1", &scene, &bounds, Some(2), None)["status"],
+            "unavailable"
+        );
+    }
+
+    #[test]
+    fn ownership_limits_cycles_ambiguous_links_and_depth_in_both_directions() {
+        let index = OwnershipIndex::new(&[
+            component("A", Some("B"), &[1], 1),
+            component("B", Some("A"), &[], 2),
+            component("C", Some("D"), &[], 3),
+            component("D", None, &[], 4),
+            component("D", None, &[], 5),
+        ]);
+        assert_eq!(index.walk([0], Direction::Ancestors, |_| true), [0, 1]);
+        assert_eq!(index.walk([0], Direction::Descendants, |_| true), [0, 1]);
+        assert_eq!(index.walk([2], Direction::Ancestors, |_| true), [2]);
+        assert_eq!(index.walk([3], Direction::Descendants, |_| true), [3]);
+        let chain: Vec<_> = (1..=1000)
+            .map(|i| component(&i.to_string(), Some(&(i - 1).to_string()), &[], i))
+            .collect();
+        let index = OwnershipIndex::new(&chain);
+        assert_eq!(index.walk([999], Direction::Ancestors, |_| true).len(), 129);
+        assert_eq!(index.walk([0], Direction::Descendants, |_| true).len(), 129);
+    }
 
     #[test]
     fn does_not_invent_locations_before_or_between_mappings() {
@@ -648,5 +909,11 @@ mod tests {
         let stale = reg.lookup_by_node("rev-2", &scene, &bounds, Some(2), None);
         assert_eq!(stale["status"], "stale");
         assert_eq!(stale["stale"], true);
+        reg.sync_ownership("old", vec![component("stale", None, &[2], 1)]);
+        let retained = reg.lookup_by_node("rev-1", &scene, &bounds, Some(2), None);
+        assert_eq!(
+            retained["matches"][0]["components"][0]["component_name"],
+            "SettingsButton"
+        );
     }
 }

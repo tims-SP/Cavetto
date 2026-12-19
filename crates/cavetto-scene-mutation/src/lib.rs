@@ -823,7 +823,9 @@ impl Scene {
 
     /// Only composition assigns the high bits of a node id to an owner.
     /// A standalone application's ids do not carry that convention.
-    fn same_surface(&self, first: u64, second: u64) -> bool {
+    /// This only compares ownership. Callers must also check that both nodes
+    /// exist and are attached in the active generation before using them.
+    pub fn same_surface(&self, first: u64, second: u64) -> bool {
         self.mounted_motion().is_empty() || first >> 32 == second >> 32
     }
 

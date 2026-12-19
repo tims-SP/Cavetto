@@ -58,6 +58,8 @@ ready=.cavetto/web-runtime-ready.json
 
 SDK 工程使用当前构建清单的源映射。查询源码可直接使用 `source --id save-note`。手动加载时先 `acquire`，再使用 `source --load-map ./dist/app.debug.js.map`。CLI 本地读取普通文件，远端的 `debug.sourcemap.load` 仅接受 `mapJson` 文本，需要 Controller 租约。若目标已绑定构建摘要，必须匹配当前映射。解析失败保留原映射，显式无映射的区间不指向相邻源码。单个映射上限 16 MiB，传输还受整个 RPC 请求 16 MiB 上限约束。
 
+调试组合控件时，`source --id zoom` 的 `components` 先列出直接创建控件的组件，再按距离列出父组件。可从中找到应用里调用 Slider 的 JSX。反向查询 `source --file src/main.tsx --line 24` 时，请把行号换成该 JSX 所在行。`instances` 只列出命中的组件，`sceneNodes` 还包括子组件创建的节点。两种查询都只关联当前应用仍挂载的节点。父链去重，最多追踪 128 层，遇到重复实例标识不猜测归属。版本过期时返回 `stale`，不把旧组件关联到新节点。详见[源码映射实现](../../crates/cavetto-runtime/src/sourcemap.rs)。
+
 存储操作仅作用于当前宿主，独立应用通过 [package 命令](../../crates/cavetto-dev-cli/README.md#签名与安装独立应用)管理。无选项的 `storage cleanup` 会清除所有缓存。指定 `--app` 时须配合 `--scope app_caches` 或 `--scope retained_app_sandbox`，后者仅用于明确删除卸载后保留的数据。导出用 `storage export --dest DIRECTORY`，可追加 `--paths` 以逗号分隔相对路径。未知范围、额外参数和空白应用名会被拒绝。
 
 ## 2. 身份、生命周期与租约围栏（`Lease`）
