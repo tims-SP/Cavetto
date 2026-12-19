@@ -4,7 +4,7 @@ use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, InstallationFile};
 use cavetto_core::{
     app::{self, AppInfo},
-    install::InstallStatus,
+    install::{InstallReview, InstallStatus},
     storage::{CleanupScope, UninstallLevel},
     Core,
 };
@@ -35,18 +35,35 @@ impl Entry {
             .collect())
     }
 
-    pub fn apply(&self, root: &Path, change: Change) -> Result<&'static str> {
-        let mut core = Core::open_apps(root)?;
-        let id = &self.status.id;
-        // Selection, publisher, previous release and data-retention state
-        // can all change in a second process while a prompt is on screen.
-        let status = core
-            .install_status(id)?
+    fn selection(&self, core: &Core) -> Result<InstallReview> {
+        let selection = core
+            .review_installation(&self.status.id)?
             .context("This app is no longer available.")?;
         ensure!(
-            Self::inspect(&core, status) == *self,
+            Self::inspect(core, selection.status().clone()) == *self,
             "The installation changed. Refresh the list and try again."
         );
+        Ok(selection)
+    }
+
+    pub fn request(&self, root: &Path, change: Change) -> Result<Pending> {
+        let core = Core::open_apps(root)?;
+        Ok(Pending {
+            change,
+            reviewed: self.selection(&core)?,
+        })
+    }
+
+    pub fn apply(&self, root: &Path, pending: Pending) -> Result<&'static str> {
+        let mut core = Core::open_apps(root)?;
+        // A same-version reinstall can produce the very same public metadata,
+        // even for two successive tombstones with different private data.
+        ensure!(
+            self.selection(&core)? == pending.reviewed,
+            "The installation changed. Refresh the list and try again."
+        );
+        let id = &self.status.id;
+        let change = pending.change;
         match change {
             Change::Availability if self.status.installed => {
                 let next = core.set_app_enabled(id, !self.status.enabled)?;
@@ -110,49 +127,98 @@ impl Change {
     }
 }
 
+pub(super) struct Pending {
+    pub change: Change,
+    reviewed: InstallReview,
+}
+
 pub(super) struct Review {
     pub app: AppInfo,
-    pub previous: Option<InstallStatus>,
+    pub previous: Option<InstallReview>,
 }
 
 impl Review {
     pub fn is_update(&self) -> bool {
-        self.previous.as_ref().is_some_and(|s| s.installed)
+        self.previous
+            .as_ref()
+            .is_some_and(|previous| previous.status().installed)
+    }
+}
+
+struct Selection {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+impl Selection {
+    fn new(path: &Path, bytes: Vec<u8>) -> Self {
+        // Only the base name is useful here. Never display the surrounding
+        // private path or directional controls from untrusted file names.
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut chars = file.chars().map(|c| {
+            if c.is_control() || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        });
+        let mut name: String = chars.by_ref().take(96).collect();
+        if chars.next().is_some() {
+            name.push('…');
+        }
+        Self { name, bytes }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Draft {
-    package: Option<Vec<u8>>,
-    key: Option<Vec<u8>>,
+    package: Option<Selection>,
+    key: Option<Selection>,
     review: Option<Review>,
 }
 
 impl Draft {
     pub fn from_paths(package: &Path, key: Option<&Path>) -> Result<Self> {
         Ok(Self {
-            package: Some(app::read_package(package)?),
-            key: key.map(app::read_public_key).transpose()?,
+            package: Some(Selection::new(package, app::read_package(package)?)),
+            key: match key {
+                Some(path) => Some(Selection::new(path, app::read_public_key(path)?)),
+                None => None,
+            },
             review: None,
         })
     }
 
-    pub fn has_package(&self) -> bool {
-        self.package.is_some()
+    pub fn package_name(&self) -> Option<&str> {
+        self.package.as_ref().map(|file| file.name.as_str())
     }
-    pub fn has_key(&self) -> bool {
-        self.key.is_some()
+    pub fn key_name(&self) -> Option<&str> {
+        self.key.as_ref().map(|file| file.name.as_str())
     }
     pub fn review(&self) -> Option<&Review> {
         self.review.as_ref()
     }
 
-    pub fn select(&mut self, purpose: InstallationFile, path: &Path) -> Result<()> {
+    pub fn clear(&mut self, purpose: InstallationFile) {
         self.review = None;
+        match purpose {
+            InstallationFile::Package => self.package = None,
+            InstallationFile::PublisherKey => self.key = None,
+        }
+    }
+
+    pub fn select(&mut self, purpose: InstallationFile, path: &Path) -> Result<()> {
+        // Cancellation keeps the draft. Once the user chooses a replacement
+        // a failed read must not silently reuse the old package or old key.
+        self.clear(purpose);
         let file = FileDialog::open_selected(path).map_err(anyhow::Error::msg)?;
         match purpose {
-            InstallationFile::Package => self.package = Some(app::read_package_file(file)?),
-            InstallationFile::PublisherKey => self.key = Some(app::read_public_key_file(file)?),
+            InstallationFile::Package => {
+                self.package = Some(Selection::new(path, app::read_package_file(file)?))
+            }
+            InstallationFile::PublisherKey => {
+                self.key = Some(Selection::new(path, app::read_public_key_file(file)?))
+            }
         }
         Ok(())
     }
@@ -160,10 +226,12 @@ impl Draft {
     fn inputs(&self) -> Result<(&[u8], &[u8])> {
         Ok((
             self.package
-                .as_deref()
+                .as_ref()
+                .map(|file| file.bytes.as_slice())
                 .context("Select a signed package.")?,
             self.key
-                .as_deref()
+                .as_ref()
+                .map(|file| file.bytes.as_slice())
                 .context("Select a publisher's public key.")?,
         ))
     }
@@ -173,8 +241,9 @@ impl Draft {
         let (file, key) = self.inputs()?;
         let app = app::verify(file, key).context("Package or public key verification failed.")?;
         let core = Core::open_apps(root)?;
-        let previous = core.install_status(&app.id)?;
-        if let Some(status) = &previous {
+        let previous = core.review_installation(&app.id)?;
+        if let Some(selection) = &previous {
+            let status = selection.status();
             ensure!(
                 status.publisher == app.publisher,
                 "Publisher does not match the installation record."
@@ -209,7 +278,7 @@ impl Draft {
         let (file, key) = self.inputs()?;
         let mut core = Core::open_apps(root)?;
         ensure!(
-            core.install_status(&review.app.id)? == review.previous,
+            core.review_installation(&review.app.id)? == review.previous,
             "The installation changed. Verify the package again."
         );
         let installed = core.import_app(file, key)?;

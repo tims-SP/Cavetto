@@ -2,6 +2,8 @@
 //! Native installation authority. A separate window and process isolate the
 //! confirmation buttons from application JS, RPC and developer hot reload.
 mod model;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use super::DESKTOP_ID;
@@ -15,7 +17,7 @@ use cavetto_scene_mutation::{
     ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
     Scene,
 };
-use model::{Change, Draft, Entry};
+use model::{Change, Draft, Entry, Pending};
 use parking_lot::{Condvar, Mutex};
 use std::{
     collections::BTreeMap,
@@ -41,10 +43,11 @@ enum Action {
 
 enum Page {
     Library,
+    Unavailable,
     Review(Draft),
     Details {
         index: usize,
-        pending: Option<Change>,
+        pending: Option<Pending>,
     },
 }
 
@@ -77,8 +80,12 @@ impl Manager {
     }
 
     fn reload(&mut self) -> Result<()> {
-        self.page = Page::Library;
+        // Never render stale action buttons or an empty inventory as a
+        // successful refresh after an I/O error or conflicting writer.
+        self.page = Page::Unavailable;
+        self.library.clear();
         self.library = Entry::list(&self.root)?;
+        self.page = Page::Library;
         Ok(())
     }
 
@@ -128,8 +135,12 @@ impl Manager {
                 self.children.insert(app.id.clone(), child);
                 self.notice = "Opening in a separate window…".into();
             }
-            (Action::Request(change), Page::Details { pending, .. }) if pending.is_none() => {
-                *pending = Some(change);
+            (Action::Request(change), Page::Details { index, pending }) if pending.is_none() => {
+                let entry = self
+                    .library
+                    .get(*index)
+                    .context("Refresh the application list.")?;
+                *pending = Some(entry.request(&self.root, change)?);
             }
             (Action::Cancel, Page::Details { pending, .. }) => *pending = None,
             (Action::Confirm, Page::Details { index, pending }) => {
@@ -156,7 +167,13 @@ impl Manager {
                 return Ok(false);
             }
             self.dialog = None;
-            match (result.map_err(anyhow::Error::msg)?, &mut self.page) {
+            let selected = result.map_err(|error| {
+                if let Page::Review(draft) = &mut self.page {
+                    draft.clear(kind);
+                }
+                anyhow::Error::msg(error)
+            })?;
+            match (selected, &mut self.page) {
                 (Some(FileDialogResult::Selected(path)), Page::Review(draft)) => {
                     draft.select(kind, &path)?;
                 }
@@ -178,15 +195,18 @@ impl Manager {
             return Ok(false);
         }
         // Never replace the selected record behind a confirmation.
-        if matches!(self.page, Page::Library) {
+        let library = matches!(self.page, Page::Library);
+        if library {
             self.reload()?;
-            self.error = failed;
-            self.notice = if failed {
+        }
+        if failed {
+            bail!(
                 "Could not start the app, or it closed unexpectedly. Check the selected version."
-            } else {
-                "App closed."
-            }
-            .into();
+            );
+        }
+        if library {
+            self.error = false;
+            self.notice = "App closed.".into();
         }
         Ok(true)
     }
@@ -204,6 +224,7 @@ impl Manager {
 
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
 struct Gesture {
+    received: Instant,
     generation: u64,
     scene: Scene,
     events: Vec<HostEvent>,
@@ -223,6 +244,7 @@ impl UiEventSink for Sink {
         {
             self.0
                 .try_send(Gesture {
+                    received: Instant::now(),
                     generation,
                     scene: origin.clone(),
                     events,
@@ -242,6 +264,24 @@ impl UiEventSink for Sink {
     }
 }
 
+// A fast second click at the position of Verify or Uninstall can land on
+// a new screen. Ignore that continuation, including queued input delivered
+// after a long verification. A distinct pointer gesture remains immediate.
+fn repeated_activation(
+    last: Option<(Instant, Option<[f32; 2]>)>,
+    now: Instant,
+    point: Option<[f32; 2]>,
+) -> bool {
+    last.is_some_and(|(then, prior)| {
+        now.saturating_duration_since(then) < Duration::from_millis(500)
+            && match (point, prior) {
+                (Some([x, y]), Some([a, b])) => (x - a).hypot(y - b) <= 8.,
+                (None, None) => true,
+                _ => false,
+            }
+    })
+}
+
 fn serve(
     mut manager: Manager,
     shared: Shared,
@@ -249,6 +289,7 @@ fn serve(
     wake: async_channel::Sender<()>,
 ) -> Result<()> {
     let mut generation = 0u64;
+    let mut last = None;
     loop {
         let (scene, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
         generation = generation.checked_add(1).context("Too many updates.")?;
@@ -282,6 +323,12 @@ fn serve(
             let Some(action) = actions.get(&input.events[0].target_node_id) else {
                 continue;
             };
+            let point = input.events[0].point;
+            let repeated = repeated_activation(last, input.received, point);
+            last = Some((input.received, point));
+            if matches!(action, Action::Approve | Action::Confirm) && repeated {
+                continue;
+            }
             if let Err(error) = manager.act(*action) {
                 manager.fault(&error);
             }

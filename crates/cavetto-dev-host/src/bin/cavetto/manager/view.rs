@@ -84,7 +84,7 @@ impl Tree {
             parent,
             "button",
             json!({
-                "label":label,"name":label,"height":38,"minWidth":76,"padding":[0,14],
+                "label":label,"name":label,"height":38,"minWidth":76,"padding":{"left":14,"right":14},
                 "flexShrink":0,"background":bg,"color":text,"fontSize":14,"radius":9,
                 "stateRecipes":{"hover":{"background":hover},"pressed":{"background":pressed}}
             }),
@@ -121,9 +121,17 @@ impl Tree {
             )
         };
         self.text(parent, &requested, 14, DIM);
+        if info.capabilities.iter().any(|cap| cap == "storage.app") {
+            self.text(
+                parent,
+                "Unless denied, this app can read and write its private storage on launch, including any retained data. This does not include Home files.",
+                13,
+                MUTED,
+            );
+        }
         self.text(
             parent,
-            "Installing an app does not grant access to these capabilities.",
+            "Capabilities that need your permission still require approval.",
             13,
             MUTED,
         );
@@ -195,6 +203,7 @@ impl Tree {
             );
             self.identity(card, &review.app);
             if let Some(previous) = &review.previous {
+                let previous = previous.status();
                 if let Some(version) = previous.version {
                     self.text(
                         card,
@@ -205,7 +214,7 @@ impl Tree {
                 } else if previous.sandbox_retained {
                     self.text(
                         card,
-                        "The reinstalled app will have access to its retained private data.",
+                        "Reinstalling keeps the private data retained for this publisher.",
                         14,
                         DIM,
                     );
@@ -226,11 +235,9 @@ impl Tree {
         self.text(card, "Signed package", 18, INK);
         self.text(
             card,
-            if draft.has_package() {
-                "Package selected."
-            } else {
-                "Choose the signed app file you received from the publisher."
-            },
+            draft
+                .package_name()
+                .unwrap_or("Choose the signed app file you received from the publisher."),
             14,
             DIM,
         );
@@ -247,11 +254,9 @@ impl Tree {
         self.text(card, "Publisher’s public key", 18, INK);
         self.text(
             card,
-            if draft.has_key() {
-                "Public key selected."
-            } else {
-                "Obtain the public key independently. Never select a private signing key."
-            },
+            draft.key_name().unwrap_or(
+                "Obtain the public key independently. Never select a private signing key.",
+            ),
             14,
             DIM,
         );
@@ -266,7 +271,7 @@ impl Tree {
         }
         let row = self.row(parent);
         self.button(row, "Cancel", Action::Library, Tone::Normal);
-        if draft.has_package() && draft.has_key() {
+        if draft.package_name().is_some() && draft.key_name().is_some() {
             self.button(row, "Verify package", Action::Verify, Tone::Primary);
         }
     }
@@ -295,7 +300,7 @@ impl Tree {
                 Change::Availability if status.enabled => "The app will be unavailable until re-enabled. No files will be deleted.".into(),
                 Change::Availability => "The app can be opened again. No permissions will be granted.".into(),
                 Change::Rollback => format!("Restore version {} and keep the app’s private data. The current release will no longer be selected.", status.previous.unwrap_or_default()),
-                Change::Remove(UninstallLevel::RetainAppData) => "Revoke access and uninstall the app. Its private data will be available after reinstalling from the same publisher.".into(),
+                Change::Remove(UninstallLevel::RetainAppData) => "Revoke access and uninstall the app. Its private data will be kept for the same publisher.".into(),
                 _ => "This permanently deletes private app data. You cannot undo it. Files exported to Cavetto Home will be kept.".into(),
             };
             self.text(
@@ -377,7 +382,7 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
         }),
     );
     let title = match manager.page {
-        Page::Library => "Manage apps",
+        Page::Library | Page::Unavailable => "Manage apps",
         Page::Review(_) => "Install or update",
         Page::Details { .. } => "App settings",
     };
@@ -397,11 +402,16 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
     } else {
         match &manager.page {
             Page::Library => tree.library(root, manager),
+            Page::Unavailable => {
+                tree.text(root, "The application list could not be loaded.", 15, DIM);
+                let row = tree.row(root);
+                tree.button(row, "Try again", Action::Library, Tone::Primary);
+            }
             Page::Review(draft) => tree.package(root, draft),
             Page::Details { index, pending } => tree.details(
                 root,
                 manager.library.get(*index).ok_or("missing selection")?,
-                *pending,
+                pending.as_ref().map(|request| request.change),
             ),
         }
     }

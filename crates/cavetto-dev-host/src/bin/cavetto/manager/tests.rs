@@ -1,0 +1,133 @@
+//! Regression coverage for trusted screens. Use the public Core lifecycle
+//! rather than mutating the profile to simulate a change from a second CLI.
+use super::*;
+use cavetto_core::{storage::UninstallLevel, Core};
+use std::fs;
+
+const APP: &str = "org.example.journal";
+
+fn profile() -> PathBuf {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&root).unwrap();
+    root
+}
+
+fn save(root: &Path, note: &str) -> PathBuf {
+    let mut core = Core::open_apps(root).unwrap();
+    let bytes = b"release";
+    core.install(
+        APP,
+        "publisher",
+        1,
+        1,
+        bytes,
+        &cavetto_install::sha256(bytes),
+    )
+    .unwrap();
+    let subject = core.activate(APP, |_| Ok(())).unwrap();
+    let file = core.data_dir(&subject).unwrap().join("note");
+    fs::write(&file, note).unwrap();
+    file
+}
+
+fn remove(root: &Path) {
+    Core::open_apps(root)
+        .unwrap()
+        .uninstall_tiered(APP, UninstallLevel::RetainAppData)
+        .unwrap();
+}
+
+#[test]
+fn stale_confirmations_cannot_remove_reinstalled_data_or_a_new_tombstone() -> Result<()> {
+    let root = profile();
+    save(&root, "A");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Request(Change::Remove(
+        UninstallLevel::DeleteAppData,
+    )))?;
+    remove(&root);
+    let file = save(&root, "B");
+    assert!(manager.act(Action::Confirm).is_err());
+    assert_eq!(fs::read_to_string(&file)?, "B");
+    assert!(manager.act(Action::Confirm).is_err());
+
+    remove(&root);
+    manager.act(Action::Library)?;
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Request(Change::Purge))?;
+    let file = save(&root, "C");
+    remove(&root);
+    assert!(manager.act(Action::Confirm).is_err());
+    assert_eq!(fs::read_to_string(&file)?, "C");
+
+    // A new, explicit request can still delete the reviewed retained data.
+    manager.act(Action::Library)?;
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Request(Change::Purge))?;
+    manager.act(Action::Confirm)?;
+    assert!(!file.try_exists()?);
+    assert!(manager.library.is_empty());
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn failed_refresh_requires_a_new_read_before_any_actions() -> Result<()> {
+    let root = profile();
+    save(&root, "A");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    let other = Core::open_apps(&root)?;
+    assert!(manager.act(Action::Library).is_err());
+    assert!(matches!(manager.page, Page::Unavailable));
+    assert!(manager.library.is_empty());
+    let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+    assert!(matches!(actions.values().next(), Some(Action::Library)));
+    assert_eq!(actions.len(), 1);
+    drop(other);
+    manager.act(Action::Library)?;
+    assert_eq!(manager.library.len(), 1);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_failed_replacement_cannot_reuse_the_old_selection() -> Result<()> {
+    let root = profile();
+    let key = root.join("key.pub");
+    let package = root.join("public\u{202e}\u{2028}name.cavetto");
+    fs::write(&key, [0u8; 32])?;
+    fs::write(&package, b"example")?;
+    let mut draft = Draft::from_paths(&package, Some(&key))?;
+    assert_eq!(draft.key_name(), Some("key.pub"));
+    assert_eq!(draft.package_name(), Some("public��name.cavetto"));
+    assert!(draft
+        .select(InstallationFile::PublisherKey, &package)
+        .is_err());
+    assert!(draft.key_name().is_none());
+    assert!(draft.package_name().is_some());
+    assert!(draft
+        .select(InstallationFile::Package, &root.join("missing"))
+        .is_err());
+    assert!(draft.package_name().is_none());
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_double_click_is_not_a_second_confirmation() {
+    let now = Instant::now();
+    let last = Some((now, Some([50., 27.])));
+    assert!(repeated_activation(
+        last,
+        now + Duration::from_millis(150),
+        Some([51., 29.])
+    ));
+    assert!(!repeated_activation(last, now, Some([105., 27.])));
+    assert!(!repeated_activation(
+        last,
+        now + Duration::from_secs(1),
+        Some([50., 27.])
+    ));
+    assert!(repeated_activation(Some((now, None)), now, None));
+}
