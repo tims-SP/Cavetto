@@ -1,7 +1,7 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 //! A session owns one private mpv process for one selected item. The caller
 //! checks the active provider before polling. No process survives a reload.
-use super::{library_path, validate_existing_path, VideosState, VIDEO_LIMIT};
+use super::{library_path, open_regular, validate_existing_path, VideosState, VIDEO_LIMIT};
 use cavetto_host_video::{Player, CAPTION_LIMIT};
 use serde_json::json;
 use std::{
@@ -54,13 +54,7 @@ impl VideosState {
         }
         let path =
             validate_existing_path(root, &record.path, &["mp4", "webm", "mkv"], VIDEO_LIMIT)?;
-        let mut file = File::open(path).map_err(|_| "Cannot open the selected video")?;
-        let metadata = file
-            .metadata()
-            .map_err(|_| "Cannot inspect the selected video")?;
-        if !metadata.is_file() || metadata.len() > VIDEO_LIMIT {
-            return Err("invalid media file".into());
-        }
+        let mut file = open_regular(&path, VIDEO_LIMIT)?;
         // Never give a text playlist or an arbitrary renamed file to the decoder.
         let mut header = [0; 8];
         file.read_exact(&mut header)

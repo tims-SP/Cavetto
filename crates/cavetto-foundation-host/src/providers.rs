@@ -51,7 +51,7 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+fn open_regular(path: &Path, limit: u64) -> Result<File, String> {
     let meta = fs::symlink_metadata(path).map_err(err_msg)?;
     if !meta.is_file() {
         return Err("select a regular library file".into());
@@ -59,9 +59,24 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     if meta.len() > limit {
         return Err("selected file exceeds the provider size limit".into());
     }
+    let file = File::open(path).map_err(err_msg)?;
+    let opened = file.metadata().map_err(err_msg)?;
+    if !opened.is_file() || opened.len() > limit {
+        return Err("invalid media file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.dev() != opened.dev() || meta.ino() != opened.ino() {
+            return Err("media file changed while opening".into());
+        }
+    }
+    Ok(file)
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
-    File::open(path)
-        .map_err(err_msg)?
+    open_regular(path, limit)?
         .take(limit + 1)
         .read_to_end(&mut data)
         .map_err(err_msg)?;
@@ -190,16 +205,55 @@ fn scan_library(root: &Path, extensions: &[&str], limit: u64) -> Vec<String> {
     out
 }
 
+// Index files are metadata, never a place to stream arbitrary bytes. Account
+// for up to 64 embedded subtitle files plus JSON escaping and playlist data.
+fn index_limit(name: &str) -> u64 {
+    match name {
+        HOME_FILE | HOME_PREVIOUS => MAX_LAYOUT,
+        "images.json" => 2 * 1024 * 1024,
+        "books.json" | "videos.json" => 64 * 1024 * 1024,
+        _ => 0,
+    }
+}
+
+fn index_exists(dir: &Path, name: &str) -> Result<bool, String> {
+    let meta = match fs::symlink_metadata(dir.join(name)) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(err_msg(error)),
+    };
+    if !meta.is_file() || meta.len() > index_limit(name) {
+        return Err(format!("invalid or oversized provider index: {name}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(format!("linked provider index: {name}"));
+        }
+    }
+    Ok(true)
+}
+
+fn read_index(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    index_exists(dir, name)?
+        .then(|| read_bounded(&dir.join(name), index_limit(name)))
+        .transpose()
+}
+
 fn write_state<T: Serialize>(dir: &Path, file: &str, state: &T) -> Result<(), String> {
+    index_exists(dir, file)?;
     let bytes = serde_json::to_vec_pretty(state).map_err(err_msg)?;
+    if bytes.len() as u64 > index_limit(file) {
+        return Err(format!("provider index size limit reached: {file}"));
+    }
     storage::write_private(&dir.join(file), &bytes).map_err(err_msg)
 }
 
 fn load_state<T: for<'de> Deserialize<'de> + Default>(dir: &Path, file: &str) -> Result<T, String> {
-    match fs::read(dir.join(file)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(err_msg),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-        Err(error) => Err(error.to_string()),
+    match read_index(dir, file)? {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(err_msg),
+        None => Ok(T::default()),
     }
 }
 
@@ -1026,17 +1080,10 @@ pub struct HomeState {
 impl HomeState {
     pub fn load(dir: &Path) -> Result<Self, String> {
         let read_layout = |name: &str| -> Result<Option<Layout>, String> {
-            let path = dir.join(name);
-            match fs::read(&path) {
-                Ok(bytes) => {
-                    if bytes.len() as u64 > MAX_LAYOUT {
-                        return Err("layout file exceeds 32 KiB".into());
-                    }
-                    Layout::decode(&bytes).map(Some)
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.to_string()),
-            }
+            read_index(dir, name)?
+                .as_deref()
+                .map(Layout::decode)
+                .transpose()
         };
         let (layout, notice) = restore_with(read_layout(HOME_FILE), || read_layout(HOME_PREVIOUS));
         Ok(Self {
@@ -1052,11 +1099,11 @@ impl HomeState {
 
     fn save(&self, dir: &Path, next: &Layout) -> Result<Layout, String> {
         let previous_ok = validate_save(&self.layout, next)?;
-        if previous_ok {
-            let bytes = serde_json::to_vec_pretty(&self.layout).map_err(err_msg)?;
-            storage::write_private(&dir.join(HOME_PREVIOUS), &bytes).map_err(err_msg)?;
-        }
+        index_exists(dir, HOME_FILE)?;
         let bytes = next.export_json()?;
+        if previous_ok {
+            write_state(dir, HOME_PREVIOUS, &self.layout)?;
+        }
         storage::write_private(&dir.join(HOME_FILE), &bytes).map_err(err_msg)?;
         Ok(next.clone())
     }
@@ -1127,6 +1174,64 @@ mod tests {
             .write_to(&mut cursor, image::ImageFormat::Png)
             .unwrap();
         cursor.into_inner()
+    }
+
+    #[test]
+    fn provider_indexes_enforce_limits_on_both_reads_and_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        for name in [
+            "images.json",
+            "videos.json",
+            "books.json",
+            HOME_FILE,
+            HOME_PREVIOUS,
+        ] {
+            let path = dir.join(name);
+            let size = index_limit(name) + 1;
+            File::create(&path).unwrap().set_len(size).unwrap();
+            assert!(read_index(dir, name).is_err());
+            assert!(write_state(dir, name, &json!({})).is_err());
+            assert_eq!(path.metadata().unwrap().len(), size);
+        }
+        let mut home = HomeState::load(dir).unwrap();
+        assert!(!home.notice.is_empty());
+        assert!(home.reset(dir).is_err());
+        assert!(ImagesState::load(dir).is_err());
+        assert!(VideosState::load(dir).is_err());
+        assert!(BooksState::load(dir).is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn provider_indexes_reject_links_and_do_not_replace_them_during_saves() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let source = dir.join("private.json");
+        fs::write(&source, "{}").unwrap();
+        for name in [
+            "images.json",
+            "videos.json",
+            "books.json",
+            HOME_FILE,
+            HOME_PREVIOUS,
+        ] {
+            let path = dir.join(name);
+            std::os::unix::fs::symlink(&source, &path).unwrap();
+            assert!(read_index(dir, name).is_err());
+            assert!(write_state(dir, name, &json!({})).is_err());
+            assert!(path.is_symlink());
+            fs::remove_file(&path).unwrap();
+            fs::hard_link(&source, &path).unwrap();
+            assert!(read_index(dir, name).is_err());
+            assert!(write_state(dir, name, &json!({})).is_err());
+            fs::remove_file(&path).unwrap();
+        }
+        std::os::unix::fs::symlink(&source, dir.join(HOME_PREVIOUS)).unwrap();
+        let mut home = HomeState::load(dir).unwrap();
+        assert!(home.add(dir, "news").is_err());
+        assert!(!dir.join(HOME_FILE).exists());
+        assert_eq!(fs::read(&source).unwrap(), b"{}");
     }
 
     #[test]
