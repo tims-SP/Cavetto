@@ -11,6 +11,7 @@ from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -67,13 +68,45 @@ Layout=
                 process.wait()
 
 
+def field_contrast(frame, bounds):
+    """Sample the first glyphs, excluding border, focus ring and selection."""
+    x, y, width, height = bounds
+    box = (round(x + 6), round(y + 4), round(x + min(width - 6, 160)), round(y + height - 4))
+    with Image.open(frame) as image:
+        area = image.convert("RGB").crop(box)
+        palette = area.getcolors(area.width * area.height)
+    require(palette, "empty text sample")
+
+    def luminance(rgb):
+        def linear(n):
+            value = n / 255
+            return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+        r, g, b = map(linear, rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+
+    background = luminance(max(palette)[1])
+    ratios = []
+    for count, color in palette:
+        ink = luminance(color)
+        ratios.append((max(ink, background) / min(ink, background), count))
+    # Ignore isolated bright/dark pixels. This measures the visible sample,
+    # not every antialiased edge of a glyph or every control in the window.
+    n = 0
+    for ratio, count in sorted(ratios, reverse=True):
+        n += count
+        if n >= 20:
+            return ratio
+    raise AssertionError("text sample too small")
+
+
 class NativeNotes(NotesProject):
     def __init__(self, args, temp):
         super().__init__(args, temp, "native", ["bin/cavetto-dev-host", "bin/cavetto-dev"],
                          {"display": "Xvfb", "input": "X11 XTEST", "ime": "fcitx5-pinyin" if args.ime else None})
 
     @contextmanager
-    def start(self, stage, scale, watch):
+    def start(self, stage, scale, watch, controls=("note-input", "save-note")):
         self.env["WINIT_X11_SCALE_FACTOR"] = str(scale)
         self.log = self.temp / (stage + ".log")
         command = [self.root / "node_modules/.bin/cavetto-app", "dev"]
@@ -92,14 +125,14 @@ class NativeNotes(NotesProject):
             target = self.control("engine", "--expect", "spidermonkey")
             require(target["execution_mode"] == "native-window" and target["backend"] == "rune",
                     "expected a native Rune window")
-            bounds = self.node("note-input")["bounds"]
+            bounds = self.node(controls[0])["bounds"]
             require(bounds["scaleFactor"] == scale, f"unexpected scale {bounds}")
             self.window.screenshot(self.output / (stage + ".png"))
             self.record("started", stage=stage, scale=scale, backend=target["backend"],
                         execution_mode=target["execution_mode"], engine=target["engine_version"],
                         launch_to_capture_s=round(time.monotonic() - start, 2), bundle_sha256=sha256(self.bundle))
-            self.check_map("note-input")
-            self.check_map()
+            for control in controls:
+                self.check_map(control)
             yield
             self.window.close()
             require(process.wait(timeout=30) == 0, "abnormal exit after Alt+F4")
@@ -129,12 +162,12 @@ class NativeNotes(NotesProject):
         x, y, width, height = self.bounds(public_id)
         self.window.click(x + width / 2, y + height / 2)
 
-    def value(self, expected):
+    def value(self, expected, public_id="note-input"):
         seen = None
 
         def matches():
             nonlocal seen
-            item = self.query("note-input")
+            item = self.query(public_id)
             if item:
                 seen = item.get("value")
             return seen == expected
@@ -229,6 +262,11 @@ class NativeNotes(NotesProject):
             box = (round(x + 5), round(y + 4), round(x + width - 5), round(y + height - 4))
             difference = ImageChops.difference(before.convert("RGB").crop(box), after.convert("RGB").crop(box))
             require(difference.getbbox(), "input pixels did not change")
+        bounds = x, y, width, height
+        placeholder = field_contrast(self.output / "opening.png", bounds)
+        ink = field_contrast(frame, bounds)
+        self.record("field-contrast", placeholder=round(placeholder, 2), text=round(ink, 2))
+        require(min(placeholder, ink) >= 4.5, "note text or placeholder has insufficient contrast")
         self.record("saved", keyboard=True, selection=True, clipboard=True, grapheme_delete=True, text=text)
         return text
 
@@ -264,6 +302,86 @@ class NativeNotes(NotesProject):
             self.status("Saved")
         self.record("scrolled", first_line="first", last_line="third", saved_value_unchanged=True)
 
+    def draft_editor(self):
+        """Use the interactive example from the installed SDK, with OS input only."""
+        readme = (self.root / "node_modules/@cavetto/sdk/README.md").read_text()
+        examples = [code for code in re.findall(r"~~~tsx\n(.*?)\n~~~", readme, re.S)
+                    if 'id="draft"' in code]
+        require(len(examples) == 1, "expected one SDK draft interaction example")
+        self.source.write_text(examples[0] + "\n")
+
+        def state(control, name, expected):
+            until(lambda: (self.query(control) or {}).get("states", {}).get(name) is expected,
+                  f"{control} {name} = {expected}")
+
+        def target_size(*controls):
+            for control in controls:
+                bounds = self.node(control)["bounds"]
+                require(min(bounds["width"], bounds["height"]) >= 24, control + " target smaller than 24 logical units")
+
+        with self.start("draft", scale=1, watch=False, controls=("draft", "clear")):
+            target_size("lock", "actions", "clear")
+            state("clear", "enabled", False)
+            self.click("draft")
+            self.focus("draft")
+            self.window.type("field notes", delay=14)
+            self.value("field notes", "draft")
+            state("actions", "enabled", True)
+            self.window.key("Tab")
+            self.focus("lock")
+            self.window.key("space")
+            state("lock", "checked", True)
+            state("draft", "readOnly", True)
+            state("actions", "enabled", False)
+            state("clear", "enabled", False)
+            self.window.key("shift+Tab")
+            self.focus("draft")
+            self.window.key("ctrl+a")
+            self.window.type("ignored")
+            self.value("field notes", "draft")
+            self.window.key("ctrl+a")
+            self.copy("field notes")
+            self.window.key("Tab")
+            self.focus("lock")
+            self.window.key("space")
+            state("draft", "readOnly", False)
+            self.window.key("Tab")
+            self.focus("actions")
+            self.window.key("Return")
+            self.focus("trim")
+            target_size("trim", "upper")
+            self.window.key("Down")
+            self.focus("upper")
+            self.value("field notes", "draft")
+            self.window.screenshot(self.output / "menu.png")
+            self.window.key("Return")
+            self.value("FIELD NOTES", "draft")
+            self.focus("actions")
+            self.window.key("Tab")
+            self.focus("clear")
+            self.window.key("Return")
+            self.focus("cancel")
+            target_size("cancel", "delete")
+            self.window.screenshot(self.output / "confirmation.png")
+            self.window.key("Tab")
+            self.focus("delete")
+            self.window.key("shift+Tab")
+            self.focus("cancel")
+            self.window.click(3, 3)
+            self.window.key("Tab")
+            self.focus("delete")
+            self.window.key("Escape")
+            self.focus("clear")
+            self.value("FIELD NOTES", "draft")
+            self.window.key("Return")
+            self.focus("cancel")
+            self.click("delete")
+            self.value("", "draft")
+            state("clear", "enabled", False)
+            self.window.screenshot(self.output / "cleared.png")
+            self.record("draft-controls", readonly_copy=True, menu_keyboard=True,
+                        modal_focus_cycle=True, outside_ignored=True, explicit_confirmation=True)
+
     def scenario(self):
         with self.start("opening", scale=1, watch=True):
             self.status("No saved note")
@@ -285,11 +403,19 @@ class NativeNotes(NotesProject):
             self.click("note-input")
             self.focus("note-input")
             self.window.key("ctrl+a")
-            self.clipboard("first\r\n第二行\rthird")
+            # Force actual overflow at normal and compact line heights, with
+            # CRLF, bare CR, and LF all present in the same clipboard payload.
+            middle = "\n".join(f"row {n}" for n in range(6))
+            self.clipboard(f"first\r\n第二行\r{middle}\nthird")
             self.window.key("ctrl+v")
-            self.value("first\n第二行\nthird")
+            pasted = f"first\n第二行\n{middle}\nthird"
+            self.value(pasted)
+            self.window.key("ctrl+z")
+            self.value(saved)
+            self.window.key("ctrl+shift+z")
+            self.value(pasted)
             self.window.key("Home", "Up", "End", "Return")
-            result = "first\n第二行\n\nthird"
+            result = f"first\n第二行\n{middle}\n\nthird"
             self.value(result)
             self.click("save-note")
             self.status("Saved")
@@ -311,6 +437,7 @@ class NativeNotes(NotesProject):
             self.status("Saved")
             self.window.screenshot(self.output / "resized.png")
             self.record("high-dpi", scale=1.5, saved=True, restored_multiline=True)
+        self.draft_editor()
         self.record("passed")
 
 
