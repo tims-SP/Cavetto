@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { start, Heading, Action } from "./app.tsx";
 import { createCursor, createImportCursor, createRemoval, receiptText } from "./media-selection.ts";
 
@@ -20,6 +20,7 @@ interface BookCurrent {
   passages: number;
   text: string;
   bookmarked: boolean;
+  bookmarks?: number[];
 }
 
 interface BookState {
@@ -39,6 +40,28 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const excerpts = () => state().excerpts ?? [];
   const notes = createCursor(excerpts, note => String(note.index),
     () => String(excerpts().at(-1)?.index));
+  const bookmarks = createMemo(() => {
+    const current = state().current;
+    const marks = current?.bookmarks ?? [];
+    const here = current?.position ?? 0;
+    return {
+      previous: marks.findLast(mark => mark < here),
+      next: marks.find(mark => mark > here),
+    };
+  });
+  function excerptPosition() {
+    const current = state().current;
+    const note = notes.item();
+    if (!current || !note?.revision?.startsWith(current.id)) return;
+    const position = note.passage - 1;
+    if (position >= 0 && position < current.passages && position !== current.position) return position;
+  }
+  function jump(position: number | undefined) {
+    const current = state().current;
+    if (!current || position === undefined || position < 0 || position >= current.passages) return;
+    removal.cancel();
+    request("books_page", { delta: position - current.position });
+  }
   function importBook() {
     const path = files.item();
     if (!path) return;
@@ -104,6 +127,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       </Show>
       <Show when={state().current} fallback={<label color="#536B66">Open a book to start reading.</label>}>
         <label id="book-title" fontSize={18} color="#163F36">{state().current?.title}</label>
+        <Show when={state().current?.author}>
+          <label id="book-author" color="#46655F">{state().current?.author}</label>
+        </Show>
         <label id="book-chapter" color="#46655F">{(state().current?.chapter || "") + " · " +
           ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}</label>
         <label id="book-passage" color="#273E39">{state().current?.text || ""}</label>
@@ -117,6 +143,12 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           <Action id="book-bookmark" onClick={() => request("books_bookmark")}>
             {state().current?.bookmarked ? "Remove bookmark" : "Bookmark"}
           </Action>
+          <Show when={bookmarks().previous !== undefined}>
+            <Action id="book-bookmark-prev" onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+          </Show>
+          <Show when={bookmarks().next !== undefined}>
+            <Action id="book-bookmark-next" onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
+          </Show>
           <Action id="book-excerpt" primary onClick={saveExcerpt}>Save excerpt</Action>
         </row>
       </Show>
@@ -130,6 +162,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           <Show when={notes.count() > 1}>
             <Action id="book-excerpt-prev" onClick={() => notes.move(-1)}>Previous excerpt</Action>
             <Action id="book-excerpt-next" onClick={() => notes.move(1)}>Next excerpt</Action>
+          </Show>
+          <Show when={excerptPosition() !== undefined}>
+            <Action id="book-excerpt-return" onClick={() => jump(excerptPosition())}>Go to passage</Action>
           </Show>
           <Action id="book-export" onClick={exportExcerpt}>Export excerpt</Action>
         </row>

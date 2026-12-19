@@ -128,6 +128,18 @@ async function verifyBooks() {
   await books.click("book-excerpt", { action: "books_excerpt" });
   books.rendered("First note");
   await books.click("book-export", { action: "books_export", index: 0 });
+  const marked = { ...current, author: "宋人", position: 3, passages: 10, bookmarks: [0, 1, 6, 8] };
+  await books.load({ shelf: [c, b], current: marked, available, excerpts });
+  books.rendered("宋人");
+  await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
+  await books.click("book-bookmark-next", { action: "books_page", delta: 3 });
+  await books.click("book-excerpt-return", { action: "books_page", delta: -3 });
+  await books.click("book-excerpt-next");
+  await books.click("book-excerpt-return");
+  await books.load({ shelf: [b], current: { ...marked, position: 2, bookmarks: [0] }, excerpts });
+  await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
+  await books.click("book-bookmark-next");
+  await books.click("book-excerpt-return");
 }
 
 async function verifyVideo() {
