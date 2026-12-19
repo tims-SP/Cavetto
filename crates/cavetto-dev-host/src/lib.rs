@@ -18,7 +18,6 @@ use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -83,7 +82,7 @@ impl BundleSource {
 fn current_process_rss_kib() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
             for line in status.lines() {
                 if let Some(rest) = line.strip_prefix("VmRSS:") {
                     if let Some(val) = rest.split_whitespace().next() {
