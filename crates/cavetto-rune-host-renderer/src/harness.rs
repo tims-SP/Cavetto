@@ -5,7 +5,7 @@
 
 pub mod benchmark;
 
-use super::{node_key, shared_layout, RuneView, SharedHost};
+use super::{input, node_key, shared_layout, RuneView, SharedHost};
 use cavetto_motion::{LayoutSnapshot, MotionDomain};
 use cavetto_scene_mutation::{ui_backend::UiEventSink, Scene};
 use parking_lot::Mutex;
@@ -114,7 +114,7 @@ impl OffscreenSurface {
 
     /// Text exposed by the rendered element. Secret editor contents remain hidden.
     pub fn text(&self, id: u64) -> Option<String> {
-        let key = node_key(self.generation(), id);
+        let key = input::focus_key(&self.runtime.state, id);
         self.runtime
             .elements()
             .into_iter()
@@ -142,10 +142,9 @@ impl OffscreenSurface {
 
     /// Ask the focus manager to restore or clear focus.
     pub fn focus(&mut self, id: Option<u64>) {
-        let generation = self.generation();
-        self.runtime.update(|_, tx| {
+        self.runtime.update(|view, tx| {
             if let Some(id) = id {
-                tx.focus(node_key(generation, id), true);
+                tx.focus(input::focus_key(view, id), true);
             } else {
                 tx.blur();
             }
@@ -155,7 +154,7 @@ impl OffscreenSurface {
 
     /// Whether a retained element actually holds focus.
     pub fn focused(&self, id: u64) -> bool {
-        let key = node_key(self.generation(), id);
+        let key = input::focus_key(&self.runtime.state, id);
         self.runtime
             .elements()
             .iter()

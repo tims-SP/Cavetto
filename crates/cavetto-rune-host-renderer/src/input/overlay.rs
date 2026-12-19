@@ -21,9 +21,13 @@ pub(crate) fn overlay(view: &RuneView, node: &SceneNode, el: El, spec: &OverlayS
                 .and_then(|s| view.scene.find_by_public_id(s))
         })
         .filter(|&id| id != node.id && view.scene.node(id).is_some());
-    let anchor = anchor.map(|id| node_key(view.generation, id));
-    let panel = behavior(view, node, el, spec, anchor.as_deref());
-    let layer = position(panel, node, spec, anchor);
+    let panel = behavior(view, node, el, spec, anchor);
+    let layer = position(
+        panel,
+        node,
+        spec,
+        anchor.map(|id| node_key(view.generation, id)),
+    );
 
     // Keep the logical owner under the invoking component, with no flex footprint.
     // The keyed, interactive panel itself paints and receives input at the root.
@@ -81,7 +85,7 @@ fn behavior(
     node: &SceneNode,
     mut el: El,
     spec: &OverlaySpec,
-    anchor: Option<&str>,
+    anchor: Option<u64>,
 ) -> El {
     if !spec.open {
         return el.inert();
@@ -109,7 +113,7 @@ fn behavior(
     }
     if parse_focus_props(&node.attrs).restore_focus != Some(false) {
         if let Some(anchor) = anchor {
-            el = el.focus_return(anchor);
+            el = el.focus_return(super::focus_key(view, anchor));
         }
     }
     if modal && spec.dismiss_on_escape {

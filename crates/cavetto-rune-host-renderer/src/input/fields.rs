@@ -238,10 +238,50 @@ pub(crate) fn field(
         id: node.id,
         token: field.binding,
     };
-    let mut el = text_input(&field.edit, style)
+    let multiline = node.name == "textarea";
+    let mut editor = text_input(&field.edit, style)
+        .color(ink)
         .min_w(0.)
         .padding(8.)
-        .radius(4.)
+        .line_home_end(true)
+        .indent_with_tab(false)
+        .read_only(read_only(node))
+        .reveal_caret_on_focus(true);
+    if let Some(label) = node
+        .attrs
+        .get("placeholder")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        editor = editor.placeholder(label, placeholder_color(ink, fill));
+    }
+    if enabled(node) {
+        editor = editor
+            .on_edit_opt(move |view: &mut RuneView| binding.access(view))
+            .on_input_change(move |view: &mut RuneView, _| binding.notify(view, false))
+            .on_submit(move |view: &mut RuneView, _| binding.notify(view, true));
+    } else {
+        editor = editor.disabled(true);
+    }
+    let mut el = if multiline {
+        // An unconstrained document inside a real scroll viewport lets Rune
+        // reveal the caret and map pointer and IME coordinates after a wheel.
+        let editor = super::focus_target(view, node, editor)
+            .key(super::focus_key(view, node.id))
+            .no_focus_ring()
+            .w_full()
+            .min_h_frac(1.)
+            .shrink_by(0.)
+            .wrap_anywhere()
+            .return_inserts_newline(true);
+        rune::col().min_w(0.).child(editor)
+    } else {
+        editor.single_line()
+    };
+    if !node.attrs.contains_key("height") {
+        el = el.min_h(if multiline { 80. } else { 36. });
+    }
+    el.radius(4.)
         .border(
             1.,
             Color::srgb(if flag(node, "invalid") {
@@ -251,30 +291,4 @@ pub(crate) fn field(
             }),
         )
         .fill(Color::srgba(0x80808014))
-        .line_home_end(true)
-        .indent_with_tab(false)
-        .read_only(read_only(node))
-        .reveal_caret_on_focus(true);
-    if !node.attrs.contains_key("height") {
-        el = el.min_h(if node.name == "textarea" { 80. } else { 36. });
-    }
-    if let Some(label) = node
-        .attrs
-        .get("placeholder")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        el = el.placeholder(label, placeholder_color(ink, fill));
-    }
-    if node.name == "textarea" {
-        el = el.wrap().return_inserts_newline(true);
-    } else {
-        el = el.single_line();
-    }
-    if !enabled(node) {
-        return el.disabled(true);
-    }
-    el.on_edit_opt(move |view: &mut RuneView| binding.access(view))
-        .on_input_change(move |view: &mut RuneView, _| binding.notify(view, false))
-        .on_submit(move |view: &mut RuneView, _| binding.notify(view, true))
 }

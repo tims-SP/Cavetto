@@ -267,20 +267,28 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
     let mut snapshots = Vec::new();
     let mut effects = [0usize; 3];
     for el in rt.elements() {
+        if el.exiting || el.virtual_extent {
+            continue;
+        }
         let Some(id) = el
             .key
             .as_deref()
             .and_then(|k| k.strip_prefix(&prefix))
             .and_then(|k| k.parse::<u64>().ok())
         else {
+            // An inner editor owns focus but must not replace the Scene
+            // viewport's measured bounds with its moving document rectangle.
+            if el.focused {
+                focus = el
+                    .key
+                    .as_deref()
+                    .and_then(|key| input::editor_owner(state, &prefix, key));
+            }
             continue;
         };
         let Some(node) = state.scene.node(id) else {
             continue;
         };
-        if el.exiting || el.virtual_extent {
-            continue;
-        }
         if el.focused {
             focus = Some(id);
         }

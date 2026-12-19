@@ -59,7 +59,14 @@ fn fixture(listen: bool) -> (Runtime<RuneView>, Arc<Sink>) {
                 ["attr", 4, "width", 120],
                 ["attr", 4, "height", 500],
                 ["attr", 4, "id", "child"],
-                ["insert", 3, 4, null]
+                ["insert", 3, 4, null],
+                ["create", 5, "element", "textarea", ""],
+                ["attr", 5, "id", "draft"],
+                ["attr", 5, "width", 120],
+                ["attr", 5, "height", 60],
+                ["event", 5, "input", true],
+                ["event", 5, "scroll", listen],
+                ["insert", 1, 5, null]
             ])
             .as_array()
             .unwrap(),
@@ -200,4 +207,36 @@ fn scroll_uses_the_live_viewport_and_its_actual_listener() {
         }
         assert_eq!(sink.native.load(Ordering::SeqCst), 0);
     }
+}
+
+#[test]
+fn textarea_hit_testing_addresses_the_control_through_its_scrollable_editor() {
+    let (mut rt, sink) = fixture(true);
+    let text = "line\n".repeat(10);
+    let request = json!({"targetId":"draft", "action":"type", "value":text});
+    let result = drive(&mut rt, request).unwrap();
+    assert_eq!(result.routed_public_id.as_deref(), Some("draft"));
+    assert_eq!(result.focus_node_id, Some(5));
+    assert!(result.listener_invoked);
+    assert!(sink.events.lock().iter().any(|e| {
+        e.target_node_id == 5 && e.event_type == "input" && e.text.as_ref() == Some(&text)
+    }));
+    let key = node_key(1, 5);
+    let before = rt.scroll_offset_f64(&key).unwrap().1;
+    let scroll = if before > 40. { 40 } else { -40 };
+    let result = drive(
+        &mut rt,
+        json!({"targetId":"draft","action":"scroll","value":scroll}),
+    )
+    .unwrap();
+    assert_eq!(result.routed_node_id, Some(5));
+    assert!(result.listener_invoked);
+    assert_eq!(
+        rt.scroll_offset_f64(&key).unwrap().1,
+        before - f64::from(scroll)
+    );
+    let result = drive(&mut rt, json!({"point":[180,160],"action":"click"})).unwrap();
+    assert_eq!(result.focus_node_id, None);
+    let result = drive(&mut rt, json!({"targetId":"draft","action":"click"})).unwrap();
+    assert_eq!(result.focus_node_id, Some(5));
 }

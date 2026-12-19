@@ -26,11 +26,13 @@ fn viewport(pending: &Pending) -> Option<u64> {
             return None;
         }
         let kind = NodeCategory::from_node(&node.kind, &node.name);
-        let scrollable = matches!(kind, NodeCategory::Scroll | NodeCategory::VirtualList)
-            || parse_layout_and_visual(id, None, &node.attrs, &mut Vec::new())
-                .0
-                .overflow
-                == Some(OverflowProp::Scroll);
+        let scrollable = matches!(
+            kind,
+            NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
+        ) || parse_layout_and_visual(id, None, &node.attrs, &mut Vec::new())
+            .0
+            .overflow
+            == Some(OverflowProp::Scroll);
         if scrollable {
             if let Some(requested) = pending.job.req.target_id.as_deref() {
                 if extract_public_id(&node.attrs).as_deref() != Some(requested) {

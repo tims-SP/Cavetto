@@ -169,7 +169,10 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
                 let prefix = format!("cvt-{}-", view.generation);
                 pending.id = picked.as_ref().and_then(|hit| {
                     if interactive {
-                        hit.key()?.strip_prefix(&prefix)?.parse().ok()
+                        let key = hit.key()?;
+                        key.strip_prefix(&prefix)
+                            .and_then(|id| id.parse().ok())
+                            .or_else(|| input::editor_owner(view, &prefix, key))
                     } else {
                         // Unkeyed generated labels and sparse list placeholders
                         // still have a keyed Scene ancestor on the visible path.
@@ -248,7 +251,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 if pending.point.is_none() {
                     return Err("INVALID_ARGUMENT: missing point or target".into());
                 }
-                tx.focus(node_key(view.generation, id), false);
+                tx.focus(input::focus_key(view, id), false);
                 let count = if req.action == "double_click" {
                     2
                 } else {
@@ -266,7 +269,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 if !matches!(kind, NodeCategory::Input | NodeCategory::Textarea) {
                     return Err("NODE_NOT_ACTIONABLE: expected a text field".into());
                 }
-                tx.focus(node_key(view.generation, id), false);
+                tx.focus(input::focus_key(view, id), false);
                 pending.wait_focus = true;
                 Ok(true)
             }

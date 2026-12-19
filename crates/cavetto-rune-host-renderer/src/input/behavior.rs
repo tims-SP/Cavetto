@@ -569,3 +569,96 @@ fn textarea_paste_normalizes_mixed_endings_and_preserves_undo() {
         [expected, "", expected, &format!("{expected}\nend")]
     );
 }
+
+#[test]
+fn textarea_viewport_keeps_its_bounds_and_routes_focus_wheel_and_readonly_selection() {
+    let (mut rt, sink) = runtime_with_entry("textarea");
+    rt.set_key_platform(rune::KeyPlatform::Linux);
+    rt.set_wheel_glide(false);
+    let viewport = node_key(1, 2);
+    let editor = super::focus_key(&rt.state, 2);
+    let settle = |rt: &mut Runtime<RuneView>| {
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+        }
+    };
+    let click = |rt: &mut Runtime<RuneView>, x, y| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    let field = |rt: &Runtime<RuneView>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let original = field(&rt, &viewport).rect;
+    assert_eq!(original, [0., 0., 216., 42.]);
+    click(&mut rt, 213., 39.);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    assert!(field(&rt, &editor).focused);
+    click(&mut rt, 300., 180.);
+    assert_eq!(rt.state.inputs.focused, None);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    let text = "first\n第二行\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nlast";
+    rt.paste(text);
+    settle(&mut rt);
+    assert_eq!(field(&rt, &viewport).rect, original);
+    let content = field(&rt, &editor);
+    assert!(content.rect[3] > 90., "{:?}", content.rect);
+    assert!(content.visible[3] <= 42., "{:?}", content.visible);
+    assert!(rt.scroll_offset_f64(&viewport).unwrap().1 > 30.);
+    crate::frame_drawn(&rt);
+    {
+        let state = rt.state.shared.0.lock();
+        assert_eq!(state.painted_focused, Some(2));
+        assert_eq!(state.painted_bounds[&2].height, original[3]);
+    }
+    assert_eq!(sink.0.lock().len(), 1);
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["attr", 2, "value", text]),
+                json!(["attr", 2, "inputEpoch", 1]),
+                json!(["attr", 2, "readOnly", true]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    settle(&mut rt);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(3));
+    for (delta, y, line) in [(500., 15., "first"), (-500., 27., "last")] {
+        rt.wheel(20., 20., delta);
+        settle(&mut rt);
+        let offset = rt.scroll_offset_f64(&viewport).unwrap().1;
+        if delta > 0. {
+            assert_eq!(offset, 0.);
+        } else {
+            assert_eq!(offset, rt.scroll_max_f64(&viewport).unwrap().1);
+        }
+        click(&mut rt, 21., y);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        key(&mut rt, Key::Home);
+        rt.key(KeyEvent {
+            key: Key::End,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        settle(&mut rt);
+        let edit = &rt.state.inputs.fields[&2].edit;
+        let (start, end) = edit.range();
+        assert_eq!(&edit.text[start..end], line);
+        rt.paste("ignored");
+        settle(&mut rt);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, text);
+    }
+    assert_eq!(sink.0.lock().len(), 1);
+}

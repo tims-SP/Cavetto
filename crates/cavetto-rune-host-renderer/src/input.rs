@@ -169,7 +169,53 @@ fn in_modal(scene: &Scene, node: &SceneNode) -> bool {
     false
 }
 
+// Scene geometry and anchoring belong to the stationary viewport. The
+// moving, editable descendant is the only keyboard and IME focus target.
+const EDITOR_PREFIX: &str = "editor-";
+
+pub(crate) fn editor_owner(view: &RuneView, prefix: &str, key: &str) -> Option<u64> {
+    let id = key
+        .strip_prefix(EDITOR_PREFIX)?
+        .strip_prefix(prefix)?
+        .parse()
+        .ok()?;
+    (category(view.scene.node(id)?) == NodeCategory::Textarea).then_some(id)
+}
+
+pub(crate) fn focus_key(view: &RuneView, id: u64) -> String {
+    let key = node_key(view.generation, id);
+    if view
+        .scene
+        .node(id)
+        .is_some_and(|n| category(n) == NodeCategory::Textarea)
+    {
+        format!("{EDITOR_PREFIX}{key}")
+    } else {
+        key
+    }
+}
+
+fn ring_color(node: &SceneNode) -> Color {
+    Color::srgb(
+        if node.attrs.get("theme").and_then(|v| v.as_str()) == Some("light") {
+            0x4e6b56
+        } else {
+            0x829d89
+        },
+    )
+}
+
 pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
+    if category(node) == NodeCategory::Textarea {
+        // Rune delegates presses on empty space and padding to the sole editor.
+        return el
+            .role("textbox")
+            .focus_within_ring(2., 2., ring_color(node));
+    }
+    focus_target(view, node, el)
+}
+
+fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     let mut el = accessible(node, el);
     if flag(node, "disabled") {
         let el = el.disabled(true);
@@ -184,11 +230,6 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
     }
     let id = node.id;
     let generation = view.generation;
-    let ring = if node.attrs.get("theme").and_then(|v| v.as_str()) == Some("light") {
-        0x4e6b56
-    } else {
-        0x829d89
-    };
     let props = parse_focus_props(&node.attrs);
     if props.auto_focus && in_modal(&view.scene, node) {
         el = el.autofocus();
@@ -196,7 +237,7 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
     el = el
         .focusable(true)
         .tab_index(props.tab_index.unwrap_or(0))
-        .focus_ring(2.0, 2.0, Color::srgb(ring))
+        .focus_ring(2.0, 2.0, ring_color(node))
         .on_focus_change(move |view: &mut RuneView, focused, _| {
             if view.generation != generation || view.scene.node(id).is_none() {
                 return;
