@@ -20,6 +20,30 @@
 - **预览输入 ≠ Agent 控制**：地址栏/文件导入仅用于构造 Preview Target，DevTools 不变成文件管理器、通用 Shell 或任意外站浏览器。
 - **真实路径不可替代**：`ui.act` / 输入验证必须经真实 [GPUI](gpui-backend.md) 命中与窗口事件路径；绝不把直接调 JS 回调或直改 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 当作真实 GUI 交互证明。
 
+### 1.1 Linux 与 Web Preview 并行开发
+
+在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 Foundation 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和浏览器 GPUI 渲染，应用依赖的 WASI Worker 与 GPUI WASM 版本须匹配。
+
+| 启动位置 | 原生会话文件 | Web 会话文件 |
+| --- | --- | --- |
+| 仓库根目录 | `.cavetto/runtime-ready.json` | `.cavetto/web-runtime-ready.json` |
+| [独立 SDK 工程](../../packages/cavetto-sdk/README.md#连接本地开发工具) | `.cavetto/native-runtime-ready.json` | `.cavetto/web-runtime-ready.json` |
+
+在独立工程中设置 `CAVETTO_DEV_HOME` 后，可在两个终端分别运行 `npm run dev` 和 `npm run dev -- --web`。两端使用同一个 `src/main.tsx`、`cavetto.json` 和调试构建，一端退出时只清理自己创建的会话文件。用第三个终端查看浏览器上运行的模板。
+
+~~~sh
+cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
+ready=.cavetto/web-runtime-ready.json
+"$cli" --ready-file "$ready" app status
+"$cli" --ready-file "$ready" source --id save-note
+"$cli" --ready-file "$ready" query --id note-status
+~~~
+
+- **重载与观察**。预览页的 Reload、文件监听器与 CLI 经同一 Runtime 协议申请控制租约并执行整包重载。另一控制者占用租约时，先查看 `status`，等待租约到期再试。独立工程的 `app reload` 从磁盘读取构建。用 `app update-reload --source-file dist/app.debug.js` 提交时，源码必须与所选项目已经校验的构建一致。宿主验证身份、声明、源码摘要和映射，Worker 的候选 Scene 通过宿主预检后才能替换当前 VM。编译失败或预检失败时保留原代次。新代次从已保存的数据恢复，内存中的未保存编辑会丢失。Web Preview 支持 CLI 源码映射查询，暂不提供 SpiderMonkey 作用域断点。
+- **应用权限**。独立工程目前允许 `[]` 或 `["storage.app"]`。宿主根据项目真实路径和应用 ID 分配开发数据目录，Web 部分位于用户状态根目录的 `cavetto-dev/web/projects`，与 Native 开发数据及已签名安装隔离。Worker 在预备阶段只可读取已声明的存储，激活后方可写入。每次调用经 Core 绑定的代次与 Gateway，应用无法自行指定目录、身份或授权。变更 ID 后需重启。Web Preview 的 SDK 存储依赖正在运行的本地 Bridge。
+- **内置应用存储**。浏览器中的 Foundation 使用 OPFS 或 IndexedDB。Files 清理缓存时保留用户文件、业务数据与授权。指定 `storage cleanup --scope app_caches --app images` 时只清理图片应用的缓存。当前浏览器将八个内置应用共同挂载，单应用卸载和直接写到任意宿主目录会返回不支持。
+- **运行边界**。预览服务只绑定开发机回环地址。页面凭据与 CLI 控制凭据分离，Worker 不接收页面凭据。测试专用的 `--enable-preview-tests` 仅开放受限的本地验证命令。验收应分别记录浏览器版本、绘制结果、实际输入和持久化结果。Web 正式部署还需单独验收。
+
 ---
 
 ## 2. 身份、生命周期与租约围栏（`Lease`）
