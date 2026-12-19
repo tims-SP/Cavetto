@@ -9,7 +9,7 @@ use cavetto_host_home::{
     MAX_LAYOUT,
 };
 use cavetto_host_images::{
-    export_png, metadata, preview, thumbnail, Edits, Entry as ImageEntry,
+    export_png, inline_preview, metadata, preview, thumbnail, Edits, Entry as ImageEntry,
     EXTENSIONS as IMAGE_EXTENSIONS, MAX_FILE as IMAGE_LIMIT,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use std::{
     fs::{self, File},
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 const MAX_IMAGES: usize = 200;
@@ -297,11 +298,16 @@ pub struct ImagesState {
     selected: Option<String>,
     pub status: String,
     receipt: Option<Value>,
+    /// Only the selected image crosses the Scene boundary. Never persist these bytes.
+    #[serde(skip)]
+    preview: Option<Arc<str>>,
 }
 
 impl ImagesState {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        load_state(dir, "images.json")
+        let mut state: Self = load_state(dir, "images.json")?;
+        state.restore_preview(dir);
+        Ok(state)
     }
 
     fn save(&self, dir: &Path) -> Result<(), String> {
@@ -334,19 +340,40 @@ impl ImagesState {
         }
     }
 
-    fn refresh_preview(
-        &self,
-        business: &Path,
-        cache: &Path,
+    fn prepare_preview(
         record: &ImageRecord,
-    ) -> Result<(), String> {
-        let data = record.read(business)?;
+        data: &[u8],
+        cache: Option<&Path>,
+    ) -> Result<Arc<str>, String> {
         let mut entry = Self::entry(record);
-        entry.revision = digest(&data);
-        let (_, png) = preview(&data, &entry)?;
-        fs::create_dir_all(cache).map_err(err_msg)?;
-        storage::write_private(&cache.join(format!("{}-preview.png", record.id)), &png)
-            .map_err(err_msg)
+        entry.revision = digest(data);
+        let (_, png) = preview(data, &entry)?;
+        if let Some(cache) = cache {
+            fs::create_dir_all(cache).map_err(err_msg)?;
+            storage::write_private(&cache.join(format!("{}-preview.png", record.id)), &png)
+                .map_err(err_msg)?;
+        }
+        inline_preview(&png).map(Arc::from)
+    }
+
+    fn restore_preview(&mut self, business: &Path) {
+        self.preview = None;
+        let Some(id) = self.selected.as_deref() else {
+            return;
+        };
+        let result = self
+            .find(id)
+            .and_then(|record| Self::prepare_preview(record, &record.read(business)?, None));
+        match result {
+            Ok(image) => self.preview = Some(image),
+            Err(_) => self.status = "Image preview unavailable. Check the imported copy.".into(),
+        }
+    }
+
+    fn commit(&mut self, business: &Path, next: Self) -> Result<(), String> {
+        next.save(business)?;
+        *self = next;
+        Ok(())
     }
 
     pub fn import(
@@ -383,19 +410,28 @@ impl ImagesState {
         };
         fs::create_dir_all(cache).map_err(err_msg)?;
         storage::write_private(&cache.join(format!("{id}.png")), &thumb).map_err(err_msg)?;
-        self.refresh_preview(business, cache, &record)?;
-        self.items.push(record);
-        self.selected = Some(id);
-        self.receipt = None;
-        self.status = "Image imported".into();
-        self.save(business)
+        let mut next = self.clone();
+        next.preview = Some(Self::prepare_preview(&record, &data, Some(cache))?);
+        next.items.push(record);
+        next.selected = Some(id);
+        next.receipt = None;
+        next.status = "Image imported".into();
+        self.commit(business, next)
     }
 
     pub fn select(&mut self, business: &Path, id: &str) -> Result<(), String> {
-        self.find(id)?;
-        self.selected = Some(id.to_owned());
-        self.status = "Image selected".into();
-        self.save(business)
+        let record = self.find(id)?;
+        let mut next = self.clone();
+        if self.selected.as_deref() != Some(id) || self.preview.is_none() {
+            next.preview = Some(Self::prepare_preview(
+                record,
+                &record.read(business)?,
+                None,
+            )?);
+        }
+        next.selected = Some(id.to_owned());
+        next.status = "Image selected".into();
+        self.commit(business, next)
     }
 
     pub fn edit(
@@ -405,22 +441,40 @@ impl ImagesState {
         id: &str,
         edit: &str,
     ) -> Result<(), String> {
-        let record = self.find_mut(id)?;
+        let mut next = self.clone();
+        let record = next.find_mut(id)?;
         match edit {
-            "rotate" => record.edits.rotation = (record.edits.rotation + 1) % 4,
+            "rotate" => record.edits.rotation = record.edits.rotation.wrapping_add(1) % 4,
             "mirror" => record.edits.mirror = !record.edits.mirror,
             "monochrome" => record.edits.monochrome = !record.edits.monochrome,
             "square" => record.edits.square = !record.edits.square,
-            "brightness_up" => record.edits.brightness = (record.edits.brightness + 15).min(90),
-            "brightness_down" => record.edits.brightness = (record.edits.brightness - 15).max(-90),
+            "brightness_up" => {
+                record.edits.brightness = record.edits.brightness.saturating_add(15).clamp(-90, 90)
+            }
+            "brightness_down" => {
+                record.edits.brightness = record.edits.brightness.saturating_sub(15).clamp(-90, 90)
+            }
             "favorite" => record.favorite = !record.favorite,
             "hidden" => record.hidden = !record.hidden,
             _ => return Err("unsupported image edit".into()),
         }
-        let snapshot = record.clone();
-        self.refresh_preview(business, cache, &snapshot)?;
-        self.status = "Image updated".into();
-        self.save(business)
+        if !matches!(edit, "favorite" | "hidden") || self.selected.as_deref() != Some(id) {
+            next.preview = Some(Self::prepare_preview(
+                record,
+                &record.read(business)?,
+                Some(cache),
+            )?);
+            next.selected = Some(id.to_owned());
+        }
+        if edit == "hidden" {
+            let hidden = next.find(id)?.hidden;
+            if let Some(other) = next.items.iter().find(|item| item.hidden != hidden) {
+                next.selected = Some(other.id.clone());
+                next.restore_preview(business);
+            }
+        }
+        next.status = "Image updated".into();
+        self.commit(business, next)
     }
 
     pub fn tag(&mut self, business: &Path, id: &str, tag: &str) -> Result<(), String> {
@@ -428,7 +482,8 @@ impl ImagesState {
         if tag.is_empty() || tag.len() > 32 || tag.chars().any(char::is_control) {
             return Err("tag must be 1-32 visible characters".into());
         }
-        let record = self.find_mut(id)?;
+        let mut next = self.clone();
+        let record = next.find_mut(id)?;
         if let Some(index) = record.tags.iter().position(|item| item == tag) {
             record.tags.remove(index);
         } else {
@@ -437,8 +492,8 @@ impl ImagesState {
             }
             record.tags.push(tag.to_owned());
         }
-        self.status = "Image tags updated".into();
-        self.save(business)
+        next.status = "Image tags updated".into();
+        self.commit(business, next)
     }
 
     pub fn export(&mut self, core: &Core, business: &Path, id: &str) -> Result<(), String> {
@@ -481,6 +536,7 @@ impl ImagesState {
         }
         if next.selected.as_deref() == Some(id) {
             next.selected = next.items.first().map(|item| item.id.clone());
+            next.restore_preview(business);
         }
         next.status = "Image removed".into();
         commit_removal(business, "images.json", self, next, &path)
@@ -497,6 +553,7 @@ impl ImagesState {
                     "id": item.id,
                     "name": item.name,
                     "meta": item.meta,
+                    "preview": self.preview.as_deref().filter(|_| self.selected.as_deref() == Some(&item.id)),
                     "edits": item.edits,
                     "favorite": item.favorite,
                     "hidden": item.hidden,
@@ -1161,8 +1218,20 @@ mod tests {
             .unwrap();
         let id = state.selected.clone().unwrap();
         assert!(cache.join(format!("{id}.png")).is_file());
+        let original = state.preview.clone().unwrap();
+        assert!(original.starts_with("data:image/png;base64,"));
+        assert!(!fs::read_to_string(business.join("images.json"))
+            .unwrap()
+            .contains("data:image/"));
         state.edit(&business, &cache, &id, "favorite").unwrap();
+        assert!(Arc::ptr_eq(&original, state.preview.as_ref().unwrap()));
         state.edit(&business, &cache, &id, "rotate").unwrap();
+        assert_ne!(state.preview.as_ref(), Some(&original));
+        assert_eq!(
+            state.payload(&root)["items"][0]["preview"].as_str(),
+            state.preview.as_deref()
+        );
+        assert_eq!(ImagesState::load(&business).unwrap().preview, state.preview);
         state.tag(&business, &id, "trip").unwrap();
         assert!(state.edit(&business, &cache, &id, "unknown").is_err());
         assert!(ImagesState::load(&business).unwrap().items[0].favorite);
