@@ -805,6 +805,74 @@ export async function openLibrary(installation) {
   };
 }
 
+// Read one provider at a time. A damaged or oversized index cannot make the
+// other seven applications unavailable, and must never be replaced by an
+// empty writable collection on the next import.
+const MEDIA_LIMITS = {
+  "images.json": 2 * 1024 * 1024,
+  "books.json": BOOK_INDEX_LIMIT,
+  "videos.json": 64 * 1024 * 1024,
+};
+const mediaString = value => typeof value === "string" && value.length <= 4096;
+const mediaMap = value => value && typeof value === "object" && !Array.isArray(value);
+function validMediaIndex(key, value) {
+  if (!mediaMap(value) || !mediaString(value.status)) return false;
+  if (value.receipt != null && (!mediaMap(value.receipt) ||
+      !["saved", "failed", "conflict"].includes(value.receipt.status))) return false;
+  const images = key === "images.json";
+  const books = key === "books.json";
+  const list = images ? value.items : books ? value.shelf : value.playlist;
+  const active = images ? value.selected : value.current;
+  if (!Array.isArray(list) || list.length > (images ? 200 : 64)) return false;
+  const records = new Map();
+  for (const item of list) {
+    if (!mediaMap(item) || !mediaString(item.id) || !/^[0-9a-f]{16}$/.test(item.id) ||
+        records.has(item.id) || !mediaString(item.name)) return false;
+    records.set(item.id, item);
+    if (!books) {
+      if (!mediaString(item.path)) return false;
+      relativeParts(item.path);
+    }
+    if (images) {
+      const edit = item.edits;
+      if (!mediaMap(edit) || !mediaString(item.meta) || ![0, 1, 2, 3].includes(edit.rotation) ||
+          !Number.isInteger(edit.brightness) || Math.abs(edit.brightness) > 90 ||
+          ![edit.mirror,edit.monochrome,edit.square,item.favorite,item.hidden].every(x => typeof x === "boolean") ||
+          !Array.isArray(item.tags) || item.tags.length > 16 ||
+          !item.tags.every(tag => mediaString(tag) && tag.length <= 32)) return false;
+    } else if (!mediaString(item.title)) return false;
+    else if (books) {
+      if (!mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
+          !item.revision.startsWith(item.id) || !Array.isArray(item.passages) ||
+          item.passages.length < 1 || item.passages.length > 120000 ||
+          !item.passages.every(line => mediaString(line) && line.length <= 900)) return false;
+      // The original text importer wrote books without chapter metadata.
+      if (item.chapters !== undefined && (!Array.isArray(item.chapters) || item.chapters.length > 4096 ||
+          !item.chapters.every(pair => Array.isArray(pair) && pair.length === 2 &&
+            Number.isSafeInteger(pair[0]) && pair[0] >= 0 && pair[0] < item.passages.length &&
+            mediaString(pair[1])))) return false;
+    }
+  }
+  if (active != null && !records.has(active)) return false;
+  if (images) return true;
+  const validPage = (id, page) => records.has(id) && Number.isSafeInteger(page) &&
+    page >= 0 && page < records.get(id).passages.length;
+  if (!mediaMap(value.positions) || !Object.entries(value.positions).every(([id, position]) =>
+    books ? validPage(id, position) : records.has(id) && Number.isFinite(position) && position >= 0 && position <= 86400)) {
+    return false;
+  }
+  if (books) {
+    return mediaMap(value.bookmarks) && Object.entries(value.bookmarks).every(([id, marks]) =>
+      records.has(id) && Array.isArray(marks) && marks.every(page => validPage(id, page))) &&
+      Array.isArray(value.excerpts) && value.excerpts.length <= 500 &&
+      value.excerpts.every(item => mediaMap(item) && mediaString(item.title) && mediaString(item.chapter) &&
+        mediaString(item.text) && Number.isSafeInteger(item.passage) && item.passage > 0 &&
+        mediaString(item.revision) && /^[0-9a-f]{64}$/.test(item.revision));
+  }
+  return mediaMap(value.subtitles) && Object.entries(value.subtitles).every(([id, text]) =>
+    records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
+}
+
 export async function foundation(boot, open, wake, validate) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
@@ -917,17 +985,53 @@ export async function foundation(boot, open, wake, validate) {
     if (!(error instanceof SyntaxError)) throw error;
     homeNotice = "Could not load this layout. Showing the built-in layout.";
   }
-  const normalizeImages = value => value && Array.isArray(value.items) ? value :
-    {items:[], selected:null, status:"", receipt:null};
-  const normalizeBooks = value => value && Array.isArray(value.shelf) && value.positions ? value :
-    {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null};
-  const normalizeVideos = value => value && Array.isArray(value.playlist) && value.positions ? value :
-    {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
-  let images = normalizeImages(await library.read("images.json", null, 2 * 1024 * 1024));
-  let books = normalizeBooks(await library.read("books.json", null, BOOK_INDEX_LIMIT));
-  let videos = normalizeVideos(await library.read("videos.json", null, 64 * 1024 * 1024));
-  videos.playing = false;
-  if (videos.status === "Playing") videos.status = "Paused";
+  const unavailable = new Set();
+  const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
+  async function loadMedia(key) {
+    const empty = key === "images.json" ? {items:[], selected:null, status:"", receipt:null} :
+      key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null} :
+      {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
+    try {
+      const value = await library.read(key, undefined, MEDIA_LIMITS[key]);
+      if (value === undefined || validMediaIndex(key, value)) {
+        unavailable.delete(key);
+        if (key === "videos.json" && value) {
+          value.playing = false;
+          if (value.status === "Playing") value.status = "Paused";
+        }
+        return value ?? empty;
+      }
+    } catch {
+      // Keep both unreadable and structurally invalid indexes on disk.
+    }
+    unavailable.add(key);
+    return {...empty, status:"Could not open the saved library. Restore the index and reload."};
+  }
+  async function persistMedia(key, previous, next) {
+    try {
+      await library.store(key, next, MEDIA_LIMITS[key]);
+      return next;
+    } catch {
+      // A Home export is an independent commit. Report it without claiming
+      // that the index was updated or attempting to delete a user file.
+      const exported = next.receipt?.status === "saved";
+      return {...previous, receipt:exported ? next.receipt : null,
+        status:exported ? "Export saved. Could not update the library index." :
+          "Could not save changes. Check available storage and try again."};
+    }
+  }
+  async function updateMedia(key, previous, apply, request) {
+    if (unavailable.has(key)) return previous;
+    try {
+      return await apply(previous, request);
+    } catch (error) {
+      const message = error?.name === "Error" ? error.message : "Could not read the selected file.";
+      return {...previous, status:message, receipt:null};
+    }
+  }
+  let images = await loadMedia(indexes.images);
+  let books = await loadMedia(indexes.books);
+  let videos = await loadMedia(indexes.video);
 
   // One ephemeral preview. Do not serialize it into the application index.
   let cachedPreview;
@@ -1007,6 +1111,7 @@ export async function foundation(boot, open, wake, validate) {
       notice:homeNotice, providers:["news","files"]};
   }
   async function imagePayload() {
+    if (unavailable.has("images.json")) return {...images, available:[]};
     const chosen = images.items.find(item => item.id === images.selected);
     let preview = null;
     let status = images.status;
@@ -1014,7 +1119,7 @@ export async function foundation(boot, open, wake, validate) {
       try {
         preview = await previewImage(chosen);
       } catch (error) {
-        status = "Preview unavailable · " + error.message;
+        status = error?.name === "Error" ? "Preview unavailable · " + error.message : "Preview unavailable";
       }
     } else {
       cachedPreview = undefined;
@@ -1049,9 +1154,11 @@ export async function foundation(boot, open, wake, validate) {
     };
   }
   async function bookStatePayload() {
+    if (unavailable.has("books.json")) return bookPayload();
     return {...bookPayload(), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
   }
   async function videoPayload() {
+    if (unavailable.has("videos.json")) return {...videos, available:[], position:0, playback:"unsupported"};
     const current = videos.current;
     return {
       playlist:videos.playlist.map(item => ({id:item.id, name:item.name, title:item.title})),
@@ -1098,7 +1205,8 @@ export async function foundation(boot, open, wake, validate) {
     const nextShell = shellFor(layout);
     const candidate = nextShell === currentShell ? null : await open(await loadShellBundle(nextShell));
     try {
-      const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active], status:nextStatus};
+      const failed = Object.keys(indexes).filter(name => unavailable.has(indexes[name]));
+      const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active], status:nextStatus, failed};
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
         : state(0, shellState)];
@@ -1147,7 +1255,21 @@ export async function foundation(boot, open, wake, validate) {
   }
   async function apply(owner, request) {
     const {action, id, edit, provider} = request;
-    if (owner === 0 && NAMES.includes(action) && action) {
+    if (owner === 0 && action === "retry_bundled" && Object.hasOwn(indexes, request.app) &&
+        unavailable.has(indexes[request.app])) {
+      const key = indexes[request.app];
+      const value = await loadMedia(key);
+      if (request.app === "images") images = value;
+      if (request.app === "books") books = value;
+      if (request.app === "video") videos = value;
+      if (unavailable.has(key)) {
+        status = "Could not open the saved library. Restore the index and retry.";
+      } else {
+        if (picker) cancel();
+        active = NAMES.indexOf(request.app);
+        status = "Library recovered.";
+      }
+    } else if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
       active = NAMES.indexOf(action);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
@@ -1242,11 +1364,11 @@ export async function foundation(boot, open, wake, validate) {
       homeNotice = "";
       status = "Home · Layout reset";
     } else if (owner === 5) {
-      images = await applyImages(images, request);
+      images = await updateMedia("images.json", images, applyImages, request);
     } else if (owner === 6) {
-      books = await applyBooks(books, request);
+      books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
-      videos = await applyVideos(videos, request);
+      videos = await updateMedia("videos.json", videos, applyVideos, request);
     } else {
       throw Error("Operation denied for this provider or task state");
     }
@@ -1312,7 +1434,7 @@ export async function foundation(boot, open, wake, validate) {
         images.receipt = {status:"saved", file, bytes:bytes.byteLength, sha256:await digest(bytes)};
         images.status = "Exported · " + item.name;
       } catch (error) {
-        images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
+        images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
         images.status = images.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
     } else if (action === "images_remove") {
@@ -1324,8 +1446,7 @@ export async function foundation(boot, open, wake, validate) {
     } else {
       throw new Error("Operation denied for this provider");
     }
-    await library.store("images.json", images, 2 * 1024 * 1024);
-    return images;
+    return persistMedia("images.json", previous, images);
   }
 
   async function applyBooks(previous, {action, path, id, delta, index}) {
@@ -1390,7 +1511,7 @@ export async function foundation(boot, open, wake, validate) {
         books.receipt = {status:"saved", file:name, bytes:bytes.byteLength, sha256};
         books.status = "Excerpt exported";
       } catch (error) {
-        books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
+        books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
         books.status = books.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
     } else if (action === "books_remove") {
@@ -1403,8 +1524,7 @@ export async function foundation(boot, open, wake, validate) {
     } else {
       throw new Error("Operation denied for this provider");
     }
-    await library.store("books.json", books, BOOK_INDEX_LIMIT);
-    return books;
+    return persistMedia("books.json", previous, books);
   }
 
   async function applyVideos(previous, {action, path, id, position, text}) {
@@ -1449,8 +1569,7 @@ export async function foundation(boot, open, wake, validate) {
     } else {
       throw new Error("Operation denied for this provider");
     }
-    await library.store("videos.json", videos, 64 * 1024 * 1024);
-    return videos;
+    return persistMedia("videos.json", previous, videos);
   }
 
   async function dispatch(events) {
