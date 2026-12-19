@@ -1476,6 +1476,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         label: "Notes".into(),
         version: 1,
         enabled: index != 1,
+        running: false,
         publisher: (index != 2).then(|| "a".repeat(64)),
         capabilities: vec!["storage.app".into()],
         digest: Some("c".repeat(64)),
@@ -1484,6 +1485,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     let mut context = DesktopContext {
         platform: "linux".into(),
         manager_available: true,
+        manager_open: false,
+        catalog_loading: false,
         catalog_incomplete: true,
         control_available: false,
         provider_access_available: false,
@@ -1497,6 +1500,15 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     assert_eq!(app.workspace_state(&runtime)["installed"], json!([]));
     assert_eq!(app.workspace_state(&runtime)["catalogIncomplete"], false);
     assert!(!DesktopContext::default().catalog_incomplete);
+    let before = app.scene.revision();
+    let mut background = context.clone();
+    background.installed[0].running = true;
+    background.manager_open = true;
+    app.set_desktop_context(&mut runtime, background)?;
+    assert_eq!(app.scene.revision(), before);
+    assert_eq!(app.workspace_state(&runtime)["managerOpen"], false);
+    assert_eq!(app.workspace_state(&runtime)["installed"], json!([]));
+    app.set_desktop_context(&mut runtime, context.clone())?;
     let manage = json!({"action":"manage_apps"});
     let launch =
         |index: usize| json!({"action":"launch_installed","id":context.installed[index].id});
@@ -1566,6 +1578,26 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     let event = gesture(&app, "apps-manage", manage.clone());
     app.dispatch(&mut runtime, &[event])?;
     assert_eq!(app.take_desktop_request(), Some(DesktopRequest::ManageApps));
+    for loading in [true, false] {
+        let mut active = context.clone();
+        active.manager_open = true;
+        active.catalog_loading = loading;
+        active.installed[0].running = !loading;
+        app.set_desktop_context(&mut runtime, active)?;
+        let projected = app.workspace_state(&runtime);
+        assert_eq!(projected["installed"][0]["running"], !loading);
+        assert_eq!(projected["catalogLoading"], loading);
+        assert_eq!(projected["managerOpen"], true);
+        for (button, intent) in [
+            ("apps-launch-0", launch(0)),
+            ("apps-manage", manage.clone()),
+        ] {
+            let event = gesture(&app, button, intent);
+            assert!(app.dispatch(&mut runtime, &[event]).is_err());
+            assert!(app.take_desktop_request().is_none());
+        }
+    }
+    app.set_desktop_context(&mut runtime, context.clone())?;
     let event = gesture(&app, "apps-launch-0", launch(0));
     app.dispatch(&mut runtime, &[event])?;
     let stale_launch = launch(0);

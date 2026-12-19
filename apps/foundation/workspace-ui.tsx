@@ -14,6 +14,7 @@ interface Installed {
   label: string;
   version: number;
   enabled: boolean;
+  running?: boolean;
   publisher: string | null;
   capabilities?: readonly string[];
   digest?: string | null;
@@ -50,6 +51,8 @@ interface Projection {
   platform: string;
   theme: Theme;
   managerAvailable: boolean;
+  managerOpen?: boolean;
+  catalogLoading?: boolean;
   catalogIncomplete?: boolean;
   controlAvailable: boolean;
   installed: readonly Installed[];

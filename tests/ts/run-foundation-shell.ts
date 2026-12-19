@@ -218,6 +218,18 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(created("apps-empty"));
   act("apps-manage", null);
   navigate("activity");
+  enter("apps", { catalogLoading: true, installed: [] });
+  assert.ok(created("apps-loading") && !created("apps-empty"));
+  enter("apps", { catalogLoading: true, installed: [a] });
+  assert.ok(!created("apps-launch-0"));
+  act("apps-launch-0", null);
+  enter("apps", { managerOpen: true, installed: [{ ...a, running: true }] });
+  assert.ok(contains("Running in this workspace") && created("apps-manager-open"));
+  act("apps-launch-0", null);
+  act("apps-manage", null);
+  enter("apps", { managerOpen: false, installed: [a] });
+  assert.ok(created("apps-launch-0") && created("apps-manage"));
+  act("apps-launch-0", { action: "launch_installed", id: a.id });
   enter("apps", { catalogIncomplete: true, installed: [] });
   assert.ok(created("apps-incomplete") && !created("apps-empty"));
   assert.ok(!contains("No additional apps installed."));

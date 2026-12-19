@@ -23,13 +23,17 @@ function InstalledApps(props: PaneProps) {
           Package management is unavailable in this session.
         </label>
       </Show>
+      <Show when={props.state.workspace?.catalogLoading}>
+        <label id="apps-loading" role="status" color={theme().muted}>Checking installed apps…</label>
+      </Show>
       <Show when={props.state.workspace?.catalogIncomplete}>
         <label id="apps-incomplete" role="alert" width="full" color={theme().warn}>
           Some apps could not be read or verified. Check access to your profile and reopen Apps.
           Only verified entries are shown.
         </label>
       </Show>
-      <Show when={!installed().length && !props.state.workspace?.catalogIncomplete}>
+      <Show when={!installed().length && !props.state.workspace?.catalogLoading
+        && !props.state.workspace?.catalogIncomplete}>
         <label id="apps-empty" color={theme().muted}>No additional apps installed.</label>
       </Show>
       <Show when={installed().length}>
@@ -42,7 +46,8 @@ function InstalledApps(props: PaneProps) {
           {(index: number) => {
             const app = () => installed()[index];
             const expanded = () => details() === app()?.id;
-            const canLaunch = () => app()?.enabled && !!app()?.publisher && !!app()?.digest;
+            const canLaunch = () => !props.state.workspace?.catalogLoading && !app()?.running
+              && app()?.enabled && !!app()?.publisher && !!app()?.digest;
             return (
               <column minWidth={0} gap={8}>
                 <row gap={8} align="center" flexWrap={true}>
@@ -53,8 +58,10 @@ function InstalledApps(props: PaneProps) {
                   <Action id={"apps-info-" + index} compact onClick={() =>
                     setDetails(expanded() ? "" : app()?.id ?? "")}>{expanded() ? "Close" : "Details"}</Action>
                   <Show when={canLaunch()} fallback={
-                    <label id={"apps-status-" + index} color={theme().warn}>
-                      {!app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
+                    <label id={"apps-status-" + index} role="status" color={app()?.running ? theme().ink : theme().warn}>
+                      {app()?.running ? "Running in this workspace"
+                        : props.state.workspace?.catalogLoading ? "Checking"
+                        : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
                     <Action id={"apps-launch-" + index} compact primary onClick={() =>

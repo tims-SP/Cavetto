@@ -186,9 +186,13 @@ export function WorkspaceSection(props: PaneProps) {
       <row align="center" justify="between" gap={8} flexShrink={0} flexWrap={true}>
         <Heading>{sections.find(s => s.id === section())?.label}</Heading>
         <Show when={section() === "apps" && props.state.workspace?.managerAvailable}>
-          <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
-            Manage packages
-          </Action>
+          <Show when={!props.state.workspace?.managerOpen} fallback={
+            <label id="apps-manager-open" role="status" color={theme().muted}>Manager open in this workspace</label>
+          }>
+            <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
+              Manage packages
+            </Action>
+          </Show>
         </Show>
       </row>
       <Show when={section() === "apps"}>

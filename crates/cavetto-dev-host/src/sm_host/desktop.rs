@@ -7,7 +7,7 @@ use cavetto_core::install::AppCatalog;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -35,6 +35,7 @@ fn summaries(catalog: &AppCatalog) -> Vec<InstalledSummary> {
             label: info.name.clone(),
             version: info.version,
             enabled,
+            running: false,
             publisher: Some(info.publisher.clone()),
             capabilities: info.capabilities.clone(),
             digest: Some(info.digest.clone()),
@@ -65,6 +66,7 @@ impl Desktop {
         let context = DesktopContext {
             platform: std::env::consts::OS.to_owned(),
             manager_available: profile.is_some(),
+            catalog_loading: profile.is_some(),
             provider_access_available: DESKTOP && source.is_some(),
             ..DesktopContext::default()
         };
@@ -118,8 +120,12 @@ impl Desktop {
             return Err("desktop request requires a native user action".into());
         }
         let result = match request {
-            DesktopRequest::ManageApps => self.launch(None),
-            DesktopRequest::Launch { id } => self.launch(Some(id)),
+            DesktopRequest::ManageApps => self
+                .launch(None)
+                .and_then(|()| self.refresh(workspace, rt, None)),
+            DesktopRequest::Launch { id } => self
+                .launch(Some(id))
+                .and_then(|()| self.refresh(workspace, rt, None)),
             DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
         };
         if result.is_err() {
@@ -130,6 +136,45 @@ impl Desktop {
             )?;
         }
         result
+    }
+
+    /// Merge public verified rows with this host's own child handles. Nothing
+    /// from the OS process table or a hidden app is exposed to the shell.
+    fn refresh(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        scan: Option<(Vec<InstalledSummary>, bool)>,
+    ) -> Result<(), String> {
+        let (mut installed, catalog_incomplete, catalog_loading) = match scan {
+            Some((rows, incomplete)) => (rows, incomplete, false),
+            None => (
+                self.context.installed.clone(),
+                self.context.catalog_incomplete,
+                self.context.catalog_loading,
+            ),
+        };
+        let manager_open = self.children.contains_key(&None);
+        let active: BTreeSet<&str> = self.children.keys().flatten().map(String::as_str).collect();
+        for row in &mut installed {
+            row.running = active.contains(row.id.as_str());
+        }
+        if self.context.installed != installed
+            || self.context.catalog_incomplete != catalog_incomplete
+            || self.context.catalog_loading != catalog_loading
+            || self.context.manager_open != manager_open
+        {
+            let next = DesktopContext {
+                installed,
+                catalog_incomplete,
+                catalog_loading,
+                manager_open,
+                ..self.context.clone()
+            };
+            workspace.set_desktop_context(rt, next.clone())?;
+            self.context = next;
+        }
+        Ok(())
     }
 
     fn launch(&mut self, id: Option<String>) -> Result<(), String> {
@@ -164,13 +209,14 @@ impl Desktop {
         workspace: &mut Workspace,
         rt: &mut Runtime,
     ) -> Result<Option<Duration>, String> {
-        let Some(root) = self.profile.as_ref() else {
+        if self.profile.is_none() {
             return Ok(None);
-        };
+        }
         let now = Instant::now();
         let mut wait = None;
         if !self.children.is_empty() {
             if now >= self.next_poll {
+                let previous = self.children.len();
                 let mut failed = false;
                 self.children.retain(|_, child| match child.try_wait() {
                     Ok(None) => true,
@@ -181,11 +227,16 @@ impl Desktop {
                     }
                 });
                 self.next_poll = now + APP_POLL;
+                if previous != self.children.len() {
+                    self.refresh(workspace, rt, None)?;
+                }
                 if failed {
                     workspace.report_desktop_error(rt, "The app closed unexpectedly or could not start. Check its installation in Manage apps.")?;
                 }
             }
-            wait = Some(self.next_poll.saturating_duration_since(now));
+            if !self.children.is_empty() {
+                wait = Some(self.next_poll.saturating_duration_since(now));
+            }
         }
         if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.scanning.take().expect("checked scanning task");
@@ -200,33 +251,27 @@ impl Desktop {
             // Never authorize a launch from a stale or partially published
             // view. Retry a failed publication with the next read-only scan.
             self.catalog = Arc::default();
-            if self.context.installed != installed || self.context.catalog_incomplete != incomplete
-            {
-                let context = DesktopContext {
-                    installed,
-                    catalog_incomplete: incomplete,
-                    ..self.context.clone()
-                };
-                workspace.set_desktop_context(rt, context.clone())?;
-                self.context = context;
-            }
+            self.refresh(workspace, rt, Some((installed, incomplete)))?;
             self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
             if self.scanning.is_none() && now >= self.next_scan {
-                let path = root.clone();
+                let path = self.profile.clone().expect("checked desktop profile");
                 let previous = self.catalog.clone();
                 self.next_scan = now + INDEX_INTERVAL;
-                self.scanning = Some(
-                    Builder::new()
-                        .name("app-catalog".into())
-                        .spawn(move || {
-                            let next = AppCatalog::scan(&path, &previous)?;
-                            let installed = summaries(&next);
-                            Ok((next, installed))
-                        })
-                        .map_err(|e| e.to_string())?,
-                );
+                let worker = Builder::new().name("app-catalog".into()).spawn(move || {
+                    let next = AppCatalog::scan(&path, &previous)?;
+                    let installed = summaries(&next);
+                    Ok((next, installed))
+                });
+                match worker {
+                    Ok(worker) => self.scanning = Some(worker),
+                    Err(error) => {
+                        self.catalog = Arc::default();
+                        self.refresh(workspace, rt, Some((Vec::new(), true)))?;
+                        return Err(error.to_string());
+                    }
+                }
             }
             let scan = self.next_scan.saturating_duration_since(now);
             wait = Some(wait.map_or(scan, |other| other.min(scan)));

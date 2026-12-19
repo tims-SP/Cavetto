@@ -22,6 +22,8 @@ pub struct InstalledSummary {
     pub label: String,
     pub version: u64,
     pub enabled: bool,
+    /// A direct child of this workspace is active, never a global process probe.
+    pub running: bool,
     /// Lowercase SHA-256 of the publisher key pinned by Core, if available.
     pub publisher: Option<String>,
     /// Verified manifest declarations. They convey no runtime grants.
@@ -36,6 +38,10 @@ pub struct DesktopContext {
     pub platform: String,
     pub control_available: bool,
     pub manager_available: bool,
+    /// This workspace already owns a manager window.
+    pub manager_open: bool,
+    /// The first trusted catalog scan has not returned yet.
+    pub catalog_loading: bool,
     /// Some entries could not be read or verified. Only valid rows are exposed.
     pub catalog_incomplete: bool,
     /// Set by a trusted host capable of distinguishing OS input from RPCs.
@@ -248,6 +254,17 @@ impl Workspace {
         self.access.dismiss();
         context.validate()?;
         let previous = std::mem::replace(&mut self.dashboard.context, context);
+        let current = &self.dashboard.context;
+        // A background child exit or late scan must not replace a frame
+        // or invalidate an in-progress click in a different workspace tab.
+        if !self.apps_visible()
+            && previous.manager_available == current.manager_available
+            && previous.control_available == current.control_available
+            && previous.provider_access_available == current.provider_access_available
+            && previous.platform == current.platform
+        {
+            return Ok(());
+        }
         if let Err(error) = self.publish(runtime) {
             self.dashboard.context = previous;
             return Err(error);
@@ -272,7 +289,7 @@ impl Workspace {
                 let (button, request) = self.provider_request(*capability, *change)?;
                 (button, DesktopRequest::ProviderAccess(request))
             }
-            Action::ManageApps {} if context.manager_available => {
+            Action::ManageApps {} if context.manager_available && !context.manager_open => {
                 ("apps-manage".into(), DesktopRequest::ManageApps)
             }
             Action::LaunchInstalled { id } => {
@@ -282,6 +299,8 @@ impl Workspace {
                     .position(|entry| {
                         &entry.id == id
                             && entry.enabled
+                            && !entry.running
+                            && !context.catalog_loading
                             && entry.publisher.is_some()
                             && entry.digest.is_some()
                     })
@@ -446,6 +465,8 @@ impl Workspace {
             "section": self.dashboard.section,
             "platform": if context.platform.is_empty() { std::env::consts::OS } else { &context.platform },
             "managerAvailable": context.manager_available,
+            "managerOpen": self.apps_visible() && context.manager_open,
+            "catalogLoading": self.apps_visible() && context.catalog_loading,
             "catalogIncomplete": self.apps_visible() && context.catalog_incomplete,
             "controlAvailable": context.control_available,
             "installed": installed,
