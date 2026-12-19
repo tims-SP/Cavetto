@@ -6,6 +6,7 @@
 pub mod app;
 pub mod exchange;
 pub mod execution;
+pub mod file_import;
 pub mod install;
 pub mod migration;
 pub mod package;
