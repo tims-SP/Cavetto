@@ -32,7 +32,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 | **L2 宿主服务** | Capability 注册表、动态权限、网络网关、受控持久化 | `capability-gateway` | 依赖 L1–L2；禁 `mozjs`/`gpui*` |
 | **L3 应用协调与 JS 共享层** | 应用身份/生命周期/代次/租约、三空间存储；Solid 2 渲染器与 UI Kit | `core`、`shared`、`renderers`、`packages/ui-kit` | 依赖 L1–L3；禁 `mozjs`/`gpui*`；Core 不持有业务状态 |
 | **L4 可替换适配器** | 实现 L1–L3 契约；彼此独立 | `spidermonkey`、`gpui-host-renderer`、`gpui-android-backend` | 依赖 L1–L3；**唯一允许触碰 `mozjs` 与 `gpui*` 的层** |
-| **L5 开发工具** | 单一 Dev Runtime、MCP、CLI、Test SDK | `dev-runtime`、`dev-mcp`、`dev-cli`、`test-sdk`、`devtools-redux` | 依赖 L1–L3, L5；禁 `mozjs`/`gpui*` |
+| **L5 开发控制面（现行组装）** | 单一 Dev Runtime、MCP、CLI、Test SDK | `dev-runtime`、`dev-mcp`、`dev-cli`、`test-sdk`、`devtools-redux` | 依赖 L1–L3, L5；禁 `mozjs`/`gpui*` |
 | **L6 组装入口** | 接线 Core + L4 适配器 + 平台后端（生产 / 开发 / 基准宿主） | `foundation-host`、`gpui-web-host`、`dev-host*`、`bench-*` | **唯一允许接线具体引擎与后端的层** |
 | **App 应用层** | 业务应用与内置基础 App（Shell/Reader/Files 等） | `apps/foundation`、`apps/solid`、`apps/settings-solid`、`apps/uikit-showcase` | 依赖 L1–L3；基础 App 与三方 App 权限平权 |
 
@@ -42,6 +42,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 - **六端执行分叉**：原生端进程内由 SpiderMonkey 线程提交 `SharedHostState`；Web 端在浏览器 Worker 运行 SpiderMonkey WASI，将批次消息发回主线程 `gpui_web` WASM。
 - **能力与三空间存储**：`capability.invoke` / `capability.network.request` 必须经 `Capability Gateway` 核验主体、动态权限、代次与平台可用性（OS 许可 ≠ 应用权限）。`System` / `App Sandbox` / `Cavetto Home` 三空间中，分级卸载永不删除 `Cavetto Home`。
 - **不改第三方引擎**：禁 fork、禁私有 API、禁侵入式补丁。唯一例外 `EX-GPUI-UPSTREAM`（Zed GPUI v1.30.2，仅限 L4）：只能修改 `architecture-policy.json` 列出的 `tools/patch_zed_*.py`，改动必须同步更新哈希并请求架构评审；不得新增补丁脚本。
+- **控制面演进边界（已确认方向，尚未切换现行门禁）**：生产宿主可以提供经认证、授权、审计的统一控制面与 MCP；不得把开发权限默认开放给生产，也不得将控制面整体视为仅开发期能力。现行 I4 及生产/基准依赖门禁仍有效，实施时须在 [PR #162](https://github.com/tims-SP/Cavetto/pull/162) 的收束中同步修改所属契约、架构策略、检查器和测试，再切换组装；禁止仅改本文件或绕过门禁。纯性能基准仍须隔离非测量所需开销。
 - **允许破坏式更新，不兼容旧数据**：项目处于早期活跃开发，替换内部设计或格式时直接删除旧路径并同步更新消费者与测试，不为旧实现、旧接口或存量数据留双轨、兼容层或迁移垫片（用户明确要求保留外部契约或迁移时除外）。
 - **生成物只读**：`docs/product/feature-catalog.md` 与 `ARCHITECTURE_MAP` 中的 `BEGIN GENERATED` 区块不得手改；改 `catalog.json` / `architecture-policy.json` 后运行 `--generate` + `--check`。
 - **mock 不算原生**：单测、mock 或基准通过不证明原生产品行为；声称 GUI / 视觉完成必须有真实 Host 输入与渲染证据（区分「已分发 / 已提交 / 已绘制」）。
@@ -66,12 +67,15 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 
 1. **原生而不降级**：只共享各平台语义真正一致的部分；平台差异留在适配层，不把能力降到最低公分母。当前技术栈是手段，不是目标。
 2. **后端自治**：统一绘制语义、共享计算，但每个 UI 后端复用自己成熟的渲染、缓存与资源管理。GPUI 是当前后端，不是计算或渲染标准（边界见 [GPUI 后端规范](docs/specs/gpui-backend.md)）。
-3. **宿主与应用分离**：宿主提供能力，应用拥有行为；用户能选择、组合、个性化应用与界面；默认视觉风格不限制第三方创造力。
-4. **Agent 优先**：新功能的行为、状态、错误与性能要可观测、可控制、可验证。开发工具本身就是产品。
-5. **可替换，但不预建**：依赖与边界按可移除、可替换设计，但不为“将来可能”预建抽象、兼容层或依赖。
+3. **宿主与应用分离**：Core 提供协调与能力，不持有应用业务状态；Shell/Skin 负责组织与呈现，App 拥有业务行为，Surface 是可组合的呈现与交互边界。挂载 Surface 不等于获得所属 App 的业务权限。基础 App、Skin 与第三方应用遵循各自的主体权限；用户能选择、组合、个性化应用与界面，默认视觉风格不限制第三方创造力。
+4. **Agent 优先，平台与 AI 解耦**：新功能的行为、状态、错误与性能要可观测、可控制、可验证。Cavetto 本体、核心架构及官方衍生工具不集成 AI 模型、推理服务或 Agent 业务逻辑，只提供与调用者无关的接口（CLI、MCP、Server、SDK 等）；用户自行开发的 Cavetto App 不受此产品范围限制。人类和 Agent 复用同一控制面，不另建独立 Dev Studio 或重复 Runtime、权限、证据系统。
+5. **开闭原则与架构可演进性**：使新增能力尽量通过已有责任边界扩展；依赖、库、模块与架构可低成本删除、替换和重构，避免实现假设跨边界扩散。不以旧接口或既有目录阻碍必要的破坏式更新，也不为“将来可能”预建抽象、兼容层或依赖；以真实功能、性能和总维护成本检验边界是否合理。
 6. **测量胜过理论**：性能决策以实测为准，不追求理论零拷贝或局部微优化。
+7. **Web 与 Server 分离（已确认演进方向）**：Web 是可独立静态托管的客户端；Server 提供统一服务接口，可同时托管 Web，可内嵌 Native 本体，也可由原生 CLI 前台阻塞启动并独立部署。官方托管与自建复用同一实现，不因部署形态复制业务或控制逻辑。具体契约及实施状态见 [PR #162](https://github.com/tims-SP/Cavetto/pull/162)。
 
 外部参考仅提供候选知识；采纳、适用范围、规则强度及冲突裁决统一见 [规范裁决政策](docs/standards-policy.md)。已有硬约束不得局部绕过；按需读取，不重复维护规则。
+
+**目标驱动与验证闭环**：先明确目标、验收标准及阻碍目标的实际问题；研究服务于决策或验证，证据足够即转入实践。新增任务须能解释对目标的实际贡献；优先最小充分实现，按定位、处理、验证、判定闭环推进。新证据推翻旧判断时及时删改计划；既有任务清单不等于必须执行的工作。验收满足即停止，不以研究数量、测试数量或持续推进代替真实成果。
 
 ## 5. 语言红线（按需深查全文）
 
@@ -99,6 +103,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 
 - **交付汇报**：列出执行的命令与结果、未验证项与原因；结构性改动附第 3 节的 3–4 行熵评估。可复用回归放进所属测试套件。
 - **文档与引用（双向）**：新增或整理文档按角色归入 [docs/README.md](docs/README.md) 规定目录（`specs/` 唯一现行规范、`rfcs/` 提案、`research/` 调研、`evidence/` 快照、`archive/` 退役），细节留在源码与 Schema 中，不往文档抄代码或排期；文档引用代码一律用符号锚点（`path::Symbol` / `path#Export` / JSON Pointer），禁硬编码易漂移行号；代码引用文档须在单元清单（`Cargo.toml [package.metadata.cavetto]` / `package.json "cavetto"` 的 `specs`）与入口/边界文件头（`Spec: docs/...` 注释）声明所属规范；规划、修改或变动模块代码前先按路径/符号 `--trace` 反查上级文档，变更后同步维护 [catalog.json](docs/product/catalog.json) 的 `aliases`/`couplings`/`code_refs`/`history` 并过 `--check`。
+- **主动选择并改进工作路径**：遇到平台特定失败、本地缺少目标系统或 CI 反复试错时，主动按 [DevTools 与 CI 手册](docs/specs/devtools-and-ci-runbook.md) 使用 SSH/Tailscale runner 增量诊断（授权和环境允许时），不等待用户逐次提醒；最终仍须干净 CI 验收。对任何反复、缓慢或不可观测的工程流程，先定位工具与流程的真实缺口，按任务范围复用、改进或记录反馈，不局限于 DevTools。
 - **工具改进与反馈（`cavetto-dev*`、`dev-mcp`、`test-sdk`、`tools/`）**：遇到阻断当前任务且改动小、边界清楚的问题时先定位并改进验证；若需新功能、跨模块改造或属范围外体验摩擦（非误用），先用 `gh issue list --state open` 查重（已有则评论补充），再按[反馈模板](.github/ISSUE_TEMPLATE/devtools-feedback.md)建 `[DevTools]` 前缀 GitHub Issue（加 `devtools` 与 `enhancement`/`bug` 标签，写清场景与命令、实际卡点、期望接口与归属、环境）。无网络或 `gh` 未认证时，在汇报末尾附「待建工具 Issue 草案」，不得静默丢弃或用临时绕行掩盖缺陷。
 - **约定**：Commit / PR 用 `type(scope): 摘要`；使用 [命名规范](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md) 中的 Cavetto 词汇（上游技术名保持原样）；设计冲突交给所属契约澄清，不在本文件加全局例外。
 - **维护本文件**：新增规则须同时满足「不显而易见、反复出现、可直接执行」。工作中发现候选规则只在汇报或 PR 中建议，不顺手改本文件。
