@@ -69,7 +69,7 @@ fn untrusted_modified_or_incompatible_artifacts_never_register() {
     content[HEADER.len() + 1] ^= 1;
     fs::write(&archive, content).unwrap();
     assert!(stage(&f.install, &f.key, &archive).is_err());
-    let signer = Ed25519KeyPair::from_pkcs8(&fs::read(&f.secret).unwrap()).unwrap();
+    let signer = SigningKey::from_pkcs8(&fs::read(&f.secret).unwrap()).unwrap();
     for mutation in ["schema", "feature", "role", "source", "engine"] {
         let original = serde_json::to_vec(&package).unwrap();
         match mutation {
@@ -281,4 +281,125 @@ fn delete_app_data_reclaims_sandbox_and_system_while_preserving_cavetto_home() {
     );
     assert_eq!(f.status()["active"], serde_json::Value::Null);
     assert!(stage(&f.install, &f.key, &f.package(2)).is_ok());
+}
+
+#[test]
+fn deletion_removes_grant_epochs_and_database_journals_but_not_home_directories() {
+    let f = Fixture::new();
+    let archive = f.stage(1);
+    let data = {
+        let s = f.open();
+        s.confirm_first_frame().unwrap();
+        fs::create_dir_all(s.data_dir()).unwrap();
+        fs::write(s.grants_path(), b"grant epoch one").unwrap();
+        s.data_dir()
+    };
+    uninstall(&f.install, &f.key).unwrap();
+    stage(&f.install, &f.key, &archive).unwrap();
+    {
+        let s = f.open();
+        s.confirm_first_frame().unwrap();
+        assert_eq!(s.grants_path(), data.join("grants-2.json"));
+    }
+    let private_files = [
+        "grants.json",
+        "grants.json.revoking",
+        "grants-1.json",
+        "grants-1.json.revoking",
+        "grants-2.json",
+        "grants-2.json.revoking",
+        "evidence.sqlite",
+        "evidence.sqlite-wal",
+        "evidence.sqlite-shm",
+        "evidence.sqlite-journal",
+    ];
+    for name in private_files {
+        fs::write(data.join(name), b"private").unwrap();
+    }
+    let personal_files = [
+        "grants-research.json",
+        "grants-1.json.bak",
+        "apps/foundation/cache/notes.md",
+        "apps/foundation/system/photo.png",
+        "apps/foundation/sandbox/notes.md",
+        "apps/foundation/app_storage/books.yaml",
+        "apps/foundation/Documents/grants-1.json",
+        "apps/foundation/Archive/evidence.sqlite-wal",
+    ];
+    for name in personal_files {
+        let path = data.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"keep").unwrap();
+    }
+    let receipt =
+        uninstall_with_policy(&f.install, &f.key, UninstallPolicy::DeleteAppData).unwrap();
+    assert_eq!(receipt["reclaimed_files"], private_files.len());
+    assert_eq!(
+        receipt["reclaimed_bytes"],
+        private_files.len() * b"private".len()
+    );
+    for name in private_files {
+        assert!(!data.join(name).exists(), "{name}");
+    }
+    for name in personal_files {
+        assert_eq!(fs::read(data.join(name)).unwrap(), b"keep", "{name}");
+    }
+}
+
+#[test]
+fn interrupted_deletion_requires_retry_before_reinstall() {
+    let f = Fixture::new();
+    let archive = f.stage(1);
+    let data = {
+        let s = f.open();
+        s.confirm_first_frame().unwrap();
+        s.data_dir()
+    };
+    fs::create_dir_all(data.join("sandboxes")).unwrap();
+    fs::write(data.join("sandboxes/private"), b"must not return").unwrap();
+    // A failure after committing the selection must not allow any future
+    // release to open data which the user has already chosen to delete.
+    let releases = f.install.join("releases");
+    let backup = f.install.join("unavailable");
+    fs::rename(&releases, &backup).unwrap();
+    fs::write(&releases, b"malformed releases directory").unwrap();
+    let delete = || uninstall_with_policy(&f.install, &f.key, UninstallPolicy::DeleteAppData);
+    assert!(delete().is_err());
+    assert_eq!(f.status()["deletion_pending"], true);
+    assert_eq!(f.status()["grant_epoch"], 2);
+    assert!(Session::begin(&f.install, &f.key).is_err());
+    assert!(stage(&f.install, &f.key, &archive).is_err());
+    assert!(uninstall(&f.install, &f.key).is_err());
+    fs::remove_file(&releases).unwrap();
+    fs::rename(backup, releases).unwrap();
+    assert_eq!(delete().unwrap()["app_data_deleted"], true);
+    assert_eq!(f.status()["grant_epoch"], 2);
+    assert!(!data.join("sandboxes").exists());
+    stage(&f.install, &f.key, &archive).unwrap();
+    f.open().confirm_first_frame().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_profile_is_rejected_before_changing_selection() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    f.stage(1);
+    let data = {
+        let s = f.open();
+        s.confirm_first_frame().unwrap();
+        s.data_dir()
+    };
+    let original = f.status();
+    let outside = f.root.path().join("personal");
+    fs::create_dir_all(outside.join("system")).unwrap();
+    fs::write(outside.join("system/notes"), b"owned by the user").unwrap();
+    fs::create_dir_all(data.parent().unwrap()).unwrap();
+    symlink(&outside, &data).unwrap();
+    assert!(uninstall_with_policy(&f.install, &f.key, UninstallPolicy::DeleteAppData).is_err());
+    assert_eq!(f.status(), original);
+    assert_eq!(
+        fs::read(outside.join("system/notes")).unwrap(),
+        b"owned by the user"
+    );
 }

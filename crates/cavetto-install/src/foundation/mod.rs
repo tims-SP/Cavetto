@@ -1,11 +1,12 @@
 //! Local, signed Foundation installs. The publisher key comes from the operator,
 //! never from the archive. This crate neither links nor executes a JS engine.
+mod cleanup;
 mod registry;
-pub use registry::{rollback, stage, status, uninstall, uninstall_with_policy, Session, UninstallPolicy};
-use ring::{
-    rand::SystemRandom,
-    signature::{Ed25519KeyPair, KeyPair},
+use crate::{SigningKey, SIGNATURE_LEN};
+pub use registry::{
+    rollback, stage, status, uninstall, uninstall_with_policy, Session, UninstallPolicy,
 };
+use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -16,7 +17,6 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, String>;
 const HEADER: &[u8] = b"Cavetto/Foundation/v1\n";
-const SIGNATURE_LEN: usize = 64;
 const MAX_PACKAGE: u64 = 16 << 20;
 const MAX_SOURCE: u64 = 3 << 20;
 const ROLES: [&str; 8] = [
@@ -85,11 +85,10 @@ pub fn generate_key(secret: &Path, public: &Path) -> Result<String> {
     }
     let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
         .map_err(|_| "key generation failed")?;
-    let pair =
-        Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|_| "invalid generated key")?;
+    let pair = SigningKey::from_pkcs8(document.as_ref()).map_err(|error| error.to_string())?;
     write(secret, document.as_ref(), false)?;
-    write(public, pair.public_key().as_ref(), false)?;
-    Ok(hash(pair.public_key().as_ref()))
+    write(public, pair.public_key(), false)?;
+    Ok(hash(pair.public_key()))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -159,17 +158,20 @@ impl Package {
 
 fn dependencies(index: usize) -> Vec<String> {
     match index {
-        0 => CONTRACTS[1..].iter().map(|contract| (*contract).into()).collect(),
+        0 => CONTRACTS[1..]
+            .iter()
+            .map(|contract| (*contract).into())
+            .collect(),
         1 => vec![CONTRACTS[2].into()],
         2 => vec![CONTRACTS[3].into()],
         _ => vec![],
     }
 }
 
-fn sign(pair: &Ed25519KeyPair, package: &Package) -> Result<Vec<u8>> {
+fn sign(pair: &SigningKey, package: &Package) -> Result<Vec<u8>> {
     let mut bytes = HEADER.to_vec();
     serde_json::to_writer(&mut bytes, package).map_err(|e| e.to_string())?;
-    bytes.extend_from_slice(pair.sign(&bytes).as_ref());
+    bytes.extend_from_slice(&pair.sign(&bytes));
     if bytes.len() as u64 > MAX_PACKAGE {
         return Err("package too large".into());
     }
@@ -182,8 +184,7 @@ fn verify(public: &[u8], bytes: &[u8]) -> Result<Package> {
         .checked_sub(SIGNATURE_LEN)
         .ok_or("truncated package")?;
     let (signed, signature) = bytes.split_at(boundary);
-    crate::verify_signature(public, signed, signature)
-        .map_err(|error| error.to_string())?;
+    crate::verify_signature(public, signed, signature).map_err(|error| error.to_string())?;
     let payload = signed
         .strip_prefix(HEADER)
         .ok_or("invalid package header")?;
@@ -195,8 +196,7 @@ fn verify(public: &[u8], bytes: &[u8]) -> Result<Package> {
 /// Only release JS is distributable. Sign source and named contracts together,
 /// independently of the Dev Host's hot-reload metadata.
 pub fn pack(dist: &Path, version: u64, secret: &Path, output: &Path) -> Result<String> {
-    let pair =
-        Ed25519KeyPair::from_pkcs8(&read(secret, 4096)?).map_err(|_| "invalid signing key")?;
+    let pair = SigningKey::from_pkcs8(&read(secret, 4096)?).map_err(|error| error.to_string())?;
     let mut apps = Vec::new();
     for (i, role) in ROLES.iter().enumerate() {
         let path = dist.join(format!("{role}.js"));
@@ -223,9 +223,11 @@ pub fn pack(dist: &Path, version: u64, secret: &Path, output: &Path) -> Result<S
     let deck_path = dist.join("shell-deck.js");
     if deck_path.is_file() {
         let source = String::from_utf8(read(&deck_path, MAX_SOURCE)?).map_err(|e| e.to_string())?;
-        let manifest: serde_json::Value =
-            serde_json::from_slice(&read(&deck_path.with_extension("js.manifest.json"), 1 << 20)?)
-                .map_err(|e| e.to_string())?;
+        let manifest: serde_json::Value = serde_json::from_slice(&read(
+            &deck_path.with_extension("js.manifest.json"),
+            1 << 20,
+        )?)
+        .map_err(|e| e.to_string())?;
         let sha256 = hash(source.as_bytes());
         if manifest["artifact_id"] != "shell-deck:release"
             || manifest["artifact_digest"] != sha256

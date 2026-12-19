@@ -3,7 +3,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -27,6 +27,10 @@ struct State {
     pending: Option<Revision>,
     trial: Option<Revision>,
     recovery: Option<String>,
+    // Old readers must reject incomplete deletions but can still read a
+    // normal record once cleanup has finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deletion_pending: bool,
 }
 
 fn valid_digest(id: &str) -> bool {
@@ -38,6 +42,11 @@ fn load(root: &Path) -> Result<State> {
         .map_err(|e| format!("invalid installation record: {e}"))?;
     if !valid_digest(&state.publisher) || !valid_digest(&state.installation) {
         return Err("invalid installation identity".into());
+    }
+    if state.deletion_pending
+        && (state.active.is_some() || state.pending.is_some() || state.trial.is_some())
+    {
+        return Err("data deletion conflicts with a selected release".into());
     }
     if state.grant_epoch == 0
         || (state.pending.is_some() && state.trial.is_some())
@@ -103,8 +112,8 @@ impl Registry {
         if create {
             fs::create_dir_all(root).map_err(|e| e.to_string())?;
         }
-        let lease = crate::Lease::acquire(&root.join(".lock"))
-            .map_err(|error| error.to_string())?;
+        let lease =
+            crate::Lease::acquire(&root.join(".lock")).map_err(|error| error.to_string())?;
         let publisher = hash(&public);
         let state = if create
             && !root
@@ -126,6 +135,7 @@ impl Registry {
                 pending: None,
                 trial: None,
                 recovery: None,
+                deletion_pending: false,
             }
         } else {
             load(root)?
@@ -168,6 +178,43 @@ impl Registry {
         Ok(package)
     }
 
+    fn remove_releases(&self) -> io::Result<u64> {
+        let releases = self.root.join("releases");
+        match fs::symlink_metadata(&releases) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+            Ok(meta) if !meta.is_dir() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid releases directory",
+                ))
+            }
+            Ok(_) => {}
+        }
+        let mut removed = 0;
+        for entry in fs::read_dir(&releases)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".cavetto")) else {
+                continue;
+            };
+            if !valid_digest(id)
+                || !entry.file_type()?.is_file()
+                || entry.metadata()?.len() > MAX_PACKAGE
+            {
+                continue;
+            }
+            let bytes = read(&entry.path(), MAX_PACKAGE).map_err(io::Error::other)?;
+            if hash(&bytes) == id && verify(&self.public, &bytes).is_ok() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+        }
+        #[cfg(unix)]
+        fs::File::open(releases)?.sync_all()?;
+        Ok(removed)
+    }
+
     fn stage(&mut self, rev: Revision) -> Result<Value> {
         self.state.pending = Some(rev);
         self.state.trial = None;
@@ -188,6 +235,9 @@ pub fn stage(root: &Path, key: &Path, package: &Path) -> Result<Value> {
         digest: hash(&bytes),
     };
     let mut registry = Registry::open(root, public, true)?;
+    if registry.state.deletion_pending {
+        return Err("app data deletion incomplete, retry uninstall with delete-app-data".into());
+    }
     if let Some(highest) = &registry.state.highest {
         let restore = registry.state.active.is_none() && *highest == rev;
         crate::check_version(rev.version, highest.version, restore)
@@ -244,71 +294,50 @@ pub fn uninstall(root: &Path, key: &Path) -> Result<Value> {
 
 pub fn uninstall_with_policy(root: &Path, key: &Path, policy: UninstallPolicy) -> Result<Value> {
     let mut registry = Registry::open(root, read(key, 32)?, false)?;
+    if registry.state.deletion_pending && policy != UninstallPolicy::DeleteAppData {
+        return Err("app data deletion incomplete, retry uninstall with delete-app-data".into());
+    }
+    let deletion = if policy == UninstallPolicy::DeleteAppData {
+        Some(
+            super::cleanup::Deletion::inspect(
+                root,
+                &registry.state.installation,
+                registry.state.grant_epoch,
+            )
+            .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
     registry.state.pending = None;
     registry.state.trial = None;
     registry.state.active = None;
     registry.state.previous = None;
-    registry.state.grant_epoch = registry
-        .state
-        .grant_epoch
-        .checked_add(1)
-        .ok_or("grant epoch exhausted")?;
+    if !registry.state.deletion_pending {
+        registry.state.grant_epoch = registry
+            .state
+            .grant_epoch
+            .checked_add(1)
+            .ok_or("grant epoch exhausted")?;
+    }
+    registry.state.deletion_pending = deletion.is_some();
     registry.state.recovery = None;
     registry.persist(&registry.state)?;
-    let mut removed = 0;
-    let releases = root.join("releases");
-    if !releases
-        .symlink_metadata()
-        .map_err(|e| e.to_string())?
-        .is_dir()
-    {
-        return Err("invalid releases directory".into());
-    }
-    for entry in fs::read_dir(&releases).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".cavetto")) else {
-            continue;
-        };
-        if !valid_digest(id) || !entry.file_type().map_err(|e| e.to_string())?.is_file() {
-            continue;
-        }
-        let bytes = read(&entry.path(), MAX_PACKAGE)?;
-        if hash(&bytes) == id && verify(&registry.public, &bytes).is_ok() {
-            fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
-            removed += 1;
-        }
-    }
-    if policy == UninstallPolicy::RetainAppData {
+    let removed = registry
+        .remove_releases()
+        .map_err(|error| error.to_string())?;
+    let Some(deletion) = deletion else {
         return Ok(json!({
             "packages_removed": removed,
             "data_policy": "retain",
             "cavetto_home_preserved": true,
             "installation": registry.state.installation,
         }));
-    }
-
-    let install_data = root.join("data").join(&registry.state.installation);
-    let mut reclaimed_bytes = 0u64;
-    let mut reclaimed_files = 0u64;
-    let targets = [
-        install_data.join("system"),
-        install_data.join("sandboxes"),
-        install_data.join("app_storage"),
-        install_data.join("cache"),
-        install_data.join("artifacts"),
-        install_data.join("evidence.sqlite"),
-        install_data.join("grants.json"),
-        install_data.join("apps/foundation/system"),
-        install_data.join("apps/foundation/sandbox"),
-        install_data.join("apps/foundation/cache"),
-        install_data.join("apps/foundation/app_storage"),
-        install_data.join("apps/foundation/board.json"),
-        install_data.join("apps/foundation/last-save.json"),
-    ];
-    for target in targets {
-        reclaim_path(&target, &mut reclaimed_bytes, &mut reclaimed_files)?;
-    }
+    };
+    let (reclaimed_bytes, reclaimed_files) =
+        deletion.reclaim().map_err(|error| error.to_string())?;
+    registry.state.deletion_pending = false;
+    registry.persist(&registry.state)?;
     Ok(json!({
         "packages_removed": removed,
         "data_policy": "delete",
@@ -318,37 +347,6 @@ pub fn uninstall_with_policy(root: &Path, key: &Path, policy: UninstallPolicy) -
         "reclaimed_files": reclaimed_files,
         "installation": registry.state.installation,
     }))
-}
-
-fn reclaim_path(path: &Path, reclaimed_bytes: &mut u64, reclaimed_files: &mut u64) -> Result<()> {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return Ok(());
-    };
-    if meta.is_symlink() || meta.is_file() {
-        *reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
-        *reclaimed_files = reclaimed_files.saturating_add(1);
-        fs::remove_file(path).map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-    if meta.is_dir() {
-        let mut stack = vec![path.to_path_buf()];
-        while let Some(cur) = stack.pop() {
-            for entry in fs::read_dir(&cur).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let ft = entry.file_type().map_err(|e| e.to_string())?;
-                if ft.is_dir() {
-                    stack.push(entry.path());
-                } else if ft.is_file() {
-                    if let Ok(m) = entry.metadata() {
-                        *reclaimed_bytes = reclaimed_bytes.saturating_add(m.len());
-                        *reclaimed_files = reclaimed_files.saturating_add(1);
-                    }
-                }
-            }
-        }
-        fs::remove_dir_all(path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
 }
 
 pub struct Session {
@@ -440,6 +438,9 @@ impl Session {
         Ok(Some((&app.source, manifest.to_string())))
     }
 
+    /// True while a first-frame confirmation attempt is still outstanding.
+    /// The result, including a persistence failure, is returned by
+    /// `confirm_first_frame`. Do not enqueue a new attempt on every Web frame.
     pub fn needs_confirmation(&self) -> bool {
         self.registry.state.trial.is_some() && self.confirmation.get().is_none()
     }

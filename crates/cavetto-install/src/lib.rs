@@ -9,6 +9,8 @@ use thiserror::Error;
 
 #[cfg(feature = "foundation")]
 pub mod foundation;
+mod signing;
+pub use signing::{SigningKey, SIGNATURE_LEN};
 
 /// Public errors from installation trust checks and OS file leases.
 #[derive(Debug, Error)]
@@ -22,6 +24,9 @@ pub enum InstallError {
     /// The detached Ed25519 signature failed verification for the pinned key.
     #[error("untrusted publisher or invalid signature")]
     InvalidSignature,
+    /// A local PKCS#8 signing key is invalid or unsupported.
+    #[error("invalid signing key")]
+    InvalidSigningKey,
     /// A package would downgrade the version pin or reuse a changed identity.
     #[error("version downgrade or changed release identity")]
     VersionDowngrade,
