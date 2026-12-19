@@ -3,6 +3,9 @@
 //! Never fabricates fake hardware/sensor data in production backends; absent hardware
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
+#[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
+mod credentials;
+
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
 use crate::providers::{
     ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider, UnavailableCredentials,
@@ -433,8 +436,22 @@ impl LinuxHostBackend {
         app_storage_root: PathBuf,
         permissions: Arc<DynamicPermissionEngine>,
     ) -> Result<Self, String> {
+        Self::for_installation(app_storage_root, permissions, None)
+    }
+
+    pub(crate) fn for_installation(
+        app_storage_root: PathBuf,
+        permissions: Arc<DynamicPermissionEngine>,
+        _credential_owner: Option<&str>,
+    ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create app storage root: {e}"))?;
+        let credentials: Arc<dyn DomainCapabilityProvider> =
+            Arc::new(UnavailableCredentials("linux.security.credentials"));
+        #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
+        let credentials = _credential_owner
+            .and_then(credentials::connect)
+            .unwrap_or(credentials);
         let environment = Arc::new(EnvironmentService::default());
         let os_permissions = Arc::new(HostPolicyOsPermissionProvider::new(
             "linux.permission.host_policy",
@@ -448,7 +465,7 @@ impl LinuxHostBackend {
                 platform_label: "linux",
             }),
             Arc::new(LinuxFilePickerProvider),
-            Arc::new(UnavailableCredentials("linux.security.credentials")),
+            credentials,
             Arc::new(LinuxClipboardProvider {
                 fallback: Mutex::new(String::new()),
             }),

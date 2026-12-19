@@ -307,10 +307,14 @@ impl Core {
     ) -> Result<Subject, String> {
         let (subject, lifetime) =
             Subject::bind(release.app, release.installation, instance, release.version);
-        let gateway = Arc::new(AppGateway::open_scoped(
+        let gateway = Arc::new(AppGateway::open_declared(
             &self.store.data_dir(subject.app())?,
             subject.installation(),
             subject.generation(),
+            manifest
+                .as_ref()
+                .map(|m| m.capabilities.as_slice())
+                .unwrap_or_default(),
         )?);
         let owner = execution::Owner::start(
             subject.clone(),

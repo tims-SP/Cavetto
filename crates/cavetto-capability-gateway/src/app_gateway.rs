@@ -2,7 +2,7 @@
 //! directory and a fresh generation before handing an app its invocation path.
 //! Only the Host may grant, revoke, or supply OS policy and native resources.
 
-use crate::{default_host_backend, CapabilityBackend, DynamicPermissionEngine, GrantScope};
+use crate::{CapabilityBackend, DynamicPermissionEngine, GrantScope};
 use cavetto_evidence_store::ExecutionContext;
 use parking_lot::{Mutex, MutexGuard};
 use serde_json::Value;
@@ -54,6 +54,21 @@ impl AppGateway {
     /// Retain the application's data on reinstall while replacing its authority.
     /// The installation identifier is Host metadata and never part of a path.
     pub fn open_scoped(root: &Path, installation: &str, generation: &str) -> Result<Self, String> {
+        Self::open_declared(root, installation, generation, &[])
+    }
+
+    /// Bind the verified installation's declared capabilities. A declaration
+    /// selects the host backend and never grants access by itself.
+    ///
+    /// # Errors
+    /// Returns an error when the installation cannot be exclusively opened,
+    /// its grant state cannot be recovered, or the host cannot be initialized.
+    pub fn open_declared(
+        root: &Path,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+    ) -> Result<Self, String> {
         if installation.trim().is_empty() {
             return Err("missing installation identity".into());
         }
@@ -86,13 +101,23 @@ impl AppGateway {
             crate::persistence::publish(&owner, installation.as_bytes())
                 .map_err(|e| e.to_string())?;
         }
-        Self::bind(root.join("storage"), generation, Some(grants), Some(lock))
+        let credential_owner = declarations
+            .iter()
+            .any(|id| id == crate::providers::CREDENTIALS)
+            .then_some(installation);
+        Self::bind(
+            root.join("storage"),
+            generation,
+            Some(grants),
+            Some(lock),
+            credential_owner,
+        )
     }
 
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None)
+        Self::bind(storage, generation, None, None, None)
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -108,6 +133,7 @@ impl AppGateway {
         generation: &str,
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
+        credential_owner: Option<&str>,
     ) -> Result<Self, String> {
         if generation.trim().is_empty() {
             return Err("missing app generation".into());
@@ -115,7 +141,7 @@ impl AppGateway {
         let permissions = Arc::new(
             DynamicPermissionEngine::new(grants, None).map_err(|error| error.to_string())?,
         );
-        let backend = default_host_backend(storage, permissions.clone())?;
+        let backend = crate::native_hosts::host_backend(storage, permissions.clone(), credential_owner)?;
         Ok(Self {
             ctx: ExecutionContext {
                 runtime_process_instance_id: std::process::id().to_string(),

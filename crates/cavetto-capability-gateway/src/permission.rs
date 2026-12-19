@@ -171,7 +171,13 @@ pub struct PermissionDecision {
 #[derive(Default, Serialize, Deserialize)]
 struct PersistedGrantsFile {
     grants: BTreeMap<String, StoredGrant>,
+    // Old grants authorized a plaintext file. They cannot authorize a real
+    // keyring, even when the application retains its installation identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_policy: Option<u8>,
 }
+
+const SECURE_CREDENTIAL_POLICY: u8 = 1;
 
 struct EngineInner {
     registry: BTreeMap<String, CapabilityDescriptor>,
@@ -237,6 +243,13 @@ impl DynamicPermissionEngine {
                         source,
                     })?;
                 grants = parsed.grants;
+                if parsed.credential_policy != Some(SECURE_CREDENTIAL_POLICY)
+                    && grants
+                        .get(crate::providers::CREDENTIALS)
+                        .is_some_and(|grant| grant.state == PermissionState::Granted)
+                {
+                    grants.remove(crate::providers::CREDENTIALS);
+                }
             }
         }
         Ok(Self {
@@ -322,6 +335,10 @@ impl DynamicPermissionEngine {
             }
             let file = PersistedGrantsFile {
                 grants: inner.grants.clone(),
+                credential_policy: inner
+                    .grants
+                    .contains_key(crate::providers::CREDENTIALS)
+                    .then_some(SECURE_CREDENTIAL_POLICY),
             };
             let bytes = serde_json::to_vec_pretty(&file).map_err(|source| {
                 PermissionError::Json {

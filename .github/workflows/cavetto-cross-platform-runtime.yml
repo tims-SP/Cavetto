@@ -115,7 +115,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
-            imagemagick python3-pil curl
+            imagemagick python3-pil curl dbus-daemon libglib2.0-bin gnome-keyring
       - name: Build & verify SpiderMonkey WASI Worker + JS bundles + Rust/TS/Python contracts (Linux release)
         run: |
           set -euo pipefail
@@ -130,6 +130,7 @@ jobs:
           python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
           cargo test --workspace
+          bash tools/e2e/run-linux-credentials.sh
           cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
           cargo check -p cavetto-scene-mutation --target wasm32-unknown-unknown
           cargo check -p cavetto-gpui-host-renderer --target wasm32-unknown-unknown

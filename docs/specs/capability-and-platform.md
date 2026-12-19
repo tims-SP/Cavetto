@@ -18,7 +18,9 @@
 - **默认拒绝与状态机**：所有应用面对的平台与硬件能力统一注册于 Rust `Capability Registry` 并受 [`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState) 约束（`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`）。JS/TS 应用代码绝不可伪造、写入或自批准授权表。
 - **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在后端伪造占位数据。
 - **OS 许可与 Cavetto 授权分离**：应用级 `granted` 仅代表 Cavetto 允许调用后端；macOS TCC、Android 运行时权限、iOS Entitlements、浏览器 CORS/CSP/Permissions Policy 仍由宿主 OS/浏览器独立裁决。不可把 OS 有限授权/单次授权压平成布尔值。
-- **凭据边界**。`credentials.secure` 仅在宿主接入可按安装身份隔离的安全存储后才可启用。当前六端均返回 `Unsupported`，注册表不解析可执行 Provider，授权、句柄登记和读写均拒绝。已有授权、D-Bus 会话和系统命令的存在都不能替代真实后端。`storage.app` 只适合普通应用数据，禁止用它降级保存凭据。
+- **凭据边界**。Linux 桌面宿主启用 `linux-secret-service`，只有 Core 已安装的应用在清单声明 `credentials.secure` 后才能选择 Secret Service。网关在授权前仅尝试加密握手，授权后每次操作都重新检查服务及默认密钥环，锁定时返回 `CREDENTIALS_LOCKED`。缺少本机会话服务、未声明、只具临时会话或未编入后端时返回 `Unsupported`，其他五端目前也明确拒绝。禁止用 `storage.app` 代存凭据。
+- **安装隔离与操作**。宿主通过 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权和调用，旧明文后端的授权不会自动生效。`set` 接收非空键和字符串值，`get` 返回 `present` 与 `value`，`delete` 返回 `removed`。键和值的 UTF-8 上限分别为 256 字节和 64 KiB。撤销授权保留已有条目，重新安装产生不同的访问范围。第三方签名应用当前只支持声明普通应用存储，尚未开放凭据接口。
+- **独立复验**。安装 `dbus-daemon`、`libglib2.0-bin` 和 `gnome-keyring` 后，从仓库根执行 `bash tools/e2e/run-linux-credentials.sh`。[验收脚本](../../tools/e2e/run-linux-credentials.sh) 使用临时主目录、专属会话总线与新建的 GNOME Keyring，校验服务端进程身份后再执行授权、重启、隔离、更新、删除和锁定测试。
 - **旧版凭据处理**。旧版桌面应用可能在各自的 `storage` 目录留下明文文件。Linux 使用 `.secure_credentials.json`，macOS 使用 `.keychain_scoped.json`，Windows 使用 `.dpapi_scoped.json`。升级时网关不会读取、迁移、覆写或删除它们。曾使用此能力的用户应限制文件和备份的访问，在原服务撤销或轮换相关密钥，确认后按需清理旧副本。不要将内容粘贴到日志或诊断报告。
 - **四维共享状态模型**：每个领域能力提供方独立报告 `Support`、`Availability`、`Authorization` 与 `Observation`，并携带来源与新鲜度。
 - **生命周期绑定**：进程、[代次](runtime-and-core.md)与 `AppLifecyclePhase` 联动；退到后台或代次销毁时立即停掉硬件采集与订阅、释放独占文件锁与句柄；OS 撤销权限时即时同步吊销缓存授权并记录审计事件。

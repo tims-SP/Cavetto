@@ -264,6 +264,7 @@ impl DomainCapabilityProvider for StorageSyncProvider {
 
 // Advertising an OS keyring requires a working, installation-bound implementation.
 // A session bus address, a command on PATH, or an app-private file cannot prove that.
+pub(crate) const CREDENTIALS: &str = "credentials.secure";
 pub(crate) struct UnavailableCredentials(pub(crate) &'static str);
 
 const NO_CREDENTIAL_STORE: &str =
@@ -282,7 +283,7 @@ impl DomainCapabilityProvider for UnavailableCredentials {
     }
 
     fn capability_id(&self) -> &str {
-        "credentials.secure"
+        CREDENTIALS
     }
 
     fn probe(

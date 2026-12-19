@@ -1482,8 +1482,20 @@ pub fn default_host_backend(
     app_storage_root: PathBuf,
     permissions: Arc<DynamicPermissionEngine>,
 ) -> Result<Arc<dyn CapabilityBackend>, String> {
+    host_backend(app_storage_root, permissions, None)
+}
+
+pub(crate) fn host_backend(
+    app_storage_root: PathBuf,
+    permissions: Arc<DynamicPermissionEngine>,
+    credential_owner: Option<&str>,
+) -> Result<Arc<dyn CapabilityBackend>, String> {
     match std::env::consts::OS {
-        "linux" => Ok(Arc::new(LinuxHostBackend::new(app_storage_root, permissions)?)),
+        "linux" => Ok(Arc::new(LinuxHostBackend::for_installation(
+            app_storage_root,
+            permissions,
+            credential_owner,
+        )?)),
         "macos" => Ok(Arc::new(MacosHostBackend::new(app_storage_root, permissions)?)),
         "windows" => Ok(Arc::new(WindowsHostBackend::new(app_storage_root, permissions)?)),
         "ios" => Ok(Arc::new(TargetProfileHostBackend::for_target(
