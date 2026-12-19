@@ -486,11 +486,86 @@ function cleanupReceipt(plan, root, bytes, files) {
 }
 
 function relativeParts(relative) {
-  if (typeof relative !== "string" || !relative || relative.includes("\\") ||
+  if (typeof relative !== "string" || !relative || /[\\\u0000-\u001f\u007f]/.test(relative) ||
       relative.split("/").some(part => !part || part.startsWith("."))) {
     throw Error("Choose a visible file inside the library");
   }
   return relative.split("/");
+}
+
+// A Files action may open the browser's own picker, but cannot choose a
+// source path or a destination. The file handle never leaves the coordinator.
+const IMPORT_LIMIT = 32 * 1024 * 1024;
+async function importFile(library, extensions, file, cancelled) {
+  if (!file) return "Selection cancelled.";
+  const name = file.name;
+  if (!name || name.startsWith(".") || name !== name.trim() ||
+      /[\/\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ||
+      new TextEncoder().encode(name).length > 255) {
+    return "Choose a visible file with a shorter, plain name.";
+  }
+  if (!name.includes(".") || !extensions.includes(name.split(".").pop().toLowerCase())) {
+    return "Unsupported format. Choose a photo, text or HTML book, or video.";
+  }
+  if (!file.size || file.size > IMPORT_LIMIT) return "Choose a nonempty file up to 32 MiB.";
+  const destination = "Imports/" + name;
+  const bytes = await file.arrayBuffer();
+  if (bytes.byteLength !== file.size) return "The source changed during import. Try again.";
+  const hash = await digest(bytes);
+  if (cancelled()) return "Selection cancelled.";
+  try {
+    await library.writeHome(destination, bytes);
+  } catch (error) {
+    return error.message?.startsWith("conflict:") ? "Already exists. Existing file unchanged." :
+      "Could not write to Home. Check your available storage.";
+  }
+  try {
+    if (await digest(await library.readHome(destination, IMPORT_LIMIT)) === hash) {
+      return "Imported · " + destination;
+    }
+  } catch {
+    // A read failure after a committed write cannot establish a failed write.
+  }
+  return "Could not verify the copy. Check Files before retrying.";
+}
+
+function chooseImport(library, extensions) {
+  let cancel;
+  const result = new Promise(resolve => {
+    let stopped = false, chosen = false;
+    const input = document.createElement("input");
+    input.hidden = true;
+    input.type = "file";
+    input.accept = extensions.map(ext => "." + ext).join(",");
+    document.body.appendChild(input);
+    const timer = setTimeout(() => cancel("Selection timed out. Choose a file again."), 120000);
+    function cleanup() {
+      clearTimeout(timer);
+      input.remove();
+    }
+    cancel = (message = "Selection cancelled.") => {
+      stopped = true;
+      cleanup();
+      resolve(message);
+    };
+    input.addEventListener("cancel", () => { if (!chosen) cancel(); }, {once:true});
+    input.addEventListener("change", () => {
+      if (stopped || chosen) return;
+      chosen = true;
+      const file = input.files?.[0];
+      cleanup();
+      importFile(library, extensions, file, () => stopped)
+        .then(resolve, () => resolve("Could not read that file. Choose an accessible file."));
+    }, {once:true});
+    try {
+      if (!navigator.userActivation?.isActive) throw Error("No user gesture");
+      if (input.showPicker) input.showPicker();
+      else input.click();
+    } catch {
+      cancel("Select Import a file directly in the browser to allow file access.");
+    }
+  });
+  return {cancel, result};
 }
 
 export async function openLibrary(installation) {
@@ -884,11 +959,13 @@ export async function foundation(boot, open, wake, validate) {
   const vms = [];
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
+  let importTask = null, importStatus = "", importChanged = false;
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
     task?.stop(sequence);
+    importTask?.cancel();
     vms.forEach(vm => vm.close());
     library.close?.();
   };
@@ -948,6 +1025,7 @@ export async function foundation(boot, open, wake, validate) {
   const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
   const VIDEO_EXT = ["mp4", "webm", "mkv"];
+  const importExtensions = [...IMAGE_EXT, ...BOOK_EXT.filter(ext => ext !== "epub"), ...VIDEO_EXT];
   function defaultHome() {
     return {
       version:1, next_id:3,
@@ -1093,7 +1171,9 @@ export async function foundation(boot, open, wake, validate) {
     return bundle;
   }
   function observe() {
-    if (!task || task.snapshot === snapshot) return false;
+    const changed = importChanged;
+    importChanged = false;
+    if (!task || task.snapshot === snapshot) return changed;
     snapshot = task.snapshot;
     if (task.result) {
       receipt = task.result;
@@ -1174,12 +1254,13 @@ export async function foundation(boot, open, wake, validate) {
       return {items};
     }
     if (index === 3) {
-      const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend};
+      const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
+        canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
       try { data.files = await library.list(); }
-      catch (error) { data.listError = "Could not list library files. " + error.message; }
+      catch { data.listError = "Could not list library files. Try opening Files again."; }
       // A UI refresh needs sizes and counts only. Hash files on explicit usage requests.
       try { data.storage = await library.stats(false); }
-      catch (error) { data.storageError = "Storage summary unavailable. " + error.message; }
+      catch { data.storageError = "Storage summary unavailable."; }
       return data;
     }
     if (index === 4) return homePayload();
@@ -1299,9 +1380,9 @@ export async function foundation(boot, open, wake, validate) {
       board = next;
       status = "Removed from board";
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
-      if (task) {
+      if (task || importTask) {
         active = 3;
-        status = "Save already in progress";
+        status = importTask ? "Import already in progress" : "Save already in progress";
         return;
       }
       const source = entries.get(id);
@@ -1314,6 +1395,20 @@ export async function foundation(boot, open, wake, validate) {
       snapshot = null;
       active = 3;
       status = "Choose a destination";
+    } else if (owner === 3 && action === "import_files" && !task && !picker) {
+      if (importTask) return;
+      // Keep the VM and host event loop live while the user decides. Only
+      // the active generation can deliver the resulting Files update.
+      const selection = chooseImport(library, importExtensions);
+      importTask = selection;
+      importStatus = "Choose a file to copy to Home.";
+      selection.result.then(message => {
+        if (closed || importTask !== selection) return;
+        importTask = null;
+        importStatus = message;
+        importChanged = true;
+        wake();
+      });
     } else if (owner === 3 && picker && action === "cancel") {
       cancel();
       active = 2;
@@ -1542,7 +1637,7 @@ export async function foundation(boot, open, wake, validate) {
       if (!videos.playlist.some(item => item.id === id)) throw Error("video unavailable");
       videos.current = id; videos.positions[id] ??= 0; videos.playing = false;
       videos.status = "Video selected";
-    } else if (action === "video_play" || action === "video_pause" || action === "video_subtitle_file") {
+    } else if (["video_play", "video_pause", "video_subtitle_file", "video_subtitle_clear"].includes(action)) {
       throw new Error("UNSUPPORTED_CAPABILITY · Video playback is unavailable in Web Preview");
     } else if (action === "video_seek") {
       if (!videos.current) throw Error("select a video first");
@@ -1622,7 +1717,7 @@ export async function foundation(boot, open, wake, validate) {
     await state(1, {articles:boot.feed.map(item => item.reader), trackProgress:true, progress});
     return {
       initial:await publish(), close, dispatch,
-      saving:() => Boolean(task),
+      saving:() => Boolean(task || importTask),
       poll:() => observe() ? publish() : null,
       storageUsage:() => library.stats(),
       storageCleanup:async (scope, app) => {
