@@ -10,9 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-MOBILE"
 role = "Android 独立 Release 基准宿主入口"
 
-specs = ["docs/specs/devtools-and-ci-runbook.md", "docs/specs/gpui-backend.md"]
+specs = ["docs/specs/devtools-and-ci-runbook.md"]
 contracts = ["CTR-MATRIX-SPEC-V1"]
-concepts = ["CON-BENCHMARK-MATRIX", "CON-ANDROID-GPUI"]
+concepts = ["CON-BENCHMARK-MATRIX"]
 [lib]
 name = "cavetto_bench_android"
 crate-type = ["cdylib", "rlib"]
@@ -23,11 +23,8 @@ default = []
 fw-solid = ["cavetto-bench-core/fw-solid"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
-gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
 cavetto-bench-core = { path = "../cavetto-bench-core" }
 android-activity = { version = "0.6", features = ["native-activity"] }
-cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
 log = "0.4"
 
 [lints]
