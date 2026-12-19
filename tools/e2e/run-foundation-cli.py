@@ -123,7 +123,14 @@ def verify(args, env, root, browser=None, *, driver=None):
         return matches[0] if data["boundsConsistent"] and len(matches) == 1 else None
 
     def node(name, timeout=10):
-        match = until(lambda: query(name), timeout)
+        def painted():
+            hit = query(name)
+            if hit and hit.get("bounds"):
+                return hit
+        try:
+            match = until(painted, timeout)
+        except TimeoutError as error:
+            raise TimeoutError(f"No painted bounds for {name}") from error
         bounds = match["bounds"]
         assert bounds["width"] > 0 and bounds["height"] > 0, (name, bounds)
         assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= args.width + 1, (name, bounds)
@@ -606,6 +613,21 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert node("skin-switch")["name"] == ("Top tabs v1" if install else "Top tabs")
         click("nav-board")
         assert node("board-title")["name"] == title
+    def save_archive():
+        click("save-as")
+        click("save-archive")
+        copy = until(receipt)
+        assert copy["status"] == "saved", copy
+        assert read_file(storage / copy["file"]) == contents
+        return copy
+
+    # A release or installation change retires both links. Check their actual
+    # state after each transition, including rollback to an older trusted build.
+    access = None
+    can_press = bool(install and not browser and args.xvfb and sys.platform.startswith("linux"))
+    if install and not browser:
+        from foundation_access import denied_connections, grant_in_window, refuse_remote_allow
+        access = {"native_presses": [], "restored": None}
     if install:
         install.reject_change()
         install.stage(install.pack(2, fault=True))
@@ -622,14 +644,25 @@ def verify(args, env, root, browser=None, *, driver=None):
             assert until(receipt)["status"] == "conflict"
             assert node("skin-switch")["name"] == "Top tabs v1"
             assert read_file(file) == preserved
+            if access and not can_press:
+                # Retain an independently verified archive when this test has
+                # no private input source for re-granting after installation.
+                click("nav-board")
+                assert node("board-title")["name"] == title
+                archive = save_archive()
         v2 = install.pack(2)
         install.stage(v2)
         with host():
             install.confirmed(2)
             assert node("skin-switch")["name"] == "Top tabs v2"
             click("nav-board")
-            assert node("board-title")["name"] == title
+            assert node("board-title")["name"] == ("Article unavailable" if access else title)
+            if access:
+                node("save-blocked")
             capture("06-updated")
+            if access:
+                click("nav-apps")
+                access["updated"] = denied_connections(node)
         install.command("rollback")
         with host():
             status = install.confirmed(1)
@@ -637,6 +670,9 @@ def verify(args, env, root, browser=None, *, driver=None):
             assert node("skin-switch")["name"] == "Top tabs v1"
             assert read_file(file) == preserved
             capture("07-rolled-back")
+            if access:
+                click("nav-apps")
+                access["rolled_back"] = denied_connections(node)
         removed = install.command("uninstall")
         assert removed["packages_removed"] == 3 and removed["data_policy"] == "retain"
         retired = install.status()
@@ -644,18 +680,31 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert retired["grant_epoch"] == status["grant_epoch"] + 1
         assert not list((install.registry / "releases").glob("*.cavetto"))
         install.stage(v2)
-    with host():
+    with host() as process:
         if install:
             restored = install.confirmed(2)
             assert restored["grant_epoch"] == retired["grant_epoch"]
         assert node("skin-switch")["name"] == ("Top tabs v2" if install else "Top tabs")
+        if access:
+            click("nav-apps")
+            access["reinstalled"] = denied_connections(node)
+            access["rpc_denied"] = refuse_remote_allow(cli, node, query)
+            capture("09-access-denied")
+            if can_press:
+                access["native_presses"] = grant_in_window(env, process, args, cli, node, until)
+                access["restored"] = [node(f"provider-{link}-status")["name"]
+                                      for link in ("collect", "save")]
+                assert access["restored"] == ["Allowed", "Allowed"]
+                capture("10-access-restored")
         click("nav-board")
-        assert node("board-title")["name"] == title
-        click("save-as")
-        click("save-archive")
-        archive = until(receipt)
-        assert archive["status"] == "saved"
-        assert read_file(storage / archive["file"]) == contents
+        if access and not can_press:
+            assert node("board-title")["name"] == "Article unavailable"
+            node("save-blocked")
+            click("nav-files")
+            assert read_file(storage / archive["file"]) == contents
+        else:
+            assert node("board-title")["name"] == title
+            archive = save_archive()
         if not device:
             storage_summary_node = until(lambda: query("storage-spaces-summary"))
             storage_payload = json.loads(storage_summary_node["value"])
@@ -700,6 +749,8 @@ def verify(args, env, root, browser=None, *, driver=None):
                   reader_pixels=ink)
     if not device and not browser:
         report["cache_cleanup"] = cache_cleanup
+    if access:
+        report["provider_access"] = access
     if task_watch:
         report["task_watch"] = task_watch
     if navigation:
@@ -785,7 +836,11 @@ if __name__ == "__main__":
         elif args.xvfb:
             with running(["Xvfb", "-displayfd", "1", "-screen", "0", f"{args.width}x{args.height}x24",
                           "-nolisten", "tcp"], stdout=subprocess.PIPE, text=True) as server:
-                display = ":" + server.stdout.readline().strip()
-                verify(args, dict(os.environ, DISPLAY=display, XDG_RUNTIME_DIR=tmp), Path(tmp))
+                number = server.stdout.readline().strip()
+                if not number.isdigit() or server.poll() is not None:
+                    raise RuntimeError("Could not start a private Xvfb display")
+                env = dict(os.environ, DISPLAY=":" + number, XDG_RUNTIME_DIR=tmp, XDG_SESSION_TYPE="x11")
+                env.pop("WAYLAND_DISPLAY", None)
+                verify(args, env, Path(tmp))
         else:
             verify(args, dict(os.environ), Path(tmp))
