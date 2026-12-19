@@ -89,3 +89,11 @@ SDK 工程使用当前构建清单的源映射。查询源码可直接使用 `so
 
 - 原生 `cavetto-dev-host` 支持真实断点、暂停、单步、词法帧变量读写与暂停快照；**暂停一个应用不得阻塞其他独立应用实例或 [Dev Runtime](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new) 自身断开/恢复通道**。
 - 断线重连后必须校验 `App Generation` 与 `Code Revision` 身份一致，绝不把新源码错位显示在旧栈帧上；Web/[WASI Worker](runtime-and-core.md#11-wasi-worker-调试边界ctr-spidermonkey-runtime) 暂停调试按 [Runtime & Core](runtime-and-core.md#11-wasi-worker-调试边界ctr-spidermonkey-runtime) 显式返回 [`UNSUPPORTED_CAPABILITY`](../../crates/cavetto-runtime/src/debugger.rs::DebugPauseController)。
+
+### 4.1 控制者和暂停标识
+
+原生作用域调试要求目标报告 `scope_debug_supported`。调试客户端先用 `session.lease.acquire` 取得 Controller 租约，后续写请求带上对应 `lease_epoch`。检查 `debug.pause` 的 `data.status`。收到 `accepted_pending` 后等待引擎停下，再查询 `debug.pause`。对同一次停止重复查询得到相同的 `data.pause.pause_id`。`unsupported` 表示目标无法暂停。只读检查当前停止可用 `debug.snapshot`，该操作不会中断运行中的目标。
+
+`debug.step_over`、`debug.step_into`、`debug.step_out` 和 `debug.continue` 成功后，先前的暂停标识立即失效。若单步返回新的 `data.pause`，后续操作必须使用新标识。若为 `null`，当前轮次已越过最后一帧或正在运行。错误 `STALE_PAUSE` 表示停止已经改变或失效。`DEBUG_BUSY` 表示另一调试操作正在处理，请先确认该操作的结果。
+
+`debug.detach` 释放暂停并清除当前目标的断点和单步钩子，不退出应用或释放会话控制租约。每次 RPC 都可以使用独立的 HTTP 连接，关闭单个连接不会触发 detach。控制服务停止时主动释放暂停。若客户端消失，目标在控制租约或单次暂停的 120 秒上限中较早的时刻自动释放。续租不能延长单次暂停的上限。只有实际等待调试命令的时间从 JS 执行计时中扣除，帧求值和恢复执行仍共用同一轮的预算。参见 [CLI 调试流程](../../crates/cavetto-dev-cli/README.md#使用原生作用域调试器)。

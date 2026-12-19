@@ -115,6 +115,7 @@ impl ControlOptions {
         eprintln!("{line}");
         Ok(Some(ControlServer {
             queue: host.js_tx.clone(),
+            runtime: Arc::downgrade(&host.lifetime.runtime),
             executor: Some(executor),
             _publication: published,
             ready,
@@ -126,6 +127,7 @@ impl ControlOptions {
 #[must_use]
 pub struct ControlServer {
     queue: crate::JsQueue,
+    runtime: std::sync::Weak<CavettoRuntime>,
     executor: Option<tokio::runtime::Runtime>,
     _publication: ControlPublication,
     pub ready: Value,
@@ -133,10 +135,13 @@ pub struct ControlServer {
 
 impl Drop for ControlServer {
     fn drop(&mut self) {
-        let _ = self.queue.send(crate::JsCmd::ControlAttached(false));
         if let Some(executor) = self.executor.take() {
             executor.shutdown_timeout(Duration::from_secs(2));
         }
+        if let Some(runtime) = self.runtime.upgrade() {
+            runtime.disconnect_debugger();
+        }
+        let _ = self.queue.send(crate::JsCmd::ControlAttached(false));
     }
 }
 

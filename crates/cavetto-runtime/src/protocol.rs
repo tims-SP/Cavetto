@@ -183,6 +183,16 @@ pub trait HostDriver: Send + Sync {
         Err("UNSUPPORTED_CAPABILITY: source reload unavailable".into())
     }
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
+    /// A live controller may hold a pause only for its remaining lease.
+    fn set_debugger_lease(&self, _remaining: std::time::Duration) {}
+    /// Unblock a native owner directly, even if its normal queue is parked.
+    /// Return true only when this Host handles this lifecycle notification.
+    fn disconnect_debugger(&self, _closing: bool) -> bool {
+        false
+    }
+    fn take_debugger_expiry(&self) -> bool {
+        false
+    }
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
     fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
         Err("UNSUPPORTED_CAPABILITY: debug.breakpoints.set is not implemented by this host".into())

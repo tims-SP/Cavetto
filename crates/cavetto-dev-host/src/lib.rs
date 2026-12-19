@@ -650,15 +650,36 @@ impl HostDriver for LiveBridge {
         }
     }
 
+    fn set_debugger_lease(&self, remaining: Duration) {
+        if let Some(ctrl) = self.sm_debug_ctrl.lock().as_ref() {
+            ctrl.set_lease(remaining);
+        }
+    }
+
+    fn take_debugger_expiry(&self) -> bool {
+        self.sm_debug_ctrl.lock().as_ref().is_some_and(|ctrl| ctrl.take_expired_pause())
+    }
+
+    fn disconnect_debugger(&self, closing: bool) -> bool {
+        if let Some(ctrl) = self.sm_debug_ctrl.lock().as_ref() {
+            if closing {
+                ctrl.shutdown();
+            } else {
+                ctrl.disconnect();
+            }
+        }
+        true
+    }
+
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
         let Some(ctrl) = self.sm_debug_ctrl.lock().clone() else {
             return Ok(None);
         };
         if ctrl.arm_pause()? {
-            return Ok(ctrl.active_frames());
+            return Ok(ctrl.take_pause_frames(Duration::ZERO));
         }
         let _ = self.js_tx.send(JsCmd::DebugSync);
-        Ok(ctrl.wait_until_paused(Duration::from_millis(600)))
+        Ok(ctrl.take_pause_frames(Duration::from_millis(600)))
     }
 
     fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
@@ -1154,6 +1175,9 @@ pub struct HostLifetime {
 impl Drop for HostLifetime {
     fn drop(&mut self) {
         self.queue.close();
+        // The queue cannot service a sentinel while the VM is parked at
+        // a breakpoint. Disconnect through the controller before joining.
+        self.runtime.shutdown_debugger();
         if let Some(owner) = self.owner.take() {
             let _ = owner.join();
         }

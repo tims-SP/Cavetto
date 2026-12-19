@@ -1,9 +1,9 @@
-//! Local development VM + GPUI platform test window. No display timing claims.
+//! Local development VM + offscreen layout and input. No display timing claims.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
 use cavetto_dev_host::{start_host, BundleSource, RuntimeBundle};
 use cavetto_dev_host::{JsCmd, JsQueue, SharedHostState};
-use cavetto_gpui_host_renderer::HeadlessTestWindow;
+use cavetto_rune_host_renderer::harness::OffscreenSurface;
 use cavetto_scene_mutation::ui_backend::NullUiBackend;
 use parking_lot::{Condvar, Mutex};
 use std::sync::{mpsc, Arc};
@@ -22,7 +22,8 @@ fn manifest(source: &str) -> String {
 
 fn compile(source: &str) -> Bundle {
     RuntimeBundle::from(
-        cavetto_spidermonkey::Bundle::from_trusted_manifest(&manifest(source), source.into()).unwrap(),
+        cavetto_spidermonkey::Bundle::from_trusted_manifest(&manifest(source), source.into())
+            .unwrap(),
     )
 }
 
@@ -31,6 +32,7 @@ const SOURCE: &str = r#"
         cavettoEmit(JSON.stringify([
             ["create",1,"fragment","",""],
             ["create",2,"element","input",""],
+            ["attr",2,"label","Message"],
             ["event",2,"input",true],
             ["attr",2,"height",32],
             ["attr",2,"width",160],
@@ -62,22 +64,37 @@ fn isolated(test: &str) -> bool {
     }
     let root = std::env::temp_dir().join(format!("cavetto-ir-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&root).unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--include-ignored", "--nocapture"])
         .env("CAVETTO_IR_CHILD_ROOT", &root)
         .env("XDG_RUNTIME_DIR", &root)
-        .status();
+        .spawn()
+        .unwrap();
+    // A regression in the shutdown path must fail rather than hang CI.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            break child.wait().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
     let ran = root.join("app.js").exists();
     std::fs::remove_dir_all(root).unwrap();
-    assert!(
-        status.unwrap().success() && ran,
-        "isolated test failed: {test}"
-    );
+    assert!(status.success() && ran, "isolated test failed: {test}");
     true
 }
 
 fn application() -> cavetto_dev_host::HostRuntimeInit {
-    let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
+    application_in(std::path::Path::new(
+        &std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap(),
+    ))
+}
+
+fn application_in(root: &std::path::Path) -> cavetto_dev_host::HostRuntimeInit {
     let path = root.join("app.js");
     std::fs::write(&path, SOURCE).unwrap();
     std::fs::write(root.join("app.js.manifest.json"), manifest(SOURCE)).unwrap();
@@ -88,7 +105,7 @@ fn application() -> cavetto_dev_host::HostRuntimeInit {
         },
         "responsiveness".into(),
         "release".into(),
-        &root,
+        root,
         Arc::new(NullUiBackend),
     )
     .unwrap()
@@ -120,14 +137,20 @@ fn application_owns_control_without_a_listener() {
     let session = runtime.session_snapshot();
     assert!(cavetto_runtime::discover_ready_targets(None).is_empty());
     assert_eq!(call("ui.observe")["sessionId"], session.session_id);
-    assert_eq!(call("debug.targets.list")["data"]["targets"][0]["session_id"], session.session_id);
+    assert_eq!(
+        call("debug.targets.list")["data"]["targets"][0]["session_id"],
+        session.session_id
+    );
     let lease = call("session.lease.acquire")["data"]["lease_epoch"].clone();
 
     #[cfg(feature = "control-server")]
     {
         use cavetto_dev_host::control::ControlOptions;
         let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
-        assert!(ControlOptions::default().attach(&host, &root).unwrap().is_none());
+        assert!(ControlOptions::default()
+            .attach(&host, &root)
+            .unwrap()
+            .is_none());
         let options = ControlOptions {
             listen: Some("127.0.0.1:0".into()),
             ready_file: Some(root.join("ready.json")),
@@ -136,10 +159,16 @@ fn application_owns_control_without_a_listener() {
         for _ in 0..2 {
             let server = options.attach(&host, &root).unwrap().unwrap();
             assert_eq!(server.ready["session_id"], session.session_id);
-            let address = server.ready["rpc_endpoint"].as_str().unwrap().trim_start_matches("http://");
+            let address = server.ready["rpc_endpoint"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("http://");
             assert!(std::net::TcpStream::connect(address).is_ok());
             assert_eq!(cavetto_runtime::discover_ready_targets(None).len(), 1);
-            assert_eq!(call("session.status")["data"]["session"]["lease_epoch"], lease);
+            assert_eq!(
+                call("session.status")["data"]["session"]["lease_epoch"],
+                lease
+            );
             drop(server);
             assert!(!root.join("ready.json").exists());
             assert!(cavetto_runtime::discover_ready_targets(None).is_empty());
@@ -149,7 +178,10 @@ fn application_owns_control_without_a_listener() {
     let status = call("session.status");
     assert_eq!(status["sessionId"], session.session_id);
     assert_eq!(status["data"]["session"]["lease_epoch"], lease);
-    assert_eq!(status["data"]["session"]["controller_principal"], "embedded");
+    assert_eq!(
+        status["data"]["session"]["controller_principal"],
+        "embedded"
+    );
     assert_eq!(call("ui.observe")["sessionId"], session.session_id);
 }
 
@@ -159,7 +191,7 @@ fn reload(tx: &JsQueue, bundle: Bundle) -> Result<u64, String> {
     tx.send(JsCmd::HotReload {
         bundle,
         new_gen: 2,
-            commit,
+        commit,
         reply,
     })
     .unwrap();
@@ -231,13 +263,16 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
 }
 
 #[test]
-#[ignore = "timed JS and GPUI overlap probe, run explicitly on a local desktop"]
+#[ignore = "timed JS and offscreen input probe, run explicitly on an unloaded worker"]
 fn input_and_scroll_during_real_js_stalls() {
     if isolated("input_and_scroll_during_real_js_stalls") {
         return;
     }
-    let (shared, tx, rx, _lifetime) = worker();
-    let mut window = HeadlessTestWindow::open(shared.clone(), Arc::new(tx.clone()), rx);
+    let (shared, tx, _rx, _lifetime) = worker();
+    let mut surface = OffscreenSurface::new(shared.clone(), Arc::new(tx.clone()), (360., 400.));
+    let [x, y, _, _] = surface.rect(2).unwrap();
+    let [sx, sy, _, _] = surface.rect(3).unwrap();
+    let initial = surface.rgba().unwrap();
     let wall = || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -262,15 +297,15 @@ fn input_and_scroll_during_real_js_stalls() {
         std::thread::sleep(Duration::from_millis(15));
         let before = wall();
         let start = Instant::now();
-        window.click_node(2);
-        window.keystrokes("a");
+        surface.click(x + 12., y + 10.);
+        assert!(surface.focused(2));
+        surface.type_text("a");
         typed.push('a');
-        assert_eq!(window.input_value(2), typed);
+        assert_eq!(surface.text(2).as_deref(), Some(typed.as_str()));
         let feedback_us = start.elapsed().as_micros();
-        let old = window.virtual_list_visible_start(0);
-        window.scroll_node_pixels(3, 0.0, -48.0);
-        window.refresh();
-        let new_top = window.virtual_list_visible_start(0);
+        let old = surface.visible_rows(3).unwrap().start;
+        surface.wheel(sx + 20., sy + 50., -48.);
+        let new_top = surface.visible_rows(3).unwrap().start;
         assert!(new_top > old);
         let after = wall();
         let interval: [u64; 2] = serde_json::from_str(
@@ -280,17 +315,143 @@ fn input_and_scroll_during_real_js_stalls() {
                 .unwrap(),
         )
         .unwrap();
-        println!("IR01/02 JS interval {interval:?}, test window {before}..{after}, GPUI local input {feedback_us} us, first visible {old} -> {new_top}");
+        println!("IR01/02 JS interval {interval:?}, offscreen {before}..{after}, local input {feedback_us} us, first visible {old} -> {new_top}");
         assert!(
             before >= interval[0] && after < interval[1],
             "feedback did not overlap JS stall"
         );
     }
+    assert!(surface.rgba().unwrap() != initial);
     reload(&tx, compile(SOURCE)).unwrap();
     assert_rejects_old_input(&tx);
-    window.refresh();
-    window.run_until_parked();
-    assert_eq!(shared.0.lock().painted_generation, 2);
-    assert_eq!(shared.0.lock().stale_dispatches, 1);
-    assert_eq!(window.input_value(2), "");
+    surface.refresh();
+    assert_eq!(surface.generation(), 2);
+    assert_eq!(surface.visible_rows(3).unwrap().start, 0);
+    assert_eq!(surface.text(2).as_deref(), Some(""));
+    assert!(!surface.focused(2));
+    // This was CPU rasterization. Live frame barriers must stay untouched.
+    let state = shared.0.lock();
+    assert_eq!(state.painted_generation, 0);
+    assert_eq!(state.stale_dispatches, 1);
+    assert_eq!(state.frame_seq, 0);
+}
+
+#[cfg(feature = "control-server")]
+#[test]
+fn a_paused_owner_does_not_block_a_sibling_and_services_detach_out_of_band() {
+    use cavetto_dev_host::control::ControlOptions;
+    use serde_json::{json, Value};
+
+    if isolated("a_paused_owner_does_not_block_a_sibling_and_services_detach_out_of_band") {
+        return;
+    }
+    let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
+    let sibling_root = root.join("sibling");
+    std::fs::create_dir(&sibling_root).unwrap();
+    let paused = application();
+    let sibling = application_in(&sibling_root);
+    let opts = ControlOptions {
+        listen: Some("127.0.0.1:0".into()),
+        ready_file: Some(root.join("ready.json")),
+        ..Default::default()
+    };
+    let runtime = paused.lifetime.runtime.clone();
+    let invoke = |method: &str, params: Value| {
+        runtime.handle_request(cavetto_runtime::RuntimeRequest {
+            method: method.into(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            principal_id: "debugger".into(),
+            lease_epoch: None,
+            params,
+        })
+    };
+    assert_eq!(invoke("session.lease.acquire", json!({}))["ok"], true);
+    let suspend = || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let answer = invoke("debug.pause", json!({}));
+            assert_eq!(answer["ok"], true, "{answer}");
+            if answer["data"]["status"] == "paused" {
+                let id = answer["data"]["pause"]["pause_id"].clone();
+                assert!(id.is_string());
+                return id;
+            }
+            assert_eq!(answer["data"]["status"], "accepted_pending");
+            assert!(Instant::now() < deadline);
+        }
+    };
+    let evaluate = |tx: &JsQueue| {
+        let (reply, result) = mpsc::channel();
+        tx.send(JsCmd::EvalSource {
+            source: "60 + 1".into(),
+            source_url: "ir-debug.js".into(),
+            reply,
+        })
+        .unwrap();
+        result
+    };
+    let mut surface = OffscreenSurface::new(
+        sibling.shared.clone(),
+        Arc::new(sibling.js_tx.clone()),
+        (360., 400.),
+    );
+    let [sx, sy, _, _] = surface.rect(3).unwrap();
+    for _ in 0..2 {
+        let server = opts.attach(&paused, &root).unwrap().unwrap();
+        let id = suspend();
+        let params = json!({"pauseId": id});
+        assert_eq!(invoke("debug.stack", params.clone())["ok"], true);
+        assert_eq!(invoke("debug.snapshot", json!({}))["ok"], true);
+        assert_eq!(suspend(), id, "one stop should retain one pause ID");
+        // Native frame results don't contain inline snapshots. Repeated
+        // inspection must still resolve the same frame while it is paused.
+        for value in [41, 42] {
+            let result = invoke(
+                "debug.eval_frame",
+                json!({"pauseId":id, "frameIndex":0, "expression":value.to_string()}),
+            );
+            assert_eq!(result["data"]["eval"]["result"]["value"], value, "{result}");
+            let stack = invoke("debug.stack", params.clone());
+            assert!(!stack["data"]["pause"]["frames"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+        }
+
+        // An enqueued operation cannot run while its own VM is parked.
+        // Its peer can still scroll and enter JavaScript on its own worker.
+        let waiting = evaluate(&paused.js_tx);
+        let old = surface.visible_rows(3).unwrap().start;
+        surface.wheel(sx + 20., sy + 50., -48.);
+        let new = surface.visible_rows(3).unwrap().start;
+        assert!(new > old);
+        assert_eq!(
+            evaluate(&sibling.js_tx)
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap(),
+            "61"
+        );
+        assert!(matches!(waiting.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        assert!(runtime.debugger.has_active_pause());
+
+        drop(server);
+        assert_eq!(
+            waiting
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap(),
+            "61"
+        );
+        assert!(!runtime.debugger.has_active_pause());
+        assert_eq!(
+            invoke("debug.stack", params)["error"]["code"],
+            "STALE_PAUSE"
+        );
+        assert_eq!(sibling.shared.0.lock().frame_seq, 0);
+    }
+    // Embedded control has no server whose destructor could rescue a join.
+    let _id = suspend();
+    drop(paused);
+    assert!(!runtime.debugger.has_active_pause());
 }

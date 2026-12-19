@@ -88,6 +88,9 @@ impl SessionState {
         if role == LeaseRole::Observer {
             return Ok(self.lease_epoch);
         }
+        let exp = Duration::try_seconds(ttl_secs.max(5))
+            .and_then(|ttl| Utc::now().checked_add_signed(ttl))
+            .ok_or("lease duration is outside the supported range")?;
         if role == LeaseRole::Owner {
             if let Some(ref existing) = self.owner_principal {
                 if existing != principal_id && !self.is_lease_expired() {
@@ -106,7 +109,6 @@ impl SessionState {
             }
             self.lease_epoch += 1;
             self.controller_principal = Some(principal_id.to_string());
-            let exp = Utc::now() + Duration::seconds(ttl_secs.max(5));
             self.lease_expires_at = Some(exp);
 
             if let Some(ev) = evidence {

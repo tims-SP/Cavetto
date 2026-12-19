@@ -218,8 +218,10 @@ enum Cmd {
         sub: String, // catalog | read | expand | history
         target: Option<String>,
     },
+    /// Inspect and control a live debugger. Use detach to clear breakpoints and release a pause.
     Debug {
-        sub: String, // targets | pause | stack | step-over | step-into | step-out | continue | breakpoint | snapshot | set-variable | eval-frame
+        /// targets | pause | stack | step-over | step-into | step-out | continue | detach | breakpoint | snapshot | set-variable | eval-frame
+        sub: String,
         arg1: Option<String>,
         arg2: Option<String>,
         arg3: Option<String>,
@@ -1536,6 +1538,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(cli, "debug.targets.list", json!({})),
             "pause" => rpc(cli, "debug.pause", json!({})),
+            "detach" => rpc(cli, "debug.detach", json!({})),
             "stack" => rpc(cli, "debug.stack", json!({ "pauseId": arg1 })),
             "step-over" => rpc(cli, "debug.step_over", json!({ "pauseId": arg1, "commandSeq": 2 })),
             "step-into" => rpc(cli, "debug.step_into", json!({ "pauseId": arg1, "commandSeq": 2 })),
@@ -1546,7 +1549,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "debug.breakpoints.set",
                 json!({
                     "file": arg1,
-                    "line": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1)
+                    "line": arg2.as_deref().unwrap_or("1").parse::<u32>()
+                        .map_err(|_| "debug breakpoint expects a positive line number".to_owned())?
                 }),
             ),
             "snapshot" => rpc(cli, "debug.snapshot", json!({})),
@@ -1570,7 +1574,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "debug.eval_frame",
                 json!({
                     "pauseId": arg1,
-                    "frameIndex": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "frameIndex": arg2.as_deref().unwrap_or("0").parse::<u32>()
+                        .map_err(|_| "debug eval-frame expects a nonnegative frame index".to_owned())?,
                     "expression": arg3,
                     "expectedCodeRevision": revision,
                 }),

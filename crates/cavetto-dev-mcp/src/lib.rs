@@ -84,6 +84,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("debug.step_into", "Step into in paused JS frame"),
         ("debug.step_out", "Step out of current paused JS frame"),
         ("debug.continue", "Resume execution of paused JS VM"),
+        ("debug.detach", "Clear native breakpoints and resume any paused target without closing the application"),
         ("debug.breakpoints.set", "Set breakpoint bound to active generation"),
         ("dev.eval", "Execute open target-app JS in development session with configurable budgets and intervention provenance (Controller required)"),
         ("dev.hook.install", "Install dynamic target JS or lifecycle hook with condition/onMatch capture (Controller required)"),

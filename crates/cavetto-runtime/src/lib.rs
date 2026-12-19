@@ -347,6 +347,7 @@ pub struct CavettoRuntime {
     self_weak: std::sync::Weak<CavettoRuntime>,
     host: Arc<dyn HostDriver>,
     code_change: Mutex<()>,
+    debug_commands: Mutex<()>,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
 }
@@ -437,6 +438,7 @@ impl CavettoRuntime {
             self_weak: weak.clone(),
             host,
             code_change: Mutex::new(()),
+            debug_commands: Mutex::new(()),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
         })
@@ -591,6 +593,19 @@ impl CavettoRuntime {
         req: &RuntimeRequest,
     ) -> Result<(String, Value, Vec<Value>), (&'static str, String, bool)> {
         let p = &req.params;
+        // A stop has one consumer. In particular, do not let a poll publish
+        // new pause IDs while a controller is acknowledging the same stop.
+        let _debug = if req.method.starts_with("debug.") {
+            let guard = self.debug_commands.try_lock().ok_or((
+                "DEBUG_BUSY", "a debugger command is still in progress".into(), true
+            ))?;
+            if self.host.take_debugger_expiry() {
+                self.retire_debugger("pause_expired");
+            }
+            Some(guard)
+        } else {
+            None
+        };
         match req.method.as_str() {
             // ── Session & Leases ─────────────────────────────────────────
             "session.status" | "debug.status" | "app.status" => {
@@ -625,12 +640,22 @@ impl CavettoRuntime {
                 let role_str = p.get("role").and_then(Value::as_str).unwrap_or("controller");
                 let ttl = p.get("ttlSecs").and_then(Value::as_i64).unwrap_or(600);
                 let mut s = self.session.lock();
+                let replaced = s.controller_principal.as_deref().is_some_and(|old|
+                    old != req.principal_id || s.is_lease_expired());
                 let epoch = s
                     .acquire_lease(&req.principal_id, role, ttl, Some(&self.evidence))
                     .map_err(|e| ("LEASE_CONFLICT", e, false))?;
+                let snapshot = s.clone();
+                drop(s);
+                if role >= LeaseRole::Controller {
+                    if replaced {
+                        self.disconnect_debugger();
+                    }
+                    self.refresh_debugger_lease(&snapshot);
+                }
                 Ok((
                     format!("acquired {role_str} lease at epoch {epoch}"),
-                    json!({ "lease_epoch": epoch, "role": role_str, "principal_id": req.principal_id, "generation_id": s.generation_id }),
+                    json!({ "lease_epoch": epoch, "role": role_str, "principal_id": req.principal_id, "generation_id": snapshot.generation_id }),
                     vec![],
                 ))
             }
@@ -1828,6 +1853,14 @@ impl CavettoRuntime {
                 };
                 let desc = self.host.target_descriptor();
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                if let Some(snap) = self.debugger.active_for(&s.generation_id) {
+                    return Ok((
+                        format!("paused at {}", snap.pause_id),
+                        json!({ "status": "paused", "pause": snap }),
+                        vec![],
+                    ));
+                }
+                self.refresh_debugger_lease(&s);
                 let outcome = self.debugger.request_pause(&ctx, desc.scope_debug_supported);
                 if outcome == PauseRequestOutcome::Unsupported {
                     return Ok((
@@ -1846,6 +1879,15 @@ impl CavettoRuntime {
                 }
                 Ok(("pause interrupt queued (accepted_pending)".into(), json!({ "status": "accepted_pending" }), vec![]))
             }
+            "debug.detach" => {
+                self.session.lock().require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                    .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                if !self.host.disconnect_debugger(false) {
+                    return Err(("UNSUPPORTED_CAPABILITY", "target does not support debugger detach".into(), false));
+                }
+                self.retire_debugger("controller_detached");
+                Ok(("debugger detached".into(), json!({"detached": true}), vec![]))
+            }
             "debug.stack" | "debug.scopes" | "debug.variables" => {
                 self.sync_host_debugger_pause();
                 let pid = p.get("pauseId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
@@ -1861,15 +1903,21 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let pid = p.get("pauseId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
-                let cmd_seq = p.get("commandSeq").and_then(Value::as_u64).unwrap_or(1);
+                let cmd_seq = match p.get("commandSeq") {
+                    None => 1,
+                    Some(seq) => seq.as_u64().filter(|n| *n > 0)
+                        .ok_or(("INVALID_ARGUMENT", "commandSeq must be a positive integer".into(), false))?,
+                };
                 let action = req.method.strip_prefix("debug.").unwrap_or("continue");
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.debugger
-                    .resume_or_step(&ctx, pid, cmd_seq, action)
+                    .validate_resume(&ctx, pid, cmd_seq)
                     .map_err(|e| ("STALE_PAUSE", e, false))?;
                 self.host
                     .step_or_continue_debugger(action)
                     .map_err(|e| ("DEBUG_ERROR", e, false))?;
+                self.debugger.resume_or_step(&ctx, pid, cmd_seq, action)
+                    .map_err(|e| ("EVIDENCE_WRITE_FAILED", e, false))?;
                 let next_pause = self.sync_host_debugger_pause();
                 Ok((
                     format!("debugger {action} completed"),
@@ -1885,7 +1933,10 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let file = p.get("file").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing file".into(), false))?;
-                let line = p.get("line").and_then(Value::as_u64).ok_or(("INVALID_ARGUMENT", "missing line".into(), false))? as u32;
+                let line = p.get("line").and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
+                    .ok_or(("INVALID_ARGUMENT", "expected a positive line number".into(), false))?;
+                self.refresh_debugger_lease(&s);
                 self.host.set_breakpoint(file, line).map_err(|e| {
                     if e.contains("UNSUPPORTED_CAPABILITY") {
                         ("UNSUPPORTED_CAPABILITY", e, false)
@@ -3009,7 +3060,8 @@ impl CavettoRuntime {
                 };
                 let pause_id = p.get("pauseId").or_else(|| p.get("pause_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
-                let frame_index = p.get("frameIndex").or_else(|| p.get("frame_index")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                let frame_index = crate::debugger::frame_index(p)
+                    .ok_or(("INVALID_ARGUMENT", "expected one nonnegative frame index".into(), false))?;
                 let name = p.get("name").and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing name".into(), false))?;
                 if name.is_empty() || name.len() > 512 {
@@ -3040,7 +3092,7 @@ impl CavettoRuntime {
                             ("DEBUG_SET_VARIABLE_UNSUPPORTED", e, false)
                         }
                     })?;
-                let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
+                let updated_frames = self.frames_after_edit(&res);
                 self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
                 let iv = self.intervention.record_scoped_intervention(
                     &ctx,
@@ -3076,7 +3128,8 @@ impl CavettoRuntime {
                 };
                 let pause_id = p.get("pauseId").or_else(|| p.get("pause_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
-                let frame_index = p.get("frameIndex").or_else(|| p.get("frame_index")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                let frame_index = crate::debugger::frame_index(p)
+                    .ok_or(("INVALID_ARGUMENT", "expected one nonnegative frame index".into(), false))?;
                 let expr = p.get("expression").or_else(|| p.get("expr")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing expression".into(), false))?;
                 if expr.is_empty() || expr.len() > 4096 {
@@ -3106,7 +3159,7 @@ impl CavettoRuntime {
                             ("DEBUG_EVAL_UNSUPPORTED", e, false)
                         }
                     })?;
-                let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
+                let updated_frames = self.frames_after_edit(&res);
                 self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
                 let iv = self.intervention.record_scoped_intervention(
                     &ctx,
@@ -5720,6 +5773,9 @@ mod tests {
         fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
             Ok(Some(vec![json!({"func": "saveHandler", "locals": {"x": 42}})]))
         }
+        fn disconnect_debugger(&self, _closing: bool) -> bool {
+            self.supports_debug
+        }
         fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
             Ok(())
         }
@@ -5873,6 +5929,55 @@ mod tests {
         let sess = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug");
         let rt = CavettoRuntime::new(sess, store, perms, net, cap_be, host);
         (dir, rt)
+    }
+
+    #[test]
+    fn a_debugger_stop_has_one_id_and_a_finished_step_retires_it() {
+        let (_dir, rt) = make_runtime_with_host(Arc::new(MockHost::new(true)));
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "debugger".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({"ttlSecs":i64::MAX}))["ok"], false);
+        assert_eq!(rt.session_snapshot().lease_epoch, 0);
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        let pause = call("debug.pause", json!({}));
+        let pid = &pause["data"]["pause"]["pause_id"];
+        assert!(pid.is_string());
+        assert_eq!(&call("debug.pause", json!({}))["data"]["pause"]["pause_id"], pid);
+        let params = json!({"pauseId":pid});
+        assert_eq!(call("debug.stack", params.clone())["ok"], true);
+        for frame in [json!(-1), json!(4_294_967_296u64), json!("0")] {
+            let target = json!({"pauseId":pid, "frameIndex":frame, "expression":"x=1"});
+            assert_eq!(call("debug.eval_frame", target)["error"]["code"], "INVALID_ARGUMENT");
+        }
+        for seq in [json!(0), json!(-1), json!("invalid")] {
+            let res = call("debug.step_over", json!({"pauseId":pid, "commandSeq":seq}));
+            assert_eq!(res["error"]["code"], "INVALID_ARGUMENT");
+        }
+        let step = call("debug.step_over", params.clone());
+        assert_eq!(step["ok"], true);
+        assert!(step["data"]["pause"].is_null());
+        assert_eq!(call("debug.stack", params.clone())["error"]["code"], "STALE_PAUSE");
+        assert_eq!(call("debug.continue", params)["error"]["code"], "STALE_PAUSE");
+        let bad_line = json!({"file":"app.js", "line":4_294_967_297u64});
+        assert_eq!(call("debug.breakpoints.set", bad_line)["error"]["code"], "INVALID_ARGUMENT");
+        let fresh = call("debug.pause", json!({}));
+        assert_eq!(fresh["ok"], true);
+        let observer = rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "observer".into(),
+            lease_epoch: None,
+            method: "debug.detach".into(),
+            params: json!({}),
+        });
+        assert_eq!(observer["error"]["code"], "PERMISSION_DENIED");
+        assert!(rt.debugger.has_active_pause());
+        assert_eq!(call("debug.detach", json!({}))["data"]["detached"], true);
+        assert!(!rt.debugger.has_active_pause());
     }
 
     #[test]
