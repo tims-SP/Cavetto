@@ -129,7 +129,7 @@ dialog input:not([type=checkbox]),.wide{width:100%}
 .logrow{display:grid;grid-template-columns:80px 70px minmax(0,1fr) 82px 17px;gap:8px;font-size:.92rem;align-items:center}
 .logrow span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .footnote{margin:16px 0;color:var(--muted);font-size:.9rem}
-#device-frame[data-size=mobile]{width:390px}
+@media (min-width:601px) and (pointer:fine){#device-frame[data-size=mobile]{width:390px}}
 #device-frame[data-size=portrait]{width:768px}
 #device-frame[data-size=tablet]{width:1080px}
 #device-frame[data-size=mini]{width:452px}
@@ -175,7 +175,7 @@ dialog input:not([type=checkbox]),.wide{width:100%}
  .pinbox{padding:14px 18px}
  .recent{grid-template-columns:minmax(0,1fr) 20% 16px}
  .recent .kind,.logrow .duration{display:none}
- .logrow{grid-template-columns:65px 52px minmax(0,1fr) 16px}
+ .logrow{grid-template-columns:max-content max-content minmax(0,1fr) 16px}
  .seg button{padding:6px 10px}
 }
 @container canvas (max-width:480px){
@@ -212,13 +212,159 @@ dialog input:not([type=checkbox]),.wide{width:100%}
 .sidePanel{display:none}
 @container frame (min-width:1140px){.deck .sidePanel{display:block;width:285px;overflow:auto;padding:22px 14px;border-left:1px solid var(--line)}}
 @container canvas (max-width:480px){
- .logrow{gap:6px;grid-template-columns:65px 49px minmax(0,1fr) 16px}
+ .logrow{gap:6px}
  .statusBar{gap:8px}
  .statusBar>.fill{flex-basis:90px}
  .statusBar .tile{display:none}
  .statusBar button.primary{font-size:.88rem;padding:5px 8px}
  .heading h1{letter-spacing:-.02em}
 }
+
+/* Shared canvas. Each platform owns its navigation and input affordances. */
+.preset span{display:none}
+@container frame (min-width:1160px){
+ .preset span{display:inline;font-size:13px;white-space:nowrap}
+ .toolbar .search{width:148px}
+}
+@container canvas (min-width:761px){
+ .canvas{padding-top:26px}
+ .canvas>*+*{margin-top:20px}
+ .quick .tile{width:52px}
+ .quick{gap:8px;padding:8px}
+ .hero{min-height:213px}
+ .pinbox{padding:14px 20px}
+ .pinbox .entry{padding:9px 0}
+ .recent{padding-block:9px}
+}
+@container frame (min-width:921px){
+ [data-size=macos] .toolbar,[data-size=windows] .toolbar{min-height:60px}
+}
+[data-size=macos] header{background:var(--group)}
+[data-size=macos] .toolbar{padding-inline:22px;max-width:1440px}
+[data-size=macos] .brand{font-size:16px}
+[data-size=macos] .tabs{padding:3px;border-radius:9px;background:#80808924;gap:0}
+[data-size=macos] .nav{border-radius:7px;font-size:.97rem;font-weight:550;min-height:30px;padding:5px clamp(9px,1.3cqw,21px)}
+[data-size=macos] .nav[aria-current]{background:var(--paper);color:var(--ink);box-shadow:0 1px 4px #0003}
+[data-size=macos] .search{background:#8080891a}
+[data-size=macos] .toolbar .plain{color:var(--muted)}
+[data-platform=macos] :is(button,input,select):not(.nav,.quick,.entry,.switch,.hero,.tool-row,.thumb){border-radius:6px}
+[data-platform=macos] dialog{border:1px solid var(--line)}
+[data-platform=macos] dialog .confirm{justify-content:flex-end}
+[data-size=macos] .dock{gap:16px}
+[data-size=macos] .quick{background:var(--group);padding:14px 4px}
+[data-size=macos] .quick:hover{background:var(--tint)}
+/* Windows top NavigationView, command targets and keyboard focus. */
+[data-platform=windows]{
+ font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+ --group:#f3f3f3;--line:#dedede;--blue:#005a9e;--action:#0067b8;--ink:#1b1b1b;--tint:#e6f2fb
+}
+.dark[data-platform=windows]{--group:#202020;--paper:#2c2c2c;--ink:#fff;--line:#444;--blue:#67c8fa;--tint:#233b49}
+#device-frame[data-size=windows]{background:var(--group)}
+[data-size=windows] header{background:var(--paper)}
+[data-size=windows] .toolbar{max-width:1440px;padding-inline:16px}
+[data-size=windows] .brand{margin:0 0 0 8px;font-size:15px;letter-spacing:0}
+[data-size=windows] .brand svg{width:24px}
+[data-size=windows] .tabs{gap:4px}
+[data-size=windows] .nav{font-size:1rem;font-weight:500;padding:10px 14px;position:relative;letter-spacing:0}
+[data-size=windows] .nav svg{width:17px;height:17px}
+[data-size=windows] .nav[aria-current]{color:var(--ink);background:var(--hover)}
+[data-size=windows] .nav[aria-current]::after{content:"";position:absolute;bottom:0;height:3px;width:22px;border-radius:2px;background:var(--blue)}
+[data-size=windows] .search{border:1px solid var(--line);border-bottom-color:var(--muted)}
+[data-platform=windows] :is(button,select,input,textarea,.seg,.badge){border-radius:4px}
+[data-platform=windows] :is(.hero,.list,.panel,.pinbox,dialog){border-radius:8px}
+[data-platform=windows] :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+[data-platform=windows] .switch{width:40px;min-height:20px;border-radius:12px;background:transparent;border:1px solid var(--muted);padding:3px}
+[data-platform=windows] .switch:before{width:12px;height:12px;background:var(--muted)}
+[data-platform=windows] .switch[aria-checked=true]{background:var(--action);border-color:var(--action)}
+[data-platform=windows] .switch[aria-checked=true]:before{background:white}
+[data-platform=windows] .switch[aria-checked=false]:hover{background:var(--hover)}
+[data-platform=windows] .entry+.entry{border-radius:0}
+[data-size=windows] .seg button{color:var(--ink)}
+[data-size=windows] .seg button:hover{background:var(--hover)}
+[data-size=windows] .pinbox,[data-size=windows] .quick{background:var(--paper);border:1px solid var(--line)}
+[data-size=windows] .quick{flex-direction:row;justify-content:flex-start;padding:14px 12px;border-radius:8px;gap:10px}
+[data-size=windows] .quick:hover{background:var(--tint)}
+[data-size=windows] .tile{border-radius:5px;width:36px;box-shadow:none}
+[data-size=windows] .seg{padding:0;background:transparent;gap:6px}
+[data-size=windows] .seg [aria-pressed=true]{background:var(--paper);box-shadow:inset 0 -3px var(--blue)}
+[data-platform=windows] dialog .confirm{flex-direction:row-reverse}
+@container canvas (max-width:1000px){
+ [data-size=windows] .dock{grid-template-columns:repeat(3,1fr)}
+}
+@container canvas (max-width:500px){
+ [data-size=windows] .dock{grid-template-columns:repeat(2,1fr)}
+}
+@container frame (max-width:1140px){
+ [data-size=windows] .nav{padding-inline:9px}
+ [data-size=windows] .nav svg{display:none}
+}
+@container frame (max-width:760px){
+ [data-size=macos] .toolbar,[data-size=windows] .toolbar{padding-inline:8px}
+ [data-size=macos] .nav,[data-size=windows] .nav{padding-inline:4px;font-size:clamp(12px,3.6cqw,15px);min-height:32px}
+ [data-size=windows] .tabs{gap:0}
+}
+/* iOS and iPadOS use touch-sized rows, including the space around toggles. */
+[data-touch] {--action:#0071e3;--blue:#0068d9;--group:#f2f2f7}
+.dark[data-touch]{--blue:#64afff;--group:#101012}
+[data-touch] :is(button,input:not([type=checkbox]),select,summary){min-height:44px;min-width:min(44px,100%)}
+[data-touch] :is(input,textarea,select){font-size:max(16px,1rem)}
+[data-touch] .switch[role=switch]{width:51px;min-height:44px;background:none;position:relative;isolation:isolate;padding:2px}
+[data-touch] .switch:after{content:"";position:absolute;inset:50% 0 auto;transform:translateY(-50%);height:31px;border-radius:16px;background:#afafb5;z-index:-1}
+[data-touch] .switch[aria-checked=true]:after{background:#34b759}
+[data-touch] .switch:before{width:27px;height:27px}
+[data-touch] summary{padding-block:10px}
+[data-touch] .quick{font-weight:400}
+[data-platform=mobile] #device-frame{background:var(--group);padding-top:env(safe-area-inset-top)}
+[data-platform=mobile] header{border:0}
+[data-size=mobile] .toolbar{display:flex;justify-content:space-between;min-height:44px;padding:2px 12px 0}
+[data-size=mobile] .utilities{margin-left:auto;gap:0}
+[data-size=mobile] .toolbar button{color:var(--blue);font-size:17px;font-weight:400;gap:1px}
+[data-size=mobile] .toolbar .link{padding:0 4px}
+[data-size=mobile] .toolbar [data-op=back]{margin-left:-8px}
+[data-size=mobile] .toolbar [data-op=back] svg{width:25px;height:25px;stroke-width:2.4}
+[data-size=mobile] .toolbar .search{width:44px;padding:0;justify-content:center}
+[data-size=mobile] .toolbar svg{width:22px;height:22px}
+[data-size=mobile] .tabs{
+ flex:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;
+ padding:3px 0 calc(3px + env(safe-area-inset-bottom));background:var(--paper);
+ border-top:1px solid var(--line)
+}
+[data-size=mobile] .nav{flex-direction:column;gap:3px;padding:3px 0;font-size:11px;font-weight:500;color:var(--muted);line-height:1.15}
+[data-size=mobile] .nav svg{width:24px;height:24px}
+[data-size=mobile] .nav[aria-current]{color:var(--blue);background:transparent}
+[data-size=mobile] .nav[aria-current] svg{stroke-width:2.3}
+[data-size=mobile] .nav[aria-current]:is([data-op="go:home"],[data-op="go:apps"]) svg{fill:currentColor}
+[data-size=mobile] .canvas{padding:2px 18px 22px;font-size:1.12rem}
+[data-size=mobile] .canvas>*+*{margin-top:18px}
+[data-size=mobile] h1{font-size:clamp(30px,2.42rem,39px);letter-spacing:-.03em}
+[data-size=mobile] h2{font-size:1.35rem}
+[data-size=mobile] .pinbox{background:var(--paper);padding:10px 16px}
+[data-size=mobile] :is(.list,.panel){border:0}
+[data-size=mobile] .entry{font-size:1.1rem}
+[data-size=mobile] .entry>svg:last-child{color:var(--muted);width:16px}
+[data-size=mobile] .quick{gap:6px;padding:4px;font-size:1rem}
+[data-size=mobile] .quick .tile{width:clamp(50px,15cqw,60px)}
+[data-size=mobile] .dock{gap:9px}
+[data-size=mobile] .hero{min-height:186px;padding:18px}
+[data-size=mobile] .hero b{font-size:1.75rem}
+[data-size=mobile] .hero .read{margin-top:0}
+[data-size=mobile] .seg{background:#80808824;width:100%}
+[data-size=mobile] .seg button{flex:auto;padding-inline:6px}
+[data-size=mobile] [data-option=controlTab]{width:100%}
+[data-size=mobile] :is(#connection,#catalog){padding-block:6px}
+[data-size=mobile] .heading [data-op="go:mcp"]{color:var(--blue);background:none;border:none;font-size:16px}
+[data-platform=mobile] dialog{
+ margin:auto auto 0;width:min(100%,430px);max-width:100%;padding:12px 18px calc(22px + env(safe-area-inset-bottom));
+ background:var(--group);border-radius:18px 18px 0 0
+}
+[data-platform=mobile] dialog .plain{color:var(--blue)}
+[data-platform=mobile] dialog .confirm{display:grid;grid-template-columns:1fr 1fr}
+[data-platform=mobile] dialog .list{border:0}
+@media (min-width:601px) and (pointer:fine){[data-platform=mobile] dialog{width:390px}}
+[data-platform=mobile] #toast{bottom:calc(64px + env(safe-area-inset-bottom));width:max-content}
+[data-size=tv] .nav{font-size:1rem}
+[data-size=tv] :focus-visible{outline:4px solid var(--blue);outline-offset:-4px}
+
 </style></head>
 <body>
 <div id="device-frame"></div>
@@ -245,6 +391,8 @@ const glyphs={
  settings:'M9 3l1-1h4l1 3 3-1 3 4-2 3 2 2-2 5-4-1-1 4h-4l-1-4-4 1-2-5 2-2-2-3 3-4 3 1zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
  back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',close:'M6 6l12 12M6 18 18 6',
  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+ phone:'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 19h4',
+ arrow:'M11 5l-7 7 7 7M4 12h16',
  display:'M2 4h20v13H2zM12 17v4m-4 0h8',edit:'M4 15 16 3l5 5L9 20l-6 1zm10-10 5 5',
  pin:'M8 3h8l-1 7 4 4H5l4-4ZM12 14v8',
  doc:'M5 2h9l5 5v15H5zM13 2v6h6m-10 5h6m-6 4h4',plus:'M12 4v16M4 12h16'
@@ -286,10 +434,11 @@ function modal(title,html){
  sheet.querySelector('[autofocus]')?.focus();
 }
 function confirmAction(title,desc,command,label='确认'){
- modal(title,`<p>${esc(desc)}</p><div class="line">${btn('close','取消')}${btn(command,label,'danger')}</div>`);
+ modal(title,`<p>${esc(desc)}</p><div class="line confirm">${btn('close','取消')}${btn(command,label,'danger')}</div>`);
 }
+const devices={macos:'macOS',windows:'Windows',mobile:'iPhone · iOS',tablet:'iPadOS · 横屏',portrait:'iPadOS · 竖屏',web:'Web',tv:'电视',mini:'迷你窗口'};
 const state={
- page:'home',theme:'light',device:'desktop',fontScale:'14',skin:'standard',
+ page:'home',theme:'light',device:initialDevice(),fontScale:'14',skin:'standard',
  controlServerRunning:true,controlTab:'server',appsTab:'installed',activityTab:'tasks',
  settingsCat:'',detail:'',serverAutoStart:true,reduceMotion:false,quota:'6',launch:'home',networkDeny:true,
  policy:'ask',recovery:false,systemCache:64,role:'Observer',port:4173,allowed:'https://localhost',
@@ -397,22 +546,36 @@ state.apps.push({id:'foundation.books',version:'0.4.2',memLimitMB:160,cpuLimitPc
  permissions:[{cap:'storage.home.read',scope:'Books',state:'ask'}]});
 for(const app of state.apps){app.key=app.id.split('.')[1];app.cache=Math.round(app.sandboxMB*.2);app.name=names[app.key];}
 const appFor=k=>state.apps.find(a=>a.key===k);
-const devices={desktop:'桌面',tablet:'平板横屏',portrait:'平板竖屏',mobile:'手机',web:'Web',tv:'电视',mini:'迷你窗口'};
+function initialDevice(){
+ const preset=location.hash.slice(1);
+ if(Object.hasOwn(devices,preset))return preset;
+ const ua=navigator.userAgent;
+ if(/iPhone|iPod/.test(ua))return 'mobile';
+ if(/iPad/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1))return innerWidth>innerHeight?'tablet':'portrait';
+ if(/Windows/.test(ua))return 'windows';
+ if(/Macintosh/.test(ua))return 'macos';
+ return innerWidth<=600?'mobile':'web';
+}
+const onPhone=()=>state.device==='mobile';
+const touchLayout=()=>['mobile','tablet','portrait'].includes(state.device);
+const onApple=()=>state.device==='macos'||touchLayout();
+const modifier=()=>onApple()?'⌘':'Ctrl';
 const getEnvInfo=()=>({engine:'SpiderMonkey',renderer:state.device==='web'?'Web Preview':'GPUI',isWeb:state.device==='web',
- inputMode:state.device==='tv'?'遥控器':['tablet','portrait','mobile'].includes(state.device)?'触控':'键盘与指针',
+ inputMode:state.device==='tv'?'遥控器':touchLayout()?'触控':'键盘与指针',
  storageBackend:state.device==='web'?'OPFS / IndexedDB':'本地受控库'});
 let trail=['home'],cursor=0;
 function navigate(page,opts={}){
  if(page==='apps')state.appsTab='installed';
  if(appFor(page)?.removed){notify('请先在应用管理中重新安装');return;}
- if(page!==state.page){trail=trail.slice(0,cursor+1);trail.push(page);cursor++;}
+ if(!onPhone()&&page!==state.page){trail=trail.slice(0,cursor+1);trail.push(page);cursor++;}
+ if(onPhone()&&Object.hasOwn(sections,page))phoneRoot=page;
  Object.assign(state,opts);showPage(page);
 }
-function showPage(page){
+function showPage(page,saved={}){
  if(appFor(page)?.removed)page='apps';
  if(sheet.open)sheet.close();
  if(page!=='home')editing=false;
- Object.assign(state,{page,detail:'',settingsCat:''});
+ Object.assign(state,{page,detail:saved.detail||'',settingsCat:saved.settingsCat||''});
  if(appFor(page))launchApp(appFor(page));
  record('打开 '+names[page]);
  render(true);
@@ -423,46 +586,88 @@ function sectionOf(page){
  if(libraryKeys.includes(page))return 'apps';
  return page==='mcp'?'control':page;
 }
-function topbar(page){
- const current=sectionOf(page);
+// iPhone tabs remember their own screen. Desktop history spans sections.
+let phoneRoot='home';
+const phoneTabs=new Map();
+function selectTab(next){
+ const {page,detail,settingsCat}=state;
+ const again=phoneRoot===next;
+ phoneTabs.set(phoneRoot,{page,detail,settingsCat,top:$('#canvas-scroll').scrollTop});
+ phoneRoot=next;
+ const saved=!again&&phoneTabs.get(next);
+ if(!saved||appFor(saved.page)?.removed||appFor(saved.detail)?.removed)return navigate(next);
+ showPage(saved.page,saved);
+ $('#canvas-scroll').scrollTop=saved.top;
+}
+function switchDevice(next){
+ const wasPhone=onPhone();
+ state.device=next;
+ if(onPhone()!==wasPhone){
+   phoneRoot=sectionOf(state.page);
+   phoneTabs.clear();
+   trail=phoneRoot===state.page?[phoneRoot]:[phoneRoot,state.page];
+   cursor=trail.length-1;
+ }
+ sheet.close();render();
+}
+function navigation(page){
+ const current=onPhone()?phoneRoot:sectionOf(page);
+ const labels={home:'首页',apps:'应用',activity:'活动',control:'控制',settings:'设置'};
  const tabs=Object.entries(sections).map(([key,label])=>
-   `<button class="nav" data-op="go:${key}" ${key===current?'aria-current="page"':''}>${label}</button>`
+   `<button class="nav" data-op="go:${key}" ${key===current?'aria-current="page"':''}>${onPhone()||state.device==='windows'?icon(key):''}${onPhone()?labels[key]:label}</button>`
  ).join('');
- return `<header><div class="toolbar">
-   <div class="history">
-     <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" role="img" aria-label="Cavetto Platform Frame symbol">
+ return `<nav class="tabs" aria-label="主导航">${tabs}</nav>`;
+}
+function topbar(page){
+ const mode=state.device,win=mode==='windows';
+ const selectDevice=btn('devices',icon(onPhone()?'phone':'display')+`<span>${devices[mode]}</span>`,'plain preset',false,'预览设备 · '+devices[mode]);
+ const tools=`<div class="utilities">
+   ${btn('find',icon('search')+`<span>搜索</span><kbd>${modifier()} K</kbd>`,'search',false,'搜索页面')}
+   ${selectDevice}
+ </div>`;
+ if(onPhone()){
+   const parent=state.detail?'已安装':state.settingsCat?'设置':page==='books'&&reading?'书架':page!==phoneRoot?names[phoneRoot]:'';
+   const left=parent?btn('back',icon('back')+parent,'link',false,'返回'+parent):'';
+   const edit=page==='home'?link('arrange',editing?'完成':'编辑'):'';
+   return `<header><div class="toolbar">${left||edit}${tools}</div></header>`;
+ }
+ const disabled=cursor===0&&!state.detail&&!state.settingsCat;
+ const back=glyph('back',win?'arrow':'back','返回',disabled);
+ const forward=glyph('forward','next','前进',cursor===trail.length-1);
+ const brand=`<div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" role="img" aria-label="Cavetto Platform Frame symbol">
 <g transform="translate(0 0) scale(1)" fill-rule="nonzero"><path d="M120 7 C126 7 132 9 138 12 L204 45 C213 50 213 58 204 63 L130 100 C124 103 116 103 110 100 L36 63 C27 58 27 50 36 45 L102 12 C108 9 114 7 120 7 Z" fill="#829D89"/><path d="M61 78 C52 78 46 84 46 93 L46 139 C46 148 51 155 60 160 L108 185 C116 189 124 189 132 185 L194 153 C202 149 207 142 207 133 L207 121 C207 112 200 108 192 112 L125 147 C120 150 115 150 110 147 L80 131 C73 127 70 122 70 114 L70 93 C70 84 64 78 55 78 Z" fill="#272926"/></g>
-</svg><span>Cavetto</span></div>
-     ${glyph('back','back','返回',cursor===0&&!state.detail&&!state.settingsCat)}
-     ${glyph('forward','next','前进',cursor===trail.length-1)}
-   </div>
-   <nav class="tabs" aria-label="主导航">${tabs}</nav>
-   <div class="utilities">
-     ${btn('find',icon('search')+'<span>搜索</span><kbd>⌘ K</kbd>','search',false,'搜索页面')}
-     ${glyph('devices','display','预览设备 · '+devices[state.device])}
-   </div>
+</svg><span>Cavetto</span></div>`;
+ return `<header><div class="toolbar">
+   <div class="history">${win?back+brand:brand+back+forward}</div>
+   ${navigation(page)}
+   ${tools}
  </div></header>`;
 }
 function render(reset=false){
  const top=reset?0:$('#canvas-scroll')?.scrollTop||0;
  const last=document.activeElement?.dataset.op;
+ const fromTab=document.activeElement?.closest('nav');
  const p=state.page;
  document.documentElement.className=[state.theme,state.reduceMotion?'reduce':'',state.skin].join(' ');
  document.documentElement.style.fontSize=(state.device==='tv'?18:Number(state.fontScale))+'px';
  document.title=names[p]+' · Cavetto';
  screen.dataset.size=state.device;
+ document.documentElement.dataset.platform=state.device;
+ document.documentElement.toggleAttribute('data-touch',touchLayout());
  const content=({home,apps,activity,board,books,settings,control,mcp:mcpView}[p]||studio.view)();
  screen.innerHTML=`<div class="shell">
  ${topbar(p)}
  <div class="workspace"><main>
  <div id="canvas-scroll"><div class="canvas">
  ${state.recovery?item('安全恢复模式','已使用标准布局',btn('recover','退出恢复')):''}
- <div class="heading"><h1>${names[p]}</h1>${p==='home'?btn('arrange',icon('edit')+(editing?'完成':'编辑首页')):p==='mcp'?'<span class="badge">本地演示</span>':p==='control'?btn('go:mcp',icon('mcp')+'MCP'+icon('next')):''}</div>
+ <div class="heading"><h1>${config[state.settingsCat]||appFor(state.detail)?.name||names[p]}</h1>${p==='home'&&!onPhone()?btn('arrange',icon('edit')+(editing?'完成':'编辑首页')):p==='mcp'?'<span class="badge">本地演示</span>':p==='control'?btn('go:mcp',icon('mcp')+'MCP'+icon('next')):''}</div>
  ${content}</div></div></main>
- ${state.skin==='deck'&&!['board','home','mcp'].includes(p)&&!appFor('board').removed?`<section class="sidePanel">${homeBlock('board')}</section>`:''}</div></div>`;
+ ${state.skin==='deck'&&!['board','home','mcp'].includes(p)&&!appFor('board').removed?`<section class="sidePanel">${homeBlock('board')}</section>`:''}</div>${onPhone()?navigation(p):''}</div>`;
  studio.bindMovie();measure();
  $('#canvas-scroll').scrollTop=top;
- if(last&&(!reset||last.startsWith('go:')))screen.querySelector('[data-op="'+CSS.escape(last)+'"]')?.focus({preventScroll:true});
+ if(last&&(!reset||fromTab)){
+   screen.querySelector((fromTab?'nav ':'')+'[data-op="'+CSS.escape(last)+'"]')?.focus({preventScroll:true});
+ }
 }
 function search(q=''){
  const extra={images:'图片 照片 PNG 亮度 镜像',reader:'订阅 OPML RSS',files:'WebDAV 复制 上传 下载',video:'字幕 选择字幕 投屏',mcp:'工具 传输 日志 stdio HTTP',books:'电子书 书摘 书签',control:'Server RPC 调试 检查 回放',activity:'任务 回执 授权'};
@@ -514,7 +719,7 @@ const shelf=[
 ];
 let reading=null,lastBook=shelf[0],editing=false;
 const panelNames={resume:'继续阅读',board:'暂存板',dock:'常用应用',recent:'最近打开',news:'最新订阅',files:'文件列表',runtime:'运行概况'};
-const initialLayout=()=>['resume','board','dock','recent'].map(key=>({key,wide:['dock','recent'].includes(key)}));
+const initialLayout=()=>['dock','resume','board','recent'].map(key=>({key,wide:['dock','recent'].includes(key)}));
 let blocks=initialLayout();
 function homeBlock(key){
  const title=`<h2>${panelNames[key]}</h2>`;
@@ -526,7 +731,7 @@ function homeBlock(key){
  if(key==='board'&&appFor('board').removed)return list(entry('go:apps','管理暂存板应用'));
  if(key==='board')return `<section class="pinbox"><div class="spread">${title}${link('go:board','查看全部')}</div>
  ${notes.slice(0,3).map((n,i)=>entry('viewNote:'+i,'<b class="truncate">'+esc(n.title)+'</b>',n.kind,icon(n.pin?'pin':'doc'))).join('')||'<p class="empty">暂无条目</p>'}</section>`;
- if(key==='dock')return `<section class="stack">${title}<div class="dock">${libraryKeys.filter(k=>!appFor(k).removed).map(k=>btn('go:'+k,tile(k)+names[k],'quick')).join('')}</div></section>`;
+ if(key==='dock')return `<section class="stack">${title}<div class="dock">${libraryKeys.filter(k=>!appFor(k).removed).map(k=>btn('go:'+k,tile(k)+'<span>'+names[k]+'</span>','quick')).join('')}</div></section>`;
  if(key==='runtime')return list(item('运行中的应用',activeApps().length+' 个实例',link('go:apps','管理')));
  return studio.homeItems(key,title);
 }
@@ -536,7 +741,7 @@ function home(){
  ${btn('up:'+i,'上移','',!i)}${btn('down:'+i,'下移','',i===blocks.length-1)}
  ${btn('width:'+i,b.wide?'缩小':'放大')}${btn('visible:'+i,b.hidden?'显示':'隐藏')}
  ${btn('duplicate:'+i,'复制')}${btn('removeBlock:'+i,'移除','danger')}</div>`)).join(''));
- return `<div class="grid resume" id="modules">${blocks.filter(b=>!b.hidden).map(b=>`<div style="grid-column:${b.wide?'1 / -1':'auto'}">${homeBlock(b.key)}</div>`).join('')||'<p>点击「编辑首页」显示面板。</p>'}</div>`;
+ return `<div class="grid resume" id="modules">${blocks.filter(b=>!b.hidden).map(b=>`<div data-block="${b.key}" style="grid-column:${b.wide?'1 / -1':'auto'}">${homeBlock(b.key)}</div>`).join('')||'<p>点击「编辑首页」显示面板。</p>'}</div>`;
 }
 function layoutAction(op,arg){
  const i=Number(arg),b=blocks[i];
@@ -559,7 +764,7 @@ function books(){
  ${list(shelf.map((book,i)=>item(esc(book.title),`第 ${book.page+1} / ${book.pages.length} 页 · ${book.notes.length} 条书摘`,`<div class="line">${btn('book:'+i,'打开','primary')+btn('removeBook:'+i,'移除','danger')}</div>`,tile('books'))).join(''))}
  <p>支持 UTF-8 文本或 Markdown，最多 2 MiB。图书、书签和书摘仅在当前标签页保留。</p>`;
  const marked=b.marks.includes(b.page);
- return `<div class="spread">${link('shelf','‹ 书架')}<h2>${esc(b.title)}</h2>${btn('mark',marked?'取消书签':'添加书签')}</div>
+ return `<div class="spread">${onPhone()?'':link('shelf','‹ 书架')}<h2>${esc(b.title)}</h2>${btn('mark',marked?'取消书签':'添加书签')}</div>
  <article class="panel stack"><div class="prose" id="passage">${esc(b.pages[b.page])}</div>
  <div class="spread">${btn('prevPage','上一页','',!b.page)}<span>${b.page+1} / ${b.pages.length}</span>${btn('nextPage','下一页','',b.page===b.pages.length-1)}</div></article>
  <div class="line">${btn('excerpt','保存书摘','primary')}<small>选中文字可摘录片段，未选中则保存本页。</small></div>
@@ -688,7 +893,7 @@ function launchApp(app){
 }
 function apps(){
  const a=appFor(state.detail);
- if(a)return `<div class="spread">${link('appList','‹ 已安装')}<span class="badge">模拟管理</span></div>
+ if(a)return `<span class="badge">模拟管理</span>
  <section class="panel stack">
  ${item(a.name,a.id+' · v'+a.version,btn('instance:'+a.key,a.status==='running'?'挂起':'启动'),tile(a.key))}
  <pre>${esc(JSON.stringify(a.subject,null,2))}</pre>
@@ -701,7 +906,7 @@ function apps(){
  const content={
  installed:()=>list(state.apps.map(a=>item(a.name,a.removed?'已卸载':a.version+' · '+({idle:'空闲',running:'运行中',suspended:'已挂起'})[a.status],a.removed?btn('install:'+a.key,'重新安装'):`<div class="line">${btn('manage:'+a.key,'管理')}${btn('go:'+a.key,'打开','primary',false,'打开'+a.name)}</div>`,tile(a.key))).join('')),
  updates:()=>list(state.apps.filter(a=>!a.removed).map(a=>item(a.name,'Cavetto · '+(a.generations.some(g=>g.state==='staged')?'有已暂存的更新':'没有待处理更新'),btn('verify:'+a.key,'查看签名示例'),tile(a.key))).join('')),
- skins:()=>list(Object.entries({standard:'标准顶栏',deck:'双面板',focus:'大字聚焦'}).map(([k,title])=>item(title,k==='deck'?'宽屏时在工作区旁显示独立暂存板摘要':'保留应用数据与导航位置',btn('skin:'+k,state.skin===k?'正在使用':'使用','',state.skin===k||state.recovery))).join(''))
+ skins:()=>list(Object.entries({standard:'标准布局',deck:'双面板',focus:'大字聚焦'}).map(([k,title])=>item(title,k==='deck'?'宽屏时在工作区旁显示独立暂存板摘要':'保留应用数据与导航位置',btn('skin:'+k,state.skin===k?'正在使用':'使用','',state.skin===k||state.recovery))).join(''))
  };
  return seg('appsTab',{installed:'已安装',updates:'签名与更新',skins:'布局'},tab)+content[tab]();
 }
@@ -712,7 +917,6 @@ function appAction(op,k,index){
  const a=appFor(k),p=a?.permissions[index];
  switch(op){
  case 'manage':state.detail=k;break;
- case 'appList':state.detail='';break;
  case 'instance':if(a.status==='running')a.status='suspended';else launchApp(a);break;
  case 'activate':return confirmAction('切换应用代次？','现有代次授权会失效。','generation:'+k+':'+index,'切换');
  case 'generation':{
@@ -751,7 +955,7 @@ function settings(){
  general:()=>item('界面语言','简体中文 · 原型')+setting('起始页面','launch',{home:'首页',reader:'订阅阅读',board:'暂存板',files:'文件'},'选择后可预览启动位置')+item('启动预览',names[state.launch],btn('go:'+state.launch,'预览'))+item('默认应用','订阅阅读 · 文件 · 暂存板'),
  appearance:()=>item('外观','',seg('theme',{light:'浅色',dark:'深色'},state.theme))+setting('文字大小','fontScale',{13:'较小',14:'标准',16:'较大'})+
  item('减弱动态效果','同时遵循系统设置',sw('reduceMotion',state.reduceMotion,'减弱动态效果'))+
- item('输入方式',env.inputMode)+item('键盘快捷键','⌘ / Ctrl + K 搜索，⌘ / Ctrl + B 暂存板，⌘ / Ctrl + 1–5 切换页面，Esc 返回'),
+ item('输入方式',env.inputMode)+item('键盘快捷键',`${modifier()} K 搜索，${modifier()} B 暂存板，${modifier()} 1–5 切换页面，Esc 返回${state.device==='macos'?'，⌘ [ / ] 后退与前进，⌘ , 设置':state.device==='windows'?'，Alt + ← / → 后退与前进':''}`),
  runtime:()=>item('运行环境',env.engine+' · '+env.renderer+' · 模拟')+item('活跃应用',activeApps().map(a=>a.name).join('、')||'暂无')+
  setting('最大并发实例','quota',{2:'2 个',4:'4 个',6:'6 个',8:'8 个'},'超出上限时挂起最久未使用的应用')+
  item('总内存',activeApps().reduce((s,a)=>s+a.memMB,0)+' / 1024 MB')+item('CPU 用量',activeApps().reduce((s,a)=>s+a.cpuPct,0).toFixed(1)+'% / 75%'),
@@ -765,7 +969,7 @@ function settings(){
  item('安全恢复','使用标准外壳，保留本次会话的数据',btn('recover',state.recovery?'退出恢复':'进入恢复','',state.recovery))
  };
  if(!key)return list(Object.entries(config).map(([id,title],i)=>entry('category:'+id,title,'',tile(['settings','images','activity','board','files','control','apps'][i]))).join(''));
- return `<div class="line">${link('settingsHome','‹ 设置')}<h2>${config[key]}</h2></div>${list(sections[key]())}`;
+ return list(sections[key]());
 }
 const controlTabs={server:'Server',inspect:'平台与调试',runtime:'运行时',ui:'界面检查',logs:'追踪',replay:'录制与回放',fault:'故障测试'};
 let traces=[{at:clockTime(),event:'打开首页'}],recording=false,steps=[],step=0,remoteRole='',faultResult='';
@@ -794,7 +998,8 @@ function control(){
  ${select('fault',{timeout:'写入超时',lock:'写入锁冲突',network:'网络 503'},state.fault||'timeout','故障类型')}</div>
  ${btn('runFault','预览故障结果','primary',!live||!state.apps.some(a=>!a.removed))}<pre>${esc(faultResult||'尚未运行')}</pre></div>`
  };
- return seg('control',controlTabs,tab)+`<small>本地演示 · 不连接宿主或执行真实调试指令</small>`+contents[tab]();
+ const choices=onPhone()?select('controlTab',controlTabs,tab,'控制台功能'):seg('control',controlTabs,tab);
+ return choices+`<small>本地演示 · 不连接宿主或执行真实调试指令</small>`+contents[tab]();
 }
 function measure(){
  if($('#geometry'))$('#geometry').textContent=['.toolbar','.tabs','#canvas-scroll','.heading'].map(s=>{
@@ -1726,22 +1931,24 @@ function handle(op,arg,last){
  switch(op){
  case 'go':return navigate(arg);
  case 'back':
+   if(onPhone()&&state.page==='books'&&reading)return bookAction('shelf');
    if(state.detail||state.settingsCat){state.detail='';state.settingsCat='';return render(true);}
+   if(onPhone()){if(state.page!==phoneRoot)navigate(phoneRoot);return;}
    if(cursor>0)showPage(trail[--cursor]);return;
  case 'forward':if(cursor<trail.length-1)showPage(trail[++cursor]);return;
  case 'find':modal('搜索页面','<input type="search" id="searchPage" autofocus aria-label="搜索页面" placeholder="输入应用、功能或诊断方法"><div id="matches"></div>');search();return;
- case 'devices':return modal('预览设备',list(Object.entries(devices).map(([k,label])=>entry('device:'+k,label,k===state.device?'当前预设':'',icon('display'))).join(''))+'<small>独立交互原型，使用本机文件和模拟服务。刷新后重置。</small>');
- case 'device':state.device=arg;sheet.close();studio.resetDebug();return render();
+ case 'devices':return modal('预览设备',list(Object.entries(devices).map(([k,label])=>entry('device:'+k,label,k===state.device?'当前预设':'',icon(k==='mobile'?'phone':'display'))).join(''))+'<small>独立交互原型，使用本机文件和模拟服务。刷新后重置。</small>');
+ case 'device':return switchDevice(arg);
  case 'close':return sheet.close();
  case 'browse':return $('#'+arg).click();
  case 'rpc':sheet.close();return studio.inspect(arg);
  case 'appsTab':case 'theme':state[op]=arg;return render();
  case 'activity':state.activityTab=arg;return render();
- case 'category':case 'settingsHome':state.settingsCat=arg||'';return render(true);
+ case 'category':state.settingsCat=arg;return render(true);
  case 'control':state.controlTab=arg;return render();
  case 'book':case 'resume':case 'shelf':case 'removeBook':case 'dropBook':case 'mark':case 'prevPage':case 'nextPage':case 'page':case 'excerpt':case 'exportExcerpt':return bookAction(op,arg);
  case 'note':case 'paste':case 'viewNote':case 'pin':case 'removeNote':case 'dropNote':case 'save':case 'store':case 'stop':case 'receipt':case 'savedFile':return noteAction(op,arg,last);
- case 'manage':case 'instance':case 'appList':case 'activate':case 'generation':case 'verify':case 'cleanApp':case 'perm':case 'grant0':case 'grant1':case 'grant2':case 'uninstall':case 'retain':case 'erase':case 'install':case 'skin':return appAction(op,arg,last);
+ case 'manage':case 'instance':case 'activate':case 'generation':case 'verify':case 'cleanApp':case 'perm':case 'grant0':case 'grant1':case 'grant2':case 'uninstall':case 'retain':case 'erase':case 'install':case 'skin':return appAction(op,arg,last);
  case 'recent':return studio.recent(arg,Number(last));
  default:if(systemAction(op,arg)===false)mcpAction(op,arg);
  }
@@ -1751,6 +1958,10 @@ document.addEventListener('click',e=>{
  if(!el)return;
  const [op,arg,last]=el.dataset.op.split(':');
  if(!['go','record','stepBack','stepNext','saveSteps','log','tool','source','freeze','ping','probe'].includes(op)&&state.page!=='mcp')record(names[state.page]+' · '+op);
+ if(onPhone()&&op==='go'){
+   if(el.closest('nav'))return selectTab(arg);
+   if(el.closest('#matches'))phoneRoot=sectionOf(arg);
+ }
  handle(op,arg,last);
 });
 screen.addEventListener('toggle',e=>{if(!e.target.isConnected)return;if(e.target.id==='catalog')adapter.expanded=e.target.open;if(e.target.id==='connection')adapter.connection=e.target.open;},true);
@@ -1806,11 +2017,20 @@ document.addEventListener('keydown',e=>{
    if(state.page==='books'&&reading)return bookAction('shelf');
    return handle('back');
  }
- if(e.ctrlKey||e.metaKey){
+ if(!e.target.matches('input,textarea,select,[contenteditable]')){
+   if(state.device==='windows'&&e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)){
+     e.preventDefault();return handle(e.key==='ArrowLeft'?'back':'forward');
+   }
+   if(state.device==='macos'&&e.metaKey&&['[',']',','].includes(e.key)){
+     e.preventDefault();
+     return e.key===','?navigate('settings'):handle(e.key==='['?'back':'forward');
+   }
+ }
+ if(onApple()?e.metaKey:state.device==='windows'?e.ctrlKey:e.ctrlKey||e.metaKey){
    const key=e.key.toLowerCase();
    if(key==='k'){e.preventDefault();return handle('find');}
    if(key==='b'){e.preventDefault();return navigate('board');}
-   if(/^[1-5]$/.test(key)){e.preventDefault();return navigate(Object.keys(sections)[Number(key)-1]);}
+   if(/^[1-5]$/.test(key)){e.preventDefault();return (onPhone()?selectTab:navigate)(Object.keys(sections)[Number(key)-1]);}
  }
  if(state.device==='tv'&&e.key.startsWith('Arrow')&&!e.target.matches('input,textarea,select,video')){
    const targets=[...screen.querySelectorAll('button:enabled,select,input,summary,textarea')].filter(t=>t.getClientRects().length);

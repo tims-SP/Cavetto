@@ -4723,7 +4723,7 @@
       ],
       "navigation": {
         "name": "MCP 适配、本地标准输入输出与远程流式 HTTP",
-        "entry": "本地 stdio 与远程 Streamable HTTP。PR #167 原型在 Control → MCP 独立页面展示工具目录、模拟连接与本地日志"
+        "entry": "本地 stdio 与远程 Streamable HTTP。PR #167 原型从桌面顶栏 Control 或 iPhone 底部「控制」进入 MCP 独立页，查看工具目录、模拟连接与本地日志"
       }
     },
     {

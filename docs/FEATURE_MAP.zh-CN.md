@@ -127,7 +127,7 @@
     - [版本化开发协议](#ftr-ifc-001) · 开发客户端与运行时通信
   - Agent & Developer Entrypoints
     - [cavetto-dev 命令行](#ftr-ifc-002) · cavetto-dev
-    - [MCP 适配、本地标准输入输出与远程流式 HTTP](#ftr-ifc-003) · 本地 stdio 与远程 Streamable HTTP。PR #167 原型在 Control → MCP 独立页面展示工具目录、模拟连接与本地日志
+    - [MCP 适配、本地标准输入输出与远程流式 HTTP](#ftr-ifc-003) · 本地 stdio 与远程 Streamable HTTP。PR #167 原型从桌面顶栏 Control 或 iPhone 底部「控制」进入 MCP 独立页，查看工具目录、模拟连接与本地日志
     - [Rust 与 TypeScript 测试 SDK](#ftr-ifc-004) · Rust 与 TypeScript 测试客户端
     - [命令行、MCP 和测试 SDK 动效工具](#ftr-ifc-007) · cavetto-dev motion
   - Cloud Diagnostics
@@ -1262,7 +1262,7 @@ cavetto-dev CLI — cavetto-dev CLI for native debugging, inspection, interactio
 
 MCP Adapter & Streamable HTTP Remote Endpoint — Authenticated MCP adapter over shared Runtime and leases including authorized target development execution and long-job control.
 
-- 入口　本地 stdio 与远程 Streamable HTTP。PR #167 原型在 Control → MCP 独立页面展示工具目录、模拟连接与本地日志
+- 入口　本地 stdio 与远程 Streamable HTTP。PR #167 原型从桌面顶栏 Control 或 iPhone 底部「控制」进入 MCP 独立页，查看工具目录、模拟连接与本地日志
 - 上级　[Developer Interface](../docs/product/domains/developer-interface.md) → Agent & Developer Entrypoints
 - 别名　MCP Adapter · Remote MCP Endpoint · MCP 接口 · MCP 日志 · MCP 工具目录
 - 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)

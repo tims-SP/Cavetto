@@ -249,3 +249,93 @@ class Prototype(unittest.TestCase):
         self.click("go:activity")
         self.click("activity:audit")
         expect(page.locator("main")).to_contain_text("代次变更")
+
+    def preview(self, device):
+        self.click("devices")
+        self.click("device:" + device)
+        expect(self.page.locator("#device-frame")).to_have_attribute("data-size", device)
+
+    def test_iphone_tab_state_and_local_back(self):
+        page = self.page
+        self.preview("mobile")
+        expect(page.locator("header nav, [data-op=forward]")).to_have_count(0)
+        tabs = page.locator("nav button")
+        expect(tabs).to_have_text(["首页", "应用", "活动", "控制", "设置"])
+        for width in (390, 320):
+            page.set_viewport_size({"width": width, "height": 750})
+            self.assertTrue(tabs.evaluate_all("""items => items.every(t => {
+                const r = t.getBoundingClientRect();
+                return r.width >= 44 && r.height >= 44 && r.bottom <= innerHeight &&
+                       r.top >= document.querySelector('main').getBoundingClientRect().bottom;
+            })"""))
+        self.click("go:control")
+        page.get_by_label("控制台功能").select_option("ui")
+        expect(page.locator("#geometry")).to_contain_text(".tabs")
+        self.click("go:mcp")
+        self.click("ping")
+        expect(page.locator(".logrow").first).to_be_visible()
+        self.click("go:settings")
+        self.click("category:appearance")
+        self.click("theme:dark")
+        page.locator('[data-option="fontScale"]').select_option("16")
+        self.click("go:control")
+        expect(page.locator("h1")).to_have_text("MCP")
+        stamp = page.locator(".logrow .num").first
+        self.assertTrue(stamp.evaluate("el => el.scrollWidth <= el.clientWidth"))
+        self.click("back")
+        expect(page.locator("#geometry")).to_be_visible()
+        expect(page.locator("[data-op=back]")).to_have_count(0)
+        self.click("go:settings")
+        expect(page.locator("h1")).to_have_text("外观与交互")
+        self.click("back")
+        expect(page.locator("h1")).to_have_text("设置")
+        self.click("go:home")
+        self.click("go:books")
+        self.click("book:0")
+        self.click("back")
+        expect(page.locator("#bookFile")).to_have_count(1)
+        self.click("back")
+        expect(page.locator("#modules")).to_be_visible()
+
+    def test_macos_and_windows_commands(self):
+        page = self.page
+        self.preview("macos")
+        expect(page.locator("header kbd")).to_have_text("⌘ K")
+        page.keyboard.press("Meta+,")
+        expect(page.locator("h1")).to_have_text("设置")
+        page.keyboard.press("Meta+[")
+        expect(page.locator("#modules")).to_be_visible()
+        page.keyboard.press("Meta+]")
+        self.click("category:appearance")
+        page.keyboard.press("Meta+k")
+        expect(page.locator("#searchPage")).to_be_focused()
+        page.keyboard.press("Escape")
+        self.preview("windows")
+        expect(page.locator("header kbd")).to_have_text("Ctrl K")
+        expect(page.locator("header [data-op=forward]")).to_have_count(0)
+        page.keyboard.press("Alt+ArrowLeft")
+        expect(page.locator("h1")).to_have_text("设置")
+        self.click("go:control")
+        self.click("go:mcp")
+        page.keyboard.press("Alt+ArrowLeft")
+        expect(page.locator("h1")).to_have_text("开发控制台")
+        page.keyboard.press("Alt+ArrowRight")
+        expect(page.locator("h1")).to_have_text("MCP")
+        page.keyboard.press("Control+k")
+        expect(page.locator("#searchPage")).to_be_focused()
+
+    def test_platform_detection_and_desktop_resize(self):
+        for ua, device in (("iPhone", "mobile"), ("Macintosh", "macos"), ("Windows NT", "windows")):
+            with self.subTest(device=device):
+                page = self.browser.new_page(user_agent=ua, viewport={"width": 390, "height": 844})
+                self.addCleanup(page.close)
+                page.set_content(HTML.read_text(encoding="utf-8"))
+                expect(page.locator("#device-frame")).to_have_attribute("data-size", device)
+                expect(page.locator("header nav")).to_have_count(0 if device == "mobile" else 1)
+                for width in (320, 768, 1160, 1366):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    expect(page.locator("nav")).to_have_count(1)
+                    self.assertTrue(page.locator("nav button").evaluate_all("""tabs => tabs.every(t => {
+                        const box = t.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && t.scrollWidth <= t.clientWidth + 1;
+                    })"""), (device, width))
