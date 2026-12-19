@@ -11,7 +11,7 @@ use cavetto_scene_mutation::{
 use parking_lot::{Condvar, Mutex};
 use rune::{col, AppHandle, AppSpec, Cx, El};
 use serde_json::{json, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{mpsc::Sender, Arc};
 use wasm_bindgen::prelude::*;
@@ -28,11 +28,17 @@ extern "C" {
 
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
 
+#[derive(Default)]
+struct Draw {
+    effects: [usize; 3],
+    render_path: Value,
+}
+
 pub(super) struct Page {
     shared: Shared,
     surfaces: RefCell<WebSurfaces>,
     app: AppHandle<RuneView>,
-    effects: Rc<Cell<[usize; 3]>>,
+    last_draw: Rc<RefCell<Draw>>,
     pub(super) motion: Arc<Mutex<MotionDomain>>,
 }
 
@@ -155,8 +161,8 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     let state = RuneView::new(shared.clone(), Arc::new(BrowserInput));
     let motion = state.motion();
     let frames = shared.clone();
-    let effects = Rc::new(Cell::new([0; 3]));
-    let painted = effects.clone();
+    let last_draw = Rc::new(RefCell::new(Draw::default()));
+    let painted = last_draw.clone();
     let mut spec = AppSpec::without_init("Cavetto Web Preview", (width, height), preview);
     spec.setup = Some(RuneView::setup);
     spec.poll = Some(|state, _, tx| state.poll(tx));
@@ -182,13 +188,16 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
                     !host.painted_bounds.is_empty(),
                 )
             };
-            painted.set(runtime.state.drawn_effects());
+            painted.replace(Draw {
+                effects: runtime.state.drawn_effects(),
+                render_path: runtime.state.render_path(),
+            });
             // The callback may request a snapshot, so release all locks first.
             js_on_frame_drawn(frame, revision, visible);
         });
     PAGE.replace(Some(Rc::new(Page {
         app: app.handle(),
-        effects,
+        last_draw,
         shared,
         motion,
         surfaces: RefCell::default(),
@@ -363,9 +372,11 @@ pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
     });
     let host = runtime.shared.0.lock();
     let frame = host.frame_seq;
-    let [content, backdrop, group] = runtime.effects.get();
+    let draw = runtime.last_draw.borrow();
+    let [content, backdrop, group] = draw.effects;
     Ok(
         json!({"ok":true,"backend":"rune","drawn_frames":frame,"memory":memory,
+              "render_path":draw.render_path,
               "generation":host.painted_generation,"revision":host.painted_scene_rev,
               "visible_scene_nodes":host.painted_bounds.len(),
               "drawn_content_blur_nodes":content,
