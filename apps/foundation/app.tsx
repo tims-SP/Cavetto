@@ -59,3 +59,43 @@ export function Action(props: {
     </button>
   );
 }
+
+
+export interface ShellNavigation {
+  selected: string;
+  status?: string;
+  unavailable?: readonly string[];
+  disabled?: readonly string[];
+}
+
+export interface DestinationProps {
+  name: string;
+  label: string;
+  state: ShellNavigation;
+  request: (action: string, data?: Record<string, unknown>) => void;
+}
+
+export function DestinationAction(props: DestinationProps) {
+  const operation = () => {
+    if (props.state.unavailable?.includes(props.name)) return "install_bundled";
+    if (props.state.disabled?.includes(props.name)) return "enable_bundled";
+    return undefined;
+  };
+  const label = () => {
+    switch (operation()) {
+      case "install_bundled": return `Install ${props.label}`;
+      case "enable_bundled": return `Enable ${props.label}`;
+      default: return props.label;
+    }
+  };
+  const activate = () => {
+    const method = operation();
+    if (method) props.request(method, { app: props.name });
+    else props.request(props.name);
+  };
+  return (
+    <Action id={`nav-${props.name}`} primary={props.state.selected === props.name} onClick={activate}>
+      {label()}
+    </Action>
+  );
+}
