@@ -119,6 +119,35 @@ def validate_measurements(cell: dict, path: Path) -> None:
         count(replay, "replays")
 
 
+def validate_android_smoke(cell: dict) -> None:
+    """Keep non-debuggable launch evidence separate from the controlled test session."""
+    smoke = cell.get("os_smoke")
+    release = smoke.get("release_smoke") if isinstance(smoke, dict) else None
+    key = cell_key(cell)
+    if not isinstance(release, dict) or release.get("apk_variant") != "release" or smoke.get("apk_variant") != "debug":
+        raise ValueError(f"{key}: expected separate release and debug APK evidence")
+    library = release.get("library_sha256")
+    if (not isinstance(library, str) or not re.fullmatch(r"[0-9a-f]{64}", library)
+            or library != smoke.get("library_sha256")):
+        raise ValueError(f"{key}: Android APK native library hashes must match")
+    if (not all(release.get(k) is True for k in ("run_as_denied", "focused", "draw"))
+            or type(release.get("pid")) is not int or release["pid"] <= 0):
+        raise ValueError(f"{key}: missing non-debuggable release launch and drawing proof")
+    for variant in (release, smoke):
+        png = variant.get("screenshot")
+        if (not isinstance(png, dict) or not isinstance(png.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", png["sha256"])
+                or type(png.get("width")) is not int or png["width"] < 400
+                or type(png.get("height")) is not int or png["height"] < 600
+                or not positive(png.get("max_stddev")) or png["max_stddev"] <= 1):
+            raise ValueError(f"{key}: invalid {variant['apk_variant']} screenshot evidence")
+    tap = smoke.get("real_input_tap")
+    if (not isinstance(tap, list) or len(tap) != 2
+            or not all(type(value) is int and 0 <= value < smoke["screenshot"][axis]
+                       for value, axis in zip(tap, ("width", "height")))):
+        raise ValueError(f"{key}: missing in-bounds Android input")
+
+
 def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gate: bool) -> None:
     matrix = json.loads(Path(__file__).with_name("matrix_spec.json").read_text(encoding="utf-8"))
     targets = {(t["os"], t["arch"]): t["gpui_backend"] for t in matrix["targets"]
@@ -142,6 +171,8 @@ def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gat
                 raise ValueError(f"{cell_key(cell)}: CI requires first_frame_ms")
             if platform == "web" and (cell.get("browser") != "chromium" or cell.get("coop_coep") is not True):
                 raise ValueError(f"{cell_key(cell)}: missing isolated Chromium proof")
+            if platform == "android" and cell["mode"] == "full":
+                validate_android_smoke(cell)
             if cell["mode"] == "full" and cell["framework"] == "solid":
                 replay = cell.get("scenario_replay") or {}
                 min_replays = 5 if platform == "web" else 20

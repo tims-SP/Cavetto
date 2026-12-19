@@ -152,6 +152,27 @@ class TestCollectStandardBaseline(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "required full"):
             self.collect(*cells[:2], dict(cells[2], browser="firefox"), strict=True, expected=["web"])
 
+    def test_android_ci_separates_release_launch_from_debug_control(self):
+        sample = {"width": 1920, "height": 1200, "max_stddev": 11.5, "sha256": "c" * 64}
+        release = {"apk_variant": "release", "library_sha256": "b" * 64, "pid": 321, "focused": True,
+                   "run_as_denied": True, "draw": True, "screenshot": sample}
+        smoke = {"apk_variant": "debug", "library_sha256": "b" * 64, "release_smoke": release,
+                 "real_input_tap": [150, 80], "screenshot": sample}
+        cell = dict(make_cell("android", framework="uikit"), db5_backend="mobile_sandbox_sqlite",
+                    commit_sha="a" * 40, ci_run_id="200", first_frame_ms=33.2)
+        self.collect(dict(cell, os_smoke=smoke), strict=True)
+        for bad in (None, {}, dict(smoke, apk_variant="release"), dict(smoke, library_sha256="d" * 64),
+                    dict(smoke, release_smoke=dict(release, run_as_denied=False)),
+                    dict(smoke, release_smoke=dict(release, focused=1)),
+                    dict(smoke, release_smoke=dict(release, draw=False)),
+                    dict(smoke, release_smoke=dict(release, screenshot=dict(sample, max_stddev=0))),
+                    dict(smoke, screenshot=dict(sample, sha256="missing")),
+                    dict(smoke, real_input_tap=[1920, 50]), dict(smoke, real_input_tap=[1, -1])):
+            with self.subTest(smoke=bad), self.assertRaises(ValueError):
+                self.collect(dict(cell, os_smoke=bad), strict=True)
+        # Earlier reports remain available for historical comparisons.
+        self.collect(cell, strict=False)
+
     def test_historical_baseline_is_still_comparable_without_claiming_provenance(self):
         baseline = ROOT / "benchmarks/results/standard-baseline.json"
         raw = json.loads(baseline.read_text())

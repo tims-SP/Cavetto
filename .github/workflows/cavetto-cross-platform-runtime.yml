@@ -421,6 +421,9 @@ jobs:
             --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite || {
               echo "Preserving attempt-1 Android failure evidence before recovery retry..."
               cp results/android-e2e/emulator.log results/android-e2e/attempt1-emulator.log 2>/dev/null || true
+              for f in results/android-e2e/android-*.png; do
+                [ -f "$f" ] && cp "$f" "${f%.png}.attempt1.png" || true
+              done
               for f in results/android-e2e/android-*.log; do
                 [ -f "$f" ] && cp "$f" "${f%.log}.attempt1.log" || true
               done
@@ -460,6 +463,12 @@ jobs:
           name: cavetto-android-e2e-logs
           path: results/android-e2e/
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-android-drawing-evidence
+          path: results/android-e2e/android-*.png
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
