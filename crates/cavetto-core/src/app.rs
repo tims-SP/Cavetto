@@ -240,6 +240,7 @@ impl Core {
     /// # Errors
     /// Fails if the host profile is redirected, unavailable or already leased.
     pub fn open_apps(root: &Path) -> Result<Self> {
+        crate::install::private_dir(root)?;
         let base = root.join("installed-apps");
         crate::install::private_dir(&base)?;
         let spaces = StorageSpaces::unified(&base);

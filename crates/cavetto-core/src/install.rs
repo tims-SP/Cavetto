@@ -173,7 +173,14 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
 // A crash before it leaves the old selection plus disposable staging files.
 fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = dir.join(".pending");
-    let mut file = File::create(&tmp)?;
+    // A crash may leave a staging entry. Unlink only its name. Creating
+    // exclusively avoids truncating a linked user file on the next commit.
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut file = File::create_new(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
@@ -228,7 +235,9 @@ impl Record {
                 }
                 // Accept complete legacy records. New records also detect valid
                 // JSON altered by accidental corruption (not authentication).
-                if (json.get("format").is_some() || json.get("checksum").is_some())
+                if (record.latest.signed_app()
+                    || json.get("format").is_some()
+                    || json.get("checksum").is_some())
                     && (json["format"] != 1
                         || json["checksum"] != digest(&serde_json::to_vec(&record).map_err(err)?))
                 {
@@ -263,6 +272,15 @@ impl Record {
                         .is_some_and(|r| record.data != DataState::Owned(r.schema))
                 {
                     return Err("invalid installation metadata".into());
+                }
+                if record.latest.signed_app() {
+                    for id in [record.business, record.previous_business]
+                        .into_iter()
+                        .flatten()
+                    {
+                        private_dir(&migration::path(data_root, Some(id)).join("storage"))
+                            .map_err(err)?;
+                    }
                 }
                 Ok(Some(record))
             }
@@ -723,9 +741,15 @@ impl InstallStore {
             record.business = record.previous_business.take();
             record.data = DataState::Owned(previous.schema);
         }
-        previous.verify(&dir)?;
-        if record.latest.signed_app() && record.health != Health::Stable {
-            record.business = record.previous_business.take();
+        if record.latest.signed_app() {
+            previous
+                .verified_app(&dir, app, &record.publisher)
+                .map_err(err)?;
+            if record.health != Health::Stable {
+                record.business = record.previous_business.take();
+            }
+        } else {
+            previous.verify(&dir)?;
         }
         record.active = Some(previous);
         record.health = Health::Stable;

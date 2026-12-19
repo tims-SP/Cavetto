@@ -64,15 +64,7 @@ impl InstallStore {
         let release = record
             .active
             .ok_or(AppError::Invalid("app is not installed"))?;
-        let key = release
-            .publisher_key
-            .ok_or(AppError::Invalid("no trusted publisher key for this app"))?;
-        let bytes = release.verify(&dir).map_err(AppError::Store)?;
-        let info = app::verify(&bytes, &key)?;
-        if info.id != id || info.version != release.version || info.publisher != record.publisher {
-            return Err(AppError::Invalid("installed package identity mismatch"));
-        }
-        Ok(info)
+        release.verified_app(&dir, id, &record.publisher)
     }
 
     pub(crate) fn start_app(&mut self, app: &str) -> Result<(Arc<AppLease>, bool)> {
@@ -102,5 +94,26 @@ impl InstallStore {
             Health::Activating => self.confirm_activation(&lease.id).map_err(AppError::Store),
             Health::Pending => Err(AppError::Invalid("app launch has not begun")),
         }
+    }
+}
+
+impl Revision {
+    // A rollback changes which bytes are executable, even when no new
+    // network transfer occurs. Recheck the same local pin as for inspection.
+    pub(super) fn verified_app(
+        &self,
+        dir: &std::path::Path,
+        id: &str,
+        publisher: &str,
+    ) -> Result<AppInfo> {
+        let key = self
+            .publisher_key
+            .ok_or(AppError::Invalid("no trusted publisher key for this app"))?;
+        let bytes = self.verify(dir).map_err(AppError::Store)?;
+        let info = app::verify(&bytes, &key)?;
+        if info.id != id || info.version != self.version || info.publisher != publisher {
+            return Err(AppError::Invalid("installed package identity mismatch"));
+        }
+        Ok(info)
     }
 }

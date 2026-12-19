@@ -597,3 +597,64 @@ fn even_valid_signatures_cannot_authorize_conflicting_envelopes_or_new_capabilit
         assert!(app::verify(&package, &publisher.public).is_err(), "{field}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn redirects_at_profile_storage_or_staging_cannot_overwrite_user_files() {
+    use std::os::unix::fs::symlink;
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let destination = tempdir().unwrap();
+    let profile = root.path().join("redirect");
+    symlink(destination.path(), &profile).unwrap();
+    assert!(Core::open_apps(&profile).is_err());
+    assert!(fs::read_dir(destination.path()).unwrap().next().is_none());
+
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let sandbox = installed.sandbox_dir.clone();
+    drop(installed);
+    let private = destination.path().join("user.txt");
+    fs::write(&private, b"user data").unwrap();
+    let dir = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()));
+    symlink(&private, dir.join(".pending")).unwrap();
+    core.set_app_enabled(ID, false).unwrap();
+    core.set_app_enabled(ID, true).unwrap();
+    assert_eq!(fs::read(&private).unwrap(), b"user data");
+    symlink(destination.path(), sandbox.join("storage")).unwrap();
+    assert!(core.begin_trusted_app(ID).is_err());
+    assert!(core
+        .uninstall_tiered(ID, UninstallLevel::DeleteAppData)
+        .is_err());
+    assert_eq!(fs::read(private).unwrap(), b"user data");
+}
+
+#[test]
+fn signed_metadata_cannot_fall_back_to_a_legacy_unchecked_record() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let path = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("record.json");
+    drop(core);
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let fields = metadata.as_object_mut().unwrap();
+    fields.remove("format");
+    fields.remove("checksum");
+    fields.insert("health".into(), json!("Stable"));
+    fs::write(path, metadata.to_string()).unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert!(core.install_status(ID).is_err());
+    assert!(core.begin_trusted_app(ID).is_err());
+}
