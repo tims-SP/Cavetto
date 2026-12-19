@@ -20,13 +20,16 @@ async function main() {
   if (!endpoint) {
     throw new Error("Usage: run-ts.mjs tests/ts/run-live-intervention-and-replay-e2e.ts --endpoint <url> [--token <tok>] [--bundle <path>] [--out <path>]");
   }
-  const token = getArg(argv, "--token", "local-dev-token")!;
+  const token = getArg(argv, "--token");
+  if (argv.includes("--token") && (!token || token.startsWith("--"))) {
+    throw new Error("Missing --token value. Prefer CAVETTO_DEV_RUNTIME_TOKEN");
+  }
   const bundlePath = getArg(argv, "--bundle", "dist/settings-redux.debug.js")!;
   const outPath = getArg(argv, "--out");
 
   const client = new CavettoTestSdkClient({
     endpoint,
-    token,
+    ...(token === null ? {} : { token }),
     principalId: "live-e2e-sdk",
     allowSelfSignedLoopback: true,
   });

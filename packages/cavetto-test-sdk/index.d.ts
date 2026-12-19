@@ -67,11 +67,13 @@ export declare function computeLatencyStats(samplesUs: number[]): LatencyStats;
 
 export declare class CavettoTestSdkClient {
   endpoint: string;
+  /** Active credential. Do not log it or store it in test artifacts. */
   token: string;
   principalId: string;
   leaseEpoch: number | null;
   allowSelfSignedLoopback: boolean;
 
+  /** Uses CAVETTO_DEV_RUNTIME_TOKEN when token is omitted. Throws if neither supplies a credential. */
   constructor(opts?: {
     endpoint?: string;
     token?: string;

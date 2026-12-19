@@ -5,8 +5,12 @@
  */
 import assert from "node:assert/strict";
 import http from "node:http";
+import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import { CavettoTestSdkClient as TsClient } from "../../packages/cavetto-test-sdk/src/index.ts";
 import { CavettoTestSdkClient as MjsClient } from "../../packages/cavetto-test-sdk/index.mjs";
+
+const testToken = randomUUID();
 
 type RpcCallRecord = { method: string; params: Record<string, unknown> };
 
@@ -34,7 +38,54 @@ async function withMockRpcServer(
   }
 }
 
+async function testAuthentication(ClientCtor: typeof TsClient) {
+  const original = process.env.CAVETTO_DEV_RUNTIME_TOKEN;
+  const envToken = randomUUID();
+  let expected: string = envToken;
+  let status = 200;
+  let requests = 0;
+  const server = http.createServer((request, response) => {
+    requests++;
+    request.resume();
+    const authenticated = request.headers.authorization === "Bearer " + expected;
+    response.writeHead(authenticated ? status : 403);
+    response.end(status === 200 ? JSON.stringify({ ok: authenticated }) : request.headers.authorization);
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const endpoint = "http://127.0.0.1:" + address.port;
+  try {
+    delete process.env.CAVETTO_DEV_RUNTIME_TOKEN;
+    assert.throws(() => new ClientCtor({ endpoint }), /CAVETTO_DEV_RUNTIME_TOKEN/);
+    process.env.CAVETTO_DEV_RUNTIME_TOKEN = envToken;
+    for (const invalid of ["", " ", "x\r\ny", "x".repeat(1025), "密"]) {
+      assert.throws(() => new ClientCtor({ endpoint, token: invalid }), /CAVETTO_DEV_RUNTIME_TOKEN/);
+    }
+    assert.equal(requests, 0);
+    const inherited = new ClientCtor({ endpoint });
+    assert(!JSON.stringify(inherited).includes(envToken));
+    assert(!inspect(inherited).includes(envToken));
+    assert((await inherited.status()).ok);
+    expected = testToken;
+    const explicit = new ClientCtor({ endpoint, token: testToken });
+    assert((await explicit.status()).ok);
+    status = 401;
+    await assert.rejects(explicit.status(), (error: unknown) =>
+      error instanceof Error && error.message.includes("HTTP 401") && !error.message.includes(testToken));
+    status = 201;
+    await assert.rejects(explicit.status(), (error: unknown) =>
+      error instanceof Error && error.message.includes("Invalid JSON") && !error.message.includes(testToken));
+    assert.equal(requests, 4);
+  } finally {
+    if (original === undefined) delete process.env.CAVETTO_DEV_RUNTIME_TOKEN;
+    else process.env.CAVETTO_DEV_RUNTIME_TOKEN = original;
+    server.close();
+  }
+}
+
 async function testClient(label: string, ClientCtor: typeof TsClient) {
+  await testAuthentication(ClientCtor);
   // 1. Passing run verifies suiteId, label, runId, passed: true
   const calls: RpcCallRecord[] = [];
   await withMockRpcServer(
@@ -66,7 +117,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       return { ok: false, error: { code: "UNKNOWN", message: method } };
     },
     async (endpoint) => {
-      const client = new ClientCtor({ endpoint });
+      const client = new ClientCtor({ endpoint, token: testToken });
       const res = await client.runDebugFirstTest({ suiteName: "s1", testName: "t1" }, async ({ step }) => {
         await step("alpha", async () => 42);
       });
@@ -88,7 +139,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       return { ok: true, data: {} };
     },
     async (endpoint) => {
-      const client = new ClientCtor({ endpoint });
+      const client = new ClientCtor({ endpoint, token: testToken });
       await assert.rejects(
         () =>
           client.runDebugFirstTest({ suiteName: "s2", testName: "t2" }, async ({ step }) => {
@@ -115,7 +166,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       return { ok: true, data: {} };
     },
     async (endpoint) => {
-      const client = new ClientCtor({ endpoint });
+      const client = new ClientCtor({ endpoint, token: testToken });
       await assert.rejects(
         () =>
           client.runDebugFirstTest({ suiteName: "s3", testName: "t3" }, async ({ step }) => {
@@ -141,7 +192,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       return { ok: true, data: {} };
     },
     async (endpoint) => {
-      const client = new ClientCtor({ endpoint });
+      const client = new ClientCtor({ endpoint, token: testToken });
       await assert.rejects(
         () =>
           client.runDebugFirstTest({ suiteName: "s4", testName: "t4" }, async ({ step }) => {
@@ -163,7 +214,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       return { ok: false, error: { code: "METHOD_NOT_FOUND", message: method } };
     },
     async (endpoint) => {
-      const client = new ClientCtor({ endpoint });
+      const client = new ClientCtor({ endpoint, token: testToken });
       assert.equal((await client.act("save-btn", "click")).ok, true);
       assert.equal((await client.actAt([25, 35], "click")).ok, true);
       assert.equal((await client.invoke("save-btn", "click")).ok, true);

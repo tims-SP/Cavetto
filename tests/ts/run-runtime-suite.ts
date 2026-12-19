@@ -35,7 +35,10 @@ async function main() {
   if (!endpoint) {
     throw new Error("Usage: run-ts.mjs tests/ts/run-runtime-suite.ts --endpoint <url> --framework <solid|uikit> [options]");
   }
-  const token = getArg(argv, "--token", "local-dev-token")!;
+  const token = getArg(argv, "--token");
+  if (argv.includes("--token") && (!token || token.startsWith("--"))) {
+    throw new Error("Missing --token value. Prefer CAVETTO_DEV_RUNTIME_TOKEN");
+  }
   const framework = getArg(argv, "--framework", "solid")!;
   const mode = getArg(argv, "--mode", "full")!;
   const platformName = getArg(argv, "--platform", process.platform)!;
@@ -62,7 +65,7 @@ interface TraceData { events?: unknown[] }
 
   const sdk = new CavettoTestSdkClient({
     endpoint,
-    token,
+    ...(token === null ? {} : { token }),
     principalId: `ts-suite-${platformName}-${framework}`,
   });
 
