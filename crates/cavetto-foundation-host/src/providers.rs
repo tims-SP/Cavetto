@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{Cursor, Read},
+    io::Cursor,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -52,38 +52,11 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
 }
 
 fn open_regular(path: &Path, limit: u64) -> Result<File, String> {
-    let meta = fs::symlink_metadata(path).map_err(err_msg)?;
-    if !meta.is_file() {
-        return Err("select a regular library file".into());
-    }
-    if meta.len() > limit {
-        return Err("selected file exceeds the provider size limit".into());
-    }
-    let file = File::open(path).map_err(err_msg)?;
-    let opened = file.metadata().map_err(err_msg)?;
-    if !opened.is_file() || opened.len() > limit {
-        return Err("invalid media file".into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.dev() != opened.dev() || meta.ino() != opened.ino() {
-            return Err("media file changed while opening".into());
-        }
-    }
-    Ok(file)
+    storage::open_regular(path, limit, false).map_err(err_msg)
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let mut data = Vec::new();
-    open_regular(path, limit)?
-        .take(limit + 1)
-        .read_to_end(&mut data)
-        .map_err(err_msg)?;
-    if data.len() as u64 > limit {
-        return Err("selected file exceeds the provider size limit".into());
-    }
-    Ok(data)
+    storage::read_bounded(path, limit, false).map_err(err_msg)
 }
 
 fn library_path(
@@ -216,33 +189,12 @@ fn index_limit(name: &str) -> u64 {
     }
 }
 
-fn index_exists(dir: &Path, name: &str) -> Result<bool, String> {
-    let meta = match fs::symlink_metadata(dir.join(name)) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(err_msg(error)),
-    };
-    if !meta.is_file() || meta.len() > index_limit(name) {
-        return Err(format!("invalid or oversized provider index: {name}"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
-            return Err(format!("linked provider index: {name}"));
-        }
-    }
-    Ok(true)
-}
-
 fn read_index(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
-    index_exists(dir, name)?
-        .then(|| read_bounded(&dir.join(name), index_limit(name)))
-        .transpose()
+    storage::read_index(&dir.join(name), index_limit(name)).map_err(err_msg)
 }
 
 fn write_state<T: Serialize>(dir: &Path, file: &str, state: &T) -> Result<(), String> {
-    index_exists(dir, file)?;
+    storage::check_index(&dir.join(file), index_limit(file)).map_err(err_msg)?;
     let bytes = serde_json::to_vec_pretty(state).map_err(err_msg)?;
     if bytes.len() as u64 > index_limit(file) {
         return Err(format!("provider index size limit reached: {file}"));
@@ -1099,7 +1051,7 @@ impl HomeState {
 
     fn save(&self, dir: &Path, next: &Layout) -> Result<Layout, String> {
         let previous_ok = validate_save(&self.layout, next)?;
-        index_exists(dir, HOME_FILE)?;
+        storage::check_index(&dir.join(HOME_FILE), MAX_LAYOUT).map_err(err_msg)?;
         let bytes = next.export_json()?;
         if previous_ok {
             write_state(dir, HOME_PREVIOUS, &self.layout)?;

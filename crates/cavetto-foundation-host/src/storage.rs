@@ -69,6 +69,68 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
     Ok(out)
 }
 
+fn validate_file(meta: &fs::Metadata, limit: u64, private: bool) -> io::Result<()> {
+    if !meta.is_file() || meta.len() > limit {
+        return Err(io::Error::other("invalid or oversized file"));
+    }
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(io::Error::other("linked private file"));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    Ok(())
+}
+
+// Check both the directory entry and the opened file before projecting data.
+// Private indexes are never shared through filesystem links. The public
+// media library can contain several regular names for a user's original.
+pub(super) fn open_regular(path: &Path, limit: u64, private: bool) -> io::Result<File> {
+    let meta = fs::symlink_metadata(path)?;
+    validate_file(&meta, limit, private)?;
+    let file = File::open(path)?;
+    let opened = file.metadata()?;
+    validate_file(&opened, limit, private)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.dev() != opened.dev() || meta.ino() != opened.ino() {
+            return Err(io::Error::other("file changed while opening"));
+        }
+    }
+    Ok(file)
+}
+
+pub(super) fn read_bounded(path: &Path, limit: u64, private: bool) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    open_regular(path, limit, private)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(io::Error::other("file size limit reached"));
+    }
+    Ok(data)
+}
+
+pub(super) fn check_index(path: &Path, limit: u64) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => validate_file(&meta, limit, true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    match read_bounded(path, limit, true) {
+        Ok(data) => Ok(Some(data)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp = NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     tmp.write_all(data)?;

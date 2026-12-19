@@ -11,7 +11,7 @@ use cavetto_core::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -42,7 +42,9 @@ struct LibraryWriter {
 impl LibraryWriter {
     fn persist(&self) -> io::Result<()> {
         let bytes = serde_json::to_vec(&self.record)?;
-        storage::write_private(&self.state_dir.join(LAST_SAVE), &bytes)
+        let path = self.state_dir.join(LAST_SAVE);
+        storage::check_index(&path, MAX_RECORD_BYTES)?;
+        storage::write_private(&path, &bytes)
     }
 
     fn acquire(&self, cancelled: &dyn Fn() -> bool) -> io::Result<Option<File>> {
@@ -160,17 +162,9 @@ pub(super) fn receipt_from_status(file: &str, status: &Status) -> Receipt {
 }
 
 fn read_record(state_dir: &Path) -> io::Result<Option<LastSave>> {
-    let path = state_dir.join(LAST_SAVE);
-    let meta = match path.symlink_metadata() {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
-        return Err(io::Error::other("invalid save record"));
-    }
-    let input = File::open(path)?.take(MAX_RECORD_BYTES + 1);
-    Ok(Some(serde_json::from_reader(input)?))
+    storage::read_index(&state_dir.join(LAST_SAVE), MAX_RECORD_BYTES)?
+        .map(|data| serde_json::from_slice(&data).map_err(io::Error::from))
+        .transpose()
 }
 
 fn reconcile(home: &Path, record: LastSave) -> Receipt {
@@ -385,6 +379,30 @@ mod tests {
         }
         assert_eq!(fs::read(file).unwrap(), ARTICLE);
         assert!(!home.path().join("Documents").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_journals_are_neither_restored_nor_overwritten() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let external = home.path().join("original");
+        let journal = state.path().join(LAST_SAVE);
+        let snapshot = serde_json::to_vec(&writer(home.path(), state.path()).record).unwrap();
+        fs::write(&external, &snapshot).unwrap();
+        for symbolic in [true, false] {
+            if symbolic {
+                std::os::unix::fs::symlink(&external, &journal).unwrap();
+            } else {
+                fs::hard_link(&external, &journal).unwrap();
+            }
+            assert!(read_record(state.path()).is_err());
+            let mut writer = writer(home.path(), state.path());
+            assert_eq!(writer.begin(&|| false), Err(SaveError::Io));
+            assert_eq!(fs::read(&external).unwrap(), snapshot);
+            assert!(read_record(state.path()).is_err());
+            fs::remove_file(&journal).unwrap();
+        }
     }
 
     #[cfg(unix)]
