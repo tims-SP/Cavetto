@@ -1,4 +1,4 @@
-//! P0 GPUI Framework Host Contract: node categories, typed layout/visual/recipe
+//! Scene Host Contract v0.1: node categories, typed layout/visual/recipe
 //! properties, overlay scopes, animation tracks, virtual lists, custom paint /
 //! native surfaces, diagnostics, Target+Bubble events, and GCP 0.1 projection.
 
@@ -411,6 +411,9 @@ pub struct BoxShadowSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FocusProps {
     pub focusable: Option<bool>,
+    /// Initial focus inside a newly opened modal, never a global focus request.
+    #[serde(default)]
+    pub auto_focus: bool,
     pub tab_index: Option<i32>,
     pub focus_scope: bool,
     pub restore_focus: Option<bool>,
@@ -827,6 +830,8 @@ pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
     if let Some(b) = attrs.get("focusable").and_then(Value::as_bool) {
         focus.focusable = Some(b);
     }
+    focus.auto_focus = attrs.get("autoFocus").or_else(|| attrs.get("auto_focus"))
+        .and_then(Value::as_bool).unwrap_or(false);
     if let Some(ti) = attrs
         .get("tabIndex")
         .or_else(|| attrs.get("tab_index"))
@@ -894,7 +899,7 @@ fn parse_linear_gradient(val: &Value) -> Result<LinearGradientSpec, String> {
         .as_object()
         .ok_or_else(|| format!("gradient must be an object: {val}"))?;
     if obj.get("kind").and_then(Value::as_str) == Some("radial") {
-        return Err("radial gradient is unsupported in pinned GPUI v1.30.2".to_string());
+        return Err("Scene v0.1 supports only linear gradients".to_string());
     }
     let angle = obj
         .get("angle")
@@ -1127,7 +1132,7 @@ pub fn parse_layout_and_visual(
             | "expanded" | "busy" | "required" | "invalid" | "inputType" | "src" | "alt"
             | "inputEpoch" | "itemOffset" | "fit" | "theme" | "surfaceId" | "paintCommands" | "itemCount" | "itemHeight"
             | "overscan" | "scrollToIndex" | "focusable" | "tabIndex" | "tab_index"
-            | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
+            | "autoFocus" | "auto_focus" | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
             | "focusUp" | "focusDown" | "focusLeft" | "focusRight"
             | "sharedId" | "shared_id" | "motionScope" | "motion_scope"
             | "motionGroup" | "motion_group" | "motionId" | "motion_id" => {}
@@ -1292,7 +1297,7 @@ pub fn parse_layout_and_visual(
                 scene_node_id: Some(node_id),
                 public_id: public_id.map(str::to_string),
                 target: k.clone(),
-                explanation: "radial gradient is unsupported in pinned GPUI v1.30.2".into(),
+                explanation: "Scene v0.1 supports only linear gradients".into(),
             }),
             "boxShadow" | "shadow" => match parse_box_shadows(v) {
                 Ok(shadows) => visual.box_shadow = Some(shadows),
@@ -1435,7 +1440,7 @@ pub fn parse_layout_and_visual(
                 scene_node_id: Some(node_id),
                 public_id: public_id.map(str::to_string),
                 target: k.clone(),
-                explanation: "3D perspective transforms are unsupported in GPUI G1-G6 2D compositor".into(),
+                explanation: "Scene v0.1 supports only 2D transforms".into(),
             }),
             "contentBlur" | "content_blur" | "blurRadius" | "blur" => match v.as_f64() {
                 Some(n) if n.is_finite() && n >= 0.0 => visual.content_blur = Some(n as f32),
@@ -1574,6 +1579,22 @@ pub fn parse_layout_and_visual(
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+
+    #[test]
+    fn autofocus_is_opt_in_and_requires_a_boolean() {
+        let mut attrs = Map::new();
+        assert!(!parse_focus_props(&attrs).auto_focus);
+        for key in ["autoFocus", "auto_focus"] {
+            attrs.insert(key.into(), Value::Bool(true));
+            assert!(parse_focus_props(&attrs).auto_focus);
+            let mut diagnostics = Vec::new();
+            let _ = parse_layout_and_visual(1, None, &attrs, &mut diagnostics);
+            assert!(diagnostics.is_empty());
+            attrs.insert(key.into(), Value::String("true".into()));
+            assert!(!parse_focus_props(&attrs).auto_focus);
+            attrs.clear();
+        }
+    }
 
     #[test]
     fn dismiss_policies_are_independent_and_default_to_allowed() {
