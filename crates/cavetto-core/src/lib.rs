@@ -512,7 +512,8 @@ impl Core {
             }
             CleanupScope::RetainedAppSandbox { app } => {
                 scope_label = format!("retained_app_sandbox:{app}");
-                self.close(&app);
+                // Purging is only valid after uninstall. Closing here would retire
+                // a live subject and its mounts before the store rejects the purge.
                 let (b, f, path) = self.store.purge_retained_sandbox(&app)?;
                 reclaimed_bytes = b;
                 reclaimed_files = f;
