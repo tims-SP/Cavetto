@@ -433,14 +433,6 @@ pub enum BlendModeProp {
     Screen,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum BlurAlgorithmProp {
-    #[default]
-    Gaussian,
-    DualKawase,
-}
-
 fn default_scale_one() -> f32 {
     1.0
 }
@@ -507,7 +499,6 @@ pub struct VisualProps {
     pub blend_mode: Option<BlendModeProp>,
     pub transform_2d: Option<Transform2DSpec>,
     pub content_blur: Option<f32>,
-    pub blur_algorithm: Option<BlurAlgorithmProp>,
     pub backdrop_blur: Option<f32>,
     pub backdrop_tint: Option<RgbaColor>,
     pub font_size: Option<f32>,
@@ -1453,18 +1444,14 @@ pub fn parse_layout_and_visual(
                     explanation: "contentBlur expects a non-negative finite number".into(),
                 }),
             },
-            "blurAlgorithm" | "blur_algorithm" => match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-                Some("gaussian" | "gaussian_separable") => visual.blur_algorithm = Some(BlurAlgorithmProp::Gaussian),
-                Some("dual_kawase" | "kawase") => visual.blur_algorithm = Some(BlurAlgorithmProp::DualKawase),
-                _ => diagnostics.push(HostDiagnostic {
-                    code: DiagnosticCode::UnsupportedProperty,
-                    severity: DiagnosticSeverity::Warning,
-                    scene_node_id: Some(node_id),
-                    public_id: public_id.map(str::to_string),
-                    target: k.clone(),
-                    explanation: "blurAlgorithm expects 'gaussian' or 'dual_kawase'".into(),
-                }),
-            },
+            "blurAlgorithm" | "blur_algorithm" => diagnostics.push(HostDiagnostic {
+                code: DiagnosticCode::UnsupportedProperty,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node_id),
+                public_id: public_id.map(str::to_string),
+                target: k.clone(),
+                explanation: "the active renderer selects its blur implementation".into(),
+            }),
             "backdropBlur" | "backdrop_blur" => match v.as_f64() {
                 Some(n) if n.is_finite() && n >= 0.0 => visual.backdrop_blur = Some(n as f32),
                 _ => diagnostics.push(HostDiagnostic {
