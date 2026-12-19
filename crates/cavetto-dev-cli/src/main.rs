@@ -39,8 +39,9 @@ struct Cli {
     /// Select a running host by PID, session, app, engine or Web Preview URL.
     #[arg(long)]
     target: Option<String>,
-    #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
-    token: String,
+    /// Explicit bearer credential. Local sessions can also authenticate automatically.
+    #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", hide_env_values = true)]
+    token: Option<String>,
     #[arg(long, default_value = "cli-dev")]
     principal: String,
     #[arg(long)]
@@ -458,21 +459,71 @@ enum Cmd {
         sub: String, // stats | blur-algorithm
         arg1: Option<String>,
     },
+    /// Inspect and manage the selected workspace. Use package for installed SDK apps.
     Storage {
-        sub: String, // usage | cleanup | export | uninstall | sync-status
-        #[arg(long)]
-        scope: Option<String>,
-        #[arg(long)]
-        app: Option<String>,
-        #[arg(long)]
-        dest: Option<String>,
-        #[arg(long, value_delimiter = ',')]
-        paths: Option<Vec<String>>,
-        #[arg(long, value_parser = ["retain", "delete-app-data"])]
-        level: Option<String>,
+        #[command(subcommand)]
+        action: StorageAction,
     },
     McpStdio,
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum StorageAction {
+    Usage,
+    /// Clean exactly the selected scope. The default clears all caches.
+    Cleanup {
+        #[arg(long, value_parser = ["system_caches", "system", "all_caches", "caches", "app_caches", "apps", "retained_app_sandbox", "retained"], default_value = "all_caches")]
+        scope: String,
+        #[arg(long)]
+        app: Option<String>,
+    },
+    Export {
+        #[arg(long)]
+        dest: String,
+        #[arg(long, value_delimiter = ',')]
+        paths: Option<Vec<String>>,
+    },
+    Uninstall {
+        #[arg(long)]
+        app: String,
+        #[arg(long, value_parser = ["retain", "delete-app-data"], default_value = "retain")]
+        level: String,
+    },
+    #[command(alias = "sync")]
+    SyncStatus,
+}
+
+impl StorageAction {
+    fn request(&self) -> Result<(&'static str, Value), String> {
+        let valid = |s: &str| !s.trim().is_empty() && !s.contains('\0');
+        match self {
+            Self::Usage => Ok(("storage.usage", json!({}))),
+            Self::SyncStatus => Ok(("storage.sync", json!({}))),
+            Self::Cleanup { scope, app } => {
+                if let Some(id) = app {
+                    if !valid(id) || !matches!(scope.as_str(), "app_caches" | "apps" | "retained_app_sandbox" | "retained") {
+                        return Err("--app requires a non-empty ID and --scope app_caches or retained_app_sandbox".into());
+                    }
+                } else if matches!(scope.as_str(), "retained_app_sandbox" | "retained") {
+                    return Err("retained_app_sandbox requires --app".into());
+                }
+                Ok(("storage.cleanup", json!({"scope":scope, "app":app})))
+            }
+            Self::Export { dest, paths } => {
+                if !valid(dest) || paths.as_ref().is_some_and(|paths| paths.iter().any(|path| !valid(path))) {
+                    return Err("storage export requires a non-empty destination and valid paths".into());
+                }
+                Ok(("storage.export", json!({"destDir":dest, "paths":paths})))
+            }
+            Self::Uninstall { app, level } => {
+                if !valid(app) {
+                    return Err("storage uninstall requires a non-empty --app".into());
+                }
+                Ok(("storage.uninstall", json!({"app":app, "level":level})))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,12 +536,7 @@ struct CachedLease {
 }
 
 fn lease_cache_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir).join("cavetto").join("leases");
-        }
-    }
-    std::env::temp_dir().join("cavetto-leases")
+    cavetto_control::runtime_dir().join("leases")
 }
 
 fn lease_cache_path_in(dir: &Path, endpoint: &str, principal: &str) -> PathBuf {
@@ -508,12 +554,17 @@ fn lease_cache_path_in(dir: &Path, endpoint: &str, principal: &str) -> PathBuf {
     dir.join(format!("lease-{hash:016x}.json"))
 }
 
-fn load_cached_lease_in(dir: &Path, endpoint: &str, principal: &str) -> Option<u64> {
+fn load_cached_lease_in(dir: &Path, endpoint: &str, principal: &str, session: Option<&str>) -> Option<u64> {
     let p = lease_cache_path_in(dir, endpoint, principal);
+    let metadata = p.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > 65536 {
+        return None;
+    }
     let raw = fs::read_to_string(p).ok()?;
     let cached: CachedLease = serde_json::from_str(&raw).ok()?;
     if cached.endpoint.trim_end_matches('/') == endpoint.trim_end_matches('/')
         && cached.principal == principal
+        && session.is_none_or(|expected| cached.session_id.as_deref() == Some(expected))
     {
         Some(cached.lease_epoch)
     } else {
@@ -528,7 +579,6 @@ fn save_cached_lease_in(
     session_id: Option<&str>,
     lease_epoch: u64,
 ) {
-    let _ = fs::create_dir_all(dir);
     let p = lease_cache_path_in(dir, endpoint, principal);
     let entry = CachedLease {
         endpoint: endpoint.trim_end_matches('/').to_string(),
@@ -537,7 +587,9 @@ fn save_cached_lease_in(
         lease_epoch,
     };
     if let Ok(json) = serde_json::to_string_pretty(&entry) {
-        let _ = fs::write(p, json);
+        if let Err(error) = cavetto_control::write_private_record(&p, json.as_bytes()) {
+            eprintln!("cannot cache controller lease: {error}");
+        }
     }
 }
 
@@ -550,6 +602,17 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
     // An explicit selector wins over an inherited CAVETTO_DEV_RUNTIME_ENDPOINT.
     if cli.target.is_none() {
         if let Some(ref ep) = cli.endpoint {
+            // Only normalize the operator's explicit localhost spelling.
+            // Never resolve a hostname from project-supplied metadata.
+            for prefix in ["http://", "https://"] {
+                if let Some(raw) = ep.strip_prefix(prefix).and_then(|s| s.strip_prefix("localhost:")) {
+                    let port = raw.trim_end_matches('/').parse::<u16>().map_err(|_| "invalid localhost port")?;
+                    if port == 0 {
+                        return Err("expected a non-zero localhost port".into());
+                    }
+                    return Ok(format!("{prefix}127.0.0.1:{port}"));
+                }
+            }
             return Ok(ep.clone());
         }
         let local_ready = PathBuf::from(".cavetto/runtime-ready.json");
@@ -600,6 +663,73 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
     }
 }
 
+// A project can supply a ready file, but never a credential destination.
+// Explicit remote access requires an independently selected HTTPS endpoint.
+fn local_registration(cli: &Cli, endpoint: &str) -> Option<RuntimeReadyDescriptor> {
+    if let Some(path) = &cli.ready_file {
+        load_ready_file(path).filter(|d| d.rpc_endpoint == endpoint)
+    } else {
+        discover_ready_targets(&default_ready_dir(), false).into_iter()
+            .find(|d| d.rpc_endpoint == endpoint.trim_end_matches('/'))
+    }
+}
+
+fn control_credential(cli: &Cli, endpoint: &str) -> Result<String, String> {
+    let local = cavetto_control::is_local_endpoint(endpoint);
+    if !local {
+        let explicit = cli.target.is_none() && cli.ready_file.is_none()
+            && cli.endpoint.as_deref() == Some(endpoint);
+        let secure = reqwest::Url::parse(endpoint).is_ok_and(|url| {
+            url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty()
+                && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
+        });
+        if !explicit || !secure {
+            return Err("select a remote HTTPS target explicitly with --endpoint".into());
+        }
+    }
+    if let Some(token) = &cli.token {
+        if token.is_empty() || token.len() > 1024 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("invalid control credential".into());
+        }
+        return Ok(token.clone());
+    }
+    let registered = local_registration(cli, endpoint);
+    registered.as_ref().and_then(cavetto_control::local_credential)
+        .ok_or_else(|| "no private credential for this session. Check the selected target or supply CAVETTO_DEV_RUNTIME_TOKEN".into())
+}
+
+fn control_client(endpoint: &str, deadline: Duration) -> Result<reqwest::blocking::Client, String> {
+    let mut builder = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(deadline);
+    if cavetto_control::is_local_endpoint(endpoint) {
+        builder = builder.no_proxy()
+            .danger_accept_invalid_certs(allow_loopback_certificate(endpoint));
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+fn local_source_map(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 << 20;
+    let invalid = || format!("Expected a regular UTF-8 source map up to 16 MiB at {}", path.display());
+    let io_error = |e: io::Error| format!("Cannot read {}: {e}", path.display());
+    if !path.symlink_metadata().map_err(io_error)?.is_file() {
+        return Err(invalid());
+    }
+    let file = fs::File::open(path).map_err(io_error)?;
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(invalid());
+    }
+    let mut raw = String::new();
+    file.take(LIMIT + 1).read_to_string(&mut raw).map_err(io_error)?;
+    if raw.len() as u64 > LIMIT {
+        return Err(invalid());
+    }
+    Ok(raw)
+}
+
 fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
     rpc_at(cli, &resolve_endpoint(cli)?, method, params)
 }
@@ -610,20 +740,20 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         if method == "session.lease.acquire" {
             None
         } else {
-            load_cached_lease_in(&lease_dir, endpoint, &cli.principal)
+            let target = local_registration(cli, endpoint);
+            load_cached_lease_in(&lease_dir, endpoint, &cli.principal, target.as_ref().map(|d| d.session_id.as_str()))
         }
     });
     // Module updates can fall back to a cold reload of isolated Web Workers.
     // Keep ordinary inspection and input on the shorter RPC deadline.
     let timeout_secs = match method {
         "app.reload" | "app.update.reload" | "app.update.module" => 40,
+        "ui.wait" => params.get("timeoutMs").and_then(Value::as_u64)
+            .unwrap_or(8_000).min(120_000).div_ceil(1000) + 5,
         _ => 15,
     };
-    let client = reqwest::blocking::Client::builder()
-        .danger_accept_invalid_certs(allow_loopback_certificate(endpoint))
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let token = control_credential(cli, endpoint)?;
+    let client = control_client(endpoint, Duration::from_secs(timeout_secs))?;
     let body = RuntimeRequest {
         request_id: format!("cli-{}", uuid::Uuid::new_v4()),
         principal_id: cli.principal.clone(),
@@ -634,7 +764,7 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
     let url = rpc_url(endpoint);
     let resp = client
         .post(url)
-        .header("Authorization", format!("Bearer {}", cli.token))
+        .bearer_auth(&token)
         .json(&body)
         .send()
         .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
@@ -1202,7 +1332,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 rpc(
                     cli,
                     "debug.sourcemap.load",
-                    json!({ "mapPath": mp.to_string_lossy().into_owned() }),
+                    json!({ "mapJson": local_source_map(&mp)? }),
                 )
             } else {
                 rpc(
@@ -1674,61 +1804,15 @@ fn run(cli: &Cli) -> Result<Value, String> {
             ),
             other => Err(format!("unknown render subcommand '{other}' (expected stats | blur-algorithm)")),
         },
-        Cmd::Storage {
-            sub,
-            scope,
-            app,
-            dest,
-            paths,
-            level,
-        } => match sub.as_str() {
-            "usage" => rpc(cli, "storage.usage", json!({})),
-            "cleanup" => rpc(
-                cli,
-                "storage.cleanup",
-                json!({
-                    "scope": scope.as_deref().unwrap_or("all_caches"),
-                    "app": app,
-                }),
-            ),
-            "export" => {
-                let dest_dir = dest
-                    .as_deref()
-                    .ok_or("storage export requires --dest <dir>")?;
-                rpc(
-                    cli,
-                    "storage.export",
-                    json!({
-                        "destDir": dest_dir,
-                        "paths": paths,
-                    }),
-                )
-            }
-            "uninstall" => {
-                let target_app = app
-                    .as_deref()
-                    .ok_or("storage uninstall requires --app <id>")?;
-                rpc(
-                    cli,
-                    "storage.uninstall",
-                    json!({
-                        "app": target_app,
-                        "level": level.as_deref().unwrap_or("retain"),
-                    }),
-                )
-            }
-            "sync-status" | "sync" => rpc(cli, "storage.sync", json!({})),
-            other => Err(format!(
-                "unknown storage subcommand '{other}' (expected usage | cleanup | export | uninstall | sync-status)"
-            )),
-        },
+        Cmd::Storage { action } => {
+            let (method, params) = action.request()?;
+            rpc(cli, method, params)
+        }
         Cmd::McpStdio => {
             let endpoint = resolve_endpoint(cli)?;
             let url = mcp_url(&endpoint);
-            let client = reqwest::blocking::Client::builder()
-                .danger_accept_invalid_certs(allow_loopback_certificate(&endpoint))
-                .build()
-                .map_err(|e| e.to_string())?;
+            let token = control_credential(cli, &endpoint)?;
+            let client = control_client(&endpoint, Duration::from_secs(60))?;
             let stdin = io::stdin();
             let mut stdout = io::stdout();
             for line in stdin.lock().lines() {
@@ -1739,7 +1823,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 let req: Value = serde_json::from_str(&l).unwrap_or(json!({}));
                 match client
                     .post(&url)
-                    .header("Authorization", format!("Bearer {}", cli.token))
+                    .bearer_auth(&token)
                     .json(&req)
                     .send()
                     .and_then(|r| r.text())
@@ -1841,13 +1925,60 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cavetto-cli-lease-test-{}", uuid::Uuid::new_v4()));
         save_cached_lease_in(&dir, "https://127.0.0.1:41234/", "cli-dev", Some("sess-1"), 7);
         assert_eq!(
-            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev"),
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev", Some("sess-1")),
             Some(7)
         );
         assert_eq!(
-            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "other-user"),
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "other-user", None),
             None
         );
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev", Some("sess-2")),
+            None
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reject_unclear_storage_changes_before_rpc() {
+        let check = |args: &[&str]| {
+            let Ok(Cli { cmd: Cmd::Storage { action }, .. }) =
+                Cli::try_parse_from(["cli","storage"].iter().chain(args).copied()) else { return None };
+            action.request().ok()
+        };
+        for bad in [
+            &["cleanup", "--app", "images"][..],
+            &["cleanup", "--scope", "system", "--app", "files"],
+            &["cleanup", "--scope", "retained"],
+            &["cleanup", "--paths", "Home"],
+            &["usage", "--app", "files"],
+            &["export", "--dest", "/dest", "--paths", "file,"],
+            &["export", "--dest", "/dest", "--scope", "app_caches"],
+            &["uninstall", "--app", " "],
+        ] {
+            assert!(check(bad).is_none(), "{bad:?}");
+        }
+        assert_eq!(check(&["cleanup", "--scope", "apps", "--app", "images"]).unwrap().1,
+                   json!({"app":"images","scope":"apps"}));
+        assert_eq!(check(&["sync"]).unwrap().0, "storage.sync");
+    }
+
+    #[test]
+    fn explicit_credentials_require_a_trusted_destination() {
+        let mut cli = Cli::try_parse_from(["cli","--endpoint","http://localhost:8790/","--token","chosen","acquire"]).unwrap();
+        let local = resolve_endpoint(&cli).unwrap();
+        assert_eq!(local, "http://127.0.0.1:8790");
+        assert_eq!(control_credential(&cli, &local).unwrap(), "chosen");
+        for target in ["http://example.org", "https://owner@example.org", "https://example.org/?token", "https://example.org/#id"] {
+            cli.endpoint = Some(target.into());
+            assert!(control_credential(&cli, target).is_err(), "{target}");
+        }
+        let remote = "https://example.org";
+        cli.endpoint = Some(remote.into());
+        assert!(control_credential(&cli, remote).is_ok());
+        cli.ready_file = Some("project.json".into());
+        assert!(control_credential(&cli, remote).is_err());
+        cli.token = Some("not a bearer".into());
+        assert!(control_credential(&cli, &local).is_err());
     }
 }

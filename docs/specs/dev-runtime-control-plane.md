@@ -46,6 +46,16 @@ ready=.cavetto/web-runtime-ready.json
 
 ---
 
+### 1.2 本地凭据与调试文件
+
+默认桌面应用不附加控制服务。开发宿主启用监听时仅接受数字回环地址。未指定控制令牌时，宿主按会话生成随机凭据，保存在运行用户私有的发现目录，Linux 优先使用 `$XDG_RUNTIME_DIR/cavetto/targets`，没有桌面会话时使用 `$HOME/.cache/cavetto/run/targets`。项目的 ready 文件只含连接信息。CLI 与宿主须使用同一用户及运行目录，进程、会话、实例和地址一致时才能自动连接。宿主正常退出会清理自己的登记，旧实例不能撤销新实例的登记。
+
+独立测试进程也可共同设置 `CAVETTO_DEV_RUNTIME_TOKEN`，只读客户端使用不同的 `CAVETTO_DEV_OBSERVER_TOKEN` 并显式申请 Observer。不得把凭据提交到项目、构建日志或目标描述。跨机器连接需明确指定可信的 HTTPS `--endpoint` 以及凭据。客户端不跟随重定向，ready 文件无权为客户端选择远程凭据目的地。
+
+SDK 工程使用当前构建清单的源映射。查询源码可直接使用 `source --id save-note`。手动加载时先 `acquire`，再使用 `source --load-map ./dist/app.debug.js.map`。CLI 本地读取普通文件，远端的 `debug.sourcemap.load` 仅接受 `mapJson` 文本，需要 Controller 租约。若目标已绑定构建摘要，必须匹配当前映射。解析失败保留原映射，显式无映射的区间不指向相邻源码。单个映射上限 16 MiB，传输还受整个 RPC 请求 16 MiB 上限约束。
+
+存储操作仅作用于当前宿主，独立应用通过 [package 命令](../../crates/cavetto-dev-cli/README.md#签名与安装独立应用)管理。无选项的 `storage cleanup` 会清除所有缓存。指定 `--app` 时须配合 `--scope app_caches` 或 `--scope retained_app_sandbox`，后者仅用于明确删除卸载后保留的数据。导出用 `storage export --dest DIRECTORY`，可追加 `--paths` 以逗号分隔相对路径。未知范围、额外参数和空白应用名会被拒绝。
+
 ## 2. 身份、生命周期与租约围栏（`Lease`）
 
 严格区分互不混淆的四层生命周期：
