@@ -170,13 +170,15 @@ function verifyBoard() {
 
 function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const { update, act, input, warnings, created, contains, operations } = provider(bundle);
-  const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64), enabled: true };
+  const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64),
+    digest: "c".repeat(64), capabilities: ["storage.app"], enabled: true };
   const b = { ...a, id: "org.example.calendar", label: "Calendar" };
   const paused = { ...a, id: "org.example.paused", enabled: false };
   const unverified = { ...a, id: "org.example.unverified", publisher: null };
+  const missing = { ...a, id: "org.example.unconfirmed", digest: null };
   const workspace = {
     platform: "linux", theme: "dark", managerAvailable: true, controlAvailable: false,
-    installed: [a, b, paused, unverified], apps: [
+    installed: [a, b, paused, unverified, missing], apps: [
       { name: "reader", version: 0, running: true },
       { name: "board", version: 0, running: true, bundled: true },
       { name: "files", version: 7, running: true },
@@ -198,11 +200,14 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(!created("apps-launch-2") && !created("apps-launch-3"));
   act("apps-launch-2", null);
   act("apps-launch-3", null);
+  act("apps-launch-4", null);
   act("apps-manage", { action: "manage_apps" });
   input("apps-search", "CALENDAR", 1);
   act("apps-launch-0", null);
   act("apps-info-1", null);
   assert.ok(contains(("f".repeat(16) + " ").repeat(4).trim()));
+  assert.ok(contains(("c".repeat(16) + " ").repeat(4).trim()));
+  assert.ok(created("apps-details-1") && contains("storage.app"));
   act("apps-launch-1", { action: "launch_installed", id: b.id });
   input("apps-search", "missing", 2);
   assert.ok(contains("No matching apps."));

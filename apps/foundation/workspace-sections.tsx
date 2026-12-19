@@ -17,6 +17,8 @@ interface Installed {
   version: number;
   enabled: boolean;
   publisher: string | null;
+  capabilities?: readonly string[];
+  digest?: string | null;
 }
 
 interface Mounted {
@@ -105,7 +107,7 @@ function InstalledApps(props: PaneProps) {
       <Show when={installed().length} fallback={
         <label id="apps-empty" color={theme().muted}>No additional apps installed.</label>
       }>
-        <Input id="apps-search" name="Find installed apps" placeholder="Find by name or app ID"
+        <Input id="apps-search" theme={theme().name} name="Find installed apps" placeholder="Find by name or app ID"
           value={query()} onInput={value => setQuery(value)} />
         <Show when={!matching().length}>
           <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
@@ -114,7 +116,7 @@ function InstalledApps(props: PaneProps) {
           {(index: number) => {
             const app = () => installed()[index];
             const expanded = () => details() === app()?.id;
-            const canLaunch = () => app()?.enabled && !!app()?.publisher;
+            const canLaunch = () => app()?.enabled && !!app()?.publisher && !!app()?.digest;
             return (
               <column minWidth={0} gap={8}>
                 <row gap={8} align="center" flexWrap={true}>
@@ -123,10 +125,10 @@ function InstalledApps(props: PaneProps) {
                     <label color={theme().muted} fontSize={13}>{app()?.id + " · v" + app()?.version}</label>
                   </column>
                   <Action id={"apps-info-" + index} compact onClick={() =>
-                    setDetails(expanded() ? "" : app()?.id ?? "")}>{expanded() ? "Close" : "Identity"}</Action>
+                    setDetails(expanded() ? "" : app()?.id ?? "")}>{expanded() ? "Close" : "Details"}</Action>
                   <Show when={canLaunch()} fallback={
                     <label id={"apps-status-" + index} color={theme().warn}>
-                      {app()?.enabled ? "Publisher unverified" : "Disabled"}
+                      {!app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
                     <Action id={"apps-launch-" + index} compact primary onClick={() =>
@@ -134,10 +136,24 @@ function InstalledApps(props: PaneProps) {
                   </Show>
                 </row>
                 <Show when={expanded()}>
-                  <label color={theme().muted} fontSize={13}>Publisher key · SHA-256</label>
-                  <label id={"apps-publisher-" + index} color={theme().ink} fontSize={13}>
-                    {app()?.publisher?.match(/.{1,16}/g)?.join(" ") || "No verified publisher on record."}
-                  </label>
+                  <column id={"apps-details-" + index} minWidth={0} gap={8} padding={12} radius={10}
+                    background={theme().group}>
+                    <Heading level={3}>Declared capabilities</Heading>
+                    <label id={"apps-capabilities-" + index} fontSize={13} color={theme().ink}>
+                      {app()?.capabilities?.join(", ") || (app()?.capabilities ? "None" : "No manifest available.")}
+                    </label>
+                    <label fontSize={13} color={theme().muted}>
+                      The app must receive permission before it can use a requested capability.
+                    </label>
+                    <label color={theme().muted} fontSize={13}>Publisher key · SHA-256</label>
+                    <label id={"apps-publisher-" + index} width="full" color={theme().ink} fontSize={13}>
+                      {app()?.publisher?.match(/.{1,16}/g)?.join(" ") || "No verified publisher on record."}
+                    </label>
+                    <label color={theme().muted} fontSize={13}>Signed package · SHA-256</label>
+                    <label id={"apps-digest-" + index} width="full" color={theme().ink} fontSize={13}>
+                      {app()?.digest?.match(/.{1,16}/g)?.join(" ") || "No verified package on record."}
+                    </label>
+                  </column>
                 </Show>
               </column>
             );
