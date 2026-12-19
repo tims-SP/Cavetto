@@ -363,6 +363,7 @@ enum Cmd {
         failure_code: Option<String>,
     },
     Matrix,
+    /// Query evidence records. --event host.input.dispatched selects host dispatches.
     Trace {
         #[arg(long)]
         op: Option<String>,

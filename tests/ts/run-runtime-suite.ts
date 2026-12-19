@@ -2,7 +2,7 @@
 /**
  * L4/L5/L6 Unified Cross-Platform TypeScript Runtime & Benchmark Suite.
  *
- * Drives ANY live GPUI Runtime Host `--endpoint` (Linux Xvfb, macOS, Windows,
+ * Drives a live Runtime Host `--endpoint` (Linux Xvfb, macOS, Windows,
  * Web Chrome bridge, iOS Simulator, Android KVM AVD) over `/runtime/v1/rpc`:
  * - DB5 storage capability verification & T4=null enforcement
  * - Interactive framework Settings flow + 79-component UIKit showcase
@@ -47,7 +47,7 @@ async function main() {
   const mode = getArg(argv, "--mode", "full")!;
   const platformName = getArg(argv, "--platform", process.platform)!;
   const archName = getArg(argv, "--arch", process.arch)!;
-  const backendName = getArg(argv, "--backend", "cavetto-gpui-host-renderer")!;
+
   const benchSteps = Number(getArg(argv, "--steps", "20"));
   const replayCount = Number(getArg(argv, "--replays", "20"));
   const outPath = getArg(argv, "--out");
@@ -58,6 +58,7 @@ async function main() {
 
   
 interface StatusData {
+  target?: { backend?: string; execution_mode?: string; session_id?: string; generation_id?: string };
   storeHealth?: { db5_capability?: { backend?: string } };
   telemetry?: { first_frame_ms?: number | null; process_rss_kib?: number | null; t4_gpu_present_latency_ms?: null; [key: string]: unknown } | null;
   session?: { generation_id?: string };
@@ -76,6 +77,22 @@ interface TraceData { events?: unknown[] }
   const statusRes = await sdk.status();
   assert.equal(statusRes.ok, true, `session.status failed: ${JSON.stringify(statusRes)}`);
   const statusData = (statusRes.data ?? {}) as StatusData;
+  const backendName = statusData.target?.backend;
+  const executionMode = statusData.target?.execution_mode;
+  assert.equal(backendName, "rune", "unexpected or missing UI backend");
+  assert.ok(executionMode && ["native-window", "native-headless", "web-wasi-worker"].includes(executionMode),
+    "unexpected or missing execution mode");
+  if (hasFlag(argv, "--backend")) assert.equal(backendName, getArg(argv, "--backend"));
+  if (hasFlag(argv, "--execution-mode")) assert.equal(executionMode, getArg(argv, "--execution-mode"));
+  const verifyClick = async (result: Awaited<ReturnType<typeof sdk.actTimed>>, targetId: string) => {
+    assert.ok(result.response.data);
+    const dispatch = await sdk.traceHostInput(result.response.data);
+    assert.equal(dispatch.backend, backendName);
+    assert.equal(dispatch.sessionId, statusData.target?.session_id);
+    assert.equal(dispatch.generationId, statusData.target?.generation_id);
+    assert.equal(dispatch.targetId, targetId);
+    assert.equal(dispatch.inputKind, "click");
+  };
   const db5 = statusData.storeHealth?.db5_capability;
   assert.ok(db5 && typeof db5.backend === "string", `missing DB5 capability in status: ${JSON.stringify(statusRes.data)}`);
 
@@ -107,6 +124,7 @@ interface TraceData { events?: unknown[] }
   } else if (framework === "uikit") {
     const tTab = await sdk.actTimed("tab-overlays-btn", "click");
     assert.equal(tTab.response.ok, true, `uikit tab-overlays-btn click failed`);
+    await verifyClick(tTab, "tab-overlays-btn");
     actionRttsUs.push(tTab.rttUs);
     await sdk.waitForId("showcase-overlays-panel", 8000);
 
@@ -200,6 +218,7 @@ interface TraceData { events?: unknown[] }
     const saveBtnId = framework === "redux" ? "save-btn" : "save-settings-btn";
     const a1 = await sdk.actTimed(saveBtnId, "click");
     assert.equal(a1.response.ok, true, `${saveBtnId} click failed: ${JSON.stringify(a1.response)}`);
+    await verifyClick(a1, saveBtnId);
     actionRttsUs.push(a1.rttUs);
     await sdk.waitForId("retry-save-btn", 8000);
 
@@ -235,7 +254,7 @@ interface TraceData { events?: unknown[] }
 
     // 4. Optional live SpiderMonkey debugger verification
     if (expectScopeDebug) {
-      const tgts = await sdk.call<{ targets?: { scope_debug_supported?: boolean }[] }>("debug.targets", {});
+      const tgts = await sdk.call<{ targets?: { scope_debug_supported?: boolean }[] }>("debug.targets.list", {});
       assert.equal(tgts.ok, true);
       assert.equal(tgts.data?.targets?.[0]?.scope_debug_supported, true);
     }
@@ -250,7 +269,7 @@ interface TraceData { events?: unknown[] }
     assert.equal(relData.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${relData.new_generation}`);
     postReloadGeneration = relData.new_generation ?? null;
 
-    // 6. Matched host benchmark (live SpiderMonkey + cavetto-gpui-host-renderer OR SDK timed host.input fallback on Web)
+    // 6. Matched host benchmark (live SpiderMonkey, or SDK timed host.input on Web)
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
     if (matchedRes.ok && matchedRes.data) {
       assert.equal(matchedRes.data.t4_gpu_present_latency_ms, null, "T4 must remain null");
@@ -327,19 +346,25 @@ interface TraceData { events?: unknown[] }
   }
 
   const finalStatus = await sdk.status();
-  const finalTelemetry = ((finalStatus.data ?? {}) as StatusData).telemetry ?? initialTelemetry;
+  assert.equal(finalStatus.ok, true, "runtime status unavailable after suite");
+  const finalData = (finalStatus.data ?? {}) as StatusData;
+  assert.equal(finalData.target?.backend, backendName);
+  assert.equal(finalData.target?.execution_mode, executionMode);
+  assert.equal(finalData.target?.session_id, statusData.target?.session_id);
+  const finalTelemetry = finalData.telemetry ?? initialTelemetry;
   if (finalTelemetry && "t4_gpu_present_latency_ms" in finalTelemetry) {
     assert.equal(finalTelemetry.t4_gpu_present_latency_ms, null, "T4 must remain null");
   }
 
   const summary = {
-    schema: "cavetto-standard-suite/v1",
+    schema: "cavetto-standard-suite/v2",
     commit_sha: process.env.GITHUB_SHA,
     ci_run_id: process.env.GITHUB_RUN_ID,
     mode,
     platform: platformName,
     arch: archName,
     backend: backendName,
+    execution_mode: executionMode,
     framework,
     db5_backend: db5.backend,
     lease_epoch: leaseEpoch,

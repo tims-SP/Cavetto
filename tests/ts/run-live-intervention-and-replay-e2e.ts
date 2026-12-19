@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Debug-First Live Development, Runtime Intervention, HMR/Update, Recording & Fresh-VM Replay E2E
- * driving a live `settings-redux` host (Native GPUI `cavetto-dev-host` or Web `cavetto-web-bridge`)
+ * driving a live `settings-redux` host (native `cavetto-dev-host` or Web `cavetto-web-bridge`)
  * via `CavettoTestSdkClient`.
  */
 import assert from "node:assert/strict";
@@ -173,11 +173,16 @@ async function main() {
         const act1 = await client.act("trigger-race-btn", "click");
         assert.equal(act1.ok, true, `trigger-race-btn failed: ${JSON.stringify(act1)}`);
 
+        assert.ok(act1.data);
+        const dispatch = await client.traceHostInput(act1.data);
+        assert.equal(dispatch.backend, "rune");
+        assert.equal(dispatch.targetId, "trigger-race-btn");
         const recStop = await client.recordStop();
         assert.equal(recStop.ok, true, `record.stop failed: ${JSON.stringify(recStop)}`);
 
         const recInsp = await client.recordInspect(recordingId);
         assert.equal(recInsp.ok, true, `record.inspect failed: ${JSON.stringify(recInsp)}`);
+        assert.equal((recInsp.data as { recording?: { format_version?: number } })?.recording?.format_version, 2);
         assert.ok(((recInsp.data as { entries?: unknown[] } | undefined)?.entries?.length ?? 0) >= 2);
 
         const repOpen = await client.replayOpen(recordingId);

@@ -36,6 +36,21 @@ if (!status.ok) throw new Error("Runtime status request rejected");
 
 使用 cavetto-dev 配合 --ready-file 时由 CLI 读取会话信息。直接连接 RPC 的测试客户端需要独立提供上述令牌。
 
+## 核对输入分发
+
+在设置应用的开发会话中，用上述客户端获取控制租约。下面的示例会执行一次真实的主题切换。
+
+~~~js
+await client.acquireController();
+const result = await client.act("theme-toggle-btn", "click");
+if (!result.ok || !result.data) throw new Error("Input failed");
+const dispatch = await client.traceHostInput(result.data);
+console.log(dispatch.backend, dispatch.generationId, dispatch.storeSequence);
+console.log(result.data.receipt.stages.FrameComplete?.status);
+~~~
+
+`traceHostInput` 也接受 `actAt` 的 `data` 或 `actTimed` 的 `response.data`。它通过 `trace.query` 验证对应的唯一一条 `host.input.dispatched`，核对事件版本、操作、追踪、跨度、目标、输入序号和场景修订号。缺失、重复或不一致会抛出异常。查询失败时不要自动重复发送应用操作。分发成功后仍需单独核对帧状态。查询真实用户的原生输入可以使用 `client.trace({ eventName: "host.input.dispatched" })` 并按 `origin.actor` 和 `origin.channel` 区分来源。详见[证据与回放规范](../../docs/specs/evidence-replay-and-testing.md)。
+
 ## 记录测试结果
 
 `runDebugFirstTest` 使用 `test.start` 创建的首次尝试。每个已开始的步骤只发送一次 `test.step_end`。步骤主体抛错、宿主拒绝确认或调用方捕获了步骤异常，都会使测试以失败结束。宿主若已断开连接，SDK 无法保证最终记录写入。请在恢复连接后通过 `test.inspect` 核实状态。只有主动重试才使用 `test.attempt`。

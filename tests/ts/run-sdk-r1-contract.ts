@@ -88,8 +88,64 @@ async function testAuthentication(ClientCtor: typeof TsClient) {
   }
 }
 
+async function testDispatchEvidence(ClientCtor: typeof TsClient) {
+  const operationId = randomUUID();
+  const trace = { trace_id: randomUUID(), span_id: randomUUID() };
+  const input = {
+    receipt: { operation_id: operationId, ...trace, overall_ok: true, stages: {} },
+    outcome: {
+      route: "host_input", eventDispatched: true, sequence: 12, routedPublicId: "send",
+      sceneRevision: 8, frameId: null, frameChanged: false,
+    },
+    sceneRevision: 8,
+    frameId: null,
+  } as const;
+  const envelope = {
+    envelope_version: 2, payload_version: 1, record_kind: "event", event_name: "host.input.dispatched",
+    producer: { kind: "host" }, origin: { actor: "agent" },
+    context: { operation_id: operationId, trace, generation_id: "gen-3", session_id: "session" },
+    payload: { backend: "rune", input_kind: "click", target_element_id: "send", host_event_id: "12", scene_revision: 8 },
+  };
+  const event = { store_sequence: 42, envelope };
+  let events: unknown[] = [event];
+  const calls: RpcCallRecord[] = [];
+  await withMockRpcServer(
+    (method, params) => {
+      calls.push({ method, params });
+      return { ok: true, data: { events } };
+    },
+    async endpoint => {
+      const client = new ClientCtor({ endpoint, token: testToken });
+      await assert.rejects(client.traceHostInput({
+        ...input, receipt: { ...input.receipt, overall_ok: false },
+      }), /successful host.input/);
+      assert.equal(calls.length, 0);
+      assert.deepEqual(await client.traceHostInput(input), {
+        backend: "rune", generationId: "gen-3", inputKind: "click", sessionId: "session",
+        storeSequence: 42, targetId: "send",
+      });
+      assert.deepEqual(calls, [{
+        method: "trace.query", params: { operationId, eventName: "host.input.dispatched", limit: 2 },
+      }]);
+      for (const records of [
+        [], [event, event],
+        [{ ...event, envelope: { ...envelope, envelope_version: 1 } }],
+        [{ ...event, envelope: { ...envelope, context: { ...envelope.context, operation_id: "other" } } }],
+        [{ ...event, envelope: { ...envelope, context: { ...envelope.context, trace: { ...trace, span_id: "other" } } } }],
+        [{ ...event, envelope: { ...envelope, payload: { ...envelope.payload, scene_revision: 9 } } }],
+        [{ ...event, envelope: { ...envelope, payload: { ...envelope.payload, host_event_id: "13" } } }],
+        [{ ...event, envelope: { ...envelope, origin: { actor: "user" } } }],
+      ]) {
+        events = records;
+        await assert.rejects(client.traceHostInput(input), /host.input.dispatched evidence/);
+      }
+    },
+  );
+}
+
 async function testClient(label: string, ClientCtor: typeof TsClient) {
   await testAuthentication(ClientCtor);
+  await testDispatchEvidence(ClientCtor);
   // 1. Passing run verifies suiteId, label, runId, passed: true
   const calls: RpcCallRecord[] = [];
   await withMockRpcServer(

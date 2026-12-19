@@ -328,6 +328,44 @@ class CavettoTestSdkClient {
     return this.call("trace.query", filter);
   }
   /**
+   * Verifies that exactly one dispatch is linked to a successful control input.
+   * Dispatch does not imply that a frame was drawn or presented.
+   *
+   * @param input - Data from act, actAt or actTimed.
+   * @returns The correlated dispatch and the backend reported by the host.
+   * @throws If the RPC fails, evidence is missing, duplicated or inconsistent,
+   * or the host returns a different version of the evidence contract.
+   */
+  async traceHostInput(input) {
+    const { receipt, outcome } = input;
+    if (!receipt?.overall_ok || !receipt.operation_id || !receipt.trace_id || !receipt.span_id || !outcome?.eventDispatched || outcome.route !== "host_input") {
+      throw new Error("Expected a successful host.input operation");
+    }
+    const eventName = "host.input.dispatched";
+    const response = await this.call("trace.query", {
+      operationId: receipt.operation_id,
+      eventName,
+      limit: 2
+    });
+    if (!response.ok) throw new Error(rpcFailure(response, this.token));
+    const events = response.data?.events;
+    const event = events?.[0];
+    const record = event?.envelope;
+    const ctx = record?.context;
+    const payload = record?.payload;
+    if (!Array.isArray(events) || events.length !== 1 || !event || !Number.isSafeInteger(event.store_sequence) || event.store_sequence < 1 || record?.envelope_version !== 2 || record.payload_version !== 1 || record.record_kind !== "event" || record.event_name !== eventName || record.producer?.kind !== "host" || record.origin?.actor !== "agent" || ctx?.operation_id !== receipt.operation_id || ctx.trace?.trace_id !== receipt.trace_id || ctx.trace.span_id !== receipt.span_id || !ctx.generation_id || !ctx.session_id || !payload?.input_kind || !payload.backend || payload.host_event_id !== String(outcome.sequence) || payload.scene_revision !== input.sceneRevision || outcome.sceneRevision !== input.sceneRevision || (payload.target_element_id ?? null) !== outcome.routedPublicId) {
+      throw new Error("Missing or inconsistent host.input.dispatched evidence");
+    }
+    return {
+      backend: payload.backend,
+      generationId: ctx.generation_id,
+      inputKind: payload.input_kind,
+      sessionId: ctx.session_id,
+      storeSequence: event.store_sequence,
+      targetId: payload.target_element_id ?? null
+    };
+  }
+  /**
    * Runs a declarative scenario specification.
    *
    * @param scenario - Scenario specification.

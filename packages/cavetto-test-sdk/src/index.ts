@@ -33,6 +33,63 @@ export interface RuntimeResponse<T = unknown> {
   error?: { code?: string; message?: string; retryable?: boolean };
 }
 
+/** Host outcome and operation receipt returned by the host.input RPC. */
+export interface HostInputResult {
+  receipt: {
+    operation_id: string;
+    trace_id: string;
+    span_id: string;
+    overall_ok: boolean;
+    stages: Record<string, { status: string; frame_id: string | null; scene_revision: number | null }>;
+  };
+  outcome: {
+    route: "host_input";
+    eventDispatched: boolean;
+    routedPublicId: string | null;
+    sequence: number;
+    sceneRevision: number;
+    frameId: string | null;
+    frameChanged: boolean;
+  };
+  sceneRevision: number;
+  frameId: string | null;
+}
+
+/** A control dispatch verified against the corresponding host.input result. */
+export interface HostInputDispatch {
+  backend: string;
+  generationId: string;
+  inputKind: string;
+  sessionId: string;
+  storeSequence: number;
+  targetId: string | null;
+}
+
+interface DispatchEvent {
+  store_sequence: number;
+  envelope: {
+    envelope_version: number;
+    payload_version: number;
+    event_name: string;
+    record_kind: string;
+    producer: { kind: string };
+    origin: { actor: string };
+    context: {
+      session_id: string;
+      generation_id: string;
+      operation_id: string;
+      trace: { trace_id: string; span_id: string };
+    };
+    payload: {
+      input_kind: string;
+      backend: string;
+      host_event_id: string;
+      target_element_id?: string;
+      scene_revision: number;
+    };
+  };
+}
+
 /** Single recorded input step in a reusable scenario. */
 export interface ScenarioStep {
   action: "click" | "input" | "type" | "toggle" | "change" | "dismiss";
@@ -328,7 +385,7 @@ export class CavettoTestSdkClient {
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
   act(targetId: string, action = "click", value: unknown = undefined) {
-    return this.call("host.input", { targetId, action, value });
+    return this.call<HostInputResult>("host.input", { targetId, action, value });
   }
   /**
    * Dispatches a host input action and measures round-trip time.
@@ -340,7 +397,7 @@ export class CavettoTestSdkClient {
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
   actTimed(targetId: string, action = "click", value: unknown = undefined) {
-    return this.callTimed("host.input", { targetId, action, value });
+    return this.callTimed<HostInputResult>("host.input", { targetId, action, value });
   }
   /**
    * Dispatches a host input action at viewport coordinates.
@@ -352,7 +409,7 @@ export class CavettoTestSdkClient {
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
   actAt(point: [number, number], action = "click", value: unknown = undefined) {
-    return this.call("host.input", { point, action, value });
+    return this.call<HostInputResult>("host.input", { point, action, value });
   }
   /**
    * Invokes a framework handler directly on a target id.
@@ -420,6 +477,54 @@ export class CavettoTestSdkClient {
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
   trace(filter: Record<string, unknown> = {}) { return this.call("trace.query", filter); }
+
+  /**
+   * Verifies that exactly one dispatch is linked to a successful control input.
+   * Dispatch does not imply that a frame was drawn or presented.
+   *
+   * @param input - Data from act, actAt or actTimed.
+   * @returns The correlated dispatch and the backend reported by the host.
+   * @throws If the RPC fails, evidence is missing, duplicated or inconsistent,
+   * or the host returns a different version of the evidence contract.
+   */
+  async traceHostInput(input: HostInputResult): Promise<HostInputDispatch> {
+    const { receipt, outcome } = input;
+    if (!receipt?.overall_ok || !receipt.operation_id || !receipt.trace_id || !receipt.span_id ||
+        !outcome?.eventDispatched || outcome.route !== "host_input") {
+      throw new Error("Expected a successful host.input operation");
+    }
+    const eventName = "host.input.dispatched";
+    const response = await this.call<{ events: DispatchEvent[] }>("trace.query", {
+      operationId: receipt.operation_id, eventName, limit: 2,
+    });
+    if (!response.ok) throw new Error(rpcFailure(response, this.token));
+    const events = response.data?.events;
+    const event = events?.[0];
+    const record = event?.envelope;
+    const ctx = record?.context;
+    const payload = record?.payload;
+    if (!Array.isArray(events) || events.length !== 1 || !event ||
+        !Number.isSafeInteger(event.store_sequence) || event.store_sequence < 1 ||
+        record?.envelope_version !== 2 || record.payload_version !== 1 ||
+        record.record_kind !== "event" || record.event_name !== eventName ||
+        record.producer?.kind !== "host" || record.origin?.actor !== "agent" ||
+        ctx?.operation_id !== receipt.operation_id || ctx.trace?.trace_id !== receipt.trace_id ||
+        ctx.trace.span_id !== receipt.span_id || !ctx.generation_id || !ctx.session_id ||
+        !payload?.input_kind || !payload.backend ||
+        payload.host_event_id !== String(outcome.sequence) ||
+        payload.scene_revision !== input.sceneRevision || outcome.sceneRevision !== input.sceneRevision ||
+        (payload.target_element_id ?? null) !== outcome.routedPublicId) {
+      throw new Error("Missing or inconsistent host.input.dispatched evidence");
+    }
+    return {
+      backend: payload.backend,
+      generationId: ctx.generation_id,
+      inputKind: payload.input_kind,
+      sessionId: ctx.session_id,
+      storeSequence: event.store_sequence,
+      targetId: payload.target_element_id ?? null,
+    };
+  }
   /**
    * Runs a declarative scenario specification.
    *
