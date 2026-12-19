@@ -34,15 +34,34 @@
 |---|---|---|
 | **G1** 跨架构构建 | 按 [`matrix_spec.json`](../../tools/matrix_spec.json) 目标与 profile 同 SHA 构建 | 不把仅编译通过当运行成功 |
 | **G2** 产物与二进制校验 | [`verify_package.py`](../../tools/verify_package.py) 校验架构、签名与 [SpiderMonkey](runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) 打包完整性 | 打包成功不代表运行/渲染成功 |
-| **G3** 运行时集成 | 真实 SpiderMonkey Native/WASI-Worker 运行 `JS Bundle` → [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) → [GPUI](gpui-backend.md) | Benchmark 渲染或直接回调不代表真实 Host GUI 输入 |
+| **G3** 运行时集成 | 真实 SpiderMonkey Native/WASI-Worker 运行 `JS Bundle` → [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) → [Rune](rune-backend.md) | Benchmark 渲染或直接回调不代表真实 Host GUI 输入 |
 | **G4** 分层性能与压测 | 记录 T0–T3 阶段统计、`outliers_gt_50ms`、timed vs immediate burst | **非真实物理显示硬件测量时，`t4_gpu_present_latency_ms` 必须严格为 `null`** |
 | **G5** 同 SHA 与后端一致性 | [`collect_standard_baseline.py`](../../tools/collect_standard_baseline.py) 与 [`collect_perf_baseline.py`](../../tools/collect_perf_baseline.py) 校验 | 诚实报告缺失格与不支持目标（如 Windows ARM64 / Android armeabi-v7a） |
+
+### Rune 独立性能包
+
+[性能工作流](../../.github/workflows/cavetto-performance-suite.yml) 为每个平台构建一个独立 Solid Release 包。Linux 在 Xvfb 运行原生窗口，Web 在 Chrome 的原生 JS 引擎中运行同一份工作负载并通过 WASM 调用 Rune。后者只覆盖浏览器渲染。Web Preview 的 SpiderMonkey WASI Worker、调试链路和真实输入由 G3 另验。Android 使用 AVD，iOS 使用模拟器，设备安装包需另做真机验证。
+
+在已安装 Rust、Node.js、仓库锁定的 wasm-bindgen、Chrome、Xvfb、ImageMagick 和 Pillow 的 Linux 环境中启动两项测试。每轮使用空的结果目录，运行中保持源码、版本和构建环境不变。
+
+```sh
+npm ci --no-audit --no-fund
+python3 tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/rune-perf
+python3 tools/bench/run-web-bench.py --out-dir results/rune-perf
+python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms linux,web \
+  --out-json results/rune-comparison.json --out-md results/rune-comparison.md
+```
+
+- [测量校验](../../tools/bench/benchmark_evidence.py) 要求包实际执行的 JS 字节摘要匹配、同轮提交与运行编号一致、绘制与测量步骤匹配。每项预热 2 次，再测 12、15 或 20 次。另执行 120 次连续变更，等待最终修订绘制，记录总时间与丢失步数。Web 内存只记录 WASM 线性内存，不能与原生 RSS 等同。
+- [汇总器](../../tools/collect_perf_baseline.py) 输出 `cavetto-perf-baseline/v2`，默认参考文件为 `benchmarks/results/rune-perf-baseline-v2.json`。没有独立参考时仍写出报告，比较状态为 `unverified` 并退出 2。已有参考时要求架构、包 ABI 和执行环境匹配。比较范围以实测平台为限。证据无效或超过硬阈值均返回失败。
+- 只有六端齐全才可用 `python3 tools/collect_perf_baseline.py --from-gh-run RUN_ID --write-baseline` 建立候选参考。首次写入本身只标记未比较，须用独立运行重新验证。保留已有参考，变更基线时通过 `--baseline` 显式指定新路径。
+- 历史截图、报告、提交与 PR 对照表保留原版本。旧格式工具和重放应在独立检出对应提交后运行，历史结果不计入 Rune 验收。
 
 ### 运行时会话与移动端证据
 
 - 桌面及 Web 的 [Foundation](../../apps/foundation/app.tsx)、[UI Kit](../../apps/uikit-showcase/App.tsx) 验收用 `--ready-file` 选择会话。CLI 从当前用户的私有目录读取匹配凭据。需要直连的 Node 测试为每次启动生成独立凭据，以子进程环境变量传给对应 Host、CLI 和 Test SDK。禁止把令牌写进命令行、截图、日志或报告。CLI 与 SDK 连续控制同一测试时使用同一主体，接管后重新申请租约。
 - [Android 标准套件](../../tools/e2e/run-android-e2e.py) 在全新 AVD 上执行 `python3 tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release`。预构建时同时传 `--apk` 指向 Gradle debug 包、`--release-apk` 指向 Gradle release 包。脚本核对指定 ABI 的 Rust 动态库摘要相同。已有 Cavetto 安装时停止，测试完成后只移除本次安装。
-- `os_smoke.release_smoke` 记录不可调试 APK 的启动、前台窗口、GPUI 绘制、截图和拒绝 `run-as` 的结果。触摸、场景变化和 TS 套件使用 Gradle debug 包，`adb run-as` 只读取其当前进程的应用私有会话。两类结果都来自模拟器。该 release 变体仍使用调试签名，生产签名、真机交互和商店交付需单独验收。
+- `os_smoke.release_smoke` 记录不可调试 APK 的启动、前台窗口、Rune 绘制、截图和拒绝 `run-as` 的结果。触摸、场景变化和 TS 套件使用 Gradle debug 包，`adb run-as` 只读取其当前进程的应用私有会话。两类结果都来自模拟器。该 release 变体仍使用调试签名，生产签名、真机交互和商店交付需单独验收。
 
 ---
 

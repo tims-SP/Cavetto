@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Build and run 4 independent Release iOS Simulator .app benchmark packages on official Zed gpui_ios."""
+"""Build and run independent Release iOS Simulator .app benchmark packages on Rune."""
 
 import argparse
 import json
 import os
-import plistlib
 import shutil
 import subprocess
 import sys
@@ -12,8 +11,11 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from benchmark_evidence import record_identity, source_identity
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import ios_spidermonkey  # noqa: E402
+from ios_bundle import write_plist  # noqa: E402
 
 FRAMEWORKS = ("solid",)
 _CLEANED_MOZJS_BUILD_TARGETS: set[tuple[str, str]] = set()
@@ -58,7 +60,7 @@ def build_ios_app(
     assert js_abs.is_file(), f"Missing JS bundle: {js_abs}"
     env["CAVETTO_BENCH_JS"] = str(js_abs)
 
-    cmd = ["cargo", "build", "-p", "cavetto-bench-runner", "--target", target]
+    cmd = ["cargo", "build", "--locked", "-p", "cavetto-bench-runner", "--target", target]
     if source_override:
         # JITless iOS SpiderMonkey needs the audited mozjs_sys source patch and
         # explicit clang target environment, same as the iOS e2e host build.
@@ -69,12 +71,12 @@ def build_ios_app(
         # recreate a clean tree (subsequent frameworks reuse the build).
         build_key = (target, profile)
         if build_key not in _CLEANED_MOZJS_BUILD_TARGETS:
-            for stale in (Path("target") / target / profile / "build").glob("mozjs_sys-*"):
+            for stale in (Path(os.environ.get("CARGO_TARGET_DIR", "target")) / target / profile / "build").glob("mozjs_sys-*"):
                 shutil.rmtree(stale, ignore_errors=True)
             _CLEANED_MOZJS_BUILD_TARGETS.add(build_key)
     cmd.extend(["--profile", profile, "--no-default-features", "--features", f"fw-{fw}"])
     subprocess.check_call(cmd, env=env)
-    exe = Path("target") / target / profile / "cavetto-bench-runner"
+    exe = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / target / profile / "cavetto-bench-runner"
     assert exe.is_file(), f"Missing iOS binary: {exe}"
 
     cap = fw.capitalize()
@@ -86,19 +88,8 @@ def build_ios_app(
     shutil.copy2(exe, app_dir / exe_name)
 
     bundle_id = f"app.cavetto.bench.{fw}"
-    plist_src = Path(".zed-source/crates/gpui_ios/examples/ios/app/Info.plist")
-    with open(plist_src, "rb") as fh:
-        plist_data = plistlib.load(fh)
-    plist_data["CFBundleExecutable"] = exe_name
-    plist_data["CFBundleIdentifier"] = bundle_id
-    plist_data["CFBundleName"] = f"CavettoBench{cap}"
-    plist_data["CFBundleDisplayName"] = f"Cavetto Bench {cap}"
-    plist_data["MinimumOSVersion"] = "16.0"
-    plist_data["UIDeviceFamily"] = [1, 2]
-    if target == "aarch64-apple-ios":
-        plist_data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
-    with open(app_dir / "Info.plist", "wb") as fh:
-        plistlib.dump(plist_data, fh)
+    write_plist(app_dir, exe_name, bundle_id, f"CavettoBench{cap}", f"Cavetto Bench {cap}",
+                device=target == "aarch64-apple-ios")
 
     subprocess.check_call(["codesign", "--force", "--sign", "-", str(app_dir)])
     return app_dir, bundle_id
@@ -121,8 +112,9 @@ def package_device_ipa(app_dir: Path, ipa_path: Path) -> Path:
 
 
 def run_ios_package(udid: str, app_dir: Path, bundle_id: str, fw: str, out_dir: Path, shot_dir: Path) -> dict:
-    subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["xcrun", "simctl", "uninstall", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if subprocess.run(["xcrun", "simctl", "get_app_container", udid, bundle_id],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        raise RuntimeError(f"{bundle_id} already installed, use a clean simulator")
     subprocess.check_call(["xcrun", "simctl", "install", udid, str(app_dir)])
 
     child_env = os.environ.copy()
@@ -164,14 +156,15 @@ def run_ios_package(udid: str, app_dir: Path, bundle_id: str, fw: str, out_dir: 
     finally:
         subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log_fh.close()
+        subprocess.check_call(["xcrun", "simctl", "uninstall", udid, bundle_id])
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
 
-    payload["os"] = "ios"
-    payload["arch"] = "arm64-sim"
-    payload["backend"] = "official-zed-gpui_ios-v1.30.2"
+    if payload.get("os") != "ios" or payload.get("arch") != "aarch64" or payload.get("backend") != "rune":
+        raise ValueError(f"Unexpected iOS simulator benchmark identity: {payload}")
+    payload["execution_env"] = "ios-simulator"
     payload["artifact_bytes"] = dir_size_bytes(app_dir)
     payload["os_smoke"] = {"screenshot": png_stats}
     assert payload.get("t4_gpu_present_latency_ms") is None
@@ -183,9 +176,10 @@ def main() -> int:
     ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
-    ap.add_argument("--skip-js", "--skip-hbc", dest="skip_js", action="store_true")
+    ap.add_argument("--skip-js", dest="skip_js", action="store_true")
     ap.add_argument("--package-device-ipas", action="store_true", help="Also build aarch64-apple-ios TrollStore .ipa packages")
     args = ap.parse_args()
+    source = source_identity()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -204,11 +198,14 @@ def main() -> int:
         shutil.rmtree(mozjs_scratch)
     mozjs_scratch.mkdir(parents=True, exist_ok=True)
     source_override = ios_spidermonkey.prepare(mozjs_scratch)
+    if fws != list(FRAMEWORKS):
+        ap.error("Expected the single Solid workload")
     for fw in fws:
         app_dir, bundle_id = build_ios_app(
             fw, pkg_root, args.profile, target="aarch64-apple-ios-sim", source_override=source_override
         )
         payload = run_ios_package(udid, app_dir, bundle_id, fw, out_dir, shot_dir)
+        record_identity(payload, "ios", fw, source)
         out_json = out_dir / f"ios-arm64-sim-{fw}.json"
         out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"IOS_PERF_PASS:ios:arm64-sim:{fw}:bytes={payload['artifact_bytes']}:cold_ms={payload['cold_start_ms']}:rss_kib={payload['peak_rss_kib']}")

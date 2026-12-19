@@ -12,6 +12,11 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from benchmark_evidence import record_identity, source_identity
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verify_package import verify_android_apk
+
 FRAMEWORKS = ("solid",)
 CHUNK_RE = re.compile(r"CAVETTO_PERF_CHUNK:([a-z]+):(\d+):(\d+):(.*)$")
 
@@ -48,6 +53,7 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         "-o",
         str(flavor_jni),
         "rustc",
+        "--locked",
         "-p",
         "cavetto-bench-android",
         "--lib",
@@ -58,6 +64,7 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         # Catch unresolved native/libc++ imports before Android loads the cdylib.
         "--",
         "-Clink-arg=-Wl,--no-undefined",
+        "-Clink-arg=-Wl,-z,max-page-size=16384",
     ])
     subprocess.check_call(ndk_cmd, env=env)
     llvm = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64"
@@ -75,21 +82,25 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
     subprocess.check_call([gradle_cmd(android_proj), task, "--no-daemon"], cwd=android_proj, env=env)
     apk_path = android_proj / f"app/build/outputs/apk/{fw}/release/app-{fw}-release.apk"
     assert apk_path.is_file(), f"Missing flavor APK: {apk_path}"
+    for abi in build_abis:
+        verify_android_apk(apk_path, abi, f"app.cavetto.bench.{fw}")
     return apk_path
 
 
 def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: Path) -> dict:
     pkg_id = f"app.cavetto.bench.{fw}"
     activity = "app.cavetto.bench.CavettoBenchActivity"
-    subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    packages = subprocess.check_output(["adb", "shell", "pm", "list", "packages", pkg_id], text=True)
+    if f"package:{pkg_id}" in packages.splitlines():
+        raise RuntimeError(f"{pkg_id} already installed, use a clean test AVD")
     subprocess.check_call(["adb", "install", "--abi", abi, str(apk_path)])
-    subprocess.check_call(["adb", "logcat", "-c"])
+    launch_time = subprocess.check_output(["adb", "shell", "date", "+%s.%3N"], text=True).strip()
 
     log_path = out_dir / f"android-{fw}.log"
     png_path = shot_dir / f"android-{fw}.png"
     log_fh = open(log_path, "w", encoding="utf-8")
     log_proc = subprocess.Popen(
-        ["adb", "logcat", "-v", "raw", "cavetto-bench-android:I", "*:S"],
+        ["adb", "logcat", "-T", launch_time, "-v", "raw", "cavetto-bench-android:I", "*:S"],
         stdout=log_fh,
         stderr=subprocess.STDOUT,
     )
@@ -104,6 +115,8 @@ def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: 
             log_fh.flush()
             text = log_path.read_text(encoding="utf-8", errors="ignore")
             for line in text.splitlines():
+                if "CAVETTO_BENCH_ERROR:" in line:
+                    raise RuntimeError(line)
                 m = CHUNK_RE.search(line)
                 if m and m.group(1) == fw:
                     idx = int(m.group(2))
@@ -136,10 +149,12 @@ def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: 
         except subprocess.TimeoutExpired:
             log_proc.kill()
         log_fh.close()
+        subprocess.check_call(["adb", "uninstall", pkg_id])
 
-    payload["os"] = "android"
-    payload["arch"] = abi
-    payload["backend"] = "official-zed-v1.30.2-gpui_android"
+    arch = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}[abi]
+    if payload.get("os") != "android" or payload.get("arch") != arch or payload.get("backend") != "rune":
+        raise ValueError(f"Unexpected Android benchmark identity: {payload}")
+    payload["abi"] = abi
     payload["artifact_bytes"] = apk_path.stat().st_size
     payload["os_smoke"] = {"screenshot": png_stats}
     assert payload.get("t4_gpu_present_latency_ms") is None
@@ -152,9 +167,10 @@ def main() -> int:
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default="arm64-v8a,x86_64", help="Comma-separated ABIs packaged into each flavor APK")
     ap.add_argument("--out-dir", default="results/perf-suite")
-    ap.add_argument("--skip-js", "--skip-hbc", dest="skip_js", action="store_true")
+    ap.add_argument("--skip-js", dest="skip_js", action="store_true")
     ap.add_argument("--build-only", action="store_true")
     args = ap.parse_args()
+    source = source_identity()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -162,6 +178,8 @@ def main() -> int:
     shot_dir.mkdir(parents=True, exist_ok=True)
     android_proj = Path("platforms/mobile/cavetto-bench")
     build_abis = [x.strip() for x in args.package_abis.split(",") if x.strip()]
+    if len(set(build_abis)) != len(build_abis) or set(build_abis) - {"arm64-v8a", "x86_64"}:
+        ap.error("Expected unique supported Android ABIs")
     if args.abi not in build_abis:
         build_abis.append(args.abi)
 
@@ -169,6 +187,8 @@ def main() -> int:
         subprocess.check_call(["node", "tools/build_bench.mjs"])
 
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
+    if fws != list(FRAMEWORKS):
+        ap.error("Expected the single Solid workload")
     for fw in fws:
         apk_path = build_flavor_apk(fw, build_abis, android_proj)
         print(f"ANDROID_APK_BUILT:{fw}:abi={args.abi}:package_abis={','.join(build_abis)}:bytes={apk_path.stat().st_size}:path={apk_path}")
@@ -176,6 +196,7 @@ def main() -> int:
             continue
         payload = run_android_apk(apk_path, fw, args.abi, out_dir, shot_dir)
         payload["package_abis"] = build_abis
+        record_identity(payload, "android", fw, source)
         out_json = out_dir / f"android-{args.abi}-{fw}.json"
         out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"ANDROID_PERF_PASS:android:{args.abi}:{fw}:bytes={payload['artifact_bytes']}:cold_ms={payload['cold_start_ms']}:rss_kib={payload['peak_rss_kib']}")

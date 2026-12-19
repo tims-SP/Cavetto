@@ -87,7 +87,7 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-perf-linux-v1
+          prefix-key: cavetto-perf-linux-rune-v2
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
@@ -102,7 +102,7 @@ jobs:
             libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth \
             imagemagick python3-pil curl
-      - name: Build & run 4 Linux Release binaries + 4 Web WASM/JS packages
+      - name: Build & run Linux Release and Web WASM/JS packages
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -147,10 +147,10 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-perf-macos-v1
+          prefix-key: cavetto-perf-macos-rune-v2
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build & run 4 macOS Release binaries + 4 iOS Simulator .app + 4 iOS Device TrollStore .ipa packages
+      - name: Build & run macOS and iOS Simulator, package iOS device build separately
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -180,7 +180,7 @@ jobs:
           retention-days: 30
 
   windows-perf:
-    name: perf-windows-dx11 (1 pkg)
+    name: perf-windows-rune (1 pkg)
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: windows-latest
     timeout-minutes: 60
@@ -197,10 +197,10 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-perf-windows-v1
+          prefix-key: cavetto-perf-windows-rune-v2
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build & run 4 Windows Release binaries
+      - name: Build & run Windows Release binary
         shell: bash
         run: |
           set -euo pipefail
@@ -286,7 +286,7 @@ jobs:
           python3 -m venv "$android_venv"
           "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           echo "CAVETTO_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
-      - name: Build & run 4 Dual-ABI Release Android flavor APKs on KVM AVD
+      - name: Build and run dual-ABI Android Release APK on KVM AVD
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -337,7 +337,7 @@ jobs:
           path: deliverables/android-perf-apks/
           retention-days: 30
 
-  collect-24pkg-perf-baseline:
+  collect-perf-baseline:
     name: collect-perf-baseline-and-gate
     needs:
       - linux-and-web-perf
@@ -361,12 +361,16 @@ jobs:
       - name: Collect 6-platform Solid 2.0 baseline report & enforce regression gate
         run: |
           set -euo pipefail
+          status=0
           python3 tools/collect_perf_baseline.py \
             downloaded-perf-suite \
             --expected-platforms linux,web,macos,ios,windows,android \
             --out-json results/perf-baseline-report.json \
-            --out-md results/PERFORMANCE_REPORT.md
-          cat results/PERFORMANCE_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+            --out-md results/PERFORMANCE_REPORT.md || status=$?
+          if test -f results/PERFORMANCE_REPORT.md; then
+            cat results/PERFORMANCE_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
