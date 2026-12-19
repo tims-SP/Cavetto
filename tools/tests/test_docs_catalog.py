@@ -38,6 +38,40 @@ class TestDocsCatalog(unittest.TestCase):
         self.assertEqual(queue[-1]["waiting_for"], ["M1-INSTALL"])
         self.assertEqual(catalog["delivery"], before)
 
+    def test_delivery_propagates_priority_across_shared_prerequisites_and_preserves_ties(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+
+        def task(key, priority, *dependencies):
+            return dict(template, id=key, status="待开发", priority=priority, dependencies=list(dependencies))
+
+        catalog["delivery"]["tasks"] = [
+            task("M1-ZERO", "P5"), task("M1-ALPHA", "P5"),
+            task("M1-OTHER", "P1"),
+            task("M1-HOST", "P3", "M1-ZERO", "M1-ALPHA"),
+            task("M1-BENCH", "P2", "M1-ZERO"),
+            task("M1-RELEASE", "P0", "M1-HOST"),
+        ]
+        before = copy.deepcopy(catalog["delivery"])
+        queue = docs_catalog.delivery_queue(catalog)["tasks"]
+        self.assertEqual([(t["rank"], t["id"], t["priority"], t["effective_priority"]) for t in queue], [
+            (1, "M1-ZERO", "P5", "P0"), (2, "M1-ALPHA", "P5", "P0"), (3, "M1-OTHER", "P1", "P1"),
+            (4, "M1-RELEASE", "P0", "P0"), (5, "M1-HOST", "P3", "P0"), (6, "M1-BENCH", "P2", "P2"),
+        ])
+        self.assertEqual(queue[4]["waiting_for"], ["M1-ZERO", "M1-ALPHA"])
+        self.assertEqual(catalog["delivery"], before)
+
+    def test_delivery_rejects_verified_task_with_an_unverified_prerequisite(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+        for state in ("部分完成", "待验证", "验收失败", "已阻塞", "已被替代", "已废弃"):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "M1-RUN: unverified dependency M1-BUILD"):
+                catalog["delivery"]["tasks"] = [
+                    dict(template, id="M1-BUILD", status=state, dependencies=[], limits="needs a build", evidence=["old"]),
+                    dict(template, id="M1-RUN", status="已验证", dependencies=["M1-BUILD"], evidence=["test"]),
+                ]
+                docs_catalog.delivery_queue(catalog)
+
     def test_delivery_rejects_untraceable_work_and_false_completion(self):
         catalog = self._load_repo_catalog()
         template = catalog["delivery"]["tasks"][0]
@@ -672,7 +706,17 @@ class TestDocsCatalog(unittest.TestCase):
             pkg.mkdir(exist_ok=True)
             for suffix in (".js", ".d.ts", "_bg.wasm.d.ts"):
                 (pkg / f"cavetto_rune_web_host{suffix}").touch()
+            snippet = pkg / "snippets" / "rune-web-01234567" / "inline0.js"
+            snippet.parent.mkdir(parents=True)
+            snippet.write_text("export const ready = true;")
+            (pkg / "cavetto_rune_web_host.js").write_text(
+                "import {ready} from './snippets/rune-web-01234567/inline0.js';"
+            )
             docs_catalog.validate_architecture_policy(root, catalog)
+            with self.assertRaisesRegex(ValueError, "unscanned JS/TS source file: pkg/snippets"):
+                snippet.with_name("unrelated.js").touch()
+                docs_catalog.validate_architecture_policy(root, catalog)
+            snippet.with_name("unrelated.js").unlink()
             (pkg / "loose.js").touch()
             with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: pkg/loose\.js"):
                 docs_catalog.validate_architecture_policy(root, catalog)
