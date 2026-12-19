@@ -1,5 +1,6 @@
 // Spec: docs/specs/scene-and-host.md (CON-SOLID-RENDERER, CTR-HOST-CONTRACT-0.1, CTR-SPIDERMONKEY-RUNTIME)
 import {createRenderer} from "@solidjs/universal";
+import {For, Match, Repeat, Show} from "solid-js";
 import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener,getRoot} from "../shared/scene.js";
 import type { SceneNode } from "../shared/scene.js";
 
@@ -27,8 +28,9 @@ function applyProperty(n: SceneNode, k: string, v: unknown, previous: unknown) {
     swapListener(n,event,previous,v);
   }else if(v===undefined||v===null)removeAttr(n,k);else setAttr(n,k,v);
 }
-// All host builds replace this expression. SpiderMonkey has no global process.
-const _isDevBuild = process.env.NODE_ENV !== "production";
+// Keep build conditions inline. esbuild replaces these at compile time and
+// removes all dev instrumentation from both packaged and workspace releases.
+// SpiderMonkey never reads a global process object.
 let _devInstSeq = 0;
 interface DevOwner {
   instance: Omit<DevInstance, "node_ids">;
@@ -36,7 +38,7 @@ interface DevOwner {
 }
 
 const _devCompStack: DevOwner[] = [];
-const _devNodeOwners = _isDevBuild ? new WeakMap<SceneNode, DevOwner>() : undefined;
+const _devNodeOwners = process.env.NODE_ENV !== "production" ? new WeakMap<SceneNode, DevOwner>() : undefined;
 
 function rememberOwner(node: SceneNode) {
   const owner = _devCompStack[_devCompStack.length - 1];
@@ -68,7 +70,7 @@ function mountedOwnership(): DevOwnership {
   return state;
 }
 
-if (_isDevBuild) {
+if (process.env.NODE_ENV !== "production") {
   Object.defineProperty(globalThis, "__cavettoDevOwnership", { configurable: true, get: mountedOwnership });
   globalThis.__cavettoReadDevOwnership = () => JSON.stringify(Object.values(mountedOwnership().instances));
 }
@@ -95,7 +97,7 @@ function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } 
 const _renderer=createRenderer({
   createElement(name: string, staticProps?: Record<string, unknown>) {
     const node=makeNode("element",name);
-    if (_isDevBuild) rememberOwner(node);
+    if (process.env.NODE_ENV !== "production") rememberOwner(node);
     if(staticProps){
       for(const k in staticProps){
         applyProperty(node,k,staticProps[k],undefined);
@@ -105,7 +107,7 @@ const _renderer=createRenderer({
   },
   createTextNode(t: unknown) {
     const node = makeNode("text","",t);
-    if (_isDevBuild) rememberOwner(node);
+    if (process.env.NODE_ENV !== "production") rememberOwner(node);
     return node;
   },
   replaceText(n: SceneNode, t: unknown) { changeText(n, t); },
@@ -120,8 +122,45 @@ const _renderer=createRenderer({
   getFirstChild(n: SceneNode) { return n._first ?? undefined; },
   getNextSibling(n: SceneNode) { return n._next ?? undefined; }
 });
+// Solid can read a control-flow child long after the component that
+// supplied it has returned (e.g. opening a Select). Capture only the public
+// child getter and render callback. No owner internals or extra effects.
+function readChild<T>(owner: DevOwner, read: () => T): T {
+  if (_devCompStack.length) return read();
+  _devCompStack.push(owner);
+  try { return read(); } finally { _devCompStack.pop(); }
+}
+
+function scopedChildren(component: unknown, props: unknown, owner: DevOwner) {
+  if ((component !== Show && component !== For && component !== Match && component !== Repeat)
+      || !props || typeof props !== "object") return props;
+  const child = Object.getOwnPropertyDescriptor(props, "children");
+  // A Proxy must return the exact value of a frozen data property.
+  if (child && !child.configurable && "value" in child && !child.writable) return props;
+  let previous: unknown;
+  let bound: unknown;
+  return new Proxy(props, {
+    get(target, key, receiver) {
+      if (key !== "children") return Reflect.get(target, key, receiver);
+      const value = readChild(owner, () => Reflect.get(target, key, receiver));
+      if (typeof value !== "function") return value;
+      if (previous !== value) {
+        previous = value;
+        // Preserve arity (Show distinguishes render callbacks from accessors)
+        // and stable identity while the same callback is supplied.
+        bound = new Proxy(value, {
+          apply(fn, self, args) {
+            return readChild(owner, () => Reflect.apply(fn, self, args));
+          }
+        });
+      }
+      return bound;
+    }
+  });
+}
+
 const _origCreateComponent = _renderer.createComponent;
-export const createComponent = _isDevBuild
+export const createComponent = process.env.NODE_ENV !== "production"
   ? function createComponentDev(Comp: { name?: string; displayName?: string }, props: unknown) {
       const parent = _devCompStack[_devCompStack.length - 1] ?? null;
       const instance_id = `comp-${++_devInstSeq}`;
@@ -133,9 +172,10 @@ export const createComponent = _isDevBuild
         generated_line: loc ? loc.line : null,
         generated_column: loc ? loc.column : null,
       };
-      _devCompStack.push({ instance: entry, parent });
+      const owner = { instance: entry, parent };
+      _devCompStack.push(owner);
       try {
-        return _origCreateComponent(Comp as never, props as never);
+        return _origCreateComponent(Comp as never, scopedChildren(Comp, props, owner) as never);
       } finally {
         _devCompStack.pop();
       }

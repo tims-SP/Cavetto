@@ -34,6 +34,7 @@ for (const mode of ["debug", "release"]) {
     format: "esm",
     packages: "external",
     platform: "neutral",
+    minifySyntax: release,
     sourcemap: release ? false : "inline",
     define: { "process.env.NODE_ENV": JSON.stringify(release ? "production" : "development") },
     plugins: [solidPlugin(release)],

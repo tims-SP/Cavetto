@@ -81,6 +81,13 @@ function checkBundle(bundle: string): void {
     assert.equal(manifest.sourcemap_digest, null);
     assert(!fs.existsSync(bundle + ".map"));
     assert(!text.includes("sourceMappingURL="));
+    const debugMarkers = /__cavetto(?:Read)?DevOwnership|parent_instance_id|generated_column/;
+    assert(!debugMarkers.test(text), "The release app retained debug ownership code");
+    const published = path.join(project, "node_modules/@cavetto/sdk/dist/release");
+    for (const file of fs.readdirSync(published).filter(name => name.endsWith(".js"))) {
+      assert(!debugMarkers.test(fs.readFileSync(path.join(published, file), "utf8")),
+        "Published release chunk retained debug ownership code: " + file);
+    }
   }
 }
 
@@ -140,6 +147,28 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
       const id = ids.get(publicId);
       assert(id, "Expected a previously mounted control " + publicId);
       return host.__cavettoDevOwnership.nodeToInstance[id] as string | undefined;
+    },
+    ownerChain(publicId: string, jsxId: string) {
+      const id = ids.get(publicId);
+      assert(id);
+      const { nodeToInstance, instances: components } = host.__cavettoDevOwnership;
+      const labels: string[] = [];
+      const seen = new Set<string>();
+      const map = new SourceMap(JSON.parse(fs.readFileSync(bundle + ".map", "utf8")));
+      let current = nodeToInstance[id];
+      while (current) {
+        assert(!seen.has(current), "cyclic ownership");
+        seen.add(current);
+        const component = components[current];
+        labels.push(component.component_name);
+        const source = map.findEntry(component.generated_line - 1, component.generated_column);
+        if ("originalSource" in source && source.originalSource === "../src/main.tsx") {
+          const line = fs.readFileSync(main, "utf8").split("\n")[source.originalLine];
+          if (line?.includes('id="' + jsxId + '"')) return labels;
+        }
+        current = component.parent_instance_id;
+      }
+      assert.fail(publicId + " did not resolve to JSX for " + jsxId + ": " + labels.join(" → "));
     },
     ownerCount() {
       return JSON.parse(host.__cavettoReadDevOwnership()).length as number;
@@ -346,7 +375,8 @@ try {
   assert.equal(choices.attribute("picker-trigger", "expanded"), true);
   assert.equal(choices.attribute("picker-listbox", "role"), "listbox");
   assert.equal(choices.attribute("picker-option-page", "role"), "option");
-  assert(choices.owner("picker-option-page"));
+  const menuPath = ["Button", "For", "Show", "OverlaySurface", "DropdownMenu", "Select"];
+  assert.deepEqual(choices.ownerChain("picker-option-page", "picker"), menuPath);
   assert.equal(choices.attribute("picker-option-line", "selected"), true);
   await choices.click("picker-option-book");
   assert.equal(choices.attribute("picker-trigger", "expanded"), true);
@@ -356,6 +386,7 @@ try {
   assert.equal(choices.attribute("picker-trigger", "expanded"), false);
   assert.equal(choices.attribute("layout-line", "checked"), true);
   await choices.click("picker-trigger");
+  assert.deepEqual(choices.ownerChain("picker-option-page", "picker"), menuPath);
   await choices.click("picker-option-page");
   assert.equal(choices.attribute("picker-trigger", "expanded"), false);
   assert.equal(choices.attribute("layout-page", "checked"), true);
