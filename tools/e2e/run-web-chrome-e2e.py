@@ -136,6 +136,42 @@ def xdotool_click_target(
     return {"target_id": target_id, "click_xy": [cx, cy], "bounds": match_bounds}
 
 
+def suite_path(directory: Path, browser: str, framework: str) -> Path:
+    tag = "" if browser == "chromium" else f"-{browser}"
+    return directory / f"web{tag}-wasm32-{framework}-full.json"
+
+
+def record_unavailable(directory: Path, browser: str, framework: str, reports: dict, *, alive: bool) -> dict:
+    # A timeout, missing telemetry or a crashed browser is not a capability probe.
+    if not alive:
+        raise RuntimeError(f"{browser} exited before the first frame")
+    if reports.get("crossOriginIsolated") is False:
+        reason = "cross_origin_isolation_missing"
+    elif reports.get("sharedArrayBuffer") is False:
+        reason = "shared_array_buffer_unavailable"
+    else:
+        raise RuntimeError(f"{browser} failed to paint without a confirmed unsupported prerequisite")
+    cell = {
+        "schema": "cavetto-standard-suite/v1",
+        "mode": "full",
+        "platform": "web",
+        "arch": "wasm32",
+        "backend": "zed-v1.30.2-gpui_web",
+        "framework": framework,
+        "browser": browser,
+        "status": "unsupported",
+        "unsupported_reason": reason,
+        "first_frame_ms": None,
+        "process_rss_kib": None,
+        "t4_gpu_present_latency_ms": None,
+    }
+    for field, key in (("commit_sha", "GITHUB_SHA"), ("ci_run_id", "GITHUB_RUN_ID")):
+        if os.environ.get(key):
+            cell[field] = os.environ[key]
+    suite_path(directory, browser, framework).write_text(json.dumps(cell, indent=2) + "\n", encoding="utf-8")
+    return cell
+
+
 def verify_single_target(
     framework: str,
     bundle_path: Path,
@@ -238,16 +274,6 @@ def verify_single_target(
             if not ready_frame and allow_unsupported:
                 diag = http_json(f"{web_url}bridge/state")
                 reports = diag.get("browserReports") or {}
-                if reports.get("crossOriginIsolated") is False:
-                    reason = "cross_origin_isolation_missing"
-                elif reports.get("sharedArrayBuffer") is False:
-                    reason = "shared_array_buffer_unavailable"
-                elif reports.get("engine") is None:
-                    reason = "bridge_state_unavailable"
-                elif not reports:
-                    reason = "page_never_reported"
-                else:
-                    reason = f"no_first_frame_after_{round(attempts * 0.15)}s"
                 shot = suite_dir / f"debug-{browser}-{framework}.png"
                 try:
                     subprocess.run(["import", "-window", "root", str(shot)], env=env, check=False)
@@ -270,21 +296,7 @@ def verify_single_target(
                     ),
                     flush=True,
                 )
-                print(f"WEB_CHROME_E2E_UNSUPPORTED:{json.dumps({'browser': browser, 'framework': framework, 'reason': reason})}", flush=True)
-                return {
-                    "schema": "cavetto-standard-suite/v1",
-                    "mode": "full",
-                    "platform": "web",
-                    "arch": "wasm32",
-                    "backend": "zed-v1.30.2-gpui_web",
-                    "framework": framework,
-                    "browser": browser,
-                    "status": "unsupported",
-                    "unsupported_reason": reason,
-                    "first_frame_ms": None,
-                    "process_rss_kib": None,
-                    "t4_gpu_present_latency_ms": None,
-                }
+                return record_unavailable(suite_dir, browser, framework, reports, alive=chrome_proc.poll() is None)
             assert ready_frame, f"Timed out waiting for {browser} gpui_web WebGL2 render + SpiderMonkey Worker bounds for {framework}"
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
@@ -553,12 +565,7 @@ def verify_single_target(
             if ua_memory_unavailable:
                 print(f"WEB_UA_MEMORY_UNAVAILABLE: {ua_memory_unavailable}", flush=True)
 
-            out_tag = (
-                f"web-wasm32-{framework}-full.json"
-                if browser == "chromium"
-                else f"web-{browser}-wasm32-{framework}-full.json"
-            )
-            out_json = suite_dir / out_tag
+            out_json = suite_path(suite_dir, browser, framework)
             smoke_payload = {
                 "coop_coep": True,
                 "engine": "spidermonkey-worker",
@@ -633,7 +640,7 @@ def main() -> int:
     ap.add_argument("--bundle", default=None)
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--browser", default="chromium", choices=["chromium", "firefox", "webkit"])
-    ap.add_argument("--allow-unsupported", action="store_true", help="Report a browser that cannot paint as unsupported instead of failing")
+    ap.add_argument("--allow-unsupported", action="store_true", help="Report confirmed missing isolation or SharedArrayBuffer as unsupported")
     ap.add_argument("--full-suite", action="store_true")
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--cli-bin", default=None)
@@ -648,32 +655,16 @@ def main() -> int:
     bridge_bin = args.bridge_bin or ("target/release/cavetto-web-bridge" if Path("target/release/cavetto-web-bridge").exists() else "target/debug/cavetto-web-bridge")
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
-    if args.all:
-        results = []
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, browser, args.tls, True, suite_dir))
-        results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, browser, args.tls, False, suite_dir))
-        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, browser, args.tls, False, suite_dir))
-        for r in results:
-            print(f"WEB_CHROME_E2E_PASS:[{browser}]" + json.dumps(r))
-        return 0
-
-    default_bundle = (
-        "dist/uikit-showcase.debug.js"
-        if args.framework == "uikit"
-        else ("dist/settings-redux.debug.js" if args.framework == "redux" else f"dist/settings-{args.framework}.debug.js")
-    )
-    res = verify_single_target(
-        args.framework,
-        Path(args.bundle or default_bundle),
-        bridge_bin,
-        cli_bin,
-        browser,
-        args.tls,
-        args.full_suite or args.framework == "solid",
-        suite_dir,
-        args.allow_unsupported,
-    )
-    print(f"WEB_CHROME_E2E_PASS:[{browser}]" + json.dumps(res))
+    frameworks = ("solid", "redux", "uikit") if args.all else (args.framework,)
+    for framework in frameworks:
+        stem = "uikit-showcase" if framework == "uikit" else f"settings-{framework}"
+        bundle = Path(args.bundle) if args.bundle and not args.all else Path(f"dist/{stem}.debug.js")
+        result = verify_single_target(
+            framework, bundle, bridge_bin, cli_bin, browser, args.tls,
+            framework == "solid" or (args.full_suite and not args.all), suite_dir, args.allow_unsupported,
+        )
+        status = "UNSUPPORTED" if result.get("status") == "unsupported" else "PASS"
+        print(f"WEB_CHROME_E2E_{status}:[{browser}]" + json.dumps(result))
     return 0
 
 

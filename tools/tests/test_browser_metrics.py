@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import os
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -92,9 +94,6 @@ class TestWebMetricCells(unittest.TestCase):
         collect.validate_suite_cell(cell, Path("cell.json"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestUnsupportedCells(unittest.TestCase):
     def _cell(self):
@@ -127,3 +126,31 @@ class TestUnsupportedCells(unittest.TestCase):
         cell["first_frame_ms"] = 1200
         with self.assertRaisesRegex(ValueError, "must not report first_frame_ms"):
             collect.validate_suite_cell(cell, Path("cell.json"))
+
+
+class TestWebTrialEvidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, "path", [str(REPO_ROOT / "tools/e2e"), *sys.path]):
+            cls.harness = _load("web_chrome_e2e", "tools/e2e/run-web-chrome-e2e.py")
+
+    def test_missing_prerequisite_is_persisted_but_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "9"}):
+            folder = Path(td)
+            cell = self.harness.record_unavailable(folder, "firefox", "solid", {"sharedArrayBuffer": False}, alive=True)
+            self.assertEqual(cell, json.loads((folder / "web-firefox-wasm32-solid-full.json").read_text()))
+            self.assertEqual(cell["unsupported_reason"], "shared_array_buffer_unavailable")
+            report = collect.collect(folder, None, None, [], "a" * 40, "9")
+            self.assertEqual(report["unsupported"], [cell])
+            self.assertEqual(report["cells"], [])
+
+    def test_timeout_and_crash_cannot_claim_unsupported(self):
+        with tempfile.TemporaryDirectory() as td:
+            for alive, reports in ((True, {}), (False, {"crossOriginIsolated": False})):
+                with self.subTest(alive=alive), self.assertRaises(RuntimeError):
+                    self.harness.record_unavailable(Path(td), "firefox", "solid", reports, alive=alive)
+            self.assertFalse(list(Path(td).iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()

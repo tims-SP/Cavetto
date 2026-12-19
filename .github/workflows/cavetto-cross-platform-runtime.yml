@@ -143,8 +143,8 @@ jobs:
         run: node tools/verify-web-abi.mjs
       # Trial lane: the Chromium job is the blocking gate. Firefox is downloaded
       # through Playwright here and reported through the same harness; a browser
-      # that cannot reach cross-origin isolation or a first frame is recorded as
-      # `unsupported` with a reason code instead of failing the gate.
+      # missing cross-origin isolation or SharedArrayBuffer records a reason.
+      # Timeouts and crashes stay visible as trial failures.
       - name: Web Preview Firefox trial (non-blocking)
         continue-on-error: true
         run: |
@@ -153,6 +153,13 @@ jobs:
           python3 -m playwright install --with-deps firefox
           python3 tools/e2e/run-web-chrome-e2e.py --browser firefox --allow-unsupported \
             --suite-dir results/standard-suite-firefox
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-web-firefox-trial
+          path: results/standard-suite-firefox/
+          if-no-files-found: warn
+          retention-days: 14
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail
