@@ -30,9 +30,13 @@ function validateConfig(value: unknown): AppConfig {
     || value.id.split(".").some(segment => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(segment))) {
     throw new Error("Expected a lowercase reverse-domain id of at most 128 characters, e.g. org.example.notes");
   }
-  if (!("name" in value) || typeof value.name !== "string" || !value.name.trim()
-    || /[\uD800-\uDFFF]/u.test(value.name) || Array.from(value.name).length > 80 || /\p{Cc}/u.test(value.name)) {
-    throw new Error("Expected a non-blank name of up to 80 characters without control characters");
+  // Installation prompts display this untrusted name alongside the publisher
+  // and permissions. Reject forced direction changes and additional lines,
+  // while retaining natural RTL text and joined emoji with visible content.
+  if (!("name" in value) || typeof value.name !== "string" || Array.from(value.name).length > 80
+    || /^[\p{White_Space}\uFEFF\u200B-\u200D\u2060]*$/u.test(value.name)
+    || /[\p{Cc}\p{Bidi_Control}\u2028\u2029\uD800-\uDFFF]/u.test(value.name)) {
+    throw new Error("Expected 1-80 characters with visible content and no control, bidi or line separators");
   }
   if (!("version" in value) || typeof value.version !== "number" || !Number.isSafeInteger(value.version)
     || value.version < 1) {

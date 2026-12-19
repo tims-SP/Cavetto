@@ -220,16 +220,20 @@ try {
   const valid = JSON.parse(fs.readFileSync(config, "utf8"));
   for (const invalid of [
     { id: "org..notes" }, { id: "org.-notes" }, { name: "\n" }, { version: 0 },
+    { name: "\uFEFF\u200B \u200D\u2060" }, { name: "Notes\u2028admin" }, { name: "abc\u202Edef" },
     { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker"] }, { installation: {} },
   ]) {
     fs.writeFileSync(config, JSON.stringify({ ...valid, ...invalid }));
     npm(project, ["run", "build"], /cavetto-app: (Expected|cavetto.json)/);
     assert(!fs.existsSync(release));
   }
-  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: [] }));
+  const multilingualName = "دفتر · 👩🏽‍💻";
+  fs.writeFileSync(config, JSON.stringify({ ...valid, name: multilingualName, permissions: [] }));
   fs.writeFileSync(main, example);
   npm(project, buildDebug);
-  assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, []);
+  const multilingual = JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8"));
+  assert.equal(multilingual.name, multilingualName);
+  assert.deepEqual(multilingual.capabilities, []);
   const counter = await run(debug, undefined, "increment");
   assert(counter.hasText("0"));
   await counter.click("increment");
