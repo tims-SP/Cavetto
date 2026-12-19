@@ -11,7 +11,6 @@ use serde_json::Value;
 pub(super) struct Confirmation {
     id: u64,
     target: [f32; 2],
-    remaining: u8,
 }
 
 fn viewport(pending: &Pending) -> Option<u64> {
@@ -101,20 +100,16 @@ pub(super) fn begin(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             return reject(UiInputPermit::EXPIRED);
         }
         view.injected.replace(Some(Vec::new()));
-        pending.scroll = Some(Confirmation {
-            id,
-            target,
-            remaining: 3,
-        });
+        pending.scroll = Some(Confirmation { id, target });
         view.pending = Some(pending);
         tx.scroll_to_instant(key, target[0], target[1]);
-        tx.request_poll();
+        tx.wake_after(std::time::Duration::ZERO);
     });
     tx.request_poll();
 }
 
 pub(super) fn confirm(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
-    let mut state = pending.scroll.take().expect("scroll confirmation");
+    let state = pending.scroll.take().expect("scroll confirmation");
     let key = node_key(view.generation, state.id);
     tx.read_scroll_offset(key, move |view: &mut RuneView, current, tx| {
         let moved = current.is_some_and(|position| position.offset == state.target);
@@ -129,16 +124,11 @@ pub(super) fn confirm(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         if moved && listener {
             return finish(view, pending, Ok(()));
         }
-        if state.remaining == 0
-            || current.is_none()
-            || !pending.current(view)
-            || pending.job.permit.expired()
-        {
+        if current.is_none() || !pending.current(view) || pending.job.permit.expired() {
             return finish(view, pending, Err(UiInputPermit::UNKNOWN.into()));
         }
-        state.remaining -= 1;
         pending.scroll = Some(state);
         view.pending = Some(pending);
-        tx.request_poll();
+        tx.wake_after(std::time::Duration::ZERO);
     });
 }

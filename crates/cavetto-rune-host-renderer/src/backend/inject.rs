@@ -41,9 +41,19 @@ impl Pending {
     }
 }
 
-struct FocusChange {
-    target: Option<u64>,
-    polls: u8,
+enum FocusChange {
+    Blur,
+    Type(u64),
+    Activate { id: u64, count: usize },
+}
+
+impl FocusChange {
+    fn target(&self) -> Option<u64> {
+        match *self {
+            Self::Blur => None,
+            Self::Type(id) | Self::Activate { id, .. } => Some(id),
+        }
+    }
 }
 
 fn point(b: &BoundsRect, anchor: Anchor) -> [f32; 2] {
@@ -274,10 +284,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         {
             claim()?;
             tx.blur();
-            pending.wait_focus = Some(FocusChange {
-                target: None,
-                polls: 3,
-            });
+            pending.wait_focus = Some(FocusChange::Blur);
             return Ok(true);
         }
         let id = pending
@@ -305,15 +312,26 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 if !(1..=3).contains(&count) {
                     return Err("INVALID_ARGUMENT: click count must be 1, 2 or 3".into());
                 }
+                let focusable = input::focusable(node);
                 claim()?;
-                tx.focus(input::focus_key(view, id), false);
-                for _ in 0..count {
-                    renderer::activate(view, id, pending.point);
+                if focusable {
+                    tx.focus(input::focus_key(view, id), false);
+                    pending.wait_focus = Some(FocusChange::Activate { id, count });
+                    Ok(true)
+                } else {
+                    // Rune falls through to the first focusable descendant
+                    // for a non-focusable parent. Never focus a different
+                    // control on the caller's behalf.
+                    for _ in 0..count {
+                        renderer::activate(view, id, pending.point);
+                    }
+                    Ok(false)
                 }
-                Ok(true)
             }
             "input" | "type" => {
-                if !matches!(kind, NodeCategory::Input | NodeCategory::Textarea) {
+                if !matches!(kind, NodeCategory::Input | NodeCategory::Textarea)
+                    || !input::focusable(node)
+                {
                     return Err("NODE_NOT_ACTIONABLE: expected a text field".into());
                 }
                 let text = req
@@ -324,10 +342,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 input::validate_type(view, id, text)?;
                 claim()?;
                 tx.focus(input::focus_key(view, id), false);
-                pending.wait_focus = Some(FocusChange {
-                    target: Some(id),
-                    polls: 3,
-                });
+                pending.wait_focus = Some(FocusChange::Type(id));
                 Ok(true)
             }
             "dismiss" => {
@@ -357,8 +372,12 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
     })();
     match result {
         Ok(true) => {
+            if pending.wait_focus.is_some() {
+                tx.wake_after(std::time::Duration::ZERO);
+            } else {
+                tx.request_poll();
+            }
             view.pending = Some(pending);
-            tx.request_poll();
         }
         Ok(false) => finish(view, pending, Ok(())),
         Err(error) => finish(view, pending, Err(error)),
@@ -366,42 +385,41 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
 }
 
 pub(super) fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
-    let Some(mut pending) = view.pending.take() else {
+    let Some(pending) = view.pending.take() else {
         return false;
     };
-    if !pending.current(view) {
-        finish(
-            view,
-            pending,
-            Err("STALE_FRAME: target changed during input".into()),
-        );
+    if !pending.current(view) || pending.job.permit.expired() {
+        finish(view, pending, Err(UiInputPermit::UNKNOWN.into()));
         return true;
     }
     if pending.scroll.is_some() {
         scroll::confirm(view, tx, pending);
         return true;
     }
-    let result = if let Some(focus) = &mut pending.wait_focus {
-        if pending.job.permit.expired() {
-            Err(UiInputPermit::UNKNOWN.into())
-        } else if view.inputs.focused != focus.target {
-            if focus.polls > 0 {
-                focus.polls -= 1;
-                view.pending = Some(pending);
-                tx.request_poll();
-                return true;
-            }
-            Err("NODE_NOT_ACTIONABLE: requested focus was not confirmed".into())
-        } else if let Some(id) = focus.target {
+    if let Some(focus) = &pending.wait_focus {
+        if view.inputs.focused != focus.target() {
+            // Rune resolves tx.focus when this turn commits. request_poll
+            // may run several times *before* that layout, so only the real
+            // focus callback (or the caller's deadline) resolves the wait.
+            view.pending = Some(pending);
+            tx.wake_after(std::time::Duration::ZERO);
+            return false;
+        }
+    }
+    let result = match &pending.wait_focus {
+        Some(FocusChange::Type(id)) => {
             match pending.job.req.value.as_ref().and_then(Value::as_str) {
-                Some(text) => input::type_text(view, id, text),
+                Some(text) => input::type_text(view, *id, text),
                 None => Err("INVALID_ARGUMENT: type requires a string value".into()),
             }
-        } else {
+        }
+        Some(FocusChange::Activate { id, count }) => {
+            for _ in 0..*count {
+                renderer::activate(view, *id, pending.point);
+            }
             Ok(())
         }
-    } else {
-        Ok(())
+        Some(FocusChange::Blur) | None => Ok(()),
     };
     finish(view, pending, result);
     true
@@ -411,13 +429,14 @@ fn finish(view: &mut RuneView, pending: Pending, operation: Result<(), String>) 
     let events = view.injected.take().unwrap_or_default();
     let outcome = operation.and_then(|()| {
         if !pending.current(view) {
-            return Err("STALE_FRAME: target changed during input".into());
+            return Err(UiInputPermit::UNKNOWN.into());
         }
         let mut js_replies = Vec::new();
-        let id = events
-            .first()
-            .map(|event| event.target_node_id)
-            .or(pending.id);
+        // Focusing an editor may blur another listener first. It still
+        // routes to the requested editor, not to the previous listener.
+        let id = pending
+            .id
+            .or_else(|| events.first().map(|e| e.target_node_id));
         if !events.is_empty() {
             let (reply, rx) = mpsc::channel();
             view.sink

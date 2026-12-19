@@ -287,3 +287,51 @@ fn failed_validation_never_changes_focus() {
         assert!(sink.events.lock().is_empty());
     }
 }
+
+#[test]
+fn polls_before_layout_cannot_consume_the_focus_confirmation() {
+    use std::time::{Duration, Instant};
+
+    let (mut rt, sink) = fixture(false);
+    // The old field's blur must stay in the injected batch, and must
+    // never replace the requested target in the control reply.
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let (reply, result) = mpsc::channel();
+    let job = UiInputJob {
+        req: serde_json::from_value(json!({"targetId":"draft","action":"type","value":"first"}))
+            .unwrap(),
+        permit: UiInputPermit::until(Instant::now() + Duration::from_secs(15)),
+        reply,
+        generation: 1,
+    };
+    rt.update(move |view, tx| {
+        let pending = Pending {
+            point: locate(view, &job).unwrap(),
+            job,
+            scene: view.scene.clone(),
+            id: Some(5),
+            wait_focus: None,
+            scroll: None,
+        };
+        route(view, tx, pending);
+        // A window can invoke poll repeatedly before the frame commits.
+        for _ in 0..6 {
+            flush(view, tx);
+        }
+        assert_eq!(view.inputs.focused, Some(2));
+    });
+    assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    rt.frame(0.);
+    rt.update(|view, tx| assert!(flush(view, tx)));
+    let confirmed = result.try_recv().unwrap().unwrap();
+    assert_eq!(confirmed.focus_node_id, Some(5));
+    assert_eq!(confirmed.routed_node_id, Some(5));
+    assert_eq!(confirmed.routed_public_id.as_deref(), Some("draft"));
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    let events = sink.events.lock();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].event_type, "blur");
+    assert_eq!(events[1].event_type, "input");
+    assert_eq!(events[1].text.as_deref(), Some("first"));
+}

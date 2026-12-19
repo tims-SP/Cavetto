@@ -60,7 +60,7 @@ fn category(node: &SceneNode) -> NodeCategory {
     NodeCategory::from_node(&node.kind, &node.name)
 }
 
-fn focusable(node: &SceneNode) -> bool {
+pub(crate) fn focusable(node: &SceneNode) -> bool {
     !flag(node, "disabled")
         && parse_focus_props(&node.attrs).focusable.unwrap_or_else(|| {
             matches!(
