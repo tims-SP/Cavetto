@@ -207,7 +207,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             epoch = cli("acquire", "--role", "controller")["lease_epoch"]
             check_engine()
             node("reader", timeout=45)
-            yield
+            yield process
 
     @contextmanager
     def web_host():
