@@ -4,7 +4,22 @@ Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineer
 
 [Cavetto Core](docs/specs/runtime-and-core.md) is tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. The Foundation workspace hosts eight SolidJS applications through [Foundation Host](crates/cavetto-foundation-host/README.md); see [the workspace guide](#run-the-foundation-workspace).
 
-## Run Cavetto
+## Install Cavetto on Linux
+
+The [Linux guide](platforms/linux/README.txt) covers the Debian package, the per-user installer, rollback and removal. Open **Cavetto** from the applications menu. The desktop contains the workspace and welcome feed, runs without the checkout or Node, and starts no control server. Locally generated archives have checksums but no distribution signature. Other platform packages still require separate acceptance.
+
+To build both formats on Linux, install the [native build prerequisites](docs/specs/devtools-and-ci-runbook.md), Python 3.11 or later, `desktop-file-utils`, `dpkg-dev` and a working Vulkan driver. Run these commands in the checkout. Omit `--deb` for the portable archive alone.
+
+```sh
+npm ci
+python3 tools/prepare_gpui_source.py --fetch --profile android
+python3 tools/package_core.py linux --release --deb --out target/linux-desktop
+(cd target/linux-desktop && sha256sum --check SHA256SUMS)
+```
+
+The GPUI preparation profile includes the desktop source and shared workspace paths. The packaging command builds release JavaScript, validates the embedded inputs, builds the locked Rust desktop and checks the extracted binary with an empty profile.
+
+## Run Cavetto from source
 
 With Rust, Node and the [platform prerequisites](docs/specs/devtools-and-ci-runbook.md) installed, run the following from the project root.
 

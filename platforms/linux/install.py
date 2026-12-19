@@ -1,0 +1,282 @@
+#!/usr/bin/python3 -I
+"""Install Cavetto for this Linux user. The user profile is never an install target."""
+
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+APP = "io.github.tims_sp.Cavetto"
+PAYLOAD = ("cavetto", "install", "cavetto.svg", "cavetto.desktop.in", "README.txt")
+SUMS = "SHA256SUMS"
+ENTRY = APP + ".desktop"
+MARKER = ".cavetto-desktop-v1"
+DIGEST = re.compile("[0-9a-f]{64}")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def hash_file(path):
+    require(stat.S_ISREG(path.lstat().st_mode), f"Expected a regular file at {path}")
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def verify(directory):
+    manifest = directory / SUMS
+    require(manifest.lstat().st_size <= 4096, "Invalid package file list")
+    digest = hash_file(manifest)
+    expected = {}
+    for line in manifest.read_text("ascii").splitlines():
+        checksum, sep, name = line.partition("  ")
+        require(sep and DIGEST.fullmatch(checksum) and name in PAYLOAD and name not in expected,
+                "Unexpected, duplicate or malformed package entry")
+        expected[name] = checksum
+    require(expected.keys() == set(PAYLOAD), "Incomplete package file list")
+    for name, checksum in expected.items():
+        require(hash_file(directory / name) == checksum, f"Checksum mismatch for {name}")
+    return digest
+
+
+def desktop(template, path):
+    # Desktop Entry unescapes string escapes before parsing a quoted Exec argument.
+    value = str(path)
+    require(all(ord(c) >= 32 and c != "\x7f" for c in value),
+            "A launcher path cannot contain control characters")
+    escaped = "".join(("\\" + c if c in ('"', "\\", "$", chr(96)) else c) for c in value)
+    argument = '"' + escaped.replace("\\", "\\\\").replace("%", "%%") + '"'
+    require(template.count("@EXEC@") == 1, "Invalid desktop file template")
+    # GLib probes the first token for executability before expanding %%.
+    # An absolute env executable passes the escaped path as a literal argument
+    # after field expansion, without evaluating a shell command.
+    return template.replace("@EXEC@", "/usr/bin/env -- " + argument)
+
+
+def directory_sync(directory):
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def swap_link(link, target):
+    if target is None:
+        link.unlink(missing_ok=True)
+    else:
+        tmp = link.with_name(f".switch-{uuid.uuid4().hex}")
+        tmp.symlink_to(target)
+        try:
+            tmp.replace(link)
+        finally:
+            tmp.unlink(missing_ok=True)
+    directory_sync(link.parent)
+
+
+class Installation:
+    def __init__(self):
+        home = Path.home()
+        require(home.is_absolute() and home != Path("/"), "Set HOME to your own home directory")
+        local = home / ".local"
+        data = Path(os.environ.get("XDG_DATA_HOME") or local / "share")
+        require(data.is_absolute(), "XDG_DATA_HOME must be absolute")
+        self.base = local / "lib" / "cavetto-desktop"
+        self.command = local / "bin" / "cavetto"
+        self.current = self.base / "current"
+        self.previous = self.base / "previous"
+        self.marker = self.base / MARKER
+        self.links = {
+            self.command: self.current / "cavetto",
+            local / "bin" / "cavetto-manage": self.current / "install",
+            data / "applications" / ENTRY: self.current / ENTRY,
+            data / "icons/hicolor/scalable/apps" / (APP + ".svg"): self.current / "cavetto.svg",
+        }
+        self.identity = f"Cavetto Desktop v1\n{data}\n"
+
+    def check_links(self):
+        for link, target in self.links.items():
+            if os.path.lexists(link):
+                require(link.is_symlink() and os.readlink(link) == str(target),
+                        f"Another file owns {link}. It has been left untouched.")
+
+    def entry(self, directory):
+        return desktop((directory / "cavetto.desktop.in").read_text("utf-8"), self.command)
+
+    def validate_release(self, name):
+        require(DIGEST.fullmatch(name), "Invalid installed version pointer")
+        directory = self.base / name
+        require(stat.S_ISDIR(directory.lstat().st_mode), f"Not a version directory: {directory}")
+        require(verify(directory) == name, "Installed files do not match this version")
+        entry = directory / ENTRY
+        require(stat.S_ISREG(entry.lstat().st_mode) and entry.read_text("utf-8") == self.entry(directory),
+                f"Unexpected desktop entry in {directory}")
+        names = {p.name for p in directory.iterdir()}
+        require(names == set(PAYLOAD) | {SUMS, ENTRY}, f"Unrecognized files in {directory}")
+        return directory
+
+    def selected(self, link):
+        if not os.path.lexists(link):
+            return None
+        require(link.is_symlink(), f"Refusing to replace {link}")
+        name = os.readlink(link)
+        self.validate_release(name)
+        return name
+
+    def stage(self, source):
+        digest = verify(source)
+        destination = self.base / digest
+        if os.path.lexists(destination):
+            self.validate_release(digest)
+            return digest, False
+        with tempfile.TemporaryDirectory(prefix=".stage-", dir=self.base) as tmp:
+            directory = Path(tmp)
+            for name in (*PAYLOAD, SUMS):
+                path = directory / name
+                shutil.copyfile(source / name, path, follow_symlinks=False)
+                require(stat.S_ISREG(path.lstat().st_mode), f"Invalid file: {name}")
+                path.chmod(0o700 if name in ("cavetto", "install") else 0o600)
+            require(verify(directory) == digest, "Package changed while staging")
+            (directory / ENTRY).write_text(self.entry(directory), encoding="utf-8")
+            for path in directory.iterdir():
+                with path.open("rb") as stream:
+                    os.fsync(stream.fileno())
+            directory_sync(directory)
+            directory.rename(destination)
+            directory_sync(self.base)
+        return digest, True
+
+    def remove_release(self, name):
+        directory = self.validate_release(name)
+        for file in (*PAYLOAD, SUMS, ENTRY):
+            (directory / file).unlink()
+        directory.rmdir()
+
+    def activate(self, digest, old, previous):
+        binary = self.validate_release(digest) / "cavetto"
+        subprocess.run([binary, "--check"], check=True, cwd=self.base, timeout=30)
+        created = []
+        try:
+            for link, target in self.links.items():
+                link.parent.mkdir(parents=True, exist_ok=True)
+                if not os.path.lexists(link):
+                    link.symlink_to(target)
+                    created.append(link)
+                    directory_sync(link.parent)
+            self.check_links()
+            if old != digest:
+                swap_link(self.previous, old)
+                swap_link(self.current, digest)
+        except (OSError, ValueError):
+            if self.current.is_symlink() and os.readlink(self.current) == digest and old != digest:
+                swap_link(self.current, old)
+            if old != digest:
+                swap_link(self.previous, previous)
+            for link in created:
+                if link.is_symlink() and os.readlink(link) == str(self.links[link]):
+                    link.unlink()
+            raise
+        if old != digest and previous and previous not in (digest, old):
+            self.remove_release(previous)
+        print(f"Installed {self.command}\nOpen Cavetto in your applications menu.")
+
+    def uninstall(self):
+        # Validate owned files first. Never recursively delete a user-selected path.
+        versions = [v.name for v in self.base.iterdir() if DIGEST.fullmatch(v.name)]
+        for name in versions:
+            self.validate_release(name)
+        self.check_links()
+        for link in self.links:
+            if link.is_symlink():
+                link.unlink()
+        self.current.unlink(missing_ok=True)
+        self.previous.unlink(missing_ok=True)
+        for name in versions:
+            self.remove_release(name)
+        self.marker.unlink()
+        if not any(self.base.iterdir()):
+            self.base.rmdir()
+        print("Cavetto has been uninstalled. Your applications, settings and files were kept.")
+
+    def run(self, action, source):
+        if action == "install":
+            self.check_links()
+            self.base.mkdir(parents=True, mode=0o700, exist_ok=True)
+        require(self.base.exists(), "Cavetto is not installed for this user")
+        fd = os.open(self.base, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            info = os.fstat(fd)
+            require(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
+                    "The installation directory must be owned by you and private to your account")
+            if not os.path.lexists(self.marker):
+                require(action == "install" and not any(self.base.iterdir()),
+                        f"Refusing to take over {self.base}")
+                with self.marker.open("x", encoding="utf-8") as stream:
+                    stream.write(self.identity)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                directory_sync(self.base)
+            require(stat.S_ISREG(self.marker.lstat().st_mode)
+                    and self.marker.read_text("utf-8") == self.identity,
+                    "Use the same HOME and XDG_DATA_HOME as when you installed Cavetto")
+            self.check_links()
+            old = self.selected(self.current)
+            previous = self.selected(self.previous)
+            if action == "uninstall":
+                self.uninstall()
+            elif action == "status":
+                print(f"Current: {old or 'none'}\nPrevious: {previous or 'none'}")
+            elif action == "rollback":
+                require(previous and previous != old, "No previous version to restore")
+                self.activate(previous, old, previous)
+            else:
+                digest, created = self.stage(source)
+                try:
+                    self.activate(digest, old, previous)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    # Keep both working versions. A failed probe must not fill
+                    # the profile with a new orphan on every upgrade attempt.
+                    referenced = any(link.is_symlink() and os.readlink(link) == digest
+                                     for link in (self.current, self.previous))
+                    if created and not referenced:
+                        self.remove_release(digest)
+                        directory_sync(self.base)
+                    raise
+        finally:
+            os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Install Cavetto locally without administrator access.")
+    actions = parser.add_mutually_exclusive_group()
+    for name in ("status", "rollback", "uninstall"):
+        actions.add_argument("--" + name, dest="action", action="store_const", const=name)
+    action = parser.parse_args().action
+    os.umask(0o077)
+    try:
+        if os.geteuid() == 0:
+            raise ValueError("Run this installer as your desktop user, without sudo")
+        if not action and Path(sys.argv[0]).name == "cavetto-manage":
+            action = "status"
+        Installation().run(action or "install", Path(__file__).resolve().parent)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Cavetto: {error}")
+
+
+if __name__ == "__main__":
+    main()

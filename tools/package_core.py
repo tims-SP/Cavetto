@@ -1,4 +1,4 @@
-"""Collect the tested Core host and first-party JS bundles for a local development run."""
+"""Package the development host or build the self-contained Linux desktop."""
 import argparse
 import hashlib
 import json
@@ -151,5 +151,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=(*DESKTOP, "web", "android-emulator", "ios-simulator"))
     parser.add_argument("--out", type=Path, default=Path("target/core-distribution"))
+    parser.add_argument("--release", action="store_true",
+                        help="Build the Linux desktop with embedded release assets and a user installer")
+    parser.add_argument("--deb", action="store_true",
+                        help="Also build and verify a native Debian package (requires --release)")
     args = parser.parse_args()
-    package(args.target, args.out)
+    if args.release:
+        if args.target != "linux":
+            parser.error("--release currently packages the Linux desktop")
+        import linux_desktop
+        linux_desktop.package(args.out, args.deb, verified_bundle)
+    elif args.deb:
+        parser.error("--deb requires linux --release")
+    else:
+        package(args.target, args.out)
