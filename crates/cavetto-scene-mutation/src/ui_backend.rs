@@ -172,10 +172,6 @@ pub enum UiMotionCommand {
     RenderStats {
         reply: Sender<Result<Value, String>>,
     },
-    SetBlurOverride {
-        algorithm: String,
-        reply: Sender<Result<Value, String>>,
-    },
 }
 
 /// Shared UI backend host state synchronized across JS/Core runtime publication and UI frame paint.

@@ -456,9 +456,10 @@ enum Cmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Inspect actual render statistics from the latest frame.
     Render {
-        sub: String, // stats | blur-algorithm
-        arg1: Option<String>,
+        #[arg(value_parser = ["stats"])]
+        sub: String,
     },
     /// Inspect and manage the selected workspace. Use package for installed SDK apps.
     Storage {
@@ -1796,15 +1797,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
         },
-        Cmd::Render { sub, arg1 } => match sub.as_str() {
-            "stats" => rpc(cli, "render.stats", json!({})),
-            "blur-algorithm" | "blur_algorithm" | "blur" => rpc(
-                cli,
-                "render.set_blur_override",
-                json!({ "algorithm": arg1.as_deref().unwrap_or("auto") }),
-            ),
-            other => Err(format!("unknown render subcommand '{other}' (expected stats | blur-algorithm)")),
-        },
+        Cmd::Render { sub: _ } => rpc(cli, "render.stats", json!({})),
         Cmd::Storage { action } => {
             let (method, params) = action.request()?;
             rpc(cli, method, params)

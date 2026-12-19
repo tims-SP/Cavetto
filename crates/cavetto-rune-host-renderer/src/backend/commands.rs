@@ -106,10 +106,6 @@ pub(super) fn handle(view: &mut RuneView, command: UiMotionCommand) -> bool {
                 ),
             )
         }
-        UiMotionCommand::SetBlurOverride { reply, .. } => (
-            reply,
-            Err("UNSUPPORTED: Rune selects its own blur implementation".into()),
-        ),
     };
     drop(d);
     let changed = redraw && outcome.is_ok() && view.refresh(true);

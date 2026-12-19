@@ -3917,29 +3917,11 @@ impl CavettoRuntime {
                 Ok((format!("coverage explanation for '{target}'"), exp, vec![]))
             }
 
-            // ── Compositor & Blur Introspection / Override (FTR-SCN-006) ──
+            // ── Frame and effect observations (FTR-SCN-006) ──
             "render.stats" => {
                 let stats = self.host.render_stats().map_err(|e| ("RENDER_ERROR", e, false))?;
                 Ok(("compositor telemetry stats".into(), stats, vec![]))
             }
-            "render.set_blur_override" => {
-                {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                }
-                let algorithm = p
-                    .get("algorithm")
-                    .or_else(|| p.get("mode"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("auto");
-                let out = self
-                    .host
-                    .set_render_blur_override(algorithm)
-                    .map_err(|e| ("RENDER_ERROR", e, false))?;
-                Ok((format!("set blur algorithm override -> '{algorithm}'"), out, vec![]))
-            }
-
             // ── R3 & DT5.1–5.2: Budgets, Batch Sequences, Long Jobs & Cursors ──
             "runtime.budgets.get" => {
                 Ok(("current development budgets".into(), serde_json::to_value(self.jobs.budgets()).unwrap(), vec![]))

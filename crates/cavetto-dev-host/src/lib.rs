@@ -1131,28 +1131,6 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "render.stats timed out".to_string())?
     }
 
-    fn set_render_blur_override(&self, algorithm: &str) -> Result<Value, String> {
-        let frame_before = self.shared.0.lock().frame_seq;
-        let (tx, rx) = mpsc::channel();
-        self.motion_tx
-            .send_blocking(MotionHostCmd::SetBlurOverride {
-                algorithm: algorithm.to_string(),
-                reply: tx,
-            })
-            .map_err(|_| "render host unavailable".to_string())?;
-        let _ = rx
-            .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| "render.set_blur_override timed out".to_string())??;
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while g.frame_seq == frame_before && Instant::now() < deadline {
-            cv.wait_until(&mut g, deadline);
-        }
-        drop(g);
-        self.render_stats()
-    }
-
     fn storage_usage(&self) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
