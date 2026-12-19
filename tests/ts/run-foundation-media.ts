@@ -165,6 +165,11 @@ async function verifyVideo() {
   await video.load({ ...state, playlist: [b], current: b.id, playback: "unsupported" });
   video.rendered("In playlist · b.mp4");
   await video.click("video-play");
+  await video.load({ ...state, playlist: [b], current: b.id, playback: "browser", subtitle_capable: false });
+  await video.click("video-play", { action: "video_play" });
+  await video.load({ ...state, playlist: [b], current: b.id, playback: "browser", surface: true, playing: true });
+  video.rendered("video-output");
+  await video.click("video-pause", { action: "video_pause" });
 }
 
 await verifyImages();

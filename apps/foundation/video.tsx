@@ -17,6 +17,7 @@ interface VideoState {
   playing: boolean;
   opening?: boolean;
   playback?: "local" | "browser" | "unsupported";
+  surface?: boolean;
   subtitle_capable?: boolean;
   subtitle_files?: string[];
   subtitle_loaded?: boolean;
@@ -92,6 +93,9 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       </Show>
       <Show when={current()}>
         <label id="video-current" color="#163F36">{"Current · " + current()?.name}</label>
+        <Show when={state().playback === "browser" && state().surface}>
+          <panel id="video-output" width="full" height={172} flexShrink={0} background="#14262B" />
+        </Show>
         <label id="video-position" color="#46655F">{state().position.toFixed(1) + "s · " +
           (canPlay() ? (state().opening ? "Opening…" : state().playing ? "Playing" : "Paused") : "Playback unavailable on this host")}</label>
         <row flexWrap={true} gap={8}>
