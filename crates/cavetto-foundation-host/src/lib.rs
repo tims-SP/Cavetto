@@ -12,6 +12,7 @@ use cavetto_core::{
     Core, Subject,
 };
 mod generation;
+mod library;
 mod providers;
 mod reading;
 mod save;
@@ -234,6 +235,9 @@ enum Action {
     },
     Documents,
     Archive,
+    ImportFiles {},
+    OpenHomeFolder {},
+    CancelImport {},
     CleanupCaches,
     HomeAdd {
         provider: String,
@@ -310,7 +314,7 @@ impl Action {
     // Only an action owned by the mounted provider may change its feedback.
     // File paths, decoder diagnostics and private storage errors must stay
     // out of both the shell and the provider state sent to JS.
-    fn user_error(&self, owner: usize) -> Option<&'static str> {
+    fn user_error(&self, owner: usize, workspace: &Workspace) -> Option<&'static str> {
         use Action::*;
         match (owner, self) {
             (SHELL, RetryBundled { .. }) => {
@@ -319,7 +323,12 @@ impl Action {
             (SHELL, InstallBundled { .. } | EnableBundled { .. }) => {
                 Some("App unavailable. Check installation status and free space.")
             }
-            (READER, Collect { .. }) | (BOARD, Remove { .. } | RetryBoard) => {
+            // A stale or forged reference must not change the visible
+            // revision. Only an admitted business operation gets feedback.
+            (READER, Collect { id }) if workspace.articles.iter().any(|a| &a.id == id) => {
+                Some("Cannot update the board. Check file access and available space.")
+            }
+            (BOARD, Remove { id }) if workspace.board.as_slice().contains(id) => {
                 Some("Cannot update the board. Check file access and available space.")
             }
             (HOME, HomeAdd { .. } | HomeEdit { .. } | HomeReset) => {
@@ -480,6 +489,7 @@ pub struct Workspace {
     board: BoardState,
     active: usize,
     picker: Option<Picker>,
+    library: library::Library,
     active_task: Option<(TaskId, String)>,
     snapshot: Option<Value>,
     last_task_rev: u64,
@@ -577,6 +587,7 @@ impl Workspace {
                 board: state.board,
                 active: READER,
                 picker: None,
+                library: library::Library::default(),
                 active_task: None,
                 snapshot: None,
                 last_task_rev: 0,
@@ -629,6 +640,7 @@ impl Workspace {
             close_targets(runtime, staged.targets.into_values())?;
             return Err(error);
         }
+        self.library = library::Library::default();
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
         }
@@ -676,7 +688,7 @@ impl Workspace {
     }
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
-        self.saving() || self.media.videos.has_player()
+        self.saving() || self.media.videos.has_player() || self.library.request.is_some()
     }
 
     fn stop_playback(&mut self) -> Result<(), String> {
@@ -697,6 +709,7 @@ impl Workspace {
     }
 
     pub fn close(mut self, runtime: &mut Runtime) {
+        self.library.cancel();
         let _ = self.stop_playback();
         if let Some((ref task_id, _)) = self.active_task {
             if let Ok(files_provider) = self.save_provider() {
@@ -799,7 +812,15 @@ impl Workspace {
                     Ok(usage) => (Some(usage), None),
                     Err(_) => (None, Some("Storage details unavailable.")),
                 };
+                let support = self
+                    .core
+                    .library_support(&self.apps[&FILES].subject)
+                    .unwrap_or_default();
                 Ok(Some(json!({
+                    "canImportFiles": support.select_file,
+                    "canOpenHome": support.open_folder,
+                    "importPending": self.library.request.is_some(),
+                    "importStatus": self.library.status,
                     "files": files,
                     "listError": list_error,
                     "picker": self.picker.as_ref().map(|p| &self.articles[p.article].title),
@@ -913,6 +934,14 @@ impl Workspace {
     }
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+        if self.library.request.is_some()
+            && !self
+                .active_bindings()
+                .iter()
+                .any(|(_, _, ns)| usize::from(*ns) == FILES)
+        {
+            self.library.cancel();
+        }
         let current_skin = self.skin();
         let mut unavailable = Vec::new();
         let mut disabled = Vec::new();
@@ -1044,7 +1073,8 @@ impl Workspace {
         let request = runtime.message(target, &json!({"type":"drain"}))?;
         if !request.is_null() {
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
-            let feedback = action.user_error(owner);
+            self.check_library_gesture(owner, first, &action)?;
+            let feedback = action.user_error(owner, self);
             if let Err(error) = self.apply(runtime, owner, action) {
                 if let Some(message) = feedback {
                     match owner {
@@ -1309,6 +1339,7 @@ impl Workspace {
                     });
                 match req {
                     Ok(request) => {
+                        self.library.cancel();
                         self.picker = Some(Picker {
                             article: index,
                             lease,
@@ -1535,6 +1566,9 @@ impl Workspace {
                 self.media.videos.remove(&business, &id)?;
                 self.status = format!("Video · {}", self.media.videos.status);
             }
+            (FILES, ImportFiles {}) => self.begin_library(true)?,
+            (FILES, OpenHomeFolder {}) => self.begin_library(false)?,
+            (FILES, CancelImport {}) if self.library.request.is_some() => self.library.cancel(),
             (FILES, CleanupCaches) if !self.saving() => {
                 let receipt = self.core.cleanup_storage(CleanupScope::AllCaches)?;
                 self.status = format!(
@@ -1558,7 +1592,8 @@ impl Workspace {
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
-        if self.poll_save()? || changed {
+        let library = self.poll_library();
+        if self.poll_save()? || changed || library {
             self.publish(runtime)?;
             return Ok(true);
         }

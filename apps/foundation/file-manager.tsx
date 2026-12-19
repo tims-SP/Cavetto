@@ -34,6 +34,10 @@ interface FileState {
   receipt?: SaveReceipt;
   storage?: StorageInfo;
   storageError?: string;
+  canImportFiles?: boolean;
+  canOpenHome?: boolean;
+  importPending?: boolean;
+  importStatus?: string;
 }
 
 function detail(result?: SaveReceipt) {
@@ -97,6 +101,30 @@ start<FileState>({ files: [] }, (state, request) => (
       <Show when={state().task?.phase === "waiting" || state().task?.phase === "preparing"}>
         <Action id="save-stop" onClick={() => request("stop", { id: state().task?.id })}>Cancel save</Action>
       </Show>
+    </Show>
+    <Show when={!state().picker && (!state().task || state().task?.phase === "finished")
+      && (state().canImportFiles || state().canOpenHome || state().importStatus)}>
+      <column id="files-library" gap={6}>
+        <label color="#234239">Cavetto Home</label>
+        <Show when={state().canImportFiles}>
+          <label color="#46655F">Choose an image, book or video up to 32 MiB. Imports keep the original file.</label>
+        </Show>
+        <Show when={!state().importPending} fallback={
+          <Action id="files-cancel-import" onClick={() => request("cancel_import")}>Cancel selection</Action>
+        }>
+          <row flexWrap={true} gap={8}>
+            <Show when={state().canImportFiles}>
+              <Action id="files-import" primary onClick={() => request("import_files")}>Import a file…</Action>
+            </Show>
+            <Show when={state().canOpenHome}>
+              <Action id="files-open-home" onClick={() => request("open_home_folder")}>Open folder</Action>
+            </Show>
+          </row>
+        </Show>
+        <Show when={state().importStatus}>
+          <label id="files-import-status" color="#234239">{state().importStatus}</label>
+        </Show>
+      </column>
     </Show>
     <label id="file-list" color={state().listError ? "#923B22" : "#354C47"}>
       {state().listError || state().files.join("\n") || "No saved files yet."}

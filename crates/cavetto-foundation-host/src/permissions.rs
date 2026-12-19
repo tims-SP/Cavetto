@@ -136,6 +136,13 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         BOARD,
         json!({"action":"save_as","id":other}),
     );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"remove","id":other}),
+    );
+    denied(&mut app, &mut core, BOARD, json!({"action":"retry_board"}));
     assert!(app.picker.is_none());
     send(
         &mut app,
@@ -509,6 +516,33 @@ fn files_panel_contains_only_authorized_names_and_survives_a_redirected_folder(
     let denied = app.provider_payload(FILES)?.unwrap();
     assert!(denied["listError"].is_string());
     assert_eq!(denied["files"], json!([]));
+    let revision = app.scene().revision();
+    // Neither extra fields nor a message drained from an unrelated button
+    // can produce an OS prompt, even from the Files provider itself.
+    for request in [
+        json!({"action":"import_files","path":"/tmp/private.txt"}),
+        json!({"action":"open_home_folder","path":"/"}),
+        json!({"action":"import_files"}),
+        json!({"action":"open_home_folder"}),
+        json!({"action":"cancel_import"}),
+    ] {
+        assert!(send(&mut app, &mut runtime, FILES, request).is_err());
+        assert_eq!(app.scene().revision(), revision);
+        assert!(app.library.request.is_none());
+    }
+    for action in ["import_files", "open_home_folder", "cancel_import"] {
+        assert!(serde_json::from_value::<Action>(json!({"action":action})).is_ok());
+        assert!(
+            serde_json::from_value::<Action>(json!({"action":action,"path":"private"})).is_err()
+        );
+    }
+    let files = app.apps[&FILES].subject.clone();
+    app.core
+        .gateway(&files)?
+        .set_os_denied(files.generation(), "file.picker", true)?;
+    let os_denied = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(os_denied["canImportFiles"], false);
+    assert_eq!(os_denied["canOpenHome"], false);
     send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
     assert_eq!(app.active, READER);
     assert!(private.path().read_dir().unwrap().next().is_none());
