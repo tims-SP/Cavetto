@@ -1,0 +1,24 @@
+{
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cpu": "Intel Xeon Platinum 8573C",
+  "cpu.max": "400000 100000",
+  "platform": "Linux x86_64",
+  "runtime_revision": "b882971",
+  "sha2": "0.10.9",
+  "variants": {
+    "current": "Debug rlib",
+    "fast": "Debug rlib with sha2 compiled with -Copt-level=3"
+  },
+  "sha256": {
+    "example-current": "38468e46c6c2a427c65c6436eb0c6d9cd868d5369f8438cda27beaa2bfcdf0e1",
+    "example-fast": "f2451e8bd45b05b4813d0fbc5d266ada00614dc24b7c54231bfa7de5ad9dfff5",
+    "libsha2.rlib": "738770c56f6e9980b2b171b383ba4fb70ed776d1fcda3ab58cab101fa49e4660",
+    "libcavetto_spidermonkey.rlib": "84354e2e571a57a7449c3447dae47b4ab42d4b758f2623bea5080603f50c9857",
+    "shell.debug.js": "4d85d51ea56ac84ee124a8bdefb921c32e523e7772c3c3af9835fe0329999fe0",
+    "shell.debug.js.manifest.json": "170ab9f9cadb201ca6a180c055fcc6f63d60f17478a3ca48ba91de2d5b225367",
+    "home.debug.js": "d0a76bf56e67793d51564858d217b3049f32d8c27d20f3cd67cd3eda95af619c",
+    "home.debug.js.manifest.json": "afb54cbe69758203cd2f0b3d1d9b9aac7c545159157f47b5438e4f29036c7e79",
+    "crates/cavetto-spidermonkey/examples/startup.rs": "0ab1c6e3afe2228d1554b09c1bbb6f05b9008b329f87eee003aea22f22e9e3e3",
+    "crates/cavetto-spidermonkey/src/stencil.rs": "f70ddd4b209e5357e3ad1c2e4c47287aeaa0d09580560d0af13348a8bb4278e8"
+  }
+}

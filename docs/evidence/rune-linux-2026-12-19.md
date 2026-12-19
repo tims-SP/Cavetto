@@ -107,3 +107,42 @@ python3 tools/e2e/run-registry.py --dev-home "$kit" --desktop "$desktop" \
 ## 用户安装器的切换中断
 
 在 `3034d64` 使用 `python3 -m unittest tools.tests.test_linux_desktop -v` 执行[15 个安装器测试](rune-linux-2026-12-19/custom-paint/installer-tests.txt)。在隔离的 HOME 安装夹具程序，子进程在真实替换并同步 previous 或 current 指针后立即退出。下次 `cavetto-manage --status` 保留已切换的版本，或在切换未提交时恢复原回退版本。已复查再次运行、首次升级、回退中断、异常记录与用户文件保留。测试使用真实安装器和替代可执行文件，正式发行包安装与桌面运行另行验证。
+
+## 调试包加载与 SpiderMonkey 缓存
+
+在 Linux x86_64、Xeon Platinum 8573C、四个逻辑 CPU 配额下，对 [startup 示例](../../crates/cavetto-spidermonkey/examples/startup.rs)做了 16 次独立进程测量。主机的一分钟负载在 12.60 至 18.21 之间。输入是同一份本地可信 Shell 和 Home 调试包，分别为 2,052,010 和 1,846,516 字节。每个构建与每个包组合使用独立的空目录，首次写入缓存后再读三次。每轮对照交换执行顺序。全部进程正常退出，应用激活成功且返回场景版本，四次未命中和十二次命中均符合预期。
+
+| 构建 | 进程 CPU 时间 | 进程总耗时 | 读取和校验包 | 命中时缓存读取 | 首次缓存写入 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原调试依赖 | 578.37 | 2175.66 | 259.71 | 841.09 | 947.71 |
+| 优化 sha2 0.10.9 | 281.93 | 838.80 | 21.26 | 107.80 | 55.33 |
+
+单位为毫秒，均为各列独立的中位数。前三列每组 8 次，缓存读写每组分别 6 次和 2 次，不能将各列相加。CPU 时间取子进程用户态和内核态用时之和。总耗时从启动子进程至收取输出并退出，包含排队等待。完整数据见[原始结果](rune-linux-2026-12-19/perf/paired.jsonl)与[工具链和输入摘要](rune-linux-2026-12-19/perf/inputs.json)。
+
+实测采用 Rust 1.100.1 和 `b882971` 的运行时代码。原组直接链接现有 debug 依赖。对照组以 `rustc --edition=2018 --crate-type=rlib --crate-name=sha2 -Cmetadata=cavettospeed -Copt-level=3 --cfg 'feature="default"' --cfg 'feature="std"'` 单独编译同一版本的 sha2，再用 `rustc --edition 2021 -Cdebuginfo=0 -Cstrip=debuginfo --cfg 'feature="devtools"' --crate-type rlib --crate-name cavetto_spidermonkey` 重链运行时。两边的启动程序均使用 `rustc --edition 2021 -Cdebuginfo=0 -Cstrip=debuginfo` 编译，各自通过 `--extern` 连到对应运行时，其余依赖沿用同一份 Cargo 构建。保留每次完整校验，未改变签名策略或超时门槛。
+
+以下命令在仓库根目录复核随附数据。
+
+```sh
+p=docs/evidence/rune-linux-2026-12-19/perf
+python3 "$p/measure.py" --summarize "$p/paired.jsonl"
+```
+
+再次测量可以使用如下 Cargo 独立构建流程。它会使用当前源码，依赖特性、调试断言和链接参数可能与上面直接调用 rustc 的观测不同。工作区自 `e5b9947` 起优化开发构建中的 sha2，而运行时有独立工作区，需分别指定配置。
+
+```sh
+p=docs/evidence/rune-linux-2026-12-19/perf
+node tools/build.mjs --target=shell --profile=debug
+node tools/build.mjs --target=home --profile=debug
+lab=$(mktemp -d)
+for level in 0 3; do
+  printf '[profile.dev.package."sha2@0.10.9"]\nopt-level = %s\n' "$level" > "$lab/sha2.toml"
+  cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml \
+    --features devtools --example startup --target-dir "$lab/target" --config "$lab/sha2.toml"
+  cp "$lab/target/debug/examples/startup" "$lab/startup-$level"
+done
+python3 "$p/measure.py" --current "$lab/startup-0" --fast "$lab/startup-3" --dist dist > "$lab/paired.jsonl"
+python3 "$p/measure.py" --summarize "$lab/paired.jsonl"
+```
+
+此样本只用于判断开发时加载与校验的开销。它没有创建桌面窗口，尚不能证明重载超时消失，也不能作为首次可交互时间或生产版本性能的验收数据。
