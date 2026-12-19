@@ -5,6 +5,15 @@ use crate::Core;
 use serde::Serialize;
 use std::{fs, io, path::Path};
 
+/// Non-executing inventory for an interactive manager. The host must tell
+/// the user about unavailable entries instead of showing a false empty state.
+pub struct InstallInventory {
+    /// Readable installation records, including disabled apps and tombstones.
+    pub entries: Vec<InstallStatus>,
+    /// Directories whose contents cannot be reported as trusted records.
+    pub unavailable: usize,
+}
+
 /// Host-facing metadata without sandbox paths, grants, or executable bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InstallStatus {
@@ -129,14 +138,41 @@ impl Core {
     /// # Errors
     /// Fails on a damaged record rather than representing a partial list as complete.
     pub fn installations(&self) -> io::Result<Vec<InstallStatus>> {
+        self.read_installations(Err)
+    }
+
+    /// Allow management of intact applications while a sibling needs repair.
+    /// Use [`Self::installations`] for callers that require a complete inventory.
+    ///
+    /// # Errors
+    /// Fails if the installation root itself cannot be enumerated.
+    pub fn installation_inventory(&self) -> io::Result<InstallInventory> {
+        let mut unavailable = 0;
+        let entries = self.read_installations(|_| {
+            unavailable += 1;
+            Ok(())
+        })?;
+        Ok(InstallInventory {
+            entries,
+            unavailable,
+        })
+    }
+
+    fn read_installations(
+        &self,
+        mut on_error: impl FnMut(io::Error) -> io::Result<()>,
+    ) -> io::Result<Vec<InstallStatus>> {
         let mut list = Vec::new();
         for entry in fs::read_dir(&self.store.root)? {
             let entry = entry?;
             if entry.file_name() != "store.lock" {
-                let status = self.store.status_at(&entry.path())?.ok_or_else(|| {
-                    invalid("installation changed while reading inventory".into())
-                })?;
-                list.push(status);
+                match self.store.status_at(&entry.path()) {
+                    Ok(Some(status)) => list.push(status),
+                    Ok(None) => on_error(invalid(
+                        "installation changed while reading inventory".into(),
+                    ))?,
+                    Err(error) => on_error(error)?,
+                }
             }
         }
         list.sort_by(|a, b| a.id.cmp(&b.id));

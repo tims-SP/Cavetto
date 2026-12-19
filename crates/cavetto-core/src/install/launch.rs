@@ -29,6 +29,11 @@ fn acquire(path: &Path) -> io::Result<Lease> {
 
 impl InstallStore {
     fn runtime_lock(&self, app: &str) -> io::Result<std::path::PathBuf> {
+        let dir = self.dir(app).map_err(io::Error::other)?;
+        self.runtime_lock_in(app, &dir)
+    }
+
+    fn runtime_lock_in(&self, app: &str, dir: &Path) -> io::Result<std::path::PathBuf> {
         if self
             .launched
             .get(app)
@@ -36,13 +41,19 @@ impl InstallStore {
         {
             return Err(busy());
         }
-        let dir = self.dir(app).map_err(io::Error::other)?;
-        super::private_dir(&dir)?;
+        super::private_dir(dir)?;
         Ok(dir.join("runtime.lock"))
     }
 
     pub(super) fn ensure_idle(&self, app: &str) -> io::Result<()> {
-        let path = self.runtime_lock(app)?;
+        let dir = self.dir(app).map_err(io::Error::other)?;
+        self.ensure_idle_in(app, &dir)
+    }
+
+    // Repair verifies a blocked directory directly. It still needs the same
+    // per-VM exclusion as updates to an intact installation.
+    pub(super) fn ensure_idle_in(&self, app: &str, dir: &Path) -> io::Result<()> {
+        let path = self.runtime_lock_in(app, dir)?;
         // A VM may stop, but a new one cannot start while this process
         // holds the profile lease. Probe without creating files in a new app.
         match path.symlink_metadata() {

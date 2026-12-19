@@ -4,7 +4,7 @@
 mod artifact;
 pub use artifact::{validate_declarations, validate_release};
 
-use crate::install::{sync_dir, AppLease};
+use crate::install::{sync_dir, AppLease, AppRepair};
 use crate::package::{Phase, MAX_PACKAGE};
 use crate::storage::StorageSpaces;
 use crate::Core;
@@ -322,6 +322,18 @@ impl Core {
         self.reconcile(&verified.info.id);
         result?;
         Ok(verified.info)
+    }
+
+    /// Review an explicit repair with the exact archive already selected.
+    /// This operation does not change files, selection or execution authority.
+    ///
+    /// # Errors
+    /// Rejects healthy apps, trials, incomplete records, mismatched trust pins
+    /// and any archive other than the damaged or missing active release.
+    pub fn review_app_repair(&self, bytes: &[u8], public_key: &[u8]) -> Result<AppRepair> {
+        let verified = artifact::parse(bytes, public_key)?;
+        self.store
+            .repair_review(verified.info, &verified.manifest, public_key)
     }
 
     /// Inspect a selected signed app (including a disabled one) against

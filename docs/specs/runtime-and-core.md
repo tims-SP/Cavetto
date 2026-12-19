@@ -59,5 +59,7 @@ Core 只提供协调机制，**不持有应用业务状态**，不维护全局�
 - **安装信任（[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)）**：激活 Release 前校验发布者签名、完整性与兼容基线，原子发布并在崩溃时保留旧有效版本。
   - 桌面应用页通过 [`AppCatalog::scan`](../../crates/cavetto-core/src/install/catalog.rs::AppCatalog::scan) 读取已安装应用。扫描不创建目录、不申请写锁，也不执行恢复。它逐项核对选择和签名，跳过无法核验的条目并提示目录不完整。扫描期间的并发修改可能在下一轮才显示。
   - 只为列表复用相同根目录、发布者、版本、摘要和文件标记的元数据，最多 60 秒。时间戳精度不足时界面可能暂时显示旧信息。点击启动时传递选中版本的摘要，子进程仍须在 Core 租约下验证当前选择和实际签名包。列表不能授予执行权限。
+  - [管理器清单](../../crates/cavetto-core/src/install/status.rs::Core::installation_inventory) 区分根目录读失败和单条记录无效。前者禁止对旧列表操作，后者明确计数并保留其他应用的管理入口。要求完整视图的调用继续使用严格的 `installations()`。
+  - [原包修复](../../crates/cavetto-core/src/install/repair.rs::Core::repair_app) 只覆盖已确认的签名版本。宿主重新提供独立公钥和原包，必须匹配当前选择的签名、身份、版本、摘要、清单和存储模式。不能用另一个版本或已撤销版本修复。确认前后核对记录文件身份、故障文件身份和损坏内容摘要。持有安装租约并检查应用空闲后，原子替换缺失或损坏的程序文件，再次核验。不会根据输入包重建安装记录。版本上限、停用状态、运行身份和私有数据均不改变。
   - **交互式变更**。宿主在显示确认页时调用 [`Core::review_installation`](../../crates/cavetto-core/src/install/status.rs::Core::review_installation)，只为当前请求持有 [`InstallReview`](../../crates/cavetto-core/src/install/status.rs::InstallReview)。用户确认时在执行变更的同一个 Core 租约中再次读取并比较。由于每次提交用新文件替换安装记录，重装相同签名版本或再次卸载保留数据也会使原确认失效。记录的文件身份与路径均不交给 JS，不在等待用户时持有存储写锁。
 - **上层 UI 与状态约定**：Solid 2 为唯一现行 UI 框架；第一方应用默认按“每应用实例独立 [Redux](evidence-replay-and-testing.md) Store”（不建全局共享 Store），瞬时 UI/动画状态留在 Solid 信号或 [Motion](motion.md) 域，网络请求走 [Network Gateway](capability-and-platform.md)。

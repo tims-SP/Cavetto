@@ -284,6 +284,136 @@ fn catalog_omits_only_the_damaged_app_and_notices_a_same_version_repair() {
     assert_eq!(partial.entries().collect::<Vec<_>>(), [(&mail, true)]);
 }
 
+#[test]
+fn repairing_requires_the_exact_selected_bytes_and_keeps_disabled_data_and_version_pin() {
+    let root = tempdir().unwrap();
+    let p = Publisher::new();
+    let other = Publisher::new();
+    let release = p.package(ID, 1);
+    let v2 = p.package(ID, 2);
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let info = core.import_app(&release, &p.public).unwrap();
+    let live = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&live).unwrap();
+    let installation = live.installation.clone();
+    let (mut owner, api) = endpoint(&live);
+    api.invoke("storage.app", "set", &json!({"key":"draft","value":"花园"}))
+        .unwrap();
+    owner.retire();
+    drop(owner);
+    drop(live);
+    core.import_app(&v2, &p.public).unwrap();
+    let live = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&live).unwrap();
+    drop(live);
+    core.rollback(ID).unwrap();
+    core.set_app_enabled(ID, false).unwrap();
+    core.import_app(&p.package(OTHER, 1), &p.public).unwrap();
+    let dir = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()));
+    let selected = dir.join("release-1.bin");
+    let metadata = fs::read(dir.join("record.json")).unwrap();
+    assert!(core.review_app_repair(&release, &p.public).is_err());
+    drop(core);
+
+    fs::write(&selected, b"partial download").unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert!(core.installations().is_err());
+    assert!(core.trusted_app_info(ID).is_err());
+    assert!(core.import_app(&release, &p.public).is_err());
+    assert!(core
+        .review_app_repair(&other.package(ID, 1), &other.public)
+        .is_err());
+    assert!(core.review_app_repair(&v2, &p.public).is_err());
+    assert!(core.review_app_repair(&release, &other.public).is_err());
+    let mut bad = release.clone();
+    bad[0] ^= 1;
+    assert!(core.review_app_repair(&bad, &p.public).is_err());
+    let inventory = core.installation_inventory().unwrap();
+    assert_eq!(inventory.unavailable, 1);
+    assert_eq!(inventory.entries.len(), 1);
+    assert_eq!(inventory.entries[0].id, OTHER);
+    assert!(!core.set_app_enabled(OTHER, false).unwrap().enabled);
+    let stale = core.review_app_repair(&release, &p.public).unwrap();
+    assert_eq!(stale.app(), &info);
+    drop(core);
+
+    // A second fault while the user is looking at the prompt invalidates it.
+    fs::write(&selected, b"different corruption").unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert!(core.repair_app(stale, &release, &p.public).is_err());
+    assert_eq!(fs::read(&selected).unwrap(), b"different corruption");
+    let reviewed = core.review_app_repair(&release, &p.public).unwrap();
+    assert!(core.repair_app(reviewed, &bad, &p.public).is_err());
+    let reviewed = core.review_app_repair(&release, &p.public).unwrap();
+    assert_eq!(
+        core.repair_app(reviewed, &release, &p.public).unwrap(),
+        info
+    );
+    assert_eq!(fs::read(dir.join("record.json")).unwrap(), metadata);
+    assert_eq!(fs::read(&selected).unwrap(), release);
+    assert_eq!(core.installations().unwrap().len(), 2);
+    assert!(core.begin_trusted_app(ID).is_err());
+    let status = core.set_app_enabled(ID, true).unwrap();
+    assert_eq!((status.version, status.highest), (Some(1), 2));
+    let restored = core.begin_trusted_app(ID).unwrap();
+    assert_eq!(restored.installation, installation);
+    assert!(!restored.needs_confirmation);
+    let (_owner, api) = endpoint(&restored);
+    assert_eq!(
+        api.invoke("storage.app", "get", &json!({"key":"draft"}))
+            .unwrap()["value"],
+        "花园"
+    );
+}
+
+#[test]
+fn missing_bytes_are_repairable_but_missing_authority_is_not() {
+    let root = tempdir().unwrap();
+    let p = Publisher::new();
+    let bytes = p.package(ID, 1);
+    let open = || Core::open_apps(root.path()).unwrap();
+    let mut core = open();
+    core.import_app(&bytes, &p.public).unwrap();
+    let app = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&app).unwrap();
+    let dir = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()));
+    let path = dir.join("release-1.bin");
+    drop(core);
+    fs::remove_file(&path).unwrap();
+    assert!(open().review_app_repair(&bytes, &p.public).is_err());
+    drop(app);
+    let original = open().review_app_repair(&bytes, &p.public).unwrap();
+    let record = dir.join("record.json");
+    let old = fs::read(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    assert!(open().review_app_repair(&bytes, &p.public).is_err());
+    assert!(!path.exists());
+    fs::write(&record, old).unwrap();
+    let mut core = open();
+    assert!(core.repair_app(original, &bytes, &p.public).is_err());
+    let review = core.review_app_repair(&bytes, &p.public).unwrap();
+    core.repair_app(review, &bytes, &p.public).unwrap();
+    drop(core);
+    assert!(!open().begin_trusted_app(ID).unwrap().needs_confirmation);
+    #[cfg(unix)]
+    {
+        let elsewhere = root.path().join("documents");
+        fs::write(&elsewhere, b"private").unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(open().review_app_repair(&bytes, &p.public).is_err());
+        assert_eq!(fs::read(&elsewhere).unwrap(), b"private");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn discovery_refuses_redirected_profiles_and_archive_aliases() {

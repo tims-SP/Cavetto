@@ -131,4 +131,8 @@ fn missing_install_metadata_is_not_confused_with_a_new_application() {
     assert!(core.install_status(APP).is_err());
     assert!(core.installations().is_err());
     assert!(core.install_status("org.example.mail").unwrap().is_some());
+    let inventory = core.installation_inventory().unwrap();
+    assert_eq!(inventory.unavailable, 1);
+    assert_eq!(inventory.entries.len(), 1);
+    assert_eq!(inventory.entries[0].id, "org.example.mail");
 }

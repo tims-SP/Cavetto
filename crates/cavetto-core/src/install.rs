@@ -16,9 +16,11 @@ mod catalog;
 pub use catalog::AppCatalog;
 mod launch;
 pub(crate) use launch::AppLease;
+mod repair;
+pub use repair::AppRepair;
 
 mod status;
-pub use status::{InstallReview, InstallStatus};
+pub use status::{InstallInventory, InstallReview, InstallStatus};
 
 pub struct InstallStore {
     root: PathBuf,
