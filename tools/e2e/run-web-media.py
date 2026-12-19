@@ -5,22 +5,15 @@ Run from a built workspace or a Web Preview package. The CLI only locates
 nodes and observes committed state. Test data enters through the host's Home
 API, never through the provider's business index.
 """
-import argparse
 import base64
-import hashlib
-import importlib
 import json
-import os
 from pathlib import Path
-import secrets
-import shutil
 import subprocess
 import tempfile
 
 from PIL import Image, ImageChops
-from playwright.sync_api import sync_playwright
 
-foundation = importlib.import_module("run-foundation-cli")
+from web_canvas import Canvas, canvas_parser, run_canvas
 
 SEED = r"""
 async clip => {
@@ -74,55 +67,9 @@ async path => {
 
 
 def drive(options, browser, clip, *, host, cli, boots, **_):
-    report = {"profile": options.profile, "browser": browser.browser.version,
-              "boots": boots, "clicks": [], "captures": {}, "inputs": {}}
-    suffix = ".js" if options.profile == "release" else ".debug.js"
-    for path in [Path(options.web_bridge), Path(options.cli),
-                 Path("platforms/web/cavetto-foundation.js"), Path("pkg/cavetto_spidermonkey.wasm"),
-                 Path("pkg/cavetto_gpui_web_host.js"), Path("pkg/cavetto_gpui_web_host_bg.wasm"),
-                 *(Path("dist") / (app + suffix) for app in ("images", "books", "video"))]:
-        with path.open("rb") as source:
-            report["inputs"][path.name] = hashlib.file_digest(source, "sha256").hexdigest()
-
-    def read(name, minimum=0):
-        data = cli("query", "--id", name)
-        if not data["boundsConsistent"] or data["sceneRevision"] < minimum:
-            return None
-        matches = data.get("matches", [])
-        if len(matches) != 1:
-            return None
-        return matches[0], data["sceneRevision"]
-
-    def node(name, text="", minimum=0):
-        def find():
-            result = read(name, minimum)
-            return result if result and text in result[0].get("name", "") else None
-
-        try:
-            return foundation.until(find, 20)
-        except TimeoutError as error:
-            raise AssertionError(f"Expected visible {name!r} containing {text!r}") from error
-
-    def click(name, expected, text=""):
-        target, before = node(name)
-        bounds = target["bounds"]
-        rect = page.locator("canvas").first.bounding_box()
-        x = rect["x"] + bounds["x"] + bounds["width"] / 2
-        y = rect["y"] + bounds["y"] + bounds["height"] / 2
-        actual = page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.tagName", [x, y])
-        assert actual == "CANVAS", (name, actual, x, y)
-        page.mouse.click(x, y)
-        item, committed = node(expected, text, before + 1)
-        report["clicks"].append({"id": name, "point": [x, y], "before": before,
-                                 "committed": committed, "observed": expected})
-        print(f"{name} → {expected} at {committed}", flush=True)
-        return item
-
-    def snapshot(name, clip=None):
-        data = page.screenshot(path=options.out / (name + ".png"), clip=clip, timeout=30000)
-        digest = hashlib.sha256(data).hexdigest()
-        report["captures"][name] = digest
-        return digest
+    canvas = Canvas(options, browser, cli, boots)
+    report = canvas.report
+    read, node, click, snapshot = canvas.read, canvas.node, canvas.click, canvas.snapshot
 
     def preview(name):
         bounds = node("image-preview")[0]["bounds"]
@@ -224,24 +171,13 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
         assert page.evaluate(READ, book["file"]) == excerpt
         for source in ["b.png", "a.txt", "b.mp4"]:
             assert page.evaluate(READ, source)["bytes"] > 0, source
-    (options.out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
-    print("WEB_MEDIA_PASS", options.storage, len(report["clicks"]))
+    canvas.finish("WEB_MEDIA_PASS")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--web-bridge", default="target/debug/cavetto-web-bridge")
-    parser.add_argument("--cli", default="target/debug/cavetto-dev")
-    parser.add_argument("--feed", type=Path, default=Path("apps/foundation/welcome.xml"))
-    parser.add_argument("--profile", choices=["debug", "release"], default="release")
-    parser.add_argument("--storage", choices=["OPFS", "IndexedDB"], default="OPFS")
-    parser.add_argument("--executable", default=shutil.which("chromium"))
+    parser = canvas_parser(__doc__)
     parser.add_argument("--video", type=Path, help="Small local MP4. Defaults to an ffmpeg test clip.")
     options = parser.parse_args()
-    options.android_serial = options.ios_udid = None
-    options.signed = False
-    options.width, options.height = 1152, 1040
     with tempfile.TemporaryDirectory(prefix="cavetto-web-media-") as temporary:
         video = options.video
         if not video:
@@ -251,18 +187,7 @@ def main():
         if not 0 < video.stat().st_size <= 2 * 1024 * 1024:
             parser.error("Supply a 1 B to 2 MiB MP4 fixture")
         clip = base64.b64encode(video.read_bytes()).decode("ascii")
-        env = dict(os.environ, CAVETTO_DEV_RUNTIME_TOKEN=secrets.token_urlsafe(32))
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=options.executable,
-                                                 args=["--enable-unsafe-swiftshader"])
-            try:
-                context = browser.new_context(viewport={"width": options.width, "height": options.height})
-                if options.storage == "IndexedDB":
-                    context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
-                foundation.verify(options, env, Path(temporary), context,
-                                  driver=lambda **kw: drive(options, context, clip, **kw))
-            finally:
-                browser.close()
+        run_canvas(options, drive, clip)
 
 
 if __name__ == "__main__":
