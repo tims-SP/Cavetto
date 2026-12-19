@@ -367,6 +367,25 @@ impl Core {
         name: &str,
         bytes: Vec<u8>,
     ) -> Result<tasks::TaskId, String> {
+        let directory = self.authorize_save(caller, provider, root, name)?;
+        self.tasks.save(caller, provider, &directory, name, bytes)
+    }
+
+    /// Check a single Host-confirmed selection and return its canonical
+    /// directory. Use it immediately for the named save. This does not transfer
+    /// resource ownership or grant future access. For borrowed content the Host
+    /// must also consume the owner's delegation through `Exchange::accept_save`.
+    ///
+    /// # Errors
+    /// Rejects retired participants, missing dependencies, declarations or
+    /// grants, invalid paths, and a denied or mismatched picker result.
+    pub fn authorize_save(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+    ) -> Result<PathBuf, String> {
         self.gateway(caller)?;
         self.gateway(provider)?;
         if self.running[caller.app()].manifest.is_some()
@@ -389,7 +408,7 @@ impl Core {
         let directory = root.canonicalize().map_err(|e| e.to_string())?;
         self.gateway(provider)?
             .picked_file(provider.generation(), &directory.join(name))?;
-        self.tasks.save(caller, provider, &directory, name, bytes)
+        Ok(directory)
     }
 
     pub fn app_sandbox_dir(&self, app: &str) -> Result<PathBuf, String> {
