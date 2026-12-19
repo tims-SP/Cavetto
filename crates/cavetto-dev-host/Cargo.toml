@@ -24,6 +24,11 @@ name = "cavetto"
 path = "src/bin/cavetto.rs"
 required-features = ["bundled-desktop"]
 
+[[bin]]
+name = "cavetto-web-bridge"
+path = "src/bin/cavetto-web-bridge.rs"
+required-features = ["spidermonkey"]
+
 [dependencies]
 anyhow = "1"
 cavetto-core = { path = "../cavetto-core" }
