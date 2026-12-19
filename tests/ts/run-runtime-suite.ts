@@ -64,7 +64,13 @@ interface StatusData {
   session?: { generation_id?: string };
 }
 interface ObserveData { nodeCount?: number }
-interface RenderStatsData { compositor_layers_drawn?: number; blur_passes_executed?: number; last_resolved_blur_algorithm?: string }
+interface RenderStatsData {
+  backend?: string;
+  drawn_frames?: number;
+  drawn_content_blur_nodes?: number;
+  drawn_backdrop_blur_nodes?: number;
+  drawn_group_opacity_nodes?: number;
+}
 interface InspectModule { module_id?: string; root_handle_id?: string }
 interface TraceData { events?: unknown[] }
 
@@ -113,6 +119,7 @@ interface TraceData { events?: unknown[] }
   let replaySummary: unknown = null;
   let postReloadGeneration: string | null = null;
   let captureOk = false;
+  let effectsFrame: RenderStatsData | null = null;
 
   if (mode === "bench") {
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
@@ -137,39 +144,39 @@ interface TraceData { events?: unknown[] }
     assert.equal(tClose.response.ok, true, `uikit showcase-close-dialog-btn click failed`);
     actionRttsUs.push(tClose.rttUs);
 
-    // Exercise Compositor G2-G5 tab + render.set_blur_override + render.stats across all 6 hosts
+    // Require a newer frame with all three effects on visible nodes. Linux
+    // also measures the actual edge contrasts in the X11 window screenshot.
+    async function readFrame(): Promise<RenderStatsData> {
+      const response = await sdk.renderStats();
+      assert.equal(response.ok, true, `render.stats failed: ${JSON.stringify(response)}`);
+      const stats = (response.data ?? {}) as RenderStatsData;
+      assert.equal(stats.backend, backendName);
+      assert.ok(Number.isSafeInteger(stats.drawn_frames) && (stats.drawn_frames ?? 0) > 0,
+        `render.stats has no completed frame: ${JSON.stringify(stats)}`);
+      return stats;
+    }
+    const before = await readFrame();
     const tComp = await sdk.actTimed("tab-compositor-btn", "click");
-    assert.equal(tComp.response.ok, true, `uikit tab-compositor-btn click failed`);
+    assert.equal(tComp.response.ok, true, "uikit tab-compositor-btn click failed");
     actionRttsUs.push(tComp.rttUs);
     await sdk.waitForId("compositor-rotated-btn", 8000);
-
-    const ovRes = await sdk.setRenderBlurOverride("dual_kawase");
-    assert.equal(ovRes.ok, true, `render.set_blur_override(dual_kawase) failed: ${JSON.stringify(ovRes)}`);
-    assert.equal((ovRes.data as { active_blur_override?: unknown } | undefined)?.active_blur_override, "dual_kawase");
-
-    let statsData: RenderStatsData | null = null;
     const deadline = Date.now() + 10000;
-    while (Date.now() < deadline) {
-      const stRes = await sdk.renderStats();
-      assert.equal(stRes.ok, true, `render.stats failed: ${JSON.stringify(stRes)}`);
-      statsData = (stRes.data ?? null) as RenderStatsData | null;
+    let last = before;
+    do {
+      last = await readFrame();
       if (
-        (statsData?.compositor_layers_drawn ?? 0) >= 1 &&
-        (statsData?.blur_passes_executed ?? 0) >= 1 &&
-        statsData?.last_resolved_blur_algorithm === "dual_kawase"
+        (last.drawn_frames ?? 0) > (before.drawn_frames ?? 0) &&
+        (last.drawn_content_blur_nodes ?? 0) > 0 &&
+        (last.drawn_backdrop_blur_nodes ?? 0) > 0 &&
+        (last.drawn_group_opacity_nodes ?? 0) > 0
       ) {
+        effectsFrame = last;
         break;
       }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    assert.ok(
-      (statsData?.compositor_layers_drawn ?? 0) >= 1 &&
-        (statsData?.blur_passes_executed ?? 0) >= 1 &&
-        statsData?.last_resolved_blur_algorithm === "dual_kawase",
-      `expected live compositor telemetry after dual_kawase override on ${platformName}, got ${JSON.stringify(statsData)}`
-    );
-    const resetRes = await sdk.setRenderBlurOverride("auto");
-    assert.equal(resetRes.ok, true, `render.set_blur_override(auto) failed: ${JSON.stringify(resetRes)}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
+    assert.ok(effectsFrame,
+      `missing visible compositor effects on ${platformName}: ${JSON.stringify(last)}`);
 
     // Switch back to the Base tab so showcase-btn-primary is mounted before interactive host benchmark
     const tBase = await sdk.actTimed("tab-base-btn", "click");
@@ -370,6 +377,7 @@ interface TraceData { events?: unknown[] }
     lease_epoch: leaseEpoch,
     post_reload_generation: postReloadGeneration,
     frame_capture_ok: captureOk,
+    effects_frame: effectsFrame,
     os_smoke: smokeInfo,
     first_frame_ms: finalTelemetry?.first_frame_ms ?? null,
     process_rss_kib: finalTelemetry?.process_rss_kib ?? null,

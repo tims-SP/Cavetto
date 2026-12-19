@@ -150,7 +150,6 @@ export declare class CavettoTestSdkClient {
   motionReport(spec: Record<string, unknown>): Promise<RuntimeResponse>;
   uiTrajectory(steps: unknown[]): Promise<RuntimeResponse>;
   renderStats(): Promise<RuntimeResponse>;
-  setRenderBlurOverride(algorithm: "auto" | "gaussian" | "dual_kawase"): Promise<RuntimeResponse>;
   sessionCapabilities(): Promise<RuntimeResponse>;
   stateList(): Promise<RuntimeResponse>;
   stateRead(providerId: string): Promise<RuntimeResponse>;

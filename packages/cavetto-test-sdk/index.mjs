@@ -565,16 +565,6 @@ class CavettoTestSdkClient {
     return this.call("render.stats", {});
   }
   /**
-   * Overrides the renderer blur algorithm.
-   *
-   * @param algorithm - Blur algorithm override.
-   * @returns The host RPC result envelope.
-   * @throws Throws when the HTTP request fails or returns a non-2xx status.
-   */
-  setRenderBlurOverride(algorithm) {
-    return this.call("render.set_blur_override", { algorithm });
-  }
-  /**
    * Lists session capabilities.
    *
    * @returns The host RPC result envelope.

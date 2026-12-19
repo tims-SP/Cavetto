@@ -4,7 +4,7 @@ Real Xvfb + Mesa LIBGL_ALWAYS_SOFTWARE=1 Standard Test & Benchmark Launcher.
 
 Thin platform launcher responsible for:
 1. Booting headless Xvfb + Lavapipe Vulkan/OpenGL and `cavetto-dev-host`
-2. Running real X11 `xdotool` OS mouse input Smoke + root PNG screenshot check (`stddev > 1.0`)
+2. Driving the host-owned X11 client with real pointer input and checking client pixels
 3. Optionally verifying interactive SpiderMonkey scope-debugger pause/stack/step/continue
 4. Delegating L4/L5/L6 verification + 20x replay + latency baseline capture to
    the unified TypeScript suite (`tests/ts/run-runtime-suite.ts`)
@@ -23,7 +23,10 @@ import ssl
 from pathlib import Path
 from PIL import Image, ImageStat
 
-from dev_credentials import control_env, session_token
+from dev_credentials import control_env, control_failure, session_token
+from effect_pixels import check_effect_pixels
+from project_sdk import until
+from project_x11 import X11, desktop
 
 
 def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
@@ -31,8 +34,13 @@ def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: s
     if epoch is not None:
         cmd.extend(["--lease-epoch", str(epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, env=control_env(token), text=True, stderr=subprocess.PIPE, timeout=25)
-    return json.loads(out)
+    timeout = 25
+    if args[0] == "wait" and "--timeout-ms" in args:
+        timeout = int(args[args.index("--timeout-ms") + 1]) / 1000 + 10
+    result = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise control_failure(args[0], result)
+    return json.loads(result.stdout)
 
 
 def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
@@ -72,6 +80,110 @@ def wait_rendered_settled(
     raise AssertionError(f"Timed out waiting for renderedSceneRevision to catch up: {last}")
 
 
+def verify_scope_debug(cli_bin, endpoint, token, epoch, bundle, window, cx, cy):
+    """Exercise the actual generated event handler and the lease-bound stop IDs."""
+    def command(*args):
+        return run_cli(cli_bin, endpoint, token, epoch, *args)["data"]
+
+    def negative(code, *args):
+        result = run_cli_allow_fail(cli_bin, endpoint, token, epoch, *args)
+        assert result.get("ok") is False and result["error"]["code"] == code, result
+        return result["error"]
+
+    def pause():
+        result = command("debug", "pause")
+        if result["status"] == "accepted_pending":
+            return None
+        assert result["status"] == "paused" and result["pause"]["frames"], result["status"]
+        return result["pause"]
+
+    target = command("debug", "targets")["targets"][0]
+    assert target["scope_debug_supported"] is True
+    first = until(pause, "SpiderMonkey interrupt", timeout=10)
+    pause_id = first["pause_id"]
+    assert command("debug", "stack", pause_id)["pause"]["pause_id"] == pause_id
+    assert pause()["pause_id"] == pause_id
+    stepped = command("debug", "step-over", pause_id)
+    assert stepped["action"] == "step_over"
+    negative("STALE_PAUSE", "debug", "stack", pause_id)
+    if stepped["pause"]:
+        next_id = stepped["pause"]["pause_id"]
+        assert next_id != pause_id
+        command("debug", "continue", next_id)
+
+    # Locate the compiled guard itself. A guessed adjacent line might precede
+    # initialization or reassign the variable before the listener is reached.
+    source = Path(bundle).read_text(encoding="utf-8")
+    script_url = json.loads(Path(bundle + ".manifest.json").read_text(encoding="utf-8"))["artifact_id"]
+    start = source.index("function dispatchHostEvent(")
+    signature = source[start:source.index("\n  }", start)]
+    event_list = re.search(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*Array\.isArray\(", signature)
+    guard = re.search(r"\bif\s*\(([A-Za-z_$][\w$]*)\s*\|\|\s*!activePath\(", signature)
+    assert event_list and guard, "compiled event dispatch no longer matches the debugger test"
+    line = 1 + source.count("\n", 0, start + guard.start())
+    stop_var = guard.group(1)
+    command("debug", "breakpoint", script_url, str(line))
+    rev_pre = wait_rendered_settled(cli_bin, endpoint, token, epoch)["sceneRevision"]
+    window.click(cx, cy)
+
+    def breakpoint():
+        # Poll read-only. A pause request here could itself interrupt the JS
+        # owner and make an unrelated interrupt look like a breakpoint.
+        result = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "debug", "snapshot")
+        if not result["ok"]:
+            assert result["error"]["code"] == "DEBUG_ERROR", result["error"]
+            assert "not paused" in result["error"]["message"], result["error"]
+            return None
+        return result["data"]["snapshot"]
+
+    snapshot = until(breakpoint, "physical input to hit dispatchHostEvent", timeout=12)
+    assert snapshot["reason"] == "breakpoint", snapshot["reason"]
+    frame = snapshot["frames"][0]
+    assert frame["functionName"] == "dispatchHostEvent", frame["functionName"]
+    assert frame["url"] == script_url, frame["url"]
+    assert frame["location"]["lineNumber"] == line, frame["location"]
+    assert {"file": script_url, "lines": [line]} in snapshot["breakpoints"]
+    bp = pause()
+    assert bp["reason"] == "breakpoint" and bp["pause_id"] != pause_id
+    bp_id = bp["pause_id"]
+    expression = ("debug", "eval-frame", bp_id, "0")
+
+    def check_bool(expr, expected):
+        read = command(*expression, expr)
+        assert read["eval"]["result"] == {"type": "boolean", "value": expected}, read["eval"]
+
+    check_bool(stop_var, False)
+    check_bool(f"{stop_var} = true", True)
+    changed = command("debug", "set-variable", bp_id, stop_var, "false")
+    assert changed["set"]["value"] == {"type": "boolean", "value": False}
+    check_bool(stop_var, False)
+    changed = command("debug", "set-variable", bp_id, stop_var, "true")
+    assert changed["set"]["value"] == {"type": "boolean", "value": True}
+    const_err = negative("DEBUG_EVAL_UNSUPPORTED", *expression, f"{event_list.group(1)} = []")
+    assert "evaluation threw" in const_err["message"], const_err
+    negative("REVISION_MISMATCH", *expression, f"{stop_var} = false", "--revision", "rev-stale")
+    check_bool(stop_var, True)
+
+    before = command("status")["telemetry"]
+    command("debug", "continue", bp_id)
+    assert command("debug", "detach")["detached"] is True
+    negative("STALE_PAUSE", "debug", "stack", bp_id)
+
+    def dispatched():
+        after = command("status")["telemetry"]
+        return after if after["js_dispatch_seq"] > before["js_dispatch_seq"] else None
+
+    after = until(dispatched, "modified dispatch to finish", timeout=12)
+    assert after["failed_dispatches"] == before["failed_dispatches"]
+    rev_post = wait_rendered_settled(cli_bin, endpoint, token, epoch)["sceneRevision"]
+    assert rev_post == rev_pre, f"stopped event changed the scene from {rev_pre} to {rev_post}"
+    window.click(cx, cy)
+    until(lambda: command("observe")["sceneRevision"] > rev_post, "click after detach", timeout=12)
+    return {"script": script_url, "line": line, "stepped": stepped["action"],
+            "suppressed_revision": rev_post, "dispatch_seq": after["js_dispatch_seq"],
+            "restored_revision": wait_rendered_settled(cli_bin, endpoint, token, epoch)["sceneRevision"]}
+
+
 def run_single(
     app_bin: str,
     cli_bin: str,
@@ -85,24 +197,20 @@ def run_single(
     steps: int,
     out_dir: Path,
 ) -> dict:
-    work_dir = Path(tempfile.mkdtemp(prefix=f"cavetto-xvfb-{framework}-{mode}-"))
-    display_num = next(n for n in range(98, 125) if not Path(f"/tmp/.X{n}-lock").exists())
-    display = f":{display_num}"
-    env = control_env()
-    env["DISPLAY"] = display
-    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    env["MESA_GL_VERSION_OVERRIDE"] = "3.3"
-    lvp_icd = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
-    if lvp_icd.exists():
-        env["VK_ICD_FILENAMES"] = str(lvp_icd)
+    with tempfile.TemporaryDirectory(prefix=f"cavetto-xvfb-{framework}-{mode}-") as directory:
+        work_dir = Path(directory)
+        with desktop(work_dir, control_env()) as env:
+            return run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
+                                  profile, tls, expect_scope_debug, replays, steps, out_dir)
 
-    xvfb = subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    time.sleep(0.8)
 
+def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
+                   profile, tls, expect_scope_debug, replays, steps, out_dir):
+    ready_file = work_dir / "ready.json"
+    if framework == "uikit":
+        # This lane verifies GPU effects against captured pixels on Mesa.
+        # Software Vulkan remains a GPU API path, distinct from CPU raster.
+        env = dict(env, RUNE_CPU_FIRST="0", WGPU_BACKEND="vulkan")
     app_fw = "solid" if framework in ("uikit", "redux") else framework
     token = session_token()
     app_cmd = [
@@ -111,37 +219,32 @@ def run_single(
         "--framework", app_fw,
         "--profile", profile,
         "--listen", "127.0.0.1:0",
+        "--ready-file", str(ready_file),
         "--data-dir", str(work_dir / "data"),
     ]
     if tls:
         app_cmd.append("--tls")
 
-    app_proc = subprocess.Popen(
-        app_cmd,
-        env=control_env(token, base=env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-
-    ready_info = None
-    deadline = time.time() + 30.0
+    # A slow first frame must not turn readline into an infinite wait.
+    # Keep draining verbose runtime output without exposing the session token.
+    with (work_dir / "host.log").open("w") as log:
+        app_proc = subprocess.Popen(app_cmd, env=control_env(token, base=env),
+                                    stdout=log, stderr=subprocess.STDOUT)
     try:
-        assert app_proc.stdout is not None
-        while time.time() < deadline:
-            line = app_proc.stdout.readline()
-            if not line:
-                if app_proc.poll() is not None:
-                    raise RuntimeError(f"cavetto-dev-host exited early with rc={app_proc.returncode}")
-                continue
-            if line.startswith("CAVETTO_DEV_HOST_READY:"):
-                ready_info = json.loads(line[len("CAVETTO_DEV_HOST_READY:"):])
-                break
-        if not ready_info:
-            raise TimeoutError("Timed out waiting for CAVETTO_DEV_HOST_READY")
-
-        endpoint = ready_info["endpoint"]
+        until(lambda: ready_file.exists() or app_proc.poll() is not None, "control descriptor", timeout=90)
+        if app_proc.poll() is not None:
+            # Host output can include source text and control credentials.
+            # Expose only known launcher diagnoses, never the raw line.
+            with (work_dir / "host.log").open("rb") as log:
+                startup = log.read(64 * 1024)
+            known = ("SpiderMonkey initialization budget exceeded",
+                     "SpiderMonkey execution budget exceeded",
+                     "source digest mismatch")
+            reason = next((item for item in known if item.encode() in startup), "startup failed")
+            raise RuntimeError(f"cavetto-dev-host exited with rc={app_proc.returncode} ({reason})")
+        ready_info = json.loads(ready_file.read_text(encoding="utf-8"))
+        assert ready_info["pid"] == app_proc.pid
+        endpoint = ready_info["rpc_endpoint"]
         arch = platform.machine()
         smoke_info: dict = {}
 
@@ -159,28 +262,14 @@ def run_single(
                 time.sleep(0.1)
             assert q_target and q_target["data"]["matches"][0].get("bounds"), f"Expected prepaint bounds, got {q_target}"
 
-            # Real X11 pointer Smoke via xdotool at Rune prepaint bounds
+            # Match the intended PID and stay in client-relative coordinates.
+            window = X11(env, app_proc.pid)
             b = q_target["data"]["matches"][0]["bounds"]
-            win_x, win_y = 0, 0
-            try:
-                wid = subprocess.check_output(
-                    ["xdotool", "search", "--onlyvisible", "--pid", str(app_proc.pid)],
-                    env=env,
-                    text=True,
-                ).strip().splitlines()[-1]
-                geom = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", wid], env=env, text=True)
-                for gl in geom.splitlines():
-                    if gl.startswith("X="):
-                        win_x = int(gl.split("=")[1])
-                    elif gl.startswith("Y="):
-                        win_y = int(gl.split("=")[1])
-            except Exception:
-                pass
-            cx = int(win_x + b["x"] + b["width"] / 2)
-            cy = int(win_y + b["y"] + b["height"] / 2)
+            cx = round(b["x"] + b["width"] / 2)
+            cy = round(b["y"] + b["height"] / 2)
             settled_obs = wait_rendered_settled(cli_bin, endpoint, token, epoch)
             rev_before = settled_obs["sceneRevision"]
-            subprocess.run(["xdotool", "mousemove", str(cx), str(cy), "click", "1"], env=env, check=True)
+            window.click(cx, cy)
             clicked = False
             for _ in range(30):
                 obs_after = run_cli(cli_bin, endpoint, token, epoch, "observe")
@@ -191,131 +280,60 @@ def run_single(
             assert clicked, f"Real X11 click at ({cx},{cy}) did not mutate Scene revision!"
 
             raw_png = work_dir / "xvfb-root.png"
-            subprocess.check_call(["import", "-window", "root", str(raw_png)], env=env)
+            window.screenshot(raw_png)
             png_stats = check_png_non_blank(raw_png)
 
-            if mode == "full":
-                blank_res = run_cli(cli_bin, endpoint, token, epoch, "act", "--point", "5,5", "--action", "click")
-                assert blank_res["ok"] and blank_res["data"]["outcome"]["eventDispatched"] is True, blank_res
-                assert blank_res["data"]["outcome"]["listenerInvoked"] is False, blank_res
-                assert blank_res["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"] == "not_required", blank_res
-                assert blank_res["data"]["receipt"]["stages"]["FrameComplete"]["status"] == "not_required", blank_res
+            if framework == "solid":
+                typed_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "endpoint-input", "--action", "type", "--value", "/v2")
+                assert typed_res.get("ok") and typed_res["data"]["outcome"]["eventDispatched"] is True, typed_res
+                dbl_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "double_click")
+                assert dbl_res.get("ok") and dbl_res["data"]["outcome"]["listenerInvoked"] is True, dbl_res
 
-                if framework == "solid":
-                    typed_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "endpoint-input", "--action", "type", "--value", "/v2")
-                    assert typed_res.get("ok") and typed_res["data"]["outcome"]["eventDispatched"] is True, typed_res
-                    dbl_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "double_click")
-                    assert dbl_res.get("ok") and dbl_res["data"]["outcome"]["listenerInvoked"] is True, dbl_res
+                sb_q = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "save-settings-btn")
+                sb_b = sb_q["data"]["matches"][0]["bounds"]
+                sb_pt = f"{sb_b['x'] + sb_b['width'] / 2.0:.1f},{sb_b['y'] + sb_b['height'] / 2.0:.1f}"
+                run_cli(cli_bin, endpoint, token, epoch, "act", "open-dialog-btn", "--action", "click")
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "dialog-cancel-btn", "--ready")["ok"]
+                cov_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "--point", sb_pt, "--action", "click")
+                assert cov_res.get("ok") and cov_res["data"]["outcome"].get("routedPublicId") != "save-settings-btn", (
+                    f"click at covered save-settings-btn coords must not route to save-settings-btn under overlay: {cov_res}"
+                )
+                # Close dialog if backdrop click did not dismiss it
+                chk_dlg = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "dialog-cancel-btn")
+                if chk_dlg["data"]["matches"]:
+                    run_cli(cli_bin, endpoint, token, epoch, "act", "dialog-cancel-btn", "--action", "click")
+                    assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "dialog-cancel-btn", "--state", "absent")["ok"]
 
-                    sb_q = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "save-settings-btn")
-                    sb_b = sb_q["data"]["matches"][0]["bounds"]
-                    sb_pt = f"{sb_b['x'] + sb_b['width'] / 2.0:.1f},{sb_b['y'] + sb_b['height'] / 2.0:.1f}"
-                    run_cli(cli_bin, endpoint, token, epoch, "act", "open-dialog-btn", "--action", "click")
-                    assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "dialog-cancel-btn", "--ready")["ok"]
-                    cov_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "--point", sb_pt, "--action", "click")
-                    assert cov_res.get("ok") and cov_res["data"]["outcome"].get("routedPublicId") != "save-settings-btn", (
-                        f"click at covered save-settings-btn coords must not route to save-settings-btn under overlay: {cov_res}"
-                    )
-                    # Close dialog if backdrop click did not dismiss it
-                    chk_dlg = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "dialog-cancel-btn")
-                    if chk_dlg["data"]["matches"]:
-                        run_cli(cli_bin, endpoint, token, epoch, "act", "dialog-cancel-btn", "--action", "click")
-                        assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "dialog-cancel-btn", "--state", "absent")["ok"]
-
-                    inv_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "invoke", "theme-toggle-btn", "--action", "click")
-                    assert inv_res.get("ok") and inv_res["data"]["outcome"]["route"] == "framework_invoke", inv_res
-                    assert inv_res["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"] == "not_required", inv_res
-                    assert inv_res["data"]["receipt"]["stages"]["FrameComplete"]["status"] == "complete", inv_res
-                    smoke_info["slice2_rune_host_input"] = {
-                        "blank_point_not_required": True,
-                        "type_focused_input": True,
-                        "double_click_dispatched": True,
-                        "covered_overlay_blocked_underneath": True,
-                        "framework_invoke_not_required_host": True,
-                    }
+                inv_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "invoke", "theme-toggle-btn", "--action", "click")
+                assert inv_res.get("ok") and inv_res["data"]["outcome"]["route"] == "framework_invoke", inv_res
+                assert inv_res["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"] == "not_required", inv_res
+                # The native host waits 500 ms for the draw before returning.
+                # A pending receipt never counts as a draw. Independently
+                # observe this exact Scene, including after a slow first draw.
+                invoke_out = inv_res["data"]["outcome"]
+                assert invoke_out["sceneCommitted"] and invoke_out["frameworkFlushed"], inv_res
+                drawn = wait_rendered_settled(cli_bin, endpoint, token, epoch)
+                assert drawn["renderedSceneRevision"] == invoke_out["sceneRevision"], inv_res
+                for phase in ("LayoutComplete", "FrameComplete"):
+                    stage = inv_res["data"]["receipt"]["stages"][phase]
+                    assert stage["scene_revision"] == invoke_out["sceneRevision"], inv_res
+                    if invoke_out["frameChanged"]:
+                        assert stage["status"] == "complete" and stage["frame_id"] == invoke_out["frameId"], inv_res
+                    else:
+                        assert stage["status"] == "pending" and stage["frame_id"] is None, inv_res
+                        assert drawn["frameId"] != invoke_out["frameId"], inv_res
+                smoke_info["slice2_rune_host_input"] = {
+                    "type_focused_input": True,
+                    "double_click_dispatched": True,
+                    "covered_overlay_blocked_underneath": True,
+                    "framework_invoke_not_required_host": True,
+                    "framework_invoke_frame": drawn["frameId"],
+                    "framework_invoke_receipt": inv_res["data"]["receipt"]["stages"]["FrameComplete"]["status"],
+                }
 
             if expect_scope_debug and framework != "uikit":
-                tgts = run_cli(cli_bin, endpoint, token, epoch, "debug", "targets")
-                assert tgts["data"]["targets"][0]["scope_debug_supported"] is True
-                paused = run_cli(cli_bin, endpoint, token, epoch, "debug", "pause")
-                pause_id = paused["data"]["pause"]["pause_id"]
-                assert len(paused["data"]["pause"]["frames"]) >= 1
-                bp_file = paused["data"]["pause"]["frames"][0].get("fileName") or "<cavetto-bundle>"
-                assert run_cli(cli_bin, endpoint, token, epoch, "debug", "stack", pause_id)["ok"]
-                assert run_cli(cli_bin, endpoint, token, epoch, "debug", "step-over", pause_id)["ok"]
-                assert run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", pause_id)["ok"]
-
-                src_lines = Path(bundle).read_text(encoding="utf-8", errors="ignore").splitlines()
-                bp_fn_line = next(
-                    (idx + 1 for idx, ln in enumerate(src_lines) if "function dispatchHostEvent(" in ln),
-                    None,
-                )
-                assert bp_fn_line is not None, f"Missing dispatchHostEvent in {bundle}"
-                fn_snippet = "\n".join(src_lines[bp_fn_line - 1 : min(len(src_lines), bp_fn_line + 15)])
-                list_m = re.search(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*Array\.isArray\(", fn_snippet)
-                stop_m = re.search(r"\blet\s+([A-Za-z_$][\w$]*)\s*=\s*false\b", fn_snippet)
-                list_var = list_m.group(1) if list_m else "list"
-                stop_var = stop_m.group(1) if stop_m else "stopped"
-                stop_bp_line = next(
-                    (
-                        idx + 1
-                        for idx in range(bp_fn_line - 1, min(len(src_lines), bp_fn_line + 15))
-                        if f"if ({stop_var} || !ev)" in src_lines[idx]
-                    ),
-                    bp_fn_line + 4,
-                )
-                bp_res = run_cli(cli_bin, endpoint, token, epoch, "debug", "breakpoint", bp_file, str(stop_bp_line))
-                assert bp_res["ok"], f"native debug breakpoint failed: {bp_res}"
-                rev_pre_bp = run_cli(cli_bin, endpoint, token, epoch, "observe")["data"]["sceneRevision"]
-                subprocess.check_call(
-                    ["xdotool", "mousemove", "--sync", str(cx), str(cy), "click", "1"],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                time.sleep(0.15)
-                bp_pause = None
-                for _ in range(40):
-                    p_try = run_cli(cli_bin, endpoint, token, epoch, "debug", "pause")
-                    frames_try = (p_try.get("data") or {}).get("pause", {}).get("frames") or []
-                    if (
-                        frames_try
-                        and frames_try[0].get("functionName") == "dispatchHostEvent"
-                        and int(frames_try[0].get("line", 0)) >= stop_bp_line
-                    ):
-                        bp_pause = p_try
-                        break
-                    if frames_try:
-                        run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", p_try["data"]["pause"]["pause_id"])
-                    time.sleep(0.05)
-                assert bp_pause is not None, "Timed out waiting for Native dispatchHostEvent breakpoint pause"
-                bp_pause_id = bp_pause["data"]["pause"]["pause_id"]
-
-                eval_read = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var)
-                assert eval_read["ok"] and eval_read["data"]["eval"]["ok"] is True, f"native eval read failed: {eval_read}"
-                assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected {stop_var}===false: {eval_read}"
-
-                eval_mut = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{stop_var} = true")
-                assert eval_mut["ok"] and eval_mut["data"]["eval"]["ok"] is True, f"native eval mutate failed: {eval_mut}"
-                assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected {stop_var}=true return: {eval_mut}"
-
-                eval_const_err = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{list_var} = []")
-                assert eval_const_err["ok"] and eval_const_err["data"]["eval"]["ok"] is False, (
-                    f"const reassignment must return eval.ok=false: {eval_const_err}"
-                )
-
-                eval_stale = run_cli_allow_fail(
-                    cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var, "--revision", "rev-stale"
-                )
-                assert eval_stale.get("ok") is False and (eval_stale.get("error") or {}).get("code") == "REVISION_MISMATCH", (
-                    f"expected REVISION_MISMATCH on stale revision: {eval_stale}"
-                )
-
-                assert run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", bp_pause_id)["ok"]
-                time.sleep(0.12)
-                rev_post_bp = run_cli(cli_bin, endpoint, token, epoch, "observe")["data"]["sceneRevision"]
-                assert rev_post_bp == rev_pre_bp, (
-                    f"expected stopped=true L4 mutation to short-circuit click handler (rev {rev_pre_bp} vs {rev_post_bp})"
+                smoke_info["debugger"] = verify_scope_debug(
+                    cli_bin, endpoint, token, epoch, bundle, window, cx, cy
                 )
 
             # Loopback MCP endpoint check
@@ -336,69 +354,74 @@ def run_single(
                 with urllib.request.urlopen(req, context=ssl_ctx, timeout=5) as resp:
                     assert "result" in json.loads(resp.read().decode())
 
-            smoke_info = {
+            smoke_info.update({
                 "xdotool_click": [cx, cy],
                 "screenshot": png_stats,
                 "mcp_verified": True,
                 "scope_debug_verified": expect_scope_debug and framework != "uikit",
-            }
+            })
             if framework == "uikit":
                 wait_rendered_settled(cli_bin, endpoint, token, epoch)
                 q_tab = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "tab-compositor-btn")
                 tb = q_tab["data"]["matches"][0]["bounds"]
-                subprocess.check_call(
-                    ["xdotool", "mousemove", "--sync", str(int(win_x + tb["x"] + tb["width"] / 2)), str(int(win_y + tb["y"] + tb["height"] / 2)), "click", "1"],
-                    env=env,
-                )
-                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn", "--ready")["ok"]
-                wait_rendered_settled(cli_bin, endpoint, token, epoch)
+                window.click(tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2)
+                # First use of the effect pipelines can compile Vulkan shaders.
+                # This deadline is for readiness, never a performance threshold.
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn",
+                               "--ready", "--timeout-ms", "90000")["ok"]
+                wait_rendered_settled(cli_bin, endpoint, token, epoch, timeout_s=90)
                 q_stage = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
                 sb = q_stage["data"]["matches"][0]["bounds"]
                 # Click un-transformed decoy rect (left=20..96, top=10..40 relative to stage): must miss rotated button
-                subprocess.check_call(
-                    ["xdotool", "mousemove", "--sync", str(int(win_x + sb["x"] + 45)), str(int(win_y + sb["y"] + 22)), "click", "1"],
-                    env=env,
-                )
+                window.click(sb["x"] + 45, sb["y"] + 22)
                 assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1", "--ready")["ok"]
                 wait_rendered_settled(cli_bin, endpoint, token, epoch)
-                q_rot = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")
-                rb = q_rot["data"]["matches"][0]["bounds"]
-                subprocess.check_call(
-                    ["xdotool", "mousemove", "--sync", str(int(win_x + rb["x"] + rb["width"] / 2)), str(int(win_y + rb["y"] + rb["height"] / 2)), "click", "1"],
-                    env=env,
-                )
+                # Derive the transformed center independently from the layout
+                # rectangle. The test button rotates 90° around its top left.
+                window.click(sb["x"] + 20 + 130 - 15 * 1.25, sb["y"] + 10 + 20 + 38 * 1.25)
                 assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1", "--ready")["ok"]
                 wait_rendered_settled(cli_bin, endpoint, token, epoch)
 
-                rs_auto = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                assert rs_auto["compositor_layers_drawn"] > 0 and rs_auto["blur_passes_executed"] > 0 and rs_auto["backdrop_captures_executed"] > 0, (
-                    f"expected live GPU compositor/blur telemetry, got {rs_auto}"
-                )
-                assert rs_auto["active_pool_bytes"] > 0, f"expected pooled GPU targets: {rs_auto}"
-
-                rs_gauss = run_cli(cli_bin, endpoint, token, epoch, "render", "blur-algorithm", "gaussian")["data"]
-                assert rs_gauss["active_blur_override"] == "gaussian" and rs_gauss["last_resolved_blur_algorithm"] == "gaussian", rs_gauss
-                gauss_png = work_dir / "xvfb-compositor-gaussian.png"
-                subprocess.check_call(["import", "-window", "root", str(gauss_png)], env=env)
-                gauss_stats = check_png_non_blank(gauss_png)
-
-                rs_kawase = run_cli(cli_bin, endpoint, token, epoch, "render", "blur-algorithm", "dual_kawase")["data"]
-                assert rs_kawase["active_blur_override"] == "dual_kawase" and rs_kawase["last_resolved_blur_algorithm"] == "dual_kawase", rs_kawase
-                kawase_png = work_dir / "xvfb-compositor-kawase.png"
-                subprocess.check_call(["import", "-window", "root", str(kawase_png)], env=env)
-                kawase_stats = check_png_non_blank(kawase_png)
-
-                rs_restored = run_cli(cli_bin, endpoint, token, epoch, "render", "blur-algorithm", "auto")["data"]
-                assert rs_restored["active_blur_override"] == "auto", rs_restored
+                stats = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                assert stats["backend"] == "rune" and stats["drawn_frames"] > 0, stats
+                for effect in ("content_blur", "backdrop_blur", "group_opacity"):
+                    assert stats[f"drawn_{effect}_nodes"] > 0, stats
+                matrix = run_cli(cli_bin, endpoint, token, epoch, "matrix")["data"]["activeTarget"]
+                assert matrix["backend"] == "rune" and matrix["executionMode"] == "native-window"
+                boxes = {"transform-stage": sb}
+                for name in ("crisp-sibling", "content-blur-auto", "backdrop-stage", "opacity-group"):
+                    query = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", f"compositor-{name}")
+                    boxes[name] = query["data"]["matches"][0]["bounds"]
+                screenshot = out_dir / f"linux-{arch}-uikit-compositor.png"
+                window.screenshot(screenshot)
                 smoke_info["compositor_e2e"] = {
                     "rotated_hit_verified": True,
                     "untransformed_decoy_missed": True,
-                    "render_stats_auto": rs_auto,
-                    "render_stats_gaussian": rs_gauss,
-                    "render_stats_dual_kawase": rs_kawase,
-                    "screenshot_gaussian": gauss_stats,
-                    "screenshot_kawase": kawase_stats,
+                    "render_stats": stats,
+                    "renderer": matrix["gpuRenderer"],
+                    "sample_bounds": boxes,
+                    "screenshot": check_png_non_blank(screenshot),
+                    "samples": check_effect_pixels(screenshot, boxes),
                 }
+                # Validate both directions through the public control command
+                # against painted child geometry, not the stationary viewport.
+                ys = [sb["y"]]
+                for delta in (-120, 120):
+                    moved = run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-scroll-body",
+                                    "--action", "scroll", "--value", json.dumps([0, delta]))
+                    assert moved["ok"], moved
+
+                    def painted_position():
+                        q = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
+                        matches = q["data"]["matches"]
+                        if matches and (box := matches[0].get("bounds")):
+                            if (box["y"] - ys[-1]) * delta > 0:
+                                return box
+                        return None
+
+                    ys.append(until(painted_position, "scroll offset in painted layout", timeout=12)["y"])
+                assert abs(ys[0] - ys[-1]) < 1, ys
+                smoke_info["scroll_stage_y"] = ys
             if framework == "redux":
                 subprocess.check_call([
                     "node",
@@ -410,6 +433,31 @@ def run_single(
                 ], env=control_env(token, base=env))
                 acq_post = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
                 epoch = acq_post["data"]["lease_epoch"]
+
+            before_blank = wait_rendered_settled(cli_bin, endpoint, token, epoch)
+            blank_res = run_cli(cli_bin, endpoint, token, epoch, "act", "--point", "5,5", "--action", "click")
+            assert blank_res["ok"] and blank_res["data"]["outcome"]["eventDispatched"] is True, blank_res
+            assert blank_res["data"]["outcome"]["listenerInvoked"] is False, blank_res
+            assert blank_res["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"] == "not_required", blank_res
+            stages = blank_res["data"]["receipt"]["stages"]
+            assert stages["HostDispatchComplete"]["status"] == "complete", blank_res
+            assert stages["SceneCommitComplete"]["status"] == "not_required", blank_res
+            # A blank click can clear keyboard focus and repaint Rune's
+            # focus ring without invoking JS or committing a new Scene.
+            outcome = blank_res["data"]["outcome"]
+            assert outcome["focusNodeId"] is None and not outcome["sceneCommitted"], blank_res
+            assert outcome["sceneRevision"] == before_blank["renderedSceneRevision"], blank_res
+            for phase in ("LayoutComplete", "FrameComplete"):
+                stage = stages[phase]
+                if outcome["frameChanged"]:
+                    assert stage["status"] == "complete", blank_res
+                    assert stage["frame_id"] == outcome["frameId"] != before_blank["frameId"], blank_res
+                    assert stage["scene_revision"] == outcome["sceneRevision"], blank_res
+                else:
+                    assert stage["status"] == "not_required" and stage["frame_id"] is None, blank_res
+            smoke_info.setdefault("slice2_rune_host_input", {}).update(
+                blank_point_not_required=True, blank_point_frame=stages["FrameComplete"]["status"],
+            )
 
             # Reload cleanly so TS runtime suite executes from a pristine gen-2/reset UI state
             run_cli(cli_bin, endpoint, token, epoch, "reload")
@@ -449,11 +497,7 @@ def run_single(
             app_proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             app_proc.kill()
-        xvfb.terminate()
-        try:
-            xvfb.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            xvfb.kill()
+            app_proc.wait()
 
 
 def main() -> int:

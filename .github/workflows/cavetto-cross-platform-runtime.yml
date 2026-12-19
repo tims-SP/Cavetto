@@ -118,7 +118,7 @@ jobs:
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
-            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool x11-utils xfwm4 \
             imagemagick python3-pil curl dbus-daemon libglib2.0-bin gnome-keyring
       - name: Build & verify SpiderMonkey WASI Worker + JS bundles + Rust/TS/Python contracts (Linux release)
         run: |
