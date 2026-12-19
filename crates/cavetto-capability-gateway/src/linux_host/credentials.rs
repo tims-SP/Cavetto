@@ -3,6 +3,7 @@
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport};
 use crate::providers::{DomainCapabilityProvider, CREDENTIALS};
+use crate::CredentialVault;
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{AvailabilityState, DeploymentReadiness, ProviderDescriptor};
 use oo7::dbus::Service;
@@ -10,6 +11,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -45,7 +48,8 @@ impl From<oo7::dbus::Error> for CredentialError {
 }
 
 struct LinuxCredentials {
-    installation: String,
+    installation: Uuid,
+    root: PathBuf,
 }
 
 // Provider calls are synchronous and may originate inside a Tokio worker.
@@ -75,27 +79,31 @@ fn bounded<T: Send>(
 }
 
 async fn encrypted() -> Result<Service, CredentialError> {
+    let bus =
+        std::env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| CredentialError::Unavailable)?;
+    if !bus.starts_with("unix:") || bus.contains(';') {
+        return Err(CredentialError::Unavailable);
+    }
     Service::encrypted()
         .await
         .map_err(|_| CredentialError::Unavailable)
 }
 
-pub(super) fn connect(installation: &str) -> Option<Arc<dyn DomainCapabilityProvider>> {
-    // Core assigns a fresh UUID on every install. Never address another user's
-    // bus or treat an arbitrary fallback installation name as a credential scope.
+pub(super) fn connect(
+    installation: &str,
+    root: &Path,
+) -> Option<Arc<dyn DomainCapabilityProvider>> {
+    // Only canonical per-installation UUIDs issued by Core select a credential scope.
     let id = Uuid::parse_str(installation).ok()?;
-    let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()?;
-    if id.get_version() != Some(uuid::Version::Random)
-        || !bus.starts_with("unix:")
-        || bus.contains(';')
-    {
+    if id.get_version() != Some(uuid::Version::Random) || id.to_string() != installation {
         return None;
     }
     // A handshake proves encrypted protocol support. Neither collection
     // metadata nor secrets are accessed until after Gateway authorization.
     bounded(PROBE_BUDGET, async { encrypted().await.map(drop) }).ok()?;
     Some(Arc::new(LinuxCredentials {
-        installation: id.to_string(),
+        installation: id,
+        root: root.to_owned(),
     }))
 }
 
@@ -115,20 +123,6 @@ impl LinuxCredentials {
             "get" | "delete" => None,
             _ => return Err(CredentialError::Invalid),
         };
-        // Secret Service attributes are searchable, not confidential. Keep the
-        // app's key and value out of attributes, item labels and object paths.
-        let key_id = format!(
-            "{:x}",
-            Sha256::new()
-                .chain_update(&self.installation)
-                .chain_update(key)
-                .finalize()
-        );
-        let attributes = HashMap::from([
-            ("application", "cavetto"),
-            ("installation", self.installation.as_str()),
-            ("entry", key_id.as_str()),
-        ]);
         let service = encrypted().await?;
         // Never create or silently unlock the user's default collection.
         let collection = service
@@ -138,6 +132,44 @@ impl LinuxCredentials {
         if collection.is_locked().await? {
             return Err(CredentialError::Locked);
         }
+        let collection_id: [u8; 32] = Sha256::digest(collection.path().as_str()).into();
+        let mut binding =
+            match CredentialVault::snapshot(&self.root).map_err(|_| CredentialError::Service)? {
+                Some(binding) if binding.collection != collection_id => {
+                    return Err(CredentialError::Unavailable)
+                }
+                Some(binding) => binding,
+                None if value.is_none() => return Ok(absent(key, action)),
+                None => CredentialVault {
+                    vault: Uuid::new_v4(),
+                    installation: self.installation,
+                    collection: collection_id,
+                },
+            };
+        if value.is_some() {
+            // Persist a retryable cleanup identity before a write can reach D-Bus.
+            binding.installation = self.installation;
+            binding
+                .publish(&self.root)
+                .map_err(|_| CredentialError::Service)?;
+        }
+        // Secret Service attributes are searchable, not confidential. Keep the
+        // app's key and value out of attributes, item labels and object paths.
+        let key_id = format!(
+            "{:x}",
+            Sha256::new()
+                .chain_update(self.installation.as_bytes())
+                .chain_update(key)
+                .finalize()
+        );
+        let vault = binding.vault.to_string();
+        let owner = self.installation.to_string();
+        let attributes = HashMap::from([
+            ("application", "cavetto"),
+            ("vault", vault.as_str()),
+            ("installation", owner.as_str()),
+            ("entry", key_id.as_str()),
+        ]);
         let items = collection.search_items(&attributes).await?;
         let item = match items.as_slice() {
             [] => None,
@@ -163,7 +195,7 @@ impl LinuxCredentials {
             return Ok(json!({"ok": true, "key": key, "removed": item.is_some()}));
         }
         let Some(item) = item else {
-            return Ok(json!({"key":key, "present":false, "value":null}));
+            return Ok(absent(key, action));
         };
         let secret = item.secret().await?;
         let text = std::str::from_utf8(secret.as_bytes())
@@ -172,6 +204,45 @@ impl LinuxCredentials {
             .ok_or(CredentialError::Invalid)?;
         Ok(json!({"key":key, "present":true, "value":text}))
     }
+}
+
+fn absent(key: &str, action: &str) -> Value {
+    if action == "delete" {
+        json!({"ok":true, "key":key, "removed":false})
+    } else {
+        json!({"key":key, "present":false, "value":null})
+    }
+}
+
+pub(crate) fn purge(binding: &CredentialVault) -> io::Result<()> {
+    bounded(OPERATION_BUDGET, async {
+        let service = encrypted().await?;
+        let collection = service
+            .collections()
+            .await?
+            .into_iter()
+            .find(|candidate| {
+                let id: [u8; 32] = Sha256::digest(candidate.path().as_str()).into();
+                id == binding.collection
+            })
+            .ok_or(CredentialError::Unavailable)?;
+        if collection.is_locked().await? {
+            return Err(CredentialError::Locked);
+        }
+        let vault = binding.vault.to_string();
+        let attributes = HashMap::from([("application", "cavetto"), ("vault", vault.as_str())]);
+        for item in collection.search_items(&attributes).await? {
+            if item.is_locked().await? {
+                return Err(CredentialError::Locked);
+            }
+            item.delete(None).await?;
+        }
+        if !collection.search_items(&attributes).await?.is_empty() {
+            return Err(CredentialError::Service);
+        }
+        Ok(())
+    })
+    .map_err(io::Error::other)
 }
 
 impl DomainCapabilityProvider for LinuxCredentials {

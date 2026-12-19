@@ -9,7 +9,9 @@ fn main() {
 
 #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
 fn main() {
-    use cavetto_capability_gateway::{AppGateway, GrantScope, PermissionState, StoredGrant};
+    use cavetto_capability_gateway::{
+        AppGateway, CredentialVault, GrantScope, PermissionState, StoredGrant,
+    };
     use oo7::dbus::Service;
     use serde_json::json;
     use std::{collections::HashMap, env, fs, path::PathBuf};
@@ -68,6 +70,32 @@ fn main() {
         String::from_utf8(owner.stdout).unwrap().trim(),
         format!("(uint32 {pid},)")
     );
+
+    let retry_root = home.join("retry");
+    let receipt = home.join("retry-receipt.json");
+    if env::var_os("CAVETTO_KEYRING_RETRY").is_some() {
+        let prior: CredentialVault = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+        CredentialVault::purge(&retry_root, Some(&prior)).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let service = Service::encrypted().await.unwrap();
+            let collection = service
+                .with_alias(Service::DEFAULT_COLLECTION)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(collection
+                .search_items(&HashMap::from([("application", "cavetto")]))
+                .await
+                .unwrap()
+                .is_empty());
+        });
+        println!("Pending deletion confirmed after the private keyring was unlocked");
+        return;
+    }
 
     // A grant from the retired plaintext implementation is not consent to a keyring.
     AppGateway::open_scoped(&root, &installation, "legacy")
@@ -144,11 +172,24 @@ fn main() {
     third.invoke("three", CAP, "set", &record).unwrap();
     third.shutdown();
 
-    let installed =
-        AppGateway::open_declared(&root, &Uuid::new_v4().to_string(), "new", &declarations)
-            .unwrap();
+    let stale = CredentialVault::snapshot(&root).unwrap().unwrap();
+    let new_id = Uuid::new_v4().to_string();
+    let installed = AppGateway::open_declared(&root, &new_id, "new", &declarations).unwrap();
     installed.grant("new", CAP, GrantScope::Session).unwrap();
     assert_eq!(get(&installed, "new").unwrap()["present"], false);
+    installed.invoke("new", CAP, "set", &record).unwrap();
+    let cleanup = CredentialVault::snapshot(&root).unwrap().unwrap();
+    assert_ne!(stale, cleanup);
+    assert!(CredentialVault::purge(&root, Some(&cleanup)).is_err());
+    installed.shutdown();
+    assert!(CredentialVault::purge(&root, Some(&stale)).is_err());
+    let live = AppGateway::open_declared(&root, &new_id, "next", &declarations).unwrap();
+    live.grant("next", CAP, GrantScope::Session).unwrap();
+    assert!(get(&live, "next").unwrap()["value"] == value);
+    live.shutdown();
+    CredentialVault::purge(&root, Some(&cleanup)).unwrap();
+    CredentialVault::purge(&root, Some(&cleanup)).unwrap();
+    assert!(get(&second, "two").unwrap()["value"] == "other");
     assert_eq!(fs::read(legacy).unwrap(), original);
     assert_eq!(fs::read_dir(root.join("storage")).unwrap().count(), 1);
 
@@ -168,7 +209,7 @@ fn main() {
             .search_items(&HashMap::from([("application", "cavetto")]))
             .await
             .unwrap();
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 1);
         for item in items {
             assert_eq!(item.label().await.unwrap(), "Cavetto");
             for attribute in item.attributes().await.unwrap().values() {
@@ -188,5 +229,16 @@ fn main() {
             .count(),
         0
     );
+    second.shutdown();
+    let second_root = dir.path().join("second");
+    let expected = CredentialVault::snapshot(&second_root).unwrap().unwrap();
+    let failed = CredentialVault::purge(&second_root, Some(&expected)).unwrap_err();
+    assert!(failed.to_string().contains("CREDENTIALS_LOCKED"));
+    assert_eq!(
+        CredentialVault::snapshot(&second_root).unwrap(),
+        Some(expected)
+    );
+    fs::write(receipt, serde_json::to_vec(&expected).unwrap()).unwrap();
+    fs::rename(second_root, retry_root).unwrap();
     println!("Encrypted Secret Service passed consent, restart, installation isolation, update, revoke, deletion and lock checks");
 }

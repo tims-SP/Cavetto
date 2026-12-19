@@ -33,11 +33,22 @@ set -euo pipefail
 test -n "$DBUS_SESSION_BUS_ADDRESS"
 DBUS_SESSION_BUS_ADDRESS="unix:path=$HOME/not-a-bus" CAVETTO_KEYRING_FIXTURE=missing "$1"
 # The password is never an argument, environment variable or logged value.
-printf '%s' "$(cat /proc/sys/kernel/random/uuid)" | gnome-keyring-daemon --foreground \
-    --components=secrets --unlock --control-directory="$XDG_RUNTIME_DIR/keyring" >"$HOME/daemon.log" 2>&1 &
-daemon=$!
-trap 'kill -TERM "$daemon" 2>/dev/null || true; wait "$daemon" || true' EXIT
-gdbus wait --session --timeout 15 org.freedesktop.secrets
+password=$(cat /proc/sys/kernel/random/uuid)
+start_keyring() {
+    printf '%s' "$password" | gnome-keyring-daemon --foreground \
+        --components=secrets --unlock --control-directory="$XDG_RUNTIME_DIR/keyring" >"$HOME/daemon.log" 2>&1 &
+    daemon=$!
+    trap 'kill -TERM "$daemon" 2>/dev/null || true; wait "$daemon" || true' EXIT
+    gdbus wait --session --timeout 15 org.freedesktop.secrets
+}
+start_keyring
 # The checker verifies that this exact PID owns the name before using the service.
 CAVETTO_KEYRING_FIXTURE="$daemon" "$1"
+# Exercise recovery in a new daemon with the same isolated keyring.
+kill -TERM "$daemon"
+wait "$daemon" || true
+trap - EXIT
+start_keyring
+unset password
+CAVETTO_KEYRING_FIXTURE="$daemon" CAVETTO_KEYRING_RETRY=1 "$1"
 SESSION

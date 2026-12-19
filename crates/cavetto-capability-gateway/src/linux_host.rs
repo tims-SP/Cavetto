@@ -4,7 +4,7 @@
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
 #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
-mod credentials;
+pub(crate) mod credentials;
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
 use crate::providers::{
@@ -450,7 +450,7 @@ impl LinuxHostBackend {
             Arc::new(UnavailableCredentials("linux.security.credentials"));
         #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
         let credentials = _credential_owner
-            .and_then(credentials::connect)
+            .and_then(|id| credentials::connect(id, app_storage_root.parent()?))
             .unwrap_or(credentials);
         let environment = Arc::new(EnvironmentService::default());
         let os_permissions = Arc::new(HostPolicyOsPermissionProvider::new(
