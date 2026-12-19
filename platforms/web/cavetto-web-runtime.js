@@ -1455,6 +1455,52 @@ function dispatchControlEvents(payload, events) {
   }, 10000);
 }
 
+// Rune accepts text through its own browser editor. Dispatch a single paste
+// with an in-memory payload, without reading or altering the system clipboard.
+// Synthetic keydown alone does not insert printable text into a DOM field.
+const composingFields = new WeakSet();
+document.addEventListener("compositionstart", event => composingFields.add(event.target), true);
+for (const type of ["compositionend", "blur"]) {
+  document.addEventListener(type, event => composingFields.delete(event.target), true);
+}
+
+async function insertEditorText(payload, capture) {
+  const id = payload.editorNode;
+  const deadline = Math.min(payload.dispatchUntilMs, Date.now() + 1500);
+  // The DOM focus event may precede the frame that confirms Rune focus.
+  // Release capture while waiting so real user input keeps its own identity.
+  activeWebInputCapture = null;
+  let current = checkedInputScene(payload, true);
+  while (current.focusedNode !== id && Date.now() < deadline) {
+    await sleep(12);
+    current = checkedInputScene(payload, true);
+  }
+  const field = document.activeElement;
+  if (Date.now() >= deadline || current.focusedNode !== id || !field?.matches("input,textarea") ||
+      field.tabIndex !== -1 || field.disabled || field.readOnly || field.inert ||
+      composingFields.has(field)) {
+    throw Error("NODE_NOT_ACTIONABLE: Rune did not confirm a writable editor");
+  }
+  if (typeof DataTransfer !== "function" || typeof ClipboardEvent !== "function") {
+    throw Error("UNSUPPORTED_CAPABILITY: this browser cannot deliver editor input");
+  }
+  const data = new DataTransfer();
+  data.setData("text/plain", payload.value);
+  const paste = new ClipboardEvent("paste", {clipboardData:data, bubbles:true, cancelable:true});
+  const previous = capture.events.length;
+  activeWebInputCapture = capture;
+  try {
+    field.dispatchEvent(paste);
+  } finally {
+    activeWebInputCapture = null;
+  }
+  const edit = capture.events.slice(previous).find(event =>
+    event.event_type === "input" && event.target_node_id === id && event.phase === "target");
+  if (!edit) throw Error("NODE_NOT_ACTIONABLE: no Rune editor callback for this input");
+  capture.routedNodeId = id;
+  capture.routedPublicId = edit.public_id ?? null;
+}
+
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
   let committed = false;
@@ -1555,16 +1601,19 @@ async function handleBridgeCommand(cmd) {
         } else if (action === "pointer_up") {
           dispatchPointer("pointerup", "mouseup", 0, 1);
         } else if (action === "type" || action === "input") {
-          if (pt) {
+          if (!Number.isSafeInteger(payload.editorNode) || typeof payload.value !== "string") {
+            throw Error("INVALID_ARGUMENT: type requires a resolved editor and text");
+          }
+          if (composingFields.has(document.activeElement)) {
+            throw Error("NODE_NOT_ACTIONABLE: finish the active input method composition first");
+          }
+          if (pt && frameSnapshot().focusedNode !== payload.editorNode) {
             dispatchPointer("pointermove", "mousemove", 0, 0);
             dispatchPointer("pointerdown", "mousedown", 1, 1);
             dispatchPointer("pointerup", "mouseup", 0, 1);
             canvas.dispatchEvent(new MouseEvent("click", { ...evInitBase, button: 0, buttons: 0, detail: 1 }));
           }
-          const txt = typeof payload?.value === "string" ? payload.value : "";
-          for (const ch of txt) {
-            dispatchKeyName(ch === "\n" || ch === "\r" ? "Enter" : ch);
-          }
+          await insertEditorText(payload, cap);
         } else if (action === "key_down") {
           dispatchKeyName(typeof payload?.value === "string" ? payload.value : "Enter");
         } else if (action === "dismiss") {

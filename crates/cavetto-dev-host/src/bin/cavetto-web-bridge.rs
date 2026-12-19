@@ -300,6 +300,45 @@ impl WebProxyHostDriver {
     }
 }
 
+/// A DOM keyboard proxy is shared by Rune fields. Only ask it to edit a
+/// concrete, live field from this frame, never whatever happened to have focus.
+fn checked_editor(
+    scene: &Scene,
+    target: Option<u64>,
+    value: Option<&Value>,
+) -> Result<u64, String> {
+    let text = value
+        .and_then(Value::as_str)
+        .ok_or("INVALID_ARGUMENT: type requires a string value")?;
+    if !(1..=64 * 1024).contains(&text.len()) {
+        return Err("INVALID_ARGUMENT: type requires 1..=65536 UTF-8 bytes".into());
+    }
+    let id = target.ok_or("INVALID_ARGUMENT: specify a text field or use its current focus")?;
+    let node = scene.node(id).ok_or("NODE_NOT_FOUND: text field is gone")?;
+    if !matches!(node.name.as_str(), "input" | "textarea")
+        || !scene.input_path(id, id)
+        || node.attrs.get("focusable") == Some(&Value::Bool(false))
+        || ["readOnly", "readonly"].iter().any(|key| {
+            node.attrs
+                .get(*key)
+                .is_some_and(|v| v == true || v == "true")
+        })
+    {
+        return Err("NODE_NOT_ACTIONABLE: expected a writable input".into());
+    }
+    if node.name == "input"
+        && text
+            .chars()
+            .all(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+    {
+        return Err("INVALID_ARGUMENT: a single-line input cannot contain line breaks".into());
+    }
+    if !scene.has_listener(id, "input") {
+        return Err("NO_LISTENER: text field has no controlled input binding".into());
+    }
+    Ok(id)
+}
+
 impl HostDriver for WebProxyHostDriver {
     fn ui_backend_name(&self) -> &str {
         "rune"
@@ -407,9 +446,9 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        let (scene, bounds, frame_before, rev_before, origin) = {
+        let (scene, bounds, frame_before, rev_before, origin, focused) = {
             let g = self.shared.0.lock();
-            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision(), g.input_origin(true)?)
+            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision(), g.input_origin(true)?, g.painted_focused)
         };
 
         let mut geometry = Value::Null;
@@ -463,9 +502,16 @@ impl HostDriver for WebProxyHostDriver {
             req.point
         };
 
+        let editor = if matches!(req.action.as_str(), "type" | "input") {
+            let target = if resolved_point.is_some() { geometry["node"].as_u64() } else { focused };
+            Some(checked_editor(&scene, target, req.value.as_ref())?)
+        } else {
+            None
+        };
         let data = self.queue_and_wait(
             "host_input",
             json!({
+                "editorNode": editor,
                 "resolvedPoint": resolved_point,
                 "action": req.action,
                 "value": req.value,
@@ -1845,6 +1891,45 @@ async fn main() {
             rt_core.clone(),
             access.clone(),
         ));
+    }
+}
+
+#[test]
+fn typing_rejects_unbound_hidden_disabled_or_unresolved_editors_before_activating_the_browser() {
+    let mut scene = Scene::default();
+    let commit =
+        |scene: &mut Scene, ops: Value| scene.apply_batch(ops.as_array().unwrap()).unwrap();
+    commit(
+        &mut scene,
+        json!([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "element", "column", ""],
+            ["create", 3, "element", "input", ""],
+            ["insert", 1, 2, null],
+            ["insert", 2, 3, null]
+        ]),
+    );
+    let value = json!("CLI 笔记");
+    assert!(checked_editor(&scene, Some(3), Some(&value))
+        .unwrap_err()
+        .contains("NO_LISTENER"));
+    commit(&mut scene, json!([["event", 3, "input", true]]));
+    assert_eq!(checked_editor(&scene, Some(3), Some(&value)).unwrap(), 3);
+    for target in [None, Some(2), Some(9527)] {
+        assert!(checked_editor(&scene, target, Some(&value)).is_err());
+    }
+    for invalid in [
+        json!(false),
+        json!(""),
+        json!("\r\n"),
+        json!("中".repeat(21846)),
+    ] {
+        assert!(checked_editor(&scene, Some(3), Some(&invalid)).is_err());
+    }
+    for (id, key) in [(2, "disabled"), (2, "hidden"), (3, "readOnly")] {
+        commit(&mut scene, json!([["attr", id, key, true]]));
+        assert!(checked_editor(&scene, Some(3), Some(&value)).is_err());
+        commit(&mut scene, json!([["attr", id, key, false]]));
     }
 }
 

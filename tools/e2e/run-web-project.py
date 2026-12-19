@@ -256,14 +256,29 @@ class Project(NotesProject):
             self.status("No saved note")
             self.expect_value("")
             self.record("project-isolation", separate_workspace=True, native_preserved=True)
-            # Direct framework invocation is separate from keyboard input.
-            # Each edit must advance this field's input epoch exactly once.
             lease = self.control("acquire", "--ttl-secs", "60")
             denied = self.control("--lease-epoch", str(lease["lease_epoch"]), "invoke", "note-status",
                                   "--action", "click", rejected=True)
             require("NO_LISTENER" in str(denied), f"unexpected rejection for an unbound label: {denied}")
             self.status("No saved note")
             self.record("unbound-label-rejected")
+            # Synthetic host input goes through Rune's focused editor. A
+            # dispatched DOM key alone cannot establish that a field changed.
+            typed = "CLI 笔记 42"
+            reply = self.control("--lease-epoch", str(lease["lease_epoch"]), "act", "note-input",
+                                 "--action", "type", "--value", typed)
+            outcome = reply["outcome"]
+            require(outcome["route"] == "host_input" and outcome["listenerInvoked"] and
+                    outcome["routedPublicId"] == "note-input" and outcome["sceneCommitted"],
+                    f"missing editor callback: {outcome}")
+            self.expect_value(typed)
+            self.status("Unsaved changes")
+            # An invalid locator must never fall back to this focused field.
+            self.control("--lease-epoch", str(lease["lease_epoch"]), "act", "note-status",
+                         "--action", "type", "--value", "must not appear", rejected=True)
+            self.expect_value(typed)
+            self.record("host-input-typed", unicode_insert=True)
+            # Each direct framework edit must advance this field's input epoch.
             for value in ("First direct edit", "Second direct edit"):
                 reply = self.control("--lease-epoch", str(lease["lease_epoch"]), "invoke", "note-input",
                                      "--action", "input", "--value", value)
