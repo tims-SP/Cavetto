@@ -8,7 +8,11 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use uuid::Uuid;
+
+mod launch;
+pub(crate) use launch::AppLease;
 
 mod status;
 pub use status::InstallStatus;
@@ -16,7 +20,8 @@ pub use status::InstallStatus;
 pub struct InstallStore {
     root: PathBuf,
     spaces: StorageSpaces,
-    _lock: cavetto_install::Lease,
+    lock: Arc<cavetto_install::Lease>,
+    launched: BTreeMap<String, Weak<AppLease>>,
     blocked: BTreeMap<PathBuf, String>,
 }
 
@@ -44,15 +49,41 @@ struct Revision {
     sha256: String,
     #[serde(default)]
     manifest: Option<Manifest>,
+    // A signed JS archive stays intact for signature verification on every
+    // launch. Older, host-bound providers store only their opaque payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publisher_key: Option<[u8; 32]>,
 }
 
 impl Revision {
+    fn packaged(manifest: &Manifest, bytes: &[u8], publisher_key: Option<[u8; 32]>) -> Self {
+        Self {
+            version: manifest.version,
+            schema: manifest.schema,
+            sha256: digest(bytes),
+            manifest: Some(manifest.clone()),
+            publisher_key,
+        }
+    }
+
+    fn signed_app(&self) -> bool {
+        self.publisher_key.is_some()
+    }
+
     fn path(&self, dir: &Path) -> PathBuf {
         dir.join(format!("release-{}.bin", self.version))
     }
 
     fn verify(&self, dir: &Path) -> Result<Vec<u8>, String> {
-        let bytes = fs::read(self.path(dir)).map_err(err)?;
+        let path = self.path(dir);
+        if !path.symlink_metadata().map_err(err)?.is_file() {
+            return Err("expected a private release file".into());
+        }
+        let bytes = if self.signed_app() {
+            crate::app::read_package(&path).map_err(err)?
+        } else {
+            fs::read(path).map_err(err)?
+        };
         if digest(&bytes) != self.sha256 {
             return Err("installed artifact integrity check failed".into());
         }
@@ -116,6 +147,20 @@ pub(crate) fn validate_app(app: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolve only directories controlled by the host. A missing directory may
+/// be created later, but an existing link must never redirect data or cleanup.
+pub(crate) fn private_dir(path: &Path) -> io::Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a private directory without redirection",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
@@ -138,7 +183,20 @@ fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl Record {
     fn read(dir: &Path, data_root: &Path) -> Result<Option<Self>, String> {
-        match fs::read(dir.join("record.json")) {
+        private_dir(dir).map_err(err)?;
+        if private_dir(data_root).map_err(err)? {
+            for name in ["versions", "business", "cache", "storage"] {
+                private_dir(&data_root.join(name)).map_err(err)?;
+            }
+        }
+        let path = dir.join("record.json");
+        match path.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => return Err("invalid installation record file".into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(err(error)),
+            Ok(_) => {}
+        }
+        match fs::read(path) {
             Ok(bytes) => {
                 let record = serde_json::from_slice::<Self>(&bytes).map_err(err)?;
                 let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(err)?;
@@ -178,12 +236,27 @@ impl Record {
                 }
                 if record.installation.is_some() != record.active.is_some()
                     || (record.active.is_none() && record.previous.is_some())
-                    || (record.health != Health::Stable && record.previous.is_none())
+                    || (record.health != Health::Stable
+                        && record.previous.is_none()
+                        && !record.latest.signed_app())
+                    || record
+                        .latest
+                        .publisher_key
+                        .is_some_and(|key| digest(&key) != record.publisher)
+                    || (record.active.is_none() && record.disabled)
+                    || record.active.iter().chain(&record.previous).any(|r| {
+                        r.publisher_key != record.latest.publisher_key
+                            || (r.signed_app() && r.manifest.is_none())
+                    })
                     || (record.data != DataState::Deleted && !data_root.is_dir())
                     || [record.business, record.previous_business]
                         .into_iter()
                         .flatten()
-                        .any(|id| !migration::path(data_root, Some(id)).is_dir())
+                        .any(|id| {
+                            !migration::path(data_root, Some(id))
+                                .symlink_metadata()
+                                .is_ok_and(|meta| meta.is_dir())
+                        })
                     || record
                         .active
                         .as_ref()
@@ -247,10 +320,11 @@ impl InstallStore {
 
     fn open_with_spaces(spaces: StorageSpaces, _ensure_all: bool) -> Result<Self, String> {
         let root = spaces.system_root.join("installs");
+        private_dir(&root).map_err(err)?;
         fs::create_dir_all(&root).map_err(err)?;
         let mut store = Self {
-            _lock: cavetto_install::Lease::acquire(&root.join("store.lock"))
-                .map_err(|error| error.to_string())?,
+            lock: Arc::new(cavetto_install::Lease::acquire(&root.join("store.lock")).map_err(err)?),
+            launched: BTreeMap::new(),
             root,
             spaces,
             blocked: BTreeMap::new(),
@@ -296,13 +370,22 @@ impl InstallStore {
         if self.dir(&record.app)? != dir {
             return Err("installation identity mismatch".into());
         }
-        if record.health == Health::Activating {
-            // The previous process died before confirming successful startup.
-            self.rollback(&record.app)?;
-        } else {
-            if let Some(active) = &record.active {
-                active.verify(dir)?;
+        let active_check = record.active.as_ref().map(|r| r.verify(dir)).transpose();
+        if record.health == Health::Activating
+            || (record.latest.signed_app()
+                && record.health == Health::Pending
+                && active_check.is_err())
+        {
+            // No other process can own a trial while we hold the store lock.
+            // A first-ever interrupted trial has no confirmed fallback. Retire
+            // its authority but keep any data and the publisher/version pin.
+            if record.previous.is_some() {
+                self.rollback(&record.app)?;
+            } else {
+                self.remove(&record.app, DataPolicy::Retain, false)?;
             }
+        } else {
+            active_check?;
             record.cleanup(dir, &data_root).map_err(err)?;
         }
         let pending = dir.join(".pending");
@@ -353,6 +436,7 @@ impl InstallStore {
                 schema,
                 sha256: expected_sha256.into(),
                 manifest: None,
+                publisher_key: None,
             },
             artifact,
             None,
@@ -368,12 +452,7 @@ impl InstallStore {
         self.select(
             &manifest.app,
             &manifest.publisher,
-            Revision {
-                version: manifest.version,
-                schema: manifest.schema,
-                sha256: digest(artifact),
-                manifest: Some(manifest.clone()),
-            },
+            Revision::packaged(manifest, artifact, None),
             artifact,
             migrate,
         )
@@ -389,6 +468,7 @@ impl InstallStore {
     ) -> Result<(), String> {
         let dir = self.dir(app)?;
         let data_root = self.data_root_for_app(app)?;
+        self.ensure_idle(app).map_err(err)?;
         if publisher.trim().is_empty() || artifact.is_empty() || digest(artifact) != revision.sha256
         {
             return Err("missing publisher, empty artifact or invalid SHA-256".into());
@@ -416,6 +496,12 @@ impl InstallStore {
         });
         if record.app != app || record.publisher != publisher {
             return Err("publisher or app identity mismatch".into());
+        }
+        if record.latest.publisher_key != revision.publisher_key {
+            return Err("cannot change the installed package type".into());
+        }
+        if revision.signed_app() && record.health == Health::Activating {
+            return Err("reopen the store to recover the previous launch".into());
         }
         if record.revoked_through.is_some_and(|floor| version <= floor) {
             return Err("release revoked".into());
@@ -445,6 +531,24 @@ impl InstallStore {
         }
         cavetto_install::check_version(version, record.latest.version, record.latest == revision)
             .map_err(|error| error.to_string())?;
+        // The first signed install has no old pointer to recover. Publish
+        // its complete, synced directory in one rename. Interrupted staging
+        // must not create an unrepairable entry in the installation index.
+        let destination = dir;
+        let staging = if first && revision.signed_app() {
+            Some(
+                tempfile::Builder::new()
+                    .prefix(".install-")
+                    .tempdir_in(&self.spaces.system_root)
+                    .map_err(err)?,
+            )
+        } else {
+            None
+        };
+        let dir = match &staging {
+            Some(temp) => temp.path().to_path_buf(),
+            None => destination.clone(),
+        };
         fs::create_dir_all(&dir).map_err(err)?;
         sync_dir(&self.root).map_err(err)?;
         if !first {
@@ -457,11 +561,20 @@ impl InstallStore {
                 }
             } else {
                 fs::create_dir_all(&data_root).map_err(err)?;
+                if let Some(parent) = data_root.parent() {
+                    sync_dir(parent).map_err(err)?;
+                }
             }
         } else if !data_root.is_dir() {
             return Err("provider data directory missing".into());
         }
-        if let Some(transform) = migrate {
+        // A JS trial owns its own bounded storage snapshot. Sharing the live
+        // directory would let a failing startup overwrite the known-good data.
+        // A later unlaunched import may reuse the still-untouched candidate.
+        let snapshot =
+            revision.signed_app() && record.health == Health::Stable && record.business.is_some();
+        if migrate.is_some() || snapshot {
+            let transform = migrate.unwrap_or_else(|| Box::new(Ok));
             let next = migration::stage(&data_root, record.business, transform)?;
             record.previous_business = record.business;
             record.business = Some(next);
@@ -476,7 +589,9 @@ impl InstallStore {
             if record.health == Health::Stable {
                 record.previous = record.active.take();
             }
-            record.health = if revision.manifest.is_some() && record.previous.is_some() {
+            record.health = if revision.signed_app()
+                || (revision.manifest.is_some() && record.previous.is_some())
+            {
                 Health::Pending
             } else {
                 Health::Stable
@@ -488,7 +603,13 @@ impl InstallStore {
         record
             .installation
             .get_or_insert_with(|| Uuid::new_v4().to_string());
-        record.commit(&dir, &data_root)
+        record.commit(&dir, &data_root)?;
+        if let Some(staging) = staging {
+            fs::rename(staging.path(), destination).map_err(err)?;
+            sync_dir(&self.root).map_err(err)?;
+            sync_dir(&self.spaces.system_root).map_err(err)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn manifest(&self, app: &str) -> Result<Option<Manifest>, String> {
@@ -500,12 +621,28 @@ impl InstallStore {
     }
 
     pub(crate) fn begin_activation(&mut self, app: &str) -> Result<bool, String> {
+        self.start_activation(app, false)
+    }
+
+    fn start_activation(&mut self, app: &str, signed_app: bool) -> Result<bool, String> {
         let (dir, data_root, mut record) = self.installed(app)?;
+        if record.latest.signed_app() != signed_app {
+            return Err("incorrect launch path for installed package type".into());
+        }
+        if record.health == Health::Activating {
+            return Err("previous launch unconfirmed, reopen the store to recover".into());
+        }
         if record.disabled {
             return Err("app is disabled".into());
         }
         if record.health != Health::Pending {
             return Ok(false);
+        }
+        if signed_app && record.business.is_none() {
+            // First installation has no data to copy. Creating its initial
+            // generation only after the record exists keeps an interrupted
+            // publication from leaving unbound data that blocks every retry.
+            record.business = Some(migration::stage(&data_root, None, Box::new(Ok))?);
         }
         record.health = Health::Activating;
         record.commit(&dir, &data_root)?;
@@ -515,6 +652,11 @@ impl InstallStore {
     pub(crate) fn confirm_activation(&mut self, app: &str) -> Result<(), String> {
         let (dir, data_root, mut record) = self.installed(app)?;
         record.health = Health::Stable;
+        if record.latest.signed_app() {
+            // After confirmation an explicit compatible code rollback keeps
+            // current user data. Only failed launches restore the older data.
+            record.previous_business = None;
+        }
         record.commit(&dir, &data_root)
     }
 
@@ -568,6 +710,7 @@ impl InstallStore {
     }
 
     pub fn rollback(&mut self, app: &str) -> Result<(), String> {
+        self.ensure_idle(app).map_err(err)?;
         let (dir, data_root, mut record) = self.installed(app)?;
         let previous = record.previous.take().ok_or("no previous release")?;
         if record.data != DataState::Owned(previous.schema) {
@@ -581,6 +724,9 @@ impl InstallStore {
             record.data = DataState::Owned(previous.schema);
         }
         previous.verify(&dir)?;
+        if record.latest.signed_app() && record.health != Health::Stable {
+            record.business = record.previous_business.take();
+        }
         record.active = Some(previous);
         record.health = Health::Stable;
         record.commit(&dir, &data_root)
@@ -597,12 +743,15 @@ impl InstallStore {
         policy: DataPolicy,
         revoke: bool,
     ) -> Result<(), String> {
+        self.ensure_idle(app).map_err(err)?;
         let (dir, data_root, mut record) = self.installed(app)?;
         if revoke {
             record.revoked_through = Some(record.latest.version);
         }
         if policy == DataPolicy::Retain && record.health != Health::Stable {
-            if let Some(previous) = &record.previous {
+            if record.latest.signed_app() {
+                record.business = record.previous_business.take();
+            } else if let Some(previous) = &record.previous {
                 if record.data != DataState::Owned(previous.schema) {
                     record.business = record.previous_business.take();
                     record.data = DataState::Owned(previous.schema);
@@ -626,7 +775,10 @@ impl InstallStore {
         &self.spaces
     }
 
-    pub(crate) fn purge_retained_sandbox(&mut self, app: &str) -> Result<(u64, u64, String), String> {
+    pub(crate) fn purge_retained_sandbox(
+        &mut self,
+        app: &str,
+    ) -> Result<(u64, u64, String), String> {
         let dir = self.dir(app)?;
         let data_root = self.data_root_for_app(app)?;
         let Some(mut record) = Record::read(&dir, &data_root)? else {
@@ -675,7 +827,11 @@ impl InstallStore {
             let (ver_bytes, _) = dir_stats_no_follow(&data_root.join("versions"))?;
             let (cache_bytes, _) = dir_stats_no_follow(&data_root.join("cache"))?;
             let (storage_dir_bytes, _) = dir_stats_no_follow(&data_root.join("storage"))?;
-            let business_bytes = biz_bytes.saturating_add(ver_bytes);
+            let business_bytes = if record.latest.signed_app() {
+                0
+            } else {
+                biz_bytes.saturating_add(ver_bytes)
+            };
             let storage_bytes = if data_root.join("storage").is_dir() {
                 storage_dir_bytes
             } else {

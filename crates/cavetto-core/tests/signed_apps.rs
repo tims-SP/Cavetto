@@ -1,0 +1,599 @@
+//! Independent publisher/host contracts. Launch acknowledgements in this suite
+//! exercise the state machine. Real frame confirmation belongs to the Host E2E.
+use cavetto_core::{
+    app::{self, InstalledApp},
+    execution::{Execution, SourceGeneration},
+    package::Manifest,
+    storage::UninstallLevel,
+    Core,
+};
+use cavetto_install::sha256;
+use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
+use serde_json::{json, Value};
+use std::{fs, path::PathBuf};
+use tempfile::{tempdir, TempDir};
+
+const ID: &str = "org.example.notes";
+const OTHER: &str = "org.example.mail";
+const SOURCE: &str = "throw Error('打包和安装不执行源码');\n";
+
+struct Publisher {
+    dir: TempDir,
+    secret: PathBuf,
+    public: Vec<u8>,
+}
+
+impl Publisher {
+    fn new() -> Self {
+        let dir = tempdir().unwrap();
+        let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+        let secret = dir.path().join("publisher.pk8");
+        let key = cavetto_install::SigningKey::from_pkcs8(document.as_ref()).unwrap();
+        fs::write(&secret, document.as_ref()).unwrap();
+        let public = dir.path().join("publisher.pub");
+        fs::write(&public, key.public_key()).unwrap();
+        Self {
+            dir,
+            secret,
+            public: app::read_public_key(&public).unwrap(),
+        }
+    }
+
+    fn sidecar(&self, id: &str, version: u64) -> Value {
+        let digest = sha256(SOURCE.as_bytes());
+        json!({
+            "artifact_id": id, "name": "随手记", "version": version,
+            "capabilities": ["storage.app"], "artifact_digest": digest,
+            "code_revision": format!("rev-{}", &digest[..12]),
+            "framework": "solid", "build_profile": "release", "artifact_format": "source_js",
+            "sourcemap_file": null, "sourcemap_digest": null,
+            "modules": [{"module_id":"src/main.tsx", "digest":digest,
+                         "hmr_accepted":false, "state_policy":"preserve"}]
+        })
+    }
+
+    fn build(&self, metadata: Value) {
+        fs::write(self.dir.path().join("app.js"), SOURCE).unwrap();
+        fs::write(
+            self.dir.path().join("app.js.manifest.json"),
+            metadata.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn package(&self, id: &str, version: u64) -> Vec<u8> {
+        self.build(self.sidecar(id, version));
+        let path = self.dir.path().join(format!("{id}-{version}.cavetto"));
+        let info = app::pack(self.dir.path(), &self.secret, &path).unwrap();
+        assert_eq!(info.publisher, sha256(&self.public));
+        assert_eq!(info.id, id);
+        assert_eq!(info.name, "随手记");
+        assert_eq!(info.version, version);
+        let bytes = app::read_package(&path).unwrap();
+        assert_eq!(info.digest, sha256(&bytes));
+        assert_eq!(app::verify(&bytes, &self.public).unwrap(), info);
+        bytes
+    }
+}
+
+fn endpoint(app: &InstalledApp) -> (SourceGeneration, Execution) {
+    SourceGeneration::prepare(
+        &app.info.id,
+        &app.installation,
+        app.info.version,
+        None,
+        app.sandbox_dir.join("storage"),
+        &app.info
+            .capabilities
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn packaging_requires_a_bound_sdk_release_and_never_overwrites_files() {
+    let p = Publisher::new();
+    let valid = p.sidecar(ID, 1);
+    let dest = p.dir.path().join("app.cavetto");
+    let pack = || app::pack(p.dir.path(), &p.secret, &dest);
+    for (key, value) in [
+        ("artifact_id", json!("shell")),
+        ("artifact_id", json!("org..app")),
+        ("artifact_id", json!("org.app-")),
+        ("artifact_id", json!("org.-app")),
+        ("artifact_id", json!("org.Cavetto")),
+        ("artifact_id", json!("org../path")),
+        ("artifact_id", json!(format!("org.{}", "a".repeat(125)))),
+        ("version", json!(0)),
+        ("version", json!(9_007_199_254_740_992_u64)),
+        ("name", json!(" \u{feff}")),
+        ("name", json!("a\t")),
+        ("name", json!("字".repeat(81))),
+        ("capabilities", json!(["storage.app", "storage.app"])),
+        ("capabilities", json!(["os.health"])),
+        ("installation", json!("forged-authority")),
+        ("build_profile", json!("debug")),
+        ("framework", json!("foundation")),
+        ("artifact_format", json!("bytecode")),
+        ("artifact_digest", json!("0".repeat(64))),
+        ("code_revision", json!("other")),
+        ("sourcemap_file", json!("app.js.map")),
+    ] {
+        let mut bad = valid.clone();
+        bad[key] = value.clone();
+        p.build(bad);
+        assert!(pack().is_err(), "{key} = {value}");
+        assert!(!dest.exists());
+    }
+    let mut bad_module = valid.clone();
+    bad_module["modules"][0]["module_id"] = json!("../outside.ts");
+    p.build(bad_module);
+    assert!(pack().is_err());
+    p.build(valid.clone());
+    fs::write(p.dir.path().join("app.js"), b"replaced after build").unwrap();
+    assert!(pack().is_err());
+    let mut minimal = valid;
+    minimal["capabilities"] = json!([]);
+    p.build(minimal);
+    let original = fs::read(&p.secret).unwrap();
+    assert!(app::pack(p.dir.path(), &p.secret, &p.secret).is_err());
+    assert_eq!(fs::read(&p.secret).unwrap(), original);
+    assert!(pack().unwrap().capabilities.is_empty());
+    let bytes = fs::read(&dest).unwrap();
+    assert!(pack().is_err());
+    assert_eq!(fs::read(&dest).unwrap(), bytes);
+    assert!(app::read_public_key(&dest).is_err());
+    fs::File::create(&dest)
+        .unwrap()
+        .set_len(app::MAX_PACKAGE_BYTES as u64 + 1)
+        .unwrap();
+    assert!(app::read_package(&dest).is_err());
+}
+
+#[test]
+fn every_signed_byte_and_the_independent_publisher_pin_are_required() {
+    let p = Publisher::new();
+    let other = Publisher::new();
+    let bytes = p.package(ID, 1);
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert!(core.import_app(&bytes, &other.public).is_err());
+    for cut in [0, 1, 64, bytes.len() / 2, bytes.len() - 1] {
+        assert!(core.import_app(&bytes[..cut], &p.public).is_err());
+    }
+    for index in [0, 12, bytes.len() / 2, bytes.len() - 65, bytes.len() - 1] {
+        let mut damaged = bytes.clone();
+        damaged[index] ^= 1;
+        assert!(core.import_app(&damaged, &p.public).is_err());
+    }
+    assert!(core.installations().unwrap().is_empty());
+
+    let info = core.import_app(&bytes, &p.public).unwrap();
+    assert!(core.begin_app(ID, &other.public).is_err());
+    assert!(core.activate(ID, |_| panic!("generic binding")).is_err());
+    assert!(core.install_status(ID).unwrap().unwrap().needs_confirmation);
+    let launch = core.begin_app(ID, &p.public).unwrap();
+    assert!(launch.needs_confirmation);
+    assert_eq!(launch.source, SOURCE);
+    assert!(!format!("{launch:?}").contains(SOURCE));
+    assert_eq!(launch.info, info);
+    let sidecar: Value = serde_json::from_str(&launch.manifest_json()).unwrap();
+    assert_eq!(sidecar["installation"], launch.installation);
+    assert_eq!(sidecar["artifact_digest"], sha256(SOURCE.as_bytes()));
+    assert_eq!(sidecar["artifact_id"], ID);
+    assert_eq!(sidecar["capabilities"], json!(["storage.app"]));
+    assert!(launch
+        .sandbox_dir
+        .starts_with(root.path().join("installed-apps/sandboxes")));
+    core.confirm_app(&launch).unwrap();
+    core.confirm_app(&launch).unwrap();
+    drop(launch);
+    assert!(core
+        .import_app(&other.package(ID, 2), &other.public)
+        .is_err());
+    // A trusted Rust provider import is not authority to replace a signed JS app.
+    let generic = Manifest::new(ID, &info.publisher, 2, 1)
+        .pack(b"generic")
+        .unwrap();
+    assert!(core.import_package(&generic, &sha256(&generic)).is_err());
+    assert_eq!(core.install_status(ID).unwrap().unwrap().version, Some(1));
+}
+
+#[test]
+fn live_app_lease_is_per_app_and_survives_the_control_handles_drop() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let v1 = p.package(ID, 1);
+    core.import_app(&v1, &p.public).unwrap();
+    let live = core.begin_app(ID, &p.public).unwrap();
+    assert!(core.begin_app(ID, &p.public).is_err());
+    assert!(core.import_app(&p.package(ID, 2), &p.public).is_err());
+    assert!(core.rollback(ID).is_err());
+    assert!(core
+        .uninstall_tiered(ID, UninstallLevel::DeleteAppData)
+        .is_err());
+    core.confirm_app(&live).unwrap();
+    assert!(core.set_app_enabled(ID, false).is_err());
+    let second = p.package(OTHER, 1);
+    core.import_app(&second, &p.public).unwrap();
+    let mail = core.begin_app(OTHER, &p.public).unwrap();
+    core.confirm_app(&mail).unwrap();
+    assert_ne!(live.sandbox_dir, mail.sandbox_dir);
+    let independent = tempdir().unwrap();
+    let mut foreign = Core::open_apps(independent.path()).unwrap();
+    assert!(foreign.confirm_app(&live).is_err());
+    drop(core);
+    drop(mail);
+    assert!(Core::open_apps(root.path()).is_err());
+    drop(live);
+    assert!(Core::open_apps(root.path()).is_ok());
+}
+
+#[test]
+fn aborted_trials_and_explicit_rollback_preserve_the_last_confirmed_compatible_release() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let v1 = p.package(ID, 1);
+    let v2 = p.package(ID, 2);
+    let v3 = p.package(ID, 3);
+    let mut core = open();
+    core.import_app(&v1, &p.public).unwrap();
+    let first = core.begin_app(ID, &p.public).unwrap();
+    let first_id = first.installation.clone();
+    drop(first);
+    drop(core);
+
+    let mut core = open();
+    assert!(!core.install_status(ID).unwrap().unwrap().installed);
+    assert!(core.begin_app(ID, &p.public).is_err());
+    core.import_app(&v1, &p.public).unwrap();
+    let launch = core.begin_app(ID, &p.public).unwrap();
+    assert_ne!(first_id, launch.installation);
+    core.confirm_app(&launch).unwrap();
+    let installation = launch.installation.clone();
+    drop(launch);
+
+    core.import_app(&v2, &p.public).unwrap();
+    core.import_app(&v3, &p.public).unwrap();
+    let trial = core.begin_app(ID, &p.public).unwrap();
+    assert_eq!(trial.info.version, 3);
+    assert!(trial.needs_confirmation);
+    drop(trial);
+    drop(core);
+    let mut core = open();
+    let fallback = core.begin_app(ID, &p.public).unwrap();
+    assert_eq!(fallback.info.version, 1);
+    assert_eq!(fallback.installation, installation);
+    assert!(!fallback.needs_confirmation);
+    drop(fallback);
+
+    assert!(core.import_app(&v2, &p.public).is_err());
+    core.import_app(&v3, &p.public).unwrap();
+    let approved = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&approved).unwrap();
+    drop(approved);
+    core.rollback(ID).unwrap();
+    let rolled_back = core.install_status(ID).unwrap().unwrap();
+    assert_eq!(rolled_back.version, Some(1));
+    assert_eq!(rolled_back.highest, 3);
+    assert!(!rolled_back.needs_confirmation);
+}
+
+#[test]
+fn gateway_state_survives_restart_update_and_retain_but_delete_removes_it() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let mut core = open();
+    core.write_home_file("Documents/keep.txt", b"user").unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let app = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&app).unwrap();
+    let (mut owner, api) = endpoint(&app);
+    api.invoke("storage.app", "set", &json!({"key":"draft","value":"待续"}))
+        .unwrap();
+    assert!(api.invoke("os.health", "probe", &json!({})).is_err());
+    owner.retire();
+    assert!(api
+        .invoke("storage.app", "get", &json!({"key":"draft"}))
+        .is_err());
+    drop(owner);
+    drop(app);
+    drop(core);
+
+    let mut core = open();
+    let v2 = p.package(ID, 2);
+    core.import_app(&v2, &p.public).unwrap();
+    let previous_installation = {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert_eq!(
+            api.invoke("storage.app", "get", &json!({"key":"draft"}))
+                .unwrap()["value"],
+            "待续"
+        );
+        app.installation.clone()
+    };
+    core.set_app_enabled(ID, false).unwrap();
+    assert!(core.begin_app(ID, &p.public).is_err());
+    core.set_app_enabled(ID, true).unwrap();
+    core.uninstall_tiered(ID, UninstallLevel::RetainAppData)
+        .unwrap();
+    core.import_app(&v2, &p.public).unwrap();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        assert_ne!(app.installation, previous_installation);
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert_eq!(
+            api.invoke("storage.app", "get", &json!({"key":"draft"}))
+                .unwrap()["value"],
+            "待续"
+        );
+    }
+    core.uninstall_tiered(ID, UninstallLevel::DeleteAppData)
+        .unwrap();
+    core.import_app(&v2, &p.public).unwrap();
+    let fresh = core.begin_app(ID, &p.public).unwrap();
+    let (_owner, api) = endpoint(&fresh);
+    assert_eq!(
+        api.invoke("storage.app", "get", &json!({"key":"draft"}))
+            .unwrap()["value"],
+        Value::Null
+    );
+    assert_eq!(core.read_home_file("Documents/keep.txt").unwrap(), b"user");
+}
+
+#[test]
+fn damaged_pending_archive_is_not_launched_and_wrong_metadata_does_not_get_auto_approved() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let app = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&app).unwrap();
+    drop(app);
+    core.import_app(&p.package(ID, 2), &p.public).unwrap();
+    let pending = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("release-2.bin");
+    drop(core);
+    fs::write(pending, b"interrupted download").unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let fallback = core.begin_app(ID, &p.public).unwrap();
+    assert_eq!(fallback.info.version, 1);
+    assert!(!fallback.needs_confirmation);
+}
+
+#[test]
+fn debug_and_release_build_checks_bind_source_identity_and_explicit_permissions() {
+    let p = Publisher::new();
+    let release = p.sidecar(ID, 1);
+    let mut debug = release.clone();
+    debug["build_profile"] = json!("debug");
+    debug["sourcemap_file"] = json!("app.debug.js.map");
+    debug["sourcemap_digest"] = json!(sha256(b"map"));
+    let declared = app::inspect_build(&release.to_string(), SOURCE, "release").unwrap();
+    assert_eq!(
+        app::inspect_build(&debug.to_string(), SOURCE, "debug").unwrap(),
+        declared
+    );
+    assert_eq!(declared.capabilities, ["storage.app"]);
+    assert!(app::inspect_build(&debug.to_string(), SOURCE, "release").is_err());
+    assert!(app::inspect_build(&release.to_string(), SOURCE, "debug").is_err());
+    assert!(app::inspect_build(&debug.to_string(), "changed", "debug").is_err());
+    debug["capabilities"] = json!([]);
+    assert!(app::inspect_build(&debug.to_string(), SOURCE, "debug")
+        .unwrap()
+        .capabilities
+        .is_empty());
+    debug.as_object_mut().unwrap().remove("capabilities");
+    assert!(app::inspect_build(&debug.to_string(), SOURCE, "debug").is_err());
+    debug["capabilities"] = json!(["storage.app"]);
+    debug["sourcemap_file"] = json!("../outside.map");
+    assert!(app::inspect_build(&debug.to_string(), SOURCE, "debug").is_err());
+}
+
+#[test]
+fn unconfirmed_launch_writes_are_isolated_but_rollback_keeps_confirmed_edits() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let mut core = open();
+    let set = |app: &InstalledApp, value: &str| {
+        let (_owner, api) = endpoint(app);
+        api.invoke("storage.app", "set", &json!({"key":"note","value":value}))
+            .unwrap();
+    };
+    let get = |app: &InstalledApp| {
+        let (_owner, api) = endpoint(app);
+        api.invoke("storage.app", "get", &json!({"key":"note"}))
+            .unwrap()["value"]
+            .clone()
+    };
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let stable = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&stable).unwrap();
+    set(&stable, "v1 saved");
+    let known_good = stable.sandbox_dir.clone();
+    drop(stable);
+
+    let v2 = p.package(ID, 2);
+    core.import_app(&v2, &p.public).unwrap();
+    let trial = core.begin_app(ID, &p.public).unwrap();
+    let abandoned = trial.sandbox_dir.clone();
+    assert_ne!(known_good, abandoned);
+    assert_eq!(get(&trial), "v1 saved");
+    set(&trial, "v2 partial");
+    assert_eq!(get(&trial), "v2 partial");
+    drop(trial);
+    drop(core);
+
+    let mut core = open();
+    let restored = core.begin_app(ID, &p.public).unwrap();
+    assert_eq!(restored.sandbox_dir, known_good);
+    assert_eq!(restored.info.version, 1);
+    assert_eq!(get(&restored), "v1 saved");
+    assert!(!abandoned.exists());
+    drop(restored);
+    core.import_app(&v2, &p.public).unwrap();
+    let upgraded = core.begin_app(ID, &p.public).unwrap();
+    set(&upgraded, "v2 confirmed");
+    core.confirm_app(&upgraded).unwrap();
+    assert!(!known_good.exists());
+    drop(upgraded);
+    core.rollback(ID).unwrap();
+    let rolled_back = core.begin_app(ID, &p.public).unwrap();
+    assert_eq!(rolled_back.info.version, 1);
+    assert_eq!(get(&rolled_back), "v2 confirmed");
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_profile_and_nested_snapshot_paths_are_not_followed() {
+    use std::os::unix::fs::symlink;
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let other = tempdir().unwrap();
+    let base = root.path().join("installed-apps");
+    fs::create_dir_all(&base).unwrap();
+    let alias = base.join("sandboxes");
+    symlink(other.path(), &alias).unwrap();
+    assert!(Core::open_apps(root.path()).is_err());
+    assert!(other.path().read_dir().unwrap().next().is_none());
+    fs::remove_file(alias).unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let launch = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&launch).unwrap();
+    drop(launch);
+    let versions = core.app_sandbox_dir(ID).unwrap().join("versions");
+    drop(core);
+    let redirected = other.path().join(".stage-user-owned");
+    fs::create_dir(&redirected).unwrap();
+    fs::write(redirected.join("keep"), b"private").unwrap();
+    fs::rename(&versions, versions.with_file_name("old-versions")).unwrap();
+    symlink(other.path(), &versions).unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert!(core.install_status(ID).is_err());
+    assert!(core.begin_app(ID, &p.public).is_err());
+    assert!(core
+        .uninstall_tiered(ID, UninstallLevel::DeleteAppData)
+        .is_err());
+    assert_eq!(fs::read(redirected.join("keep")).unwrap(), b"private");
+}
+
+#[test]
+fn first_publication_is_retryable_and_an_oversized_upgrade_does_not_change_the_selection() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let source = p.package(ID, 1);
+    let sandbox = core.spaces().sandbox_root.join(sha256(ID.as_bytes()));
+    fs::create_dir(&sandbox).unwrap();
+    // An unowned file must not be adopted or removed to make the install work.
+    let user = sandbox.join("original.txt");
+    fs::write(&user, b"private").unwrap();
+    assert!(core.import_app(&source, &p.public).is_err());
+    assert_eq!(fs::read(&user).unwrap(), b"private");
+    assert!(core.install_status(ID).unwrap().is_none());
+    fs::rename(user, root.path().join("original.txt")).unwrap();
+    core.import_app(&source, &p.public).unwrap();
+    assert!(sandbox.read_dir().unwrap().next().is_none());
+    let launch = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&launch).unwrap();
+    let folder = launch.sandbox_dir.clone();
+    drop(launch);
+
+    let oversized = folder.join("large.bin");
+    fs::File::create(&oversized)
+        .unwrap()
+        .set_len((32 << 20) + 1)
+        .unwrap();
+    let v2 = p.package(ID, 2);
+    assert!(core.import_app(&v2, &p.public).is_err());
+    assert_eq!(core.install_status(ID).unwrap().unwrap().highest, 1);
+    let preserved = core.begin_app(ID, &p.public).unwrap();
+    assert_eq!(preserved.sandbox_dir, folder);
+    assert_eq!(preserved.info.version, 1);
+    assert_eq!(fs::metadata(&oversized).unwrap().len(), (32 << 20) + 1);
+}
+
+#[test]
+fn offline_launch_uses_only_the_public_key_pinned_outside_the_archive() {
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let publisher = Publisher::new();
+    let secret = fs::read(&publisher.secret).unwrap();
+    let trusted = publisher.package(ID, 1);
+    let info = core.import_app(&trusted, &publisher.public).unwrap();
+    drop(core);
+    drop(publisher);
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert_eq!(core.trusted_app_info(ID).unwrap(), info);
+    assert!(core.install_status(ID).unwrap().unwrap().needs_confirmation);
+    let app = core.begin_trusted_app(ID).unwrap();
+    assert_eq!(app.info, info);
+    core.confirm_app(&app).unwrap();
+    drop(app);
+    core.set_app_enabled(ID, false).unwrap();
+    assert_eq!(core.trusted_app_info(ID).unwrap(), info);
+    assert!(core.begin_trusted_app(ID).is_err());
+    core.set_app_enabled(ID, true).unwrap();
+    let record = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("record.json");
+    assert!(!fs::read(&record)
+        .unwrap()
+        .windows(secret.len())
+        .any(|data| data == secret));
+    drop(core);
+    // Loss of the pinned key must not enroll a new key or adopt an archive.
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    metadata["latest"]["publisher_key"] = json!(vec![0u8; 32]);
+    fs::write(&record, metadata.to_string()).unwrap();
+    let mut damaged = Core::open_apps(root.path()).unwrap();
+    assert!(damaged.trusted_app_info(ID).is_err());
+    assert!(damaged.begin_trusted_app(ID).is_err());
+    assert!(damaged.install_status(ID).is_err());
+}
+
+#[test]
+fn even_valid_signatures_cannot_authorize_conflicting_envelopes_or_new_capabilities() {
+    let publisher = Publisher::new();
+    let valid = publisher.package(ID, 1);
+    let key =
+        cavetto_install::SigningKey::from_pkcs8(&fs::read(&publisher.secret).unwrap()).unwrap();
+    let payload_start = valid
+        .windows(b"Cavetto/App/v1\n".len())
+        .position(|chunk| chunk == b"Cavetto/App/v1\n")
+        .unwrap();
+    let payload = &valid[payload_start..valid.len() - cavetto_install::SIGNATURE_LEN];
+    let auth = sha256(&publisher.public);
+    let mut fields = Manifest::new(ID, &auth, 1, 1);
+    fields.capabilities = vec!["storage.app".into()];
+    for field in ["id", "capabilities", "version", "publisher", "schema"] {
+        let mut manifest = fields.clone();
+        match field {
+            "id" => manifest.app = OTHER.into(),
+            "capabilities" => manifest.capabilities.push("os.health".into()),
+            "version" => manifest.version = 2,
+            "publisher" => manifest.publisher = "other-publisher".into(),
+            _ => manifest.schema = 2,
+        }
+        let mut package = manifest.pack(payload).unwrap();
+        package.extend_from_slice(&key.sign(&package));
+        assert!(app::verify(&package, &publisher.public).is_err(), "{field}");
+    }
+}

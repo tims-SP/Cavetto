@@ -12,7 +12,7 @@ pub use cavetto_install::Source;
 const MAGIC: &[u8; 8] = b"CAVETTO\x01";
 const HEADER: usize = MAGIC.len() + 4;
 const MAX_MANIFEST: usize = 64 * 1024;
-const MAX_PACKAGE: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_PACKAGE: usize = 32 * 1024 * 1024;
 const MAX_PLAN: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -144,7 +144,10 @@ impl Manifest {
         Ok(bytes)
     }
 
-    fn unpack<'a>(bytes: &'a [u8], source: Source<'_>) -> Result<(Self, &'a [u8]), String> {
+    pub(crate) fn unpack<'a>(
+        bytes: &'a [u8],
+        source: Source<'_>,
+    ) -> Result<(Self, &'a [u8]), String> {
         if bytes.len() < HEADER || bytes.len() > MAX_PACKAGE || !bytes.starts_with(MAGIC) {
             return Err("unsupported or untrusted package".into());
         }
@@ -223,7 +226,7 @@ impl Core {
         self.plan(&self.manifest(app)?, Phase::Launch)
     }
 
-    fn plan(&self, root: &Manifest, phase: Phase) -> Result<Vec<String>, String> {
+    pub(crate) fn plan(&self, root: &Manifest, phase: Phase) -> Result<Vec<String>, String> {
         // Explicit stack and bounded graph traversal also handle cyclic input.
         let mut stack = vec![(root.clone(), false)];
         let mut visiting = BTreeSet::new();

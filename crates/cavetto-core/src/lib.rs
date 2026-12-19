@@ -3,6 +3,7 @@
 //!
 //! Only the composition root owns Core. Bind a Subject when creating an execution
 //! context. Never resolve a caller from application-supplied names or JSON.
+pub mod app;
 pub mod exchange;
 pub mod execution;
 pub mod install;

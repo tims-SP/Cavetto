@@ -123,6 +123,7 @@ impl Core {
             ));
         }
         if record.disabled == enabled {
+            self.store.ensure_idle(app)?;
             record.disabled = !enabled;
             let result = record.commit(&dir, &data);
             self.reconcile(app);
