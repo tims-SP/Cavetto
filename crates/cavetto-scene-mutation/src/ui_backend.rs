@@ -364,17 +364,51 @@ pub fn build_dispatch_chain(
     chain
 }
 
-/// Verifies that the visible `Scene` + layout bounds expose interactive Reader controls.
+/// Check the first painted Home frame before confirming a new workspace generation.
+/// A surface or button that is still unpainted cannot confirm the installation.
+pub fn usable_workspace(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool {
+    usable_controls(
+        scene,
+        bounds,
+        &["home"],
+        &["nav-home", "nav-reader", "nav-files", "nav-board"],
+    )
+}
+
+/// Check the Reader entry in generations that predate Home-first navigation.
 pub fn usable_reader(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool {
-    ["reader", "article-title", "collect", "nav-board", "skin-switch"]
-        .iter()
-        .all(|name| {
-            scene.find_by_public_id(name).is_some_and(|id| {
-                bounds
-                    .get(&id)
-                    .is_some_and(|b| b.width > 0.0 && b.height > 0.0)
-                    && (matches!(*name, "reader" | "article-title")
-                        || scene.has_listener(id, "click"))
+    usable_controls(
+        scene,
+        bounds,
+        &["reader", "article-title"],
+        &["collect", "nav-board", "skin-switch"],
+    )
+}
+
+fn usable_controls(
+    scene: &Scene,
+    bounds: &BTreeMap<u64, BoundsRect>,
+    content: &[&str],
+    actions: &[&str],
+) -> bool {
+    let painted = |name: &str| {
+        scene.find_by_public_id(name).filter(|id| {
+            bounds.get(id).is_some_and(|b| {
+                [b.x, b.y, b.width, b.height]
+                    .into_iter()
+                    .all(f32::is_finite)
+                    && b.width > 0.0
+                    && b.height > 0.0
+            })
+        })
+    };
+    content.iter().all(|name| painted(name).is_some())
+        && actions.iter().all(|name| {
+            painted(name).is_some_and(|id| {
+                scene.has_listener(id, "click")
+                    && scene.node(id).is_some_and(|node| {
+                        node.attrs.get("disabled").and_then(Value::as_bool) != Some(true)
+                    })
             })
         })
 }
@@ -478,6 +512,55 @@ impl UiBackendHost for NullUiBackend {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workspace_confirmation_needs_the_painted_home_and_live_launchers() {
+        let mut scene = Scene::default();
+        let mut batch = vec![json!(["create", 1, "fragment", "", ""])];
+        let mut bounds = BTreeMap::new();
+        for (id, name) in [
+            (2, "home"),
+            (3, "nav-home"),
+            (4, "nav-reader"),
+            (5, "nav-files"),
+            (6, "nav-board"),
+        ] {
+            batch.push(json!(["create", id, "element", "button", ""]));
+            batch.push(json!(["attr", id, "id", name]));
+            batch.push(json!(["insert", 1, id, null]));
+            if id != 2 {
+                batch.push(json!(["event", id, "click", true]));
+            }
+            bounds.insert(
+                id,
+                BoundsRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 40.0,
+                    height: 20.0,
+                    coordinate_space: "window".into(),
+                    scale_factor: None,
+                },
+            );
+        }
+        scene.apply_batch(&batch).unwrap();
+        assert!(usable_workspace(&scene, &bounds));
+        assert!(!usable_reader(&scene, &bounds));
+        bounds.get_mut(&2).unwrap().height = 0.0;
+        assert!(!usable_workspace(&scene, &bounds));
+        bounds.get_mut(&2).unwrap().height = 20.0;
+        scene
+            .apply_batch(&[json!(["attr", 4, "disabled", true])])
+            .unwrap();
+        assert!(!usable_workspace(&scene, &bounds));
+        scene
+            .apply_batch(&[
+                json!(["attr", 4, "disabled", false]),
+                json!(["event", 5, "click", false]),
+            ])
+            .unwrap();
+        assert!(!usable_workspace(&scene, &bounds));
+    }
 
     #[test]
     fn null_ui_backend_reports_self_describing_identity_and_rejects_window() {
