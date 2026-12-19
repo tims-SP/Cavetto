@@ -1,28 +1,63 @@
-//! A verified JS launch owns the store lease through its VM lifetime. It must
-//! not overlap a second launch or a storage mutation for the same application.
+//! A live VM owns an app-specific OS lease. The shorter store lease
+//! serializes selecting, starting and confirming releases across processes.
 use super::{Health, InstallStore, Revision};
 use crate::{
     app::{self, AppError, AppInfo, Result},
     package::Manifest,
 };
-use std::{io, sync::Arc};
+use cavetto_install::{InstallError, Lease};
+use std::{io, path::Path, sync::Arc};
 
 pub(crate) struct AppLease {
     id: String,
-    _lock: Arc<cavetto_install::Lease>,
+    _lock: Lease,
+}
+
+fn busy() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "application busy, stop its host before changing this installation",
+    )
+}
+
+fn acquire(path: &Path) -> io::Result<Lease> {
+    Lease::acquire(path).map_err(|error| match error {
+        InstallError::LeaseBusy => busy(),
+        other => io::Error::other(other),
+    })
 }
 
 impl InstallStore {
+    fn runtime_lock(&self, app: &str) -> io::Result<std::path::PathBuf> {
+        let dir = self.dir(app).map_err(io::Error::other)?;
+        super::private_dir(&dir)?;
+        let path = dir.join("runtime.lock");
+        match path.symlink_metadata() {
+            Ok(file) if !file.is_file() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid app lease file",
+                ))
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        Ok(path)
+    }
+
     pub(super) fn ensure_idle(&self, app: &str) -> io::Result<()> {
         if self
             .launched
             .get(app)
             .is_some_and(|lease| lease.strong_count() != 0)
         {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "application busy, stop its host before changing this installation",
-            ));
+            return Err(busy());
+        }
+        let path = self.runtime_lock(app)?;
+        if path.try_exists()? {
+            // A VM can stop at any time but a new one cannot start while this
+            // process holds the exclusive store lease. A probe is sufficient.
+            drop(acquire(&path)?);
         }
         Ok(())
     }
@@ -69,10 +104,11 @@ impl InstallStore {
 
     pub(crate) fn start_app(&mut self, app: &str) -> Result<(Arc<AppLease>, bool)> {
         self.ensure_idle(app)?;
+        let lock = acquire(&self.runtime_lock(app)?)?;
         let needs_confirmation = self.start_activation(app, true).map_err(AppError::Store)?;
         let lease = Arc::new(AppLease {
             id: app.to_owned(),
-            _lock: Arc::clone(&self.lock),
+            _lock: lock,
         });
         self.launched.retain(|_, lease| lease.strong_count() > 0);
         self.launched.insert(app.to_owned(), Arc::downgrade(&lease));

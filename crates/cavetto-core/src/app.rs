@@ -235,7 +235,8 @@ impl InstalledApp {
 impl Core {
     /// Open the signed application profile under `root/installed-apps`. The
     /// development VM and Foundation release use independent data roots.
-    /// One host may launch multiple different apps under the same store lock.
+    /// Drop Core after confirming a launch. The returned InstalledApp keeps its
+    /// VM lease while other processes can open this profile to use other apps.
     ///
     /// # Errors
     /// Fails if the host profile is redirected, unavailable or already leased.

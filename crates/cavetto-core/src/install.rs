@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 use uuid::Uuid;
 
 mod launch;
@@ -21,7 +21,7 @@ pub use status::InstallStatus;
 pub struct InstallStore {
     root: PathBuf,
     spaces: StorageSpaces,
-    lock: Arc<cavetto_install::Lease>,
+    _lock: cavetto_install::Lease,
     launched: BTreeMap<String, Weak<AppLease>>,
     blocked: BTreeMap<PathBuf, String>,
 }
@@ -118,6 +118,10 @@ enum CredentialCleanup {
 
 #[derive(Serialize, Deserialize)]
 struct Record {
+    // Stored alongside the checksum, not part of its canonical JSON input.
+    // Format 2 requires readers that honor the app-specific VM lock.
+    #[serde(default, skip_serializing)]
+    format: u8,
     app: String,
     publisher: String,
     // Preserve the publisher and highest version pin even after rollback/removal.
@@ -247,11 +251,13 @@ impl Record {
                 }
                 // Accept complete legacy records. New records also detect valid
                 // JSON altered by accidental corruption (not authentication).
+                let valid_format =
+                    record.format == 1 || (record.format == 2 && record.latest.signed_app());
                 if (record.latest.signed_app()
                     || record.credential_cleanup.is_some()
                     || json.get("format").is_some()
                     || json.get("checksum").is_some())
-                    && (json["format"] != 1
+                    && (!valid_format
                         || json["checksum"] != digest(&serde_json::to_vec(&record).map_err(err)?))
                 {
                     return Err("installation record checksum mismatch".into());
@@ -317,7 +323,7 @@ impl Record {
 
     fn persist(&self, dir: &Path) -> io::Result<()> {
         let mut json = serde_json::to_value(self)?;
-        json["format"] = 1.into();
+        json["format"] = if self.latest.signed_app() { 2 } else { 1 }.into();
         json["checksum"] = digest(&serde_json::to_vec(self)?).into();
         publish(dir, &dir.join("record.json"), &serde_json::to_vec(&json)?)
     }
@@ -388,7 +394,7 @@ impl InstallStore {
         private_dir(&root).map_err(err)?;
         fs::create_dir_all(&root).map_err(err)?;
         let mut store = Self {
-            lock: Arc::new(cavetto_install::Lease::acquire(&root.join("store.lock")).map_err(err)?),
+            _lock: cavetto_install::Lease::acquire(&root.join("store.lock")).map_err(err)?,
             launched: BTreeMap::new(),
             root,
             spaces,
@@ -435,13 +441,22 @@ impl InstallStore {
         if self.dir(&record.app)? != dir {
             return Err("installation identity mismatch".into());
         }
+        if record.latest.signed_app() {
+            match self.ensure_idle(&record.app) {
+                // Another process still owns this trial or confirmed VM.
+                // Never recover its files or collect its storage underneath it.
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(err(error)),
+                Ok(()) => {}
+            }
+        }
         let active_check = record.active.as_ref().map(|r| r.verify(dir)).transpose();
         if record.health == Health::Activating
             || (record.latest.signed_app()
                 && record.health == Health::Pending
                 && active_check.is_err())
         {
-            // No other process can own a trial while we hold the store lock.
+            // Both the profile transaction and this app are now idle elsewhere.
             // A first-ever interrupted trial has no confirmed fallback. Retire
             // its authority but keep any data and the publisher/version pin.
             if record.previous.is_some() {
@@ -546,6 +561,7 @@ impl InstallStore {
             return Err("installation metadata missing, recovery required".into());
         }
         let mut record = prior.unwrap_or_else(|| Record {
+            format: 0,
             app: app.into(),
             publisher: publisher.into(),
             latest: revision.clone(),
@@ -703,6 +719,11 @@ impl InstallStore {
             return Err("app is disabled".into());
         }
         if record.health != Health::Pending {
+            if signed_app && record.format == 1 {
+                // Older hosts held the profile lease for the entire VM lifetime.
+                // Make them fail closed before this host can release that lease.
+                record.persist(&dir).map_err(err)?;
+            }
             return Ok(false);
         }
         if signed_app && record.business.is_none() {
@@ -751,6 +772,7 @@ impl InstallStore {
     }
 
     pub fn data_dir(&self, app: &str) -> Result<PathBuf, String> {
+        self.ensure_idle(app).map_err(err)?;
         let data = self.installed(app)?.1;
         if !data.is_dir() {
             return Err("provider data directory missing".into());
@@ -964,21 +986,30 @@ impl InstallStore {
         })
     }
 
-    pub(crate) fn app_sandbox_dirs(&self) -> Result<Vec<(String, PathBuf)>, String> {
+    /// Check every affected VM before deleting the first cache entry.
+    pub(crate) fn idle_cache_dirs(&self, target: Option<&str>) -> io::Result<Vec<PathBuf>> {
+        let target = target
+            .map(|id| self.dir(id))
+            .transpose()
+            .map_err(io::Error::other)?;
         let mut out = Vec::new();
-        for entry in fs::read_dir(&self.root).map_err(err)? {
-            let entry = entry.map_err(err)?;
-            if entry.file_name() == "store.lock" {
-                continue;
-            }
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
             let dir = entry.path();
-            if !dir.symlink_metadata().map_err(err)?.is_dir() {
+            if entry.file_name() == "store.lock" || target.as_ref().is_some_and(|p| *p != dir) {
                 continue;
             }
-            let data_root = self.data_root_for_install_dir(&dir)?;
-            if let Ok(Some(record)) = Record::read(&dir, &data_root) {
-                out.push((record.app, data_root));
+            let data_root = self
+                .data_root_for_install_dir(&dir)
+                .map_err(io::Error::other)?;
+            let record = Record::read(&dir, &data_root)
+                .map_err(io::Error::other)?
+                .ok_or_else(|| io::Error::other("missing installation record"))?;
+            if self.dir(&record.app).map_err(io::Error::other)? != dir {
+                return Err(io::Error::other("installation identity mismatch"));
             }
+            self.ensure_idle(&record.app)?;
+            out.push(data_root.join("cache"));
         }
         Ok(out)
     }

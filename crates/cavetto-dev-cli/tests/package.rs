@@ -122,7 +122,24 @@ fn local_cli_manages_signed_releases_and_offline_trust_with_no_rpc() {
         let mut core = Core::open_apps(&user).unwrap();
         let app = core.begin_trusted_app(ID).unwrap();
         core.confirm_app(&app).unwrap();
+        drop(core);
+        assert_eq!(manage("status")["needs_confirmation"], false);
+        assert_eq!(
+            run(&["list", "--data-dir", "user"])["applications"][0]["id"],
+            ID
+        );
         reject(&["disable", "--id", ID, "--data-dir", "user"]);
+        reject(&["uninstall", "--id", ID, "--data-dir", "user"]);
+        reject(&[
+            "install",
+            "--package",
+            "v1.cavetto",
+            "--public",
+            "publisher.pub",
+            "--data-dir",
+            "user",
+        ]);
+        drop(app);
     }
     assert_eq!(manage("disable")["enabled"], false);
     assert!(Core::open_apps(&user)

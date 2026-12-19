@@ -4,7 +4,7 @@ use cavetto_core::{
     app::{self, InstalledApp},
     execution::{Execution, SourceGeneration},
     package::Manifest,
-    storage::UninstallLevel,
+    storage::{CleanupScope, UninstallLevel},
     Core,
 };
 use cavetto_install::sha256;
@@ -227,9 +227,46 @@ fn live_app_lease_is_per_app_and_survives_the_control_handles_drop() {
     assert!(foreign.confirm_app(&live).is_err());
     drop(core);
     drop(mail);
-    assert!(Core::open_apps(root.path()).is_err());
+    let mut manager = Core::open_apps(root.path()).unwrap();
+    assert_eq!(manager.trusted_app_info(ID).unwrap().version, 1);
+    assert!(manager.confirm_app(&live).is_err());
+    assert!(manager.begin_trusted_app(ID).is_err());
+    assert!(manager.import_app(&p.package(ID, 2), &p.public).is_err());
+    assert!(manager.set_app_enabled(ID, false).is_err());
+    assert!(manager.rollback(ID).is_err());
+    assert!(manager
+        .uninstall_tiered(ID, UninstallLevel::DeleteAppData)
+        .is_err());
+    assert!(manager.app_sandbox_dir(ID).is_err());
+    assert!(manager.app_cache_dir(ID).is_err());
+    let system = manager.spaces().system_cache_dir();
+    fs::create_dir_all(&system).unwrap();
+    let system_entry = system.join("keep");
+    let other_entry = manager.app_cache_dir(OTHER).unwrap().join("keep");
+    fs::write(&system_entry, b"system").unwrap();
+    fs::write(&other_entry, b"other").unwrap();
+    for scope in [
+        CleanupScope::AppCaches {
+            app: Some(ID.into()),
+        },
+        CleanupScope::AppCaches { app: None },
+        CleanupScope::AllCaches,
+    ] {
+        assert!(manager.cleanup_storage(scope).is_err());
+        assert!(system_entry.exists());
+        assert!(other_entry.exists());
+    }
+    manager
+        .cleanup_storage(CleanupScope::AppCaches {
+            app: Some(OTHER.into()),
+        })
+        .unwrap();
+    assert!(!other_entry.exists());
+    let mail = manager.begin_trusted_app(OTHER).unwrap();
+    manager.confirm_app(&mail).unwrap();
     drop(live);
-    assert!(Core::open_apps(root.path()).is_ok());
+    let _restarted = manager.begin_trusted_app(ID).unwrap();
+    assert!(manager.begin_trusted_app(OTHER).is_err());
 }
 
 #[test]
@@ -244,8 +281,16 @@ fn aborted_trials_and_explicit_rollback_preserve_the_last_confirmed_compatible_r
     core.import_app(&v1, &p.public).unwrap();
     let first = core.begin_app(ID, &p.public).unwrap();
     let first_id = first.installation.clone();
-    drop(first);
     drop(core);
+    {
+        let mut observer = open();
+        let status = observer.install_status(ID).unwrap().unwrap();
+        assert!(status.installed && status.needs_confirmation);
+        assert!(observer.confirm_app(&first).is_err());
+        assert!(observer.begin_trusted_app(ID).is_err());
+        assert!(observer.set_app_enabled(ID, false).is_err());
+    }
+    drop(first);
 
     let mut core = open();
     assert!(!core.install_status(ID).unwrap().unwrap().installed);
