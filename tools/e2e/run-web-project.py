@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Run the public notes scaffold against an unpacked Web Preview development kit.
+
+The application, state directory and browser profile are disposable. Input uses
+Chromium's pointer and keyboard. CLI queries supply bounds and check the result.
+No SDK module, helper or artifact is read from the source checkout.
+"""
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import sync_playwright
+
+from project_sdk import NotesProject, require, until
+
+
+class Project(NotesProject):
+    def __init__(self, args, temp, browser):
+        self.browser = browser
+        super().__init__(args, temp, "web", [
+            "bin/cavetto-web-bridge", "bin/cavetto-dev", "pkg/cavetto_spidermonkey.wasm",
+            "pkg/cavetto_gpui_web_host_bg.wasm", "pkg/cavetto_gpui_web_host.js",
+            "platforms/web/cavetto-web-runtime.html", "platforms/web/cavetto-web-runtime.js",
+            "platforms/web/cavetto-spidermonkey.js", "platforms/web/cavetto-spidermonkey-worker.js",
+        ], {"browser": browser.version})
+
+    def state(self):
+        with urlopen(self.url + "bridge/state", timeout=8) as response:
+            data = json.load(response)
+        require(not data["hostErrors"], str(data["hostErrors"])[:500])
+        return data
+
+    def wait_page(self, previous=None):
+        def painted():
+            state = self.state()
+            reports = state.get("browserReports") or {}
+            if (reports.get("pageBootId") != previous and reports.get("workerBooted")
+                    and state["nodeCount"] and state["frameSeq"] and state["sceneRevision"]):
+                return state
+            return None
+
+        ready = until(painted, "the painted app", timeout=100)
+        proof = ready["browserReports"]["spiderMonkeyProof"]
+        require(proof["instances"] == 1, str(proof))
+        # Polling the loopback bridge does not pump Playwright's transport.
+        # Check the rendered page before inspecting its Worker notifications.
+        require(self.page.evaluate("crossOriginIsolated && document.querySelector('canvas')?.width > 0"),
+                "missing isolated Web canvas")
+        workers = [worker.url for worker in self.page.workers]
+        require(len(workers) == 1 and workers[0].endswith("/cavetto-spidermonkey-worker.js"),
+                f"unexpected live Workers {workers}")
+        self.node("save-note")
+        return ready
+
+    def check_boundaries(self):
+        raw = self.ready.read_text()
+        require(not self.ready.stat().st_mode & 0o077, "descriptor readable by other users")
+        for key in ("token", "credential", "password", "projectTicket"):
+            require(key.lower() not in raw.lower(), "secret exposed in descriptor")
+        rejected = {}
+        for name in ("bridge/source", "bridge/poll", "bridge/project/storage", "bridge/reload",
+                     "bridge/queue-cmd", "cavetto.json", "dist/app.debug.js"):
+            post = name in ("bridge/project/storage", "bridge/reload", "bridge/queue-cmd")
+            request = Request(self.url + name, data=b"{}" if post else None,
+                              headers={"Content-Type": "application/json"})
+            try:
+                with urlopen(request, timeout=5):
+                    raise AssertionError(f"unexpected unauthenticated access to {name}")
+            except HTTPError as error:
+                expected = 403 if name.startswith("bridge/") else 404
+                require(error.code == expected, f"expected {expected} at {name}, got {error.code}")
+                rejected[name] = error.code
+        self.record("access-control", rejected=rejected)
+
+    @contextmanager
+    def start(self, watch):
+        args = [self.root / "node_modules/.bin/cavetto-app", "dev", "--web"]
+        if not watch:
+            args.append("--no-watch")
+        self.log = self.temp / ("watch.log" if watch else "restart.log")
+        context = self.browser.new_context(viewport={"width": 1120, "height": 720})
+        self.page = context.new_page()
+        self.page.on("pageerror", lambda error: self.record("browser-error", error=str(error)[:300]))
+        self.page.on("console", lambda message: print(message.text[:300]) if message.type == "error" else None)
+        with self.log.open("w") as log:
+            process = subprocess.Popen(args, env=self.env, cwd=self.root, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            until(lambda: process.poll() is not None or self.ready.exists(), "Web Preview descriptor", timeout=180)
+            require(process.poll() is None, "Web Preview exited before startup")
+            self.url = json.loads(self.ready.read_text())["preview_url"]
+            require(self.url.startswith("http://127.0.0.1:"), "unexpected preview origin")
+            self.check_boundaries()
+            self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+            state = self.wait_page()
+            self.record("started", watch=watch, proof=state["browserReports"]["spiderMonkeyProof"],
+                        generation=state["generation"], frame=state["frameSeq"])
+            yield
+        except Exception as error:
+            self.record("failed", error=type(error).__name__, exit_status=process.poll())
+            if not self.page.is_closed():
+                self.page.screenshot(path=self.output / "failure.png", timeout=15000)
+            # The readiness line includes process details. Keep it out of evidence.
+            lines = [line for line in self.log.read_text().splitlines() if not line.startswith("CAVETTO_")]
+            print("\n".join(lines[-18:]), flush=True)
+            raise
+        finally:
+            context.close()
+            if process.poll() is None:
+                process.send_signal(signal.SIGTERM)
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        require(not self.ready.exists(), "stale Web Preview descriptor after normal stop")
+
+    def pointer(self, public_id):
+        bounds = self.node(public_id)["bounds"]
+        canvas = self.page.locator("canvas").first.bounding_box()
+        require(canvas is not None, "missing canvas")
+        x = canvas["x"] + bounds["x"] + 0.5 * bounds["width"]
+        y = canvas["y"] + bounds["y"] + 0.5 * bounds["height"]
+        actual = self.page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.tagName", [x, y])
+        require(actual == "CANVAS", f"{public_id} covered by {actual} at {x},{y}")
+        self.page.mouse.click(x, y)
+
+    def expect_value(self, text):
+        def matches():
+            self.state()
+            item = self.query("note-input")
+            return item and item.get("value") == text
+        until(matches, "complete text accepted by the application", timeout=25)
+
+    def next_generation(self, previous):
+        until(lambda: self.state()["generation"] == previous + 1, "a single generation change")
+        self.node("save-note")
+        self.check_map()
+        self.record("reloaded", generation=previous + 1)
+
+    def reload_button(self, *, busy=False):
+        before = self.state()["generation"]
+        self.page.locator("#cavetto-hud-pill").click()
+        with self.page.expect_response(lambda res: res.url == self.url + "bridge/reload", timeout=50000) as reply:
+            self.page.locator("#cavetto-hud-reload").click()
+        require(reply.value.status == 200, "reload button did not reach runtime control")
+        self.page.wait_for_function("!document.getElementById('cavetto-hud-reload').disabled")
+        self.page.locator("#cavetto-hud-pill").click()
+        if busy:
+            banner = self.page.locator("#cavetto-host-error-banner.visible")
+            banner.wait_for()
+            require("lease" in banner.inner_text().lower(), "lease refusal had no explanation")
+            require(self.state()["generation"] == before, "button took over a live controller")
+            self.page.locator("#cavetto-host-error-dismiss").click()
+            self.record("button-respected-lease", generation=before)
+        else:
+            self.next_generation(before)
+            self.record("button-reloaded", generation=before + 1)
+
+    def scenario(self):
+        text = "Cavetto-42"
+        native = self.ready.with_name("native-runtime-ready.json")
+        native.parent.mkdir(mode=0o700, exist_ok=True)
+        native.write_text("owned by another launcher")
+        config = self.root / "cavetto.json"
+        original = config.read_text()
+        with self.start(True):
+            self.status("No saved note")
+            self.check_map()
+            self.check_map("note-input")
+            self.check_map("note-status")
+            self.pointer("note-input")
+            self.page.keyboard.type(text, delay=12)
+            self.status("Unsaved changes")
+            self.expect_value(text)
+            self.page.keyboard.insert_text(" 笔记")
+            text += " 笔记"
+            self.expect_value(text)
+            self.record("typed", fast_keys=10, unicode_insert=True)
+            self.pointer("save-note")
+            self.status("Saved")
+            self.page.screenshot(path=self.output / "saved.png")
+            first = self.state()
+            self.page.reload(wait_until="domcontentloaded", timeout=90000)
+            refreshed = self.wait_page(first["browserReports"]["pageBootId"])
+            require(refreshed["frameSeq"] > first["frameSeq"], "frame sequence moved backwards")
+            self.status("Restored")
+            require(self.node("note-input")["value"] == text, "refresh lost persisted text")
+            self.record("saved-and-restored", length=len(text))
+            generation = refreshed["generation"]
+            previous = self.source.read_text()
+            self.source.write_text(previous + "\nconst broken: = ;\n")
+            until(lambda: "Debug build failed" in self.log.read_text(), "rejected compilation")
+            self.status("Restored")
+            require(self.state()["generation"] == generation, "failed build replaced a running VM")
+            self.record("build-rejected", generation=generation)
+            updated = previous.replace('"Restored"', '"Restored v2"')
+            require(updated != previous, "unknown notes template")
+            self.source.write_text(updated)
+            self.next_generation(generation)
+            self.status("Restored v2")
+            config.write_text(json.dumps({**json.loads(original), "permissions":[]}))
+            self.next_generation(generation + 1)
+            self.status("Storage unavailable")
+            self.record("storage-declaration-removed", message=self.node("note-status")["name"])
+            config.write_text(original)
+            self.next_generation(generation + 2)
+            self.status("Restored v2")
+            require(self.node("note-input")["value"] == text, "permission change lost persisted data")
+        with self.start(False):
+            self.status("Restored v2")
+            require(self.node("note-input")["value"] == text, "host restart lost persisted data")
+            self.record("restarted")
+            self.reload_button()
+            self.status("Restored v2")
+            require(self.node("note-input")["value"] == text, "HUD reload lost persisted data")
+        with self.start(False):
+            self.status("Restored v2")
+            generation = self.state()["generation"]
+            self.control("acquire", "--ttl-secs", "60")
+            self.reload_button(busy=True)
+            mapping = Path(str(self.bundle) + ".map")
+            mapping.write_text("{}")
+            problem = self.control("app", "reload", rejected=True)
+            require(self.state()["generation"] == generation, "invalid map replaced a running VM")
+            self.status("Restored v2")
+            self.record("stale-map-rejected", reason=str(problem)[:300])
+            self.source.write_text(updated.replace('"Restored v2"', '"Restored v3"'))
+            self.run(["npm", "run", "build", "--", "--profile=debug"])
+            self.control("acquire", "--ttl-secs", "60")
+            self.control("app", "update-reload", "--source-file", self.bundle)
+            self.next_generation(generation)
+            self.status("Restored v3")
+            self.page.screenshot(path=self.output / "updated.png")
+        require(native.read_text() == "owned by another launcher", "Web launch modified native descriptor")
+        # Reuse the same user, SDK installation and application ID at a
+        # second project path. It must not see the first project's note.
+        self.root = shutil.copytree(self.root, self.temp / "copy", symlinks=True,
+                                    ignore=shutil.ignore_patterns(".cavetto"))
+        self.ready = self.root / ".cavetto/web-runtime-ready.json"
+        self.source = self.root / "src/main.tsx"
+        self.bundle = self.root / "dist/app.debug.js"
+        with self.start(False):
+            self.status("No saved note")
+            self.expect_value("")
+            self.record("project-isolation", separate_workspace=True, native_preserved=True)
+        self.record("passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sdk", type=Path, required=True)
+    parser.add_argument("--dev-home", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--executable", help="installed Chromium executable")
+    parser.add_argument("--offline", action="store_true", help="require cached npm packages")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="cavetto-browser-") as scratch, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.executable, args=["--enable-unsafe-swiftshader"])
+        try:
+            Project(args, Path(scratch), browser).scenario()
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

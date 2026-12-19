@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Drive browser file import, split Shell switching and recovery in Web Preview.
+
+The input feed must contain at least two articles. The test uses a disposable
+browser context. Fault injection is isolated from normal product operations and
+repairs restore only the original bytes or objects captured from the running app.
+"""
+import hashlib
+import time
+
+from web_canvas import Canvas, canvas_parser, run_canvas
+
+
+# State changes are only for recovery testing. The saved board and book index
+# come from real actions. They are never synthesized by the test.
+LIBRARY = """
+async ({action, value}) => {
+    const {openLibrary} = await import("/platforms/web/cavetto-foundation.js");
+    const library = await openLibrary();
+    try {
+        if (action === "read") {
+            const path = "Imports/笔记.txt";
+            const bytes = await library.readHome(path);
+            const candidates = await library.scanHome(["txt"], 32 * 1024 * 1024);
+            const digest = await crypto.subtle.digest("SHA-256", bytes);
+            return {files:await library.list(), candidates,
+                    sha256:Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,"0")).join("")};
+        }
+        if (action === "indexes") return {
+            board:await library.read("board.json", null), books:await library.read("books.json", null)
+        };
+        if (action === "write") {
+            await library.store("board.json", value.board);
+            await library.store("books.json", value.books);
+        }
+    } finally {
+        library.close?.();
+    }
+}
+"""
+
+
+def drive(options, browser, *, host, cli, boots, **_):
+    canvas = Canvas(options, browser, cli, boots)
+    node, click = canvas.node, canvas.click
+    invalid = {"board": ["not-an-article-id"], "books": {"shelf": "damaged"}}
+    contents = "Cavetto\n这是一次真实文件导入。".encode()
+    file = {"name": "笔记.txt", "mimeType": "text/plain", "buffer": contents}
+
+    def library(action, value=None):
+        return canvas.page.evaluate(LIBRARY, {"action": action, "value": value})
+
+    def check_boot():
+        assert boots[-1]["storage"] == options.storage
+        assert len(canvas.page.workers) == 8
+        assert canvas.page.evaluate("crossOriginIsolated")
+        assert canvas.page.evaluate("""() => {
+            const hud = document.querySelector("#cavetto-preview-hud").getBoundingClientRect();
+            const app = document.querySelector("canvas").getBoundingClientRect();
+            return hud.bottom <= app.top && app.bottom <= innerHeight + 1;
+        }"""), "Preview controls overlap the application"
+        assert canvas.page.evaluate("""async () => {
+            const reload = await fetch("/bridge/reload", {
+                method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"
+            });
+            return [reload.status, (await fetch("/bridge/poll")).status];
+        }""") == [403, 403]
+
+    with host():
+        check_boot()
+        started = time.monotonic()
+        first = node("article-title")[0]["name"]
+        second = click("article-next", "article-title")["name"]
+        assert first and second and first != second, "Use a feed with two distinct titles"
+        click("collect", "board-title", second)
+        click("nav-files", "files-import")
+        assert not canvas.read("files-open-home")
+        click("files-import", "files-import-status", "Imported", files=file)
+        node("file-list", "Imports/笔记.txt")
+        click("files-import", "files-import-status", "Already exists", files={**file, "buffer": b"changed"})
+        click("files-import", "files-import-status", "Unsupported", files={**file, "name": "ignored.exe"})
+        click("files-import", "files-import-status", "nonempty", files={**file, "buffer": b""})
+        click("files-import", "files-import-status", "cancelled", files=[])
+        observed = library("read")
+        assert observed["files"] == observed["candidates"] == ["Imports/笔记.txt"], observed
+        assert observed["sha256"] == hashlib.sha256(contents).hexdigest()
+        canvas.report["import"] = observed
+        canvas.snapshot("files")
+        click("nav-books", "book-candidate", "笔记.txt")
+        click("book-import", "book-passage", "Cavetto")
+        click("book-page-next", "book-passage", "真实文件导入")
+        click("book-bookmark", "book-bookmark", "Remove bookmark")
+        click("nav-reader", "article-title", second)
+        # Exercise the separate skin's own deadline after the original boot
+        # deadline has elapsed, even on a fast machine.
+        remaining_ms = 31000 - int(1000 * (time.monotonic() - started))
+        if remaining_ms > 0:
+            canvas.page.wait_for_timeout(remaining_ms)
+        canvas.report["firstSwitchAfterMs"] = round(1000 * (time.monotonic() - started))
+        click("skin-deck", "skin-badge", "Cavetto Deck")
+        node("aux-surface")
+        node("board-title", second)
+        node("article-title", second)
+        canvas.snapshot("split")
+        click("skin-switch", "skin-deck", "Split deck")
+        assert not canvas.read("aux-surface")
+        node("article-title", second)
+        click("skin-deck", "skin-badge", "Cavetto Deck")
+        node("aux-surface")
+
+    with host():
+        check_boot()
+        node("skin-badge", "Cavetto Deck")
+        node("aux-surface")
+        node("board-title", second)
+        node("article-title", first)
+        click("article-resume", "article-title", second)
+        click("skin-switch", "skin-deck", "Split deck")
+        click("nav-books", "book-passage", "真实文件导入")
+        node("book-bookmark", "Remove bookmark")
+        assert library("read") == observed
+        saved = library("indexes")
+        assert len(saved["board"]) == 1 and len(saved["books"]["shelf"]) == 1
+        canvas.snapshot("restored")
+        library("write", invalid)
+
+    with host():
+        check_boot()
+        node("nav-books", "Retry Books")
+        click("nav-books", "shell-status", "Restore the index")
+        click("nav-board", "board-unavailable")
+        click("board-retry", "shell-status", "Board unavailable")
+        click("nav-reader", "article-title", first)
+        click("collect", "board-unavailable")
+        assert library("indexes") == invalid
+        assert library("read") == observed
+        canvas.snapshot("isolated")
+        library("write", saved)
+        click("board-retry", "board-title", second)
+        click("nav-books", "book-passage", "真实文件导入")
+        node("book-bookmark", "Remove bookmark")
+        assert library("indexes") == saved
+        assert library("read") == observed
+        canvas.snapshot("repaired")
+        canvas.report["recovery"] = {"preservedMalformed": True, "restored": ["board", "books"]}
+        assert not canvas.page.evaluate("async () => (await (await fetch('/bridge/state')).json()).hostErrors")
+    canvas.finish("WEB_FOUNDATION_PASS")
+
+
+if __name__ == "__main__":
+    run_canvas(canvas_parser(__doc__, "tests/fixtures/foundation.xml").parse_args(), drive)
