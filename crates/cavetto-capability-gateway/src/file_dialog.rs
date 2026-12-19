@@ -1,0 +1,309 @@
+//! Spec: docs/specs/capability-and-platform.md (CTR-PLATFORM-NATIVE-API)
+//! Host-only one-shot dialogs. No path from an application enters the chooser.
+//! An OS response is scoped to one gateway and must pass admission again.
+use crate::AppGateway;
+use std::{
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc},
+    thread::JoinHandle,
+};
+use tokio::sync::oneshot;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileDialogSupport {
+    pub select_file: bool,
+    pub open_folder: bool,
+}
+
+#[derive(Debug)]
+pub enum FileDialogResult {
+    Selected(PathBuf),
+    Opened,
+    Cancelled,
+}
+
+/// Files requested by the trusted installer. Never accepted from application JS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallationFile {
+    Package,
+    PublisherKey,
+}
+
+enum DialogOwner {
+    Application(Arc<()>),
+    Installer(InstallationFile),
+}
+
+/// Drop to cancel. Never forward this object or a selected OS path to JS.
+pub struct FileDialog {
+    owner: DialogOwner,
+    selected: bool,
+    response: mpsc::Receiver<Result<FileDialogResult, String>>,
+    cancel: Option<oneshot::Sender<()>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Drop for FileDialog {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            let _ = cancel.send(());
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl FileDialog {
+    /// Open a local path supplied by a trusted native file dialog. Callers
+    /// still enforce their own allowed roots, file types and byte limits.
+    ///
+    /// # Errors
+    /// Rejects non-regular files, aliases and unsupported host platforms.
+    pub fn open_selected(path: &Path) -> Result<std::fs::File, String> {
+        platform::open_selected(path)
+    }
+
+    /// Whether the host OS can be asked to choose a local installation file.
+    #[must_use]
+    pub fn can_select_for_installation() -> bool {
+        platform::support().select_file
+    }
+
+    /// Prompt from the trusted installation UI, outside any app session.
+    ///
+    /// # Errors
+    /// The OS has no native chooser or the worker could not start.
+    pub fn select_for_installation(kind: InstallationFile) -> Result<Self, String> {
+        if !Self::can_select_for_installation() {
+            return Err("installation file chooser unavailable".into());
+        }
+        platform::start(DialogOwner::Installer(kind), None)
+    }
+
+    /// Resolve the trusted prompt's purpose without using any application data.
+    #[must_use]
+    pub fn installation_kind(&self) -> Option<InstallationFile> {
+        match self.owner {
+            DialogOwner::Installer(kind) => Some(kind),
+            DialogOwner::Application(_) => None,
+        }
+    }
+
+    /// Poll a trusted installation prompt exactly once per response.
+    /// The installer must validate the selected file before opening it.
+    ///
+    /// # Errors
+    /// Rejects application dialogs, disconnected workers and platform errors.
+    pub fn poll_for_installation(&mut self) -> Result<Option<FileDialogResult>, String> {
+        if self.installation_kind().is_none() {
+            return Err("not an installation dialog".into());
+        }
+        self.try_response()
+    }
+
+    fn app_lease(&self) -> Result<&Arc<()>, String> {
+        match &self.owner {
+            DialogOwner::Application(lease) => Ok(lease),
+            DialogOwner::Installer(_) => Err("foreign file dialog".into()),
+        }
+    }
+
+    fn try_response(&mut self) -> Result<Option<FileDialogResult>, String> {
+        match self.response.try_recv() {
+            Ok(result) => result.map(Some),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err("file dialog unavailable".into()),
+        }
+    }
+}
+
+impl AppGateway {
+    /// Query available, authorized platform entry points without prompting.
+    ///
+    /// # Errors
+    /// Rejects stale generations and denied, revoked or unavailable pickers.
+    pub fn file_dialog_support(&self, generation: &str) -> Result<FileDialogSupport, String> {
+        self.file_dialog_lease(generation)?;
+        Ok(platform::support())
+    }
+
+    /// Prompt for one regular file. Only the OS can provide a selection.
+    ///
+    /// # Errors
+    /// Returns an error if admission, the platform or startup is unavailable.
+    pub fn select_file(&self, generation: &str) -> Result<FileDialog, String> {
+        let lease = self.file_dialog_lease(generation)?;
+        if !platform::support().select_file {
+            return Err("file chooser unavailable".into());
+        }
+        platform::start(DialogOwner::Application(lease), None)
+    }
+
+    /// Reveal a directory chosen by the trusted Host. The caller must confine
+    /// this path to its own authenticated user library before calling.
+    ///
+    /// # Errors
+    /// Rejects missing, redirected or relative directories and invalid callers.
+    pub fn open_folder(&self, generation: &str, dir: &Path) -> Result<FileDialog, String> {
+        let lease = self.file_dialog_lease(generation)?;
+        if !platform::support().open_folder {
+            return Err("folder opener unavailable".into());
+        }
+        if !dir.is_absolute() || !dir.is_dir() || !dir.canonicalize().is_ok_and(|p| p == dir) {
+            return Err("invalid library directory".into());
+        }
+        platform::start(DialogOwner::Application(lease), Some(dir.to_owned()))
+    }
+
+    /// Receive a single result on the host thread. A stale, revoked or foreign
+    /// request does not yield a path, even after the user selected the file.
+    ///
+    /// # Errors
+    /// Rejects a denied selection or an unavailable worker.
+    pub fn poll_file_dialog(
+        &self,
+        generation: &str,
+        dialog: &mut FileDialog,
+    ) -> Result<Option<FileDialogResult>, String> {
+        self.check_file_selection(generation, dialog)?;
+        let response = dialog.try_response()?;
+        if let Some(FileDialogResult::Selected(path)) = &response {
+            self.picked_file(generation, path)?;
+            self.check_file_selection(generation, dialog)?;
+            dialog.selected = true;
+        }
+        Ok(response)
+    }
+
+    /// Check a pending dialog without granting access or issuing a prompt.
+    ///
+    /// # Errors
+    /// No result can be reused after revocation, even if access was re-granted.
+    pub fn check_file_selection(
+        &self,
+        generation: &str,
+        dialog: &FileDialog,
+    ) -> Result<(), String> {
+        self.under_dialog_lease(generation, dialog.app_lease()?, || Ok(()))
+    }
+
+    /// Consume one selection under the original authorization. Invoke only
+    /// the final atomic publication here. Do not re-enter this gateway.
+    ///
+    /// # Errors
+    /// Rejects retired, foreign or unconfirmed requests and publication errors.
+    pub fn commit_file_selection<T>(
+        &self,
+        generation: &str,
+        dialog: &mut FileDialog,
+        publish: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !std::mem::take(&mut dialog.selected) {
+            return Err("no pending file selection".into());
+        }
+        self.under_dialog_lease(generation, dialog.app_lease()?, publish)
+    }
+}
+
+#[cfg(not(all(target_os = "linux", feature = "linux-file-portal")))]
+mod platform {
+    use super::*;
+
+    pub(super) fn support() -> FileDialogSupport {
+        FileDialogSupport::default()
+    }
+
+    pub(super) fn open_selected(_: &Path) -> Result<std::fs::File, String> {
+        Err("native file dialogs unsupported".into())
+    }
+
+    pub(super) fn start(_: DialogOwner, _: Option<PathBuf>) -> Result<FileDialog, String> {
+        Err("native file dialogs unsupported".into())
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "linux-file-portal"))]
+#[path = "file_dialog_linux.rs"]
+mod platform;
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::GrantScope;
+
+    fn dialog(owner: DialogOwner) -> FileDialog {
+        let (send, response) = mpsc::channel();
+        send.send(Ok(FileDialogResult::Selected(
+            Path::new("/tmp/selected.txt").into(),
+        )))
+        .unwrap();
+        FileDialog {
+            owner,
+            selected: false,
+            response,
+            cancel: None,
+            worker: None,
+        }
+    }
+
+    fn prompt(gateway: &AppGateway) -> FileDialog {
+        dialog(DialogOwner::Application(
+            gateway.file_dialog_lease("g").unwrap(),
+        ))
+    }
+
+    #[test]
+    fn trusted_prompts_and_app_selections_are_not_interchangeable() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppGateway::session(dir.path().join("app"), "g").unwrap();
+        let other = AppGateway::session(dir.path().join("other"), "g").unwrap();
+        let mut installer = dialog(DialogOwner::Installer(InstallationFile::PublisherKey));
+        assert!(app.poll_file_dialog("g", &mut installer).is_err());
+        assert_eq!(
+            installer.installation_kind(),
+            Some(InstallationFile::PublisherKey)
+        );
+        assert!(matches!(
+            installer.poll_for_installation(),
+            Ok(Some(FileDialogResult::Selected(_)))
+        ));
+        let mut selection = prompt(&app);
+        assert!(selection.poll_for_installation().is_err());
+        assert!(other.poll_file_dialog("g", &mut selection).is_err());
+        assert!(app.poll_file_dialog("old", &mut selection).is_err());
+        assert!(app
+            .commit_file_selection::<()>("g", &mut selection, || panic!("no result"))
+            .is_err());
+        assert!(matches!(
+            app.poll_file_dialog("g", &mut selection),
+            Ok(Some(FileDialogResult::Selected(_)))
+        ));
+        app.commit_file_selection::<()>("g", &mut selection, || Ok(()))
+            .unwrap();
+        assert!(app
+            .commit_file_selection::<()>("g", &mut selection, || panic!("replay"))
+            .is_err());
+    }
+
+    #[test]
+    fn neither_polled_nor_pending_results_survive_revocation_and_regrant() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppGateway::session(dir.path().to_path_buf(), "g").unwrap();
+        let mut pending = prompt(&app);
+        let mut polled = prompt(&app);
+        app.poll_file_dialog("g", &mut polled).unwrap();
+        app.revoke("g", "file.picker").unwrap();
+        assert!(app.file_dialog_support("g").is_err());
+        app.grant("g", "file.picker", GrantScope::Session).unwrap();
+        assert!(app.poll_file_dialog("g", &mut pending).is_err());
+        assert!(app
+            .commit_file_selection::<()>("g", &mut polled, || panic!("revoked"))
+            .is_err());
+        let mut next = prompt(&app);
+        app.set_os_denied("g", "file.picker", true).unwrap();
+        assert!(app.poll_file_dialog("g", &mut next).is_err());
+        app.shutdown();
+        assert!(app.file_dialog_support("g").is_err());
+    }
+}

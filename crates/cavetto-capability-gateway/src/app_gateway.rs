@@ -41,6 +41,8 @@ impl Drop for FileLock {
 struct State {
     resources: BTreeMap<String, BTreeMap<String, Box<dyn Send>>>,
     os_denied: BTreeSet<String>,
+    // Rotated on withdrawal. A later re-grant cannot revive a stale OS prompt.
+    picker_lease: Arc<()>,
     // Release the installation lock only after dropping its resources.
     installation: Option<FileLock>,
     closed: bool,
@@ -158,6 +160,7 @@ impl AppGateway {
             state: Mutex::new(State {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
+                picker_lease: Arc::new(()),
                 installation,
                 closed: false,
             }),
@@ -209,6 +212,33 @@ impl AppGateway {
     ) -> Result<crate::HttpResponseData, String> {
         let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
         self.network.execute_guarded(&self.ctx, spec, admission)
+    }
+
+    // The system chooser may itself obtain one-shot consent. A recorded
+    // denial, revocation or unavailable capability must block even that UI.
+    pub(crate) fn file_dialog_lease(&self, generation: &str) -> Result<Arc<()>, String> {
+        let state = self.admitted(generation, "file.picker")?;
+        let decision = self
+            .permissions
+            .evaluate(&self.ctx, "file.picker", None, None, false);
+        if decision.allowed || decision.state == crate::PermissionState::PromptRequired {
+            Ok(state.picker_lease.clone())
+        } else {
+            Err("file selection denied".into())
+        }
+    }
+
+    pub(crate) fn under_dialog_lease<T>(
+        &self,
+        generation: &str,
+        lease: &Arc<()>,
+        action: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let state = self.admitted(generation, "file.picker")?;
+        if !Arc::ptr_eq(lease, &state.picker_lease) {
+            return Err("foreign or retired file selection".into());
+        }
+        action()
     }
 
     /// Confirm a single Host-supplied selection. This does not open a file
@@ -294,6 +324,9 @@ impl AppGateway {
             .permissions
             .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation")
             .map_err(|error| error.to_string());
+        if capability == "file.picker" {
+            state.picker_lease = Arc::new(());
+        }
         let retired = state.resources.remove(capability);
         if let Some(released) = &retired {
             for id in released.keys() {
