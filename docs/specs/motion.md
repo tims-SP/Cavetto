@@ -4,9 +4,9 @@
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-gpui-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-runtime`（L5 检查/时钟控制/评估）。
+- **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-rune-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-runtime`（L5 检查/时钟控制/评估）。
 - **必须联检的邻居**：
-  - 改属性通道或渲染变换 → 必须联检 [Scene & Host](scene-and-host.md) 与 [GPUI 后端规范](gpui-backend.md)（确保物理像素/合成与命中测试同帧对齐）。
+  - 改属性通道或渲染变换 → 必须联检 [Scene & Host](scene-and-host.md) 与 [Rune 后端规范](rune-backend.md)（确保物理像素/合成与命中测试同帧对齐）。
   - 改时钟/采样/快照格式 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（虚拟时钟确定性与 [`MotionTrace`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)/[`PresentationSnapshot`](../../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 关联）。
   - 视觉令牌定义 → 见 [Design System Motion](../design-system/MOTION.md)。
 - **核心代码符号**：[`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock)、[`PresentationProxy`](../../crates/cavetto-motion/src/domain.rs::PresentationProxy)、[`MotionIdentity`](../../crates/cavetto-motion/src/graph.rs::MotionIdentity)、[`PropertyMixer`](../../crates/cavetto-motion/src/mixer.rs::PropertyMixer)、[`step_analytical_spring`](../../crates/cavetto-motion/src/solver.rs::step_analytical_spring)、[`MotionGraphView`](../../crates/cavetto-motion/src/inspector.rs::MotionGraphView)、[`MotionGroup`](../../packages/ui-kit/solid/motion.tsx#MotionGroup)、[`SharedElement`](../../packages/ui-kit/solid/motion.tsx#SharedElement)。
@@ -15,7 +15,7 @@
 
 ## 1. 三分离模型与所有权硬约束
 
-1. **三棵分离的场景/数据边界**：应用框架声明 `MotionDescriptor` / `MotionIR`（语义意图），`cavetto-motion` 拥有运行时轨道状态（[`MotionSnapshot`](../../crates/cavetto-motion/src/inspector.rs::MotionSnapshot) / `MotionGraphView`），`cavetto-gpui-host-renderer` 拥有混合后的真实帧呈现（`PresentationSnapshot`）。**预期规则（[`MotionSpec`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)）绝不能复用被测对象自身作为通过证明**。
+1. **三棵分离的场景/数据边界**：应用框架声明 `MotionDescriptor` / `MotionIR`（语义意图），`cavetto-motion` 拥有运行时轨道状态（[`MotionSnapshot`](../../crates/cavetto-motion/src/inspector.rs::MotionSnapshot) / `MotionGraphView`），`cavetto-rune-host-renderer` 将求解结果（`PresentationSnapshot`）映射到实际绘制。绘制回调与系统呈现时间分别记录。**预期规则（[`MotionSpec`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)）绝不能复用被测对象自身作为通过证明**。
 2. **不每帧往返 JS**：实时动画由 Host 在渲染帧中直接驱动 [`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock) 与求解器（解析弹簧/缓动/惯性衰减）逐帧采样；JS 只在声明、打断、手势接管或终态提交时参与。
 3. **稳定身份**：动效目标使用[代次](runtime-and-core.md)安全的 `MotionIdentity`（含应用 `generation`、稳定公共 ID、源映射位置），禁止跨代次裸用内部数字 `node_id`。
 

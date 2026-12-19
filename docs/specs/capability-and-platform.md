@@ -1,15 +1,15 @@
 # Capability、Gateway 与平台集成规范
 
-> **Status:** 现行架构与契约（合并原 `PLATFORM_NATIVE_API_DESIGN`、`PLATFORM_INTEGRATION_ARCHITECTURE`、`NETWORK_GATEWAY_DESIGN`、`PLATFORM_CAPABILITY_INVENTORY`、`ANDROID_GPUI_PORTING`；对应 `CTR-PLATFORM-NATIVE-API`、`CTR-PLATFORM-INTEGRATION-ARCH`、`CTR-NETWORK-GATEWAY`）。
+> **Status:** 现行架构与契约（合并原 `PLATFORM_NATIVE_API_DESIGN`、`PLATFORM_INTEGRATION_ARCHITECTURE`、`NETWORK_GATEWAY_DESIGN`、`PLATFORM_CAPABILITY_INVENTORY`；对应 `CTR-PLATFORM-NATIVE-API`、`CTR-PLATFORM-INTEGRATION-ARCH`、`CTR-NETWORK-GATEWAY`）。
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-platform-core`（L1 平台无关状态模型/环境快照）、`cavetto-capability-gateway`（L2 注册表、动态权限引擎、网络网关）、[`cavetto-gpui-android-backend`](gpui-backend.md)（L4 Android [GPUI](gpui-backend.md) 适配）。
+- **分层归属**：`cavetto-platform-core`（L1 平台无关状态模型/环境快照）、`cavetto-capability-gateway`（L2 注册表、动态权限引擎、网络网关）、[`cavetto-rune-host-renderer`](rune-backend.md)（L4 绘制、输入与观测适配）。
 - **必须联检的邻居**：
   - 改授权作用域、[`AppLifecyclePhase`](../../crates/cavetto-capability-gateway/src/permission.rs::AppLifecyclePhase) 或撤销逻辑 → 必须联检 [Runtime & Core](runtime-and-core.md)（[`SourceGeneration`](../../crates/cavetto-core/src/execution.rs::SourceGeneration) 与安装 epoch）。
   - 改权限/网络审计事件 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（[`EvidenceRecordEnvelope`](../../crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope) 脱敏记录）。
   - 改测试覆盖（`D4` Stub/Fake/Fault）→ 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（明确干预来源，不得伪装为真实 OS 许可）。
-- **核心代码符号**：[`AppGateway`](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway)、[`NetworkGateway`](../../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway)、[`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState)、[`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)、[`DomainCapabilityProvider`](../../crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider)、[`EnvironmentService`](../../crates/cavetto-platform-core/src/environment.rs::EnvironmentService)、[`HostLifecyclePhase`](../../crates/cavetto-platform-core/src/environment.rs::HostLifecyclePhase)、[`AndroidDispatcher`](../../crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher)。
+- **核心代码符号**：[`AppGateway`](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway)、[`NetworkGateway`](../../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway)、[`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState)、[`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)、[`DomainCapabilityProvider`](../../crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider)、[`EnvironmentService`](../../crates/cavetto-platform-core/src/environment.rs::EnvironmentService)、[`HostLifecyclePhase`](../../crates/cavetto-platform-core/src/environment.rs::HostLifecyclePhase)。
 
 ---
 
@@ -45,6 +45,6 @@
 
 ---
 
-## 4. Android GPUI 后端集成边界
+## 4. Android 宿主边界
 
-- `crates/cavetto-gpui-android-backend` 基于固定 Zed [`v1.30.2`](gpui-backend.md) 与 `tools/patch_zed_android.py` 实现 `gpui::Platform` 边界，采用上游 `gpui_wgpu`（Vulkan 优先、GLES 回退），在 `cavetto-dev-host-android`（L6）接线；历史 `gpui-mobile` 路线已废弃。真机 ARM64 Vulkan/GLES 切换、Activity 生命周期与 IME 仍与 AVD 模拟器严格区分验收。
+[`cavetto-dev-host-android`](../../crates/cavetto-dev-host-android) 在 L6 组装 Activity 生命周期和 [Rune 后端](rune-backend.md)。应用不得直接访问平台窗口或从设备能力推断权限。Vulkan、无 Vulkan、触摸、IME、旋转、前后台切换和异常恢复分别验收。模拟器记录不代表 ARM64 真机已通过，无可用图形路径时须明确报告。当前设备覆盖见 [交付队列](../product/catalog.json)。

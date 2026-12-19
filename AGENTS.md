@@ -18,15 +18,15 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 
 ### 核心执行流与边界不变式
 
-- **界面与输入**。Solid 2 应用在 SpiderMonkey 中生成 Mutation，Rust Scene 按批次原子提交。GPUI Host 采样 Motion、布局、命中、绘制，再把事件送回应用。原生端在线程间共享场景，Web 由 WASI Worker 向主线程提交。改一处几何或时序，要一起核对画面、输入和观测结果。
+- **界面与输入**。Solid 2 应用在 SpiderMonkey 中生成 Mutation，Rust Scene 按批次原子提交。Rune Host 采样 Motion、布局、命中、绘制，再把事件送回应用。原生端在线程间共享场景，Web 由 WASI Worker 向主线程提交。改一处几何或时序，要一起核对画面、输入和观测结果。
 - **能力与数据**。应用经 Capability Gateway 访问 Host Provider。网关按主体、权限、代次和平台可用性裁决，OS 许可不能代替应用授权。System、App Sandbox、Cavetto Home 各有归属，分级卸载保留 Cavetto Home。
-- **依赖与组装**。L1 定义契约与原语，L2 提供宿主服务，L3 的 Core 协调应用，CavettoRuntime 持有宿主会话、观察、控制与调试能力。应用和 Core 只依赖自有契约，不直接依赖引擎与后端。L4 隔离各适配器，L5 负责 CLI、MCP 等接入，L6 组装宿主并按需连接工具。具体依赖见[架构策略](docs/architecture-policy.json)。第三方引擎只用公开 API，唯一受控例外 [EX-GPUI-UPSTREAM](docs/specs/gpui-backend.md) 限 L4，禁止新增补丁脚本。
+- **依赖与组装**。L1 定义契约与原语，L2 提供宿主服务，L3 的 Core 协调应用，CavettoRuntime 持有宿主会话、观察、控制与调试能力。应用和 Core 只依赖自有契约，不直接依赖引擎与后端。L4 隔离各适配器，L5 负责 CLI、MCP 等接入，L6 组装宿主并按需连接工具。具体依赖见[架构策略](docs/architecture-policy.json)。第三方引擎只用公开 API，禁止修改私有实现或新增补丁脚本。依赖与验证边界见 [Rune 后端规范](docs/specs/rune-backend.md)。
 
 ## 项目方向
 
 按各使用方的真实功能、性能、稳定性、跨端兼容与长期维护成本权衡，保护其他应用的默认行为。性能结论以实测为准。
 
-- **原生能力与可替换性**。共享一致的语义与计算，平台差异留在适配层。后端自主渲染、缓存和管理资源，GPUI 不定义通用标准。用户可选择、组合和个性化界面，默认风格不限制第三方。
+- **原生能力与可替换性**。共享一致的语义与计算，平台差异留在适配层。后端自主渲染、缓存和管理资源，Rune 不定义通用标准。用户可选择、组合和个性化界面，默认风格不限制第三方。
 - **Agent 优先，平台与 AI 解耦**。人和 Agent 共用同一套可观察、可控制、可验证的运行时、权限和证据。CLI、MCP 和工具界面只是入口。本体、核心和官方工具不集成模型、推理服务或 Agent 业务逻辑，用户自建 App 不受此限。
 
 [PR #170](https://github.com/tims-SP/Cavetto/pull/170) 记录历史决策与未同步事项。以下是 [#162](https://github.com/tims-SP/Cavetto/pull/162) 的演进方向，实施与验收另查。

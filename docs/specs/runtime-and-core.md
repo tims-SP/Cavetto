@@ -34,7 +34,7 @@
 |---|---|---|
 | SM0–SM2 | 版本钉死、最高风险平台（iOS JITless/WASI Worker）、基准对照 | 同版本构建证据；分离真实引擎执行与合成微基准 |
 | SM3–SM4 | Runtime/Realm 隔离、Promise/中断、无执行 Stencil 编译与缓存命中 | 跨应用拒绝、OOM/超时恢复、缓存损坏重建 |
-| SM5–SM6 | 原生 Debugger API 断点/帧/变量、接入 Solid/Scene/Capability/Motion/Redux | 真实 Host 输入 → JS → 事务型 Scene → [GPUI](gpui-backend.md) 渲染 |
+| SM5–SM6 | 原生 Debugger API 断点/帧/变量、接入 Solid/Scene/Capability/Motion/Redux | 真实 Host 输入 → JS → 事务型 Scene → [Rune](rune-backend.md) 渲染 |
 | SM7 | 六端同 SHA 打包与运行验收、清理旧 Hermes 现役路径 | 六端构建/运行与真实物理设备限制诚实记录 |
 
 ---

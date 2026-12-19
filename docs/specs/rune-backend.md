@@ -1,0 +1,44 @@
+# Cavetto 的 Rune 宿主
+
+本规范对应 `CTR-UI-BACKEND-ARCH`、`CTR-RUNE-UPSTREAM-PLAN`、`FTR-SCN-002`、`FTR-SCN-006` 和 `FTR-PLT-006`。迁移从 `7a5f19c` 开始，依据 [#172](https://github.com/tims-SP/Cavetto/pull/172)。当前处于集成和验证阶段。按 `python3 tools/docs_catalog.py --queue` 查看各项真实验收状态。
+
+## 分层与依赖
+
+[工作区](../../Cargo.toml) 和锁文件统一固定 [anomalyco/rune 的 dbc123fea7ed079d32b496bfdcfea5623bf8735a](https://github.com/anomalyco/rune/tree/dbc123fea7ed079d32b496bfdcfea5623bf8735a)。只调用上游公开 API。升级依赖须评估输入、文本、绘制、CI、许可证及设备支持，禁止私有补丁、并行旧后端和运行时切换开关。
+
+- L1 的 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 提供不可变修订。[UiBackendHost](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost) 定义窗口与截图边界。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 连接应用的 JS 所有者。Core 和应用只依赖产品契约。
+- L4 的 [RuneView](../../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView) 为每个表面维护输入、视口与 [Motion](motion.md) 的消费进度。原生窗口使用 [RuneUiBackend](../../crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend)。[view](../../crates/cavetto-rune-host-renderer/src/lib.rs::view) 把同一 Scene 映射到 Rune 元素。
+- L6 组装 [桌面宿主](../../crates/cavetto-dev-host)、[Web 宿主](../../crates/cavetto-rune-web-host)、移动端与基准入口。浏览器主线程负责 UI，Worker 运行 JavaScript 并提交 Scene，见 [Scene 与 Host](scene-and-host.md)。原生正式程序不连接开发控制服务。
+
+## 渲染和事件
+
+应用代次与节点 ID 共同标识元素。挂载的应用通过 Core 分配的命名空间隔离。输入法预编辑、选区、撤销和焦点由 Rune 管理。已认可的值与未确认的本地编辑独立，重新挂载后不可继承旧输入。普通控件和弹层的行为见 [交互规范](../design-system/INTERACTION_MODEL.md)。
+
+Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不能重复回放。根切换和卸载会回收对应轨道。确定性测试必须显式推进时钟。合成能力以节点实际属性、截图、命中测试和对应设备验证为准。后端不暴露私有模糊算法选择器。
+
+原生输入携带来源 Scene 和代次，事件经过活动挂载核验后才转给 JS。控制请求按已绘制布局解析目标，并走严格修订校验，不产生真实用户授权。应用身份与存储许可仍由 [Core](runtime-and-core.md) 和[能力网关](capability-and-platform.md) 决定。
+
+## 帧和测量
+
+1. JS 操作成功、Scene 发布与构建元素树分别计时。任何一步都不能确认一个可用窗口。
+2. Rune 的 `App::on_frame_drawn` 调用 [frame_drawn](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn)。用 `visit_layout` 观察可见布局，按 `elements` 的键关联真实节点和焦点。几何为窗口逻辑点，另记缩放因子。只记录当前代次，跨修订不能借用后来的输入时序。
+3. `Tx::capture_frame` 取得真实窗口像素。离屏截图由独立 Runtime 绘制，不能用于窗口成功、桌面输入或安装后运行的判定。系统合成器呈现时间不可测时保留空值。见[证据语义](evidence-replay-and-testing.md)。
+4. 正式更新要在有效可见内容和必要控件出现后确认。无窗口、空白帧、代次过期和启动失败必须可恢复。
+
+## 验收与留档
+
+在没有旧源码副本的检出上运行以下检查。完整交付另需正式包、真实交互、用户数据重启恢复及独立开发者流程。
+
+```sh
+python3 tools/verify_rune_dependencies.py
+cargo metadata --locked --format-version 1 > /dev/null
+cargo tree --workspace --target all --locked > /dev/null
+cargo test --locked -p cavetto-scene-mutation -p cavetto-rune-host-renderer
+npm run test:protocol
+npm run test:ts
+python3 tools/docs_catalog.py --check
+```
+
+Linux 验证 X11 与 Wayland、中文字体和输入法、滚动与虚拟列表、缩放、黑白主题切换、点击和动画中命中。Web 分别验证可用及不可用 WebGPU 的实际图形路径。Android 的 Vulkan 可用性、iOS 的输入与生命周期、Windows 和 macOS 的桌面集成需各自实测。模拟器和物理设备分开留档。缺少设备或无法确认覆盖时保留阻塞，不合入主线。
+
+[迁移前目录](https://github.com/tims-SP/Cavetto/pull/172)中的建议与当前验收分开管理。旧版结果留在原文件，回放时使用对应提交的工具。当前版本独立收集验证、基准和截图，保留原 PR、Issue 及历史 ID。
