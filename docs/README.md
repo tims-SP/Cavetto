@@ -25,6 +25,7 @@
 
 ## 3. 产品目录、视觉与非规范目录
 
+- [Cavetto 项目功能树（PR #167 快照）](evidence/CAVETTO_FEATURE_TREE_PR167.zh-CN.md) 按应用和页面列出操作，附组件、MCP 接口、Node.js 兼容台账和功能编号。
 - **产品目录（SSOT）**：[`product/catalog.json`](product/catalog.json)（只读汇总与引用矩阵：[`product/feature-catalog.md`](product/feature-catalog.md) · [`product/README.md`](product/README.md) · [`product/feature-inbox.md`](product/feature-inbox.md)）
 - **品牌、设计与组件体系**：[`brand/`](brand) · [`design-system/`](design-system) · [`ui-kit/`](ui-kit)
 - **非规范目录（不约束现行实现）**：[`rfcs/`](rfcs)（待转正生态/Shell/TV 提案）· [`research/`](research)（研究交接）· [`evidence/`](evidence)（历史验证快照与基线数据）· [`archive/`](archive)（已退役 Hermes 与旧设计归档）
