@@ -1,17 +1,16 @@
-//! Two independent GPUI roots in one test window. Virtual motion time is
+//! Two independent provider roots in one host surface. Virtual motion time is
 //! intentionally separate from elapsed Host time and display timing.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
-use cavetto_foundation_app::{Workspace, BOARD, FEED};
-use cavetto_gpui_host_renderer::{render_scene_tree, HostStateTable};
+use cavetto_foundation_app::{Workspace, BOARD, COLUMNS, FEED};
 use cavetto_motion::*;
+use cavetto_rune_host_renderer::harness::OffscreenSurface;
+use cavetto_scene_mutation::contract::HostEvent;
+use cavetto_scene_mutation::ui_backend::{publish_ui_host_state, UiEventSink, UiHostState};
 use cavetto_scene_mutation::Scene;
-use gpui::{
-    div, point, prelude::*, px, Context, Modifiers, TestAppContext, TestDispatcher, Window,
-};
+use parking_lot::{Condvar, Mutex};
 use serde_json::json;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{mpsc::Sender, Arc};
 use std::time::Instant;
 
 fn spring(velocity: f32, to: f32) -> MotionTrackDescriptor {
@@ -88,7 +87,9 @@ fn scene() -> Scene {
             json!(["create", 3, "element", "button", ""]),
             json!(["attr", 3, "position", "absolute"]),
             json!(["attr", 3, "id", "card"]),
+            json!(["attr", 3, "label", "Article"]),
             json!(["attr", 3, "sharedId", "article"]),
+            json!(["attr", 3, "background", "#347099"]),
             json!(["attr", 3, "top", 10]),
             json!(["attr", 3, "width", 60]),
             json!(["attr", 3, "height", 40]),
@@ -99,34 +100,42 @@ fn scene() -> Scene {
     scene
 }
 
-struct Root {
-    scene: Scene,
-    state: Rc<RefCell<HostStateTable>>,
-    events: Rc<RefCell<Vec<u64>>>,
+fn shell() -> Scene {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "row", ""]),
+            json!(["attr", 2, "width", 480]),
+            json!(["attr", 2, "height", 120]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["attr", 3, "id", "left"]),
+            json!(["attr", 3, "width", 240]),
+            json!(["attr", 3, "height", 120]),
+            json!(["insert", 2, 3, null]),
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "id", "right"]),
+            json!(["attr", 4, "width", 240]),
+            json!(["attr", 4, "height", 120]),
+            json!(["insert", 2, 4, null]),
+        ])
+        .unwrap();
+    scene
 }
-struct Pair {
-    panels: Rc<[Root; 2]>,
-    mounted: usize,
-}
-impl Render for Pair {
-    fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut row = div().flex().size_full();
-        for (index, root) in self.panels.iter().take(self.mounted).enumerate() {
-            let sink = root.events.clone();
-            let tree = render_scene_tree(
-                &root.scene,
-                root.state.clone(),
-                "window".into(),
-                Rc::new(move |chain| {
-                    sink.borrow_mut()
-                        .extend(chain.iter().map(|e| e.target_node_id))
-                }),
-                win,
-                cx,
-            );
-            row = row.child(div().id(index).w(px(240.)).h(px(120.)).child(tree));
-        }
-        row
+
+#[derive(Default)]
+struct Events(Mutex<Vec<HostEvent>>);
+
+impl UiEventSink for Events {
+    fn dispatch_events(
+        &self,
+        _: u64,
+        events: Vec<HostEvent>,
+        _: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        self.0.lock().extend(events);
+        Ok(())
     }
 }
 
@@ -137,83 +146,106 @@ fn simultaneous_roots_share_only_declared_geometry_and_route_moving_hits() {
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/foundation/feed.xml");
     let mut apps = Workspace::open(&temp.join("private"), &fixture, &temp).unwrap();
-    let apps_pair = [FEED, BOARD].map(|name| apps.subject(name).unwrap());
+    let providers = [FEED, BOARD].map(|name| apps.subject(name).unwrap());
+    let owner = apps.subject(COLUMNS).unwrap();
     let host = apps.presentation();
-    let mounts = apps_pair
+    host.switch_skin(&owner, Default::default(), |_| Ok(()))
+        .unwrap();
+    let home = host.mount_home(&owner, shell()).unwrap();
+    let [left, right] = providers
         .clone()
-        .map(|owner| host.mount(&owner, scene(), true).unwrap());
-    let panels = Rc::new(mounts.map(|id| {
-        let mut state = HostStateTable::new();
-        state
-            .motion_domain
-            .clock
-            .set_mode(ClockMode::DeterministicTest);
-        state.motion_domain.submit_track(spring(0., 120.)).unwrap();
-        Root {
-            scene: host.scene(id).unwrap().clone(),
-            state: Rc::new(RefCell::new(state)),
-            events: Default::default(),
-        }
-    }));
-    let mut app = TestAppContext::build(TestDispatcher::new(0), None);
-    let (view, win) = app.add_window_view(|_, _| Pair {
-        panels: panels.clone(),
-        mounted: 2,
-    });
+        .map(|app| host.mount(&app, scene(), true).unwrap());
+    let bindings = [("left", left, 1), ("right", right, 2)];
+    let composed = host.compose(home, &bindings, 1).unwrap();
+    let shared = Arc::new((
+        Mutex::new(UiHostState {
+            scene: composed.clone(),
+            generation: 1,
+            ..UiHostState::default()
+        }),
+        Condvar::new(),
+    ));
+    let events = Arc::new(Events::default());
+    let mut surface = OffscreenSurface::new(shared.clone(), events.clone(), (480., 120.));
+    let motion = surface.motion();
+    let ids = [1u64, 2].map(|ns| (ns << 32) | 3);
+    let endpoints = ids.map(|id| composed.motion_element_id(id, composed.node(id).unwrap()));
+    assert_ne!(endpoints[0], endpoints[1]);
+
+    motion.lock().clock.set_mode(ClockMode::DeterministicTest);
+    // Submit exactly the same provider-local track through each authenticated
+    // mount. Only composition may allocate its surface namespace.
+    let submit = |target| json!(["motion", 3, {"op":"submit_track", "track":spring(0., target)}]);
+    for (index, &(_, mount, _)) in bindings.iter().enumerate() {
+        host.commit(&providers[index], mount, &[submit(120.)])
+            .unwrap();
+    }
+    let composed = host.compose(home, &bindings, 2).unwrap();
+    publish_ui_host_state(&shared, &composed, 1, |_| {});
+    surface.refresh();
+    assert_eq!(motion.lock().tracks.len(), 2);
+    let initial = surface.rgba().unwrap();
+    let first_geometry = ids.map(|id| surface.rect(id));
     let start = Instant::now();
     for _ in 0..6 {
-        for root in panels.iter() {
-            root.state.borrow_mut().motion_domain.advance_ms(16.);
-        }
-        win.update(|w, _| w.refresh());
-        win.run_until_parked();
+        motion.lock().advance_ms(16.);
+        surface.refresh();
     }
-    println!("IR18 six paired GPUI test refreshes {:?}", start.elapsed());
+    println!("IR18 six paired offscreen layouts {:?}", start.elapsed());
+    let moved_geometry = ids.map(|id| surface.rect(id));
+    let moved = surface.rgba().unwrap();
+    assert!(
+        moved != initial,
+        "expected moving cards, layout {first_geometry:?} -> {moved_geometry:?}, sampled {:?}",
+        motion.lock().resolved_channels
+    );
     let mut overlay = MotionDomain::default();
-    for (index, root) in panels.iter().enumerate() {
-        let scene = host.scene(mounts[index]).unwrap();
-        let hs = root.state.borrow();
-        assert_eq!(hs.reconciliations, 1);
-        assert!(hs.shared_bounds(scene, 3, "private", "x").is_none());
-        assert!(hs
-            .shared_bounds(&panels[1 - index].scene, 3, "article", "x")
-            .is_none());
-        let snapshot = hs
-            .shared_bounds(scene, 3, "article", ["src", "dst"][index])
+    for (index, &(_, mount, ns)) in bindings.iter().enumerate() {
+        let source = host.scene(mount).unwrap();
+        let other = host.scene(bindings[1 - index].1).unwrap();
+        assert!(surface.shared_layout(source, ns, 3, "private").is_none());
+        assert!(surface.shared_layout(other, ns, 3, "article").is_none());
+        let card = surface.shared_layout(source, ns, 3, "article").unwrap();
+        assert_eq!(card.element_id, endpoints[index]);
+        let x = card.rect.x;
+        let y = card.rect.y + 10.;
+        let [left, _, width, _] = surface.rect(ids[index] - 1).unwrap();
+        let clip = left + width;
+        assert!(
+            x < clip && x + card.rect.width > clip,
+            "expected a partially clipped card at {x}..{clip}"
+        );
+        overlay.update_layout_snapshot(card);
+        surface.click(clip + 2., y);
+        assert_eq!(events.0.lock().len(), index, "a click escaped the clip");
+        surface.click(x + 2., y);
+        assert_eq!(events.0.lock().len(), index + 1);
+        let event = events.0.lock()[index].clone();
+        assert_eq!(event.target_node_id, ids[index]);
+        assert_eq!(event.event_type, "click");
+        let (app, routed, local) = host
+            .route_slot(
+                home,
+                &bindings,
+                event.target_node_id,
+                event.scene_revision,
+                composed.revision(),
+                &event.event_type,
+            )
             .unwrap();
-        let x = snapshot.rect.x;
-        let y = snapshot.rect.y + 10.;
-        let clip = hs.bounds_by_node[&2].x + 120.;
-        assert!(
-            x < clip && x + snapshot.rect.width > clip,
-            "expected partially clipped button {x} {clip}"
-        );
-        overlay.update_layout_snapshot(snapshot);
-        drop(hs);
-        win.simulate_click(point(px(clip + 2.), px(y)), Modifiers::none());
-        assert!(
-            root.events.borrow().is_empty(),
-            "click outside clip escaped"
-        );
-        win.simulate_click(point(px(x + 2.), px(y)), Modifiers::none());
-        assert_eq!(*root.events.borrow(), vec![3]);
-        assert_eq!(
-            host.route(mounts[index], scene.revision(), 3, "click")
-                .unwrap(),
-            &apps_pair[index]
-        );
-        host.focus(mounts[index], 3).unwrap();
-        assert_eq!(host.focused(), Some((mounts[index], 3)));
-        assert!(win.update(|window, _| root.state.borrow().entries[&3]
-            .focus_handle
-            .is_focused(window)));
+        assert_eq!(app, &providers[index]);
+        assert_eq!((routed, local), (mount, 3));
+        host.focus(mount, local).unwrap();
+        assert_eq!(host.focused(), Some((mount, 3)));
+        assert!(surface.focused(ids[index]));
     }
+
     overlay
         .start_shared_transition(
             "nav",
             "article",
-            "src",
-            "dst",
+            &endpoints[0],
+            &endpoints[1],
             ProxyKind::LiveProxy,
             SpringPreset::Smooth,
         )
@@ -225,62 +257,75 @@ fn simultaneous_roots_share_only_declared_geometry_and_route_moving_hits() {
         .start_shared_transition(
             "nav",
             "article",
-            "dst",
-            "src",
+            &endpoints[1],
+            &endpoints[0],
             ProxyKind::LiveProxy,
             SpringPreset::Smooth,
         )
         .unwrap();
     overlay.advance_ms(0.);
     assert_eq!(overlay.presentation_snapshot().proxies[0].bounds, before);
-    assert!(host.unmount(mounts[1]));
-    overlay.evict_virtualized_element("dst", "target unmounted");
+    assert!(host.unmount(right));
+    overlay.evict_virtualized_element(&endpoints[1], "target unmounted");
     assert!(overlay.presentation_snapshot().proxies.is_empty());
-    assert!(host.scene(mounts[1]).is_err());
-    assert!(host.scene(mounts[0]).is_ok());
-    // The trusted Host applies Core's restored focus when withdrawing the
-    // destination. Enabling reduced Motion must not steal it or issue a click.
-    let (owner, node) = host.focused().unwrap();
-    assert_eq!(owner, mounts[0]);
-    let focus = {
-        let mut state = panels[0].state.borrow_mut();
-        state.motion_domain.submit_track(spring(0., 10.)).unwrap();
-        state.reduce_motion_override = Some(true);
-        state.entries[&node].focus_handle.clone()
-    };
-    win.update(|window, cx| {
-        view.update(cx, |v, _| v.mounted = 1);
-        window.focus(&focus, cx);
-        window.refresh();
+    assert!(host.scene(right).is_err());
+    assert_eq!(host.focused(), Some((left, 3)));
+    let remaining = host.compose(home, &bindings[..1], 3).unwrap();
+    publish_ui_host_state(&shared, &remaining, 1, |_| {});
+    surface.refresh();
+    assert!(surface.rect(ids[1]).is_none());
+    assert!(host
+        .route_slot(home, &bindings[..1], ids[1], 3, 3, "click")
+        .is_err());
+    assert!(host
+        .route_slot(home, &bindings[..1], ids[0], 2, 3, "click")
+        .is_err());
+    assert!(motion
+        .lock()
+        .tracks
+        .values()
+        .all(|t| t.descriptor.identity.element_id != endpoints[1]));
+
+    // The trusted shell restores focus without activating the item.
+    surface.focus(Some(ids[0]));
+    assert!(surface.focused(ids[0]));
+    motion.lock().set_reduce_motion(ReduceMotionPolicy {
+        enabled: true,
+        ..Default::default()
     });
-    win.run_until_parked();
+    host.commit(&providers[0], left, &[submit(10.)]).unwrap();
+    let reduced = host.compose(home, &bindings[..1], 4).unwrap();
+    publish_ui_host_state(&shared, &reduced, 1, |_| {});
+    surface.refresh();
+    motion.lock().advance_ms(0.);
+    surface.refresh();
     {
-        let mut state = panels[0].state.borrow_mut();
-        assert!(state.reduce_motion);
-        state.motion_domain.advance_ms(0.);
-        assert!(!state.motion_domain.needs_frame());
+        let state = motion.lock();
+        assert!(state.reduce_motion.enabled);
+        assert!(!state.needs_frame());
         assert_eq!(
-            state.motion_domain.tracks["action"].current_value,
+            state.tracks["@surface/1/action"].current_value,
             MotionValue::Scalar { value: 10. }
         );
     }
-    win.update(|window, _| window.refresh());
-    win.run_until_parked();
-    assert!(win.update(|window, _| focus.is_focused(window)));
-    let focused = panels[0].state.borrow().bounds_by_node[&3].clone();
-    win.update(|window, cx| window.blur(cx));
-    win.run_until_parked();
-    let blurred = panels[0].state.borrow().bounds_by_node[&3].clone();
-    println!("IR20 focused {focused:?} blurred {blurred:?}");
-    assert_eq!(blurred.x, 10.);
-    assert_eq!(focused.x, blurred.x);
-    assert_eq!(focused.width, blurred.width);
-    win.update(|window, cx| window.focus(&focus, cx));
-    win.run_until_parked();
-    assert_eq!(*panels[0].events.borrow(), vec![3]);
-    win.simulate_keystrokes("enter");
-    assert_eq!(*panels[0].events.borrow(), vec![3, 3]);
-    assert_eq!(*panels[1].events.borrow(), vec![3]);
+    assert!(surface.focused(ids[0]));
+    let focused = surface.rect(ids[0]).unwrap();
+    surface.focus(None);
+    assert!(!surface.focused(ids[0]));
+    let blurred = surface.rect(ids[0]).unwrap();
+    assert_eq!(blurred[0], 10.);
+    assert_eq!(focused, blurred);
+    surface.focus(Some(ids[0]));
+    assert_eq!(events.0.lock().len(), 2);
+    surface.enter();
+    let route = events
+        .0
+        .lock()
+        .iter()
+        .map(|event| event.target_node_id)
+        .collect::<Vec<_>>();
+    assert_eq!(route, [ids[0], ids[1], ids[0]]);
+    assert_eq!(shared.0.lock().frame_seq, 0);
     drop(apps);
     std::fs::remove_dir_all(&temp).unwrap();
 }

@@ -3,6 +3,8 @@
 //! These frames do not publish to UiHostState, satisfy host.input barriers,
 //! or count as evidence of a native window or GPU presentation.
 
+pub mod benchmark;
+
 use super::{node_key, shared_layout, RuneView, SharedHost};
 use cavetto_motion::{LayoutSnapshot, MotionDomain};
 use cavetto_scene_mutation::{ui_backend::UiEventSink, Scene};
@@ -52,8 +54,11 @@ impl OffscreenSurface {
 
     /// Sample the latest publication without advancing the application clock.
     pub fn refresh(&mut self) {
-        self.runtime.update(|state, _| {
+        self.runtime.update(|state, tx| {
             state.refresh(true);
+            // Cavetto already sampled the timeline. Avoid a second implicit
+            // interpolation by the renderer between deterministic samples.
+            tx.instant();
         });
         self.runtime.frame(0.);
     }
