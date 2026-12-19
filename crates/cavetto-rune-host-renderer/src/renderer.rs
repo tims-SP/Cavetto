@@ -67,11 +67,44 @@ pub(super) fn render(view: &RuneView) -> El {
         if let Some(child) = render_node(view, id, default, 0) {
             root = root.child(child);
         }
+        for layer in &view.stream.layers {
+            if let Some(child) = layer.paint(view, default) {
+                root = root.child(child);
+            }
+        }
     }
     input::overlay_root(root)
 }
 
 pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usize) -> Option<El> {
+    element(view, id, inherited, depth, false)
+}
+
+pub(super) fn project(view: &RuneView, id: u64, mut inherited: Type) -> Option<El> {
+    // Preserve actual inherited typography at the projection boundary.
+    let mut ancestors = Vec::new();
+    let mut parent = view.scene.node(id)?.parent;
+    while let Some(node) = parent.and_then(|n| view.scene.node(n)) {
+        ancestors.push(node);
+        parent = node.parent;
+    }
+    for node in ancestors.into_iter().rev() {
+        let (mut layout, mut visual, _, _) =
+            parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new());
+        view.stream
+            .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+        inherited = inherited.inherit(&visual);
+    }
+    element(view, id, inherited, 0, true)
+}
+
+fn element(
+    view: &RuneView,
+    id: u64,
+    inherited: Type,
+    depth: usize,
+    projecting: bool,
+) -> Option<El> {
     let node = view.scene.node(id)?;
     let category = NodeCategory::from_node(&node.kind, &node.name);
     if category == NodeCategory::Comment || (node.kind == "text" && node.data.trim().is_empty()) {
@@ -86,6 +119,11 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
         return None;
+    }
+    if projecting && depth == 0 {
+        layout = super::shared_proxy::projected_layout(layout);
+        // The sampled geometry already includes the endpoint transform.
+        visual.transform_2d = None;
     }
     let font = inherited.inherit(&visual);
     let is_row = layout.direction.map_or(
@@ -136,14 +174,16 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
                 }
             }
             for &child in &node.children {
-                if let Some(item) = render_node(view, child, font, depth + 1) {
+                if let Some(item) = element(view, child, font, depth + 1, projecting) {
                     container = container.child(item);
                 }
             }
             container
         }
     };
-    el = el.key(node_key(view.generation, id));
+    if !projecting {
+        el = el.key(node_key(view.generation, id));
+    }
     if depth == 0 {
         if layout.width.is_none() {
             el = el.w_full();
@@ -176,6 +216,9 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
         } else {
             el.clip_rounded(visual.radius.unwrap_or(0.))
         };
+    }
+    if projecting {
+        return Some(el);
     }
     el = pointer(view, node, el, category);
     el = input::interactive(view, node, el);

@@ -1,0 +1,247 @@
+//! CPU layout, raster and hit tests. These do not claim physical display evidence.
+use super::*;
+use cavetto_motion::ClockMode;
+use cavetto_scene_mutation::{
+    contract::HostEvent,
+    ui_backend::{publish_ui_host_state, UiEventSink, UiHostState},
+};
+use parking_lot::{Condvar, Mutex};
+use rune::{Env, RendererKind, Runtime};
+use serde_json::{json, Value};
+use std::sync::{mpsc::Sender, Arc};
+
+#[derive(Default)]
+struct Clicks(Mutex<Vec<u64>>);
+
+impl UiEventSink for Clicks {
+    fn dispatch_events(
+        &self,
+        _: u64,
+        events: Vec<HostEvent>,
+        _: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        self.0.lock().extend(
+            events
+                .into_iter()
+                .filter(|event| event.event_type == "click")
+                .map(|event| event.target_node_id),
+        );
+        Ok(())
+    }
+}
+
+fn scene() -> Scene {
+    let mut scene = Scene::default();
+    let mut ops = vec![
+        json!(["create", 1, "fragment", "", ""]),
+        json!(["create", 2, "element", "panel", ""]),
+        json!(["insert", 1, 2, null]),
+        json!(["attr", 2, "width", 320]),
+        json!(["attr", 2, "height", 100]),
+        json!(["attr", 2, "background", "#ffffff"]),
+        json!(["event", 2, "click", true]),
+    ];
+    for (id, name, left, width, color) in [
+        (3, "thumb", 8, 40, "#ff0000"),
+        (4, "detail", 228, 80, "#0000ff"),
+    ] {
+        ops.extend([
+            json!(["create", id, "element", "panel", ""]),
+            json!(["insert", 2, id, null]),
+            json!(["attr", id, "id", name]),
+            json!(["attr", id, "sharedId", "hero"]),
+            json!(["attr", id, "position", "absolute"]),
+            json!(["attr", id, "left", left]),
+            json!(["attr", id, "top", 20]),
+            json!(["attr", id, "width", width]),
+            json!(["attr", id, "height", 48]),
+            json!(["attr", id, "background", color]),
+            json!(["event", id, "click", true]),
+        ]);
+    }
+    ops.extend([
+        json!(["create", 5, "element", "panel", ""]),
+        json!(["insert", 3, 5, null]),
+        json!(["attr", 5, "height", 12]),
+        json!(["attr", 5, "width", 14]),
+        json!(["attr", 5, "background", "#00ff00"]),
+    ]);
+    scene.apply_batch(&ops).unwrap();
+    scene
+}
+
+fn transition(from: &str, to: &str) -> Value {
+    json!(["motion",null,{"op":"shared_transition","session_id":"move","shared_id":"hero",
+        "source_element_id":from,"target_element_id":to,"proxy_kind":"live_proxy","preset":{"preset":"smooth"}}])
+}
+
+fn build() -> (Runtime<RuneView>, Arc<Clicks>) {
+    let shared = Arc::new((
+        Mutex::new(UiHostState {
+            scene: scene(),
+            generation: 3,
+            ..Default::default()
+        }),
+        Condvar::new(),
+    ));
+    let clicks = Arc::new(Clicks::default());
+    let view = RuneView::new(shared, clicks.clone());
+    view.motion()
+        .lock()
+        .clock
+        .set_mode(ClockMode::DeterministicTest);
+    let mut rt = Runtime::new(view, crate::view, (320., 100.), Env::new(false, 1.));
+    rt.set_renderer_kind(RendererKind::Cpu);
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    (rt, clicks)
+}
+
+fn draw(rt: &mut Runtime<RuneView>, delta_ms: f64, changes: &[Value]) -> Vec<u8> {
+    if !changes.is_empty() {
+        let mut scene = rt.state.scene.clone();
+        scene.apply_batch(changes).unwrap();
+        publish_ui_host_state(&rt.state.shared, &scene, 3, |_| {});
+    }
+    rt.update(|view, tx| {
+        view.refresh(true);
+        view.motion().lock().advance_ms(delta_ms);
+        view.refresh(true);
+        tx.instant();
+    });
+    rt.frame(0.);
+    crate::frame_drawn(rt);
+    rt.capture_subtree_pixels("cavetto-surface")
+        .unwrap()
+        .rgba()
+        .to_vec()
+}
+
+fn pixel(image: &[u8], x: usize, y: usize) -> &[u8] {
+    let pos = (320 * y + x) * 4;
+    &image[pos..pos + 3]
+}
+
+#[test]
+fn actual_live_content_reflows_and_updates_but_never_captures_the_pointer() {
+    let (mut rt, clicks) = build();
+    let image = draw(&mut rt, 80., &[transition("thumb", "detail")]);
+    assert_eq!(
+        rt.state.drawn_live_proxies(),
+        1,
+        "{:?}",
+        rt.state.motion().lock().diagnostics
+    );
+    let pixels: Vec<_> = (49..228)
+        .filter(|x| pixel(&image, *x, 50) == [255, 0, 0])
+        .collect();
+    assert!(
+        (41..80).contains(&pixels.len()),
+        "observed red pixels: {pixels:?}"
+    );
+    let x = pixels[0] + 6;
+    assert_eq!(pixel(&image, x, 26), [0, 255, 0]);
+    assert_eq!(rt.state.shared.0.lock().painted_bounds[&3].x, 8.);
+    rt.pointer_down(x as f32, 50.);
+    rt.pointer_up(x as f32, 50.);
+    rt.frame(0.);
+    assert_eq!(*clicks.0.lock(), [2]);
+    let image = draw(&mut rt, 0., &[json!(["attr", 5, "background", "#ff00ff"])]);
+    assert_eq!(pixel(&image, x, 26), [255, 0, 255]);
+    let image = draw(&mut rt, 0., &[transition("detail", "thumb")]);
+    assert_eq!(pixel(&image, x, 50), [0, 0, 255]);
+    let image = draw(&mut rt, 2000., &[]);
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+    assert_eq!(pixel(&image, x, 50), [255, 255, 255]);
+    assert_eq!(
+        rt.state.motion().lock().sessions["move"].status,
+        SessionStatus::Completed
+    );
+}
+
+#[test]
+fn stale_opt_in_duplicate_or_stateful_content_retires_only_this_proxy() {
+    for invalid in [
+        vec![json!(["attr", 3, "sharedId", "private"])],
+        vec![json!(["attr", 4, "hidden", true])],
+        vec![json!(["attr", 5, "id", "thumb"])],
+        vec![
+            json!(["create", 6, "element", "input", ""]),
+            json!(["insert", 3, 6, null]),
+        ],
+    ] {
+        let (mut rt, _) = build();
+        draw(&mut rt, 60., &[transition("thumb", "detail")]);
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+        draw(&mut rt, 0., &invalid);
+        assert_eq!(rt.state.drawn_live_proxies(), 0, "{invalid:?}");
+        let motion = rt.state.motion();
+        let domain = motion.lock();
+        assert_eq!(domain.sessions["move"].status, SessionStatus::Evicted);
+        assert_eq!(domain.diagnostics.len(), 1);
+        assert_eq!(domain.diagnostics[0].code, "MOTION_PROXY_UNSUPPORTED");
+    }
+}
+
+#[test]
+fn old_projection_is_not_reused_by_the_next_generation() {
+    let (mut rt, _) = build();
+    draw(&mut rt, 60., &[transition("thumb", "detail")]);
+    assert_eq!(rt.state.drawn_live_proxies(), 1);
+    publish_ui_host_state(&rt.state.shared, &scene(), 4, |_| {});
+    let image = draw(&mut rt, 0., &[]);
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+    assert!(rt.state.motion().lock().sessions.is_empty());
+    assert!((49..228).all(|x| pixel(&image, x, 50) == [255, 255, 255]));
+}
+
+#[test]
+fn a_shared_container_cannot_repaint_a_private_mount() {
+    let (mut rt, _) = build();
+    let mut scene = rt.state.scene.clone();
+    scene
+        .apply_batch(&[
+            json!(["attr", 5, "id", "slot"]),
+            transition("thumb", "detail"),
+        ])
+        .unwrap();
+    let mut provider = Scene::default();
+    provider
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "panel", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["attr", 2, "id", "thumb"]),
+            json!(["attr", 2, "sharedId", "hero"]),
+            json!(["attr", 2, "background", "#000000"]),
+            json!(["attr", 2, "width", 12]),
+            json!(["attr", 2, "height", 12]),
+        ])
+        .unwrap();
+    let composed = scene
+        .mount_surfaces(&[("slot", &provider, 1)], scene.revision() + 1)
+        .unwrap();
+    publish_ui_host_state(&rt.state.shared, &composed, 3, |_| {});
+    let image = draw(&mut rt, 60., &[]);
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+    assert!((49..228).all(|x| pixel(&image, x, 50) == [255, 255, 255]));
+    let domain = rt.state.motion();
+    assert!(domain.lock().sessions["move"]
+        .eviction_reason
+        .as_ref()
+        .is_some_and(|s| s.contains("mounted")));
+}
+
+#[test]
+fn removing_the_source_evicts_the_visible_layer_without_a_late_repaint() {
+    let (mut rt, _) = build();
+    draw(&mut rt, 60., &[transition("thumb", "detail")]);
+    assert_eq!(rt.state.drawn_live_proxies(), 1);
+    let image = draw(&mut rt, 0., &[json!(["remove", 2, 3])]);
+    assert!((8..228).all(|x| pixel(&image, x, 50) == [255, 255, 255]));
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+    assert_eq!(
+        rt.state.motion().lock().sessions["move"].status,
+        SessionStatus::Evicted
+    );
+}

@@ -18,6 +18,7 @@ struct ProviderMotion {
 
 #[derive(Default)]
 pub(super) struct Stream {
+    pub(super) layers: Vec<super::shared_proxy::Layer>,
     motion_root: Option<SceneProducer>,
     last_scene_revision: u64,
     pub(super) last_motion_seq: u64,
@@ -42,6 +43,7 @@ impl Stream {
         if active {
             domain.sample_to_us(epoch.elapsed().as_micros() as u64);
         }
+        super::shared_proxy::sample(scene, domain, &mut self.layers);
         self.overrides.clear();
         for ((id, channel), sample) in &domain.resolved_channels {
             self.overrides

@@ -13,7 +13,7 @@ pub(super) fn renderer() -> RendererCapabilities {
         supports_backdrop_blur: true,
         supports_linear_gradient: true,
         supports_box_shadow: true,
-        // Capturing shared layout does not by itself draw a shared proxy.
+        supports_live_proxy: true,
         ..RendererCapabilities::default()
     }
 }
@@ -54,7 +54,7 @@ mod tests {
             ));
         }
         assert!(!caps.supports_bounds_flip);
-        assert!(!caps.supports_live_proxy);
+        assert!(caps.supports_live_proxy);
         assert!(!caps.supports_resource_proxy);
         assert!(!caps.supports_snapshot_proxy);
     }

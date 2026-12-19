@@ -14,6 +14,7 @@ mod input;
 mod motion;
 mod renderer;
 mod shared_layout;
+mod shared_proxy;
 mod trajectory;
 mod virtual_list;
 
@@ -46,6 +47,7 @@ pub struct RuneView {
     motion: Arc<Mutex<MotionDomain>>,
     stream: motion::Stream,
     drawn_nodes: Cell<usize>,
+    drawn_proxies: Cell<usize>,
     effects: Cell<[usize; 3]>,
     painter: Cell<rune::RendererKind>,
     tier: Cell<Option<rune::RenderTier>>,
@@ -77,6 +79,7 @@ impl RuneView {
             motion: Arc::new(Mutex::new(MotionDomain::new(capabilities::renderer()))),
             stream: motion::Stream::default(),
             drawn_nodes: Cell::new(0),
+            drawn_proxies: Cell::new(0),
             effects: Cell::new([0; 3]),
             painter: Cell::new(rune::RendererKind::Cpu),
             tier: Cell::new(None),
@@ -126,6 +129,11 @@ impl RuneView {
         (self.stream.last_motion_seq, self.stream.motion_gap_count)
     }
 
+    /// Visible presentation-only live proxy layers in the last completed draw.
+    pub fn drawn_live_proxies(&self) -> usize {
+        self.drawn_proxies.get()
+    }
+
     /// Visible elements with content blur, backdrop blur and group opacity
     /// respectively, in the last drawn frame. This is not a pixel comparison.
     pub fn drawn_effects(&self) -> [usize; 3] {
@@ -139,6 +147,7 @@ impl RuneView {
         serde_json::json!({
             "renderer": if self.painter.get().is_gpu() { "gpu" } else { "cpu" },
             "tier": self.tier.get().map(|tier| format!("{tier:?}")),
+            "drawn_live_proxies":self.drawn_live_proxies(),
             "adapted_transforms": transform,
             "omitted_content_blurs": blur,
         })
@@ -266,8 +275,22 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
     let scale = rt.env().scale;
     let mut snapshots = Vec::new();
     let mut effects = [0usize; 3];
+    let mut proxies = 0;
     for el in rt.elements() {
         if el.exiting || el.virtual_extent {
+            continue;
+        }
+        if el
+            .key
+            .as_deref()
+            .is_some_and(|k| k.starts_with(shared_proxy::PREFIX))
+        {
+            proxies += usize::from(
+                el.visible[2] > 0.
+                    && el.visible[3] > 0.
+                    && el.opacity > 0.
+                    && el.layer_opacity > 0.,
+            );
             continue;
         }
         let Some(id) = el
@@ -346,6 +369,7 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
         );
     }
     state.effects.set(effects);
+    state.drawn_proxies.set(proxies);
     if !snapshots.is_empty() {
         let mut motion = state.motion.lock();
         for snap in snapshots {
