@@ -55,14 +55,17 @@ async function existingDirectory(dir, name) {
   }
 }
 
+async function* homeFiles(dir, prefix = "") {
+  for await (const [name, handle] of dir.entries()) {
+    const path = prefix + name;
+    if (handle.kind === "file") yield {path, handle};
+    else if (handle.kind === "directory") yield* homeFiles(handle, path + "/");
+  }
+}
+
 async function files(root) {
   const names = [];
-  for (const folder of Object.values(FOLDERS)) {
-    const dir = await root.getDirectoryHandle(folder, {create:true});
-    for await (const [name, handle] of dir.entries()) {
-      if (handle.kind === "file") names.push(folder + "/" + name);
-    }
-  }
+  for await (const {path} of homeFiles(root)) names.push(path);
   return names.sort();
 }
 
@@ -94,9 +97,10 @@ const STATE_PATHS = {
 const SANDBOX_AREAS = ["storage", "business", "cache"];
 
 function statePath(key) {
-  const path = STATE_PATHS[key];
-  if (!path) throw Error("Unknown Foundation state key: " + key);
-  return path;
+  if (typeof key !== "string" || !Object.hasOwn(STATE_PATHS, key)) {
+    throw Error("Unknown Foundation state key: " + key);
+  }
+  return STATE_PATHS[key];
 }
 
 async function directoryPath(start, segments, create) {
@@ -173,10 +177,15 @@ async function migrateLegacyHome(root, home) {
     const target = await folderHandle(home, folder);
     for await (const [name, handle] of legacy.entries()) {
       if (handle.kind !== "file") continue;
-      if (!await existing(target, name)) {
-        await write(target, name, await (await handle.getFile()).arrayBuffer());
+      // A previous interrupted copy or a same-name user file can already
+      // exist. Only remove an old copy after verifying the destination.
+      const source = await handle.getFile();
+      let destination = await existing(target, name);
+      if (!destination) destination = await write(target, name, source);
+      const copy = await destination.getFile();
+      if (source.size === copy.size && await digest(await source.arrayBuffer()) === await digest(await copy.arrayBuffer())) {
+        await legacy.removeEntry(name);
       }
-      await legacy.removeEntry(name);
     }
     let remaining = false;
     for await (const _ of legacy.entries()) {
@@ -291,8 +300,46 @@ async function save(root, folder, {file, name, sha256, bytes}, verifying) {
   return {status:"unknown"};
 }
 
-async function openLibrary(installation) {
+// Resolve every deletion target before touching either backend. The eight
+// active built-ins have no retained or individually removable sandboxes.
+function cleanupPlan(scope, app) {
+  const system = [["system", "cache"]];
+  const apps = APPS.map(id => ["sandboxes", id, "cache"]);
+  if (scope === "app_caches" || scope === "apps") {
+    if (app == null) return {scope:"app_caches:all", paths:apps};
+    if (!APPS.includes(app)) throw Error("Unknown application cache");
+    return {scope:"app_caches:" + app, paths:[["sandboxes", app, "cache"]]};
+  }
+  if (scope === "retained" || scope === "retained_app_sandbox") {
+    throw Error("UNSUPPORTED_CAPABILITY: no retained Web Preview sandbox");
+  }
+  if (app != null) throw Error("Only app_caches accepts an application ID");
+  if (scope === "system_caches" || scope === "system") return {scope:"system_caches", paths:system};
+  if (scope === "all_caches" || scope === "caches") return {scope:"all_caches", paths:system.concat(apps)};
+  throw Error("Unknown cache cleanup scope");
+}
+
+function cleanupReceipt(plan, root, bytes, files) {
+  return {
+    scope:plan.scope,
+    reclaimed_bytes:bytes,
+    reclaimed_files:files,
+    cleared_paths:plan.paths.map(parts => root + "/" + parts.join("/")),
+    cavetto_home_untouched:true,
+  };
+}
+
+function relativeParts(relative) {
+  if (typeof relative !== "string" || !relative || relative.includes("\\") ||
+      relative.split("/").some(part => !part || part.startsWith("."))) {
+    throw Error("Choose a visible file inside the library");
+  }
+  return relative.split("/");
+}
+
+export async function openLibrary(installation) {
   const name = installation ? "cavetto-foundation-" + installation : "cavetto-foundation";
+  const lock = "cavetto-save/" + name;
   if (navigator.storage?.getDirectory && navigator.locks) {
     const root = await (await navigator.storage.getDirectory())
       .getDirectoryHandle(name, {create:true});
@@ -305,19 +352,17 @@ async function openLibrary(installation) {
         await directoryPath(sandboxes, [app, area], true);
       }
     }
-    await migrateLegacyHome(root, home);
-    const opfsSpaceReport = async () => {
+    await navigator.locks.request(lock, () => migrateLegacyHome(root, home));
+    const opfsSpaceReport = async (includeEntries = true) => {
       const homeEntries = [];
       let homeBytes = 0;
-      for (const folder of Object.values(FOLDERS)) {
-        const dir = await folderHandle(home, folder);
-        for await (const [fname, handle] of dir.entries()) {
-          if (handle.kind === "file") {
-            const f = await handle.getFile();
-            const buf = await f.arrayBuffer();
-            homeBytes += f.size;
-            homeEntries.push({ relative_path: `${folder}/${fname}`, bytes: f.size, sha256: await digest(buf) });
-          }
+      let homeCount = 0;
+      for await (const {path, handle} of homeFiles(home)) {
+        const file = await handle.getFile();
+        homeCount += 1;
+        homeBytes += file.size;
+        if (includeEntries) {
+          homeEntries.push({relative_path:path, bytes:file.size, sha256:await digest(await file.arrayBuffer())});
         }
       }
       homeEntries.sort((a, b) => a.relative_path.localeCompare(b.relative_path));
@@ -353,63 +398,26 @@ async function openLibrary(installation) {
         cavetto_home: {
           root: `OPFS:${name}/home`,
           total_bytes: homeBytes,
-          file_count: homeEntries.length,
-          entries: homeEntries,
+          file_count: homeCount,
+          ...(includeEntries ? {entries:homeEntries} : {}),
         },
         host_directory_sync_supported: false,
         host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web OPFS included)",
       };
     };
-    const cleanupOpfsCaches = async () => {
-      let reclaimedBytes = 0;
-      let reclaimedFiles = 0;
-      const cleared = [];
-      for (const app of APPS) {
-        const cacheDir = await directoryPath(sandboxes, [app, "cache"], true);
-        const stats = await clearDirectory(cacheDir);
-        reclaimedBytes += stats.bytes;
-        reclaimedFiles += stats.files;
-        cleared.push(`OPFS:${name}/sandboxes/${app}/cache`);
-      }
-      return {
-        scope: "all_caches",
-        reclaimed_bytes: reclaimedBytes,
-        reclaimed_files: reclaimedFiles,
-        cleared_paths: cleared,
-        cavetto_home_untouched: true,
-      };
-    };
-    const uninstallOpfs = async (app, level) => {
-      const requested = app || "foundation";
-      const targets = requested === "foundation" ? APPS : APPS.includes(requested) ? [requested] : [];
-      let reclaimedBytes = 0;
-      let reclaimedFiles = 0;
-      if (level === "delete_app_data" || level === "delete-app-data") {
-        for (const target of targets) {
-          const dir = await existingDirectory(sandboxes, target);
-          if (!dir) continue;
-          const stats = await directoryStats(dir);
-          reclaimedBytes += stats.bytes;
-          reclaimedFiles += stats.files;
-          await sandboxes.removeEntry(target, {recursive:true});
+    const cleanupOpfsCaches = async (scope, app) => {
+      const plan = cleanupPlan(scope, app);
+      return navigator.locks.request("cavetto-cache/" + name, async () => {
+        let bytes = 0;
+        let files = 0;
+        for (const path of plan.paths) {
+          const cacheDir = await directoryPath(root, path, true);
+          const stats = await clearDirectory(cacheDir);
+          bytes += stats.bytes;
+          files += stats.files;
         }
-      }
-      return {
-        app: requested,
-        level,
-        grants_revoked: true,
-        reclaimed_bytes: reclaimedBytes,
-        reclaimed_files: reclaimedFiles,
-        sandbox_retained: level === "retain",
-        cavetto_home_preserved: true,
-      };
-    };
-    const relativeParts = relative => {
-      if (typeof relative !== "string" || !relative || relative.startsWith("/") ||
-          relative.includes("\\") || relative.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) {
-        throw Error("Choose a visible file inside the library");
-      }
-      return relative.split("/");
+        return cleanupReceipt(plan, "OPFS:" + name, bytes, files);
+      });
     };
     const readHome = async relative => {
       const parts = relativeParts(relative);
@@ -420,10 +428,12 @@ async function openLibrary(installation) {
     };
     const writeHome = async (relative, bytes) => {
       const parts = relativeParts(relative);
-      const dir = await directoryPath(home, parts.slice(0, -1), true);
-      const leaf = parts[parts.length - 1];
-      if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
-      await write(dir, leaf, bytes);
+      await navigator.locks.request(lock, async () => {
+        const dir = await directoryPath(home, parts.slice(0, -1), true);
+        const leaf = parts[parts.length - 1];
+        if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
+        await write(dir, leaf, bytes);
+      });
     };
     const scanHome = async (extensions, limit) => {
       const found = [];
@@ -447,7 +457,7 @@ async function openLibrary(installation) {
     };
     return {
       backend:"OPFS",
-      lock:"cavetto-save/" + name,
+      lock,
       readHome,
       writeHome,
       scanHome,
@@ -463,7 +473,6 @@ async function openLibrary(installation) {
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
       cleanupCaches:cleanupOpfsCaches,
-      uninstallTiered:uninstallOpfs,
     };
   }
   // Some WebKit builds have Web Locks but no OPFS. Store real byte arrays
@@ -486,8 +495,9 @@ async function openLibrary(installation) {
   });
   const read = (store, key) => transaction(store, "readonly", t => t.get(key));
   const idbStateKey = key => statePath(key).join("/");
-  const encodedSize = value => new TextEncoder().encode(JSON.stringify(value ?? null)).length;
-  const idbSpaceReport = async () => {
+  const encodedSize = value => value instanceof ArrayBuffer || ArrayBuffer.isView(value)
+    ? value.byteLength : new TextEncoder().encode(JSON.stringify(value ?? null)).length;
+  const idbSpaceReport = async (includeEntries = true) => {
     const keys = await transaction("files", "readonly", t => t.getAllKeys());
     const homeEntries = [];
     let homeBytes = 0;
@@ -495,10 +505,11 @@ async function openLibrary(installation) {
       const buf = await read("files", k);
       const size = buf ? buf.byteLength : 0;
       homeBytes += size;
-      homeEntries.push({ relative_path: String(k), bytes: size, sha256: buf ? await digest(buf) : "" });
+      if (includeEntries) homeEntries.push({ relative_path:String(k), bytes:size, sha256:await digest(buf) });
     }
     const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
     let systemBytes = 0;
+    let systemCache = 0;
     const sandboxes = new Map(APPS.map(app => [app, {business:0, storage:0, cache:0, files:0}]));
     for (const k of sKeys) {
       const val = await read("state", k);
@@ -506,21 +517,22 @@ async function openLibrary(installation) {
       const parts = String(k).split("/");
       if (parts[0] === "system") {
         systemBytes += size;
+        if (parts[1] === "cache") systemCache += size;
       } else if (parts[0] === "sandboxes" && parts.length >= 4) {
         const app = parts[1];
         const area = parts[2];
-        const entry = sandboxes.get(app) ?? {business:0, storage:0, cache:0, files:0};
+        const entry = sandboxes.get(app);
+        if (!entry) continue;
         if (area === "business" || area === "storage" || area === "cache") entry[area] += size;
         entry.files += 1;
-        sandboxes.set(app, entry);
       }
     }
     return {
       spaces: [`system:IndexedDB:${name}/system`, `app_sandbox:IndexedDB:${name}/sandboxes`, `cavetto_home:IndexedDB:${name}/home`],
       system: {
         root: `IndexedDB:${name}/system`,
-        metadata_bytes: systemBytes,
-        cache_bytes: 0,
+        metadata_bytes: systemBytes - systemCache,
+        cache_bytes: systemCache,
         total_bytes: systemBytes,
       },
       app_sandboxes: [...sandboxes.entries()].map(([app, entry]) => ({
@@ -536,78 +548,48 @@ async function openLibrary(installation) {
       cavetto_home: {
         root: `IndexedDB:${name}/home`,
         total_bytes: homeBytes,
-        file_count: homeEntries.length,
-        entries: homeEntries,
+        file_count: keys.length,
+        ...(includeEntries ? {entries:homeEntries} : {}),
       },
       host_directory_sync_supported: false,
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
   };
-  const cleanupIdbCaches = async () => {
-    const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
-    let reclaimedBytes = 0;
-    let reclaimedFiles = 0;
-    for (const k of sKeys) {
-      const parts = String(k).split("/");
-      if (parts[0] === "sandboxes" && parts[2] === "cache") {
-        const val = await read("state", k);
-        reclaimedBytes += encodedSize(val);
-        reclaimedFiles += 1;
-        await transaction("state", "readwrite", t => t.delete(k));
-      }
-    }
-    return {
-      scope: "all_caches",
-      reclaimed_bytes: reclaimedBytes,
-      reclaimed_files: reclaimedFiles,
-      cleared_paths: APPS.map(app => `IndexedDB:${name}/sandboxes/${app}/cache`),
-      cavetto_home_untouched: true,
-    };
-  };
-  const uninstallIdb = async (app, level) => {
-    const requested = app || "foundation";
-    const targets = requested === "foundation" ? APPS : APPS.includes(requested) ? [requested] : [];
-    let reclaimedBytes = 0;
-    let reclaimedFiles = 0;
-    if (level === "delete_app_data" || level === "delete-app-data") {
-      const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
-      for (const k of sKeys) {
-        const parts = String(k).split("/");
-        if (parts[0] !== "sandboxes" || !targets.includes(parts[1])) continue;
-        const val = await read("state", k);
-        reclaimedBytes += encodedSize(val);
-        reclaimedFiles += 1;
-        await transaction("state", "readwrite", t => t.delete(k));
-      }
-    }
-    return {
-      app: requested,
-      level,
-      grants_revoked: true,
-      reclaimed_bytes: reclaimedBytes,
-      reclaimed_files: reclaimedFiles,
-      sandbox_retained: level === "retain",
-      cavetto_home_preserved: true,
-    };
-  };
-  const relativeParts = relative => {
-    if (typeof relative !== "string" || !relative || relative.startsWith("/") ||
-        relative.includes("\\") || relative.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) {
-      throw Error("Choose a visible file inside the library");
-    }
-    return relative;
+  const cleanupIdbCaches = async (scope, app) => {
+    const plan = cleanupPlan(scope, app);
+    const prefixes = plan.paths.map(parts => parts.join("/") + "/");
+    // Count and delete in one transaction. A failed delete rolls back all
+    // matching records and cannot leave a successful cleanup receipt.
+    return new Promise((resolve, reject) => {
+      let bytes = 0;
+      let files = 0;
+      const tx = db.transaction("state", "readwrite");
+      const request = tx.objectStore("state").openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (typeof cursor.key === "string" && prefixes.some(prefix => cursor.key.startsWith(prefix))) {
+          bytes += encodedSize(cursor.value);
+          files += 1;
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(cleanupReceipt(plan, "IndexedDB:" + name, bytes, files));
+      tx.onabort = () => reject(tx.error || Error("Library cleanup aborted"));
+    });
   };
   return {
     backend:"IndexedDB",
-    lock:"cavetto-save/" + name,
+    lock,
     async readHome(relative) {
-      const key = relativeParts(relative);
+      const key = relativeParts(relative).join("/");
       const data = await read("files", key);
       if (!data) throw Error("Library file not found");
       return data;
     },
     async writeHome(relative, bytes) {
-      const key = relativeParts(relative);
+      const key = relativeParts(relative).join("/");
       try {
         await transaction("files", "readwrite", t => t.add(bytes, key));
       } catch (error) {
@@ -636,7 +618,6 @@ async function openLibrary(installation) {
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
-    uninstallTiered:uninstallIdb,
     async save(folder, {bytes, sha256, file}, verifying) {
       try {
         await transaction("files", "readwrite", t => t.add(bytes.buffer, file));
@@ -851,7 +832,13 @@ export async function foundation(boot, open, wake, validate) {
       return {items};
     }
     if (index === 3) {
-      return {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend, storage:await library.stats()};
+      const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend};
+      try { data.files = await library.list(); }
+      catch (error) { data.listError = "Could not list library files. " + error.message; }
+      // A UI refresh needs sizes and counts only. Hash files on explicit usage requests.
+      try { data.storage = await library.stats(false); }
+      catch (error) { data.storageError = "Storage summary unavailable. " + error.message; }
+      return data;
     }
     if (index === 4) return homePayload();
     if (index === 5) return imagePayload();
@@ -972,7 +959,7 @@ export async function foundation(boot, open, wake, validate) {
       task = startSave(library, FOLDERS[action], source, ++sequence, wake);
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
-      const c = await library.cleanupCaches();
+      const c = await library.cleanupCaches("all_caches");
       status = `Cleaned ${c.reclaimed_bytes} B caches · Home preserved`;
     } else if (owner === 4 && action === "home_add") {
       if (!["news","files"].includes(provider)) throw Error("unknown Home provider");
@@ -1242,12 +1229,11 @@ export async function foundation(boot, open, wake, validate) {
       saving:() => Boolean(task),
       poll:() => observe() ? publish() : null,
       storageUsage:() => library.stats(),
-      storageCleanup:async () => {
-        const res = await library.cleanupCaches();
+      storageCleanup:async (scope, app) => {
+        const res = await library.cleanupCaches(scope, app);
         const refreshed = await publish();
         return { receipt: res, turn: refreshed };
       },
-      storageUninstall:(app, level) => library.uninstallTiered(app, level),
     };
   } catch (error) {
     close();

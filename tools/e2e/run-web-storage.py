@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Exercise the actual browser library in isolated, disposable origins.
+
+This adapter check needs Playwright and a browser. The separate Foundation CLI
+scenario covers Worker/GPUI interaction and file recovery through the bridge.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+ADAPTER = ROOT / "platforms/web/cavetto-foundation.js"
+
+SCENARIO = r"""
+async () => {
+  const { openLibrary } = await import("/library.js");
+  const require = (value, message) => { if (!value) throw Error(message); };
+  const rejects = async (fn, label) => {
+    try { await fn(); } catch { return; }
+    throw Error("Unexpected success: " + label);
+  };
+  const name = "cavetto-foundation-isolated-test";
+  const id = "isolated-test";
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const bytes = value => encoder.encode(value).buffer;
+  const library = await openLibrary(id);
+  const opfs = library.backend === "OPFS";
+  const root = opfs && await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+  const db = !opfs && await new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  async function seed(path, value) {
+    if (opfs) {
+      let dir = root;
+      const parts = path.split("/");
+      for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create:true });
+      const dest = await dir.getFileHandle(parts.at(-1), { create:true });
+      const stream = await dest.createWritable();
+      await stream.write(bytes(value));
+      await stream.close();
+    } else {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("state", "readwrite");
+        tx.objectStore("state").add(bytes(value), path);
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+    }
+  }
+  await library.store("board.json", ["one"]);
+  await library.store("books.json", { page:7 });
+  await library.writeHome("Documents/main.txt", bytes("my document"));
+  await library.writeHome("Documents/images/photo.png", bytes("file bytes"));
+  await rejects(() => library.writeHome("Documents/main.txt", bytes("replace")), "overwrite");
+  for (const path of ["", "/etc", "../escape", "Documents//x", "x\\y", "foo/.hidden"]) {
+    await rejects(() => library.writeHome(path, bytes("x")), "unsafe path " + path);
+  }
+  await rejects(() => library.store("__proto__", 3), "unknown state");
+  await seed("system/cache/ui/1", "abc");
+  await seed("sandboxes/images/cache/image", "12345");
+  await seed("sandboxes/books/cache/font", "abcdefg");
+  await seed("sandboxes/images/business/cover", "business");
+  await seed("sandboxes/images/storage/notes", "notes");
+  require(!library.uninstallTiered, "live built-ins still offer destructive deletion");
+  for (const [scope, app] of [
+    [null], [false], [""], ["typo"], ["all_caches", "books"], ["system_caches", "images"],
+    ["app_caches", "missing"], ["app_caches", "../books"], ["app_caches", ""],
+    ["app_caches", 3], ["retained_app_sandbox", "books"]
+  ]) {
+    await rejects(() => library.cleanupCaches(scope, app), "invalid target " + JSON.stringify([scope,app]));
+  }
+  const before = await library.stats();
+  const lookup = (stats, app) => stats.app_sandboxes.find(record => record.app === app);
+  require(before.system.cache_bytes === 3, "system cache count");
+  require(lookup(before, "books").cache_bytes === 7, "book cache count");
+  require(lookup(before, "images").cache_bytes === 5, "image cache count");
+  require(before.cavetto_home.file_count === 2 && before.cavetto_home.total_bytes === 21, "nested Home size");
+  require(before.cavetto_home.entries.every(file => file.sha256.length === 64), "explicit file hashes");
+  const summary = await library.stats(false);
+  require(summary.cavetto_home.file_count === 2 && !("entries" in summary.cavetto_home), "UI summary");
+  const receipts = [];
+  async function clean(scope, app, expected, count, size) {
+    const result = await library.cleanupCaches(scope, app);
+    require(result.scope === expected && result.reclaimed_files === count &&
+      result.reclaimed_bytes === size && result.cavetto_home_untouched, JSON.stringify(result));
+    receipts.push(result);
+  }
+  await clean("app_caches", "images", "app_caches:images", 1, 5);
+  const middle = await library.stats();
+  require(middle.system.cache_bytes === 3 && lookup(middle, "books").cache_bytes === 7, "overbroad app cleanup");
+  require(lookup(middle, "images").cache_bytes === 0, "missed selected app");
+  await clean("system_caches", null, "system_caches", 1, 3);
+  await clean("apps", undefined, "app_caches:all", 1, 7);
+  await clean("caches", null, "all_caches", 0, 0);
+  const after = await library.stats();
+  require(lookup(after, "images").business_bytes === 8 && lookup(after, "images").storage_bytes === 5, "app data changed");
+  require(JSON.stringify(before.cavetto_home) === JSON.stringify(after.cavetto_home), "Home contents changed");
+  require((await library.list()).length === 2, "nested Home listing");
+  require((await library.read("board.json", []))[0] === "one", "Board changed");
+  require((await library.read("books.json", {})).page === 7, "Books changed");
+  const attempt = await Promise.allSettled(["left", "right"].map(value =>
+    library.writeHome("Archive/exclusive.txt", bytes(value))));
+  require(attempt.filter(result => result.status === "fulfilled").length === 1, "overlapping writer conflict");
+  library.close?.();
+  if (opfs) {
+    await seed("Documents/main.txt", "old conflicting copy");
+    await seed("Documents/migrated.txt", "migrated bytes");
+  } else db.close();
+  const restored = await openLibrary(id);
+  const read = async path => decoder.decode(await restored.readHome(path));
+  require(await read("Documents/main.txt") === "my document", "current copy lost");
+  require(await read("Documents/images/photo.png") === "file bytes", "nested file lost");
+  if (opfs) {
+    const legacy = await root.getDirectoryHandle("Documents");
+    const conflict = await (await legacy.getFileHandle("main.txt")).getFile();
+    require(await conflict.text() === "old conflicting copy", "legacy conflict deleted");
+    require(await read("Documents/migrated.txt") === "migrated bytes", "migration failed");
+    await rejects(() => legacy.getFileHandle("migrated.txt"), "verified migration left old copy");
+  }
+  restored.close?.();
+  return {backend:library.backend, home:before.cavetto_home, receipts};
+}
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", default="chromium", choices=["chromium", "firefox", "webkit"])
+    parser.add_argument("--executable", help="optional path to an installed browser")
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    source = ADAPTER.read_bytes()
+    report = {"adapter_sha256": hashlib.sha256(source).hexdigest(), "cases": []}
+
+    def serve(route):
+        if route.request.url.endswith("/library.js"):
+            route.fulfill(content_type="text/javascript", body=source)
+        else:
+            route.fulfill(content_type="text/html", body="<!doctype html><title>Web storage</title>")
+
+    with sync_playwright() as playwright:
+        browser = getattr(playwright, args.browser).launch(executable_path=args.executable)
+        report.update(browser=args.browser, version=browser.version)
+        for fallback in (False, True):
+            context = browser.new_context()
+            context.route("**/*", serve)
+            page = context.new_page()
+            if fallback:
+                page.add_init_script("Object.defineProperty(navigator,'locks',{value:undefined});")
+            page.goto("http://127.0.0.1:18876/")
+            result = page.evaluate(SCENARIO)
+            expected = "IndexedDB" if fallback else "OPFS"
+            if result["backend"] != expected:
+                raise RuntimeError(f"{expected} not available in this browser")
+            report["cases"].append(result)
+            context.close()
+        browser.close()
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    print("PASS", args.browser, report["version"], "OPFS and IndexedDB")
+
+
+if __name__ == "__main__":
+    main()
