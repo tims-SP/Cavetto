@@ -79,7 +79,7 @@ pub(super) enum Command {
     },
 }
 
-fn profile(path: Option<&Path>) -> Result<Core> {
+pub(super) fn profile(path: Option<&Path>) -> Result<Core> {
     let root = match path {
         Some(path) => path.to_path_buf(),
         None => app::default_data_dir()?,

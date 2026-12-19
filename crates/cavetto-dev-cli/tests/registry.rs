@@ -1,0 +1,506 @@
+//! Real CLI processes using a loopback TCP listener, independently generated
+//! publisher keys and isolated user profiles. No JavaScript or GUI is run.
+use cavetto_core::{app, Core};
+use cavetto_install::sha256;
+use reqwest::blocking::Client;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::tempdir;
+
+const ID: &str = "org.example.notes";
+const READ: &str = "read.token";
+const PUBLISH: &str = "publish.token";
+const PUBLIC: &str = "publisher.pub";
+
+fn command(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cavetto-dev"));
+    cmd.current_dir(root)
+        .env_remove("CAVETTO_DEV_RUNTIME_TOKEN")
+        .env_remove("CAVETTO_DEV_RUNTIME_ENDPOINT")
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("ALL_PROXY", "http://127.0.0.1:1")
+        .env("NO_PROXY", "");
+    cmd
+}
+
+fn data(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    value["data"].clone()
+}
+
+fn rejected(output: Output) {
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("cvreg1_"));
+}
+
+fn setup(root: &Path) {
+    for name in [READ, PUBLISH] {
+        let token = ["registry", "token", "--out", name];
+        assert_eq!(
+            data(command(root).args(token).output().unwrap()),
+            json!({"created":true})
+        );
+        rejected(command(root).args(token).output().unwrap());
+    }
+    for (secret, public) in [("sign.pk8", PUBLIC), ("other.pk8", "other.pub")] {
+        data(
+            command(root)
+                .args(["package", "keygen", "--secret", secret, "--public", public])
+                .output()
+                .unwrap(),
+        );
+    }
+}
+
+fn package(root: &Path, version: u64, label: &str, secret: &str) -> Vec<u8> {
+    let source = format!("throw new Error('catalog must not evaluate {label}')");
+    let digest = sha256(source.as_bytes());
+    let manifest = json!({
+        "artifact_id":ID, "version":version, "name":"Notes", "capabilities":["storage.app"],
+        "build_profile":"release", "artifact_format":"source_js", "framework":"solid",
+        "artifact_digest":digest, "code_revision":format!("rev-{}", &digest[..12]),
+        "sourcemap_file":null, "sourcemap_digest":null, "modules":[]
+    });
+    let dist = root.join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("app.js"), source).unwrap();
+    fs::write(dist.join("app.js.manifest.json"), manifest.to_string()).unwrap();
+    let output = root.join(label);
+    app::pack(&dist, &root.join(secret), &output).unwrap();
+    fs::read(output).unwrap()
+}
+
+fn serve(root: &Path, bind: &str, public: &str, read: &str) -> Child {
+    command(root)
+        .args([
+            "registry",
+            "serve",
+            "--root",
+            "store",
+            "--listen",
+            bind,
+            "--trust",
+            &format!("{ID}={public}"),
+            "--publish-token-file",
+            PUBLISH,
+            "--read-token-file",
+            read,
+            "--ready-file",
+            "ready.json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn wait_exit(child: &mut Child) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.success();
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("registry did not exit");
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+struct Server {
+    root: PathBuf,
+    url: String,
+    child: Child,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    fn new(root: &Path) -> Self {
+        let mut server = Self {
+            root: root.to_path_buf(),
+            url: String::new(),
+            child: serve(root, "127.0.0.1:0", PUBLIC, READ),
+        };
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            if let Ok(bytes) = fs::read(root.join("ready.json")) {
+                let ready: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(ready.as_object().unwrap().len(), 2);
+                let url = ready["url"].as_str().unwrap();
+                assert!(url.starts_with("http://127.0.0.1:"));
+                server.url = url.to_owned();
+                return server;
+            }
+            if server.child.try_wait().unwrap().is_some() {
+                let mut log = String::new();
+                server
+                    .child
+                    .stderr
+                    .take()
+                    .unwrap()
+                    .read_to_string(&mut log)
+                    .unwrap();
+                panic!("registry stopped before readiness: {log}");
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn call(&self, operation: &str, token: &str, args: &[&str]) -> Output {
+        command(&self.root)
+            .args([
+                "registry",
+                operation,
+                "--url",
+                &self.url,
+                "--token-file",
+                token,
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn install(&self, version: &str, public: &str) -> Output {
+        self.call(
+            "install",
+            READ,
+            &[
+                "--id",
+                ID,
+                "--version",
+                version,
+                "--public",
+                public,
+                "--data-dir",
+                "user",
+            ],
+        )
+    }
+
+    fn upload(&self, version: u64, body: Vec<u8>) -> u16 {
+        let token = fs::read_to_string(self.root.join(PUBLISH)).unwrap();
+        Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+            .post(format!("{}/v1/apps/{ID}/{version}", self.url))
+            .bearer_auth(token.trim())
+            .header("content-type", "application/octet-stream")
+            .body(body)
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    fn stop(mut self) {
+        #[cfg(unix)]
+        {
+            assert!(Command::new("kill")
+                .args(["-INT", &self.child.id().to_string()])
+                .status()
+                .unwrap()
+                .success());
+            assert!(wait_exit(&mut self.child));
+            assert!(!self.root.join("ready.json").exists());
+        }
+        #[cfg(not(unix))]
+        {
+            self.child.kill().unwrap();
+            self.child.wait().unwrap();
+            fs::remove_file(self.root.join("ready.json")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn trusted_publish_discover_download_install_and_recover_across_service_restart() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let first = package(root, 1, "v1.cavetto", "sign.pk8");
+    let second = package(root, 2, "v2.cavetto", "sign.pk8");
+    let server = Server::new(root);
+    assert_eq!(
+        data(server.call("list", READ, &[])),
+        json!({"applications":[], "verified":false})
+    );
+    let args = ["--package", "v1.cavetto", "--public", PUBLIC];
+    rejected(server.call("publish", READ, &args));
+    rejected(server.call("list", PUBLISH, &[]));
+    rejected(server.call("list", "sign.pk8", &[]));
+    let info = data(server.call("publish", PUBLISH, &args));
+    assert_eq!(info["digest"], sha256(&first));
+    assert_eq!(data(server.call("publish", PUBLISH, &args)), info);
+    let listing = data(server.call("list", READ, &[]));
+    assert_eq!(listing["applications"], json!([info]));
+    let download = [
+        "--id",
+        ID,
+        "--version",
+        "1",
+        "--public",
+        PUBLIC,
+        "--out",
+        "copy.cavetto",
+    ];
+    assert_eq!(data(server.call("download", READ, &download)), info);
+    assert_eq!(fs::read(root.join("copy.cavetto")).unwrap(), first);
+    rejected(server.call("download", READ, &download));
+    rejected(server.install("1", "other.pub"));
+    rejected(server.install("2", PUBLIC));
+    let profile = root.join("user");
+    assert!(!profile.exists());
+    assert_eq!(data(server.install("1", PUBLIC)), info);
+    {
+        let mut core = Core::open_apps(&profile).unwrap();
+        let launch = core.begin_trusted_app(ID).unwrap();
+        assert_eq!(launch.info.version, 1);
+        core.confirm_app(&launch).unwrap();
+    }
+    server.stop();
+    let server = Server::new(root);
+    assert_eq!(data(server.call("list", READ, &[])), listing);
+    let receipt = data(server.call(
+        "publish",
+        PUBLISH,
+        &["--package", "v2.cavetto", "--public", PUBLIC],
+    ));
+    assert_eq!(receipt["digest"], sha256(&second));
+    assert_eq!(data(server.install("2", PUBLIC)), receipt);
+    {
+        let mut core = Core::open_apps(&profile).unwrap();
+        let trial = core.begin_trusted_app(ID).unwrap();
+        assert_eq!(trial.info.version, 2);
+        // Process interruption before a successful host acknowledgement.
+    }
+    assert_eq!(
+        Core::open_apps(&profile)
+            .unwrap()
+            .trusted_app_info(ID)
+            .unwrap()
+            .version,
+        1
+    );
+    assert_eq!(data(server.install("2", PUBLIC)), receipt);
+    {
+        let mut core = Core::open_apps(&profile).unwrap();
+        let trial = core.begin_trusted_app(ID).unwrap();
+        core.confirm_app(&trial).unwrap();
+    }
+    rejected(server.install("1", PUBLIC));
+    assert_eq!(
+        Core::open_apps(&profile)
+            .unwrap()
+            .trusted_app_info(ID)
+            .unwrap()
+            .version,
+        2
+    );
+    server.stop();
+}
+
+#[test]
+fn server_authenticates_bytes_and_never_replaces_an_immutable_version() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let a = package(root, 1, "a.cavetto", "sign.pk8");
+    let b = package(root, 1, "b.cavetto", "sign.pk8");
+    let other = package(root, 1, "other.cavetto", "other.pk8");
+    let server = Server::new(root);
+    let mut corrupt = a.clone();
+    corrupt[1] ^= 1;
+    assert_eq!(server.upload(1, corrupt), 422);
+    assert_eq!(server.upload(1, other), 422);
+    assert_eq!(server.upload(2, a.clone()), 422);
+    let mut results = thread::scope(|scope| {
+        let one = scope.spawn(|| server.upload(1, a));
+        let two = scope.spawn(|| server.upload(1, b));
+        [one.join().unwrap(), two.join().unwrap()]
+    });
+    results.sort();
+    assert_eq!(results, [201, 409]);
+    let objects = root.join("store/objects");
+    assert_eq!(fs::read_dir(&objects).unwrap().count(), 1);
+    server.stop();
+    let mut wrong = serve(root, "127.0.0.1:0", "other.pub", READ);
+    assert!(!wait_exit(&mut wrong));
+    assert!(!root.join("ready.json").exists());
+    let server = Server::new(root);
+    let object = fs::read_dir(&objects)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(object, b"corrupt storage").unwrap();
+    rejected(server.install("1", PUBLIC));
+    assert!(!root.join("user").exists());
+    server.stop();
+    let mut damaged = serve(root, "127.0.0.1:0", PUBLIC, READ);
+    assert!(!wait_exit(&mut damaged));
+    assert!(!root.join("ready.json").exists());
+}
+
+#[test]
+fn service_requires_local_separate_credentials_and_rejects_incomplete_uploads() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    for (bind, token) in [("0.0.0.0:0", READ), ("127.0.0.1:0", PUBLISH)] {
+        let mut invalid = serve(root, bind, PUBLIC, token);
+        assert!(!wait_exit(&mut invalid));
+    }
+    assert!(!root.join("ready.json").exists());
+    let server = Server::new(root);
+    let mut duplicate = serve(root, "127.0.0.1:0", PUBLIC, READ);
+    assert!(!wait_exit(&mut duplicate));
+    let address = server.url.strip_prefix("http://").unwrap();
+    let token = fs::read_to_string(root.join(PUBLISH)).unwrap();
+    for length in [256, app::MAX_PACKAGE_BYTES + 1] {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let request = format!(
+            "POST /v1/apps/{ID}/1 HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\nshort",
+            token.trim()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response);
+        assert!(!response.starts_with("HTTP/1.1 2"));
+        assert!(!response.contains(token.trim()));
+    }
+    assert_eq!(
+        data(server.call("list", READ, &[]))["applications"],
+        json!([])
+    );
+    for url in [
+        "http://example.org:9000",
+        "http://127.0.0.1:1/path",
+        "http://user@127.0.0.1:80",
+        "http://0.0.0.0:4100",
+    ] {
+        rejected(
+            command(root)
+                .args(["registry", "list", "--url", url, "--token-file", READ])
+                .output()
+                .unwrap(),
+        );
+    }
+    server.stop();
+}
+
+#[test]
+fn failed_redirected_or_substituted_downloads_do_not_touch_user_state() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let v1 = package(root, 1, "v1.cavetto", "sign.pk8");
+    let profile = root.join("user");
+    let mut core = Core::open_apps(&profile).unwrap();
+    let key = app::read_public_key(&root.join(PUBLIC)).unwrap();
+    core.import_app(&v1, &key).unwrap();
+    let trial = core.begin_trusted_app(ID).unwrap();
+    let record = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("record.json");
+    drop(trial);
+    drop(core);
+    let before = fs::read(&record).unwrap();
+
+    // This endpoint is intentionally untrusted. If the client follows the
+    // redirect, even to another loopback address, this test observes it.
+    let redirect = TcpListener::bind("127.0.0.1:0").unwrap();
+    redirect.set_nonblocking(true).unwrap();
+    let redirect_url = format!("http://{}/v1/apps/{ID}/2", redirect.local_addr().unwrap());
+    let ok = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n";
+    let responses = [
+        (format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_url}\r\nContent-Length: 0\r\n\r\n"), &[][..]),
+        (format!("{ok}Content-Length: {}\r\n\r\n", app::MAX_PACKAGE_BYTES + 1), &[]),
+        (format!("{ok}Content-Length: {}\r\n\r\n", v1.len()), &v1[..48]),
+        (format!("{ok}Content-Length: {}\r\n\r\n", v1.len()), &v1),
+    ];
+    for (headers, bytes) in responses {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                command(root)
+                    .args([
+                        "registry",
+                        "install",
+                        "--url",
+                        &url,
+                        "--token-file",
+                        READ,
+                        "--public",
+                        PUBLIC,
+                        "--id",
+                        ID,
+                        "--version",
+                        "2",
+                        "--data-dir",
+                        "user",
+                    ])
+                    .output()
+                    .unwrap()
+            });
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut socket = loop {
+                if let Ok((socket, _)) = listener.accept() {
+                    break socket;
+                }
+                assert!(Instant::now() < deadline, "client did not connect");
+                thread::sleep(Duration::from_millis(10));
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut buffer = [0u8; 2048];
+            assert!(socket.read(&mut buffer).unwrap() > 0);
+            socket.write_all(headers.as_bytes()).unwrap();
+            socket.write_all(bytes).unwrap();
+            drop(socket);
+            rejected(request.join().unwrap());
+        });
+        // Opening this profile would recover the interrupted first launch.
+        // A failed network or trust check must not even attempt that recovery.
+        assert_eq!(fs::read(&record).unwrap(), before);
+    }
+    assert!(matches!(redirect.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+}

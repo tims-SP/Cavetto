@@ -2,6 +2,7 @@
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
 mod package;
+mod registry;
 mod release;
 
 use base64::Engine as _;
@@ -54,6 +55,11 @@ enum Cmd {
     Package {
         #[command(subcommand)]
         command: package::Command,
+    },
+    /// Publish and retrieve signed applications using a local registry.
+    Registry {
+        #[command(subcommand)]
+        command: registry::Command,
     },
     /// Manage signed Foundation packages locally.
     Release {
@@ -780,6 +786,7 @@ fn acquire_params(role: &str, ttl_secs: Option<i64>) -> Value {
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
         Cmd::Package { command } => package::run(command).map_err(|error| format!("{error:#}")),
+        Cmd::Registry { command } => registry::run(command).map_err(|error| format!("{error:#}")),
         Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
             let live = discover_ready_targets(&default_ready_dir(), *prune);
