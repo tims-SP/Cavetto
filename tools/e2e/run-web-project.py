@@ -101,8 +101,36 @@ class Project(NotesProject):
             self.url = json.loads(self.ready.read_text())["preview_url"]
             require(self.url.startswith("http://127.0.0.1:"), "unexpected preview origin")
             self.check_boundaries()
-            self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+            if watch:
+                # A broken connection must never turn into a blank page or a
+                # fabricated first frame. Retry on the same local host.
+                self.page.route("**/bridge/state", lambda route: route.abort())
+                self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+                self.page.get_by_text("Preview could not start", exact=True).wait_for()
+                require("local preview host" in self.page.locator("#cavetto-startup-status").inner_text(),
+                        "missing actionable connection error")
+                require(not self.state()["frameSeq"], "disconnected page reported a frame")
+                self.page.unroute("**/bridge/state")
+                with self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+                    self.page.get_by_role("link", name="Try again").click()
+            else:
+                self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
             state = self.wait_page()
+            require(self.page.locator("#cavetto-startup").is_hidden(), "startup status obscures the first frame")
+            require(not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert"), "HUD inactive")
+            if watch:
+                second = context.new_page()
+                try:
+                    second.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+                    second.get_by_text("Preview could not start", exact=True).wait_for()
+                    require("already active" in second.locator("#cavetto-startup-status").inner_text(),
+                            "second tab did not explain exclusive preview ownership")
+                    require(self.state()["browserReports"]["pageBootId"] == state["browserReports"]["pageBootId"],
+                            "second tab replaced the original page")
+                finally:
+                    second.close()
+                    self.page.bring_to_front()
+                self.record("startup-retried", extra_tab_blocked=True)
             self.record("started", watch=watch, proof=state["browserReports"]["spiderMonkeyProof"],
                         renderer=state["browserReports"]["renderer"], fallback=state["browserReports"].get("gpuFallback"),
                         generation=state["generation"], frame=state["frameSeq"])

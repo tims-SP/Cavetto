@@ -35,12 +35,7 @@ function activeRenderer() {
 
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
-const initialState = await (await previewRequest("/bridge/state", {cache:"no-store"})).json();
-const bridgeEngine = initialState.engine;
-window.__CAVETTO_PREVIEW_GEN__ = "gen-" + initialState.generation;
-if (bridgeEngine !== "spidermonkey-worker") {
-  throw new Error(`Unsupported Web runtime: ${bridgeEngine}`);
-}
+let bridgeEngine;
 const bundleUrl = requestedBundle || "/bundle.js";
 const sourceUrl = bundle => !bundle || bundle === "/bundle.js" ? "/bridge/source"
   : `/bridge/source?bundle=${encodeURIComponent(bundle)}`;
@@ -1109,12 +1104,19 @@ async function captureCanvasPngBase64(options = {}) {
   }
 }
 
+const startupPanel = document.getElementById("cavetto-startup");
+const startupStatus = document.getElementById("cavetto-startup-status");
+const previewHud = document.getElementById("cavetto-preview-hud");
+let startupFailed = false;
+
 window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
+  if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
   // Cold-start frame timing: performance.now() is measured from navigationStart,
   // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
   if (latestBrowserReports.firstFrameMs == null && visible && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
+    startupPanel.hidden = true;
     latestBrowserReports.firstFrameMs = Math.round(performance.now() * 1000) / 1000;
     latestBrowserReports.firstFrameAtIso = new Date().toISOString();
     latestBrowserReports.firstContentFrame = {
@@ -1968,22 +1970,20 @@ function startMemoryReporting() {
 }
 
 async function main() {
+  const connecting = performance.now();
+  startupStatus.textContent = "Connecting to the local preview host…";
+  const initialState = await (await previewRequest("/bridge/state", {
+    cache:"no-store", signal:AbortSignal.timeout(10000),
+  })).json();
+  bridgeEngine = initialState.engine;
+  if (bridgeEngine !== "spidermonkey-worker") throw Error(`Unsupported Web runtime: ${bridgeEngine}`);
+  window.__CAVETTO_PREVIEW_GEN__ = "gen-" + initialState.generation;
   latestBrowserReports.pageBootId = crypto.randomUUID();
   latestBrowserReports.workerBooted = false;
   if (!latestBrowserReports.crossOriginIsolated || !latestBrowserReports.sharedArrayBuffer) {
-    // Publish a confirmed missing prerequisite even when the WASM engine
-    // cannot start. This acknowledgement contains no paint or Worker proof.
-    const message = "Cross-origin isolation and SharedArrayBuffer are required for Web Preview.";
-    await previewRequest("/bridge/telemetry", {
-      method: "POST", headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({
-        browserReports:latestBrowserReports, telemetrySeq:1, resetScene:true,
-        boundsByNode:{}, focusedNode:null, batchOps:[], sceneRev:0, frameSeq:0, paintedRev:0,
-        hostErrors:[{source:"startup", message, timestampMs:Date.now()}],
-      }),
-    });
-    throw Error(message);
+    throw Error("Cross-origin isolation and SharedArrayBuffer are required for Web Preview.");
   }
+  startupStatus.textContent = "Preparing Rune and SpiderMonkey…";
   const started = performance.now();
   await Promise.all([initWasm(), prepareEngine()]);
   const modulesReady = performance.now();
@@ -1998,18 +1998,30 @@ async function main() {
   });
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 
+  startupStatus.textContent = "Checking browser storage…";
+  const storageCheck = performance.now();
   latestBrowserReports.db5Probe = await probeDb5Storage();
+  const storageReady = performance.now();
   initPreviewHud();
 
+  startupStatus.textContent = "Opening application workers…";
+  const opening = performance.now();
   const readyMsg = await bootWorker(bundleUrl);
+  const workersReady = performance.now();
   latestBrowserReports.spiderMonkeyProof = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
   latestBrowserReports.spiderMonkeyBoot = {
+    connectMs: started - connecting,
     modulesMs: modulesReady - started,
-    hostAndAppsMs: performance.now() - modulesReady,
+    hostAndAppsMs: workersReady - modulesReady,
+    storageCheckMs: storageReady - storageCheck,
+    workerBootMs: workersReady - opening,
   };
 
+  startupStatus.textContent = "Drawing the first frame…";
   await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision);
+  latestBrowserReports.spiderMonkeyBoot.waitForPaintMs = performance.now() - workersReady;
+  previewHud.inert = false;
   latestBrowserReports.workerBooted = true;
   latestBrowserReports.firstInteractiveMs = Math.round(performance.now() * 1000) / 1000;
   startMemoryReporting();
@@ -2043,15 +2055,49 @@ async function main() {
   }
 }
 
+async function launchPreview() {
+  try {
+    await main();
+  } catch (error) {
+    const detail = String(error?.message || error).slice(0, 1024);
+    const message = !latestBrowserReports.pageBootId
+      ? "Check that the local preview host is running. " + detail
+      : !latestFrameSeq && error instanceof TypeError
+        ? "Check the Rune and SpiderMonkey runtime files. " + detail
+        : detail;
+    // Only the page holding the controller lock may report a failed boot.
+    // Before WASM is ready there is no Scene to poll or frame to acknowledge.
+    if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
+      await previewRequest("/bridge/telemetry", {
+        method:"POST", headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(2000),
+        body:JSON.stringify({
+          browserReports:latestBrowserReports, telemetrySeq:1, resetScene:true,
+          boundsByNode:{}, focusedNode:null, batchOps:[], sceneRev:0, frameSeq:0, paintedRev:0,
+          hostErrors:[{source:"startup", message, timestampMs:Date.now()}],
+        }),
+      }).catch(() => {});
+    } else if (latestFrameSeq && !allHostErrors.some(item => item.message === message)) {
+      recordHostError({source:"startup", message, timestampMs:Date.now()});
+      await pushTelemetryNow().catch(() => {});
+    }
+    throw Error(message, {cause:error});
+  }
+}
+
 // One controller loop per origin. Otherwise two tabs can consume each
 // other's input or reload a generation that the other tab still displays.
 const start = navigator.locks
   ? navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
     if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
-    return main();
+    return launchPreview();
   })
-  : main();
+  : launchPreview();
 start.catch((err) => {
+  startupFailed = true;
   console.error("cavetto-web-runtime fatal error:", err);
-  showHostErrorBanner(err?.message || String(err));
+  startupPanel.hidden = false;
+  previewHud.inert = true;
+  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
+  startupStatus.textContent = err?.message || String(err);
+  startupPanel.querySelector("a").textContent = "Try again";
 });

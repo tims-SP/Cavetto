@@ -134,6 +134,12 @@ class Canvas:
         assert first["frameSeq"] > 0 and first["revision"] > 0
         assert first["renderer"] in ("cpu", "webgpu") and runtime["renderer"] in ("cpu", "webgpu")
         assert 0 < runtime["firstFrameMs"] <= runtime["firstInteractiveMs"]
+        stages = runtime["spiderMonkeyBoot"]
+        for stage in ("connectMs", "modulesMs", "storageCheckMs", "workerBootMs", "waitForPaintMs"):
+            assert 0 <= stages[stage] <= runtime["firstInteractiveMs"] + 1, stages
+        assert stages["storageCheckMs"] + stages["workerBootMs"] <= stages["hostAndAppsMs"] + 1, stages
+        assert self.page.locator("#cavetto-startup").is_hidden()
+        assert not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert")
         snapshots = self.page.evaluate("""async () => {
             const {cavetto_web_snapshot,cavetto_web_render_stats} = await import("/pkg/cavetto_rune_web_host.js");
             const full = cavetto_web_snapshot(), geometry = cavetto_web_snapshot(false);

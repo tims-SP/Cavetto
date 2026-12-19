@@ -19,6 +19,33 @@
   }
   /* Rune reserves this inset in layout. Its input canvas spans the viewport. */
   body { --preview-bar-height: 40px; }
+  #cavetto-startup:not([hidden]) {
+    position: fixed;
+    z-index: 10005;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    background: #0b0b0d;
+  }
+  #cavetto-startup section {
+    box-sizing: border-box;
+    width: min(400px, 100vw);
+    padding: 24px;
+    overflow-wrap: anywhere;
+  }
+  #cavetto-startup h1 { font: 600 21px/1.35 system-ui, sans-serif; margin: 0; }
+  #cavetto-startup p { margin: 10px 0 22px; font-size: 14px; line-height: 1.5; color: #c6c6ca; }
+  #cavetto-startup a {
+    display: inline-block;
+    padding: 8px 13px;
+    border: 1px solid #49494d;
+    border-radius: 7px;
+    font-size: 13px;
+    color: inherit;
+    text-decoration: none;
+  }
+  #cavetto-startup a:hover, #cavetto-startup a:focus-visible { background: #29292e; }
   #cavetto-host-error-banner {
     display: none;
     position: fixed;
@@ -69,6 +96,7 @@
     font-family: ui-monospace, SFMono-Regular, monospace;
     font-size: 10px;
   }
+  #cavetto-preview-hud[inert] { visibility: hidden; }
   #cavetto-preview-hud {
     position: fixed;
     inset: 0 0 auto;
@@ -287,6 +315,14 @@
 </style>
 </head>
 <body>
+<div id="cavetto-startup">
+  <section aria-labelledby="cavetto-startup-title">
+    <h1 id="cavetto-startup-title">Cavetto Web Preview</h1>
+    <p id="cavetto-startup-status" role="status">Loading the browser modules…</p>
+    <noscript><p>Enable JavaScript to open this preview.</p></noscript>
+    <a href="">Reload preview</a>
+  </section>
+</div>
 <div id="cavetto-host-error-banner" role="alert">
   <span id="cavetto-host-error-text"></span>
   <button id="cavetto-host-error-dismiss" class="cavetto-hud-btn" type="button">Dismiss</button>
@@ -294,7 +330,7 @@
 
 <div id="cavetto-bounds-overlay"><span id="cavetto-bounds-label"></span></div>
 
-<div id="cavetto-preview-hud">
+<div id="cavetto-preview-hud" inert>
   <div id="cavetto-hud-bar">
     <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD" aria-expanded="false" aria-controls="cavetto-hud-panel">
       <span id="cavetto-hud-dot"></span>
