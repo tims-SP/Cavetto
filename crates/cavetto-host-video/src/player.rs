@@ -117,7 +117,6 @@ impl Player {
             "--load-scripts=no",
             "--autoload-files=no",
             "--access-references=no",
-            "--gpu-sw=yes",
             "--ytdl=no",
             "--terminal=no",
             "--input-terminal=no",
@@ -125,6 +124,16 @@ impl Player {
             "--autofit=70%x70%",
             "--title=Cavetto Video",
         ]);
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+            && !std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty())
+        {
+            // GPUI's X11 backend uses Vulkan. Prefer the same hardware and
+            // fall back to X11 software scaling on remote or virtual displays.
+            // Forcing software Vulkan can paint only the subtitle plane.
+            // Probing unrelated DRM contexts can also consume our stdin FD.
+            command.args(["--gpu-context=x11vk", "--vo=gpu,x11"]);
+        }
         #[cfg(test)]
         command.args(["--ao=null", "--vo=null", "--pause"]);
         let child = command

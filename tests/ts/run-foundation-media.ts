@@ -139,6 +139,7 @@ async function verifyVideo() {
   await video.click("video-play");
   await video.load({ ...state, playlist: [b], current: b.id, opening: true });
   video.rendered("Opening…");
+  video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
   await video.load({ ...state, playlist: [a], current: a.id });
   await video.click("video-import", { action: "video_import", path: b.name });
@@ -151,7 +152,14 @@ async function verifyVideo() {
   await video.click("video-next");
   video.rendered("In playlist · a.mp4");
   await video.click("video-caption-next");
+  video.rendered("b.vtt");
   await video.click("video-subtitle", { action: "video_subtitle_file", path: "b.vtt" });
+  await video.load({ ...state, playlist: [a, b], current: a.id, subtitle_files: [], subtitle_loaded: true });
+  video.rendered("Subtitles loaded");
+  await video.click("video-clear-subtitle", { action: "video_subtitle_clear" });
+  await video.load({ ...state, playlist: [a, b], current: a.id, subtitle_capable: false });
+  await video.click("video-subtitle");
+  await video.click("video-clear-subtitle");
   await video.click("video-remove");
   await video.click("video-remove-confirm", { action: "video_remove", id: a.id });
   await video.load({ ...state, playlist: [b], current: b.id, playback: "unsupported" });

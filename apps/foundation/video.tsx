@@ -17,6 +17,7 @@ interface VideoState {
   playing: boolean;
   opening?: boolean;
   playback?: "local" | "browser" | "unsupported";
+  subtitle_capable?: boolean;
   subtitle_files?: string[];
   subtitle_loaded?: boolean;
   status?: string;
@@ -111,18 +112,26 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
           </Show>
         </row>
-        <Show when={canPlay()}>
+        <Show when={canPlay() && state().subtitle_capable !== false}>
           <label id="video-subtitle-state" color="#46655F">
-            {state().subtitle_loaded ? "Subtitles loaded" : "Add a local SRT or VTT file to Home for subtitles."}
+            {state().subtitle_loaded ? "Subtitles loaded" : captions.item()
+              ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
           </label>
           <Show when={captions.item()}>
             <label id="video-caption-file" color="#163F36">{captions.item()}</label>
+          </Show>
+          <Show when={captions.item() || state().subtitle_loaded}>
             <row flexWrap={true} gap={8}>
               <Show when={captions.count() > 1}>
                 <Action id="video-caption-prev" onClick={() => captions.move(-1)}>Previous subtitle</Action>
                 <Action id="video-caption-next" onClick={() => captions.move(1)}>Next subtitle</Action>
               </Show>
-              <Action id="video-subtitle" onClick={loadCaptions}>Load subtitles</Action>
+              <Show when={captions.item()}>
+                <Action id="video-subtitle" onClick={loadCaptions}>Load subtitles</Action>
+              </Show>
+              <Show when={state().subtitle_loaded}>
+                <Action id="video-clear-subtitle" onClick={() => request("video_subtitle_clear")}>Clear subtitles</Action>
+              </Show>
             </row>
           </Show>
         </Show>
