@@ -21,6 +21,10 @@ use std::{
 
 type Reply = Result<Completed, String>;
 
+// Engine creation, self-hosting and host bootstrap run before application JS,
+// so they need their own startup allowance instead of the turn budget.
+const INITIALIZATION_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(crate) struct Worker {
     commands: Option<SyncSender<(Scene, Input)>>,
     replies: Receiver<Reply>,
@@ -108,6 +112,7 @@ impl Worker {
     ) -> Result<(Self, Completed), String> {
         let (tx, commands) = sync_channel(1);
         let (replies, rx) = sync_channel(1);
+        let (ready_tx, ready_rx) = sync_channel(1);
         let interrupt = Arc::<Interrupt>::default();
         let stop = interrupt.clone();
         #[cfg(feature = "devtools")]
@@ -151,10 +156,17 @@ impl Worker {
                     error: RefCell::default(),
                     unhandled: Cell::new(0),
                 };
-                if let Err(e) = run(engine, &state, name, source, |scene| {
-                    replies.send(Ok(scene)).map_err(|_| "runtime closed")?;
-                    Ok(commands.recv().ok())
-                }) {
+                if let Err(e) = run(
+                    engine,
+                    &state,
+                    name,
+                    source,
+                    move || ready_tx.send(()).map_err(|_| "runtime closed".to_string()),
+                    |scene| {
+                        replies.send(Ok(scene)).map_err(|_| "runtime closed")?;
+                        Ok(commands.recv().ok())
+                    },
+                ) {
                     let _ = replies.send(Err(e));
                 }
             })
@@ -168,8 +180,25 @@ impl Worker {
             budget,
             thread: Some(thread),
         };
-        let scene = worker.receive(Instant::now())?;
-        Ok((worker, scene))
+        match ready_rx.recv_timeout(budget.max(INITIALIZATION_TIMEOUT)) {
+            Ok(()) => {
+                let scene = worker.receive(Instant::now())?;
+                Ok((worker, scene))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                match worker.replies.recv_timeout(Duration::from_secs(1)) {
+                    Ok(Err(error)) => Err(error),
+                    _ => Err("SpiderMonkey initialization failed".into()),
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                worker.interrupt.request();
+                // Dropping the receiver makes the late ready signal fail so the
+                // worker exits before evaluating application source.
+                drop(ready_rx);
+                Err("SpiderMonkey initialization budget exceeded".into())
+            }
+        }
     }
 
     pub(crate) fn send(&self, scene: Scene, payload: Input) -> Result<Instant, String> {

@@ -435,6 +435,7 @@ pub(super) fn run(
     state: &State,
     name: String,
     source: String,
+    on_started: impl FnOnce() -> Result<(), String>,
     mut next: impl FnMut(Completed) -> Result<Option<(Scene, Input)>, String>,
 ) -> Result<(), String> {
     let mut owner = Context::new(engine, state)?;
@@ -655,6 +656,11 @@ pub(super) fn run(
 
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
     sync_inspector_debug(cx, state, true);
+
+    // Engine creation, self-hosted initialization and host bootstrap scripts
+    // are startup work, not part of the application's turn budget. The worker
+    // signals readiness here, before any application source is executed.
+    on_started()?;
 
     #[cfg(not(target_os = "wasi"))]
     if !state.isolated() {

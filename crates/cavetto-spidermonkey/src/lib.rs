@@ -188,6 +188,7 @@ fn run_worker_inner(
         &state,
         bundle.artifact_id,
         bundle.source,
+        || Ok(()),
         |completed| {
             let reply = match &completed.value {
                 Ok(text) => Ok(text.as_str()),
