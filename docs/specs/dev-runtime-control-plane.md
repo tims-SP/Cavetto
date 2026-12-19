@@ -19,6 +19,7 @@
 - **工具接入**。原生和 Web Bridge 按需[挂接控制服务](../../crates/cavetto-dev-host/src/control.rs::ControlOptions::bind)。传输层校验凭据，运行时裁决角色、租约和代次。断开控制服务不重建应用，也不重置租约。仅接入时发布 `rpc_url` 与 `mcp_url`。Web 的 `preview_url` 用于选择会话，控制凭据仅发往控制端点。
 - **预览输入 ≠ Agent 控制**：地址栏/文件导入仅用于构造 Preview Target，DevTools 不变成文件管理器、通用 Shell 或任意外站浏览器。
 - **宿主输入**。用 `host.input` 驱动真实 [Rune](rune-backend.md) 命中与窗口事件，按[输入证据规范](evidence-replay-and-testing.md)核对操作回执。直接调用 JS 或改变 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 只验证应用逻辑。
+- 原生控制命令在窗口首次修改状态前检查本次请求的截止时间。`HOST_ACTION_EXPIRED` 表示超时已取消，窗口不会补执行该输入。`HOST_ACTION_RESULT_UNKNOWN` 表示窗口已接受操作，调用方尚未确认结果。两种情况都先重新观察当前代次和控件状态，禁止自动重放。真实用户的输入不使用控制命令的时限。
 - **实测身份**。`session.status` 的 `data.target`、`debug.targets.list` 的每个目标、CLI `engine` 的 `data` 分开报告 `backend` 与 `execution_mode`。Rune 使用 `rune`。原生窗口、原生无窗口和浏览器 Worker 分别报告 `native-window`、`native-headless` 和 `web-wasi-worker`。无窗口测试不能代替窗口验收。标准套件 `cavetto-standard-suite/v2` 从目标读取这两项，命令行期望值只作断言。
 
 ### 1.1 Linux 与 Web Preview 并行开发

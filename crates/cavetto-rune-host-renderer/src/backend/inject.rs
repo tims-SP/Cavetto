@@ -4,7 +4,9 @@
 use super::{RuneView, UiInputJob};
 use crate::{input, node_key, renderer};
 use cavetto_scene_mutation::contract::{extract_public_id, BoundsRect, NodeCategory};
-use cavetto_scene_mutation::ui_backend::{UiDispatchResult, UiInputAnchor as Anchor};
+use cavetto_scene_mutation::ui_backend::{
+    UiDispatchResult, UiInputAnchor as Anchor, UiInputPermit,
+};
 use cavetto_scene_mutation::Scene;
 use rune::{Key, KeyEvent, Mods, Pick, Tx};
 use serde_json::Value;
@@ -19,8 +21,29 @@ pub(crate) struct Pending {
     scene: Scene,
     point: Option<[f32; 2]>,
     id: Option<u64>,
-    wait_focus: bool,
+    // Focus changes are reported asynchronously by the window backend.
+    wait_focus: Option<FocusChange>,
     scroll: Option<scroll::Confirmation>,
+}
+
+impl Pending {
+    // A publication can arrive while Rune resolves a pick, focus or scroll.
+    // Recheck the shared generation too, before the next visible mutation.
+    fn current(&self, view: &RuneView) -> bool {
+        self.job.generation == view.generation
+            && self.scene.same_snapshot(&view.scene)
+            && view
+                .shared
+                .0
+                .lock()
+                .painted_input_scene(self.job.generation, self.job.req.target_id.is_some())
+                .is_ok_and(|visible| visible.same_snapshot(&self.scene))
+    }
+}
+
+struct FocusChange {
+    target: Option<u64>,
+    polls: u8,
 }
 
 fn point(b: &BoundsRect, anchor: Anchor) -> [f32; 2] {
@@ -126,6 +149,10 @@ fn keyboard(job: &UiInputJob) -> Result<KeyEvent, String> {
 }
 
 pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
+    if !job.permit.pending() {
+        let _ = job.reply.send(Err(UiInputPermit::EXPIRED.into()));
+        return;
+    }
     let point = match locate(view, &job) {
         Ok(point) => point,
         Err(e) => {
@@ -138,7 +165,7 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
         scene: view.scene.clone(),
         point,
         id: None,
-        wait_focus: false,
+        wait_focus: None,
         scroll: None,
     };
     if let Some([x, y]) = point {
@@ -156,6 +183,10 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
             y,
             Pick::new().interactive(interactive),
             move |view: &mut RuneView, picked, tx| {
+                if !pending.job.permit.pending() {
+                    let _ = pending.job.reply.send(Err(UiInputPermit::EXPIRED.into()));
+                    return;
+                }
                 let inside = viewport.get().is_some_and(|[left, top, width, height]| {
                     (left..left + width).contains(&x) && (top..top + height).contains(&y)
                 });
@@ -208,7 +239,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             .send(Err("BUSY: input still pending".into()));
         return;
     }
-    if !pending.scene.same_snapshot(&view.scene) || view.generation != pending.job.generation {
+    if !pending.current(view) {
         let _ = pending
             .job
             .reply
@@ -222,8 +253,18 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
     view.injected.replace(Some(Vec::new()));
     let result = (|| -> Result<bool, String> {
         let req = &pending.job.req;
+        let claim = || {
+            pending
+                .job
+                .permit
+                .try_begin()
+                .then_some(())
+                .ok_or(UiInputPermit::EXPIRED)
+        };
         if req.action == "key_down" {
-            tx.send_key(keyboard(&pending.job)?);
+            let key = keyboard(&pending.job)?;
+            claim()?;
+            tx.send_key(key);
             return Ok(true);
         }
         if req.action == "click"
@@ -231,7 +272,12 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             && pending.id.is_none()
             && pending.point.is_some()
         {
+            claim()?;
             tx.blur();
+            pending.wait_focus = Some(FocusChange {
+                target: None,
+                polls: 3,
+            });
             return Ok(true);
         }
         let id = pending
@@ -251,7 +297,6 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 if pending.point.is_none() {
                     return Err("INVALID_ARGUMENT: missing point or target".into());
                 }
-                tx.focus(input::focus_key(view, id), false);
                 let count = if req.action == "double_click" {
                     2
                 } else {
@@ -260,6 +305,8 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 if !(1..=3).contains(&count) {
                     return Err("INVALID_ARGUMENT: click count must be 1, 2 or 3".into());
                 }
+                claim()?;
+                tx.focus(input::focus_key(view, id), false);
                 for _ in 0..count {
                     renderer::activate(view, id, pending.point);
                 }
@@ -269,11 +316,22 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                 if !matches!(kind, NodeCategory::Input | NodeCategory::Textarea) {
                     return Err("NODE_NOT_ACTIONABLE: expected a text field".into());
                 }
+                let text = req
+                    .value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .ok_or("INVALID_ARGUMENT: type requires a string value")?;
+                input::validate_type(view, id, text)?;
+                claim()?;
                 tx.focus(input::focus_key(view, id), false);
-                pending.wait_focus = true;
+                pending.wait_focus = Some(FocusChange {
+                    target: Some(id),
+                    polls: 3,
+                });
                 Ok(true)
             }
             "dismiss" => {
+                claim()?;
                 tx.send_key(KeyEvent {
                     key: Key::Escape,
                     mods: Mods::NONE,
@@ -287,6 +345,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                         "UNSUPPORTED_CAPABILITY: no pointer listener on this hit target".into(),
                     );
                 }
+                claim()?;
                 view.emit(id, &name, |e| e.point = pending.point);
                 Ok(false)
             }
@@ -307,18 +366,39 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
 }
 
 pub(super) fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
-    let Some(pending) = view.pending.take() else {
+    let Some(mut pending) = view.pending.take() else {
         return false;
     };
+    if !pending.current(view) {
+        finish(
+            view,
+            pending,
+            Err("STALE_FRAME: target changed during input".into()),
+        );
+        return true;
+    }
     if pending.scroll.is_some() {
         scroll::confirm(view, tx, pending);
         return true;
     }
-    let result = if pending.wait_focus {
-        let value = pending.job.req.value.as_ref().and_then(Value::as_str);
-        match (pending.id, value) {
-            (Some(id), Some(text)) => input::type_text(view, id, text),
-            _ => Err("INVALID_ARGUMENT: type requires a string value".into()),
+    let result = if let Some(focus) = &mut pending.wait_focus {
+        if pending.job.permit.expired() {
+            Err(UiInputPermit::UNKNOWN.into())
+        } else if view.inputs.focused != focus.target {
+            if focus.polls > 0 {
+                focus.polls -= 1;
+                view.pending = Some(pending);
+                tx.request_poll();
+                return true;
+            }
+            Err("NODE_NOT_ACTIONABLE: requested focus was not confirmed".into())
+        } else if let Some(id) = focus.target {
+            match pending.job.req.value.as_ref().and_then(Value::as_str) {
+                Some(text) => input::type_text(view, id, text),
+                None => Err("INVALID_ARGUMENT: type requires a string value".into()),
+            }
+        } else {
+            Ok(())
         }
     } else {
         Ok(())
@@ -330,7 +410,7 @@ pub(super) fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
 fn finish(view: &mut RuneView, pending: Pending, operation: Result<(), String>) {
     let events = view.injected.take().unwrap_or_default();
     let outcome = operation.and_then(|()| {
-        if view.generation != pending.job.generation || !view.scene.same_snapshot(&pending.scene) {
+        if !pending.current(view) {
             return Err("STALE_FRAME: target changed during input".into());
         }
         let mut js_replies = Vec::new();

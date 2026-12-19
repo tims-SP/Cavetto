@@ -1,7 +1,7 @@
 //! Scroll requests must move a live Rune viewport. A logical Scene listener
 //! alone cannot prove that any pixels moved. Keep injected ownership until
 //! both the new offset and any real scroll listener have been observed.
-use super::{finish, node_key, Pending, RuneView};
+use super::{finish, node_key, Pending, RuneView, UiInputPermit};
 use cavetto_scene_mutation::contract::{
     extract_public_id, parse_layout_and_visual, NodeCategory, OverflowProp,
 };
@@ -74,31 +74,33 @@ pub(super) fn begin(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
     };
     pending.id = Some(id);
     let key = node_key(view.generation, id);
-    view.injected.replace(Some(Vec::new()));
     tx.read_scroll_offset(key.clone(), move |view: &mut RuneView, before, tx| {
-        if view.generation != pending.job.generation || !view.scene.same_snapshot(&pending.scene) {
-            return finish(
-                view,
-                pending,
-                Err("STALE_FRAME: target changed before scroll".into()),
-            );
+        // No capture exists during this read. A competing operation may
+        // have acquired it in the meantime. Do not consume its events.
+        let reject = |message: &str| {
+            let _ = pending.job.reply.send(Err(message.into()));
+        };
+        if !pending.job.permit.pending() {
+            return reject(UiInputPermit::EXPIRED);
+        }
+        if !pending.current(view) {
+            return reject("STALE_FRAME: target changed before scroll");
+        }
+        if view.pending.is_some() || view.injected.borrow().is_some() {
+            return reject("BUSY: input still pending");
         }
         let Some(pos) = before else {
-            return finish(
-                view,
-                pending,
-                Err("NODE_NOT_ACTIONABLE: scroll viewport is not mounted".into()),
-            );
+            return reject("NODE_NOT_ACTIONABLE: scroll viewport is not mounted");
         };
         let target =
             std::array::from_fn(|axis| (pos.offset[axis] - delta[axis]).clamp(0., pos.max[axis]));
         if target == pos.offset {
-            return finish(
-                view,
-                pending,
-                Err("NODE_NOT_ACTIONABLE: scroll would not move the viewport".into()),
-            );
+            return reject("NODE_NOT_ACTIONABLE: scroll would not move the viewport");
         }
+        if !pending.job.permit.try_begin() {
+            return reject(UiInputPermit::EXPIRED);
+        }
+        view.injected.replace(Some(Vec::new()));
         pending.scroll = Some(Confirmation {
             id,
             target,
@@ -129,14 +131,10 @@ pub(super) fn confirm(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         }
         if state.remaining == 0
             || current.is_none()
-            || view.generation != pending.job.generation
-            || !view.scene.same_snapshot(&pending.scene)
+            || !pending.current(view)
+            || pending.job.permit.expired()
         {
-            return finish(
-                view,
-                pending,
-                Err("NODE_NOT_ACTIONABLE: scroll was not confirmed".into()),
-            );
+            return finish(view, pending, Err(UiInputPermit::UNKNOWN.into()));
         }
         state.remaining -= 1;
         pending.scroll = Some(state);

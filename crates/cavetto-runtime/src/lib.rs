@@ -1454,7 +1454,12 @@ impl CavettoRuntime {
                     Ok(outcome) if outcome.event_dispatched && outcome.route == "host_input" => outcome,
                     rejected => {
                         let message = rejected.err().unwrap_or_else(|| "host did not dispatch input".into());
-                        let (status, code) = if message.starts_with("UNSUPPORTED") {
+                        use cavetto_scene_mutation::ui_backend::UiInputPermit;
+                        let (status, code) = if message == UiInputPermit::EXPIRED {
+                            (StageStatus::TimedOut, "HOST_ACTION_EXPIRED")
+                        } else if message == UiInputPermit::UNKNOWN {
+                            (StageStatus::TimedOut, "HOST_ACTION_RESULT_UNKNOWN")
+                        } else if message.starts_with("UNSUPPORTED") {
                             (StageStatus::Unsupported, "UNSUPPORTED_CAPABILITY")
                         } else if message.starts_with("AMBIGUOUS_LOCATOR") {
                             (StageStatus::Failed, "AMBIGUOUS_LOCATOR")
@@ -5549,6 +5554,12 @@ mod tests {
             Ok(vec![0x89, 0x50, 0x4E, 0x47])
         }
         fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+            use cavetto_scene_mutation::ui_backend::UiInputPermit;
+            match req.target_id.as_deref() {
+                Some("expired") => return Err(UiInputPermit::EXPIRED.into()),
+                Some("unconfirmed") => return Err(UiInputPermit::UNKNOWN.into()),
+                _ => {}
+            }
             let mut sc = self.scene.lock();
             let bounds = self.layout_bounds();
             let (resolved_point, hit_nid) = if let Some(ref tid) = req.target_id {
@@ -7193,6 +7204,18 @@ mod tests {
         });
         let failed = action("s2-missing", "missing");
         assert_eq!(failed["ok"], false);
+        for (target, code) in [
+            ("expired", "HOST_ACTION_EXPIRED"),
+            ("unconfirmed", "HOST_ACTION_RESULT_UNKNOWN"),
+        ] {
+            let failed = action(&format!("s2-{target}"), target);
+            assert_eq!(failed["error"]["code"], code, "{failed}");
+            assert_eq!(failed["error"]["retryable"], false);
+            let events = rt.evidence.query_events(
+                None, None, Some("operation.stage.timed_out"), 10,
+            ).unwrap();
+            assert!(events.iter().any(|event| event.envelope.payload["reason"] == code));
+        }
         let typed = action("s2-input", "save-btn");
         assert_eq!(typed["ok"], true, "{typed}");
         let trace = rt.handle_request(RuntimeRequest {

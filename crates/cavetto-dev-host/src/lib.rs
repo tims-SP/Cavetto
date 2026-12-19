@@ -9,6 +9,7 @@ use cavetto_runtime::{
 };
 use cavetto_capability_gateway::default_host_backend;
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
+use cavetto_scene_mutation::ui_backend::UiInputPermit;
 pub use cavetto_scene_mutation::ui_backend::{
     publish_ui_host_state as publish, usable_reader, usable_workspace, UiBackendHost,
     UiDispatchResult as HostDispatchResult, UiEventSink, UiHostState as SharedHostState,
@@ -430,15 +431,18 @@ impl HostDriver for LiveBridge {
                     return Err("stale input generation".into());
                 }
                 if painted.wait_until(&mut g, deadline).timed_out() {
-                    return Err("host.input timed out waiting for current layout".into());
+                    return Err(UiInputPermit::EXPIRED.into());
                 }
             }
             (g.frame_seq, g.scene.revision(), generation)
         };
 
         let (reply_tx, reply_rx) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let permit = UiInputPermit::until(deadline);
         self.host_input_tx
-            .send_blocking(HostInputJob {
+            .try_send(HostInputJob {
+                permit: permit.clone(),
                 req: req.clone(),
                 generation,
                 reply: reply_tx,
@@ -446,16 +450,21 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "host window unavailable for host.input".to_string())?;
 
         let dispatch = reply_rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "host.input window dispatch timeout".to_string())??;
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| {
+                if permit.cancel() {
+                    UiInputPermit::EXPIRED
+                } else {
+                    UiInputPermit::UNKNOWN
+                }
+            })??;
 
         let mut framework_flushed = false;
         for js_rx in dispatch.js_replies {
             js_rx
                 .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| {
-                    "host.input JS dispatch timeout (runtime may be paused in debugger)".to_string()
-                })??;
+                .map_err(|_| UiInputPermit::UNKNOWN)?
+                .map_err(|error| format!("host.input listener failed: {error}"))?;
             framework_flushed = true;
         }
 

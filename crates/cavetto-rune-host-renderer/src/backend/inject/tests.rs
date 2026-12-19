@@ -117,6 +117,9 @@ fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, 
             view,
             tx,
             UiInputJob {
+                permit: UiInputPermit::until(
+                    std::time::Instant::now() + std::time::Duration::from_secs(30),
+                ),
                 req,
                 generation: 1,
                 reply,
@@ -239,4 +242,48 @@ fn textarea_hit_testing_addresses_the_control_through_its_scrollable_editor() {
     assert_eq!(result.focus_node_id, None);
     let result = drive(&mut rt, json!({"targetId":"draft","action":"click"})).unwrap();
     assert_eq!(result.focus_node_id, Some(5));
+}
+
+#[test]
+fn expired_inputs_cannot_move_or_focus_a_future_frame() {
+    use std::time::{Duration, Instant};
+
+    let (mut rt, sink) = fixture(true);
+    for value in [
+        json!({"targetId":"focus","action":"click"}),
+        json!({"targetId":"list","action":"scroll","value":-40}),
+        json!({"targetId":"draft","action":"type","value":"late"}),
+    ] {
+        let permit = UiInputPermit::until(Instant::now() + Duration::from_secs(15));
+        let (reply, result) = mpsc::channel();
+        let job = UiInputJob {
+            req: serde_json::from_value(value).unwrap(),
+            permit: permit.clone(),
+            reply,
+            generation: 1,
+        };
+        assert!(permit.cancel());
+        rt.update(move |view, tx| request(view, tx, job));
+        rt.frame(0.);
+        assert!(matches!(result.try_recv(), Ok(Err(e)) if e == UiInputPermit::EXPIRED));
+        assert!(rt.state.pending.is_none());
+        assert!(rt.state.injected.borrow().is_none());
+        assert_eq!(rt.state.inputs.focused, None);
+        assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)).unwrap().1, 0.);
+        assert!(sink.events.lock().is_empty());
+    }
+}
+
+#[test]
+fn failed_validation_never_changes_focus() {
+    let (mut rt, sink) = fixture(false);
+    for req in [
+        json!({"targetId":"focus","action":"click","clickCount":0}),
+        json!({"targetId":"draft","action":"type","value":""}),
+        json!({"targetId":"draft","action":"type","value":"a".repeat(65537)}),
+    ] {
+        assert!(drive(&mut rt, req).is_err());
+        assert_eq!(rt.state.inputs.focused, None);
+        assert!(sink.events.lock().is_empty());
+    }
 }

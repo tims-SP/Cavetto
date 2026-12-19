@@ -127,7 +127,11 @@ pub struct UiDispatchResult {
     pub js_replies: Vec<mpsc::Receiver<Result<(), String>>>,
 }
 
+mod permit;
+pub use permit::UiInputPermit;
+
 pub struct UiInputJob {
+    pub permit: UiInputPermit,
     pub req: UiInputRequest,
     pub generation: u64,
     pub reply: Sender<Result<UiDispatchResult, String>>,
