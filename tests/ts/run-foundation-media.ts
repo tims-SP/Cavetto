@@ -80,6 +80,9 @@ async function verifyImages() {
   await images.load({ items: [a], selected: a.id, available });
   await images.click("image-hidden-library");
   await images.click("image-export", { action: "images_export", id: a.id });
+  const receipt = { status: "saved", file: "Documents/images/export.png", bytes: 127 };
+  await images.load({ items: [a], selected: a.id, available, receipt });
+  images.rendered("Saved to Documents/images/export.png · 127 B");
 }
 
 async function verifyBooks() {
@@ -110,14 +113,19 @@ async function verifyBooks() {
   await books.click("book-remove");
   await books.click("book-remove-confirm", { action: "books_remove", id: a.id });
   const excerpts = [
-    { index: 0, title: "Book B", text: "First note", passage: 1, chapter: "Start" },
-    { index: 1, title: "Book C", text: "Second note", passage: 1, chapter: "Start" },
+    { index: 0, title: "Book B", text: "First note", passage: 1, chapter: "Start", revision: "b01" },
+    { index: 1, title: "Book C", text: "Second note", passage: 1, chapter: "Start", revision: "c02" },
   ];
   await books.load({ shelf: [c, b], current: { ...current, ...c }, available, excerpts });
   books.rendered("On shelf · c.txt");
   books.rendered("Second note");
   await books.click("book-export", { action: "books_export", index: 1 });
   await books.click("book-excerpt-prev");
+  books.rendered("First note");
+  await books.click("book-export", { action: "books_export", index: 0 });
+  await books.click("book-excerpt-next");
+  await books.load({ shelf: [c, b], current, available, excerpts });
+  await books.click("book-excerpt", { action: "books_excerpt" });
   books.rendered("First note");
   await books.click("book-export", { action: "books_export", index: 0 });
 }
@@ -128,6 +136,9 @@ async function verifyVideo() {
   const a = { id: "a", name: "a.mp4", title: "A" };
   const b = { id: "b", name: "b.mp4", title: "B" };
   const state = { available, position: 0, playing: false, playback: "local", subtitle_files: ["a.srt", "b.vtt"] };
+  await video.click("video-play");
+  await video.load({ ...state, playlist: [b], current: b.id, opening: true });
+  video.rendered("Opening…");
   await video.click("video-play");
   await video.load({ ...state, playlist: [a], current: a.id });
   await video.click("video-import", { action: "video_import", path: b.name });

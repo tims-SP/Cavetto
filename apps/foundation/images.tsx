@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { createMemo, createSignal, Show } from "solid-js";
 import { start, Heading, Action } from "./app.tsx";
-import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { createCursor, createImportCursor, createRemoval, receiptText } from "./media-selection.ts";
 
 interface ImageItem {
   id: string;
@@ -134,7 +134,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       </Show>
       <label id="image-status" color="#30564F">{state().status || "Ready"}</label>
       <Show when={state().receipt}>
-        <label id="image-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{JSON.stringify(state().receipt)}</label>
+        <label id="image-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{receiptText(state().receipt)}</label>
       </Show>
     </column>
   );

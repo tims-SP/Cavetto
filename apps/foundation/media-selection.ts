@@ -6,7 +6,7 @@ interface Cursor<T> {
   count: Accessor<number>;
   move: (step: -1 | 1) => T | undefined;
   follow: () => void;
-  pin: () => void;
+  pin: (target?: T) => void;
 }
 
 /** The highlighted item survives provider reordering. Follow the provider again after import. */
@@ -38,8 +38,20 @@ export function createCursor<T>(
       return next;
     },
     follow: () => focus(undefined),
-    pin: () => focus(item()),
+    pin: target => focus(target ?? item()),
   };
+}
+
+/** Keep the full machine-readable receipt in the value attribute for tools. */
+export function receiptText(receipt?: Record<string, unknown> | null): string {
+  const file = typeof receipt?.file === "string" ? receipt.file : "";
+  if (receipt?.status === "saved") {
+    const bytes = typeof receipt.bytes === "number" ? " · " + receipt.bytes + " B" : "";
+    return (file ? "Saved to " + file : "Saved") + bytes;
+  }
+  if (receipt?.status === "conflict") return file ? "Existing file · " + file : "No changes made.";
+  if (receipt?.status === "failed") return "Check folder access and available space.";
+  return "";
 }
 
 /** A failed import leaves the candidate available. The user can skip it without losing the others. */

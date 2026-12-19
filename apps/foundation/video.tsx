@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { Show } from "solid-js";
 import { start, Heading, Action } from "./app.tsx";
-import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { createCursor, createImportCursor, createRemoval, receiptText } from "./media-selection.ts";
 
 interface VideoItem {
   id: string;
@@ -15,6 +15,7 @@ interface VideoState {
   current?: string | null;
   position: number;
   playing: boolean;
+  opening?: boolean;
   playback?: "local" | "browser" | "unsupported";
   subtitle_files?: string[];
   subtitle_loaded?: boolean;
@@ -91,9 +92,9 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       <Show when={current()}>
         <label id="video-current" color="#163F36">{"Current · " + current()?.name}</label>
         <label id="video-position" color="#46655F">{state().position.toFixed(1) + "s · " +
-          (canPlay() ? (state().playing ? "Playing" : "Paused") : "Playback unavailable on this host")}</label>
+          (canPlay() ? (state().opening ? "Opening…" : state().playing ? "Playing" : "Paused") : "Playback unavailable on this host")}</label>
         <row flexWrap={true} gap={8}>
-          <Show when={canPlay() && !state().playing}>
+          <Show when={canPlay() && !state().playing && !state().opening}>
             <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
           </Show>
           <Show when={canPlay() && state().playing}>
@@ -128,7 +129,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       </Show>
       <label id="video-status" color="#30564F">{state().status || "Ready"}</label>
       <Show when={state().receipt}>
-        <label id="video-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{JSON.stringify(state().receipt)}</label>
+        <label id="video-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{receiptText(state().receipt)}</label>
       </Show>
     </column>
   );

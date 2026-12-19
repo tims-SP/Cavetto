@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { Show } from "solid-js";
 import { start, Heading, Action } from "./app.tsx";
-import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { createCursor, createImportCursor, createRemoval, receiptText } from "./media-selection.ts";
 
 interface BookSummary {
   id: string;
@@ -26,7 +26,7 @@ interface BookState {
   shelf: BookSummary[];
   available?: string[];
   current?: BookCurrent | null;
-  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string }>;
+  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
 }
@@ -51,7 +51,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     shelf.move(step);
   }
   function saveExcerpt() {
-    notes.follow();
+    const current = state().current;
+    if (!current) return;
+    // The host deduplicates a quotation by source revision and passage.
+    // Saving one again selects its existing entry, even after newer notes.
+    const existing = excerpts().find(note =>
+      note.revision?.startsWith(current.id) && note.passage === current.position + 1);
+    if (existing) notes.pin(existing);
+    else notes.follow();
     request("books_excerpt");
   }
   function exportExcerpt() {
@@ -129,7 +136,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       </Show>
       <label id="book-status" color="#30564F">{state().status || "Ready"}</label>
       <Show when={state().receipt}>
-        <label id="book-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{JSON.stringify(state().receipt)}</label>
+        <label id="book-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{receiptText(state().receipt)}</label>
       </Show>
     </column>
   );
