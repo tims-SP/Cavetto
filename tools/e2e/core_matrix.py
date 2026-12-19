@@ -1,21 +1,10 @@
 """Verify a live SpiderMonkey target without treating other platforms as tested."""
 import json
 from pathlib import Path
-import subprocess
-
-
-def check_matrix(cli, ready, platform, *, destination=None):
-    def request(command):
-        response = json.loads(subprocess.check_output(
-            [cli, "--ready-file", ready, command], timeout=30, text=True))
-        assert response["ok"], response
-        return response["data"]
-
-    return read_matrix(request, platform, destination=destination)
 
 
 def read_matrix(request, platform, *, destination=None):
-    """Use the same assertions for ready-file and forwarded mobile targets."""
+    """Use each harness's own authenticated RPC client, including its discovery environment."""
     matrix = request("matrix")
     target = matrix["activeTarget"]
     assert target["os"] == platform and target["engine"] == "spidermonkey", target

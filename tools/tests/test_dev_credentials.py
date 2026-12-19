@@ -1,4 +1,5 @@
 """Control sessions, mobile discovery, and separation of Android APK evidence."""
+from contextlib import contextmanager
 from importlib import import_module
 import json
 import os
@@ -6,11 +7,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.e2e.dev_credentials import android_token, control_env, session_token
+from tools.e2e.dev_credentials import android_token, control_env, control_failure, session_token
 
 E2E = Path(__file__).resolve().parents[1] / "e2e"
 PACKAGE = "app.cavetto.devhost"
@@ -69,6 +71,56 @@ class ControlEnvTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0], ["cavetto-dev", "--ready-file", str(ready), "status"])
             self.assertNotIn(TOKEN_ENV, run.call_args.kwargs["env"])
             self.assertNotIn(ENDPOINT_ENV, run.call_args.kwargs["env"])
+
+    def test_foundation_matrix_uses_host_discovery_and_lease_without_echoing_credentials(self):
+        runner = harness("run-foundation-cli")
+        secret = session_token()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = SimpleNamespace(profile="release", cli="cli", host="host", signed=False,
+                                   android_serial=None, ios_udid=None, references=False,
+                                   out=root, feed=root / "feed.xml", width=960, height=680)
+            args.feed.write_text("<feed/>")
+
+            @contextmanager
+            def running(*_, **kwargs):
+                self.assertEqual(kwargs["env"], {"XDG_RUNTIME_DIR": tmp})
+                (root / "ready.json").touch()
+                yield None
+
+            target = {"engine": "spidermonkey", "framework": "foundation",
+                      "engine_version": "JavaScript-C", "execution_mode": "native-gpui"}
+
+            def cli(command, *, env, **_):
+                self.assertEqual(env, {"XDG_RUNTIME_DIR": tmp})
+                verb = command[3]
+                if verb == "--lease-epoch":
+                    self.assertEqual(command[4], "7")
+                    verb = command[5]
+                else:
+                    self.assertEqual(verb, "acquire")
+                if verb == "matrix":
+                    error = {"code": "AUTH_DENIED", "message": secret}
+                    return subprocess.CompletedProcess(command, 2, json.dumps({"error": error}), secret)
+                data = {"acquire": {"lease_epoch": 7}, "engine": target,
+                        "debug": {"targets": [target]},
+                        "query": {"boundsConsistent": True,
+                                  "matches": [{"bounds": {"x": 0, "height": 10, "width": 10}}]}}
+                return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": data[verb]}))
+
+            with patch.object(runner, "running", running), patch("subprocess.run", side_effect=cli), \
+                    self.assertRaisesRegex(RuntimeError, "matrix.*AUTH_DENIED") as failure:
+                runner.verify(args, {"XDG_RUNTIME_DIR": tmp, TOKEN_ENV: secret}, root)
+            self.assertNotIn(secret, str(failure.exception))
+
+    def test_transport_and_discovery_diagnostics_exclude_payloads(self):
+        secret = session_token()
+        for failure, detail in (("failed reaching ", "RPC transport failure"),
+                                ("no private credential ", "missing session credential")):
+            result = subprocess.CompletedProcess([], 1, secret, "cavetto-dev error: " + failure + secret)
+            self.assertEqual(str(control_failure("matrix", result)), f"cavetto-dev matrix failed (exit 1, {detail})")
+        result = subprocess.CompletedProcess([], 2, json.dumps({"httpStatus": 401, "error": {"code": secret}}))
+        self.assertEqual(str(control_failure("matrix", result)), "cavetto-dev matrix failed (exit 2, HTTP 401)")
 
     def test_launchers_do_not_publish_control_tokens_in_argv(self):
         for name in ("run-android-e2e.py", "run-ios-e2e.py", "run-web-chrome-e2e.py",

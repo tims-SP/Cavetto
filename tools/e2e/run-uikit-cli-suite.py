@@ -19,9 +19,9 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 if __package__:
-    from .dev_credentials import control_env
+    from .dev_credentials import control_env, control_failure
 else:
-    from dev_credentials import control_env
+    from dev_credentials import control_env, control_failure
 
 
 def run_cli(
@@ -33,9 +33,7 @@ def run_cli(
     cmd = [cli_bin, "--ready-file", str(ready_file), *args]
     res = subprocess.run(cmd, env=control_env(), capture_output=True, text=True, timeout=timeout)
     if res.returncode != 0:
-        raise RuntimeError(
-            f"cavetto-dev failed (rc={res.returncode}): {' '.join(cmd)}\nstdout={res.stdout}\nstderr={res.stderr}"
-        )
+        raise control_failure(args[0], res)
     return json.loads(res.stdout)
 
 
@@ -347,10 +345,14 @@ def run_suite(args: argparse.Namespace) -> dict:
             if args.expect_engine:
                 assert target.get("engine") == args.expect_engine, target
             if target.get("engine") == "spidermonkey":
-                from core_matrix import check_matrix
+                from core_matrix import read_matrix
                 os_target = {"darwin":"macos", "win32":"windows"}.get(sys.platform, sys.platform)
-                check_matrix(cli_bin, ready_file, os_target if native else "web",
-                             destination=screenshots_dir / "matrix.json")
+                def request(command):
+                    response = run_cli(cli_bin, ready_file, command)
+                    assert response["ok"], command
+                    return response["data"]
+                read_matrix(request, os_target if native else "web",
+                            destination=screenshots_dir / "matrix.json")
             captures = {}
             # The scroll control's measured border box stays fixed. Wheel
             # events target its center, but only the content moves.

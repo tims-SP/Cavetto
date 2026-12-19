@@ -24,6 +24,29 @@ def control_env(token: str | None = None, *, base=None) -> dict[str, str]:
     return env
 
 
+def control_failure(command: str, result: subprocess.CompletedProcess) -> RuntimeError:
+    """Never include raw RPC data, arguments, or stderr in public CI diagnostics."""
+    try:
+        envelope = json.loads(result.stdout)
+    except (ValueError, TypeError, RecursionError):
+        envelope = None
+    details = [f"exit {result.returncode}"]
+    if isinstance(envelope, dict):
+        status = envelope.get("httpStatus")
+        if type(status) is int and 100 <= status <= 599:
+            details.append(f"HTTP {status}")
+        error = envelope.get("error")
+        code = error.get("code") if isinstance(error, dict) else None
+        if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", code):
+            details.append(code)
+    stderr = result.stderr or ""
+    if stderr.startswith("cavetto-dev error: failed reaching "):
+        details.append("RPC transport failure")
+    elif stderr.startswith("cavetto-dev error: no private credential "):
+        details.append("missing session credential")
+    return RuntimeError(f"cavetto-dev {command} failed ({', '.join(details)})")
+
+
 def android_token(adb, package: str, framework: str, tls: bool, *, timeout=45) -> str:
     """Match the active debuggable process, its ready descriptor and its private key.
 

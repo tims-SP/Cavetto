@@ -15,9 +15,11 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from .dev_credentials import control_env
+    from .dev_credentials import control_env, control_failure
+    from .core_matrix import read_matrix
 else:
-    from dev_credentials import control_env
+    from dev_credentials import control_env, control_failure
+    from core_matrix import read_matrix
 
 
 @contextmanager
@@ -96,7 +98,7 @@ def verify(args, env, root, browser=None, *, driver=None):
                               capture_output=True, timeout=45 if command == ("app", "reload") else 30,
                               env=control_env(device.token, base=env) if device else env)
         if proc.returncode:
-            raise RuntimeError(f"{command}: {proc.stdout} {proc.stderr}")
+            raise control_failure(command[0], proc)
         response = json.loads(proc.stdout)
         assert response["ok"], response
         return response.get("data", {})
@@ -258,7 +260,6 @@ def verify(args, env, root, browser=None, *, driver=None):
     @contextmanager
     def mobile_host():
         nonlocal epoch, endpoint, active_target
-        from core_matrix import read_matrix
         epoch = None
 
         def ready_to_drive():
@@ -410,7 +411,6 @@ def verify(args, env, root, browser=None, *, driver=None):
         return driver(host=host, cli=cli, click=click, capture=capture, read_file=read_file,
                       no_files=no_files, storage=storage, snapshots=snapshots, boots=boots)
     if args.references:
-        from core_matrix import check_matrix
         from foundation_references import invalid_selection, verify_references
         args.feed = root / "reference-test.xml"
         targets = []
@@ -419,7 +419,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         @contextmanager
         def checked_host():
             with host():
-                targets.append(check_matrix(args.cli, ready, platform,
+                targets.append(read_matrix(cli, platform,
                                destination=out / f"matrix-{len(targets) + 1}.json")["activeTarget"])
                 yield
 
@@ -444,9 +444,8 @@ def verify(args, env, root, browser=None, *, driver=None):
               if item.tag.split("}")[-1] in ("entry", "item")]
     with host():
         if not device:
-            from core_matrix import check_matrix
             platform = "web" if browser else {"darwin":"macos", "win32":"windows"}.get(sys.platform, sys.platform)
-            active_target = check_matrix(args.cli, ready, platform, destination=out / "matrix.json")["activeTarget"]
+            active_target = read_matrix(cli, platform, destination=out / "matrix.json")["activeTarget"]
             assert active_target["framework"] == "foundation", active_target
         if install:
             install.confirmed(1)
