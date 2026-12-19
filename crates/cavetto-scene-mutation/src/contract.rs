@@ -1129,7 +1129,6 @@ pub fn parse_layout_and_visual(
             | "overscan" | "scrollToIndex" | "focusable" | "tabIndex" | "tab_index"
             | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
             | "focusUp" | "focusDown" | "focusLeft" | "focusRight"
-            | "dismissOnEscape" | "dismiss_on_escape" | "dismissOnOutside" | "dismiss_on_outside"
             | "sharedId" | "shared_id" | "motionScope" | "motion_scope"
             | "motionGroup" | "motion_group" | "motionId" | "motion_id" => {}
             "hidden" => {
@@ -1515,7 +1514,8 @@ pub fn parse_layout_and_visual(
                     }
                 }
             }
-            "overlay_scope" | "overlayScope" | "modal" | "open" | "anchor_ref" | "anchorRef" => {
+            "overlay_scope" | "overlayScope" | "modal" | "open" | "anchor_ref" | "anchorRef"
+            | "dismissOnEscape" | "dismiss_on_escape" | "dismissOnOutside" | "dismiss_on_outside" => {
                 let spec = overlay.get_or_insert_with(|| OverlaySpec {
                     open: true,
                     dismiss_on_outside: true,
@@ -1541,6 +1541,12 @@ pub fn parse_layout_and_visual(
                     "open" => {
                         if let Some(b) = v.as_bool() { spec.open = b; }
                     }
+                    "dismissOnEscape" | "dismiss_on_escape" => {
+                        if let Some(b) = v.as_bool() { spec.dismiss_on_escape = b; }
+                    }
+                    "dismissOnOutside" | "dismiss_on_outside" => {
+                        if let Some(b) = v.as_bool() { spec.dismiss_on_outside = b; }
+                    }
                     "anchor_ref" | "anchorRef" => {
                         spec.anchor_ref = v.as_str().map(str::to_string);
                         spec.anchor_node_id = v.as_u64();
@@ -1563,4 +1569,34 @@ pub fn parse_layout_and_visual(
         }
     }
     (layout, visual, overlay, recipe)
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn dismiss_policies_are_independent_and_default_to_allowed() {
+        for (escape, outside) in [
+            ("dismissOnEscape", "dismissOnOutside"),
+            ("dismiss_on_escape", "dismiss_on_outside"),
+        ] {
+            let mut attrs = Map::new();
+            attrs.insert("overlayScope".into(), "modal".into());
+            let parse = |attrs: &Map<String, Value>| {
+                let mut diagnostics = Vec::new();
+                let spec = parse_layout_and_visual(1, None, attrs, &mut diagnostics).2.unwrap();
+                assert!(diagnostics.is_empty());
+                assert_eq!(spec.scope, OverlayIntent::Modal);
+                (spec.dismiss_on_escape, spec.dismiss_on_outside)
+            };
+            assert_eq!(parse(&attrs), (true, true));
+            attrs.insert(outside.into(), false.into());
+            assert_eq!(parse(&attrs), (true, false));
+            attrs.insert(escape.into(), false.into());
+            assert_eq!(parse(&attrs), (false, false));
+            attrs.insert(outside.into(), true.into());
+            assert_eq!(parse(&attrs), (false, true));
+        }
+    }
 }
