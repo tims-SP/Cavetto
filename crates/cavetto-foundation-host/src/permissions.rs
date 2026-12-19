@@ -1477,6 +1477,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         version: 1,
         enabled: index != 1,
         publisher: (index != 2).then(|| "a".repeat(64)),
+        capabilities: vec!["storage.app".into()],
+        digest: Some("c".repeat(64)),
     })
     .collect();
     let mut context = DesktopContext {
@@ -1491,6 +1493,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     assert_eq!(app.status, "Could not open this app.");
     assert!(app.report_desktop_error(&mut runtime, "invalid\nnotice").is_err());
     app.set_desktop_context(&mut runtime, context.clone())?;
+    assert_eq!(app.workspace_state(&runtime)["installed"], json!([]));
     let manage = json!({"action":"manage_apps"});
     let launch =
         |index: usize| json!({"action":"launch_installed","id":context.installed[index].id});
@@ -1532,6 +1535,12 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     }
     let event = gesture(&app, "apps-launch-0", launch(0));
     assert!(app.apps_visible());
+    let visible = app.workspace_state(&runtime);
+    assert_eq!(
+        visible["installed"][0]["capabilities"],
+        json!(["storage.app"])
+    );
+    assert_eq!(visible["installed"][0]["digest"], "c".repeat(64));
     let mut forged = event.clone();
     forged.origin_node_id = Some(gesture(&app, "apps-manage", manage.clone()).target_node_id);
     assert!(app.dispatch(&mut runtime, &[forged]).is_err());
@@ -1555,13 +1564,26 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     assert_eq!(app.take_desktop_request(), Some(DesktopRequest::ManageApps));
     let event = gesture(&app, "apps-launch-0", launch(0));
     app.dispatch(&mut runtime, &[event])?;
+    let stale_launch = launch(0);
     context.manager_available = false;
     context.installed[0].version = 2;
     app.set_desktop_context(&mut runtime, context.clone())?;
     assert!(app.take_desktop_request().is_none());
     let event = gesture(&app, "apps-manage", manage);
     assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    let mut missing = context.clone();
+    missing.installed[0].digest = None;
+    app.set_desktop_context(&mut runtime, missing)?;
+    let event = gesture(&app, "apps-launch-0", stale_launch);
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    assert!(app.take_desktop_request().is_none());
     let revision = app.scene.revision();
+    let mut invalid = context.clone();
+    invalid.installed[0].digest = Some("a".repeat(63));
+    assert!(app.set_desktop_context(&mut runtime, invalid).is_err());
+    let mut invalid = context.clone();
+    invalid.installed[0].capabilities.push("storage.app".into());
+    assert!(app.set_desktop_context(&mut runtime, invalid).is_err());
     let mut duplicate = context.clone();
     duplicate.installed.push(duplicate.installed[0].clone());
     assert!(app.set_desktop_context(&mut runtime, duplicate).is_err());

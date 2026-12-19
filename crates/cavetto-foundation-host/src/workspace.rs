@@ -23,6 +23,10 @@ pub struct InstalledSummary {
     pub enabled: bool,
     /// Lowercase SHA-256 of the publisher key pinned by Core, if available.
     pub publisher: Option<String>,
+    /// Verified manifest declarations. They convey no runtime grants.
+    pub capabilities: Vec<String>,
+    /// Digest of the signed package selected for this application.
+    pub digest: Option<String>,
 }
 
 /// Capabilities and installed applications visible in this workspace.
@@ -44,17 +48,18 @@ impl DesktopContext {
         let mut seen = BTreeSet::new();
         for entry in &self.installed {
             validate_release(&entry.id, entry.version).map_err(|e| e.to_string())?;
-            validate_declarations(&entry.label, &[]).map_err(|e| e.to_string())?;
+            validate_declarations(&entry.label, &entry.capabilities).map_err(|e| e.to_string())?;
             if !seen.insert(&entry.id) {
                 return Err("duplicate installed application".into());
             }
-            if entry.publisher.as_ref().is_some_and(|pin| {
-                pin.len() != 64
-                    || !pin
+            for digest in entry.publisher.iter().chain(entry.digest.iter()) {
+                if digest.len() != 64
+                    || !digest
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            }) {
-                return Err("invalid publisher fingerprint".into());
+                {
+                    return Err("invalid application fingerprint".into());
+                }
             }
         }
         Ok(())
@@ -239,7 +244,12 @@ impl Workspace {
                 let index = context
                     .installed
                     .iter()
-                    .position(|entry| &entry.id == id && entry.enabled && entry.publisher.is_some())
+                    .position(|entry| {
+                        &entry.id == id
+                            && entry.enabled
+                            && entry.publisher.is_some()
+                            && entry.digest.is_some()
+                    })
                     .ok_or(DENIED)?;
                 (
                     format!("apps-launch-{index}"),

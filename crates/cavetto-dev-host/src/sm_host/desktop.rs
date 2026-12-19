@@ -51,13 +51,15 @@ impl Catalog {
             if info.publisher != record.publisher || Some(info.version) != record.version {
                 continue;
             }
-            digests.insert(info.id.clone(), info.digest);
+            digests.insert(info.id.clone(), info.digest.clone());
             installed.push(InstalledSummary {
                 id: info.id,
                 label: info.name,
                 version: info.version,
                 enabled: record.enabled,
                 publisher: Some(info.publisher),
+                capabilities: info.capabilities,
+                digest: Some(info.digest),
             });
         }
         Ok(Arc::new(Self {
