@@ -22,6 +22,23 @@ const WEB_FILES = [
   "pkg/cavetto_spidermonkey.wasm",
 ];
 
+/**
+ * A SyntaxError can contain parts of the message, such as an echoed request
+ * header. Corrupt launch records and CLI replies are not safe to log verbatim.
+ * @param {string} text
+ * @param {string} label
+ */
+function parseObject(text, label) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("Invalid " + label);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid " + label);
+  return value;
+}
+
 /** @param {string} root */
 function runtimeDirectory(root) {
   const dir = path.join(root, ".cavetto");
@@ -67,7 +84,9 @@ export async function projectLock(project, name, timeout) {
     if (!info.isFile()) throw new Error("Invalid lock file " + file);
     try {
       const data = fs.readFileSync(file, "utf8");
-      if (data && !alive(JSON.parse(data).pid)) {
+      const pid = data && parseObject(data, "project lock " + file).pid;
+      if (data && (!Number.isSafeInteger(pid) || pid < 1)) throw new Error("Invalid project lock " + file);
+      if (data && !alive(pid)) {
         fs.unlinkSync(file);
         continue;
       }
@@ -93,9 +112,9 @@ export function readInfo(file) {
   const info = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!info) return null;
   if (!info.isFile() || info.size > 65536) throw new Error("Invalid ready file " + file);
-  const value = JSON.parse(fs.readFileSync(file, "utf8"));
-  if (value?.schema !== "cavetto-runtime-ready/v1" || !Number.isSafeInteger(value.pid)
-    || typeof value.session_id !== "string") throw new Error("Invalid ready descriptor " + file);
+  const value = parseObject(fs.readFileSync(file, "utf8"), "ready descriptor " + file);
+  if (value?.schema !== "cavetto-runtime-ready/v1" || !Number.isSafeInteger(value.pid) || value.pid < 1
+    || typeof value.session_id !== "string" || !value.session_id) throw new Error("Invalid ready descriptor " + file);
   return value;
 }
 
@@ -107,14 +126,18 @@ async function buildProject(project, signal) {
   const args = ["run", "build", "--", "--profile=debug"];
   if (npmCli) args.unshift(npmCli);
   const env = { ...process.env };
-  delete env.CAVETTO_DEV_RUNTIME_TOKEN;
-  delete env.CAVETTO_DEV_RUNTIME_ENDPOINT;
+  for (const prefix of ["", "SIMCTL_CHILD_"]) {
+    for (const key of ["RUNTIME_TOKEN", "RUNTIME_ENDPOINT", "OBSERVER_TOKEN"]) {
+      delete env[prefix + "CAVETTO_DEV_" + key];
+    }
+  }
   const child = spawn(npmCli ? process.execPath : "npm", args, { cwd: project, env, signal, stdio: "inherit" });
   await new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("close", status => status === 0 ? resolve(undefined) : reject(new Error("Debug build failed")));
   });
-  const manifest = JSON.parse(fs.readFileSync(path.join(project, "dist/app.debug.js.manifest.json"), "utf8"));
+  const manifest = parseObject(fs.readFileSync(path.join(project, "dist/app.debug.js.manifest.json"), "utf8"),
+    "SDK debug manifest");
   if (typeof manifest.artifact_id !== "string" || manifest.build_profile !== "debug"
     || manifest.framework !== "solid") throw new Error("Expected an SDK debug manifest");
   return manifest.artifact_id;
@@ -131,8 +154,17 @@ export async function control(cli, ready, args, signal) {
   // process, response body, endpoint credentials or the user's full environment.
   const { stdout } = await execute(cli, ["--ready-file", ready, ...args], {
     signal, timeout: 45_000, encoding: "utf8",
-  }).catch(() => { throw new Error("cavetto-dev " + args[0] + " failed"); });
-  const response = JSON.parse(stdout);
+  }).catch(error => {
+    const failure = "cavetto-dev " + args[0] + " failed";
+    if (typeof error.stdout === "string" && error.stdout) {
+      const response = parseObject(error.stdout, "cavetto-dev response");
+      if (response.error?.code === "LEASE_CONFLICT") {
+        throw new Error(failure + ". Another controller holds the lease. Save again after it expires.");
+      }
+    }
+    throw new Error(failure);
+  });
+  const response = parseObject(stdout, "cavetto-dev response");
   if (response.ok !== true) throw new Error("cavetto-dev " + args[0] + " was rejected");
   return response.data;
 }
@@ -260,7 +292,7 @@ export async function launchProject(options) {
           return;
         }
         try {
-          const info = JSON.parse(line.slice(prefix.length));
+          const info = parseObject(line.slice(prefix.length), "host ready message");
           const record = readInfo(ready);
           if (!record || record.pid !== proc.pid || record.session_id !== info.session_id
             || (web && info.engine !== "spidermonkey-worker")) throw new Error("Unexpected development target");

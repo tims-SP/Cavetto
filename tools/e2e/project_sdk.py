@@ -2,11 +2,12 @@
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import time
+
+from dev_credentials import control_env
 
 
 def until(check, label, timeout=90):
@@ -47,9 +48,7 @@ class NotesProject:
         self.report = {**(report or {}), "target": target, "events": [], "versions": {}}
         for item in versions:
             self.report["versions"][item] = sha256(self.home / item)
-        self.env = dict(os.environ, XDG_STATE_HOME=str(temp / "state"), CAVETTO_DEV_HOME=str(self.home))
-        for key in ("CAVETTO_DEV_RUNTIME_TOKEN", "CAVETTO_DEV_RUNTIME_ENDPOINT"):
-            self.env.pop(key, None)
+        self.env = dict(control_env(), XDG_STATE_HOME=str(temp / "state"), CAVETTO_DEV_HOME=str(self.home))
         if args.offline:
             self.env["npm_config_offline"] = "true"
         sdk = temp / args.sdk.name
