@@ -10,7 +10,7 @@ owner_domain = "DOM-IFC"
 component = "CMP-CLI-MCP-SDK"
 role = "cavetto-dev 开发者与 Agent 命令行控制端"
 
-specs = ["docs/specs/dev-runtime-control-plane.md"]
+specs = ["docs/specs/dev-runtime-control-plane.md", "docs/product/features/FTR-ECO-004-signed-install.md"]
 contracts = ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2"]
 concepts = ["CON-DEV-RUNTIME"]
 [[bin]]

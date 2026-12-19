@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-004-signed-install.md (FTR-ECO-004)
 //! Local filesystem operations only. Neither signing keys nor paths go over RPC.
 use cavetto_install::foundation as install;
 use clap::Subcommand;
@@ -13,7 +14,7 @@ pub(super) enum Command {
         #[arg(long)]
         public: PathBuf,
     },
-    /// Sign the four Foundation release artifacts without executing them.
+    /// Sign the Foundation release artifacts without executing them.
     Pack {
         #[arg(long)]
         secret: PathBuf,

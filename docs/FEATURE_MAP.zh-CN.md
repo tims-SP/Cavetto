@@ -4,7 +4,7 @@
 
 从 **11 个领域、66 条现行与提案功能** 查找入口、规范、实现和测试。另有 [历史记录 9 条](#retired)。同一功能可能包含多个操作，不能将操作数与功能数相加。
 
-[工作区操作](#workspace) · [功能树](#tree) · [任务与 Issue](#tasks) · [平台矩阵](#targets) · [组件与接口](#registries) · [架构地图](ARCHITECTURE_MAP.zh-CN.md) · [正式目录](product/feature-catalog.md)
+[工作区操作](#workspace) · [宿主能力](#providers) · [开发示例](#demos) · [功能树](#tree) · [任务与 Issue](#tasks) · [规范与提案](#documents) · [平台矩阵](#targets) · [组件与接口](#registries) · [架构地图](ARCHITECTURE_MAP.zh-CN.md) · [正式目录](product/feature-catalog.md)
 
 例如，搜索「视频字幕」可以找到控件，再通过功能编号查看宿主实现和测试。也可在仓库根目录执行 `python3 tools/docs_catalog.py --trace video-subtitle`。代码链接打开文件，链接文字保留可检索的符号。
 
@@ -13,19 +13,68 @@
 <a id="workspace"></a>
 ## 工作区操作
 
-以下是 Foundation 的界面入口。双面板是 Shell 的另一种布局。视频控件可操作播放状态和校验字幕，真实解码、音频输出与设备输入需独立验证。
+以下是 Foundation 的界面入口。双面板是 Shell 的另一种布局。按界面计有 72 个操作入口，按控件 ID 去重后有 64 个。相同 ID 在不同布局中的行为可能不同。视频控件可操作播放状态和校验字幕，真实解码、音频输出与设备输入需独立验证。
 
 | 界面 | 操作与控件 ID | 代表性实现与测试 |
 | --- | --- | --- |
-| Shell 外壳 · [FTR-ECO-002](#ftr-eco-002) | 切换导航布局 `skin-switch`、切换双面板 `skin-deck` | [`Destination`](../apps/foundation/shell.tsx) → [`switch_skin_with_probe`](../crates/cavetto-foundation-host/src/lib.rs) → [`replaceable_skin_rollback_and_multi_root_deck_isolation`](../crates/cavetto-foundation-host/src/permissions.rs) |
-| 双面板 · [FTR-ECO-002](#ftr-eco-002) | 返回单面板 `skin-switch` | [`DeckDestination`](../apps/foundation/shell-deck.tsx) → [`switch_skin_with_probe`](../crates/cavetto-foundation-host/src/lib.rs) → [`replaceable_skin_rollback_and_multi_root_deck_isolation`](../crates/cavetto-foundation-host/src/permissions.rs) |
+| Shell 外壳 · [FTR-ECO-002](#ftr-eco-002) | 切换导航布局 `skin-switch`、切换双面板 `skin-deck`、打开订阅阅读器 `nav-reader`、打开暂存板 `nav-board`、打开文件管理器 `nav-files`、打开主页 `nav-home`、打开图片库 `nav-images`、打开电子书阅读器 `nav-books`、打开视频播放器 `nav-video` | [`Destination`](../apps/foundation/shell.tsx) → [`switch_skin_with_probe`](../crates/cavetto-foundation-host/src/lib.rs) → [`replaceable_skin_rollback_and_multi_root_deck_isolation`](../crates/cavetto-foundation-host/src/permissions.rs) |
+| 双面板 · [FTR-ECO-002](#ftr-eco-002) | 返回单面板 `skin-switch`、打开订阅阅读器 `nav-reader`、打开暂存板 `nav-board`、打开文件管理器 `nav-files`、打开主页 `nav-home`、打开图片库 `nav-images`、打开电子书阅读器 `nav-books`、打开视频播放器 `nav-video` | [`DeckDestination`](../apps/foundation/shell-deck.tsx) → [`switch_skin_with_probe`](../crates/cavetto-foundation-host/src/lib.rs) → [`replaceable_skin_rollback_and_multi_root_deck_isolation`](../crates/cavetto-foundation-host/src/permissions.rs) |
 | 主页 · [FTR-ECO-002](#ftr-eco-002) | 添加新闻面板 `home-add-news`、添加文件面板 `home-add-files`、重置布局 `home-reset`、上一个面板 `home-prev`、下一个面板 `home-next`、前移 `home-earlier`、后移 `home-later`、调整尺寸 `home-resize`、隐藏或显示 `home-hide`、复制面板 `home-duplicate`、移除面板 `home-remove` | [`HomeState`](../apps/foundation/home.tsx) → [`HomeState`](../crates/cavetto-foundation-host/src/providers.rs) → [`home_state_machine_saves_previous_and_recovers`](../crates/cavetto-foundation-host/src/providers.rs) |
 | 订阅阅读器 · [FTR-ECO-002](#ftr-eco-002) | 上一篇 `article-prev`、下一篇 `article-next`、翻页 `article-page`、收集文章 `collect` | [`FeedState`](../apps/foundation/feed-reader.tsx) → [`read_feed`](../crates/cavetto-foundation-host/src/storage.rs) → [`feed_parse_and_invalid_xml_rejected`](../crates/cavetto-foundation-host/src/storage.rs) |
 | 暂存板 · [FTR-ECO-002](#ftr-eco-002) | 下一项 `board-next`、移除条目 `board-remove`、另存为 `save-as` | [`BoardState`](../apps/foundation/staging-board.tsx) → [`change_board`](../crates/cavetto-foundation-host/src/lib.rs) → [`only_the_mounted_provider_can_exercise_its_own_authority`](../crates/cavetto-foundation-host/src/permissions.rs) |
 | 文件管理器 · [FTR-ECO-002](#ftr-eco-002) | 保存到文档 `save-documents`、保存到归档 `save-archive`、取消选择 `save-cancel`、中止保存 `save-stop`、清理缓存 `storage-cleanup-caches` | [`FileState`](../apps/foundation/file-manager.tsx) → [`save_provider`](../crates/cavetto-foundation-host/src/lib.rs) → [`only_the_mounted_provider_can_exercise_its_own_authority`](../crates/cavetto-foundation-host/src/permissions.rs) |
-| 图片库 · [FTR-ECO-002](#ftr-eco-002) | 导入图片 `image-import`、上一张 `image-prev`、下一张 `image-next`、选择图片 `image-select`、旋转 `image-rotate`、镜像 `image-mirror`、黑白 `image-mono`、方形裁剪 `image-square`、收藏 `image-favorite`、标签 `image-tag`、导出PNG `image-export`、移除图片 `image-remove` | [`ImageState`](../apps/foundation/images.tsx) → [`ImagesState`](../crates/cavetto-foundation-host/src/providers.rs) → [`images_state_machine_persists_and_respects_conflicts`](../crates/cavetto-foundation-host/src/providers.rs) |
-| 电子书阅读器 · [FTR-ECO-002](#ftr-eco-002) | 导入图书 `book-import`、上一本 `book-prev`、下一本 `book-next`、打开图书 `book-select`、上一页 `book-page-prev`、下一页 `book-page-next`、书签 `book-bookmark`、保存书摘 `book-excerpt`、导出书摘 `book-export`、移除图书 `book-remove` | [`BookState`](../apps/foundation/books.tsx) → [`BooksState`](../crates/cavetto-foundation-host/src/providers.rs) → [`books_state_machine_supports_pages_bookmarks_excerpts_and_restart`](../crates/cavetto-foundation-host/src/providers.rs) |
-| 视频播放器 · [FTR-ECO-002](#ftr-eco-002) | 添加视频 `video-import`、上一个 `video-prev`、下一个 `video-next`、选择视频 `video-select`、播放 `video-play`、暂停 `video-pause`、后退十秒 `video-back`、前进十秒 `video-forward`、视频字幕校验 `video-subtitle`、移除视频 `video-remove` | [`VideoState`](../apps/foundation/video.tsx) → [`VideosState::subtitle`](../crates/cavetto-foundation-host/src/providers.rs) → [`video_state_machine_validates_media_and_subtitles`](../crates/cavetto-foundation-host/src/providers.rs) |
+| 图片库 · [FTR-ECO-002](#ftr-eco-002) | 导入图片 `image-import`、上一张 `image-prev`、下一张 `image-next`、选择图片 `image-select`、旋转 `image-rotate`、镜像 `image-mirror`、黑白 `image-mono`、方形裁剪 `image-square`、收藏 `image-favorite`、添加固定标签 picked `image-tag`、导出PNG `image-export`、移除图片 `image-remove` | [`ImageState`](../apps/foundation/images.tsx) → [`ImagesState`](../crates/cavetto-foundation-host/src/providers.rs) → [`images_state_machine_persists_and_respects_conflicts`](../crates/cavetto-foundation-host/src/providers.rs) |
+| 电子书阅读器 · [FTR-ECO-002](#ftr-eco-002) | 导入图书 `book-import`、上一本 `book-prev`、下一本 `book-next`、打开图书 `book-select`、上一页 `book-page-prev`、下一页 `book-page-next`、书签 `book-bookmark`、保存书摘 `book-excerpt`、导出首条书摘 `book-export`、移除图书 `book-remove` | [`BookState`](../apps/foundation/books.tsx) → [`BooksState`](../crates/cavetto-foundation-host/src/providers.rs) → [`books_state_machine_supports_pages_bookmarks_excerpts_and_restart`](../crates/cavetto-foundation-host/src/providers.rs) |
+| 视频播放器 · [FTR-ECO-002](#ftr-eco-002) | 添加视频 `video-import`、上一个列表候选项 `video-prev`、下一个列表候选项 `video-next`、选择视频 `video-select`、播放 `video-play`、暂停 `video-pause`、后退十秒 `video-back`、前进十秒 `video-forward`、视频字幕校验（内置示例） `video-subtitle`、移除视频 `video-remove` | [`VideoState`](../apps/foundation/video.tsx) → [`VideosState::subtitle`](../crates/cavetto-foundation-host/src/providers.rs) → [`video_state_machine_validates_media_and_subtitles`](../crates/cavetto-foundation-host/src/providers.rs) |
+
+<a id="providers"></a>
+## 宿主能力与界面边界
+
+从 [FTR-ECO-002](#ftr-eco-002) 的 [Action](../crates/cavetto-foundation-host/src/lib.rs) 和 [编辑参数](../crates/cavetto-foundation-host/src/providers.rs) 反查，以下请求或参数在当前工作区没有直接按钮。
+
+`images_edit.brightness_down`、`images_edit.brightness_up`、`images_edit.hidden`、`video_next`、`video_previous`
+
+图片可以在宿主层调亮、调暗或切换隐藏标志。视频列表的上一个、下一个按钮仅改变候选项，选择视频才将候选项交给宿主。编辑参数以“请求名.参数值”展示。
+
+以下为可复用的服务能力。具体界面入口见[工作区操作](#workspace)，硬件、网络和外部依赖需单独验证。
+
+- 主页与订阅　[布局备份、恢复和导出](../crates/cavetto-host-home/src/lib.rs) · [RSS、Atom、JSON Feed、OPML 预览与导入导出、刷新和缓存清理](../crates/cavetto-host-feeds/src/lib.rs)
+- 文件　[本地目录、读写、复制、移动、共享和删除](../crates/cavetto-host-files/src/local/) · [WebDAV 列表、预览、建目录、复制、移动、删除、上传、下载和字幕读取](../crates/cavetto-host-files/src/dav.rs)
+- 图书与图片　[文本、Markdown、HTML、EPUB、章节与书摘](../crates/cavetto-host-books/src/lib.rs) · [元数据、缩略图、预览、图片编辑与 PNG 导出](../crates/cavetto-host-images/src/lib.rs)
+- 视频　[mpv 播放适配与轨道信息](../crates/cavetto-host-video/src/player.rs) · [远程媒体与字幕下载、字幕校验、设备发现和投屏](../crates/cavetto-host-video/src/remote.rs)
+
+[FTR-ECO-004](#ftr-eco-004) 的[签名安装清单](../crates/cavetto-install/src/foundation/mod.rs)包含 8 个应用角色。双面板皮肤与 Shell 共用挂载契约。
+
+- `shell` → `shell.mount@1`
+- `feed-reader` → `article.read@1`
+- `staging-board` → `board.collect@1`
+- `file-manager` → `files.save@1`
+- `home` → `home.layout@1`
+- `images` → `images.library@1`
+- `books` → `books.library@1`
+- `video` → `video.playback@1`
+
+<a id="demos"></a>
+## 开发示例与验证入口
+
+按应用列出绑定事件的控件 ID 和 Solid 驱动命令。示例不计入 Foundation 的生产入口。
+
+- [Redux 设置、保存重试与异步响应乱序](../apps/settings-redux/App.tsx) · [FTR-DEV-008](#ftr-dev-008)（10）
+  - `theme-toggle-btn`、`endpoint-input`、`env-select`、`telemetry-switch`、`retries-inc-btn`、`save-btn`、`retry-save-btn`、`reset-btn`、`race-mode-btn`、`trigger-race-btn`
+- [Solid 设置、保存重试、日历、审计与权限探测](../apps/settings-solid/App.tsx) · [FTR-UIK-008](#ftr-uik-008)（18）
+  - `theme-toggle-btn`、`open-dialog-btn`、`main-tabs`、`endpoint-input`、`telemetry-check`、`auto-retry-switch`、`env-select`、`attach-file-btn`、`save-settings-btn`、`retry-save-btn`
+  - `schedule-calendar`、`audit-table`、`audit-pagination`、`probe-camera-btn`、`pick-file-cap-btn`、`confirm-dialog`、`dialog-confirm-btn`、`dialog-cancel-btn`
+- [Solid 列表、计数器、主题与重排](../apps/solid/App.tsx) · [FTR-FRM-004](#ftr-frm-004)（6）
+  - `event-button`、`__cavettoDrive.counter`、`__cavettoDrive.window`、`__cavettoDrive.theme`、`__cavettoDrive.reorder`、`__cavettoDrive.collapse`
+- [组件展示、弹层、桌面与移动布局、动效与合成](../apps/uikit-showcase/App.tsx) · [FTR-UIK-008](#ftr-uik-008)（72）
+  - `showcase-shell-titlebar`、`tab-base-btn`、`tab-collections-btn`、`tab-overlays-btn`、`tab-desktop-btn`、`tab-motion-btn`、`tab-compositor-btn`、`showcase-input`、`showcase-textarea`、`showcase-checkbox`
+  - `showcase-switch`、`showcase-toggle`、`showcase-toggle-group`、`showcase-slider`、`showcase-otp`、`showcase-radio`、`showcase-native-select`、`showcase-tabs`、`showcase-select`、`showcase-combobox`
+  - `showcase-carousel`、`showcase-calendar`、`showcase-datepicker`、`showcase-pagination`、`showcase-attachment`、`showcase-open-dialog-btn`、`showcase-open-alert-btn`、`showcase-open-popover-btn`、`showcase-open-tooltip-btn`、`showcase-open-hovercard-btn`
+  - `showcase-open-dropdown-btn`、`showcase-open-contextmenu-btn`、`showcase-open-sheet-btn`、`showcase-open-drawer-btn`、`showcase-open-toast-btn`、`showcase-dialog`、`showcase-close-dialog-btn`、`showcase-alert-dialog`、`showcase-alert-confirm-btn`、`showcase-alert-cancel-btn`
+  - `showcase-popover`、`showcase-close-popover-btn`、`showcase-tooltip`、`showcase-hovercard`、`showcase-close-hovercard-btn`、`showcase-dropdown`、`showcase-contextmenu`、`showcase-sheet`、`showcase-close-sheet-btn`、`showcase-drawer`
+  - `showcase-close-drawer-btn`、`showcase-close-toast-btn`、`showcase-splitpane`、`showcase-treeview`、`showcase-topbar`、`showcase-open-actionsheet-btn`、`showcase-open-bottomsheet-btn`、`showcase-bottomtabbar`、`showcase-actionsheet`、`showcase-bottomsheet`
+  - `showcase-animated-toggle-btn`、`m0-spring-toggle-btn`、`showcase-transition-toggle-btn`、`showcase-presence-toggle-btn`、`showcase-shared-toggle-btn`、`showcase-tween-start-btn`、`showcase-tween-pause-btn`、`showcase-tween-resume-btn`、`showcase-tween-finish-btn`、`showcase-tween-cancel-btn`
+  - `compositor-transform-stage`、`compositor-rotated-btn`
 
 <a id="tree"></a>
 ## 功能树
@@ -167,24 +216,78 @@
 - <a id="issue-60"></a>[#60](https://github.com/tims-SP/Cavetto/issues/60) → [FTR-INP-004](#ftr-inp-004) · [FTR-PLT-004](#ftr-plt-004) · [FTR-SCN-001](#ftr-scn-001)
 - <a id="issue-61"></a>[#61](https://github.com/tims-SP/Cavetto/issues/61) → [FTR-SCN-002](#ftr-scn-002) · [FTR-SCN-006](#ftr-scn-006) · [FTR-UIK-003](#ftr-uik-003)
 
+### 其他待办与边界
+
+- [能力扩展与存储同步](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks) · 通用订阅与会话、第三方服务和宿主目录同步仍待推进。多图形后端和 MCU 方向暂未启动。
+- [候选清单](product/feature-inbox.md) · 编译与分析、资源下载与缓存、应用分发、响应性、渲染效果、动效、应用生态、平台焦点和浏览器基准。部分能力已登记，进度见各自条目。
+
+<a id="documents"></a>
+## 规范与提案
+
+现行规范、设计材料和提案分开查阅。提案可能只有部分实现，TV 平台仍属候选。
+
+- **现行规范**
+  - [Capability、Gateway 与平台集成规范](specs/capability-and-platform.md)
+  - [DevTools 控制面与实时介入规范](specs/dev-runtime-control-plane.md)
+  - [DevTools、CI 调试与验收操作手册](specs/devtools-and-ci-runbook.md)
+  - [Evidence Store、确定性回放与测试标准规范](specs/evidence-replay-and-testing.md)
+  - [GPUI UI 后端与渲染集成规范](specs/gpui-backend.md)
+  - [Motion 引擎与 DevTools 动效规范](specs/motion.md)
+  - [Node.js API 兼容台账（Linux 优先 / 六端对齐）](specs/node-api-ledger.md)
+  - [Node.js API 兼容建设规范（Linux 优先 / 六端对齐）](specs/node-compat.md)
+  - [Runtime & Core 规范（SpiderMonkey + Cavetto Core）](specs/runtime-and-core.md)
+  - [Scene & Framework Host 契约规范](specs/scene-and-host.md)
+- **组件文档**
+  - [Cavetto UI Kit Component Adaptation Contract](ui-kit/ADAPTATION_CONTRACT.md)
+  - [Cavetto UI Kit — Component Catalog and Adaptation Queue](ui-kit/COMPONENT_CATALOG.md)
+  - [Cavetto UI Kit — Implementation Plan](ui-kit/IMPLEMENTATION_PLAN.md)
+  - [Cavetto UI Kit — Native Primitive Requirements](ui-kit/NATIVE_PRIMITIVES.md)
+  - [Cavetto UI Kit](ui-kit/README.md)
+  - [shadcn/ui Upstream Baseline](ui-kit/UPSTREAM_BASELINE.md)
+- **设计系统**
+  - [Cavetto Interaction Model & Minimal Focus Contract (P2)](design-system/INTERACTION_MODEL.md)
+  - [Cavetto Design System — Motion Specification (P3)](design-system/MOTION.md)
+  - [Cavetto Design Philosophy](design-system/PHILOSOPHY.md)
+  - [Cavetto Design System](design-system/README.md)
+  - [Cavetto Design Tokens (P1)](design-system/TOKENS.md)
+  - [Cavetto Visual Language (P1)](design-system/VISUAL_LANGUAGE.md)
+- **提案与候选方向**
+  - [Application Ecosystem Architecture](rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+  - [Cavetto application shell and Skin](rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md)
+  - [Application Task & Event Delivery Design](rfcs/APPLICATION_TASK_EVENT_DESIGN.md)
+  - [Built-in Foundation Applications & Open Application Ecosystem Plan](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+  - [TV Platform Support Plan — Android TV and Apple TV](rfcs/TV_PLATFORM_SUPPORT_PLAN.md)
+
+### 模块说明
+
+- **L1-primitives**　[cavetto-evidence-store](../crates/cavetto-evidence-store/README.md) · [cavetto-install](../crates/cavetto-install/README.md) · [cavetto-motion](../crates/cavetto-motion/README.md) · [cavetto-platform-core](../crates/cavetto-platform-core/README.md) · [cavetto-scene-mutation](../crates/cavetto-scene-mutation/README.md)
+- **L2-services**　[cavetto-capability-gateway](../crates/cavetto-capability-gateway/README.md)
+- **L3-core**　[cavetto-core](../crates/cavetto-core/README.md) · [@cavetto/ui-kit](../packages/ui-kit/README.md) · [@cavetto/renderer-solid](../renderers/README.md) · [@cavetto/shared-scene](../shared/README.md)
+- **L4-adapter**　[cavetto-gpui-android-backend](../crates/cavetto-gpui-android-backend/README.md) · [cavetto-gpui-host-renderer](../crates/cavetto-gpui-host-renderer/README.md) · [cavetto-spidermonkey](../crates/cavetto-spidermonkey/README.md)
+- **L5-devtools**　[cavetto-dev-cli](../crates/cavetto-dev-cli/README.md) · [cavetto-dev-mcp](../crates/cavetto-dev-mcp/README.md) · [cavetto-dev-runtime](../crates/cavetto-dev-runtime/README.md) · [cavetto-test-sdk](../crates/cavetto-test-sdk/README.md) · [@cavetto/devtools-redux](../packages/cavetto-devtools-redux/README.md) · [@cavetto/test-sdk](../packages/cavetto-test-sdk/README.md)
+- **L6-bench-composition**　[cavetto-bench-android](../crates/cavetto-bench-android/README.md) · [cavetto-bench-core](../crates/cavetto-bench-core/README.md) · [cavetto-bench-runner](../crates/cavetto-bench-runner/README.md) · [cavetto-bench-web](../crates/cavetto-bench-web/README.md)
+- **L6-dev-composition**　[cavetto-dev-host](../crates/cavetto-dev-host/README.md) · [cavetto-dev-host-android](../crates/cavetto-dev-host-android/README.md) · [@cavetto/app-settings-redux](../apps/settings-redux/README.md)
+- **L6-prod-composition**　[cavetto-foundation-host](../crates/cavetto-foundation-host/README.md) · [cavetto-gpui-web-host](../crates/cavetto-gpui-web-host/README.md)
+- **app**　[cavetto-foundation](../apps/foundation/README.md) · [@cavetto/app-foundation](../apps/foundation/README.md) · [@cavetto/app-settings-solid](../apps/settings-solid/README.md) · [@cavetto/app-solid](../apps/solid/README.md) · [@cavetto/app-uikit-showcase](../apps/uikit-showcase/README.md)
+
 <a id="targets"></a>
 ## 平台矩阵
 
-各列只记录已明确的平台范围或验证环境。“—”表示没有单独记录，不能推断支持或不支持。跨平台说明与限制见各功能详情。
+各列只记录已明确的平台范围或验证环境。共享实现、构建目标、跨目标库、模拟器均不能证明真机运行。“—”表示没有单独记录，不能推断支持或不支持。跨平台说明与限制见各功能详情及[打包目标清单](../tools/matrix_spec.json)。
 
 | 功能 | Windows | Linux | macOS | Android | iOS | Web |
 | --- | --- | --- | --- | --- | --- | --- |
 | [FTR-FRM-004](#ftr-frm-004) SolidJS 2.0 通用渲染器 | 目标平台 | 目标平台 | 目标平台 | 目标平台 | 目标平台 | 目标平台 |
-| [FTR-SCN-001](#ftr-scn-001) 场景树事务批处理、原子提交和失败回滚 | — | — | — | — | — | — |
-| [FTR-SCN-002](#ftr-scn-002) GPUI 宿主渲染器与节点状态 | — | — | — | — | — | — |
+| [FTR-SCN-001](#ftr-scn-001) 场景树事务批处理、原子提交和失败回滚 | 共享实现 | 共享实现 | 共享实现 | 共享实现 | 共享实现 | 共享实现 |
+| [FTR-SCN-002](#ftr-scn-002) GPUI 宿主渲染器与节点状态 | Win32 / DX11 | Xvfb / Lavapipe | Cocoa / Metal | Vulkan / GLES | 模拟器 Metal | Chrome WebGL2 |
 | [FTR-SCN-003](#ftr-scn-003) 布局、可见性、裁剪和几何边界 | 宿主验证 | 宿主验证 | 宿主验证 | 模拟器 | 模拟器 | 浏览器验证 |
-| [FTR-SCN-004](#ftr-scn-004) 界面语义树与快照差异 | — | — | — | — | — | — |
+| [FTR-SCN-004](#ftr-scn-004) 界面语义树与快照差异 | 共享语义模型 | 共享语义模型 | 共享语义模型 | 共享语义模型 | 共享语义模型 | 共享语义模型 |
 | [FTR-INP-001](#ftr-inp-001) 宿主与脚本双向事件桥 | 宿主验证 | 宿主验证 | 宿主验证 | 模拟器 | 模拟器 | 浏览器验证 |
 | [FTR-INP-003](#ftr-inp-003) 监听器注册、替换和销毁 | — | — | — | — | — | — |
-| [FTR-INP-004](#ftr-inp-004) 框架刷新、场景提交、布局及帧完成的分阶段确认 | — | — | — | — | — | — |
+| [FTR-INP-004](#ftr-inp-004) 框架刷新、场景提交、布局及帧完成的分阶段确认 | 共享实现 | 共享实现 | 共享实现 | 共享实现 | 共享实现 | 共享实现 |
 | [FTR-DEV-001](#ftr-dev-001) 会话、执行代次与分级控制租约 | — | — | — | — | — | — |
 | [FTR-DEV-002](#ftr-dev-002) 对象检查、分页、循环引用和脱敏 | — | — | — | — | — | — |
-| [FTR-DEV-003](#ftr-dev-003) Solid 组件、响应式状态和源码定位 | — | — | — | — | — | — |
+| [FTR-DEV-003](#ftr-dev-003) Solid 组件、响应式状态和源码定位 | 宿主目标 | 宿主目标 | 宿主目标 | 宿主目标 | 宿主目标 | 宿主目标 |
 | [FTR-DEV-004](#ftr-dev-004) 应用调试数据、监视、差异与历史 | — | — | — | — | — | — |
 | [FTR-DEV-005](#ftr-dev-005) 断点、暂停、单步、栈帧求值与变量修改 | — | — | — | — | — | 不支持暂停 |
 | [FTR-TST-001](#ftr-tst-001) 测试数据装载、注入与清理 | — | — | — | — | — | — |
@@ -196,17 +299,17 @@
 | [FTR-OBS-002](#ftr-obs-002) 结构化日志和审计事件 | — | — | — | — | — | — |
 | [FTR-OBS-003](#ftr-obs-003) 因果链与分阶段操作回执 | — | — | — | — | — | — |
 | [FTR-OBS-004](#ftr-obs-004) 界面观测与实际帧捕获 | — | — | — | — | — | — |
-| [FTR-OBS-005](#ftr-obs-005) SQLite 证据持久化与产物存储 | — | — | — | — | — | — |
-| [FTR-IFC-001](#ftr-ifc-001) 版本化开发协议 | — | — | — | — | — | — |
-| [FTR-IFC-002](#ftr-ifc-002) cavetto-dev 命令行 | — | — | — | — | — | — |
+| [FTR-OBS-005](#ftr-obs-005) SQLite 证据持久化与产物存储 | SQLite 基线 | SQLite 基线 | SQLite 基线 | 单独验证 | 单独验证 | 单独验证 |
+| [FTR-IFC-001](#ftr-ifc-001) 版本化开发协议 | 原生回环 | 原生回环 | 原生回环 | 传输适配 | 传输适配 | 传输适配 |
+| [FTR-IFC-002](#ftr-ifc-002) cavetto-dev 命令行 | 桌面开发宿主 | 桌面开发宿主 | 桌面开发宿主 | — | — | — |
 | [FTR-IFC-003](#ftr-ifc-003) MCP 适配、本地标准输入输出与远程流式 HTTP | — | — | — | — | — | — |
 | [FTR-IFC-004](#ftr-ifc-004) Rust 与 TypeScript 测试 SDK | — | — | — | — | — | — |
 | [FTR-IFC-005](#ftr-ifc-005) 临时 CI 运行器 SSH 诊断 | CI | CI | CI | — | — | — |
 | [FTR-IFC-006](#ftr-ifc-006) 功能目录、架构检查与全链路追溯 | — | CI | — | — | — | — |
-| [FTR-PLT-001](#ftr-plt-001) 六端发布打包与二进制校验 | — | — | — | — | — | — |
+| [FTR-PLT-001](#ftr-plt-001) 六端发布打包与二进制校验 | x86_64，ARM64 不支持 | x86_64 / aarch64 | arm64 / x86_64 | arm64-v8a / x86_64，v7a 不支持 | 模拟器与设备打包 | wasm32 |
 | [FTR-PLT-002](#ftr-plt-002) 六端对齐 Zed GPUI v1.30.2 | 目标平台 | 目标平台 | 目标平台 | 目标平台 | 目标平台 | 目标平台 |
 | [FTR-PLT-003](#ftr-plt-003) Android GPUI 后端与图形适配 | — | — | — | AVD | — | — |
-| [FTR-PLT-004](#ftr-plt-004) T0–T3 分层基准与 G1–G5 矩阵检查 | — | — | — | — | — | — |
+| [FTR-PLT-004](#ftr-plt-004) T0–T3 分层基准与 G1–G5 矩阵检查 | 桌面基准 | 桌面基准 | 桌面基准 | KVM AVD | 模拟器 | Web 基准 |
 | [FTR-PLT-005](#ftr-plt-005) Apple Metal T4 可选诊断探针 | — | — | 可选诊断 | — | 模拟器 | — |
 | [FTR-UIK-001](#ftr-uik-001) shadcn/ui 上游基线、许可与适配 | — | — | — | — | — | — |
 | [FTR-UIK-002](#ftr-uik-002) 设计令牌、主题、字体与样式变体 | — | — | — | — | — | — |
@@ -216,100 +319,377 @@
 | [FTR-UIK-006](#ftr-uik-006) 数据、日期、可视化和内容组件 | — | — | — | — | — | — |
 | [FTR-UIK-007](#ftr-uik-007) 组件注册表与依赖信息 | — | — | — | — | — | — |
 | [FTR-UIK-008](#ftr-uik-008) Solid 2 组件六端一致性验证 | — | — | — | — | — | — |
-| [FTR-CAP-001](#ftr-cap-001) 能力注册和动态授权 | — | — | — | — | — | — |
+| [FTR-CAP-001](#ftr-cap-001) 能力注册和动态授权 | — | 首发实现 | — | — | — | — |
 | [FTR-CAP-002](#ftr-cap-002) 网络网关与访问范围控制 | — | reqwest | — | 宿主客户端 | 宿主客户端 | Fetch |
 | [FTR-CAP-003](#ftr-cap-003) Linux 原生服务与硬件探测 | 宿主验证 | 宿主验证 | 宿主验证 | 模拟器 | 模拟器 | 浏览器验证 |
-| [FTR-SCN-005](#ftr-scn-005) 跨平台动效引擎、弹簧、属性混合与布局过渡 | — | — | — | — | — | — |
+| [FTR-SCN-005](#ftr-scn-005) 跨平台动效引擎、弹簧、属性混合与布局过渡 | — | — | — | — | — | Chrome WebGL2 |
 | [FTR-OBS-006](#ftr-obs-006) 动效轨迹、显示快照与评估证据 | — | — | — | — | — | — |
 | [FTR-DEV-006](#ftr-dev-006) 动效图检查和动效规范评估 | — | — | — | — | — | 只读 |
-| [FTR-TST-006](#ftr-tst-006) 确定性动效时钟和输入轨迹重放 | — | — | — | — | — | — |
+| [FTR-TST-006](#ftr-tst-006) 确定性动效时钟和输入轨迹重放 | — | — | — | — | — | Chrome WASM |
 | [FTR-IFC-007](#ftr-ifc-007) 命令行、MCP 和测试 SDK 动效工具 | — | — | — | — | — | — |
 | [FTR-DEV-007](#ftr-dev-007) 确定性录制与时间旅行回放 | — | — | — | — | — | — |
 | [FTR-DEV-008](#ftr-dev-008) Redux Toolkit 状态、动作和异步跟踪 | — | — | — | — | — | — |
 | [FTR-TST-007](#ftr-tst-007) 覆盖率记录、生成式测试与压力测试 | — | — | — | — | — | — |
-| [FTR-DEV-009](#ftr-dev-009) 在线执行、状态修改与临时干预 | — | — | — | — | — | — |
+| [FTR-DEV-009](#ftr-dev-009) 在线执行、状态修改与临时干预 | — | — | — | — | — | 预览不支持帧求值 |
 | [FTR-DEV-010](#ftr-dev-010) 应用更新校验、全量重载和模块热更新 | — | — | — | — | — | — |
 | [FTR-TST-008](#ftr-tst-008) 测试步骤、重试、首错证据与持久回归套件 | — | — | — | — | — | — |
 | [FTR-FRM-010](#ftr-frm-010) SpiderMonkey 六端迁移、原生嵌入与 Web WASI Worker | 开发宿主 | 开发宿主 | 开发宿主 | 模拟器 | 模拟器 | 开发宿主 |
-| [FTR-PLT-006](#ftr-plt-006) GPUI 版本锁定与补丁治理 | — | — | — | — | — | — |
+| [FTR-PLT-006](#ftr-plt-006) GPUI 版本锁定与补丁治理 | CI 源码检查 | CI 源码检查 | CI 源码检查 | CI 源码检查 | CI 源码检查 | CI 源码检查 |
 | [FTR-SCN-006](#ftr-scn-006) 合成器、二维子树变换、内容及背景模糊 | DX11 | WGPU | Metal | WGPU | Metal | WGPU |
-| [FTR-CAP-004](#ftr-cap-004) 提供方注册、环境服务和系统权限边界 | — | — | — | — | — | — |
+| [FTR-CAP-004](#ftr-cap-004) 提供方注册、环境服务和系统权限边界 | — | 首批提供方验证 | — | — | — | — |
 | [FTR-CAP-005](#ftr-cap-005) 跨平台服务适配与硬件、系统验证 | 工作区测试 | 工作区测试 | 工作区测试 | 工作区测试 | 工作区测试 | 工作区测试 |
 | [FTR-TST-009](#ftr-tst-009) 真实帧、基准图和像素差异回归 | WARP | Lavapipe | Metal | — | — | 画布读回 |
 | [FTR-ECO-001](#ftr-eco-001) 三应用协作阅读桌 | — | 桌面与无头 | — | — | — | — |
-| [FTR-ECO-002](#ftr-eco-002) Foundation 工作区与八个内置应用 | — | — | — | — | — | 浏览器桥接 |
+| [FTR-ECO-002](#ftr-eco-002) Foundation 工作区与八个内置应用 | 桌面宿主 | 桌面宿主 | 桌面宿主 | 跨目标库 | 跨目标库 | 浏览器桥接 |
 | [FTR-ECO-003](#ftr-eco-003) 阅读、收集与保存本地订阅文章 | 开发宿主 | 开发宿主 | 开发宿主 | 模拟器 | 模拟器 | 开发宿主 |
 | [FTR-ECO-004](#ftr-eco-004) 签名版 Foundation 安装与恢复 | 签名发布 | 签名发布 | 签名发布 | 嵌入源码 | 嵌入源码 | 签名发布 |
 
 <a id="registries"></a>
 ## 组件与接口
 
-注册表显示声明的名称。实际调用还需检查授权与目标平台。Node.js 状态以[兼容台账](specs/node-api-ledger.md)为准。
+注册表列出声明和分发入口。实际调用受权限和目标平台限制，`storage.sync` 仍返回不支持。Node.js 状态以[兼容台账](specs/node-api-ledger.md)为准。
 
+Runtime RPC 中有 9 项未在 MCP 同名注册，分别为 `bench.run_matched`、`debug.scopes`、`debug.status`、`debug.variables`、`platform.environment`、`platform.permission.sync`、`platform.providers`、`render.set_blur_override`、`render.stats`。
+
+<a id="registry-ftr-eco-002"></a>
+### Foundation 宿主请求及编辑参数（55）
+
+[注册来源](../crates/cavetto-foundation-host/src/lib.rs) · [补充来源](../crates/cavetto-foundation-host/src/providers.rs) · [FTR-ECO-002](#ftr-eco-002)
+
+- **编辑参数**（14）
+  - `home_edit.duplicate`、`home_edit.earlier`、`home_edit.hide`、`home_edit.later`、`home_edit.remove`、`home_edit.resize`、`images_edit.brightness_down`、`images_edit.brightness_up`
+  - `images_edit.favorite`、`images_edit.hidden`、`images_edit.mirror`、`images_edit.monochrome`、`images_edit.rotate`、`images_edit.square`
+- **请求**（41）
+  - `archive`、`board`、`books`、`books_bookmark`、`books_excerpt`、`books_export`、`books_import`、`books_page`
+  - `books_remove`、`books_select`、`cancel`、`cleanup_caches`、`collect`、`documents`、`files`、`home`
+  - `home_add`、`home_edit`、`home_reset`、`images`、`images_edit`、`images_export`、`images_import`、`images_remove`
+  - `images_select`、`images_tag`、`reader`、`remove`、`save_as`、`stop`、`switch_skin`、`video`
+  - `video_import`、`video_next`、`video_pause`、`video_play`、`video_previous`、`video_remove`、`video_seek`、`video_select`
+  - `video_subtitle`
+
+<a id="registry-ftr-ifc-001"></a>
+### Runtime RPC 方法（153）
+
+[注册来源](../crates/cavetto-dev-runtime/src/lib.rs) · [FTR-IFC-001](#ftr-ifc-001)
+
+- **app**（8）
+  - `app.reload`、`app.status`、`app.update.eval_bench`、`app.update.module`、`app.update.receipts`、`app.update.reload`、`app.update.status`、`app.update.validate`
+- **bench**（1）
+  - `bench.run_matched`
+- **capability**（5）
+  - `capability.grant`、`capability.invoke`、`capability.list`、`capability.network.request`、`capability.revoke`
+- **capture**（2）
+  - `capture.annotated`、`capture.render`
+- **coverage**（4）
+  - `coverage.explain`、`coverage.gaps`、`coverage.record`、`coverage.report`
+- **cursor**（3）
+  - `cursor.read`、`cursor.subscribe`、`cursor.unsubscribe`
+- **debug**（15）
+  - `debug.breakpoints.set`、`debug.continue`、`debug.eval_frame`、`debug.pause`、`debug.scopes`、`debug.set_variable`、`debug.snapshot`、`debug.sourcemap.load`
+  - `debug.stack`、`debug.status`、`debug.step_into`、`debug.step_out`、`debug.step_over`、`debug.targets.list`、`debug.variables`
+- **dev**（6）
+  - `dev.eval`、`dev.fake.install`、`dev.fake.remove`、`dev.hook.install`、`dev.hook.list`、`dev.hook.remove`
+- **diagnostics**（1）
+  - `diagnostics.query`
+- **evidence**（1）
+  - `evidence.artifact.read`
+- **fixture**（3）
+  - `fixture.apply`、`fixture.list`、`fixture.remove`
+- **flight**（3）
+  - `flight.configure`、`flight.dump`、`flight.status`
+- **framework**（1）
+  - `framework.invoke`
+- **fuzz**（1）
+  - `fuzz.explore`
+- **gesture**（1）
+  - `gesture.trajectory`
+- **golden**（3）
+  - `golden.compare`、`golden.diff`、`golden.update`
+- **host**（1）
+  - `host.input`
+- **inspect**（4）
+  - `inspect.catalog`、`inspect.expand`、`inspect.history`、`inspect.read`
+- **intervention**（4）
+  - `intervention.inspect`、`intervention.list`、`intervention.revoke`、`intervention.rollback`
+- **job**（5）
+  - `job.cancel`、`job.list`、`job.status`、`job.submit`、`job.wait`
+- **lifecycle**（1）
+  - `lifecycle.phase.set`
+- **mock**（3）
+  - `mock.install`、`mock.list`、`mock.remove`
+- **motion**（9）
+  - `motion.compare`、`motion.evaluate`、`motion.graph`、`motion.inspect`、`motion.list`、`motion.replay`、`motion.report`、`motion.snapshot`
+  - `motion.trace`
+- **operation**（1）
+  - `operation.batch`
+- **perf**（4）
+  - `perf.diff`、`perf.record.start`、`perf.record.stop`、`perf.snapshot`
+- **platform**（4）
+  - `platform.environment`、`platform.matrix`、`platform.permission.sync`、`platform.providers`
+- **record**（5）
+  - `record.ingest`、`record.inspect`、`record.list`、`record.start`、`record.stop`
+- **render**（2）
+  - `render.set_blur_override`、`render.stats`
+- **replay**（8）
+  - `replay.close`、`replay.diff`、`replay.fork`、`replay.inspect`、`replay.open`、`replay.seek`、`replay.shrink`、`replay.step`
+- **runtime**（2）
+  - `runtime.budgets.get`、`runtime.budgets.set`
+- **scenario**（1）
+  - `scenario.run`
+- **session**（3）
+  - `session.capabilities`、`session.lease.acquire`、`session.status`
+- **source**（1）
+  - `source.lookup`
+- **state**（5）
+  - `state.dispatch`、`state.edit`、`state.list`、`state.read`、`state.register_provider`
+- **storage**（5）
+  - `storage.cleanup`、`storage.export`、`storage.sync`、`storage.uninstall`、`storage.usage`
+- **stress**（1）
+  - `stress.run`
+- **test**（10）
+  - `test.abort`、`test.attempt`、`test.finish`、`test.inspect`、`test.list`、`test.pause`、`test.resume`、`test.start`
+  - `test.step_begin`、`test.step_end`
+- **test_control**（7）
+  - `test_control.clock.advance`、`test_control.clock.reset`、`test_control.clock.set_mode`、`test_control.clock.step_frame`、`test_control.fixture.load`、`test_control.override.install`、`test_control.route.navigate`
+- **trace**（1）
+  - `trace.query`
+- **ui**（8）
+  - `ui.capture_frame`、`ui.diff`、`ui.hit_test_inspect`、`ui.inspect_node`、`ui.observe`、`ui.query`、`ui.trajectory`、`ui.wait`
+
+<a id="registry-ftr-ifc-002"></a>
+### cavetto-dev 命令与子命令（含别名，release 单列）（146）
+
+[注册来源](../crates/cavetto-dev-cli/src/main.rs) · [FTR-IFC-002](#ftr-ifc-002)
+
+- **app**（8）
+  - `app eval-bench`、`app reload`、`app status`、`app update-module`、`app update-receipts`、`app update-reload`、`app update-status`、`app update-validate`
+- **budgets**（2）
+  - `budgets get`、`budgets set`
+- **cap**（4）
+  - `cap grant`、`cap invoke`、`cap list`、`cap revoke`
+- **clock**（6）
+  - `clock advance`、`clock mode`、`clock reset`、`clock set-mode`、`clock step`、`clock step-frame`
+- **coverage**（4）
+  - `coverage explain`、`coverage gaps`、`coverage record`、`coverage report`
+- **cursor**（3）
+  - `cursor read`、`cursor subscribe`、`cursor unsubscribe`
+- **debug**（11）
+  - `debug breakpoint`、`debug continue`、`debug eval-frame`、`debug pause`、`debug set-variable`、`debug snapshot`、`debug stack`、`debug step-into`
+  - `debug step-out`、`debug step-over`、`debug targets`
+- **dev**（6）
+  - `dev eval`、`dev fake-install`、`dev fake-remove`、`dev hook-install`、`dev hook-list`、`dev hook-remove`
+- **fixture**（3）
+  - `fixture apply`、`fixture list`、`fixture remove`
+- **flight**（3）
+  - `flight configure`、`flight dump`、`flight status`
+- **golden**（3）
+  - `golden compare`、`golden diff`、`golden update`
+- **inspect**（4）
+  - `inspect catalog`、`inspect expand`、`inspect history`、`inspect read`
+- **intervention**（4）
+  - `intervention inspect`、`intervention list`、`intervention revoke`、`intervention rollback`
+- **job**（5）
+  - `job cancel`、`job list`、`job status`、`job submit`、`job wait`
+- **mock**（3）
+  - `mock install`、`mock list`、`mock remove`
+- **motion**（10）
+  - `motion compare`、`motion evaluate`、`motion graph`、`motion inspect`、`motion list`、`motion replay`、`motion report`、`motion snapshot`
+  - `motion trace`、`motion trajectory`
+- **perf**（4）
+  - `perf diff`、`perf snapshot`、`perf start`、`perf stop`
+- **record**（5）
+  - `record ingest`、`record inspect`、`record list`、`record start`、`record stop`
+- **render**（4）
+  - `render blur`、`render blur-algorithm`、`render blur_algorithm`、`render stats`
+- **replay**（7）
+  - `replay close`、`replay diff`、`replay fork`、`replay inspect`、`replay open`、`replay seek`、`replay step`
+- **state**（4）
+  - `state dispatch`、`state edit`、`state list`、`state read`
+- **storage**（6）
+  - `storage cleanup`、`storage export`、`storage sync`、`storage sync-status`、`storage uninstall`、`storage usage`
+- **test**（10）
+  - `test abort`、`test attempt`、`test finish`、`test inspect`、`test list`、`test pause`、`test resume`、`test start`
+  - `test step-begin`、`test step-end`
+- **直接命令**（27）
+  - `acquire`、`act`、`batch`、`capabilities`、`capture`、`diag`、`diff`、`doctor`
+  - `engine`、`fuzz`、`gesture`、`hit-test`、`inspect-node`、`invoke`、`matrix`、`mcp-stdio`
+  - `observe`、`query`、`reload`、`scenario`、`shrink`、`source`、`status`、`stress`
+  - `targets`、`trace`、`wait`
+
+<a id="registry-ftr-eco-004"></a>
+### cavetto-dev release（6）
+
+[注册来源](../crates/cavetto-dev-cli/src/release.rs) · [FTR-ECO-004](#ftr-eco-004)
+
+- **本地命令**（6）
+  - `release keygen`、`release pack`、`release rollback`、`release stage`、`release status`、`release uninstall`
+
+<a id="registry-ftr-cap-005"></a>
+### 平台能力标识（14）
+
+[注册来源](../crates/cavetto-capability-gateway/src/) · [FTR-CAP-005](#ftr-cap-005)
+
+- **声明与探测**（14）
+  - `clipboard`、`credentials.secure`、`device.bluetooth`、`device.location`、`device.nfc`、`device.sensors`、`file.picker`、`media.audio`
+  - `media.camera`、`network.http`、`notifications`、`os.health`、`storage.app`、`storage.sync`
+
+<a id="registry-ftr-ifc-004"></a>
+### 测试 SDK（127）
+
+[注册来源](../crates/cavetto-test-sdk/src/lib.rs) · [补充来源](../packages/cavetto-test-sdk/src/index.ts) · [FTR-IFC-004](#ftr-ifc-004)
+
+- **Rust**（55）
+  - `CavettoTestClient::acquire_controller`、`CavettoTestClient::app_update_module`、`CavettoTestClient::app_update_reload`、`CavettoTestClient::call`、`CavettoTestClient::capture_frame`、`CavettoTestClient::click`、`CavettoTestClient::click_point`、`CavettoTestClient::clock_advance`
+  - `CavettoTestClient::clock_reset`、`CavettoTestClient::clock_set_mode`、`CavettoTestClient::clock_step_frame`、`CavettoTestClient::connect_http`、`CavettoTestClient::coverage_gaps`、`CavettoTestClient::coverage_record`、`CavettoTestClient::coverage_report`、`CavettoTestClient::debug_continue`
+  - `CavettoTestClient::debug_eval_frame`、`CavettoTestClient::debug_pause`、`CavettoTestClient::fixture_apply`、`CavettoTestClient::fixture_remove`、`CavettoTestClient::framework_invoke`、`CavettoTestClient::host_input`、`CavettoTestClient::in_process`、`CavettoTestClient::intervention_list`
+  - `CavettoTestClient::intervention_rollback`、`CavettoTestClient::mock_install`、`CavettoTestClient::mock_remove`、`CavettoTestClient::motion_evaluate`、`CavettoTestClient::motion_graph`、`CavettoTestClient::motion_report`、`CavettoTestClient::motion_snapshot`、`CavettoTestClient::motion_trace`
+  - `CavettoTestClient::observe`、`CavettoTestClient::query_by_id`、`CavettoTestClient::record_start`、`CavettoTestClient::record_stop`、`CavettoTestClient::replay_fork`、`CavettoTestClient::replay_open`、`CavettoTestClient::replay_seek`、`CavettoTestClient::run_scenario`
+  - `CavettoTestClient::session_capabilities`、`CavettoTestClient::state_dispatch`、`CavettoTestClient::state_edit`、`CavettoTestClient::state_list`、`CavettoTestClient::state_read`、`CavettoTestClient::state_register_provider`、`CavettoTestClient::test_attempt`、`CavettoTestClient::test_finish`
+  - `CavettoTestClient::test_start`、`CavettoTestClient::test_step_begin`、`CavettoTestClient::test_step_end`、`CavettoTestClient::trace_query`、`CavettoTestClient::type_text`、`CavettoTestClient::ui_trajectory`、`CavettoTestClient::wait_for`
+- **TypeScript**（72）
+  - `CavettoTestSdkClient.acquireController`、`CavettoTestSdkClient.act`、`CavettoTestSdkClient.actAt`、`CavettoTestSdkClient.actTimed`、`CavettoTestSdkClient.appStatus`、`CavettoTestSdkClient.appUpdateModule`、`CavettoTestSdkClient.appUpdateReload`、`CavettoTestSdkClient.appUpdateStatus`
+  - `CavettoTestSdkClient.call`、`CavettoTestSdkClient.callTimed`、`CavettoTestSdkClient.capInvoke`、`CavettoTestSdkClient.capList`、`CavettoTestSdkClient.capture`、`CavettoTestSdkClient.clockAdvance`、`CavettoTestSdkClient.clockReset`、`CavettoTestSdkClient.clockSetMode`
+  - `CavettoTestSdkClient.clockStepFrame`、`CavettoTestSdkClient.constructor`、`CavettoTestSdkClient.coverageExplain`、`CavettoTestSdkClient.coverageGaps`、`CavettoTestSdkClient.coverageRecord`、`CavettoTestSdkClient.coverageReport`、`CavettoTestSdkClient.debugEvalFrame`、`CavettoTestSdkClient.diff`
+  - `CavettoTestSdkClient.fixtureApply`、`CavettoTestSdkClient.fixtureList`、`CavettoTestSdkClient.fixtureRemove`、`CavettoTestSdkClient.grantCapability`、`CavettoTestSdkClient.inspectCatalog`、`CavettoTestSdkClient.inspectExpand`、`CavettoTestSdkClient.interventionList`、`CavettoTestSdkClient.interventionRollback`
+  - `CavettoTestSdkClient.invoke`、`CavettoTestSdkClient.mockInstall`、`CavettoTestSdkClient.mockList`、`CavettoTestSdkClient.mockRemove`、`CavettoTestSdkClient.motionEvaluate`、`CavettoTestSdkClient.motionGraph`、`CavettoTestSdkClient.motionReport`、`CavettoTestSdkClient.motionSnapshot`
+  - `CavettoTestSdkClient.motionTrace`、`CavettoTestSdkClient.observe`、`CavettoTestSdkClient.query`、`CavettoTestSdkClient.readArtifact`、`CavettoTestSdkClient.recordInspect`、`CavettoTestSdkClient.recordList`、`CavettoTestSdkClient.recordStart`、`CavettoTestSdkClient.recordStop`
+  - `CavettoTestSdkClient.reloadApp`、`CavettoTestSdkClient.renderStats`、`CavettoTestSdkClient.replayClose`、`CavettoTestSdkClient.replayDiff`、`CavettoTestSdkClient.replayFork`、`CavettoTestSdkClient.replayInspect`、`CavettoTestSdkClient.replayOpen`、`CavettoTestSdkClient.replaySeek`
+  - `CavettoTestSdkClient.replayStep`、`CavettoTestSdkClient.runDebugFirstTest`、`CavettoTestSdkClient.runMatchedBenchmark`、`CavettoTestSdkClient.runScenario`、`CavettoTestSdkClient.sessionCapabilities`、`CavettoTestSdkClient.setRenderBlurOverride`、`CavettoTestSdkClient.stateDispatch`、`CavettoTestSdkClient.stateEdit`
+  - `CavettoTestSdkClient.stateList`、`CavettoTestSdkClient.stateRead`、`CavettoTestSdkClient.status`、`CavettoTestSdkClient.trace`、`CavettoTestSdkClient.uiTrajectory`、`CavettoTestSdkClient.waitFor`、`CavettoTestSdkClient.waitForId`、`computeLatencyStats`
+
+<a id="registry-ftr-ifc-003"></a>
 ### MCP（144）
 
 [注册来源](../crates/cavetto-dev-mcp/src/lib.rs) · [FTR-IFC-003](#ftr-ifc-003)
 
-- **app** · `app.reload`、`app.status`、`app.update.eval_bench`、`app.update.module`、`app.update.receipts`、`app.update.reload`、`app.update.status`、`app.update.validate`
-- **capability** · `capability.grant`、`capability.invoke`、`capability.list`、`capability.network.request`、`capability.revoke`
-- **capture** · `capture.annotated`、`capture.render`
-- **coverage** · `coverage.explain`、`coverage.gaps`、`coverage.record`、`coverage.report`
-- **cursor** · `cursor.read`、`cursor.subscribe`、`cursor.unsubscribe`
-- **debug** · `debug.breakpoints.set`、`debug.continue`、`debug.eval_frame`、`debug.pause`、`debug.set_variable`、`debug.snapshot`、`debug.sourcemap.load`、`debug.stack`、`debug.step_into`、`debug.step_out`、`debug.step_over`、`debug.targets.list`
-- **dev** · `dev.eval`、`dev.fake.install`、`dev.fake.remove`、`dev.hook.install`、`dev.hook.list`、`dev.hook.remove`
-- **diagnostics** · `diagnostics.query`
-- **evidence** · `evidence.artifact.read`
-- **fixture** · `fixture.apply`、`fixture.list`、`fixture.remove`
-- **flight** · `flight.configure`、`flight.dump`、`flight.status`
-- **framework** · `framework.invoke`
-- **fuzz** · `fuzz.explore`
-- **gesture** · `gesture.trajectory`
-- **golden** · `golden.compare`、`golden.diff`、`golden.update`
-- **host** · `host.input`
-- **inspect** · `inspect.catalog`、`inspect.expand`、`inspect.history`、`inspect.read`
-- **intervention** · `intervention.inspect`、`intervention.list`、`intervention.revoke`、`intervention.rollback`
-- **job** · `job.cancel`、`job.list`、`job.status`、`job.submit`、`job.wait`
-- **lifecycle** · `lifecycle.phase.set`
-- **mock** · `mock.install`、`mock.list`、`mock.remove`
-- **motion** · `motion.compare`、`motion.evaluate`、`motion.graph`、`motion.inspect`、`motion.list`、`motion.replay`、`motion.report`、`motion.snapshot`、`motion.trace`
-- **operation** · `operation.batch`
-- **perf** · `perf.diff`、`perf.record.start`、`perf.record.stop`、`perf.snapshot`
-- **platform** · `platform.matrix`
-- **record** · `record.ingest`、`record.inspect`、`record.list`、`record.start`、`record.stop`
-- **replay** · `replay.close`、`replay.diff`、`replay.fork`、`replay.inspect`、`replay.open`、`replay.seek`、`replay.shrink`、`replay.step`
-- **runtime** · `runtime.budgets.get`、`runtime.budgets.set`
-- **scenario** · `scenario.run`
-- **session** · `session.capabilities`、`session.lease.acquire`、`session.status`
-- **source** · `source.lookup`
-- **state** · `state.dispatch`、`state.edit`、`state.list`、`state.read`、`state.register_provider`
-- **storage** · `storage.cleanup`、`storage.export`、`storage.sync`、`storage.uninstall`、`storage.usage`
-- **stress** · `stress.run`
-- **test** · `test.abort`、`test.attempt`、`test.finish`、`test.inspect`、`test.list`、`test.pause`、`test.resume`、`test.start`、`test.step_begin`、`test.step_end`
-- **test_control** · `test_control.clock.advance`、`test_control.clock.reset`、`test_control.clock.set_mode`、`test_control.clock.step_frame`、`test_control.fixture.load`、`test_control.override.install`、`test_control.route.navigate`
-- **trace** · `trace.query`
-- **ui** · `ui.capture_frame`、`ui.diff`、`ui.hit_test_inspect`、`ui.inspect_node`、`ui.observe`、`ui.query`、`ui.trajectory`、`ui.wait`
+- **app**（8）
+  - `app.reload`、`app.status`、`app.update.eval_bench`、`app.update.module`、`app.update.receipts`、`app.update.reload`、`app.update.status`、`app.update.validate`
+- **capability**（5）
+  - `capability.grant`、`capability.invoke`、`capability.list`、`capability.network.request`、`capability.revoke`
+- **capture**（2）
+  - `capture.annotated`、`capture.render`
+- **coverage**（4）
+  - `coverage.explain`、`coverage.gaps`、`coverage.record`、`coverage.report`
+- **cursor**（3）
+  - `cursor.read`、`cursor.subscribe`、`cursor.unsubscribe`
+- **debug**（12）
+  - `debug.breakpoints.set`、`debug.continue`、`debug.eval_frame`、`debug.pause`、`debug.set_variable`、`debug.snapshot`、`debug.sourcemap.load`、`debug.stack`
+  - `debug.step_into`、`debug.step_out`、`debug.step_over`、`debug.targets.list`
+- **dev**（6）
+  - `dev.eval`、`dev.fake.install`、`dev.fake.remove`、`dev.hook.install`、`dev.hook.list`、`dev.hook.remove`
+- **diagnostics**（1）
+  - `diagnostics.query`
+- **evidence**（1）
+  - `evidence.artifact.read`
+- **fixture**（3）
+  - `fixture.apply`、`fixture.list`、`fixture.remove`
+- **flight**（3）
+  - `flight.configure`、`flight.dump`、`flight.status`
+- **framework**（1）
+  - `framework.invoke`
+- **fuzz**（1）
+  - `fuzz.explore`
+- **gesture**（1）
+  - `gesture.trajectory`
+- **golden**（3）
+  - `golden.compare`、`golden.diff`、`golden.update`
+- **host**（1）
+  - `host.input`
+- **inspect**（4）
+  - `inspect.catalog`、`inspect.expand`、`inspect.history`、`inspect.read`
+- **intervention**（4）
+  - `intervention.inspect`、`intervention.list`、`intervention.revoke`、`intervention.rollback`
+- **job**（5）
+  - `job.cancel`、`job.list`、`job.status`、`job.submit`、`job.wait`
+- **lifecycle**（1）
+  - `lifecycle.phase.set`
+- **mock**（3）
+  - `mock.install`、`mock.list`、`mock.remove`
+- **motion**（9）
+  - `motion.compare`、`motion.evaluate`、`motion.graph`、`motion.inspect`、`motion.list`、`motion.replay`、`motion.report`、`motion.snapshot`
+  - `motion.trace`
+- **operation**（1）
+  - `operation.batch`
+- **perf**（4）
+  - `perf.diff`、`perf.record.start`、`perf.record.stop`、`perf.snapshot`
+- **platform**（1）
+  - `platform.matrix`
+- **record**（5）
+  - `record.ingest`、`record.inspect`、`record.list`、`record.start`、`record.stop`
+- **replay**（8）
+  - `replay.close`、`replay.diff`、`replay.fork`、`replay.inspect`、`replay.open`、`replay.seek`、`replay.shrink`、`replay.step`
+- **runtime**（2）
+  - `runtime.budgets.get`、`runtime.budgets.set`
+- **scenario**（1）
+  - `scenario.run`
+- **session**（3）
+  - `session.capabilities`、`session.lease.acquire`、`session.status`
+- **source**（1）
+  - `source.lookup`
+- **state**（5）
+  - `state.dispatch`、`state.edit`、`state.list`、`state.read`、`state.register_provider`
+- **storage**（5）
+  - `storage.cleanup`、`storage.export`、`storage.sync`、`storage.uninstall`、`storage.usage`
+- **stress**（1）
+  - `stress.run`
+- **test**（10）
+  - `test.abort`、`test.attempt`、`test.finish`、`test.inspect`、`test.list`、`test.pause`、`test.resume`、`test.start`
+  - `test.step_begin`、`test.step_end`
+- **test_control**（7）
+  - `test_control.clock.advance`、`test_control.clock.reset`、`test_control.clock.set_mode`、`test_control.clock.step_frame`、`test_control.fixture.load`、`test_control.override.install`、`test_control.route.navigate`
+- **trace**（1）
+  - `trace.query`
+- **ui**（8）
+  - `ui.capture_frame`、`ui.diff`、`ui.hit_test_inspect`、`ui.inspect_node`、`ui.observe`、`ui.query`、`ui.trajectory`、`ui.wait`
 
+<a id="registry-ftr-uik-007"></a>
 ### UI Kit（81）
 
 [注册来源](../packages/ui-kit/registry.json) · [FTR-UIK-007](#ftr-uik-007)
 
-- **base** · `Alert`、`AspectRatio`、`Avatar`、`Badge`、`Breadcrumb`、`Button`、`ButtonGroup`、`Card`、`Direction`、`Empty`、`Item`、`Kbd`、`Marker`、`Progress`、`Separator`、`Skeleton`、`Spinner`、`Typography`
-- **collections** · `Accordion`、`Collapsible`、`Combobox`、`Command`、`Menubar`、`NavigationMenu`、`Select`、`Tabs`
-- **data_content** · `Attachment`、`Bubble`、`Calendar`、`Carousel`、`Chart`、`CodeBlock`、`DataTable`、`DatePicker`、`Message`、`MessageScroller`、`Pagination`、`Resizable`、`ScrollArea`、`Sidebar`、`Table`、`Trace`
-- **desktop** · `SplitPane`、`StatusBar`、`TitleBar`、`Toolbar`、`TreeView`
-- **inputs** · `Checkbox`、`Field`、`Input`、`InputGroup`、`InputOTP`、`Label`、`NativeSelect`、`Questionnaire`、`RadioGroup`、`Slider`、`Switch`、`Textarea`、`Toggle`、`ToggleGroup`
-- **mobile** · `ActionSheet`、`BottomSheet`、`BottomTabBar`、`SafeArea`、`TopBar`
-- **motion** · `Animated`、`AnimatedPresence`、`MotionGroup`、`SharedElement`、`Transition`
-- **overlays** · `AlertDialog`、`ContextMenu`、`Dialog`、`Drawer`、`DropdownMenu`、`HoverCard`、`Popover`、`Sheet`、`Toast`、`Tooltip`
+- **base**（18）
+  - `Alert`、`AspectRatio`、`Avatar`、`Badge`、`Breadcrumb`、`Button`、`ButtonGroup`、`Card`
+  - `Direction`、`Empty`、`Item`、`Kbd`、`Marker`、`Progress`、`Separator`、`Skeleton`
+  - `Spinner`、`Typography`
+- **collections**（8）
+  - `Accordion`、`Collapsible`、`Combobox`、`Command`、`Menubar`、`NavigationMenu`、`Select`、`Tabs`
+- **data_content**（16）
+  - `Attachment`、`Bubble`、`Calendar`、`Carousel`、`Chart`、`CodeBlock`、`DataTable`、`DatePicker`
+  - `Message`、`MessageScroller`、`Pagination`、`Resizable`、`ScrollArea`、`Sidebar`、`Table`、`Trace`
+- **desktop**（5）
+  - `SplitPane`、`StatusBar`、`TitleBar`、`Toolbar`、`TreeView`
+- **inputs**（14）
+  - `Checkbox`、`Field`、`Input`、`InputGroup`、`InputOTP`、`Label`、`NativeSelect`、`Questionnaire`
+  - `RadioGroup`、`Slider`、`Switch`、`Textarea`、`Toggle`、`ToggleGroup`
+- **mobile**（5）
+  - `ActionSheet`、`BottomSheet`、`BottomTabBar`、`SafeArea`、`TopBar`
+- **motion**（5）
+  - `Animated`、`AnimatedPresence`、`MotionGroup`、`SharedElement`、`Transition`
+- **overlays**（10）
+  - `AlertDialog`、`ContextMenu`、`Dialog`、`Drawer`、`DropdownMenu`、`HoverCard`、`Popover`、`Sheet`
+  - `Toast`、`Tooltip`
 
+<a id="registry-ftr-frm-010"></a>
 ### Node.js（72）
 
 [注册来源](../docs/evidence/node-api-ledger.json) · [FTR-FRM-010](#ftr-frm-010)
 
-- **partial** · `assert`、`assert/strict`、`async_hooks`、`buffer`、`constants`、`crypto`、`diagnostics_channel`、`dns`、`dns/promises`、`events`、`fs`、`fs/promises`、`http`、`https`、`net`、`os`、`path`、`perf_hooks`、`process`、`querystring`、`stream`、`stream/promises`、`string_decoder`、`timers`、`timers/promises`、`tls`、`url`、`util`、`zlib`
-- **unimplemented** · `child_process`、`cluster`、`console`、`dgram`、`inspector`、`inspector/promises`、`module`、`node:sea`、`node:sqlite`、`node:test`、`node:test/reporters`、`path/posix`、`path/win32`、`punycode`、`readline`、`readline/promises`、`repl`、`stream/consumers`、`stream/web`、`sys`、`trace_events`、`tty`、`v8`、`wasi`、`worker_threads`
-- **unsupported** · `_http_agent`、`_http_client`、`_http_common`、`_http_incoming`、`_http_outgoing`、`_http_server`、`_stream_duplex`、`_stream_passthrough`、`_stream_readable`、`_stream_transform`、`_stream_wrap`、`_stream_writable`、`_tls_common`、`_tls_wrap`、`domain`、`http2`、`vm`
-- **unverified** · `util/types`
+- **partial**（29）
+  - `assert`、`assert/strict`、`async_hooks`、`buffer`、`constants`、`crypto`、`diagnostics_channel`、`dns`
+  - `dns/promises`、`events`、`fs`、`fs/promises`、`http`、`https`、`net`、`os`
+  - `path`、`perf_hooks`、`process`、`querystring`、`stream`、`stream/promises`、`string_decoder`、`timers`
+  - `timers/promises`、`tls`、`url`、`util`、`zlib`
+- **unimplemented**（25）
+  - `child_process`、`cluster`、`console`、`dgram`、`inspector`、`inspector/promises`、`module`、`node:sea`
+  - `node:sqlite`、`node:test`、`node:test/reporters`、`path/posix`、`path/win32`、`punycode`、`readline`、`readline/promises`
+  - `repl`、`stream/consumers`、`stream/web`、`sys`、`trace_events`、`tty`、`v8`、`wasi`
+  - `worker_threads`
+- **unsupported**（17）
+  - `_http_agent`、`_http_client`、`_http_common`、`_http_incoming`、`_http_outgoing`、`_http_server`、`_stream_duplex`、`_stream_passthrough`
+  - `_stream_readable`、`_stream_transform`、`_stream_wrap`、`_stream_writable`、`_tls_common`、`_tls_wrap`、`domain`、`http2`
+  - `vm`
+- **unverified**（1）
+  - `util/types`
 
 ## 功能详情
 
@@ -324,7 +704,7 @@ SolidJS 2.0 Universal Renderer — SolidJS 2.0.5 (@solidjs/universal + @solidjs/
 
 - 入口　应用 TSX → 场景变更
 - 上级　[Framework Runtime](../docs/product/domains/framework-runtime.md) → Framework Adapters
-- 别名　Solid 2 Renderer · SolidJS 2.0 · 通用渲染器
+- 别名　Solid 2 Renderer · SolidJS 2.0 · 通用渲染器 · Solid 列表示例
 - 说明与规范　[`docs/product/domains/framework-runtime.md`](../docs/product/domains/framework-runtime.md) · [`docs/specs/scene-and-host.md`](../docs/specs/scene-and-host.md) · [`docs/specs/devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)
 - 契约　[CTR-HOST-CONTRACT-0.1](../docs/specs/scene-and-host.md) · [CTR-SPIDERMONKEY-RUNTIME](../docs/specs/runtime-and-core.md)
 - 组件与架构层　[CMP-SOLID-ADAPTER](product/feature-catalog.md#cmp-solid-adapter) [app · @cavetto/app-solid](../apps/solid/) [L3-core · @cavetto/renderer-solid](../renderers/) · [CMP-SHARED-SCENE](product/feature-catalog.md#cmp-shared-scene) [L3-core · @cavetto/shared-scene](../shared/)
@@ -365,7 +745,7 @@ Transactional Scene Mutation Engine — Typed Mutation enum (Create, Insert, Rem
 
 **已采纳 · 已实现 · 已验证** · [目录记录](product/feature-catalog.md#ftr-scn-002) · [返回功能树](#tree)
 
-Cavetto GPUI Host Renderer — Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive Solid (primary) and Svelte (second) UIs in GPUI with persistent NodeHostState.
+Cavetto GPUI Host Renderer — Reusable Rust Host Renderer consuming committed Scene revisions to render interactive Solid UI in GPUI with persistent NodeHostState.
 
 - 入口　窗口绘制
 - 上级　[Scene & Rendering](../docs/product/domains/scene-rendering.md) → GPUI Host Rendering
@@ -467,7 +847,7 @@ Event Listener Lifecycle — Versioned listener registration, replacement, and s
 - 组件与架构层　[CMP-EVENT-BRIDGE](product/feature-catalog.md#cmp-event-bridge) · [CMP-UI-MUTATION](product/feature-catalog.md#cmp-ui-mutation) [L1-primitives · cavetto-scene-mutation](../crates/cavetto-scene-mutation/) · [CMP-SHARED-SCENE](product/feature-catalog.md#cmp-shared-scene) [L3-core · @cavetto/shared-scene](../shared/)
 - 代码　[`crates/cavetto-scene-mutation/src/contract.rs::InteractionState`](../crates/cavetto-scene-mutation/src/contract.rs) · [`shared/scene.js#makeNode`](../shared/scene.js) · [`crates/cavetto-scene-mutation/src/contract.rs::EventPhase`](../crates/cavetto-scene-mutation/src/contract.rs) · [`crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn`](../crates/cavetto-gpui-host-renderer/src/renderer.rs) · [`crates/cavetto-dev-host/src/js_queue.rs::JsQueue`](../crates/cavetto-dev-host/src/js_queue.rs) · [`schemas/gcp/0.1/event.schema.json#/properties/type`](../schemas/gcp/0.1/event.schema.json)
 - 测试与检查　[`crates/cavetto-gpui-host-renderer/src/host_state.rs`](../crates/cavetto-gpui-host-renderer/src/host_state.rs) · [`shared/scene.js`](../shared/scene.js) · [`tools/test-protocol.mjs`](../tools/test-protocol.mjs) · [`crates/cavetto-gpui-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock`](../crates/cavetto-gpui-host-renderer/src/host_state.rs)
-- 平台范围　Shared across all four framework adapters.
+- 平台范围　Shared Scene event bridge and Solid renderer. Platform-specific input delivery is verified separately.
 - 依赖　[FTR-SCN-001](#ftr-scn-001)
 - 被依赖　[FTR-INP-001](#ftr-inp-001)
 - [任务台账](#tasks)　未登记
@@ -841,9 +1221,10 @@ Versioned Development Runtime Protocol — Authenticated shared JSON Runtime pro
 - 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
 - 契约　[CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json) · [CTR-REMOTE-DEBUG](../docs/specs/dev-runtime-control-plane.md)
 - 组件与架构层　[CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/)
-- 代码　[`crates/cavetto-dev-runtime/src/protocol.rs::HostDriver`](../crates/cavetto-dev-runtime/src/protocol.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::ObserveOptions`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::QueryCriteria`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-cli/src/main.rs::Cli`](../crates/cavetto-dev-cli/src/main.rs)
+- 代码　[`crates/cavetto-dev-runtime/src/protocol.rs::HostDriver`](../crates/cavetto-dev-runtime/src/protocol.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::ObserveOptions`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::QueryCriteria`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-cli/src/main.rs::Cli`](../crates/cavetto-dev-cli/src/main.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::dispatch_inner`](../crates/cavetto-dev-runtime/src/lib.rs)
 - 测试与检查　[`crates/cavetto-dev-runtime/src/protocol.rs`](../crates/cavetto-dev-runtime/src/protocol.rs) · [`crates/cavetto-dev-runtime/src/lib.rs`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-mcp/src/lib.rs`](../crates/cavetto-dev-mcp/src/lib.rs) · [`crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs::rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end`](../crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs)
 - 平台范围　Native loopback first; transport glue adapted for Web/mobile in P9.
+- [展开Runtime RPC 方法清单](#registry-ftr-ifc-001)
 - 依赖　[FTR-DEV-001](#ftr-dev-001) · [FTR-SCN-004](#ftr-scn-004)
 - 被依赖　[FTR-IFC-002](#ftr-ifc-002) · [FTR-IFC-003](#ftr-ifc-003) · [FTR-IFC-004](#ftr-ifc-004)
 - [任务台账](#tasks)　未登记
@@ -860,12 +1241,13 @@ cavetto-dev CLI — cavetto-dev CLI for native debugging, inspection, interactio
 - 入口　cavetto-dev
 - 上级　[Developer Interface](../docs/product/domains/developer-interface.md) → Agent & Developer Entrypoints
 - 别名　cavetto-dev CLI · Dev CLI
-- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
+- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
 - 契约　[CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json)
 - 组件与架构层　[CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-dev-cli/src/main.rs::Cli`](../crates/cavetto-dev-cli/src/main.rs) · [`crates/cavetto-dev-cli/src/main.rs::Cmd`](../crates/cavetto-dev-cli/src/main.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::ObserveOptions`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/lib.rs::QueryCriteria`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-dev-runtime/src/protocol.rs::HostDriver`](../crates/cavetto-dev-runtime/src/protocol.rs)
 - 测试与检查　[`crates/cavetto-dev-cli/src/main.rs`](../crates/cavetto-dev-cli/src/main.rs) · [`tools/e2e/run-xvfb-e2e.py`](../tools/e2e/run-xvfb-e2e.py) · [`crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs`](../crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs) · [`crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs::rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end`](../crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs)
 - 平台范围　Desktop development hosts.
+- [展开cavetto-dev 命令与子命令（含别名，release 单列）清单](#registry-ftr-ifc-002)
 - 依赖　[FTR-IFC-001](#ftr-ifc-001)
 - 被依赖　[FTR-IFC-007](#ftr-ifc-007)
 - 相关　[FTR-IFC-003](#ftr-ifc-003) · [FTR-IFC-004](#ftr-ifc-004)
@@ -883,12 +1265,13 @@ MCP Adapter & Streamable HTTP Remote Endpoint — Authenticated MCP adapter over
 - 入口　本地 stdio 与远程 Streamable HTTP
 - 上级　[Developer Interface](../docs/product/domains/developer-interface.md) → Agent & Developer Entrypoints
 - 别名　MCP Adapter · Remote MCP Endpoint · MCP 接口
-- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
+- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
 - 契约　[CTR-REMOTE-DEBUG](../docs/specs/dev-runtime-control-plane.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json)
 - 组件与架构层　[CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-dev-mcp/src/lib.rs::handle_mcp_jsonrpc`](../crates/cavetto-dev-mcp/src/lib.rs) · [`crates/cavetto-dev-mcp/src/lib.rs::RemoteEndpointConfig`](../crates/cavetto-dev-mcp/src/lib.rs) · [`crates/cavetto-dev-runtime/src/debugger.rs::DebugPauseController`](../crates/cavetto-dev-runtime/src/debugger.rs) · [`crates/cavetto-spidermonkey/src/debug.rs::DebugControl`](../crates/cavetto-spidermonkey/src/debug.rs) · [`crates/cavetto-spidermonkey/src/debug.rs::DebugCmd`](../crates/cavetto-spidermonkey/src/debug.rs)
 - 测试与检查　[`crates/cavetto-dev-mcp/src/lib.rs`](../crates/cavetto-dev-mcp/src/lib.rs) · [`crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs`](../crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs) · [`tools/e2e/run-xvfb-e2e.py`](../tools/e2e/run-xvfb-e2e.py) · [`crates/cavetto-spidermonkey/tests/runtime.rs::sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness`](../crates/cavetto-spidermonkey/tests/runtime.rs) · [`crates/cavetto-dev-mcp/src/lib.rs::rd3_loopback_https_streamable_http_enforces_bearer_origin_and_observer_default`](../crates/cavetto-dev-mcp/src/lib.rs)
 - 平台范围　Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol).
+- [展开MCP清单](#registry-ftr-ifc-003)
 - 依赖　[FTR-IFC-001](#ftr-ifc-001)
 - 相关　[FTR-DEV-005](#ftr-dev-005) · [FTR-IFC-002](#ftr-ifc-002)
 - [任务台账](#tasks)　未登记
@@ -905,12 +1288,13 @@ Test SDK Client — Test SDK client over shared Runtime, receipts, Scenario conv
 - 入口　Rust 与 TypeScript 测试客户端
 - 上级　[Developer Interface](../docs/product/domains/developer-interface.md) → Agent & Developer Entrypoints
 - 别名　Test SDK · CavettoTestClient · 测试 SDK
-- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)
+- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md)
 - 契约　[CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json)
 - 组件与架构层　[CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient`](../crates/cavetto-test-sdk/src/lib.rs) · [`packages/cavetto-test-sdk/src/index.ts#ScenarioSpec`](../packages/cavetto-test-sdk/src/index.ts) · [`crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine::start_run`](../crates/cavetto-dev-runtime/src/test_run.rs) · [`crates/cavetto-dev-runtime/src/test_control.rs::FaultRule`](../crates/cavetto-dev-runtime/src/test_control.rs) · [`crates/cavetto-dev-runtime/src/test_control.rs::DependencyOverride`](../crates/cavetto-dev-runtime/src/test_control.rs) · [`crates/cavetto-dev-runtime/src/scenario.rs::ScenarioOutcome`](../crates/cavetto-dev-runtime/src/scenario.rs) · [`crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe`](../crates/cavetto-test-sdk/src/lib.rs)
 - 测试与检查　[`crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs`](../crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs) · [`tools/e2e/run-sdk-and-replay.mjs`](../tools/e2e/run-sdk-and-replay.mjs) · [`crates/cavetto-dev-runtime/src/lib.rs::live_intervention_cas_rollback_and_debug_first_test_run`](../crates/cavetto-dev-runtime/src/lib.rs) · [`crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs::rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end`](../crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs)
 - 平台范围　Cross-entrypoint conformance verified in D7.
+- [展开测试 SDK清单](#registry-ftr-ifc-004)
 - 依赖　[FTR-IFC-001](#ftr-ifc-001)
 - 被依赖　[FTR-TST-008](#ftr-tst-008)
 - 相关　[FTR-IFC-002](#ftr-ifc-002) · [FTR-IFC-003](#ftr-ifc-003)
@@ -952,7 +1336,7 @@ Feature Catalog & Traceability Validator — Validates docs/product/catalog.json
 - 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/ARCHITECTURE_MAP.zh-CN.md#5-递归导航与变更校验`](../docs/ARCHITECTURE_MAP.zh-CN.md)
 - 契约　[CTR-DOCS-CATALOG-0.1](../schemas/docs/0.1/catalog.schema.json)
 - 组件与架构层　[CMP-CI-TOOLS](product/feature-catalog.md#cmp-ci-tools)
-- 代码　[`tools/docs_catalog.py::query_trace`](../tools/docs_catalog.py) · [`tools/docs_catalog.py::verify_code_ref`](../tools/docs_catalog.py) · [`schemas/docs/0.1/catalog.schema.json#/$defs/feature`](../schemas/docs/0.1/catalog.schema.json) · [`tools/docs_catalog.py::check_inline_concept_citations`](../tools/docs_catalog.py) · [`tools/docs_catalog.py::render_feature_catalog_markdown`](../tools/docs_catalog.py) · [`schemas/docs/0.1/catalog.schema.json#/$defs/concept`](../schemas/docs/0.1/catalog.schema.json) · [`docs/product/catalog.json#/features`](../docs/product/catalog.json) · [`tools/feature_map.py::render_feature_map`](../tools/feature_map.py) · [`schemas/docs/0.1/catalog.schema.json#/$defs/navigation`](../schemas/docs/0.1/catalog.schema.json)
+- 代码　[`tools/docs_catalog.py::query_trace`](../tools/docs_catalog.py) · [`tools/docs_catalog.py::verify_code_ref`](../tools/docs_catalog.py) · [`schemas/docs/0.1/catalog.schema.json#/$defs/feature`](../schemas/docs/0.1/catalog.schema.json) · [`tools/docs_catalog.py::check_inline_concept_citations`](../tools/docs_catalog.py) · [`tools/docs_catalog.py::render_feature_catalog_markdown`](../tools/docs_catalog.py) · [`schemas/docs/0.1/catalog.schema.json#/$defs/concept`](../schemas/docs/0.1/catalog.schema.json) · [`docs/product/catalog.json#/features`](../docs/product/catalog.json) · [`tools/feature_map.py::render_feature_map`](../tools/feature_map.py) · [`schemas/docs/0.1/catalog.schema.json#/$defs/navigation`](../schemas/docs/0.1/catalog.schema.json) · [`tools/feature_map.py::foundation_actions`](../tools/feature_map.py) · [`tools/feature_map.py::registries`](../tools/feature_map.py)
 - 测试与检查　[`tools/tests/test_docs_catalog.py`](../tools/tests/test_docs_catalog.py) · [`.github/workflows/docs-catalog-check.yml`](../.github/workflows/docs-catalog-check.yml) · [`tools/tests/test_docs_catalog.py::TestDocsCatalog::test_query_trace_resolves_alias_feature_and_reverse_file_path`](../tools/tests/test_docs_catalog.py) · [`tools/tests/test_docs_catalog.py::TestDocsCatalog::test_verify_code_ref_validates_symbols_and_json_pointers`](../tools/tests/test_docs_catalog.py) · [`tools/tests/test_feature_map.py`](../tools/tests/test_feature_map.py)
 - 平台范围　Pure Python 3 stdlib tooling running locally and on ubuntu-24.04 CI.
 - [任务台账](#tasks)　未登记
@@ -1030,7 +1414,7 @@ Cavetto Android GPUI Backend — cavetto-gpui-android-backend integrates Zed GPU
 
 **已采纳 · 已实现 · 已验证** · [目录记录](product/feature-catalog.md#ftr-plt-004) · [返回功能树](#tree)
 
-Layered T0-T3 Benchmark & G1-G5 Matrix Gate — Same-SHA 18-cell benchmark collector enforcing matched controls, immediate_burst coalescing, T0-T3 percentiles, and T4=null integrity.
+Layered T0-T3 Benchmark & G1-G5 Matrix Gate — Same-SHA benchmark collectors checking workload coverage, matched controls, immediate_burst coalescing, T0-T3 percentiles and T4=null integrity.
 
 - 入口　基准采集与矩阵报告
 - 上级　[Platform & Benchmark](../docs/product/domains/platform-benchmark.md) → Performance & Acceptance Gates
@@ -1040,7 +1424,7 @@ Layered T0-T3 Benchmark & G1-G5 Matrix Gate — Same-SHA 18-cell benchmark colle
 - 组件与架构层　[CMP-SHARED-SCENE](product/feature-catalog.md#cmp-shared-scene) [L3-core · @cavetto/shared-scene](../shared/) · [CMP-PLATFORM-NATIVE](product/feature-catalog.md#cmp-platform-native) [L6-bench-composition · cavetto-bench-core](../crates/cavetto-bench-core/) [L6-bench-composition · cavetto-bench-runner](../crates/cavetto-bench-runner/) · [CMP-PLATFORM-WEB](product/feature-catalog.md#cmp-platform-web) [L6-bench-composition · cavetto-bench-web](../crates/cavetto-bench-web/) [L6-prod-composition · cavetto-gpui-web-host](../crates/cavetto-gpui-web-host/) · [CMP-PLATFORM-MOBILE](product/feature-catalog.md#cmp-platform-mobile) [L6-bench-composition · cavetto-bench-android](../crates/cavetto-bench-android/) [L6-dev-composition · cavetto-dev-host-android](../crates/cavetto-dev-host-android/) [L4-adapter · cavetto-gpui-android-backend](../crates/cavetto-gpui-android-backend/) · [CMP-CI-TOOLS](product/feature-catalog.md#cmp-ci-tools)
 - 代码　[`tools/collect_standard_baseline.py::main`](../tools/collect_standard_baseline.py) · [`tools/collect_perf_baseline.py::main`](../tools/collect_perf_baseline.py) · [`shared/workload.ts#runBenchmark`](../shared/workload.ts) · [`crates/cavetto-bench-core/src/lib.rs::LatencyDistribution`](../crates/cavetto-bench-core/src/lib.rs) · [`crates/cavetto-bench-runner/src/main.rs::backend_label`](../crates/cavetto-bench-runner/src/main.rs) · [`crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_start`](../crates/cavetto-bench-web/src/lib.rs) · [`crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_commit_batch`](../crates/cavetto-bench-web/src/lib.rs) · [`crates/cavetto-bench-android/src/lib.rs::android_bench_crate_info`](../crates/cavetto-bench-android/src/lib.rs) · [`crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata`](../crates/cavetto-dev-host-android/src/lib.rs) · [`tools/collect_standard_baseline.py::collect`](../tools/collect_standard_baseline.py) · [`tools/collect_perf_baseline.py::validate_cell`](../tools/collect_perf_baseline.py) · [`schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics`](../schemas/bench/cavetto-browser-benchmark-v1.schema.json)
 - 测试与检查　[`platforms/native/verify-image.py`](../platforms/native/verify-image.py) · [`platforms/native/verify-macos-image.py`](../platforms/native/verify-macos-image.py) · [`platforms/web/verify-cavetto-canvas.py`](../platforms/web/verify-cavetto-canvas.py) · [`platforms/web/verify-cavetto-live.py`](../platforms/web/verify-cavetto-live.py) · [`tools/tests/test_verify_and_collect_matrix.py`](../tools/tests/test_verify_and_collect_matrix.py) · [`.github/workflows/cavetto-cross-platform-runtime.yml`](../.github/workflows/cavetto-cross-platform-runtime.yml) · [`.github/workflows/cavetto-performance-suite.yml`](../.github/workflows/cavetto-performance-suite.yml) · [`tools/collect_standard_baseline.py`](../tools/collect_standard_baseline.py) · [`tools/tests/test_collect_standard_baseline.py`](../tools/tests/test_collect_standard_baseline.py) · [`tools/collect_perf_baseline.py`](../tools/collect_perf_baseline.py) · [`tools/tests/test_collect_perf_baseline.py`](../tools/tests/test_collect_perf_baseline.py) · [`tools/bench/run-desktop-bench.py`](../tools/bench/run-desktop-bench.py) · [`tools/bench/run-web-bench.py`](../tools/bench/run-web-bench.py) · [`tools/bench/run-ios-bench.py`](../tools/bench/run-ios-bench.py) · [`tools/bench/run-android-bench.py`](../tools/bench/run-android-bench.py) · [`tests/ts/run-contract-and-parity.ts`](../tests/ts/run-contract-and-parity.ts) · [`tests/ts/run-runtime-suite.ts`](../tests/ts/run-runtime-suite.ts) · [`tools/bench/run_motion_host.py`](../tools/bench/run_motion_host.py) · [`tools/tests/test_motion_host_baseline.py`](../tools/tests/test_motion_host_baseline.py) · [`crates/cavetto-gpui-host-renderer/examples/motion_host.rs`](../crates/cavetto-gpui-host-renderer/examples/motion_host.rs) · [`tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4`](../tools/tests/test_collect_standard_baseline.py) · [`tools/tests/test_collect_perf_baseline.py::TestCollectPerfBaseline::test_validates_all_6_platform_cells_and_renders_markdown`](../tools/tests/test_collect_perf_baseline.py)
-- 平台范围　6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference.
+- 平台范围　Linux, Web, macOS, iOS Simulator, Windows and Android KVM AVD. Historical 18-cell BenchView and multi-framework results are retained for comparison.
 - 依赖　[FTR-FRM-001](#ftr-frm-001) · [FTR-FRM-004](#ftr-frm-004) · [FTR-FRM-007](#ftr-frm-007) · [FTR-PLT-001](#ftr-plt-001) · [FTR-PLT-002](#ftr-plt-002) · [FTR-PLT-003](#ftr-plt-003)
 - 相关　[FTR-PLT-005](#ftr-plt-005)
 - [任务台账](#tasks)　[#60](https://github.com/tims-SP/Cavetto/issues/60)
@@ -1216,6 +1600,7 @@ Cavetto UI Kit Component Registry — Describe component source, framework varia
 - 代码　[`packages/ui-kit/registry.json#/components`](../packages/ui-kit/registry.json) · [`packages/ui-kit/tokens.ts#themes`](../packages/ui-kit/tokens.ts) · [`packages/ui-kit/solid/base.tsx#Button`](../packages/ui-kit/solid/base.tsx) · [`packages/ui-kit/solid/overlays.tsx#Dialog`](../packages/ui-kit/solid/overlays.tsx) · [`packages/ui-kit/solid/data_content.tsx#DataTable`](../packages/ui-kit/solid/data_content.tsx) · [`packages/ui-kit/solid/motion.tsx#MotionGroup`](../packages/ui-kit/solid/motion.tsx) · [`apps/uikit-showcase/App.tsx#UIKitShowcaseApp`](../apps/uikit-showcase/App.tsx) · [`docs/ui-kit/baseline-pin.json#/commit`](../docs/ui-kit/baseline-pin.json)
 - 测试与检查　[`packages/ui-kit/registry.json`](../packages/ui-kit/registry.json) · [`tools/tests/test_uikit_parity.mjs`](../tools/tests/test_uikit_parity.mjs) · [`tools/tests/test_uikit_parity.mjs#runDemoConformance`](../tools/tests/test_uikit_parity.mjs)
 - 平台范围　Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.
+- [展开UI Kit清单](#registry-ftr-uik-007)
 - 依赖　[FTR-UIK-004](#ftr-uik-004)
 - [任务台账](#tasks)　未登记
 - PR 与提交　[PR#30](https://github.com/tims-SP/Cavetto/pull/30) · [PR#27](https://github.com/tims-SP/Cavetto/pull/27)
@@ -1230,11 +1615,11 @@ Solid 2.0 UI Kit Conformance — Verify consistent 81-component behavior on Soli
 
 - 入口　Solid 组件一致性测试
 - 上级　[Cavetto UI Kit & Components](../docs/product/domains/ui-kit.md) → Registry & Framework Conformance
-- 别名　Solid 2 UI Kit Conformance · UI Kit 一致性
+- 别名　Solid 2 UI Kit Conformance · UI Kit 一致性 · Solid 设置示例 · 组件展示应用
 - 说明与规范　[`docs/product/features/FTR-UIK-008-framework-conformance.md`](../docs/product/features/FTR-UIK-008-framework-conformance.md) · [`docs/product/domains/ui-kit.md`](../docs/product/domains/ui-kit.md) · [`docs/specs/scene-and-host.md`](../docs/specs/scene-and-host.md) · [`docs/ui-kit/README.md`](../docs/ui-kit/README.md)
 - 契约　[CTR-UIK-ADAPT-0.1](../docs/ui-kit/ADAPTATION_CONTRACT.md) · [CTR-UIK-PRIM-0.1](../docs/ui-kit/NATIVE_PRIMITIVES.md)
 - 组件与架构层　[CMP-UIK-CONFORMANCE](product/feature-catalog.md#cmp-uik-conformance)
-- 代码　[`packages/ui-kit/solid/index.jsx#Button`](../packages/ui-kit/solid/index.jsx) · [`apps/uikit-showcase/App.tsx#UIKitShowcaseApp`](../apps/uikit-showcase/App.tsx) · [`renderers/solid.ts#createComponent`](../renderers/solid.ts) · [`shared/scene.js#makeNode`](../shared/scene.js) · [`shared/scene.d.ts#SceneNode`](../shared/scene.d.ts) · [`shared/workload.ts#runBenchmark`](../shared/workload.ts) · [`packages/ui-kit/tokens.ts#themes`](../packages/ui-kit/tokens.ts) · [`packages/ui-kit/solid/base.tsx#Button`](../packages/ui-kit/solid/base.tsx) · [`packages/ui-kit/solid/overlays.tsx#Dialog`](../packages/ui-kit/solid/overlays.tsx) · [`packages/ui-kit/solid/data_content.tsx#DataTable`](../packages/ui-kit/solid/data_content.tsx) · [`packages/ui-kit/solid/motion.tsx#MotionGroup`](../packages/ui-kit/solid/motion.tsx) · [`packages/ui-kit/registry.json#/components`](../packages/ui-kit/registry.json) · [`apps/solid/App.tsx#App`](../apps/solid/App.tsx) · [`docs/ui-kit/baseline-pin.json#/commit`](../docs/ui-kit/baseline-pin.json)
+- 代码　[`packages/ui-kit/solid/index.jsx#Button`](../packages/ui-kit/solid/index.jsx) · [`apps/uikit-showcase/App.tsx#UIKitShowcaseApp`](../apps/uikit-showcase/App.tsx) · [`renderers/solid.ts#createComponent`](../renderers/solid.ts) · [`shared/scene.js#makeNode`](../shared/scene.js) · [`shared/scene.d.ts#SceneNode`](../shared/scene.d.ts) · [`shared/workload.ts#runBenchmark`](../shared/workload.ts) · [`packages/ui-kit/tokens.ts#themes`](../packages/ui-kit/tokens.ts) · [`packages/ui-kit/solid/base.tsx#Button`](../packages/ui-kit/solid/base.tsx) · [`packages/ui-kit/solid/overlays.tsx#Dialog`](../packages/ui-kit/solid/overlays.tsx) · [`packages/ui-kit/solid/data_content.tsx#DataTable`](../packages/ui-kit/solid/data_content.tsx) · [`packages/ui-kit/solid/motion.tsx#MotionGroup`](../packages/ui-kit/solid/motion.tsx) · [`packages/ui-kit/registry.json#/components`](../packages/ui-kit/registry.json) · [`apps/solid/App.tsx#App`](../apps/solid/App.tsx) · [`docs/ui-kit/baseline-pin.json#/commit`](../docs/ui-kit/baseline-pin.json) · [`apps/settings-solid/App.tsx#App`](../apps/settings-solid/App.tsx)
 - 测试与检查　[`tools/tests/test_uikit_parity.mjs`](../tools/tests/test_uikit_parity.mjs) · [`tools/e2e/run-xvfb-e2e.py`](../tools/e2e/run-xvfb-e2e.py) · [`tools/e2e/run-web-chrome-e2e.py`](../tools/e2e/run-web-chrome-e2e.py) · [`tools/e2e/run-uikit-cli-suite.py`](../tools/e2e/run-uikit-cli-suite.py) · [`tools/e2e/run-cross-platform-e2e.py`](../tools/e2e/run-cross-platform-e2e.py) · [`tools/e2e/run-ios-e2e.py`](../tools/e2e/run-ios-e2e.py) · [`tools/e2e/run-android-e2e.py`](../tools/e2e/run-android-e2e.py) · [`.github/workflows/cavetto-cross-platform-runtime.yml`](../.github/workflows/cavetto-cross-platform-runtime.yml) · [`tests/ts/run-contract-and-parity.ts`](../tests/ts/run-contract-and-parity.ts) · [`tests/ts/run-runtime-suite.ts`](../tests/ts/run-runtime-suite.ts) · [`tools/tests/test_uikit_parity.mjs#runDemoConformance`](../tools/tests/test_uikit_parity.mjs)
 - 平台范围　Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer.
 - 依赖　[FTR-UIK-004](#ftr-uik-004) · [FTR-UIK-005](#ftr-uik-005) · [FTR-UIK-006](#ftr-uik-006) · [FTR-FRM-004](#ftr-frm-004)
@@ -1408,7 +1793,7 @@ cavetto-dev motion CLI, MCP & Test SDK Surface (M6–M7) — Expose motion list/
 - 入口　cavetto-dev motion
 - 上级　[Developer Interface](../docs/product/domains/developer-interface.md) → Agent & Developer Entrypoints
 - 别名　Motion CLI & MCP · 动效调试接口
-- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/motion.md`](../docs/specs/motion.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
+- 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/motion.md`](../docs/specs/motion.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
 - 契约　[CTR-MOTION-ARCH](../docs/specs/motion.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json)
 - 组件与架构层　[CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-dev-cli/src/main.rs::Cmd`](../crates/cavetto-dev-cli/src/main.rs) · [`crates/cavetto-motion/src/inspector.rs::MotionGraphView`](../crates/cavetto-motion/src/inspector.rs) · [`crates/cavetto-motion/src/clock.rs::MotionClock::advance_us`](../crates/cavetto-motion/src/clock.rs) · [`crates/cavetto-motion/src/clock.rs::ClockMode`](../crates/cavetto-motion/src/clock.rs) · [`crates/cavetto-motion/src/inspector.rs::MotionSnapshot`](../crates/cavetto-motion/src/inspector.rs) · [`crates/cavetto-motion/src/inspector.rs::PresentationSnapshot`](../crates/cavetto-motion/src/inspector.rs)
@@ -1450,11 +1835,11 @@ First-Party Redux Toolkit State Adapter — First-party adapter publishes bounde
 
 - 入口　应用实例的 Redux Store
 - 上级　[Development Runtime](../docs/product/domains/development-runtime.md) → First-Party Application State Adapter
-- 别名　Redux Toolkit Adapter · Redux 调试适配
+- 别名　Redux Toolkit Adapter · Redux 调试适配 · Redux 设置示例 · 异步响应乱序
 - 说明与规范　[`docs/product/domains/development-runtime.md`](../docs/product/domains/development-runtime.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)
 - 契约　[CTR-COVERAGE-0.1](../docs/specs/evidence-replay-and-testing.md) · [CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-RUNTIME-EVENT-CATALOG](../docs/specs/evidence-replay-and-testing.md)
 - 组件与架构层　[CMP-REDUX-DEVTOOLS-ADAPTER](product/feature-catalog.md#cmp-redux-devtools-adapter) [L6-dev-composition · @cavetto/app-settings-redux](../apps/settings-redux/) [L5-devtools · @cavetto/devtools-redux](../packages/cavetto-devtools-redux/) · [CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/)
-- 代码　[`packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware`](../packages/cavetto-devtools-redux/index.js) · [`apps/settings-redux/store.js#createSettingsReduxApp`](../apps/settings-redux/store.js) · [`crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession::apply_entry`](../crates/cavetto-dev-runtime/src/recording.rs) · [`crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger::record_entry`](../crates/cavetto-dev-runtime/src/coverage.rs) · [`crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps`](../crates/cavetto-dev-runtime/src/stress_replay.rs)
+- 代码　[`packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware`](../packages/cavetto-devtools-redux/index.js) · [`apps/settings-redux/store.js#createSettingsReduxApp`](../apps/settings-redux/store.js) · [`crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession::apply_entry`](../crates/cavetto-dev-runtime/src/recording.rs) · [`crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger::record_entry`](../crates/cavetto-dev-runtime/src/coverage.rs) · [`crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps`](../crates/cavetto-dev-runtime/src/stress_replay.rs) · [`apps/settings-redux/App.tsx#App`](../apps/settings-redux/App.tsx)
 - 测试与检查　[`tests/ts/run-redux-property-tests.ts`](../tests/ts/run-redux-property-tests.ts) · [`tests/ts/run-live-intervention-and-replay-e2e.ts`](../tests/ts/run-live-intervention-and-replay-e2e.ts) · [`tools/e2e/run-web-chrome-e2e.py`](../tools/e2e/run-web-chrome-e2e.py) · [`tools/e2e/run-xvfb-e2e.py`](../tools/e2e/run-xvfb-e2e.py) · [`crates/cavetto-dev-runtime/src/lib.rs::leases_hot_reload_inspection_test_control_and_20x_scenario_replay`](../crates/cavetto-dev-runtime/src/lib.rs)
 - 平台范围　First-party app adapter for SpiderMonkey-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers.
 - 依赖　[FTR-DEV-004](#ftr-dev-004) · [FTR-OBS-001](#ftr-obs-001) · [FTR-OBS-003](#ftr-obs-003) · [FTR-OBS-005](#ftr-obs-005)
@@ -1473,7 +1858,7 @@ Coverage Ledger & Generative Testing — Coverage, property/model-based and comb
 - 入口　coverage.report 与 fuzz.explore
 - 上级　[Test Control & Scenario](../docs/product/domains/test-control.md) → Behavior Coverage & Generative Testing
 - 别名　Coverage Ledger · Generative Testing · 行为覆盖率与生成式测试
-- 说明与规范　[`docs/product/domains/test-control.md`](../docs/product/domains/test-control.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-TST-009-visual-regression-testing.md`](../docs/product/features/FTR-TST-009-visual-regression-testing.md)
+- 说明与规范　[`docs/product/domains/test-control.md`](../docs/product/domains/test-control.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-TST-009-visual-regression-testing.md`](../docs/product/features/FTR-TST-009-visual-regression-testing.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md)
 - 契约　[CTR-COVERAGE-0.1](../docs/specs/evidence-replay-and-testing.md) · [CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-RUNTIME-EVENT-CATALOG](../docs/specs/evidence-replay-and-testing.md) · [CTR-DEV-SCENARIO-0.1](../schemas/dev-runtime/0.1/scenario-result.schema.json) · [CTR-DEV-EVIDENCE-0.1](../schemas/dev-runtime/0.1/evidence-status.schema.json)
 - 组件与架构层　[CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/) · [CMP-EVIDENCE-STORE](product/feature-catalog.md#cmp-evidence-store) [L1-primitives · cavetto-evidence-store](../crates/cavetto-evidence-store/) · [CMP-CI-TOOLS](product/feature-catalog.md#cmp-ci-tools) · [CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger`](../crates/cavetto-dev-runtime/src/coverage.rs) · [`crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps`](../crates/cavetto-dev-runtime/src/stress_replay.rs) · [`crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession::apply_entry`](../crates/cavetto-dev-runtime/src/recording.rs) · [`crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger::record_entry`](../crates/cavetto-dev-runtime/src/coverage.rs) · [`packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware`](../packages/cavetto-devtools-redux/index.js)
@@ -1495,7 +1880,7 @@ Live Development & Runtime Intervention — Interactive live target JavaScript e
 - 入口　dev.eval 与 intervention.list
 - 上级　[Development Runtime](../docs/product/domains/development-runtime.md) → Live Development & Runtime Intervention
 - 别名　Live Development · Runtime Intervention · 实时干预与热开发
-- 说明与规范　[`docs/product/domains/development-runtime.md`](../docs/product/domains/development-runtime.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
+- 说明与规范　[`docs/product/domains/development-runtime.md`](../docs/product/domains/development-runtime.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md)
 - 契约　[CTR-LIVE-DEV-0.1](../docs/specs/dev-runtime-control-plane.md) · [CTR-INTERVENTION-0.1](../docs/specs/dev-runtime-control-plane.md) · [CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-RUNTIME-EVENT-CATALOG](../docs/specs/evidence-replay-and-testing.md)
 - 组件与架构层　[CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/) · [CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-dev-runtime/src/intervention.rs::InterventionScope`](../crates/cavetto-dev-runtime/src/intervention.rs) · [`crates/cavetto-dev-host/src/sm_host.rs::load_bundle`](../crates/cavetto-dev-host/src/sm_host.rs) · [`crates/cavetto-dev-runtime/src/update.rs::UpdateManager`](../crates/cavetto-dev-runtime/src/update.rs) · [`crates/cavetto-dev-runtime/src/update.rs::ArtifactManifest::verify_digest`](../crates/cavetto-dev-runtime/src/update.rs)
@@ -1518,7 +1903,7 @@ Application Update Protocol — Verified Artifact Full Reload and supported modu
 - 入口　app.update.validate 与 app.update.reload
 - 上级　[Development Runtime](../docs/product/domains/development-runtime.md) → Application Update Protocol
 - 别名　Application Update Protocol · Artifact Reload · 应用热更新协议
-- 说明与规范　[`docs/product/domains/development-runtime.md`](../docs/product/domains/development-runtime.md) · [`docs/specs/runtime-and-core.md`](../docs/specs/runtime-and-core.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
+- 说明与规范　[`docs/product/domains/development-runtime.md`](../docs/product/domains/development-runtime.md) · [`docs/specs/runtime-and-core.md`](../docs/specs/runtime-and-core.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md)
 - 契约　[CTR-APP-UPDATE-0.1](../docs/specs/dev-runtime-control-plane.md) · [CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json) · [CTR-SPIDERMONKEY-RUNTIME](../docs/specs/runtime-and-core.md)
 - 组件与架构层　[CMP-APP-UPDATE-MANAGER](product/feature-catalog.md#cmp-app-update-manager) · [CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/) · [CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-dev-runtime/src/update.rs::UpdateManager`](../crates/cavetto-dev-runtime/src/update.rs) · [`crates/cavetto-core/src/execution.rs::SourceGeneration`](../crates/cavetto-core/src/execution.rs) · [`crates/cavetto-core/src/execution.rs::SourceGeneration::prepare`](../crates/cavetto-core/src/execution.rs) · [`crates/cavetto-core/src/lib.rs::Subject::generation`](../crates/cavetto-core/src/lib.rs) · [`crates/cavetto-dev-runtime/src/session.rs::SessionState::advance_generation`](../crates/cavetto-dev-runtime/src/session.rs) · [`crates/cavetto-dev-runtime/src/update.rs::ArtifactManifest::verify_digest`](../crates/cavetto-dev-runtime/src/update.rs) · [`crates/cavetto-dev-runtime/src/intervention.rs::InterventionScope`](../crates/cavetto-dev-runtime/src/intervention.rs) · [`crates/cavetto-dev-host/src/sm_host.rs::load_bundle`](../crates/cavetto-dev-host/src/sm_host.rs)
@@ -1540,7 +1925,7 @@ Debug-First Test Run & Durable Test Suites — Debug-first source-controlled tes
 - 入口　test.start 与 test.inspect
 - 上级　[Test Control & Scenario](../docs/product/domains/test-control.md) → Debug-First Test Run & Durable Test Suite
 - 别名　Debug-First Test Run · Durable Test Suites · 诊断优先测试运行
-- 说明与规范　[`docs/product/domains/test-control.md`](../docs/product/domains/test-control.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)
+- 说明与规范　[`docs/product/domains/test-control.md`](../docs/product/domains/test-control.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md)
 - 契约　[CTR-DEBUG-FIRST-TEST-0.1](../docs/specs/evidence-replay-and-testing.md) · [CTR-TEST-RUN-0.1](../docs/specs/evidence-replay-and-testing.md) · [CTR-DEV-RUNTIME-DESIGN](../docs/specs/dev-runtime-control-plane.md) · [CTR-COVERAGE-0.1](../docs/specs/evidence-replay-and-testing.md)
 - 组件与架构层　[CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/) · [CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/) · [CMP-CI-TOOLS](product/feature-catalog.md#cmp-ci-tools)
 - 代码　[`crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine`](../crates/cavetto-dev-runtime/src/test_run.rs) · [`crates/cavetto-dev-runtime/src/jobs.rs::JobManager`](../crates/cavetto-dev-runtime/src/jobs.rs) · [`crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine::start_run`](../crates/cavetto-dev-runtime/src/test_run.rs) · [`crates/cavetto-dev-runtime/src/test_control.rs::FaultRule`](../crates/cavetto-dev-runtime/src/test_control.rs) · [`crates/cavetto-dev-runtime/src/test_control.rs::DependencyOverride`](../crates/cavetto-dev-runtime/src/test_control.rs) · [`crates/cavetto-dev-runtime/src/scenario.rs::ScenarioOutcome`](../crates/cavetto-dev-runtime/src/scenario.rs) · [`crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe`](../crates/cavetto-test-sdk/src/lib.rs) · [`packages/cavetto-test-sdk/src/index.ts#ScenarioSpec`](../packages/cavetto-test-sdk/src/index.ts)
@@ -1569,6 +1954,7 @@ SpiderMonkey Six-Platform Runtime Migration — Implement and verify the selecte
 - 代码　[`crates/cavetto-spidermonkey/src/native.rs::Runtime`](../crates/cavetto-spidermonkey/src/native.rs) · [`crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker`](../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs) · [`crates/cavetto-spidermonkey/src/debug.rs::DebugControl`](../crates/cavetto-spidermonkey/src/debug.rs) · [`crates/cavetto-spidermonkey/src/lib.rs::Bundle`](../crates/cavetto-spidermonkey/src/lib.rs) · [`crates/cavetto-spidermonkey/src/native.rs::Target`](../crates/cavetto-spidermonkey/src/native.rs) · [`crates/cavetto-spidermonkey/src/native.rs::Host::invoke`](../crates/cavetto-spidermonkey/src/native.rs) · [`crates/cavetto-spidermonkey/src/lib.rs::Bundle::from_trusted_manifest`](../crates/cavetto-spidermonkey/src/lib.rs) · [`crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start`](../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs) · [`crates/cavetto-spidermonkey/src/lib.rs::WebDevCall`](../crates/cavetto-spidermonkey/src/lib.rs) · [`crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_start`](../crates/cavetto-gpui-web-host/src/lib.rs) · [`crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_commit_batch`](../crates/cavetto-gpui-web-host/src/lib.rs) · [`crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_snapshot`](../crates/cavetto-gpui-web-host/src/lib.rs) · [`crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::compile_stencil_only`](../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs) · [`crates/cavetto-spidermonkey/src/spidermonkey.rs::compile_stencil_isolated`](../crates/cavetto-spidermonkey/src/spidermonkey.rs) · [`crates/cavetto-spidermonkey/src/node_host.rs::NodeConfig`](../crates/cavetto-spidermonkey/src/node_host.rs) · [`crates/cavetto-spidermonkey/src/node_host.rs::NodeHost::write`](../crates/cavetto-spidermonkey/src/node_host.rs) · [`crates/cavetto-spidermonkey/src/node_io.rs::Wake`](../crates/cavetto-spidermonkey/src/node_io.rs) · [`crates/cavetto-spidermonkey/src/node_binary.rs::BinaryMetrics`](../crates/cavetto-spidermonkey/src/node_binary.rs) · [`tools/node-compat/generate-api-ledger.cjs#buildLedger`](../tools/node-compat/generate-api-ledger.cjs) · [`docs/evidence/node-api-ledger.json#/summary`](../docs/evidence/node-api-ledger.json)
 - 测试与检查　[`crates/cavetto-spidermonkey/tests/runtime.rs`](../crates/cavetto-spidermonkey/tests/runtime.rs) · [`crates/cavetto-spidermonkey/examples/settings.rs`](../crates/cavetto-spidermonkey/examples/settings.rs) · [`crates/cavetto-spidermonkey/tests/browser.py`](../crates/cavetto-spidermonkey/tests/browser.py) · [`tools/e2e/run-uikit-cli-suite.py`](../tools/e2e/run-uikit-cli-suite.py) · [`tools/test-core-debugger.sh`](../tools/test-core-debugger.sh) · [`crates/cavetto-spidermonkey/examples/debugger.rs`](../crates/cavetto-spidermonkey/examples/debugger.rs) · [`crates/cavetto-spidermonkey/examples/debugger/target.js`](../crates/cavetto-spidermonkey/examples/debugger/target.js) · [`crates/cavetto-spidermonkey/examples/debugger/inspector.js`](../crates/cavetto-spidermonkey/examples/debugger/inspector.js) · [`crates/cavetto-spidermonkey/tests/debugger.py`](../crates/cavetto-spidermonkey/tests/debugger.py) · [`crates/cavetto-spidermonkey/tests/debugger-worker.js`](../crates/cavetto-spidermonkey/tests/debugger-worker.js) · [`tools/e2e/core_matrix.py`](../tools/e2e/core_matrix.py) · [`tools/verify_core_targets.py`](../tools/verify_core_targets.py) · [`tools/e2e/run-spidermonkey-cli.py`](../tools/e2e/run-spidermonkey-cli.py) · [`crates/cavetto-spidermonkey/tests/runtime.rs::rejects_changed_bytes_before_execution`](../crates/cavetto-spidermonkey/tests/runtime.rs) · [`crates/cavetto-spidermonkey/tests/runtime.rs::live_generations_permissions_jobs_and_failure_recovery`](../crates/cavetto-spidermonkey/tests/runtime.rs) · [`crates/cavetto-dev-runtime/src/debugger.rs::DebugTargetDescriptor::frame_eval_supported`](../crates/cavetto-dev-runtime/src/debugger.rs) · [`crates/cavetto-spidermonkey/tests/runtime.rs::sm4_stencil_compile_persist_reload_and_invalidation`](../crates/cavetto-spidermonkey/tests/runtime.rs) · [`crates/cavetto-spidermonkey/src/node_io.rs::lease_quota_and_protocol_transfer`](../crates/cavetto-spidermonkey/src/node_io.rs) · [`tools/tests/test_node_api_ledger.py::TestNodeApiLedger::test_reference_inventory_is_pinned_node_24_24_with_72_modules`](../tools/tests/test_node_api_ledger.py) · [`tools/tests/test_node_api_ledger.py::TestNodeApiLedger::test_policy_covers_every_reference_module_with_valid_status`](../tools/tests/test_node_api_ledger.py)
 - 平台范围　SpiderMonkey development Hosts on Linux, Windows, macOS, Web, Android Emulator and iOS Simulator. Check the evidence for the specific revision and engine. Physical-device and release verification remain open.
+- [展开Node.js清单](#registry-ftr-frm-010)
 - 被依赖　[FTR-ECO-003](#ftr-eco-003)
 - 相关　[FTR-FRM-001](#ftr-frm-001) · [FTR-FRM-002](#ftr-frm-002) · [FTR-FRM-007](#ftr-frm-007) · [FTR-FRM-008](#ftr-frm-008) · [FTR-FRM-009](#ftr-frm-009) · [FTR-DEV-005](#ftr-dev-005) · [FTR-PLT-004](#ftr-plt-004)
 - [任务台账](#tasks)　[#57](https://github.com/tims-SP/Cavetto/issues/57) · [#59](https://github.com/tims-SP/Cavetto/issues/59)
@@ -1656,6 +2042,7 @@ Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification — De
 - 代码　[`crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider`](../crates/cavetto-capability-gateway/src/providers.rs) · [`crates/cavetto-capability-gateway/src/providers.rs::ComposedHostBackend`](../crates/cavetto-capability-gateway/src/providers.rs) · [`crates/cavetto-platform-core/src/environment.rs::EnvironmentService`](../crates/cavetto-platform-core/src/environment.rs) · [`crates/cavetto-platform-core/src/environment.rs::HostLifecyclePhase`](../crates/cavetto-platform-core/src/environment.rs) · [`crates/cavetto-platform-core/src/provider.rs::ProviderRegistry::register_provider`](../crates/cavetto-platform-core/src/provider.rs) · [`crates/cavetto-platform-core/src/permission.rs::OsPermissionProvider::query_os_authorization`](../crates/cavetto-platform-core/src/permission.rs) · [`crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider::invoke`](../crates/cavetto-capability-gateway/src/providers.rs)
 - 测试与检查　[`crates/cavetto-capability-gateway/tests/platform_providers.rs`](../crates/cavetto-capability-gateway/tests/platform_providers.rs) · [`crates/cavetto-capability-gateway/src/lib.rs`](../crates/cavetto-capability-gateway/src/lib.rs) · [`crates/cavetto-gpui-host-renderer/src/host_state.rs`](../crates/cavetto-gpui-host-renderer/src/host_state.rs) · [`crates/cavetto-dev-runtime/src/lib.rs`](../crates/cavetto-dev-runtime/src/lib.rs) · [`.github/workflows/cavetto-cross-platform-runtime.yml`](../.github/workflows/cavetto-cross-platform-runtime.yml) · [`crates/cavetto-capability-gateway/tests/platform_providers.rs::six_target_domain_providers_compose_permissions_and_preserve_honest_support`](../crates/cavetto-capability-gateway/tests/platform_providers.rs)
 - 平台范围　Verified across macOS, Windows, iOS, Android, Linux, and Web in `cargo test --workspace` and CI run 48457867935 (`cavetto-cross-platform-runtime.yml`); physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners.
+- [展开平台能力标识清单](#registry-ftr-cap-005)
 - 依赖　[FTR-CAP-004](#ftr-cap-004)
 - [任务台账](#tasks)　未登记
 - PR 与提交　[COMMIT#3bde89f](https://github.com/tims-SP/Cavetto/commit/3bde89fa14b7c0861679fb04ce0cc709a6ab8105) · [PR#146](https://github.com/tims-SP/Cavetto/pull/146) · [PR#145](https://github.com/tims-SP/Cavetto/pull/145) · [PR#156](https://github.com/tims-SP/Cavetto/pull/156) · [PR#155](https://github.com/tims-SP/Cavetto/pull/155) · [PR#154](https://github.com/tims-SP/Cavetto/pull/154) · [PR#148](https://github.com/tims-SP/Cavetto/pull/148) · [PR#125](https://github.com/tims-SP/Cavetto/pull/125) · [PR#124](https://github.com/tims-SP/Cavetto/pull/124) · [PR#115](https://github.com/tims-SP/Cavetto/pull/115) · [PR#100](https://github.com/tims-SP/Cavetto/pull/100) · [PR#107](https://github.com/tims-SP/Cavetto/pull/107) · [PR#101](https://github.com/tims-SP/Cavetto/pull/101) · [PR#94](https://github.com/tims-SP/Cavetto/pull/94) · [PR#93](https://github.com/tims-SP/Cavetto/pull/93) · [PR#86](https://github.com/tims-SP/Cavetto/pull/86) · [PR#56](https://github.com/tims-SP/Cavetto/pull/56) · [PR#55](https://github.com/tims-SP/Cavetto/pull/55) · [PR#53](https://github.com/tims-SP/Cavetto/pull/53) · [PR#51](https://github.com/tims-SP/Cavetto/pull/51) · [PR#50](https://github.com/tims-SP/Cavetto/pull/50) · [PR#43](https://github.com/tims-SP/Cavetto/pull/43) · [PR#33](https://github.com/tims-SP/Cavetto/pull/33) · [PR#30](https://github.com/tims-SP/Cavetto/pull/30) · [PR#29](https://github.com/tims-SP/Cavetto/pull/29) · [PR#28](https://github.com/tims-SP/Cavetto/pull/28) · [PR#27](https://github.com/tims-SP/Cavetto/pull/27) · [PR#26](https://github.com/tims-SP/Cavetto/pull/26) · [PR#17](https://github.com/tims-SP/Cavetto/pull/17)
@@ -1671,7 +2058,7 @@ Frame-bound Golden & Visual Regression Testing — Compare actual identified GPU
 - 入口　golden.compare 与 golden.diff
 - 上级　[Test Control & Scenario](../docs/product/domains/test-control.md) → Visual Regression Testing
 - 别名　Visual Regression Testing · Golden Frame · 视觉回归测试
-- 说明与规范　[`docs/product/features/FTR-TST-009-visual-regression-testing.md`](../docs/product/features/FTR-TST-009-visual-regression-testing.md) · [`docs/product/domains/test-control.md`](../docs/product/domains/test-control.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/scene-and-host.md`](../docs/specs/scene-and-host.md) · [`docs/specs/gpui-backend.md`](../docs/specs/gpui-backend.md)
+- 说明与规范　[`docs/product/features/FTR-TST-009-visual-regression-testing.md`](../docs/product/features/FTR-TST-009-visual-regression-testing.md) · [`docs/product/domains/test-control.md`](../docs/product/domains/test-control.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) · [`docs/specs/scene-and-host.md`](../docs/specs/scene-and-host.md) · [`docs/specs/gpui-backend.md`](../docs/specs/gpui-backend.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md)
 - 契约　[CTR-VISUAL-TESTING-0.1](../docs/product/features/FTR-TST-009-visual-regression-testing.md) · [CTR-HOST-CONTRACT-0.1](../docs/specs/scene-and-host.md) · [CTR-EVIDENCE-STORE](../docs/specs/evidence-replay-and-testing.md) · [CTR-GCP-SNAPSHOT-0.1](../schemas/gcp/0.1/snapshot.schema.json) · [CTR-MOTION-ARCH](../docs/specs/motion.md)
 - 组件与架构层　[CMP-AGENT-RUNTIME](product/feature-catalog.md#cmp-agent-runtime) [L5-devtools · cavetto-dev-runtime](../crates/cavetto-dev-runtime/) · [CMP-HOST-RENDERER](product/feature-catalog.md#cmp-host-renderer) [L6-dev-composition · cavetto-dev-host](../crates/cavetto-dev-host/) [L4-adapter · cavetto-gpui-host-renderer](../crates/cavetto-gpui-host-renderer/) · [CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
 - 代码　[`crates/cavetto-evidence-store/src/visual.rs::GoldenManifest`](../crates/cavetto-evidence-store/src/visual.rs) · [`crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome`](../crates/cavetto-evidence-store/src/visual.rs) · [`crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png`](../crates/cavetto-gpui-host-renderer/src/headless_capture.rs) · [`crates/cavetto-gpui-host-renderer/src/host_state.rs::NativeFrameCapture`](../crates/cavetto-gpui-host-renderer/src/host_state.rs)
@@ -1714,13 +2101,14 @@ Foundation workspace with bundled applications — Open eight bundled SolidJS ap
 
 - 入口　Shell → 切换应用和皮肤
 - 上级　[In-Program Application Ecosystem](../docs/product/domains/application-ecosystem.md) → Provider-owned Surface & Composition
-- 别名　Foundation Workspace · Foundation workspace · Foundation 应用工作区 · Bundled Apps · 视频播放器 · 视频字幕 · 字幕验证 · 图片库 · 电子书阅读器 · 文件管理器 · 订阅阅读器 · 暂存板 · WebDAV · Shell · Skin
+- 别名　Foundation Workspace · Foundation workspace · Foundation 应用工作区 · Bundled Apps · 视频播放器 · 视频字幕 · 字幕验证 · 图片库 · 电子书阅读器 · 文件管理器 · 订阅阅读器 · 暂存板 · WebDAV · Shell · Skin · 图片亮度 · 隐藏图片 · 视频切换 · 布局恢复 · 本地文件管理 · OPML · 订阅导入与导出 · 缩略图 · 图片预览 · 视频投屏 · 字幕下载 · mpv
 - 说明与规范　[`docs/product/features/FTR-ECO-002-foundation-workspace.md`](../docs/product/features/FTR-ECO-002-foundation-workspace.md) · [`docs/product/domains/application-ecosystem.md`](../docs/product/domains/application-ecosystem.md) · [`docs/product/features/FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md) · [`docs/specs/runtime-and-core.md`](../docs/specs/runtime-and-core.md) · [`docs/specs/capability-and-platform.md`](../docs/specs/capability-and-platform.md)
 - 契约　[CTR-APP-ECOSYSTEM-ARCH](../docs/rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md) · [CTR-PLATFORM-NATIVE-API](../docs/specs/capability-and-platform.md)
 - 组件与架构层　[CMP-FOUNDATION-APPS](product/feature-catalog.md#cmp-foundation-apps) [L6-prod-composition · cavetto-foundation-host](../crates/cavetto-foundation-host/) [app · @cavetto/app-foundation](../apps/foundation/) · [CMP-CAVETTO-CORE](product/feature-catalog.md#cmp-cavetto-core) [L3-core · cavetto-core](../crates/cavetto-core/) · [CMP-CAVETTO-INSTALL](product/feature-catalog.md#cmp-cavetto-install) [L1-primitives · cavetto-install](../crates/cavetto-install/) · [CMP-CAPABILITY-GATEWAY](product/feature-catalog.md#cmp-capability-gateway) [L2-services · cavetto-capability-gateway](../crates/cavetto-capability-gateway/) · [CMP-HOST-HOME](product/feature-catalog.md#cmp-host-home) [L2-services · cavetto-host-home](../crates/cavetto-host-home/) · [CMP-HOST-FEEDS](product/feature-catalog.md#cmp-host-feeds) [L2-services · cavetto-host-feeds](../crates/cavetto-host-feeds/) · [CMP-HOST-FILES](product/feature-catalog.md#cmp-host-files) [L2-services · cavetto-host-files](../crates/cavetto-host-files/) · [CMP-HOST-IMAGES](product/feature-catalog.md#cmp-host-images) [L2-services · cavetto-host-images](../crates/cavetto-host-images/) · [CMP-HOST-BOOKS](product/feature-catalog.md#cmp-host-books) [L2-services · cavetto-host-books](../crates/cavetto-host-books/) · [CMP-HOST-VIDEO](product/feature-catalog.md#cmp-host-video) [L2-services · cavetto-host-video](../crates/cavetto-host-video/)
-- 代码　[`crates/cavetto-core/src/package.rs::Feature`](../crates/cavetto-core/src/package.rs) · [`apps/foundation/src/lib.rs::Workspace`](../apps/foundation/src/lib.rs) · [`apps/foundation/src/feed.rs::Article`](../apps/foundation/src/feed.rs) · [`crates/cavetto-foundation-host/src/lib.rs::Sources`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/storage.rs::read_feed`](../crates/cavetto-foundation-host/src/storage.rs) · [`apps/foundation/app.tsx#start`](../apps/foundation/app.tsx) · [`apps/foundation/shell.tsx#Destination`](../apps/foundation/shell.tsx) · [`apps/foundation/shell-deck.tsx#DeckDestination`](../apps/foundation/shell-deck.tsx) · [`apps/foundation/home.tsx#HomeState`](../apps/foundation/home.tsx) · [`apps/foundation/feed-reader.tsx#FeedState`](../apps/foundation/feed-reader.tsx) · [`apps/foundation/staging-board.tsx#BoardState`](../apps/foundation/staging-board.tsx) · [`apps/foundation/file-manager.tsx#FileState`](../apps/foundation/file-manager.tsx) · [`apps/foundation/images.tsx#ImageState`](../apps/foundation/images.tsx) · [`apps/foundation/books.tsx#BookState`](../apps/foundation/books.tsx) · [`apps/foundation/video.tsx#VideoState`](../apps/foundation/video.tsx) · [`crates/cavetto-foundation-host/src/providers.rs::ImagesState`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::BooksState`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::VideosState::subtitle`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::HomeState`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-host-video/src/remote.rs::captions`](../crates/cavetto-host-video/src/remote.rs) · [`crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/lib.rs::change_board`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/lib.rs::save_provider`](../crates/cavetto-foundation-host/src/lib.rs)
-- 测试与检查　[`crates/cavetto-foundation-host/src/permissions.rs`](../crates/cavetto-foundation-host/src/permissions.rs) · [`crates/cavetto-foundation-host/src/providers.rs`](../crates/cavetto-foundation-host/src/providers.rs) · [`tools/e2e/run-foundation-cli.py`](../tools/e2e/run-foundation-cli.py) · [`crates/cavetto-foundation-host/src/providers.rs::images_state_machine_persists_and_respects_conflicts`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::books_state_machine_supports_pages_bookmarks_excerpts_and_restart`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::video_state_machine_validates_media_and_subtitles`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::home_state_machine_saves_previous_and_recovers`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation`](../crates/cavetto-foundation-host/src/permissions.rs) · [`crates/cavetto-foundation-host/src/storage.rs::feed_parse_and_invalid_xml_rejected`](../crates/cavetto-foundation-host/src/storage.rs) · [`crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority`](../crates/cavetto-foundation-host/src/permissions.rs)
-- 平台范围　Cross-platform Foundation Host with SolidJS TSX applications, Core, Capability Gateway and SpiderMonkey. Real hardware playback and device-specific checks remain separate.
+- 代码　[`crates/cavetto-core/src/package.rs::Feature`](../crates/cavetto-core/src/package.rs) · [`apps/foundation/src/lib.rs::Workspace`](../apps/foundation/src/lib.rs) · [`apps/foundation/src/feed.rs::Article`](../apps/foundation/src/feed.rs) · [`crates/cavetto-foundation-host/src/lib.rs::Sources`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/storage.rs::read_feed`](../crates/cavetto-foundation-host/src/storage.rs) · [`apps/foundation/app.tsx#start`](../apps/foundation/app.tsx) · [`apps/foundation/shell.tsx#Destination`](../apps/foundation/shell.tsx) · [`apps/foundation/shell-deck.tsx#DeckDestination`](../apps/foundation/shell-deck.tsx) · [`apps/foundation/home.tsx#HomeState`](../apps/foundation/home.tsx) · [`apps/foundation/feed-reader.tsx#FeedState`](../apps/foundation/feed-reader.tsx) · [`apps/foundation/staging-board.tsx#BoardState`](../apps/foundation/staging-board.tsx) · [`apps/foundation/file-manager.tsx#FileState`](../apps/foundation/file-manager.tsx) · [`apps/foundation/images.tsx#ImageState`](../apps/foundation/images.tsx) · [`apps/foundation/books.tsx#BookState`](../apps/foundation/books.tsx) · [`apps/foundation/video.tsx#VideoState`](../apps/foundation/video.tsx) · [`crates/cavetto-foundation-host/src/providers.rs::ImagesState`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::BooksState`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::VideosState::subtitle`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::HomeState`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-host-video/src/remote.rs::captions`](../crates/cavetto-host-video/src/remote.rs) · [`crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/lib.rs::change_board`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/lib.rs::save_provider`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/lib.rs::Action`](../crates/cavetto-foundation-host/src/lib.rs) · [`crates/cavetto-foundation-host/src/providers.rs::ImagesState::edit`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::VideosState::step`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-host-feeds/src/lib.rs::Import::preview`](../crates/cavetto-host-feeds/src/lib.rs) · [`crates/cavetto-host-feeds/src/lib.rs::Cache::export_opml`](../crates/cavetto-host-feeds/src/lib.rs) · [`crates/cavetto-host-feeds/src/lib.rs::Cache::refresh_result`](../crates/cavetto-host-feeds/src/lib.rs) · [`crates/cavetto-host-files/src/local/unix.rs::Local`](../crates/cavetto-host-files/src/local/unix.rs) · [`crates/cavetto-host-files/src/local/windows.rs::Local`](../crates/cavetto-host-files/src/local/windows.rs) · [`crates/cavetto-host-files/src/dav.rs::Dav`](../crates/cavetto-host-files/src/dav.rs) · [`crates/cavetto-host-home/src/lib.rs::restore_with`](../crates/cavetto-host-home/src/lib.rs) · [`crates/cavetto-host-images/src/lib.rs::thumbnail`](../crates/cavetto-host-images/src/lib.rs) · [`crates/cavetto-host-images/src/lib.rs::preview`](../crates/cavetto-host-images/src/lib.rs) · [`crates/cavetto-host-books/src/lib.rs::Book::parse`](../crates/cavetto-host-books/src/lib.rs) · [`crates/cavetto-host-video/src/player.rs::Player::launch`](../crates/cavetto-host-video/src/player.rs) · [`crates/cavetto-host-video/src/remote.rs::fetch`](../crates/cavetto-host-video/src/remote.rs) · [`crates/cavetto-host-video/src/remote.rs::cast`](../crates/cavetto-host-video/src/remote.rs)
+- 测试与检查　[`crates/cavetto-foundation-host/src/permissions.rs`](../crates/cavetto-foundation-host/src/permissions.rs) · [`crates/cavetto-foundation-host/src/providers.rs`](../crates/cavetto-foundation-host/src/providers.rs) · [`tools/e2e/run-foundation-cli.py`](../tools/e2e/run-foundation-cli.py) · [`crates/cavetto-foundation-host/src/providers.rs::images_state_machine_persists_and_respects_conflicts`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::books_state_machine_supports_pages_bookmarks_excerpts_and_restart`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::video_state_machine_validates_media_and_subtitles`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/providers.rs::home_state_machine_saves_previous_and_recovers`](../crates/cavetto-foundation-host/src/providers.rs) · [`crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation`](../crates/cavetto-foundation-host/src/permissions.rs) · [`crates/cavetto-foundation-host/src/storage.rs::feed_parse_and_invalid_xml_rejected`](../crates/cavetto-foundation-host/src/storage.rs) · [`crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority`](../crates/cavetto-foundation-host/src/permissions.rs) · [`crates/cavetto-host-feeds/src/lib.rs::opml_preview_import_and_export_stay_bounded`](../crates/cavetto-host-feeds/src/lib.rs) · [`crates/cavetto-host-files/src/tests.rs::local_management_round_trip_preserves_data_and_refuses_overwrite`](../crates/cavetto-host-files/src/tests.rs) · [`crates/cavetto-host-files/src/tests.rs::webdav_depth_one_preview_conditional_download_and_upload_over_http`](../crates/cavetto-host-files/src/tests.rs) · [`crates/cavetto-host-video/src/remote.rs::rejects_non_caption_content`](../crates/cavetto-host-video/src/remote.rs)
+- 平台范围　Desktop Foundation Host and Web bridge. The shared host library also targets Android and iOS. Real hardware playback and device-specific checks remain separate.
+- [展开Foundation 宿主请求及编辑参数清单](#registry-ftr-eco-002)
 - 依赖　[FTR-CAP-001](#ftr-cap-001) · [FTR-CAP-003](#ftr-cap-003)
 - 相关　[FTR-ECO-001](#ftr-eco-001)
 - [任务台账](#tasks)　[#58](https://github.com/tims-SP/Cavetto/issues/58)
@@ -1763,9 +2151,10 @@ Install and restore a signed Foundation release — Stage, verify and activate c
 - 说明与规范　[`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md) · [`docs/product/domains/application-ecosystem.md`](../docs/product/domains/application-ecosystem.md) · [`docs/specs/runtime-and-core.md`](../docs/specs/runtime-and-core.md) · [`docs/product/features/FTR-ECO-002-foundation-workspace.md`](../docs/product/features/FTR-ECO-002-foundation-workspace.md) · [`docs/product/features/FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md)
 - 契约　[CTR-APP-ECOSYSTEM-ARCH](../docs/rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 - 组件与架构层　[CMP-CAVETTO-INSTALL](product/feature-catalog.md#cmp-cavetto-install) [L1-primitives · cavetto-install](../crates/cavetto-install/) · [CMP-FOUNDATION-APPS](product/feature-catalog.md#cmp-foundation-apps) [L6-prod-composition · cavetto-foundation-host](../crates/cavetto-foundation-host/) [app · @cavetto/app-foundation](../apps/foundation/)
-- 代码　[`crates/cavetto-install/src/foundation/registry.rs::UninstallPolicy`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-install/src/foundation/registry.rs::stage`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-install/src/foundation/registry.rs::rollback`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-core/src/install.rs::InstallStore`](../crates/cavetto-core/src/install.rs) · [`crates/cavetto-dev-cli/src/release.rs::Command`](../crates/cavetto-dev-cli/src/release.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaces::unified`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaceKind::System`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaceKind::AppSandbox`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaceKind::CavettoHome`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::UninstallLevel::RetainAppData`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::UninstallLevel::DeleteAppData`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::HOST_DIRECTORY_SYNC_SUPPORTED`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/install.rs::InstallStore::verify`](../crates/cavetto-core/src/install.rs) · [`crates/cavetto-core/src/install.rs::DataPolicy::Retain`](../crates/cavetto-core/src/install.rs) · [`crates/cavetto-install/src/lib.rs::InstallError`](../crates/cavetto-install/src/lib.rs) · [`crates/cavetto-install/src/foundation/registry.rs::Registry::open`](../crates/cavetto-install/src/foundation/registry.rs)
+- 代码　[`crates/cavetto-install/src/foundation/registry.rs::UninstallPolicy`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-install/src/foundation/registry.rs::stage`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-install/src/foundation/registry.rs::rollback`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-core/src/install.rs::InstallStore`](../crates/cavetto-core/src/install.rs) · [`crates/cavetto-dev-cli/src/release.rs::Command`](../crates/cavetto-dev-cli/src/release.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaces::unified`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaceKind::System`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaceKind::AppSandbox`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::StorageSpaceKind::CavettoHome`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::UninstallLevel::RetainAppData`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::UninstallLevel::DeleteAppData`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/storage.rs::HOST_DIRECTORY_SYNC_SUPPORTED`](../crates/cavetto-core/src/storage.rs) · [`crates/cavetto-core/src/install.rs::InstallStore::verify`](../crates/cavetto-core/src/install.rs) · [`crates/cavetto-core/src/install.rs::DataPolicy::Retain`](../crates/cavetto-core/src/install.rs) · [`crates/cavetto-install/src/lib.rs::InstallError`](../crates/cavetto-install/src/lib.rs) · [`crates/cavetto-install/src/foundation/registry.rs::Registry::open`](../crates/cavetto-install/src/foundation/registry.rs) · [`crates/cavetto-install/src/foundation/mod.rs::ROLES`](../crates/cavetto-install/src/foundation/mod.rs) · [`crates/cavetto-install/src/foundation/mod.rs::CONTRACTS`](../crates/cavetto-install/src/foundation/mod.rs)
 - 测试与检查　[`crates/cavetto-install/src/foundation/tests.rs`](../crates/cavetto-install/src/foundation/tests.rs) · [`tools/e2e/foundation_install.py`](../tools/e2e/foundation_install.py) · [`tools/verify_core_evidence.py`](../tools/verify_core_evidence.py) · [`tools/e2e/run-foundation-cli.py`](../tools/e2e/run-foundation-cli.py) · [`tools/verify_core_targets.py`](../tools/verify_core_targets.py) · [`crates/cavetto-core/tests/lifecycle.rs::restart_restores_a_grant_but_reinstall_only_restores_retained_data`](../crates/cavetto-core/tests/lifecycle.rs) · [`crates/cavetto-install/src/foundation/tests.rs::uninstall_retains_independent_files_and_only_same_publisher_can_restore`](../crates/cavetto-install/src/foundation/tests.rs) · [`crates/cavetto-core/tests/packages.rs::detached_ed25519_signature_must_match_both_publisher_and_whole_envelope`](../crates/cavetto-core/tests/packages.rs) · [`crates/cavetto-core/tests/packages.rs::failed_update_restores_last_confirmed_release_and_revocation_survives_restart`](../crates/cavetto-core/tests/packages.rs) · [`crates/cavetto-install/src/foundation/tests.rs::untrusted_modified_or_incompatible_artifacts_never_register`](../crates/cavetto-install/src/foundation/tests.rs)
 - 平台范围　Signed Foundation application releases on Linux, Windows, macOS and Web. Mobile development packages use embedded sources.
+- [展开cavetto-dev release清单](#registry-ftr-eco-004)
 - 依赖　[FTR-ECO-003](#ftr-eco-003)
 - [任务台账](#tasks)　[#58](https://github.com/tims-SP/Cavetto/issues/58)
 - PR 与提交　[COMMIT#3bde89f](https://github.com/tims-SP/Cavetto/commit/3bde89fa14b7c0861679fb04ce0cc709a6ab8105) · [COMMIT#d709d06](https://github.com/tims-SP/Cavetto/commit/d709d06c32ac705647aa74aeb4d58efaa8ad4200) · [PR#56](https://github.com/tims-SP/Cavetto/pull/56) · [PR#53](https://github.com/tims-SP/Cavetto/pull/53)
@@ -1776,7 +2165,7 @@ Install and restore a signed Foundation release — Stage, verify and activate c
 
 以下条目只保留历史引用，不计入当前功能。
 
-- <a id="ftr-frm-001"></a>[FTR-FRM-001](product/feature-catalog.md#ftr-frm-001) · 已弃用 · Full Hermes VM Lifecycle & Eval Boundary
+- <a id="ftr-frm-001"></a>[FTR-FRM-001](product/feature-catalog.md#ftr-frm-001) · 已弃用 · Full Hermes VM Lifecycle & Eval Boundary · [历史说明](../docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md)
 - <a id="ftr-frm-002"></a>[FTR-FRM-002](product/feature-catalog.md#ftr-frm-002) · 已弃用 · HBC v99 Bytecode Compilation
 - <a id="ftr-frm-003"></a>[FTR-FRM-003](product/feature-catalog.md#ftr-frm-003) · 已弃用 · Svelte 5 Custom Renderer (Deprecated)
 - <a id="ftr-frm-005"></a>[FTR-FRM-005](product/feature-catalog.md#ftr-frm-005) · 已弃用 · Vue Custom Renderer Adapter (Deprecated)
@@ -1784,4 +2173,4 @@ Install and restore a signed Foundation release — Stage, verify and activate c
 - <a id="ftr-frm-007"></a>[FTR-FRM-007](product/feature-catalog.md#ftr-frm-007) · 已弃用 · JSI Mutation Sink Bridge
 - <a id="ftr-inp-002"></a>[FTR-INP-002](product/feature-catalog.md#ftr-inp-002) · 已弃用 · Hermes Owner-Thread Command Queue
 - <a id="ftr-frm-008"></a>[FTR-FRM-008](product/feature-catalog.md#ftr-frm-008) · 已弃用 · Cavetto Hermes Engine Sys & Ibex Exit (P1)
-- <a id="ftr-frm-009"></a>[FTR-FRM-009](product/feature-catalog.md#ftr-frm-009) · 已弃用 · Hermes Six-Platform Runtime Convergence & Conformance (P2-P5)
+- <a id="ftr-frm-009"></a>[FTR-FRM-009](product/feature-catalog.md#ftr-frm-009) · 已弃用 · Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) · [历史说明](../docs/product/features/FTR-FRM-009-hermes-six-platform-conformance.md)

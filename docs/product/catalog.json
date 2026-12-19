@@ -2501,7 +2501,8 @@
       "aliases": [
         "Solid 2 Renderer",
         "SolidJS 2.0",
-        "通用渲染器"
+        "通用渲染器",
+        "Solid 列表示例"
       ],
       "couplings": [
         "DOM-SCN",
@@ -2710,7 +2711,15 @@
         "entry": "场景变更批次",
         "issues": [
           60
-        ]
+        ],
+        "targets": {
+          "Windows": "共享实现",
+          "Linux": "共享实现",
+          "macOS": "共享实现",
+          "Android": "共享实现",
+          "iOS": "共享实现",
+          "Web": "共享实现"
+        }
       }
     },
     {
@@ -2718,7 +2727,7 @@
       "title": "Cavetto GPUI Host Renderer",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
-      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive Solid (primary) and Svelte (second) UIs in GPUI with persistent NodeHostState.",
+      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render interactive Solid UI in GPUI with persistent NodeHostState.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -2809,7 +2818,15 @@
         "entry": "窗口绘制",
         "issues": [
           61
-        ]
+        ],
+        "targets": {
+          "Windows": "Win32 / DX11",
+          "Linux": "Xvfb / Lavapipe",
+          "macOS": "Cocoa / Metal",
+          "Android": "Vulkan / GLES",
+          "iOS": "模拟器 Metal",
+          "Web": "Chrome WebGL2"
+        }
       }
     },
     {
@@ -2975,7 +2992,15 @@
       ],
       "navigation": {
         "name": "界面语义树与快照差异",
-        "entry": "界面检查 → 语义树"
+        "entry": "界面检查 → 语义树",
+        "targets": {
+          "Windows": "共享语义模型",
+          "Linux": "共享语义模型",
+          "macOS": "共享语义模型",
+          "Android": "共享语义模型",
+          "iOS": "共享语义模型",
+          "Web": "共享语义模型"
+        }
       }
     },
     {
@@ -3159,7 +3184,7 @@
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
         "npm run test:protocol (CAVETTO_MUTATION_PROTOCOL_OK)"
       ],
-      "platforms": "Shared across all four framework adapters.",
+      "platforms": "Shared Scene event bridge and Solid renderer. Platform-specific input delivery is verified separately.",
       "aliases": [
         "Event Listener Lifecycle",
         "事件监听生命周期"
@@ -3253,7 +3278,15 @@
         "entry": "输入回执 → 等待界面更新",
         "issues": [
           60
-        ]
+        ],
+        "targets": {
+          "Windows": "共享实现",
+          "Linux": "共享实现",
+          "macOS": "共享实现",
+          "Android": "共享实现",
+          "iOS": "共享实现",
+          "Web": "共享实现"
+        }
       }
     },
     {
@@ -3475,7 +3508,15 @@
       ],
       "navigation": {
         "name": "Solid 组件、响应式状态和源码定位",
-        "entry": "组件检查与 source.lookup"
+        "entry": "组件检查与 source.lookup",
+        "targets": {
+          "Windows": "宿主目标",
+          "Linux": "宿主目标",
+          "macOS": "宿主目标",
+          "Android": "宿主目标",
+          "iOS": "宿主目标",
+          "Web": "宿主目标"
+        }
       }
     },
     {
@@ -4429,7 +4470,15 @@
       ],
       "navigation": {
         "name": "SQLite 证据持久化与产物存储",
-        "entry": "证据库与 evidence.artifact.read"
+        "entry": "证据库与 evidence.artifact.read",
+        "targets": {
+          "Windows": "SQLite 基线",
+          "Linux": "SQLite 基线",
+          "macOS": "SQLite 基线",
+          "Android": "单独验证",
+          "iOS": "单独验证",
+          "Web": "单独验证"
+        }
       }
     },
     {
@@ -4499,11 +4548,20 @@
         "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new",
         "crates/cavetto-dev-runtime/src/lib.rs::ObserveOptions",
         "crates/cavetto-dev-runtime/src/lib.rs::QueryCriteria",
-        "crates/cavetto-dev-cli/src/main.rs::Cli"
+        "crates/cavetto-dev-cli/src/main.rs::Cli",
+        "crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::dispatch_inner"
       ],
       "navigation": {
         "name": "版本化开发协议",
-        "entry": "开发客户端与运行时通信"
+        "entry": "开发客户端与运行时通信",
+        "targets": {
+          "Windows": "原生回环",
+          "Linux": "原生回环",
+          "macOS": "原生回环",
+          "Android": "传输适配",
+          "iOS": "传输适配",
+          "Web": "传输适配"
+        }
       }
     },
     {
@@ -4581,7 +4639,12 @@
       ],
       "navigation": {
         "name": "cavetto-dev 命令行",
-        "entry": "cavetto-dev"
+        "entry": "cavetto-dev",
+        "targets": {
+          "Windows": "桌面开发宿主",
+          "Linux": "桌面开发宿主",
+          "macOS": "桌面开发宿主"
+        }
       }
     },
     {
@@ -4870,7 +4933,9 @@
         "schemas/docs/0.1/catalog.schema.json#/$defs/concept",
         "docs/product/catalog.json#/features",
         "tools/feature_map.py::render_feature_map",
-        "schemas/docs/0.1/catalog.schema.json#/$defs/navigation"
+        "schemas/docs/0.1/catalog.schema.json#/$defs/navigation",
+        "tools/feature_map.py::foundation_actions",
+        "tools/feature_map.py::registries"
       ],
       "navigation": {
         "name": "功能目录、架构检查与全链路追溯",
@@ -4972,7 +5037,15 @@
         "entry": "发布流程 → 包与架构检查",
         "issues": [
           57
-        ]
+        ],
+        "targets": {
+          "Windows": "x86_64，ARM64 不支持",
+          "Linux": "x86_64 / aarch64",
+          "macOS": "arm64 / x86_64",
+          "Android": "arm64-v8a / x86_64，v7a 不支持",
+          "iOS": "模拟器与设备打包",
+          "Web": "wasm32"
+        }
       }
     },
     {
@@ -5144,7 +5217,7 @@
       "title": "Layered T0-T3 Benchmark & G1-G5 Matrix Gate",
       "domain": "DOM-PLT",
       "capability": "Performance & Acceptance Gates",
-      "summary": "Same-SHA 18-cell benchmark collector enforcing matched controls, immediate_burst coalescing, T0-T3 percentiles, and T4=null integrity.",
+      "summary": "Same-SHA benchmark collectors checking workload coverage, matched controls, immediate_burst coalescing, T0-T3 percentiles and T4=null integrity.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -5226,7 +5299,7 @@
         "历史（Hermes 时期）：GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)",
         "benchmarks/results/motion-host/README.md — local Linux Chromium and GPUI Host stages, 1,260 paint observations and 42 B4 clicks. No T4 measurement."
       ],
-      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference.",
+      "platforms": "Linux, Web, macOS, iOS Simulator, Windows and Android KVM AVD. Historical 18-cell BenchView and multi-framework results are retained for comparison.",
       "aliases": [
         "Layered Benchmark",
         "T0-T3 Matrix Gate",
@@ -5256,7 +5329,15 @@
         "entry": "基准采集与矩阵报告",
         "issues": [
           60
-        ]
+        ],
+        "targets": {
+          "Windows": "桌面基准",
+          "Linux": "桌面基准",
+          "macOS": "桌面基准",
+          "Android": "KVM AVD",
+          "iOS": "模拟器",
+          "Web": "Web 基准"
+        }
       }
     },
     {
@@ -5885,7 +5966,9 @@
       "platforms": "Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer.",
       "aliases": [
         "Solid 2 UI Kit Conformance",
-        "UI Kit 一致性"
+        "UI Kit 一致性",
+        "Solid 设置示例",
+        "组件展示应用"
       ],
       "couplings": [
         "DOM-FRM",
@@ -5906,7 +5989,8 @@
         "packages/ui-kit/solid/motion.tsx#MotionGroup",
         "packages/ui-kit/registry.json#/components",
         "apps/solid/App.tsx#App",
-        "docs/ui-kit/baseline-pin.json#/commit"
+        "docs/ui-kit/baseline-pin.json#/commit",
+        "apps/settings-solid/App.tsx#App"
       ],
       "navigation": {
         "name": "Solid 2 组件六端一致性验证",
@@ -5991,7 +6075,10 @@
         "entry": "capability.list 与 capability.grant",
         "issues": [
           58
-        ]
+        ],
+        "targets": {
+          "Linux": "首发实现"
+        }
       }
     },
     {
@@ -6248,7 +6335,10 @@
       ],
       "navigation": {
         "name": "跨平台动效引擎、弹簧、属性混合与布局过渡",
-        "entry": "动画轨道和过渡会话"
+        "entry": "动画轨道和过渡会话",
+        "targets": {
+          "Web": "Chrome WebGL2"
+        }
       }
     },
     {
@@ -6473,7 +6563,10 @@
       ],
       "navigation": {
         "name": "确定性动效时钟和输入轨迹重放",
-        "entry": "test_control.clock 与 gesture.trajectory"
+        "entry": "test_control.clock 与 gesture.trajectory",
+        "targets": {
+          "Web": "Chrome WASM"
+        }
       }
     },
     {
@@ -6689,7 +6782,9 @@
       "platforms": "First-party app adapter for SpiderMonkey-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers.",
       "aliases": [
         "Redux Toolkit Adapter",
-        "Redux 调试适配"
+        "Redux 调试适配",
+        "Redux 设置示例",
+        "异步响应乱序"
       ],
       "couplings": [
         "DOM-TST",
@@ -6701,7 +6796,8 @@
         "apps/settings-redux/store.js#createSettingsReduxApp",
         "crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession::apply_entry",
         "crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger::record_entry",
-        "crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps"
+        "crates/cavetto-dev-runtime/src/stress_replay.rs::expand_gesture_steps",
+        "apps/settings-redux/App.tsx#App"
       ],
       "navigation": {
         "name": "Redux Toolkit 状态、动作和异步跟踪",
@@ -6885,7 +6981,10 @@
       ],
       "navigation": {
         "name": "在线执行、状态修改与临时干预",
-        "entry": "dev.eval 与 intervention.list"
+        "entry": "dev.eval 与 intervention.list",
+        "targets": {
+          "Web": "预览不支持帧求值"
+        }
       }
     },
     {
@@ -7340,7 +7439,15 @@
       ],
       "navigation": {
         "name": "GPUI 版本锁定与补丁治理",
-        "entry": "上游版本和补丁配置"
+        "entry": "上游版本和补丁配置",
+        "targets": {
+          "Windows": "CI 源码检查",
+          "Linux": "CI 源码检查",
+          "macOS": "CI 源码检查",
+          "Android": "CI 源码检查",
+          "iOS": "CI 源码检查",
+          "Web": "CI 源码检查"
+        }
       }
     },
     {
@@ -7517,7 +7624,10 @@
       ],
       "navigation": {
         "name": "提供方注册、环境服务和系统权限边界",
-        "entry": "平台环境快照和事件流"
+        "entry": "平台环境快照和事件流",
+        "targets": {
+          "Linux": "首批提供方验证"
+        }
       }
     },
     {
@@ -7867,13 +7977,17 @@
         "crates/cavetto-foundation-host/src/providers.rs::home_state_machine_saves_previous_and_recovers",
         "crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation",
         "crates/cavetto-foundation-host/src/storage.rs::feed_parse_and_invalid_xml_rejected",
-        "crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority"
+        "crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority",
+        "crates/cavetto-host-feeds/src/lib.rs::opml_preview_import_and_export_stay_bounded",
+        "crates/cavetto-host-files/src/tests.rs::local_management_round_trip_preserves_data_and_refuses_overwrite",
+        "crates/cavetto-host-files/src/tests.rs::webdav_depth_one_preview_conditional_download_and_upload_over_http",
+        "crates/cavetto-host-video/src/remote.rs::rejects_non_caption_content"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
         "tools/e2e/run-foundation-cli.py drives the bundled SolidJS applications through SpiderMonkey and the Web bridge."
       ],
-      "platforms": "Cross-platform Foundation Host with SolidJS TSX applications, Core, Capability Gateway and SpiderMonkey. Real hardware playback and device-specific checks remain separate.",
+      "platforms": "Desktop Foundation Host and Web bridge. The shared host library also targets Android and iOS. Real hardware playback and device-specific checks remain separate.",
       "aliases": [
         "Foundation Workspace",
         "Foundation workspace",
@@ -7889,7 +8003,19 @@
         "暂存板",
         "WebDAV",
         "Shell",
-        "Skin"
+        "Skin",
+        "图片亮度",
+        "隐藏图片",
+        "视频切换",
+        "布局恢复",
+        "本地文件管理",
+        "OPML",
+        "订阅导入与导出",
+        "缩略图",
+        "图片预览",
+        "视频投屏",
+        "字幕下载",
+        "mpv"
       ],
       "couplings": [
         "DOM-CAP",
@@ -7919,7 +8045,23 @@
         "crates/cavetto-host-video/src/remote.rs::captions",
         "crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe",
         "crates/cavetto-foundation-host/src/lib.rs::change_board",
-        "crates/cavetto-foundation-host/src/lib.rs::save_provider"
+        "crates/cavetto-foundation-host/src/lib.rs::save_provider",
+        "crates/cavetto-foundation-host/src/lib.rs::Action",
+        "crates/cavetto-foundation-host/src/providers.rs::ImagesState::edit",
+        "crates/cavetto-foundation-host/src/providers.rs::VideosState::step",
+        "crates/cavetto-host-feeds/src/lib.rs::Import::preview",
+        "crates/cavetto-host-feeds/src/lib.rs::Cache::export_opml",
+        "crates/cavetto-host-feeds/src/lib.rs::Cache::refresh_result",
+        "crates/cavetto-host-files/src/local/unix.rs::Local",
+        "crates/cavetto-host-files/src/local/windows.rs::Local",
+        "crates/cavetto-host-files/src/dav.rs::Dav",
+        "crates/cavetto-host-home/src/lib.rs::restore_with",
+        "crates/cavetto-host-images/src/lib.rs::thumbnail",
+        "crates/cavetto-host-images/src/lib.rs::preview",
+        "crates/cavetto-host-books/src/lib.rs::Book::parse",
+        "crates/cavetto-host-video/src/player.rs::Player::launch",
+        "crates/cavetto-host-video/src/remote.rs::fetch",
+        "crates/cavetto-host-video/src/remote.rs::cast"
       ],
       "navigation": {
         "name": "Foundation 工作区与八个内置应用",
@@ -7928,6 +8070,11 @@
           58
         ],
         "targets": {
+          "Windows": "桌面宿主",
+          "Linux": "桌面宿主",
+          "macOS": "桌面宿主",
+          "Android": "跨目标库",
+          "iOS": "跨目标库",
           "Web": "浏览器桥接"
         },
         "screens": [
@@ -7936,7 +8083,14 @@
             "source": "apps/foundation/shell.tsx#Destination",
             "actions": {
               "skin-switch": "切换导航布局",
-              "skin-deck": "切换双面板"
+              "skin-deck": "切换双面板",
+              "nav-reader": "打开订阅阅读器",
+              "nav-board": "打开暂存板",
+              "nav-files": "打开文件管理器",
+              "nav-home": "打开主页",
+              "nav-images": "打开图片库",
+              "nav-books": "打开电子书阅读器",
+              "nav-video": "打开视频播放器"
             },
             "implementation": "crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe",
             "test": "crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation"
@@ -7945,7 +8099,14 @@
             "name": "双面板",
             "source": "apps/foundation/shell-deck.tsx#DeckDestination",
             "actions": {
-              "skin-switch": "返回单面板"
+              "skin-switch": "返回单面板",
+              "nav-reader": "打开订阅阅读器",
+              "nav-board": "打开暂存板",
+              "nav-files": "打开文件管理器",
+              "nav-home": "打开主页",
+              "nav-images": "打开图片库",
+              "nav-books": "打开电子书阅读器",
+              "nav-video": "打开视频播放器"
             },
             "implementation": "crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe",
             "test": "crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation"
@@ -8018,7 +8179,7 @@
               "image-mono": "黑白",
               "image-square": "方形裁剪",
               "image-favorite": "收藏",
-              "image-tag": "标签",
+              "image-tag": "添加固定标签 picked",
               "image-export": "导出PNG",
               "image-remove": "移除图片"
             },
@@ -8037,7 +8198,7 @@
               "book-page-next": "下一页",
               "book-bookmark": "书签",
               "book-excerpt": "保存书摘",
-              "book-export": "导出书摘",
+              "book-export": "导出首条书摘",
               "book-remove": "移除图书"
             },
             "implementation": "crates/cavetto-foundation-host/src/providers.rs::BooksState",
@@ -8048,14 +8209,14 @@
             "source": "apps/foundation/video.tsx#VideoState",
             "actions": {
               "video-import": "添加视频",
-              "video-prev": "上一个",
-              "video-next": "下一个",
+              "video-prev": "上一个列表候选项",
+              "video-next": "下一个列表候选项",
               "video-select": "选择视频",
               "video-play": "播放",
               "video-pause": "暂停",
               "video-back": "后退十秒",
               "video-forward": "前进十秒",
-              "video-subtitle": "视频字幕校验",
+              "video-subtitle": "视频字幕校验（内置示例）",
               "video-remove": "移除视频"
             },
             "implementation": "crates/cavetto-foundation-host/src/providers.rs::VideosState::subtitle",
@@ -8290,7 +8451,9 @@
         "crates/cavetto-core/src/install.rs::InstallStore::verify",
         "crates/cavetto-core/src/install.rs::DataPolicy::Retain",
         "crates/cavetto-install/src/lib.rs::InstallError",
-        "crates/cavetto-install/src/foundation/registry.rs::Registry::open"
+        "crates/cavetto-install/src/foundation/registry.rs::Registry::open",
+        "crates/cavetto-install/src/foundation/mod.rs::ROLES",
+        "crates/cavetto-install/src/foundation/mod.rs::CONTRACTS"
       ],
       "navigation": {
         "name": "签名版 Foundation 安装与恢复",

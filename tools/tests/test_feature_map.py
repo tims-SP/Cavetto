@@ -30,8 +30,74 @@ class TestFeatureMap(unittest.TestCase):
             self.assertTrue(all(f"`{name}`" in self.content for name in names))
         self.assertNotIn("cavetto-desktop-host", self.content)
 
+    def test_each_current_feature_appears_once_in_tree(self):
+        tree = self.content.split('id="tree"', 1)[1].split('id="tasks"', 1)[0]
+        self.assertCountEqual(re.findall(r'\]\(#(ftr-[a-z0-9-]+)\)', tree),
+                              [f["id"].lower() for f in self.catalog["features"] if fm.active(f)])
+
+    def test_dynamic_shell_controls_and_missing_navigation(self):
+        expected = {"nav-" + name for name in ("reader", "board", "files", "home", "images", "books", "video")}
+        for name in ("shell", "shell-deck"):
+            code = (ROOT / f"apps/foundation/{name}.tsx").read_text(encoding="utf-8")
+            self.assertEqual({k for k in fm.foundation_actions(code) if k.startswith("nav-")}, expected)
+            with self.assertRaisesRegex(ValueError, "unresolved Shell destination"):
+                fm.foundation_actions(code.replace('name="video"', 'name={route}'))
+        with self.assertRaisesRegex(ValueError, "unresolved Foundation Action"):
+            fm.foundation_actions("<Action id={makeId()} />")
+        catalog = copy.deepcopy(self.catalog)
+        screens = next(f for f in catalog["features"] if f["id"] == "FTR-ECO-002")["navigation"]["screens"]
+        del screens[0]["actions"]["nav-reader"]
+        with self.assertRaisesRegex(ValueError, "actions out of sync"):
+            fm.validate_navigation(catalog, ROOT)
+
+    def test_provider_only_requests_and_release_roles(self):
+        host = fm.registries(ROOT)["FTR-ECO-002"][2]
+        self.assertEqual(set(fm.host_only(ROOT, host)), {
+            "images_edit.brightness_up", "images_edit.brightness_down", "images_edit.hidden",
+            "video_next", "video_previous",
+        })
+        roles = fm.install_contracts(ROOT)
+        self.assertEqual(roles["video"], "video.playback@1")
+        self.assertIn("images", roles)
+        self.assertNotIn("shell-deck", roles)
+        for role, contract in roles.items():
+            self.assertIn(f"`{role}` → `{contract}`", self.content)
+
+    def test_registry_layers_and_examples_are_distinct(self):
+        registry = fm.registries(ROOT)
+        rpc = registry["FTR-IFC-001"][2]
+        mcp = registry["FTR-IFC-003"][2]
+        self.assertIn("debug.pause", rpc.keys() & mcp.keys())
+        self.assertIn("platform.permission.sync", rpc.keys() - mcp.keys())
+        self.assertIn("render blur-algorithm", registry["FTR-IFC-002"][2])
+        self.assertIn("render blur", registry["FTR-IFC-002"][2])
+        self.assertIn("CavettoTestClient::call", registry["FTR-IFC-004"][2])
+        self.assertIn("CavettoTestSdkClient.call", registry["FTR-IFC-004"][2])
+        self.assertIn("media.camera", registry["FTR-CAP-005"][2])
+        demos = fm.demo_controls(ROOT)
+        self.assertIn("trigger-race-btn", demos["settings-redux"])
+        self.assertIn("showcase-close-toast-btn", demos["uikit-showcase"])
+        self.assertIn("probe-camera-btn", demos["settings-solid"])
+        self.assertIn("__cavettoDrive.reorder", demos["solid"])
+        for ids in demos.values():
+            for control in ids:
+                self.assertIn(f"`{control}`", self.content)
+
+    def test_coverage_of_specs_proposals_and_module_readmes(self):
+        for directory in ("specs", "rfcs", "ui-kit", "design-system", "product/features", "product/domains"):
+            for path in (ROOT / "docs" / directory).glob("*.md"):
+                self.assertIn(f"{directory}/{path.name})", self.content)
+        for unit in self.arch["units"]:
+            path = unit["dir"] + "/README.md"
+            if (ROOT / path).is_file():
+                self.assertIn(f"../{path})", self.content)
+
     def test_trace_by_action_issue_path_registry_and_snapshot(self):
         for term, fid in [("视频字幕", "FTR-ECO-002"), ("video-subtitle", "FTR-ECO-002"),
+                          ("nav-video", "FTR-ECO-002"), ("brightness_down", "FTR-ECO-002"),
+                          ("cavetto-dev release stage", "FTR-ECO-004"), ("debug.scopes", "FTR-IFC-001"),
+                          ("cavetto-dev clock step-frame", "FTR-IFC-002"), ("video.playback@1", "FTR-ECO-004"),
+                          ("trigger-race-btn", "FTR-DEV-008"), ("motionGraph", "FTR-IFC-004"),
                           ("Issue #58", "FTR-ECO-002"), ("apps/foundation/video.tsx", "FTR-ECO-002"),
                           ("debug.pause", "FTR-IFC-003"), ("TreeView", "FTR-UIK-007"),
                           ("fs/promises", "FTR-FRM-010"), ("PR#167", "FTR-IFC-006"),

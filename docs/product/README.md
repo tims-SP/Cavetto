@@ -21,11 +21,17 @@ tracks the work. PR history records the revision used for a reference. An absent
 3. For Foundation screens register `navigation.screens` with a name, a TSX `source` and an `implementation` symbol
    from `code_refs`, a `test` from `verified_by`, and an `actions` map of literal Action IDs to labels. Update the module's `specs`, source `Spec:` comment,
    implementation references and tests together. UI Kit, MCP and Node inventories come directly
-   from their registries. Generated views never supply their own input data.
+   from their registries. Shell navigation expands `Destination` and `DeckDestination` names into
+   `nav-*` IDs. Record them separately for each layout. The map contrasts those controls with
+   host requests, provider edit parameters and installer roles. The development section scans
+   named event bindings in the example apps, CLI dispatch, Runtime RPC, capability providers
+   and both SDK clients. Aliases, SDK methods, controls and RPC names overlap. Never sum these
+   inventories as product features. Generated views never supply their own input data.
 4. Run `python3 tools/docs_catalog.py --generate` followed by `python3 tools/docs_catalog.py --check`.
    Commit the generated views with the metadata. CI detects stale output, unregistered product specs
-   and Foundation Action IDs, and broken code or documentation links. A new behavior outside these
-   declared sources still needs review. Keep historical snapshots tied to their original commit.
+   and Foundation Action IDs, and broken code or documentation links. These checks read the current source conventions.
+   A new binding pattern, indirect call or behavior outside those sources needs review and
+   a corresponding extraction test. Keep historical snapshots tied to their original commit.
 
 ## 1. Entity Model
 
