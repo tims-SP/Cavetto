@@ -71,7 +71,8 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 4. **Agent 优先，平台与 AI 解耦**：新功能的行为、状态、错误与性能要可观测、可控制、可验证。Cavetto 本体、核心架构及官方衍生工具不集成 AI 模型、推理服务或 Agent 业务逻辑，只提供与调用者无关的接口（CLI、MCP、Server、SDK 等）；用户自行开发的 Cavetto App 不受此产品范围限制。人类和 Agent 复用同一控制面，不另建独立 Dev Studio 或重复 Runtime、权限、证据系统。
 5. **开闭原则与架构可演进性**：使新增能力尽量通过已有责任边界扩展；依赖、库、模块与架构可低成本删除、替换和重构，避免实现假设跨边界扩散。不以旧接口或既有目录阻碍必要的破坏式更新，也不为“将来可能”预建抽象、兼容层或依赖；以真实功能、性能和总维护成本检验边界是否合理。
 6. **测量胜过理论**：性能决策以实测为准，不追求理论零拷贝或局部微优化。
-7. **Web 与 Server 分离（已确认演进方向）**：Web 是可独立静态托管的客户端；Server 提供统一服务接口，可同时托管 Web，可内嵌 Native 本体，也可由原生 CLI 前台阻塞启动并独立部署。官方托管与自建复用同一实现，不因部署形态复制业务或控制逻辑。具体契约及实施状态见 [PR #162](https://github.com/tims-SP/Cavetto/pull/162)。
+7. **Web 与 Server 分离（已确认演进方向）**：Web 是可独立静态托管的客户端；Server 提供统一服务接口，可同时托管 Web，可内嵌 Native 本体，也可由原生 CLI 前台阻塞启动并独立部署。官方托管与自建复用同一实现，不因部署形态复制业务或控制逻辑。Web 保持独立静态预览与离线能力，不依赖官方账号、云端服务或专用 Server；Native CLI 管理服务生命周期，Dev-CLI 面向程序化操作和诊断，MCP 只是通用接入适配器，不是内部唯一协议。连接授权不等于跨 App、任意执行或开发特权。具体契约及实施状态见 [PR #162](https://github.com/tims-SP/Cavetto/pull/162)。
+8. **可移植的运行证据（已确认演进方向）**：录制与回放复用统一 Evidence Store；支持导出自包含运行记录，在独立静态 Web Preview 中仅导入该文件即可离线查看已记录画面、时间轴与相关证据，不要求原项目、原 App、源码或原 Server。只读历史播放与确定性执行重放必须区分，导入默认不执行代码、不访问原地址、不上传数据；资源缺失、脱敏与未采集信息显式展示。详细格式、标注及验收由 [PR #162](https://github.com/tims-SP/Cavetto/pull/162) 的 R5/R6 收束，不在本文件冻结格式或宣称已实现。
 
 外部参考仅提供候选知识；采纳、适用范围、规则强度及冲突裁决统一见 [规范裁决政策](docs/standards-policy.md)。已有硬约束不得局部绕过；按需读取，不重复维护规则。
 
@@ -101,6 +102,8 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 
 ## 7. 完成标准、文档约定与规则卫生
 
+- **Debug-first 测试**：修改或新增测试前读取 [Evidence 与测试](docs/specs/evidence-replay-and-testing.md) §3；长流程按可检查步骤组织，首败先取证再重试，使用回执、事件、revision 或状态谓词同步，不以固定 sleep、无意义覆盖率或 mock 代替真实行为验证。可复现缺陷优先晋升为所属仓库回归测试。
+- **决策与现状同步**：继续既有工作前核对最新分支、相关 PR/Issue、所属现行契约与代码/测试证据；明确区分已确认方向、现行硬约束、研究候选、实现及验证状态。用户明确修改的方向与现行门禁冲突时，记录冲突及同步范围，在所属 PR 中收束规范、机器策略和实现；不得静默遵循过时方向，也不得绕过尚有效的门禁。跨会话交接保存必要决策、实际证据及剩余缺口，不把历史计划全部转成任务。
 - **交付汇报**：列出执行的命令与结果、未验证项与原因；结构性改动附第 3 节的 3–4 行熵评估。可复用回归放进所属测试套件。
 - **文档与引用（双向）**：新增或整理文档按角色归入 [docs/README.md](docs/README.md) 规定目录（`specs/` 唯一现行规范、`rfcs/` 提案、`research/` 调研、`evidence/` 快照、`archive/` 退役），细节留在源码与 Schema 中，不往文档抄代码或排期；文档引用代码一律用符号锚点（`path::Symbol` / `path#Export` / JSON Pointer），禁硬编码易漂移行号；代码引用文档须在单元清单（`Cargo.toml [package.metadata.cavetto]` / `package.json "cavetto"` 的 `specs`）与入口/边界文件头（`Spec: docs/...` 注释）声明所属规范；规划、修改或变动模块代码前先按路径/符号 `--trace` 反查上级文档，变更后同步维护 [catalog.json](docs/product/catalog.json) 的 `aliases`/`couplings`/`code_refs`/`history` 并过 `--check`。
 - **主动选择并改进工作路径**：遇到平台特定失败、本地缺少目标系统或 CI 反复试错时，主动按 [DevTools 与 CI 手册](docs/specs/devtools-and-ci-runbook.md) 使用 SSH/Tailscale runner 增量诊断（授权和环境允许时），不等待用户逐次提醒；最终仍须干净 CI 验收。对任何反复、缓慢或不可观测的工程流程，先定位工具与流程的真实缺口，按任务范围复用、改进或记录反馈，不局限于 DevTools。
