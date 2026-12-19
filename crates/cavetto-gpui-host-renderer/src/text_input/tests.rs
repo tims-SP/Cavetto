@@ -126,3 +126,43 @@ fn textarea_paste_is_multiline_and_an_old_handler_cannot_edit_a_rebound_node() {
     assert_eq!(value(), "new");
     assert_eq!(host.borrow().entries[&2].input.local_epoch, 0);
 }
+
+#[test]
+fn textarea_wheel_changes_hit_testing_without_editing_or_moving_the_caret() {
+    let form = form("textarea");
+    let host = form.host.clone();
+    let events = form.events.clone();
+    let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+    let (_view, win) = app.add_window_view(|_, _| form);
+    let start = point(px(32.), px(32.));
+    let text = "aa\nbb\ncc\ndd\nee\nff\ngg\nhh";
+    win.simulate_click(start, Modifiers::none());
+    win.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+    win.simulate_keystrokes("ctrl-v");
+    let top = || {
+        host.borrow().text_fields[&2]
+            .layout
+            .as_ref()
+            .unwrap()
+            .index_at(start)
+    };
+    let first_visible = top();
+    assert!(first_visible > 0);
+    win.simulate_event(gpui::ScrollEvent {
+        position: start,
+        delta: gpui::ScrollDelta::Lines(point(0., 12.)),
+        ..Default::default()
+    });
+    assert_eq!(top(), 0);
+    assert_eq!(host.borrow().entries[&2].input.cursor, text.len());
+    assert_eq!(events.borrow().len(), 1);
+    win.simulate_click(start, Modifiers::none());
+    assert_eq!(host.borrow().entries[&2].input.cursor, 0);
+    win.simulate_keystrokes("pagedown");
+    assert!(host.borrow().entries[&2].input.cursor > 0);
+    win.simulate_keystrokes("pageup");
+    assert_eq!(host.borrow().entries[&2].input.cursor, 0);
+    win.simulate_keystrokes("ctrl-end");
+    assert_eq!(top(), first_visible);
+    assert_eq!(events.borrow().len(), 1);
+}

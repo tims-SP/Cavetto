@@ -11,13 +11,14 @@ use gpui::{
     EntityInputHandler, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Stateful,
     TextInputAction, TextInputConfiguration, UTF16Selection, Window,
 };
-use layout::Layout;
+use layout::{Layout, Viewport};
 use serde_json::Value;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 #[derive(Default)]
 pub(crate) struct State {
     edit: Editing,
+    viewport: Viewport,
     layout: Option<Layout>,
     dragging: bool,
 }
@@ -44,6 +45,31 @@ impl Field {
         cx: &mut App,
     ) -> Stateful<Div> {
         if self.enabled {
+            if self.multiline {
+                let field = self.clone();
+                element = element.on_scroll(move |event, window, cx| {
+                    if event.modifiers.control || event.modifiers.platform {
+                        return;
+                    }
+                    let height = window.line_height().max(gpui::px(1.));
+                    let delta = event.delta.pixel_delta(height);
+                    if delta.y.abs() <= delta.x.abs() {
+                        return;
+                    }
+                    let consumed = {
+                        let mut host = field.host.borrow_mut();
+                        host.owns_text_input(&field.scene, field.id, &field.focus)
+                            && host
+                                .text_fields
+                                .get_mut(&field.id)
+                                .is_some_and(|state| state.viewport.scroll(delta.y / height))
+                    };
+                    if consumed {
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                });
+            }
             let mouse = self.clone();
             let motion = self.clone();
             let release = self.clone();
@@ -132,8 +158,10 @@ impl Field {
             return;
         };
         let state = host.text_fields.entry(self.id).or_default();
-        if !focused {
+        if !focused || self.read_only {
             state.edit.cancel();
+        }
+        if !focused {
             state.dragging = false;
         }
         let placeholder = self
@@ -143,7 +171,8 @@ impl Field {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let view = state.edit.display(&entry.input);
-        let layout = Layout::shape(&view, placeholder, self.multiline, bounds, window, cx);
+        let mut layout = Layout::shape(&view, placeholder, self.multiline, bounds, window, cx);
+        layout.place(&mut state.viewport, view.caret, focused);
         layout.paint(&view, focused, window, cx);
         state.layout = Some(layout);
     }
@@ -177,6 +206,7 @@ impl Field {
             };
             let state = host.text_fields.entry(self.id).or_default();
             let changed = apply(state, &mut entry.input);
+            state.viewport.reveal_caret();
             if changed {
                 entry.input.local_epoch = entry.input.local_epoch.saturating_add(1);
                 entry.input.last_local_edit_at = Some(web_time::Instant::now());
@@ -281,16 +311,22 @@ impl Field {
                     );
                     false
                 }),
-                "up" | "down" if self.multiline => self.update(window, None, |state, input| {
-                    if let Some(layout) = &state.layout {
-                        state.edit.select(
-                            input,
-                            layout.vertical(input.cursor, key == "down"),
-                            shift,
-                        );
-                    }
-                    false
-                }),
+                "up" | "down" | "pageup" | "pagedown" if self.multiline => {
+                    self.update(window, None, |state, input| {
+                        if let Some(layout) = &state.layout {
+                            state.edit.select(
+                                input,
+                                layout.vertical(
+                                    input.cursor,
+                                    key.ends_with("down"),
+                                    key.starts_with("page"),
+                                ),
+                                shift,
+                            );
+                        }
+                        false
+                    })
+                }
                 "home" | "end" => self.update(window, None, |state, input| {
                     let pos = match (key, shortcut) {
                         ("home", true) => 0,
