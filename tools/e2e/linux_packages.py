@@ -1,0 +1,152 @@
+"""Validate the paired desktop packages and install into disposable user-owned roots."""
+
+import io
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import linux_desktop as desktop
+from project_sdk import require, sha256
+
+ENTRY = Path("share/applications") / desktop.installer.ENTRY
+ICON = Path("share/icons/hicolor/scalable/apps") / (desktop.installer.APP + ".svg")
+
+
+def checksums(packages):
+    """Use the exact artifact pair from this build, ignoring any older builds in --out."""
+    sums = packages / desktop.installer.SUMS
+    require(not sums.is_symlink() and sums.stat().st_size <= 4096, "Invalid package file list")
+    files = {}
+    for line in sums.read_text("ascii").splitlines():
+        digest, sep, name = line.partition("  ")
+        require(sep and re.fullmatch("[0-9a-f]{64}", digest)
+                and re.fullmatch("[a-zA-Z0-9_+.\\-]+", name) and name not in files,
+                "Unexpected or duplicate package entry")
+        path = packages / name
+        require(path.is_file() and not path.is_symlink() and sha256(path) == digest,
+                f"Invalid desktop checksum for {name}")
+        files[name] = digest
+    require(len(files) == 2, "Expected a verified tarball and Debian package")
+    return files
+
+
+def artifacts(packages, work, files):
+    arch = platform.machine()
+    archive = next((name for name in files if name.endswith(".tar.gz")), "")
+    match = re.fullmatch(r"Cavetto-(\d+\.\d+\.\d+)-linux-" + re.escape(arch) + r"\.tar\.gz", archive)
+    require(match, "Expected a native Linux desktop archive")
+    version = match[1]
+    deb = next(name for name in files if name != archive)
+    expected = rf"cavetto_{re.escape(version)}\+local\d+\.{files[archive][:10]}_{desktop.ARCHITECTURES[arch]}\.deb"
+    require(re.fullmatch(expected, deb), "Debian package and archive are from different builds")
+    for field, wanted in (("Version", deb.split("_")[1]), ("Architecture", desktop.ARCHITECTURES[arch])):
+        actual = desktop.run("dpkg-deb", "-f", packages / deb, field)
+        require(actual == wanted, f"Unexpected Debian {field}: {actual}")
+    depends = desktop.run("dpkg-deb", "-f", packages / deb, "Depends")
+    require("libxkbcommon-x11-0" in depends.split(", "), "Missing X11 keyboard runtime dependency")
+    release = desktop.extract_archive(packages / archive, archive.removesuffix(".tar.gz"), work)
+    desktop.verify_binary(release / "cavetto", arch, version, work)
+    return release, packages / deb
+
+
+def user_env(session):
+    """Do not pass the build environment, dev tokens, executable or dynamic library paths."""
+    allowed = ("HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+               "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+               "XDG_CACHE_HOME", "WINIT_X11_SCALE_FACTOR")
+    return dict({key: session[key] for key in allowed}, PATH="/usr/bin:/bin", LANG="C.UTF-8",
+                RUNE_CPU_FIRST="only", VK_DRIVER_FILES="/dev/null")
+
+
+def command(arguments, work, env):
+    result = subprocess.run(arguments, cwd=work, env=env, capture_output=True,
+                            text=True, timeout=150, stdin=subprocess.DEVNULL)
+    require(not result.returncode, f"{Path(arguments[0]).name} failed: {result.stderr[-1200:]}")
+    return result.stdout.strip()
+
+
+def portable(release, work, env):
+    local = Path(env["HOME"]) / ".local"
+    binary, manager = local / "bin/cavetto", local / "bin/cavetto-manage"
+    entry, icon = local / ENTRY, local / ICON
+    command([release / "install"], work, env)
+    current = desktop.installer.verify(release)
+    require(command([manager, "--status"], work, env).splitlines()
+            == [f"Current: {current}", "Previous: none"], "Unexpected portable installation state")
+    command(["desktop-file-validate", entry], work, env)
+    require(icon.read_bytes() == (release / "cavetto.svg").read_bytes(), "Missing desktop icon")
+    require(sha256(binary) == sha256(release / "cavetto"), "Installed portable ELF differs")
+    return binary, entry
+
+
+def remove_portable(work, env):
+    local = Path(env["HOME"]) / ".local"
+    manager = local / "bin/cavetto-manage"
+    command([manager, "--uninstall"], work, env)
+    for file in (manager, local / "bin/cavetto", local / ENTRY, local / ICON, local / "lib/cavetto-desktop"):
+        require(not os.path.lexists(file), "Uninstall left a portable launch path behind")
+
+
+def check_deb(package, env):
+    """Accept the four exact regular files we ship and no maintainer scripts."""
+    require(subprocess.check_output(["dpkg-deb", "-f", package, "Package"], env=env,
+                                    timeout=30, text=True).strip() == "cavetto", "Wrong Debian package")
+    raw = subprocess.check_output(["dpkg-deb", "--ctrl-tarfile", package], env=env, timeout=30)
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+        members = [entry for entry in tar if not (entry.name == "." and entry.isdir())]
+        require(len(members) == 1 and members[0].name == "./control" and members[0].isfile(),
+                "Unexpected Debian control files")
+    expected = {"./usr/bin/cavetto", f"./usr/{ENTRY}", f"./usr/{ICON}", "./usr/share/doc/cavetto/README"}
+    parents = {"./" + str(p) for item in expected for p in Path(item).parents} | {"."}
+    with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", package],
+                          env=env, stdout=subprocess.PIPE) as process:
+        with tarfile.open(fileobj=process.stdout, mode="r|") as tar:
+            for entry in tar:
+                if entry.isdir() and entry.name in parents:
+                    continue
+                require(entry.isfile() and entry.name in expected and entry.mode & 0o7000 == 0,
+                        "Unexpected Debian payload")
+                expected.remove(entry.name)
+        while process.stdout.read(65536):
+            pass
+        require(not process.wait(timeout=30) and not expected, "Incomplete Debian payload")
+
+
+def dpkg(package, release, work, env):
+    """Keep the live host read-only. Let dpkg check real dependencies under a private root."""
+    require(os.geteuid() != 0, "Run the desktop acceptance as a normal user")
+    check_deb(package, env)
+    root = work / "dpkg-root"
+    db = root / "var/lib/dpkg"
+    db.mkdir(parents=True)
+    source = Path("/var/lib/dpkg")
+    shutil.copyfile(source / "status", db / "status")
+    (db / "info").mkdir()
+    for path in (source / "info").glob("*.list"):
+        shutil.copyfile(path, db / "info" / path.name)
+    require(b"\nPackage: cavetto\n" not in b"\n" + (db / "status").read_bytes(),
+            "Run the Debian test on a system without Cavetto installed")
+    arguments = ["dpkg", f"--root={root}", f"--log={root / 'dpkg.log'}", "--force-not-root", "--no-triggers"]
+    command([*arguments, "--install", package], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
+    status = command(["dpkg-query", f"--admindir={db}", "-W", "-f", "${Status}", "cavetto"], work, env)
+    require(status == "install ok installed", "dpkg did not configure Cavetto")
+    usr = root / "usr"
+    binary = usr / "bin/cavetto"
+    require(sha256(binary) == sha256(release / "cavetto"), "Debian and portable ELF differ")
+    require((usr / ICON).read_bytes() == (release / "cavetto.svg").read_bytes(), "Debian icon differs")
+    command(["desktop-file-validate", usr / ENTRY], work, env)
+    require("Exec=/usr/bin/cavetto" in (usr / ENTRY).read_text().splitlines(), "Wrong Debian launcher")
+    return binary, arguments
+
+
+def remove_deb(arguments, work, env):
+    command([*arguments, "--remove", "cavetto"], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
+    usr = work / "dpkg-root/usr"
+    for path in ("bin/cavetto", ENTRY, ICON, "share/doc/cavetto/README"):
+        require(not os.path.lexists(usr / path), "dpkg retained a removed file")

@@ -1,0 +1,74 @@
+name: Cavetto Linux installed desktop
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Install and use the Linux desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_INCREMENTAL: 0
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/tests/requirements.txt
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.100.1'
+          cache: false
+      - name: Install build, packaging and X11 test prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config clang cmake ninja-build dpkg-dev desktop-file-utils \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig1-dev fonts-dejavu-core fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
+            libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon \
+            libglib2.0-bin tesseract-ocr tesseract-ocr-eng
+          python -m pip install -r tools/tests/requirements.txt
+          npm ci --no-audit --no-fund
+      - name: Record build identity and check the locked upstream graph
+        run: |
+          mkdir -p target/reports
+          git rev-parse HEAD > target/reports/revision.txt
+          rustc -vV > target/reports/toolchain.txt
+          python tools/verify_rune_dependencies.py
+          python -m unittest discover -s tools/tests -p 'test_linux_desktop*.py' -v
+      - name: Build and verify the two release packages
+        run: |
+          python tools/package_core.py linux --release --deb --out target/linux-desktop
+          (cd target/linux-desktop && sha256sum --check SHA256SUMS)
+      - name: Exercise the installed desktop as a non-root user without Vulkan
+        run: |
+          python -u tools/e2e/run-linux-desktop.py --packages target/linux-desktop --out target/reports/installed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-desktop-evidence
+          path: target/reports
+          retention-days: 14
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop
+          path: target/linux-desktop
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

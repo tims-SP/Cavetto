@@ -10,13 +10,23 @@ Debian users
   Open Cavetto in the applications menu. Install a newer .deb the same way.
   Remove the package with your package manager to keep your personal files.
 
-Portable archive
-  Use a 64-bit Linux desktop with Wayland or X11 and Vulkan. On Debian 13
-  install libvulkan1, mesa-vulkan-drivers or your GPU's Vulkan driver,
-  libxcb1, libxkbcommon0, libxkbcommon-x11-0, libstdc++6, zlib1g, libgcc-s1,
-  libx11-xcb1, libxcursor1, libwayland-client0, libfontconfig1 and fonts.
+Display and runtime
+  Use a 64-bit Linux desktop and a package matching your CPU and system
+  libraries. On Debian 13 the desktop uses libxcb1, libx11-6, libxkbcommon0,
+  libxkbcommon-x11-0, libwayland-client0, libfontconfig1, libfreetype6,
+  libstdc++6, zlib1g, libgcc-s1 and fonts such as fonts-dejavu-core.
+  The desktop can draw on the CPU. For GPU rendering install libvulkan1
+  and your GPU's Vulkan driver, for example mesa-vulkan-drivers. CPU mode
+  omits content blur and some transforms. If graphics startup fails, try
+    RUNE_CPU_FIRST=only cavetto
+  The automated installation check uses X11 on a virtual display. It
+  cannot verify Wayland or graphics hardware on your machine.
   Install fonts-noto-cjk for Chinese, mpv for local video playback, and
-  zenity for graphical startup errors. The per-user installer uses Python 3.
+  zenity for graphical startup errors. File import uses a desktop portal
+  with a FileChooser provider. Credentials need a working Secret Service.
+
+Portable archive
+  The per-user installer uses Python 3.
   You can also run ./cavetto from the extracted directory directly.
 
   From the extracted directory, without sudo, run
@@ -39,18 +49,24 @@ Portable archive
   It cannot restore data or undo upgrades made to your profile.
 
 First steps
-  In Reader, add an article to the board. Use Save as, then Documents or
-  Archive. Open Files to find it. Reopen Cavetto to check your saved work.
+  From Home, select Reader and choose Add to board. In Board, choose
+  Save as, then Documents or Archive. Open Files to see the saved copy.
+  Close and reopen Cavetto to check your saved work.
   To read an RSS or Atom file, run cavetto --feed "/path/to/feed.xml".
-  To run a signed application installed for you, run cavetto --app APP_ID.
+  To review a local signed application, open Apps and choose Manage packages
+  or run cavetto --apps. Verify the publisher key through a separate trusted
+  channel before installing. Open an installed app from Apps or run
+    cavetto --app APP_ID
   --check verifies the embedded resources without creating your profile.
   --check --app APP_ID instead verifies that user's installed application.
 
 Your profile lives in $XDG_DATA_HOME/cavetto, normally ~/.local/share/cavetto.
+Reader exports are under apps/foundation/Documents or apps/foundation/Archive
+inside this profile.
 Use --data-dir /path/to/profile to choose a separate private profile. Close
 all windows using the profile before backing it up. Removing or rolling back
 the desktop keeps your personal library, installed applications and settings.
 
 If a window fails to open, run cavetto from a terminal to see the error.
-Check your display session, Vulkan driver and write access to your profile.
+Check your display session, runtime libraries and write access to your profile.
 The installed desktop does not start a debugging or application server.

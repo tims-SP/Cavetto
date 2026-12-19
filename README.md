@@ -8,7 +8,7 @@ Cavetto runs Solid applications in SpiderMonkey and draws the resulting Scene wi
 
 The [Linux guide](platforms/linux/README.txt) covers the Debian package, the per-user installer, rollback and removal. Open **Cavetto** from the applications menu. The desktop contains the workspace and welcome feed, runs without the checkout or Node, and starts no control server. Locally generated archives have checksums but no distribution signature. Other platform packages still require separate acceptance.
 
-To build both formats on Linux, install the [native build prerequisites](docs/specs/devtools-and-ci-runbook.md), Python 3.11 or later, `desktop-file-utils`, `dpkg-dev` and a working Vulkan driver. Run these commands in the checkout. Omit `--deb` for the portable archive alone.
+To build both formats on Linux, install the [native build prerequisites](docs/specs/devtools-and-ci-runbook.md), Python 3.11 or later, `binutils`, `desktop-file-utils` and `dpkg-dev`. Run these commands in the checkout. Omit `--deb` for the portable archive alone. Rune can render on the CPU. A working Vulkan driver enables the GPU path, including transforms and blur that the CPU renderer omits.
 
 ```sh
 npm ci
@@ -17,7 +17,9 @@ python3 tools/package_core.py linux --release --deb --out target/linux-desktop
 (cd target/linux-desktop && sha256sum --check SHA256SUMS)
 ```
 
-The dependency check verifies the pinned upstream commit across Cargo targets. The packaging command builds release JavaScript, validates the embedded inputs, builds the locked Rust desktop and checks the extracted binary with an empty profile.
+The dependency check verifies the pinned upstream commit across Cargo targets. The packaging command builds release JavaScript and the locked Rust desktop, checks the embedded scripts, manifests and welcome feed against those inputs, then starts the extracted binary in resource-check mode with an empty profile.
+
+The [Linux installation check](.github/workflows/cavetto-linux-desktop.yml) uses a private X11 session with Vulkan drivers disabled. It installs both packages under disposable directories, opens the portable desktop entry and saves a story through Reader and Board. It checks Files after restart and verifies the saved bytes after each uninstall. Hardware graphics, Wayland and system-wide desktop registration require separate testing.
 
 ## Run Cavetto from source
 

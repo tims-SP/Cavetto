@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import importlib.util
+import mmap
 import os
 from pathlib import Path
 import platform
@@ -29,9 +30,9 @@ ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 
 
-def run(*args, cwd=ROOT, env=None):
+def run(*args, cwd=ROOT, env=None, timeout=120):
     return subprocess.run(args, cwd=cwd, env=env, check=True, text=True,
-                          stdout=subprocess.PIPE, timeout=120).stdout.strip()
+                          stdout=subprocess.PIPE, timeout=timeout).stdout.strip()
 
 
 def digest_file(path):
@@ -44,6 +45,7 @@ def sums(directory, names):
 
 
 def verify_inputs(verified_bundle):
+    assets = [ROOT / "apps/foundation/welcome.xml"]
     for role in ROLES:
         source = ROOT / "dist" / (role + ".js")
         manifest, info = verified_bundle(source)
@@ -54,12 +56,22 @@ def verify_inputs(verified_bundle):
                 raise ValueError(f"Invalid {key} in {manifest}")
         if source.is_symlink() or manifest.is_symlink():
             raise ValueError(f"Redirected release input: {source}")
+        assets.extend((source, manifest))
+    return assets
+
+
+def verify_embedded(binary, assets):
+    """Check the actual packaged bytes, including each manifest and the offline feed."""
+    with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        for path in assets:
+            data = path.read_bytes()
+            if not data or path.is_symlink() or image.find(data) < 0:
+                raise ValueError(f"Missing or stale embedded release asset: {path.name}")
 
 
 def build(arch, verified_bundle):
     env = os.environ.copy()
     target = Path(env.get("CARGO_TARGET_DIR", "target")).resolve()
-    env["CARGO_PROFILE_RELEASE_STRIP"] = "symbols"
     pin = "linux-" + arch
     manifest = mozjs.load_manifest()
     if pin in manifest["targets"]:
@@ -95,16 +107,20 @@ def verify_binary(binary, arch, version, cwd):
         header = file.read(64)
     if inspect_elf(header) != arch:
         raise ValueError("Desktop package architecture mismatch")
+    dynamic = run("readelf", "-dW", binary, cwd=cwd, env={**os.environ, "LC_ALL": "C"})
+    if re.search(r"\((?:RPATH|RUNPATH)\)|\(NEEDED\)[^\n]*\[[^\]\n]*/", dynamic):
+        raise ValueError("Desktop ELF refers to a private library path")
     with tempfile.TemporaryDirectory(dir=cwd) as profile:
         # No developer HOME, project configuration, library path or display server.
         env = {"HOME": profile, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
         if run(binary, "--version", cwd=cwd, env=env) != "cavetto " + version:
             raise ValueError("Unexpected desktop version")
         help_text = run(binary, "--help", cwd=cwd, env=env)
-        if any(flag in help_text for flag in ("--listen", "--token", "--bundle", "--ready-file")):
+        flags = set(re.findall(r"--[a-z-]+", help_text))
+        if flags.intersection(("--listen", "--token", "--bundle", "--ready-file", "--web-root", "--framework")):
             raise ValueError("Developer control flags are exposed by this binary")
-        if "--app" not in help_text or "--feed" not in help_text:
-            raise ValueError("Missing desktop application or reader support")
+        if not {"--app", "--apps", "--feed", "--check", "--install", "--publisher-key"} <= flags:
+            raise ValueError("Missing desktop application, manager or reader support")
         run(binary, "--check", cwd=cwd, env=env)
         if any(Path(profile).iterdir()):
             raise ValueError("Resource verification wrote to the user profile")
@@ -116,9 +132,13 @@ def copy(source, target, mode=0o644):
     target.chmod(mode)
 
 
-def stage(root, binary):
+def stage(root, binary, *, strip=False):
     root.mkdir(mode=0o755)
     copy(binary, root / "cavetto", 0o755)
+    if strip:
+        # Only the staged copy is stripped. Keep the original Cargo artifact
+        # for debugging without forcing a rebuild of every dependency.
+        run("strip", "--strip-unneeded", root / "cavetto")
     copy(LINUX / "install.py", root / "install", 0o755)
     copy(ICON, root / "cavetto.svg")
     copy(LINUX / "cavetto.desktop.in", root / "cavetto.desktop.in")
@@ -141,18 +161,25 @@ def write_archive(root, archive, epoch):
         tar.add(root, arcname=root.name, filter=clean)
 
 
+def extract_archive(archive, name, temp):
+    if not re.fullmatch(r"Cavetto-\d+\.\d+\.\d+-linux-(x86_64|aarch64)", name):
+        raise ValueError("Invalid desktop archive name")
+    with tarfile.open(archive, "r:gz") as tar:
+        members = tar.getmembers()
+        wanted = {name} | {f"{name}/{p}" for p in (*installer.PAYLOAD, installer.SUMS)}
+        if len(members) != len(wanted) or {m.name for m in members} != wanted or any(
+                (not m.isdir() if m.name == name else not m.isfile()) for m in members):
+            raise ValueError("Unexpected desktop archive layout")
+        tar.extractall(temp, filter="data")
+    installer.verify(temp / name)
+    return temp / name
+
+
 def check_archive(archive, name, arch, version):
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
-        with tarfile.open(archive, "r:gz") as tar:
-            members = tar.getmembers()
-            wanted = {name} | {f"{name}/{p}" for p in (*installer.PAYLOAD, installer.SUMS)}
-            if len(members) != len(wanted) or {m.name for m in members} != wanted or any(
-                    (not m.isdir() if m.name == name else not m.isfile()) for m in members):
-                raise ValueError("Unexpected desktop archive layout")
-            tar.extractall(temp, filter="data")
-        installer.verify(temp / name)
-        verify_binary(temp / name / "cavetto", arch, version, temp)
+        release = extract_archive(archive, name, temp)
+        verify_binary(release / "cavetto", arch, version, temp)
 
 
 def deb_dependencies(directory, binary):
@@ -164,14 +191,14 @@ def deb_dependencies(directory, binary):
         "Package: cavetto\nArchitecture: any\nDescription: Cavetto desktop\n",
         encoding="utf-8",
     )
-    deps = run("dpkg-shlibdeps", "-O", "-e" + str(binary), cwd=directory,
+    deps = run("dpkg-shlibdeps", "-O", "-e" + str(binary), cwd=directory, timeout=600,
                env={k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"})
     depends = next((line.partition("=")[2] for line in deps.splitlines()
                     if line.startswith("shlibs:Depends=")), "")
     if "libc6" not in depends:
         raise ValueError("dpkg-shlibdeps did not report the runtime C library")
     # Rune loads its window system, fonts and optional GPU drivers on demand.
-    return (depends + ", libwayland-client0, libxkbcommon0, libx11-6, libxcb1, "
+    return (depends + ", libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcb1, "
             "libfontconfig1, libfreetype6, fonts-dejavu-core | fonts-liberation")
 
 
@@ -189,10 +216,11 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         entry.write_text((payload / "cavetto.desktop.in").read_text("utf-8")
                          .replace("@EXEC@", "/usr/bin/cavetto"), encoding="utf-8")
         run("desktop-file-validate", entry)
+        control = root / "DEBIAN/control"
+        # dpkg-shlibdeps locates the package root by walking up to DEBIAN/.
+        control.parent.mkdir()
         dependencies = deb_dependencies(work, binary)
         installed_size = sum((p.stat().st_size + 1023) // 1024 for p in root.rglob("*"))
-        control = root / "DEBIAN/control"
-        control.parent.mkdir()
         control.write_text(
             f"Package: cavetto\nVersion: {version}+{revision}\n"
             f"Architecture: {ARCHITECTURES[arch]}\nSection: utils\nPriority: optional\n"
@@ -206,7 +234,7 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         )
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() or path == binary else 0o644)
-        run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination,
+        run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
             env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
         if run("dpkg-deb", "-f", destination, "Architecture") != ARCHITECTURES[arch]:
             raise ValueError("Wrong Debian package architecture")
@@ -223,18 +251,25 @@ def package(out, deb, verified_bundle):
     arch = platform.machine()
     if platform.system() != "Linux" or arch not in ARCHITECTURES:
         raise ValueError("Build Linux desktop packages on native x86_64 or aarch64 Linux")
+    binary = build(arch, verified_bundle)
+    _assemble(out, deb, verified_bundle, arch, binary)
+
+
+def _assemble(out, deb, verified_bundle, arch, binary):
+    if binary.name != "cavetto" or binary.parent.name != "release" or binary.is_symlink():
+        raise ValueError("Expected Cargo release/cavetto")
     version = tomllib.loads((ROOT / "crates/cavetto-dev-host/Cargo.toml").read_text())["package"]["version"]
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or run("git", "log", "-1", "--format=%ct"))
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not 0 <= epoch < 2**32:
         raise ValueError("Invalid desktop version or SOURCE_DATE_EPOCH")
-    binary = build(arch, verified_bundle)
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as directory:
         work = Path(directory)
         name = f"Cavetto-{version}-linux-{arch}"
         root = work / name
-        stage(root, binary)
+        stage(root, binary, strip=True)
+        verify_embedded(root / "cavetto", verify_inputs(verified_bundle))
         archive = work / (name + ".tar.gz")
         write_archive(root, archive, epoch)
         check_archive(archive, name, arch, version)
