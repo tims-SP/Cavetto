@@ -1,6 +1,6 @@
 # Cavetto 项目功能树 · PR #167
 
-本文记录 [PR #167](https://github.com/tims-SP/Cavetto/pull/167) 在 [提交 `5c4a8fb`](https://github.com/tims-SP/Cavetto/tree/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15) 时的完整项目范围。该次提交新增了 [Cavetto Core 交互原型](../design-system/prototypes/cavetto-core-gui.html)。第 17 节按原型页面列出控件，其余章节还覆盖已有应用、底层服务、开发工具和工程流程。
+本文记录 [PR #167](https://github.com/tims-SP/Cavetto/pull/167) 在 [提交 `5c4a8fb`](https://github.com/tims-SP/Cavetto/tree/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15) 时的完整项目范围。该次提交新增了 [Cavetto Core 交互原型](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/design-system/prototypes/cavetto-core-gui.html)。第 17 节按原型页面列出控件，其余章节还覆盖已有应用、底层服务、开发工具和工程流程。
 
 | 查阅范围 | 快照规模 | 如何理解 |
 | --- | ---: | --- |
@@ -11,7 +11,7 @@
 | MCP | 38 组、144 个接口 | 具体可用性取决于目标宿主、权限与会话 |
 | Node.js | 72 个参考模块 | 包含部分实现、未验证、未实现和明确不支持的模块 |
 
-同一能力可同时出现在应用、界面、组件和接口中，数量不能相加。状态取自该版本的[产品目录](../product/catalog.json)和专项台账。下文保留当时的记录，当前行为请查阅[现行规范](../README.md)。
+同一能力可同时出现在应用、界面、组件和接口中，数量不能相加。状态取自该版本的[产品目录](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/product/catalog.json)和专项台账。下文保留当时的记录，当前行为请查阅[全局功能地图](../FEATURE_MAP.zh-CN.md)与[现行规范](../README.md)。
 
 ### 目录
 
@@ -73,7 +73,7 @@ Cavetto
 
 ## 02 用户工作空间与桌面系统
 
-[Linux 桌面主页](../../crates/cavetto-desktop-host/HOME.md)允许用户组合应用面板。[Foundation 阅读桌](../../apps/foundation/README.md)将阅读器、暂存板和文件管理器放在同一工作区。
+[Linux 桌面主页](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-desktop-host/HOME.md)允许用户组合应用面板。[Foundation 阅读桌](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/apps/foundation/README.md)将阅读器、暂存板和文件管理器放在同一工作区。
 
 ~~~text
 Cavetto Workspace
@@ -182,9 +182,9 @@ Cavetto Workspace
 
 ## 03 六大内置应用
 
-[桌面工作区说明](../product/features/FTR-ECO-002-desktop-workspace.md)覆盖以下六个应用。网络、音频、投屏和朗读等操作还受系统服务和设备条件限制。
+[桌面工作区说明](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/product/features/FTR-ECO-002-desktop-workspace.md)覆盖以下六个应用。网络、音频、投屏和朗读等操作还受系统服务和设备条件限制。
 
-### 3.1 [File Manager 文件管理器](../../crates/cavetto-desktop-host/FILES.md)
+### 3.1 [File Manager 文件管理器](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-desktop-host/FILES.md)
 
 ~~~text
 File Manager 文件管理器
@@ -229,7 +229,7 @@ File Manager 文件管理器
     └── 查看保存回执
 ~~~
 
-### 3.2 [Feed Reader 订阅阅读器](../../crates/cavetto-desktop-host/FEEDS.md)
+### 3.2 [Feed Reader 订阅阅读器](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-desktop-host/FEEDS.md)
 
 ~~~text
 Feed Reader 订阅阅读器
@@ -275,7 +275,7 @@ Feed Reader 订阅阅读器
     └── 阅读进度
 ~~~
 
-### 3.3 [Staging Board 暂存板](../product/features/FTR-ECO-002-desktop-workspace.md#staging-board)
+### 3.3 [Staging Board 暂存板](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/product/features/FTR-ECO-002-desktop-workspace.md#staging-board)
 
 ~~~text
 Staging Board 暂存板
@@ -309,7 +309,7 @@ Staging Board 暂存板
     └── 跨应用资源传递
 ~~~
 
-### 3.4 [Image Library 图片库](../../crates/cavetto-desktop-host/LIBRARIES.md)
+### 3.4 [Image Library 图片库](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-desktop-host/LIBRARIES.md)
 
 ~~~text
 Image Library 图片库
@@ -340,7 +340,7 @@ Image Library 图片库
     └── 将原图发往暂存板
 ~~~
 
-### 3.5 [Video Player 视频播放器](../../crates/cavetto-desktop-host/VIDEO.md)
+### 3.5 [Video Player 视频播放器](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-desktop-host/VIDEO.md)
 
 ~~~text
 Video Player 视频播放器
@@ -397,7 +397,7 @@ Video Player 视频播放器
     └── MPG
 ~~~
 
-### 3.6 [Books 电子书阅读器](../../crates/cavetto-desktop-host/LIBRARIES.md)
+### 3.6 [Books 电子书阅读器](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-desktop-host/LIBRARIES.md)
 
 ~~~text
 Books 电子书阅读器
@@ -429,7 +429,7 @@ Books 电子书阅读器
 
 ## 04 应用管理与应用生态
 
-[Core 安装与恢复说明](../../crates/cavetto-core/README.md)描述了受信软件包的导入、验证和激活。安装包验证通过不会自动获得运行任意第三方代码的权限。
+[Core 安装与恢复说明](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-core/README.md)描述了受信软件包的导入、验证和激活。安装包验证通过不会自动获得运行任意第三方代码的权限。
 
 ~~~text
 Apps
@@ -526,7 +526,7 @@ Apps
 
 ## 05 应用间协作与数据交换
 
-[Core 协作机制](../specs/runtime-and-core.md)分别管理操作、资源引用和访问租约。得到文件引用后，接收方仍需检查授权和资源版本。
+[Core 协作机制](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/runtime-and-core.md)分别管理操作、资源引用和访问租约。得到文件引用后，接收方仍需检查授权和资源版本。
 
 ~~~text
 Application Ecosystem
@@ -586,7 +586,7 @@ Application Ecosystem
 
 ## 06 存储、权限与网络
 
-[平台能力与网关规范](../specs/capability-and-platform.md)将应用授权和系统许可分开检查。硬件项列出可探测的能力，各设备可能返回不可用或不支持。
+[平台能力与网关规范](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/capability-and-platform.md)将应用授权和系统许可分开检查。硬件项列出可探测的能力，各设备可能返回不可用或不支持。
 
 ~~~text
 Storage & Security
@@ -728,7 +728,7 @@ Activity
 
 ## 08 系统设置全部功能
 
-以下七类设置来自 [HTML 原型](../design-system/prototypes/cavetto-core-gui.html)。部分条目只显示当前值，切换控件的演示效果仅限于原型。
+以下七类设置来自 [HTML 原型](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/design-system/prototypes/cavetto-core-gui.html)。部分条目只显示当前值，切换控件的演示效果仅限于原型。
 
 ~~~text
 Settings
@@ -780,7 +780,7 @@ Settings
 
 ## 09 控制中心与开发者工具
 
-[开发运行时控制面](../specs/dev-runtime-control-plane.md)由命令行、MCP 和测试 SDK 共用。下列调试操作受租约角色、引擎和平台支持范围限制，WASI Worker 不提供原生暂停调试。
+[开发运行时控制面](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/dev-runtime-control-plane.md)由命令行、MCP 和测试 SDK 共用。下列调试操作受租约角色、引擎和平台支持范围限制，WASI Worker 不提供原生暂停调试。
 
 ~~~text
 Control
@@ -880,7 +880,7 @@ Control
 
 ## 10 核心运行时与渲染系统
 
-[脚本运行时](../specs/runtime-and-core.md)执行应用代码，[Scene](../specs/scene-and-host.md)提交场景变更，[GPUI 后端](../specs/gpui-backend.md)负责布局、绘制和输入。调试时可分别检查事件是否送达、场景是否提交以及帧是否绘制。
+[脚本运行时](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/runtime-and-core.md)执行应用代码，[Scene](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/scene-and-host.md)提交场景变更，[GPUI 后端](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/gpui-backend.md)负责布局、绘制和输入。调试时可分别检查事件是否送达、场景是否提交以及帧是否绘制。
 
 ~~~text
 Cavetto Runtime
@@ -960,7 +960,7 @@ Cavetto Runtime
 
 ## 11 动画与动效系统
 
-[动效规范](../specs/motion.md)区分动画控制、求解、目标绑定与组合。下列分支同时列出规范中的设计能力和检查工具，实际运行效果需结合宿主显示快照判断。
+[动效规范](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/motion.md)区分动画控制、求解、目标绑定与组合。下列分支同时列出规范中的设计能力和检查工具，实际运行效果需结合宿主显示快照判断。
 
 ~~~text
 Motion Engine
@@ -1004,7 +1004,7 @@ Motion Engine
 
 ## 12 全部 81 个 UI 组件
 
-按 [UI Kit 注册表](../../packages/ui-kit/registry.json)的分组和组件名称列出。用英文名可在[组件目录](../ui-kit/COMPONENT_CATALOG.md)中查找对应条目。
+按 [UI Kit 注册表](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/packages/ui-kit/registry.json)的分组和组件名称列出。用英文名可在[组件目录](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/ui-kit/COMPONENT_CATALOG.md)中查找对应条目。
 
 ~~~text
 Cavetto UI Kit
@@ -1101,7 +1101,7 @@ Cavetto UI Kit
 
 ## 13 测试、录制与证据系统
 
-[测试与证据规范](../specs/evidence-replay-and-testing.md)区分严格回放和实验分支。模拟输入、故障注入与真实宿主的输入及渲染证据分别记录。
+[测试与证据规范](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/evidence-replay-and-testing.md)区分严格回放和实验分支。模拟输入、故障注入与真实宿主的输入及渲染证据分别记录。
 
 ~~~text
 Testing & Evidence
@@ -1187,7 +1187,7 @@ Testing & Evidence
 
 ### 开发示例与验证应用
 
-[示例应用](../../apps/)用于开发和回归验证，单独列在这里。
+[示例应用](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/apps)用于开发和回归验证，单独列在这里。
 
 ~~~text
 示例应用
@@ -1227,7 +1227,7 @@ Testing & Evidence
 
 ## 14 AI Agent 与 MCP 工具系统
 
-按 [MCP 工具清单](../../crates/cavetto-dev-mcp/src/lib.rs)中 `mcp_tools_manifest` 的接口前缀分组。每行保留完整调用名，可直接在仓库内搜索。工具注册只反映接口存在，执行前仍需检查目标能力与授权。
+按 [MCP 工具清单](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/crates/cavetto-dev-mcp/src/lib.rs)中 `mcp_tools_manifest` 的接口前缀分组。每行保留完整调用名，可直接在仓库内搜索。工具注册只反映接口存在，执行前仍需检查目标能力与授权。
 
 ~~~text
 01 会话 · session（3）
@@ -1527,7 +1527,7 @@ Testing & Evidence
 
 ## 15 Node.js 兼容系统
 
-[兼容台账](../specs/node-api-ledger.md)对照 Node.js v24.24.0 的 72 个内置模块。注册了同名接口不能证明行为兼容。这里采用[机器台账](node-api-ledger.json)的模块级状态。
+[兼容台账](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/node-api-ledger.md)对照 Node.js v24.24.0 的 72 个内置模块。注册了同名接口不能证明行为兼容。这里采用[机器台账](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/evidence/node-api-ledger.json)的模块级状态。
 
 ~~~text
 Node.js Compatibility
@@ -1611,7 +1611,7 @@ Node.js Compatibility
 
 ## 16 跨平台、构建与工程管理
 
-[开发工具与 CI 手册](../specs/devtools-and-ci-runbook.md)说明各平台的验证流程。[架构总览](../ARCHITECTURE_MAP.zh-CN.md)说明六层依赖和模块归属。
+[开发工具与 CI 手册](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/specs/devtools-and-ci-runbook.md)说明各平台的验证流程。[架构总览](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/ARCHITECTURE_MAP.zh-CN.md)说明六层依赖和模块归属。
 
 ~~~text
 Platform & Engineering
@@ -1693,7 +1693,7 @@ Platform & Engineering
 
 ## 17 PR #167 当前界面页面树
 
-[Cavetto Core GUI 原型](../design-system/prototypes/cavetto-core-gui.html)的五个一级页面是 Home、Apps、Activity、Control 和 Settings。工作台、独立面板与受信弹窗位于页面导航之外。
+[Cavetto Core GUI 原型](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/design-system/prototypes/cavetto-core-gui.html)的五个一级页面是 Home、Apps、Activity、Control 和 Settings。工作台、独立面板与受信弹窗位于页面导航之外。
 
 ~~~text
 Cavetto Core GUI
@@ -1892,7 +1892,7 @@ Cavetto Core GUI
 
 ## 18 规划中的扩展应用
 
-[内置应用生态提案](../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)列出以下后续评估对象。其中音频播放器涵盖音乐与音频播放。这些候选项不计入已提供的六个桌面应用。
+[内置应用生态提案](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)列出以下后续评估对象。其中音频播放器涵盖音乐与音频播放。这些候选项不计入已提供的六个桌面应用。
 
 ~~~text
 未来应用生态
@@ -1914,7 +1914,7 @@ Cavetto Core GUI
 
 ## 19 整个项目的实际开发状态
 
-以下统计和逐项状态来自该提交的[功能目录](../product/feature-catalog.md)。决策、开发与验证分别记录。已弃用项在源目录中标作未开始、未验证，这里按历史记录单独统计。
+以下统计和逐项状态来自该提交的[功能目录](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/product/feature-catalog.md)。决策、开发与验证分别记录。已弃用项在源目录中标作未开始、未验证，这里按历史记录单独统计。
 
 | 领域 | 功能记录数 |
 | --- | ---: |

@@ -2,6 +2,31 @@
 
 This directory organizes product capabilities above the technical specifications in [`docs/`](../README.md) so Coding Agents and developers can trace features across requirements, contracts, code, tests, and CI evidence.
 
+<a id="feature-map"></a>
+
+## Global feature map
+
+Use the [generated map](../FEATURE_MAP.zh-CN.md) to find the owner of an operation. Start with
+`python3 tools/docs_catalog.py --trace video-subtitle`, follow `map_path`, then inspect
+`--context FTR-ECO-002`. Paths, aliases, issue references such as `Issue #58`, and registry names
+such as `debug.pause` are also searchable. The [task ledger](../ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks)
+tracks the work. PR history records the revision used for a reference. An absent merge date makes no claim of a merge.
+
+1. Add a candidate to [Feature Inbox](feature-inbox.md). When registered, keep the existing domain,
+   capability and feature hierarchy. For accepted or proposed entries set `navigation.name` to a Chinese
+   action or feature name and `navigation.entry` to the actual UI, API or developer entry point.
+2. Add `navigation.issues` for relevant repository issue numbers. Use `navigation.targets` for
+   documented Windows, Linux, macOS, Android, iOS and Web scope. Preserve simulator, hardware and
+   verification distinctions in `platforms` and `evidence`. Unspecified targets remain unknown.
+3. For Foundation screens register `navigation.screens` with a name, a TSX `source` and an `implementation` symbol
+   from `code_refs`, a `test` from `verified_by`, and an `actions` map of literal Action IDs to labels. Update the module's `specs`, source `Spec:` comment,
+   implementation references and tests together. UI Kit, MCP and Node inventories come directly
+   from their registries. Generated views never supply their own input data.
+4. Run `python3 tools/docs_catalog.py --generate` followed by `python3 tools/docs_catalog.py --check`.
+   Commit the generated views with the metadata. CI detects stale output, unregistered product specs
+   and Foundation Action IDs, and broken code or documentation links. A new behavior outside these
+   declared sources still needs review. Keep historical snapshots tied to their original commit.
+
 ## 1. Entity Model
 
 The system tracks four formal entity types in [`catalog.json`](catalog.json):

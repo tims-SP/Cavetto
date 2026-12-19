@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate docs/product/catalog.json and generate read-only docs/product/feature-catalog.md."""
+"""Validate docs/product/catalog.json and generate the read-only feature catalog and map."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import architecture_check  # noqa: E402
+import feature_map  # noqa: E402
 
 ARCH_POLICY_REL = Path("docs/architecture-policy.json")
 ARCH_MAP_REL = Path("docs/ARCHITECTURE_MAP.zh-CN.md")
@@ -469,7 +470,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
                 "evidence",
                 "platforms",
             },
-            {"aliases", "couplings", "code_refs"},
+            {"aliases", "couplings", "code_refs", "navigation"},
             ctx,
         )
         ftr_id = _require_non_empty_str(ftr, "id", ctx)
@@ -798,6 +799,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
                     raise ValueError(f"{ctx} ({hist_id}): git commit {commit!r} resolved as {status!r}")
 
     check_retired_engine_naming(catalog)
+    feature_map.validate_navigation(catalog, repo_root)
 
 
 # Engines and artifacts that have been replaced. They may still appear in
@@ -1195,7 +1197,7 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         return f"{name}{sep}{sym}" if sep and sym else path_part
 
     def _link_code_ref(ref: str) -> str:
-        return f"[`{_short_ref_label(ref)}`](../../{ref})"
+        return f"[`{_short_ref_label(ref)}`](../../{_strip_anchor(ref)})"
 
     def _link_feature(fid: str) -> str:
         f = features_by_id.get(fid)
@@ -1233,6 +1235,8 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         "",
         "# Cavetto — Feature Catalog",
         "",
+        "[全局功能地图](../FEATURE_MAP.zh-CN.md) · [任务台账](../ARCHITECTURE_CLEANUP_PLAN.zh-CN.md)",
+        "",
         "This file is a read-only human summary generated from [`docs/product/catalog.json`](./catalog.json) (`cavetto-docs-catalog/0.1`).",
         "To add or update features, edit [`catalog.json`](./catalog.json) and run `python3 tools/docs_catalog.py --generate`.",
         "",
@@ -1268,6 +1272,8 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
                 spec_cell = f"[Spec]({spec_rel})"
             else:
                 spec_cell = "—"
+            if feature_map.active(f):
+                spec_cell = (spec_cell + " · " if f["spec_path"] else "") + f"[地图](../FEATURE_MAP.zh-CN.md#{f['id'].lower()})"
             deps = ", ".join(_link_feature(d) for d in f["relations"]["depends_on"]) or "—"
             impls = ", ".join(_link_component(c) for c in f["implemented_by"]) or "—"
             lines.append(
@@ -1421,6 +1427,7 @@ def query_context(catalog: dict, entity_id: str) -> dict:
     def feature_ref(fid):
         f = features[fid]
         out = {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
+        out.update(feature_map.navigation_context(f))
         if f.get("aliases"):
             out["aliases"] = f["aliases"]
         if f.get("code_refs"):
@@ -1612,8 +1619,11 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             matched_ctr_ids.add(ctr["id"])
             matched_entities.append({"id": ctr["id"], "kind": "contract", "label": ctr["name"], "matched_fields": hits})
 
+    registry_matches = feature_map.registry_matches(repo_root, needle)
     for ftr in features.values():
         hits = _matches([
+            ("navigation", feature_map.search_terms(ftr)),
+            ("registry", registry_matches.get(ftr["id"], [])),
             ("id", ftr["id"]),
             ("title", ftr["title"]),
             ("aliases", ftr.get("aliases", [])),
@@ -1847,6 +1857,8 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     for fid in sorted(expanded_ftr_ids):
         f = features[fid]
         _extend_unique(names_and_aliases, [f["title"], *f.get("aliases", [])])
+        if feature_map.active(f):
+            _extend_unique(names_and_aliases, [f["navigation"]["name"]])
         _extend_unique(couplings, f.get("couplings", []))
         _extend_unique(code_refs, f.get("code_refs", []))
         _extend_unique(verified_by, f["verified_by"])
@@ -1923,6 +1935,7 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             {
                 "id": features[fid]["id"],
                 "title": features[fid]["title"],
+                **feature_map.navigation_context(features[fid]),
                 "status": features[fid]["status"],
                 "spec_path": features[fid]["spec_path"],
                 "contracts": features[fid]["contracts"],
@@ -1980,7 +1993,13 @@ def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
             files.append(candidate)
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
-        files.extend(sorted(docs_dir.rglob("*.md")))
+        # Imported upstream manuals use their own site roots and assets.
+        # Keep Cavetto's reference indexes and all inbound links in scope.
+        for path in sorted(docs_dir.rglob("*.md")):
+            parts = path.relative_to(docs_dir).parts
+            if parts[0] == "references" and len(parts) > 3:
+                continue
+            files.append(path)
     for pattern in ("crates/*/README.md", "apps/*/README.md", "packages/*/README.md",
                     "renderers/README.md", "shared/README.md"):
         files.extend(sorted(repo_root.glob(pattern)))
@@ -1999,7 +2018,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--catalog", type=Path, default=Path("docs/product/catalog.json"))
     parser.add_argument("--output", type=Path, default=Path("docs/product/feature-catalog.md"))
-    parser.add_argument("--generate", action="store_true", help="Regenerate feature-catalog.md and ARCHITECTURE_MAP inventory")
+    parser.add_argument("--generate", action="store_true", help="Regenerate the feature catalog, feature map and architecture inventory")
     parser.add_argument("--check", action="store_true", help="Validate catalog, architecture policy, links, and generated freshness")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--context", metavar="ID", help="Show bounded context for a catalog entity")
@@ -2037,6 +2056,9 @@ def main(argv: list[str] | None = None) -> int:
         arch = validate_architecture_policy(repo_root, catalog)
         arch_map_path = repo_root / ARCH_MAP_REL
         if output_path.resolve() == default_output and arch_map_path.is_file():
+            feature_path = repo_root / feature_map.MAP_PATH
+            feature_path.write_text(feature_map.render_feature_map(catalog, repo_root, arch), encoding="utf-8")
+            print(f"Generated {feature_map.MAP_PATH}")
             updated_map = replace_generated_arch_block(
                 arch_map_path.read_text(encoding="utf-8"),
                 render_architecture_model_block(arch, catalog),
@@ -2080,6 +2102,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(
                     f"ERROR: architecture units missing from catalog code_refs/verified_by: {uncovered_units}"
                 )
+        feature_map.check_feature_map(catalog, repo_root, arch)
         markdown_files = collect_repo_markdown_files(repo_root)
         check_markdown_links(repo_root, markdown_files)
         cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)

@@ -1,3 +1,4 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { start, Action } from "./app.tsx";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Show } from "solid-js";

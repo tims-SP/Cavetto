@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 //! Foundation provider state machines for Home, Images, Books and Video.
 //! Pure state transitions and bounded local-file projections live here so the
 //! Host remains a thin runtime adapter over Core and the L2 host providers.
