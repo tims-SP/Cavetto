@@ -59,3 +59,13 @@ cavetto --data-dir "$profile" --install "Field Journal 1.cavetto" --publisher-ke
 
 - 使用 `tools/e2e/run-native-project.py --offline --ime` 对独立 SDK 项目做[三次启动与重载检查](rune-linux-2026-12-19/native-project.json)。开发宿主 e82df489、SDK d70c3662 在 Xvfb 和 Fcitx5 下通过中文拼音、取消组合、剪贴板、选择和[键盘保存](rune-linux-2026-12-19/saved.png)，构建错误被拒绝，恢复后多行滚动保持原值。1.5 倍缩放[重启](rune-linux-2026-12-19/restart.png)恢复文本。独立草稿场景验证菜单键盘和模态框焦点。其他 SDK 构建的首次输入故障仍需定位，不能用这组对照消除。
 - 96a753d 的管理器与正式参数测试共 8 项通过。宿主借助 Core 公共接口重装同版本并多次卸载保留数据，确认旧请求失败且新数据仍可读，再验证重新授权的清除操作生效。还测试了替换文件读取失败、刷新时租约冲突和连续点击。签名包与 GUI 验收另行记录。
+- 22:23 构建之后，独立项目使用开发宿主 82d46a43、CLI 88158abb 与 SDK 6e352fbd [重跑 3 次启动](rune-linux-2026-12-19/native-pass7.json)，覆盖输入法组合与取消、字段对比度、保存、构建失败及恢复、多行滚动、高 DPI 和草稿弹层。记录中的时间来自共享构建机。
+
+## 清除确认页打开时在另一进程中重装
+
+用上面签名的 Field Journal，在临时配置中运行 22:23 构建。桌面程序 SHA-256 为 `ecf15a0cecdb1fcd803cad86db7ca5a855ac096874f13155cb7cce114b69a7fd`，CLI 为 `88158abb55afd35d3d0f7bcf03ddaa8fdc6163a5e381aecb549ed8522a2f577d`。本轮用 Rune CPU 路径。
+
+1. 通过 `cavetto --apps` 卸载并保留数据，再打开[清除数据确认页](rune-linux-2026-12-19/race-preconfirm.png)。保留该窗口。独立 CLI 读取[当前状态](rune-linux-2026-12-19/preconfirmation.json)。
+2. 另一进程用 `cavetto-dev package install` 重新安装原 v2 包。通过 `cavetto --app org.example.logbook` 打开，看见先前的文字。全选、输入并[保存新内容](rune-linux-2026-12-19/race-new-saved.png)，关闭后通过 `package uninstall --level retain` 再次卸载。
+3. 点击原窗口的清除按钮，窗口[拒绝过时的请求](rune-linux-2026-12-19/race-rejected.png)。原确认前、再次卸载后、请求被拒绝后，三份 `package status` 逐字节一致，SHA-256 均为 `a7818ca29ae52ad5fd58a6aca89f7f43ec5dcbaf0bdfeb1258b17a665f297f3c`。仅比较界面字段无法区分这两次操作。
+4. 重装 v2，[新内容仍可读](rune-linux-2026-12-19/race-durability.png)。再次正常关闭。此结果只覆盖 Linux 的文件身份检查和旧确认失效。当前确认的正常清除另有 Core 与管理器回归测试。
