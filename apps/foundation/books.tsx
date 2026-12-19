@@ -1,7 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, Show } from "solid-js";
-import { start, Heading, Action } from "./app.tsx";
-import { createCursor, createImportCursor, createRemoval, receiptText } from "./media-selection.ts";
+import { createMemo, createSignal, Show } from "solid-js";
+import { start, Heading, Action, theme } from "./app.tsx";
+import { ReadingSize, WorkList } from "./work-list.tsx";
+import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
+import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
 
 interface BookSummary {
   id: string;
@@ -33,6 +35,7 @@ interface BookState {
 }
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
+  const [size, setSize] = createSignal(18);
   const files = createImportCursor(() => state().available, () => state().shelf);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
   const book = shelf.item;
@@ -88,91 +91,109 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const note = notes.item();
     if (note) request("books_export", { index: note.index });
   }
+  function choose(entry: BookSummary) {
+    removal.cancel();
+    shelf.pin(entry);
+  }
   return (
-    <column id="books" gap={8} minWidth={0}>
-      <Heading>E-book reader</Heading>
-      <label id="book-candidate" color="#5C6F6B">{files.item() ??
-        (state().available?.length ? "All available books imported." : "Place a book in the library to import.")}</label>
-      <row flexWrap={true} gap={8}>
-        <Show when={files.item()}>
-          <Action id="book-import" primary onClick={importBook}>Import book</Action>
-        </Show>
-        <Show when={files.count() > 1}>
-          <Action id="book-file-prev" onClick={() => files.move(-1)}>Previous file</Action>
-          <Action id="book-file-next" onClick={() => files.move(1)}>Next file</Action>
-        </Show>
+    <column id="books" gap={15} width="full" minWidth={0} flexShrink={0}>
+      <row align="center" justify="between" flexWrap={true} gap={8}>
+        <Heading>E-book reader</Heading>
+        <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>
       </row>
-      <label id="book-count" color="#46655F">{"Books · " + shelf.count()}</label>
-      <Show when={book()}>
-        <label id="book-selection" color="#163F36">{"On shelf · " + book()?.name}</label>
-        <row flexWrap={true} gap={8}>
-          <Show when={shelf.count() > 1}>
-            <Action id="book-prev" onClick={() => move(-1)}>Previous book</Action>
-            <Action id="book-next" onClick={() => move(1)}>Next book</Action>
-          </Show>
-          <Show when={book()?.id !== state().current?.id}>
-            <Action id="book-select" primary onClick={() => request("books_select", { id: book()?.id })}>Open book</Action>
-          </Show>
-          <Show when={!removal.pending()}>
-            <Action id="book-remove" onClick={removal.ask}>Remove from shelf</Action>
-          </Show>
-        </row>
-        <Show when={removal.pending()}>
-          <label color="#784133">{"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."}</label>
-          <row flexWrap={true} gap={8}>
-            <Action id="book-remove-cancel" onClick={removal.cancel}>Cancel</Action>
-            <Action id="book-remove-confirm" onClick={removal.confirm}>Confirm removal</Action>
-          </row>
+      <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
+      <panel height={1} width="full" background={theme().line} />
+      <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
+        <Show when={book()}>
+          <column width={258} flexGrow={1} flexShrink={1} minWidth={0} gap={12}
+            padding={12} radius={12} background={theme().group}>
+            <Heading level={3}>Bookshelf</Heading>
+            <Show when={shelf.count() > 1}>
+              <WorkList id="book" items={state().shelf} selected={book()}
+                title={(entry: BookSummary) => entry.title || entry.name} placeholder="Search book titles" onPick={choose} />
+              <row flexWrap={true} gap={6}>
+                <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
+                <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
+              </row>
+            </Show>
+            <label id="book-selection" fontSize={14} color={theme().muted}>{"On shelf · " + book()?.name}</label>
+            <Show when={book()?.id !== state().current?.id}>
+              <label fontWeight="semibold" color={theme().ink}>{book()?.title}</label>
+              <Show when={book()?.author}>
+                <label color={theme().muted} fontSize={14}>{book()?.author}</label>
+              </Show>
+              <Action id="book-select" primary onClick={() => request("books_select", { id: book()?.id })}>Open book</Action>
+            </Show>
+            <RemoveItem id="book" removal={removal} label="Remove from shelf"
+              warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
+          </column>
         </Show>
-      </Show>
-      <Show when={state().current} fallback={<label color="#536B66">Open a book to start reading.</label>}>
-        <label id="book-title" fontSize={18} color="#163F36">{state().current?.title}</label>
-        <Show when={state().current?.author}>
-          <label id="book-author" color="#46655F">{state().current?.author}</label>
-        </Show>
-        <label id="book-chapter" color="#46655F">{(state().current?.chapter || "") + " · " +
-          ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}</label>
-        <label id="book-passage" color="#273E39">{state().current?.text || ""}</label>
-        <row flexWrap={true} gap={8}>
-          <Show when={(state().current?.position ?? 0) > 0}>
-            <Action id="book-page-prev" onClick={() => request("books_page", { delta: -1 })}>Previous page</Action>
+        <column width={390} flexGrow={4} flexShrink={1} minWidth={0} gap={16} padding={6}>
+          <Show when={state().current} fallback={
+            <label id="book-empty" color={theme().muted}>Open a book to start reading.</label>
+          }>
+            <row align="center" justify="between" gap={8} flexWrap={true}>
+              <ReadingSize id="book" size={size()} onChange={setSize} />
+              <Action id="book-bookmark" onClick={() => request("books_bookmark")}>
+                {state().current?.bookmarked ? "Remove bookmark" : "Bookmark"}
+              </Action>
+            </row>
+            <column gap={6} minWidth={0}>
+              <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
+              <Show when={state().current?.author}>
+                <label id="book-author" color={theme().muted}>{state().current?.author}</label>
+              </Show>
+              <label id="book-chapter" color={theme().muted} fontSize={14}>
+                {(state().current?.chapter || "Passage") + " · " +
+                  ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
+              </label>
+            </column>
+            <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+            <row flexWrap={true} gap={8}>
+              <Show when={(state().current?.position ?? 0) > 0}>
+                <Action id="book-page-prev" onClick={() => request("books_page", { delta: -1 })}>Previous page</Action>
+              </Show>
+              <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
+                <Action id="book-page-next" onClick={() => request("books_page", { delta: 1 })}>Next page</Action>
+              </Show>
+              <Action id="book-excerpt" primary onClick={saveExcerpt}>Save excerpt</Action>
+            </row>
+            <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
+              <row flexWrap={true} gap={8}>
+                <Show when={bookmarks().previous !== undefined}>
+                  <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+                </Show>
+                <Show when={bookmarks().next !== undefined}>
+                  <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
+                </Show>
+              </row>
+            </Show>
           </Show>
-          <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
-            <Action id="book-page-next" onClick={() => request("books_page", { delta: 1 })}>Next page</Action>
+          <panel height={1} width="full" background={theme().line} />
+          <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
+            {"Excerpts · " + notes.count()}
+          </label>
+          <Show when={notes.item()}>
+            <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
+              <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
+                {notes.item()?.title + " · " + notes.item()?.chapter + " · " + notes.item()?.passage}
+              </label>
+              <label id="book-excerpt-text" width="full" color={theme().ink}>{notes.item()?.text}</label>
+              <row flexWrap={true} gap={6}>
+                <Show when={notes.count() > 1}>
+                  <Action id="book-excerpt-prev" compact onClick={() => notes.move(-1)}>Previous excerpt</Action>
+                  <Action id="book-excerpt-next" compact onClick={() => notes.move(1)}>Next excerpt</Action>
+                </Show>
+                <Show when={excerptPosition() !== undefined}>
+                  <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
+                </Show>
+                <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
+              </row>
+            </column>
           </Show>
-          <Action id="book-bookmark" onClick={() => request("books_bookmark")}>
-            {state().current?.bookmarked ? "Remove bookmark" : "Bookmark"}
-          </Action>
-          <Show when={bookmarks().previous !== undefined}>
-            <Action id="book-bookmark-prev" onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
-          </Show>
-          <Show when={bookmarks().next !== undefined}>
-            <Action id="book-bookmark-next" onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
-          </Show>
-          <Action id="book-excerpt" primary onClick={saveExcerpt}>Save excerpt</Action>
-        </row>
-      </Show>
-      <label id="book-excerpts" color="#46655F">{"Excerpts · " + notes.count()}</label>
-      <Show when={notes.item()}>
-        <label id="book-excerpt-location" color="#163F36">
-          {notes.item()?.title + " · " + notes.item()?.chapter + " · " + notes.item()?.passage}
-        </label>
-        <label id="book-excerpt-text" color="#273E39">{notes.item()?.text}</label>
-        <row flexWrap={true} gap={8}>
-          <Show when={notes.count() > 1}>
-            <Action id="book-excerpt-prev" onClick={() => notes.move(-1)}>Previous excerpt</Action>
-            <Action id="book-excerpt-next" onClick={() => notes.move(1)}>Next excerpt</Action>
-          </Show>
-          <Show when={excerptPosition() !== undefined}>
-            <Action id="book-excerpt-return" onClick={() => jump(excerptPosition())}>Go to passage</Action>
-          </Show>
-          <Action id="book-export" onClick={exportExcerpt}>Export excerpt</Action>
-        </row>
-      </Show>
-      <label id="book-status" color="#30564F">{state().status || "Ready"}</label>
-      <Show when={state().receipt}>
-        <label id="book-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{receiptText(state().receipt)}</label>
-      </Show>
+        </column>
+      </row>
+      <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
     </column>
   );
 });

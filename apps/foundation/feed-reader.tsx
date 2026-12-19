@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
-import { start, Heading, Action } from "./app.tsx";
+import { start, Heading, Action, theme } from "./app.tsx";
+import { ReadingSize, WorkList } from "./work-list.tsx";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Show, createSignal } from "solid-js";
 
@@ -16,9 +17,13 @@ interface FeedState {
 }
 
 start<FeedState>({ articles: [] }, (state, request) => {
-  const [cursor, setCursor] = createSignal<{ index: number; page: number }>();
-  const index = () => cursor()?.index ?? 0;
-  const page = () => cursor()?.page ?? 0;
+  const [size, setSize] = createSignal(18);
+  const [cursor, setCursor] = createSignal<{ id: string; page: number }>();
+  const index = () => Math.max(0, state().articles.findIndex(entry => entry.id === cursor()?.id));
+  const page = () => {
+    const selected = cursor();
+    return selected?.id === article()?.id && selected && selected.page < pages().length ? selected.page : 0;
+  };
   const article = () => state().articles[index()];
   const pages = () => article()?.pages || [];
   const resume = () => {
@@ -32,8 +37,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
   };
   const select = (target: number, nextPage: number) => {
     const entry = state().articles[target];
-    if (!entry) return;
-    setCursor({ index: target, page: nextPage });
+    if (!entry || nextPage < 0 || nextPage >= (entry.pages?.length || 1)) return;
+    setCursor({ id: entry.id, page: nextPage });
     if (state().trackProgress) request("read_progress", { id: entry.id, page: nextPage });
   };
   const move = (delta: number) => {
@@ -46,7 +51,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
   };
   const fraction = () => state().articles.length ? (index() + 1) / state().articles.length : 0;
   return (
-    <column id="reader" gap={10} minWidth={0}>
+    <column id="reader" gap={16} minWidth={0} width="full" flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Feed reader</Heading>
         <Show when={resume()}>
@@ -55,28 +60,52 @@ start<FeedState>({ articles: [] }, (state, request) => {
           </Action>}
         </Show>
       </row>
-      <Show when={state().articles.length > 1}>
-        <row flexWrap={true} align="center" gap={8}>
-          <Action id="article-prev" onClick={() => move(-1)}>Previous</Action>
-          <column align="center" width={52} gap={2}>
-            <label color="#46655F">{`${index() + 1} / ${state().articles.length}`}</label>
-            <Animated id="reader-progress" prop="width" height={2} radius={1} background="#278476"
-              width={32 * fraction()} value={32 * fraction()} duration={180} easing="ease_out" />
+      <Show when={article()} fallback={
+        <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
+      }>
+        <row id="reading-desk" minWidth={0} width="full" gap={18} flexWrap={true} align="start">
+          <Show when={state().articles.length > 1}>
+            <column minWidth={0} width={246} flexGrow={1} flexShrink={1} radius={12}
+              padding={12} gap={12} background={theme().group}>
+              <Heading level={3}>Articles</Heading>
+              <WorkList id="article" items={state().articles} selected={article()}
+                title={(entry: Article) => entry.title} placeholder="Search article titles"
+                onPick={(_, target) => select(target, 0)} />
+              <row flexWrap={true} align="center" justify="between" gap={6}>
+                <Action id="article-prev" compact onClick={() => move(-1)}>Previous</Action>
+                <column align="center" width={50} gap={4}>
+                  <label color={theme().muted} fontSize={13}>{index() + 1 + " / " + state().articles.length}</label>
+                  <panel width={32} height={2} radius={1} background={theme().line} align="start">
+                    <Animated id="reader-progress" prop="width" height={2} radius={1} background={theme().ink}
+                      width={32 * fraction()} value={32 * fraction()} duration={180} easing="ease_out" />
+                  </panel>
+                </column>
+                <Action id="article-next" compact onClick={() => move(1)}>Next</Action>
+              </row>
+            </column>
+          </Show>
+          <column width={396} flexGrow={4} flexShrink={1} minWidth={0} gap={16} padding={6}>
+            <row justify="between" align="center" flexWrap={true} gap={8}>
+              <ReadingSize id="article" size={size()} onChange={setSize} />
+              <Action id="collect" primary onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
+            </row>
+            <label id="article-title" width="full" fontSize={26} fontWeight="bold" color={theme().ink}>
+              {article()?.title || ""}
+            </label>
+            <label id="article-body" width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
+            <panel width="full" height={1} background={theme().line} />
+            <row flexWrap={true} align="center" gap={8}>
+              <Show when={pages().length > 1}
+                fallback={<label id="article-page" color={theme().muted}>Page 1 / 1</label>}>
+                <Action id="article-page-prev" onClick={() => turn(-1)}>Back a page</Action>
+                <Action id="article-page" onClick={() => turn(1)}>
+                  {"Next page · " + (page() + 1) + " / " + pages().length}
+                </Action>
+              </Show>
+            </row>
           </column>
-          <Action id="article-next" onClick={() => move(1)}>Next</Action>
         </row>
       </Show>
-      <label id="article-title" fontSize={22} fontWeight="bold" color="#173C35">{article()?.title || ""}</label>
-      <label id="article-body" width="full" fontSize={15} color="#273E39">{pages()[page()] || ""}</label>
-      <row flexWrap={true} align="center" gap={8}>
-        <Show when={pages().length > 1} fallback={<label id="article-page" color="#46655F">Page 1 / 1</label>}>
-          <Action id="article-page-prev" onClick={() => turn(-1)}>Back a page</Action>
-          <Action id="article-page" onClick={() => turn(1)}>
-            {`Next page · ${page() + 1} / ${pages().length}`}
-          </Action>
-        </Show>
-        <Action id="collect" primary onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
-      </row>
     </column>
   );
 });

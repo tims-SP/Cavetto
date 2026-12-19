@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
-import { start, Heading, Action } from "./app.tsx";
+import { start, Heading, Action, theme } from "./app.tsx";
+import { WorkList } from "./work-list.tsx";
 import { Show, createSignal } from "solid-js";
 
 interface BoardItem {
@@ -21,36 +22,69 @@ start<BoardState>({ items: [] }, (state, request) => {
     return Math.max(0, items.findIndex(entry => entry.id === selected.id));
   };
   const item = () => state().items[position()];
+  const choose = (entry: BoardItem) => {
+    const first = state().items[0];
+    if (first) setSelection({ first: first.id, id: entry.id });
+  };
   const move = (delta: number) => {
     const { items } = state();
     if (items.length < 2) return;
     const next = (position() + items.length + delta) % items.length;
-    const first = items[0];
     const entry = items[next];
-    if (first && entry) setSelection({ first: first.id, id: entry.id });
+    if (entry) choose(entry);
   };
   return (
-    <column id="board" gap={14} minWidth={0}>
-      <Heading>Staging board</Heading>
+    <column id="board" gap={16} width="full" minWidth={0} flexShrink={0}>
+      <row align="center" justify="between" gap={8} flexWrap={true}>
+        <Heading>Staging board</Heading>
+        <Show when={!state().unavailable}>
+          <label id="board-count" color={theme().muted} fontSize={14}>
+            {"Collected articles  ·  " + state().items.length}
+          </label>
+        </Show>
+      </row>
       <Show when={!state().unavailable} fallback={
-        <column gap={8}>
-          <label id="board-unavailable" color="#843C20">Cannot read this collection. Check your saved data and file access, then retry.</label>
-          <Action id="board-retry" onClick={() => request("retry_board")}>Retry</Action>
+        <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
+          <label id="board-unavailable" color={theme().bad}>Cannot read this collection. Check your saved data and file access, then retry.</label>
+          <row>
+            <Action id="board-retry" onClick={() => request("retry_board")}>Retry</Action>
+          </row>
         </column>
       }>
-        <label id="board-count" color="#46655F">{`Collected articles  ·  ${state().items.length}`}</label>
-        <Show when={item()} fallback={<label color="#536B66">Add an article in Reader to get started.</label>}>
-          <label id="board-title" color="#163F36" fontSize={18}>{item()?.title}</label>
-          <Show when={state().items.length > 1}>
-            <row flexWrap={true} gap={8} align="center">
-              <Action id="board-prev" onClick={() => move(-1)}>Previous</Action>
-              <label id="board-position" color="#46655F">{`${position() + 1} / ${state().items.length}`}</label>
-              <Action id="board-next" onClick={() => move(1)}>Next</Action>
-            </row>
-          </Show>
-          <row flexWrap={true} gap={8}>
-            <Action id="board-remove" onClick={() => request("remove", { id: item()?.id })}>Remove</Action>
-            <Action id="save-as" primary onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
+        <Show when={item()} fallback={
+          <column id="board-empty" minWidth={0} padding={18} radius={12} gap={8} background={theme().group}>
+            <Heading level={2}>Keep articles for later</Heading>
+            <label color={theme().muted}>Use Add to board in Reader. You can save a copy to Documents or Archive here.</label>
+          </column>
+        }>
+          <row width="full" minWidth={0} gap={18} align="start" flexWrap={true}>
+            <Show when={state().items.length > 1}>
+              <column width={252} flexGrow={1} flexShrink={1} minWidth={0} radius={12}
+                padding={12} gap={12} background={theme().group}>
+                <WorkList id="board" items={state().items} selected={item()}
+                  title={(entry: BoardItem) => entry.title} placeholder="Search collected titles" onPick={choose} />
+                <row flexWrap={true} gap={6} align="center" justify="between">
+                  <Action id="board-prev" compact onClick={() => move(-1)}>Previous</Action>
+                  <label id="board-position" color={theme().muted} fontSize={13}>
+                    {position() + 1 + " / " + state().items.length}
+                  </label>
+                  <Action id="board-next" compact onClick={() => move(1)}>Next</Action>
+                </row>
+              </column>
+            </Show>
+            <column width={368} flexGrow={3} flexShrink={1} minWidth={0} gap={15} padding={6}>
+              <label color={theme().muted} fontSize={13} fontWeight="medium">Article reference</label>
+              <label id="board-title" width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
+                {item()?.title}
+              </label>
+              <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
+              <panel height={1} width="full" background={theme().line} />
+              <row flexWrap={true} gap={8} align="center" justify="between">
+                <Action id="save-as" primary onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
+                <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
+              </row>
+              <label color={theme().muted} fontSize={13}>Removing a reference keeps all saved copies.</label>
+            </column>
           </row>
         </Show>
       </Show>

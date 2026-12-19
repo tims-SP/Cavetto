@@ -1,7 +1,7 @@
 /**
  * Drive the compiled Foundation controls through their public event and state
  * hooks. Host persistence, image conversion and playback need separate tests.
- * Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
+ * Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -9,25 +9,42 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 interface AppContext {
-  __cavettoReceive?: (message: { type: string; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string }) => void;
+  __cavettoReceive?: (message: { type: string; value?: unknown; theme?: string }) => string;
+  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; value?: string; inputEpoch?: number }) => void;
   __cavettoTick?: () => void;
 }
 
-function open(app: "images" | "books" | "video") {
+function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board") {
   const file = "dist/" + app + ".debug.js";
   if (!fs.existsSync(file)) {
     execFileSync(process.execPath, ["tools/build.mjs", "--target=" + app, "--profile=debug"]);
   }
   const batches: string[] = [];
+  const warnings: string[] = [];
   const ctx: AppContext & Record<string, unknown> = {
-    console, setTimeout, clearTimeout, queueMicrotask,
+    console: { ...console, warn: (...args: unknown[]) => warnings.push(args.join(" ")) },
+    setTimeout, clearTimeout, queueMicrotask,
     cavettoEmit: (batch: string) => batches.push(batch),
   };
   vm.runInNewContext(fs.readFileSync(file, "utf8"), ctx, { filename: file });
   const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = ctx;
   assert.ok(receive && dispatch && tick, app + " missing public controls");
   return {
+    clean() {
+      assert.deepEqual(warnings, [], app + " should respect Solid tracking scopes");
+    },
+    async appearance(theme: "light" | "dark") {
+      batches.length = 0;
+      receive({ type: "appearance", theme });
+      await tick();
+      assert.equal(JSON.parse(receive({ type: "drain" })), null);
+    },
+    async search(publicId: string, value: string, inputEpoch: number) {
+      batches.length = 0;
+      dispatch({ publicId, eventType: "input", value, inputEpoch });
+      await tick();
+      assert.equal(JSON.parse(receive({ type: "drain" })), null);
+    },
     async load(value: unknown) {
       batches.length = 0;
       receive({ type: "state", value });
@@ -43,6 +60,57 @@ function open(app: "images" | "books" | "video") {
       assert.ok(batches.some(batch => batch.includes(value)), "Expected a Scene mutation for " + value);
     },
   };
+}
+
+async function verifyReading() {
+  const entries = Array.from({ length: 7 }, (_, index) => ({
+    id: String(index),
+    title: index === 5 ? "远山 / Mountains" : "Title " + index,
+    pages: ["Body " + index, "Page " + index],
+  }));
+  const reader = open("feed-reader");
+  await reader.load({ articles: [], trackProgress: true });
+  await reader.click("collect");
+  await reader.load({ articles: entries, trackProgress: true });
+  await reader.click("article-later");
+  reader.rendered("远山 / Mountains");
+  await reader.click("article-earlier");
+  await reader.search("article-search", "Missing", 2);
+  reader.rendered("No matches");
+  await reader.search("article-search", "山", 3);
+  reader.rendered("Matches · 1");
+  // A late edit cannot replace the latest controlled value or change the reading position.
+  await reader.search("article-search", "Title", 2);
+  await reader.click("article-pick-1");
+  await reader.click("collect", { action: "collect", id: "0" });
+  await reader.click("article-pick-5", { action: "read_progress", id: "5", page: 0 });
+  reader.rendered("Body 5");
+  await reader.click("article-page", { action: "read_progress", id: "5", page: 1 });
+  await reader.click("article-larger");
+  reader.rendered("20 px");
+  await reader.appearance("light");
+  reader.rendered("#18181B");
+  await reader.appearance("dark");
+  reader.rendered("#FAFAFA");
+  await reader.click("article-clear");
+  await reader.load({ articles: entries.toReversed(), trackProgress: true });
+  await reader.click("collect", { action: "collect", id: "5" });
+  await reader.click("article-page-prev", { action: "read_progress", id: "5", page: 0 });
+  reader.clean();
+
+  const board = open("staging-board");
+  await board.load({ items: entries });
+  await board.search("board-search", "  mountains  ", 1);
+  board.rendered("Matches · 1");
+  await board.click("board-pick-5");
+  await board.click("save-as", { action: "save_as", id: "5" });
+  await board.search("board-search", "Title", 2);
+  await board.click("board-remove", { action: "remove", id: "5" });
+  await board.load({ items: [], unavailable: true });
+  await board.click("save-as");
+  await board.click("board-pick-0");
+  await board.click("board-remove");
+  board.clean();
 }
 
 async function verifyImages() {
@@ -83,6 +151,18 @@ async function verifyImages() {
   const receipt = { status: "saved", file: "Documents/images/export.png", bytes: 127 };
   await images.load({ items: [a], selected: a.id, available, receipt });
   images.rendered("Saved to Documents/images/export.png · 127 B");
+  const picked = { ...b, favorite: true };
+  await images.load({ items: [a, picked], selected: a.id, available });
+  await images.search("image-search", "PNG", 1);
+  images.rendered("Matches · 1");
+  await images.click("image-pick-1", { action: "images_select", id: b.id });
+  await images.load({ items: [a, picked], selected: b.id, available });
+  await images.click("image-favorites");
+  images.rendered("Favorites · 1");
+  await images.click("image-remove");
+  await images.click("image-favorites", { action: "images_select", id: a.id });
+  await images.click("image-remove-confirm");
+  images.clean();
 }
 
 async function verifyBooks() {
@@ -140,6 +220,13 @@ async function verifyBooks() {
   await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
   await books.click("book-bookmark-next");
   await books.click("book-excerpt-return");
+  await books.load({ shelf: [b, c], current: marked, available, excerpts });
+  await books.search("book-search", "book c", 1);
+  await books.click("book-pick-1");
+  await books.click("book-select", { action: "books_select", id: c.id });
+  await books.click("book-smaller");
+  books.rendered("16 px");
+  books.clean();
 }
 
 async function verifyVideo() {
@@ -153,6 +240,7 @@ async function verifyVideo() {
   video.rendered("Opening…");
   video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
+  await video.click("video-forward");
   await video.load({ ...state, playlist: [b], current: b.id, playing: true, pausing: true });
   video.rendered("Pausing…");
   await video.click("video-pause");
@@ -186,8 +274,16 @@ async function verifyVideo() {
   await video.load({ ...state, playlist: [b], current: b.id, playback: "browser", surface: true, playing: true });
   video.rendered("video-output");
   await video.click("video-pause", { action: "video_pause" });
+  await video.load({ ...state, playlist: [a, b], current: a.id, playing: true });
+  await video.search("video-search", "B.MP4", 1);
+  await video.click("video-pick-1");
+  video.rendered("In playlist · b.mp4");
+  await video.click("video-pause", { action: "video_pause" });
+  await video.click("video-select", { action: "video_select", id: b.id });
+  video.clean();
 }
 
+await verifyReading();
 await verifyImages();
 await verifyBooks();
 await verifyVideo();
