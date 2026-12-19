@@ -20,6 +20,10 @@ const WEB_FILES = [
   "pkg/cavetto_rune_web_host.js",
   "pkg/cavetto_rune_web_host_bg.wasm",
   "pkg/cavetto_spidermonkey.wasm",
+  "pkg/Inter-Regular.ttf",
+  "pkg/Inter-Medium.ttf",
+  "pkg/Inter-SemiBold.ttf",
+  "pkg/Inter-LICENSE.txt",
 ];
 
 /**

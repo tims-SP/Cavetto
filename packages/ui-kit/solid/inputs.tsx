@@ -1,20 +1,21 @@
 import { createMemo, For, Show } from "solid-js";
 import { themes, scales } from "../tokens.js";
 import { resolveTheme } from "../tokens.js";
+import type { ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface LabelProps extends BaseProps { text?: unknown; }
 interface FieldProps extends BaseProps { label?: unknown; description?: unknown; error?: unknown; }
-interface TextInputProps extends BaseProps {
-  testId?: string | undefined; name?: string | undefined; value?: string | undefined;
-  placeholder?: string | undefined; disabled?: boolean | undefined; readOnly?: boolean | undefined;
+interface TextInputProps extends BaseProps, ControlProps {
+  testId?: string | undefined; value?: string | undefined;
+  placeholder?: string | undefined; required?: boolean | undefined; readOnly?: boolean | undefined;
   invalid?: boolean | undefined; height?: number | undefined;
   onInput?: ((value: string) => void) | undefined; onChange?: ((value: string) => void) | undefined;
 }
 interface InputGroupProps extends BaseProps { prefix?: unknown; suffix?: unknown; }
-interface CheckProps extends BaseProps {
+interface CheckProps extends BaseProps, ControlProps {
   testId?: string | undefined; label?: unknown; checked?: boolean | undefined;
-  disabled?: boolean | undefined; onCheckedChange?: ((checked: boolean) => void) | undefined;
+  onCheckedChange?: ((checked: boolean) => void) | undefined;
 }
 interface RadioOption { value: string; label: string; }
 interface RadioGroupProps { id?: string | undefined; options?: RadioOption[] | undefined; value?: string | undefined; onValueChange?: ((value: string) => void) | undefined; }
@@ -60,13 +61,20 @@ export function Input(props: TextInputProps) {
       testId={props.testId}
       role="textbox"
       name={props.name || props.placeholder}
+      description={props.description}
+      autoFocus={props.autoFocus}
+      focusable={props.focusable}
+      tabIndex={props.tabIndex}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
+      required={!!props.required}
       value={props.value ?? ""}
       placeholder={props.placeholder ?? ""}
       disabled={!!props.disabled}
       readOnly={!!props.readOnly}
       invalid={!!props.invalid}
-      onInput={(ev: { value?: string; text?: string }) => props.onInput?.(ev.value ?? ev.text ?? "")}
-      onChange={(ev: { value?: string; text?: string }) => props.onChange?.(ev.value ?? ev.text ?? "")}
+      onInput={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onInput?.(ev.value ?? ev.text ?? "")}
+      onChange={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onChange?.(ev.value ?? ev.text ?? "")}
     />
   );
 }
@@ -79,14 +87,21 @@ export function Textarea(props: TextInputProps) {
       testId={props.testId}
       role="textbox"
       name={props.name || props.placeholder}
+      description={props.description}
+      autoFocus={props.autoFocus}
+      focusable={props.focusable}
+      tabIndex={props.tabIndex}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
+      required={!!props.required}
       value={props.value ?? ""}
       placeholder={props.placeholder ?? ""}
       disabled={!!props.disabled}
       readOnly={!!props.readOnly}
       invalid={!!props.invalid}
       height={props.height || 80}
-      onInput={(ev: { value?: string; text?: string }) => props.onInput?.(ev.value ?? ev.text ?? "")}
-      onChange={(ev: { value?: string; text?: string }) => props.onChange?.(ev.value ?? ev.text ?? "")}
+      onInput={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onInput?.(ev.value ?? ev.text ?? "")}
+      onChange={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onChange?.(ev.value ?? ev.text ?? "")}
     />
   );
 }
@@ -114,10 +129,17 @@ export function Checkbox(props: CheckProps) {
       testId={props.testId}
       role="checkbox"
       label={props.label}
+      name={props.name}
+      description={props.description}
+      autoFocus={props.autoFocus}
+      focusable={props.focusable}
+      tabIndex={props.tabIndex}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
       checked={!!props.checked}
       disabled={!!props.disabled}
-      onChange={(ev: { checked?: boolean }) => props.onCheckedChange?.(ev.checked ?? !props.checked)}
-      onClick={() => props.onCheckedChange?.(!props.checked)}
+      onChange={(ev: { checked?: boolean }) => !props.disabled && props.onCheckedChange?.(ev.checked ?? !props.checked)}
+      onClick={() => !props.disabled && props.onCheckedChange?.(!props.checked)}
     />
   );
 }
@@ -130,10 +152,17 @@ export function Switch(props: CheckProps) {
       testId={props.testId}
       role="switch"
       label={props.label}
+      name={props.name}
+      description={props.description}
+      autoFocus={props.autoFocus}
+      focusable={props.focusable}
+      tabIndex={props.tabIndex}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
       checked={!!props.checked}
       disabled={!!props.disabled}
-      onChange={(ev: { checked?: boolean }) => props.onCheckedChange?.(ev.checked ?? !props.checked)}
-      onClick={() => props.onCheckedChange?.(!props.checked)}
+      onChange={(ev: { checked?: boolean }) => !props.disabled && props.onCheckedChange?.(ev.checked ?? !props.checked)}
+      onClick={() => !props.disabled && props.onCheckedChange?.(!props.checked)}
     />
   );
 }

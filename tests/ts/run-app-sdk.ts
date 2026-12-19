@@ -88,10 +88,22 @@ type StorageCall = (capability: string, action: string, payload: string) => unkn
 
 async function run(bundle: string, call?: StorageCall, expected = "note-input") {
   const ops: unknown[][] = [];
+  const ids = new Map<string, number>();
+  const props = new Map<number, Map<string, unknown>>();
   const host = vm.createContext({
     console, queueMicrotask, setTimeout, clearTimeout, performance,
     __cavettoCapabilityCall: call,
-    cavettoEmit(raw: string) { ops.push(...JSON.parse(raw)); },
+    cavettoEmit(raw: string) {
+      for (const op of JSON.parse(raw)) {
+        ops.push(op);
+        const [kind, id, name, value] = op;
+        if (kind === "attr") {
+          if (name === "id") ids.set(value, id);
+          if (!props.has(id)) props.set(id, new Map());
+          props.get(id)?.set(name, value);
+        }
+      }
+    },
   });
   vm.runInContext(fs.readFileSync(bundle, "utf8"), host, { filename: bundle, timeout: 10_000 });
   async function settle() {
@@ -116,6 +128,16 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
     assert.equal(host.__cavettoReadDevOwnership, undefined);
   }
   return {
+    attribute(publicId: string, key: string) {
+      const id = ids.get(publicId);
+      assert(id, "Expected control " + publicId);
+      return props.get(id)?.get(key);
+    },
+    async dispatch(publicId: string, eventType: string) {
+      ops.length = 0;
+      host.__cavettoDispatchEvent({ publicId, eventType });
+      await settle();
+    },
     hasText(text: string) {
       return ops.some(op => op[0] === "text" && op[2] === text
         || op[0] === "create" && op[2] === "text" && op[4] === text);
@@ -126,7 +148,7 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
     async input(value: string) {
       ops.length = 0;
       host.__cavettoDispatchEvent({
-        target_node_id: target, public_id: "note-input", event_type: "input",
+        target_node_id: target, public_id: expected, event_type: "input",
         input_epoch: ++epoch, value, text: value, phase: "target",
       });
       await settle();
@@ -197,6 +219,8 @@ try {
   const readme = fs.readFileSync(path.join(project, "node_modules/@cavetto/sdk/README.md"), "utf8");
   const example = readme.match(/~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
   assert(example, "Published SDK must include the public TSX example");
+  const interactions = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][1]?.[1];
+  assert(interactions, "Published SDK must include the interactive draft editor");
   npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
   assert.equal(fs.readFileSync(main, "utf8"), source);
 
@@ -239,12 +263,43 @@ try {
   await counter.click("increment");
   assert(counter.hasText("1"));
 
+  fs.writeFileSync(main, interactions);
+  npm(project, buildDebug);
+  const draft = await run(debug, undefined, "draft");
+  assert.equal(draft.attribute("clear", "disabled"), true);
+  await draft.dispatch("draft", "focus");
+  assert(draft.hasText("编辑中"));
+  await draft.input("abc 中文");
+  assert.equal(draft.attribute("clear", "disabled"), false);
+  await draft.dispatch("draft", "blur");
+  assert(draft.hasText("草稿"));
+  await draft.click("lock");
+  assert.equal(draft.attribute("draft", "readOnly"), true);
+  await draft.input("must not be accepted");
+  assert.equal(draft.attribute("draft", "value"), "abc 中文");
+  await draft.click("lock");
+  await draft.click("actions");
+  assert.equal(draft.attribute("edit-menu", "role"), "menu");
+  assert.equal(draft.attribute("upper", "role"), "menuitem");
+  await draft.click("upper");
+  assert.equal(draft.attribute("draft", "value"), "ABC 中文");
+  await draft.click("clear");
+  assert.equal(draft.attribute("confirm", "role"), "alertdialog");
+  assert.equal(draft.attribute("confirm", "dismissOnOutside"), false);
+  assert.equal(draft.attribute("cancel", "autoFocus"), true);
+  await draft.click("cancel");
+  assert.equal(draft.attribute("draft", "value"), "ABC 中文");
+  await draft.click("clear");
+  await draft.click("delete");
+  assert.equal(draft.attribute("draft", "value"), "");
+  assert.equal(draft.attribute("clear", "disabled"), true);
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
-  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub");
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft interaction guide");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

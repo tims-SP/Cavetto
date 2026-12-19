@@ -1,7 +1,15 @@
 import { For, Show } from "solid-js";
 import { themes, scales } from "../tokens.js";
 
-interface OverlaySurfaceProps {
+interface DismissProps {
+  dismissOnEscape?: boolean | undefined;
+  dismissOnOutside?: boolean | undefined;
+}
+
+interface OverlaySurfaceProps extends DismissProps {
+  role?: string | undefined;
+  name?: string | undefined;
+  description?: string | undefined;
   id?: string | undefined;
   scope: string;
   modal?: boolean | undefined;
@@ -11,7 +19,7 @@ interface OverlaySurfaceProps {
   children?: unknown;
 }
 
-interface OverlayControlProps {
+interface OverlayControlProps extends DismissProps {
   id?: string | undefined;
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
@@ -19,6 +27,8 @@ interface OverlayControlProps {
 }
 
 interface DialogProps extends OverlayControlProps {
+  name?: string | undefined;
+  role?: "dialog" | "alertdialog" | undefined;
   trigger?: unknown;
   title?: unknown;
   description?: unknown;
@@ -35,6 +45,8 @@ interface TooltipProps extends OverlayControlProps {
 }
 
 interface MenuItem {
+  id?: string | undefined;
+  disabled?: boolean | undefined;
   label: string;
   onSelect?: (() => unknown) | undefined;
 }
@@ -57,6 +69,11 @@ function OverlaySurface(props: OverlaySurfaceProps) {
       <overlay_scope
         id={props.id}
         overlayScope={props.scope}
+        role={props.role}
+        name={props.name}
+        description={props.description}
+        dismissOnEscape={props.dismissOnEscape}
+        dismissOnOutside={props.dismissOnOutside}
         modal={!!props.modal}
         open={true}
         anchorRef={props.anchorRef}
@@ -73,7 +90,14 @@ export function Dialog(props: DialogProps) {
   return (
     <column id={props.id ? `${props.id}-root` : undefined}>
       {props.trigger}
-      <OverlaySurface id={props.id} scope="modal" modal={true} open={props.open} onOpenChange={props.onOpenChange}>
+      <OverlaySurface
+        id={props.id} scope="modal" modal={true}
+        role={props.role ?? "dialog"}
+        name={props.name ?? (typeof props.title === "string" ? props.title : undefined)}
+        description={typeof props.description === "string" ? props.description : undefined}
+        open={props.open} onOpenChange={props.onOpenChange}
+        dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
+      >
         <column gap={8} padding={8}>
           <Show when={props.title}>
             <label fontSize={16} fontWeight="bold">{props.title}</label>
@@ -90,7 +114,8 @@ export function Dialog(props: DialogProps) {
 
 /** UI Kit primitive for the `AlertDialog` component. */
 export function AlertDialog(props: DialogProps) {
-  return <Dialog {...props} id={props.id || "alert-dialog"} />;
+  return <Dialog {...props} role="alertdialog" id={props.id || "alert-dialog"}
+    dismissOnOutside={props.dismissOnOutside ?? false} />;
 }
 
 /** UI Kit primitive for the `Popover` component. */
@@ -98,7 +123,11 @@ export function Popover(props: PopoverProps) {
   return (
     <column>
       {props.trigger}
-      <OverlaySurface id={props.id} scope="popover" anchorRef={props.anchorRef} open={props.open} onOpenChange={props.onOpenChange}>
+      <OverlaySurface
+        id={props.id} scope="popover" anchorRef={props.anchorRef}
+        open={props.open} onOpenChange={props.onOpenChange}
+        dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
+      >
         {props.children}
       </OverlaySurface>
     </column>
@@ -110,7 +139,11 @@ export function Tooltip(props: TooltipProps) {
   return (
     <column>
       {props.children}
-      <OverlaySurface id={props.id} scope="tooltip" anchorRef={props.anchorRef} open={props.open} onOpenChange={props.onOpenChange}>
+      <OverlaySurface
+        id={props.id} scope="tooltip" anchorRef={props.anchorRef}
+        open={props.open} onOpenChange={props.onOpenChange}
+        dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
+      >
         <label fontSize={11}>{props.content}</label>
       </OverlaySurface>
     </column>
@@ -123,11 +156,28 @@ export function DropdownMenu(props: DropdownMenuProps) {
   return (
     <column>
       {props.trigger}
-      <OverlaySurface id={props.id} scope="menu" anchorRef={props.anchorRef} open={props.open} onOpenChange={props.onOpenChange}>
+      <OverlaySurface
+        id={props.id} scope="menu" anchorRef={props.anchorRef}
+        role="menu"
+        open={props.open} onOpenChange={props.onOpenChange}
+        dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
+      >
         <column gap={4}>
           <For each={items()}>
             {(it: MenuItem) => (
-              <button variant="ghost" size="sm" onClick={() => { it.onSelect?.(); props.onOpenChange?.(false); }}>
+              <button
+                id={it.id}
+                role="menuitem"
+                label={it.label}
+                disabled={!!it.disabled}
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (it.disabled) return;
+                  it.onSelect?.();
+                  props.onOpenChange?.(false);
+                }}
+              >
                 {it.label}
               </button>
             )}
@@ -152,7 +202,11 @@ export function HoverCard(props: PopoverProps) {
 /** UI Kit primitive for the `Sheet` component. */
 export function Sheet(props: OverlayControlProps) {
   return (
-    <OverlaySurface id={props.id} scope="sheet" modal={true} open={props.open} onOpenChange={props.onOpenChange}>
+    <OverlaySurface
+      id={props.id} scope="sheet" modal={true}
+      open={props.open} onOpenChange={props.onOpenChange}
+      dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
+    >
       <column gap={8} width={320}>{props.children}</column>
     </OverlaySurface>
   );
@@ -161,7 +215,11 @@ export function Sheet(props: OverlayControlProps) {
 /** UI Kit primitive for the `Drawer` component. */
 export function Drawer(props: OverlayControlProps) {
   return (
-    <OverlaySurface id={props.id} scope="drawer" modal={true} open={props.open} onOpenChange={props.onOpenChange}>
+    <OverlaySurface
+      id={props.id} scope="drawer" modal={true}
+      open={props.open} onOpenChange={props.onOpenChange}
+      dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
+    >
       <column gap={8} width={320}>{props.children}</column>
     </OverlaySurface>
   );

@@ -3,11 +3,12 @@ import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } 
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
+import type { ControlProps } from "./control";
 
 interface BaseProps { id?: string; children?: unknown; }
-interface ButtonProps extends BaseProps {
+interface ButtonProps extends BaseProps, ControlProps {
   testId?: string; label?: unknown; variant?: ButtonVariant; size?: ButtonSize; theme?: string;
-  disabled?: boolean; onClick?: (ev: unknown) => void;
+  loading?: boolean; loadingLabel?: string; onClick?: (ev: unknown) => void;
 }
 interface BadgeProps extends BaseProps { theme?: string; variant?: "default" | "secondary" | "destructive"; label?: unknown; }
 interface CardProps extends BaseProps { theme?: string; title?: unknown; description?: unknown; }
@@ -35,7 +36,16 @@ export function Button(props: ButtonProps) {
       testId={props.testId}
       role="button"
       label={props.label}
-      disabled={!!props.disabled}
+      name={props.name}
+      theme={props.theme}
+      description={props.description}
+      autoFocus={props.autoFocus}
+      focusable={props.focusable}
+      tabIndex={props.tabIndex}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
+      busy={!!props.loading}
+      disabled={!!props.disabled || !!props.loading}
       background={recipe().background}
       color={recipe().color}
       borderColor={recipe().borderColor}
@@ -44,9 +54,9 @@ export function Button(props: ButtonProps) {
       fontSize={recipe().fontSize}
       radius={recipe().radius}
       stateRecipes={recipe().stateRecipes}
-      onClick={(ev: unknown) => !props.disabled && props.onClick?.(ev)}
+      onClick={(ev: unknown) => !props.disabled && !props.loading && props.onClick?.(ev)}
     >
-      {props.children ?? props.label ?? "Button"}
+      {props.loading && props.loadingLabel ? props.loadingLabel : props.children ?? props.label ?? "Button"}
     </button>
   );
 }

@@ -30,7 +30,7 @@ export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
 npm run dev
 ~~~
 
-在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。保留 pkg 中的 cavetto_rune_web_host.js、cavetto_rune_web_host_bg.wasm、cavetto_spidermonkey.wasm 以及 wasm-bindgen 生成的完整 snippets 目录。宿主或资源缺失时会直接报告所缺路径。
+在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。保留 pkg 中的 cavetto_rune_web_host.js、cavetto_rune_web_host_bg.wasm、cavetto_spidermonkey.wasm、Inter-Regular.ttf、Inter-Medium.ttf、Inter-SemiBold.ttf、Inter-LICENSE.txt 以及该版本 wasm-bindgen 引用的完整 snippets 目录。启动器预检宿主和固定资源路径。若浏览器提示缺少动态模块，请重新解压同一版本的完整工具包。
 
 ~~~sh
 npm run dev -- --web
@@ -103,6 +103,56 @@ storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有
 | INVALID_ARGUMENT | 检查键、JSON 值和请求大小 |
 | DENIED | 检查应用权限与宿主授权，保留未保存内容 |
 | STORAGE_ERROR | 宿主调用或响应异常，向用户反馈失败并保留输入 |
+
+## 用同一个应用检查键盘、菜单和确认操作
+
+下面的草稿编辑器只保留内存状态，适合在开发环境验证交互。将整段示例写入 src/main.tsx。运行 npm run typecheck，再分别启动原生和 Web Preview。保留这两个窗口的数据隔离。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount } from "@cavetto/sdk";
+import { AlertDialog, Button, Checkbox, DropdownMenu, Label, Textarea } from "@cavetto/sdk/ui";
+
+function Draft() {
+  const [text, setText] = createSignal("");
+  const [locked, setLocked] = createSignal(false);
+  const [menu, setMenu] = createSignal(false);
+  const [confirm, setConfirm] = createSignal(false);
+  const [editing, setEditing] = createSignal(false);
+  return (
+    <column padding={20} gap={12}>
+      <Label>{editing() ? "编辑中" : "草稿"}</Label>
+      <Textarea id="draft" name="草稿正文" value={text()} readOnly={locked()} height={132}
+        onInput={setText} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} />
+      <Checkbox id="lock" label="只读" checked={locked()} onCheckedChange={setLocked} />
+      <Button id="actions" label="整理文字" disabled={locked() || !text()} onClick={() => setMenu(true)} />
+      <DropdownMenu id="edit-menu" anchorRef="actions" open={menu()} onOpenChange={setMenu}
+        items={[
+          { id: "trim", label: "去掉首尾空白", onSelect: () => setText(text().trim()) },
+          { id: "upper", label: "转为大写", onSelect: () => setText(text().toUpperCase()) },
+        ]} />
+      <Button id="clear" label="清空草稿" disabled={locked() || !text()} onClick={() => setConfirm(true)} />
+      <AlertDialog id="confirm" title="清空草稿？" open={confirm()} onOpenChange={setConfirm}>
+        <Button id="delete" label="确认清空" variant="destructive" onClick={() => {
+          setText("");
+          setConfirm(false);
+        }} />
+        <Button id="cancel" label="取消" autoFocus onClick={() => setConfirm(false)} />
+      </AlertDialog>
+    </column>
+  );
+}
+
+mount(Draft);
+~~~
+
+1. 用 Tab 进入草稿框，输入英文和中文。候选词未确认时按 Esc，应保留已提交的内容。用平台快捷键复制选区、撤销和重做。
+2. 选中“只读”后仍可复制，不能写入。两个修改按钮应停用。取消只读后，打开“整理文字”，用方向键选择“转为大写”并按 Enter。
+3. 打开“清空草稿”。初始焦点应停留在“取消”。检查 Tab 循环、Esc 返回原按钮和外部点击不会清空草稿。再次打开并选择“确认清空”，两个修改按钮应停用。
+
+对可能产生重复操作的异步提交，应用应在开始工作前记录进行中状态，在 finally 中复位。把这个状态传给 Button 的 loading 和可选的 loadingLabel。loading 期间按钮报告 busy 并停止触发 onClick。应用仍应在提交函数中检查同一个状态，防止其他入口重复提交。
+
+autoFocus 只指定新打开的模态弹层中的初始焦点。普通页面不会因此抢走焦点。弹层可分别设置 dismissOnEscape 和 dismissOnOutside。AlertDialog 默认不因外部点击而关闭。关闭两个途径时，必须提供可达的关闭控件。上述步骤是验收方法，各平台需单独记录结果。
 
 ## 产物边界
 
