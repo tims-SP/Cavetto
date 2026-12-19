@@ -10,6 +10,14 @@
 - **Control** 显示本次会话的引擎、场景版本和运行中的应用。控制服务可用性由宿主报告，页面不暴露令牌。
 - **Settings** 可选择深色或浅色，切换标签页、侧栏和分屏布局，或进入 **Files** 查看空间使用量。移动端使用底部导航。实际控件能力取决于宿主和视窗。
 
+### 管理桌面上的应用连接
+
+在桌面窗口的 **Apps → App connections** 可检查两条内置连接。**Reader to Board** 允许 Board 读取用户收藏文章的标题和正文。**Board to Files** 允许将所选文章交给 Files 保存。新建配置首次安装这三个内置应用时预设这两条连接。它们不会授予第三方应用数据访问权。
+
+选 **Revoke** 立即断开连接，已经保存到 Cavetto Home 的文件仍保留。升级、回退或保留数据重新安装后，旧授权不会自动恢复。要恢复访问，请在应用窗口选择 **Review access**，核对接收方和数据，按 **Allow sharing** 或 **Allow saving** 确认。Dev CLI 不能代为批准。Web 和移动端的授权支持须按对应宿主独立验证。
+
+### 收集、保存和导入
+
 在 Reader 中选择文章并点 **Add to board**。打开 Board，选 **Save as…**，再在 Files 选择 **Documents** 或 **Archive**。确认保存后可展开 **Show receipt** 查看文件名和 SHA-256。相同名称不会覆盖现有文件。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
 
 支持系统文件选择器的环境可在 **Files** 选择 **Import a file…**，将单个受支持的图片、文本类图书或视频复制到 Cavetto Home 的 `Imports/`。上限为 32 MiB，Linux 本地字幕文件上限为 512 KiB。拒绝隐藏名、空文件和已有目标。**Open folder** 仅在宿主支持打开 Cavetto Home 时出现。

@@ -8,6 +8,8 @@
 - `generation.rs` 在切换前准备 Worker 和入口。新 Shell 需要 Home 的启动项和 Board 的附加槽。已经选中的旧签名应用包可沿用原 Reader 入口。不可读取的可选应用索引被隔离，用户停用或卸载的应用不会在启动时自动导入。
 - `workspace.rs` 投影当前平台、应用和任务摘要。在 Apps、Activity、Control、Settings 中只路由 Shell 输入。返回 Home 时重建应用挂载列表。离开 Surface 会取消未确认的文件选择，并撤销隐藏根的焦点和捕获。后台保存任务由 Files 继续处理。
 - `Workspace::set_desktop_context` 接受宿主提供的应用名称、ID、版本、启用状态及可选发布者指纹。每次变更都会使未消费的请求失效。宿主应在一次真实本地用户输入后同步调用 `take_desktop_request`，检查最新安装记录、签名和发布者身份，再交给受信管理界面处理。JS 不能授权启动、安装、移除应用或传入本地路径。
+- `provider_access.rs` 将两条跨根连接绑定到调用方与提供方的安装身份、授权代次、已选发行版本和契约版本。仅 Reader、Board、Files 三者首次预装且没有现存策略时，可启用这两条已配置的内置连接。其他情况缺少策略时拒绝访问，损坏或无法读取时暂停授权并保留原件。升级或撤销会持久记录旧授权失效，回退和重装不继承旧授权。
+- 桌面宿主启用 `DesktopContext.provider_access_available` 后，在 Apps 页用真实本地手势审核连接。宿主只能在当次可信命中后把 `DesktopRequest::ProviderAccess` 交给 `Workspace::apply_provider_access`。开启连接需要两次独立操作，撤销一次即可。Dev CLI、脚本和无此入口的宿主不能自动同意请求。移动端和 Web 有独立的界面及验收范围。
 - `library.rs` 绑定 Files 点击和原生选择器。文件导入或打开目录必须由 Core 再次校验。应用切换、撤权和同名文件均不能绕过检查。
 - `reading.rs` 处理文章进度和看板索引。损坏的集合在重试读取前保持只读。`save.rs` 和 `storage.rs` 处理写入锁、进度、回读校验和恢复。保存未得到确认时查看 Files 中的实际结果，再决定是否重试。
 - `providers.rs` 与 `providers/` 维护 Home 布局及图片、图书、视频的私有状态。布局恢复不能授予读取其他应用数据的权限。
