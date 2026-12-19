@@ -10,6 +10,10 @@
 - 如果上游原始目标也不存在，不构造虚假资源地址；明确标记并引用原始上下文或已核实的替代入口。
 - 内部路径继续由 [文档检查工具](../../tools/docs_catalog.py) 校验；外部站点的可达性不作为每次 CI 的联网门禁。
 
+## 上游 Agent 指令归档
+
+Cavetto 的唯一项目指令入口是根目录 [AGENTS.md](../../AGENTS.md)。上游项目原名为 `AGENTS.md` 或 `CLAUDE.md` 的文档，在本目录分别归档为 `UPSTREAM-AGENTS.md` 与 `UPSTREAM-CLAUDE.md`；仅改文件名，保留原始内容。它们是研究资料，不应作为本仓库 Agent 指令自动加载或执行。归档中的 `@AGENTS.md` 等原始引用仍表示上游项目的原始文件名，对应同目录的 `UPSTREAM-AGENTS.md`，不指向 Cavetto 的根指令。
+
 ## 来源索引
 
 - [Rust](rust/README.md)、[TypeScript / JavaScript](typescript/README.md)、[Solid](solid/README.md)。
