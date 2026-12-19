@@ -564,7 +564,7 @@ pub struct MotionDomain {
 
 impl Default for MotionDomain {
     fn default() -> Self {
-        Self::new(RendererCapabilities::zed_v1_30_2())
+        Self::new(RendererCapabilities::solver())
     }
 }
 
@@ -846,7 +846,11 @@ impl MotionDomain {
         self.capability_reports
             .insert(desc.track_id.clone(), capability.clone());
 
-        if let CapabilityStatus::Unsupported { ref reason } = capability {
+        // Negotiating a fallback informs the caller. An unsupported channel
+        // must never run merely because a fallback was named in the request.
+        if let CapabilityStatus::Unsupported { ref reason }
+        | CapabilityStatus::DeclaredFallback { ref reason, .. } = capability
+        {
             let msg = reason.clone();
             let diag = make_diagnostic(
                 "MOTION_UNSUPPORTED_CAPABILITY",
@@ -1173,7 +1177,7 @@ impl MotionDomain {
                     CapabilityStatus::Supported
                 } else {
                     CapabilityStatus::Unsupported {
-                        reason: "Zed v1.30.2 cannot rasterize live Div subtree into offscreen SnapshotProxy; use LiveProxy or ResourceProxy".into(),
+                        reason: "renderer lacks snapshot proxy".into(),
                     }
                 }
             }
@@ -1277,8 +1281,11 @@ impl MotionDomain {
         });
 
         let view = session_to_view(&session);
-        if is_unsupported {
-            return Err(MotionError::SnapshotProxyUnsupported);
+        if let CapabilityStatus::Unsupported { reason } = cap {
+            return Err(match proxy_kind {
+                ProxyKind::SnapshotProxy => MotionError::SnapshotProxyUnsupported,
+                _ => MotionError::UnsupportedCapability { reason },
+            });
         }
         Ok(view)
     }

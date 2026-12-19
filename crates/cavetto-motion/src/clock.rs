@@ -1,6 +1,6 @@
 //! Deterministic MotionClock supporting LiveDebug, DeterministicTest, and PerformanceProfiling.
 //! No OS wall-clock calls are made inside `cavetto-motion`; timestamps are passed in explicitly
-//! so native GPUI and Chrome WASM share bit-identical stepping semantics.
+//! so native and Web hosts share bit-identical stepping semantics.
 
 use serde::{Deserialize, Serialize};
 
