@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { previewPlan, removeOwnedReady } from "../dev-preview.mjs";
+
+test("Web Preview respects Cargo paths and separates RPC, browser and native sessions", t => {
+  const previous = process.env.CARGO_TARGET_DIR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CARGO_TARGET_DIR;
+    else process.env.CARGO_TARGET_DIR = previous;
+  });
+  process.env.CARGO_TARGET_DIR = "独立 构建";
+  const plan = previewPlan(["--spidermonkey"]);
+  assert.equal(plan.ready, path.resolve(".cavetto/web-runtime-ready.json"));
+  assert.equal(plan.binDir, path.resolve("独立 构建/debug"));
+  assert.equal(plan.wasm, path.resolve("独立 构建/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm"));
+  for (const arg of ["dist/shell.debug.js", "apps/foundation/welcome.xml", "127.0.0.1:0", "127.0.0.1:8788"]) {
+    assert.ok(plan.bridgeArgs.includes(arg));
+  }
+  const settings = previewPlan(["--target=settings-redux", "--port", "9050", "--tls", "--no-watch"]);
+  assert.ok(settings.bridgeArgs.includes("redux"));
+  assert.ok(settings.bridgeArgs.includes("127.0.0.1:9050"));
+  assert.ok(settings.bridgeArgs.includes("--tls"));
+  assert.equal(settings.bridgeArgs.includes("--feed"), false);
+  assert.equal(settings.noWatch, true);
+});
+
+test("an installed shell never watches or substitutes development sources", () => {
+  const plan = previewPlan(["--installation", "signed package", "--publisher-key=publisher.pub"]);
+  assert.equal(plan.noWatch, true);
+  assert.ok(plan.bridgeArgs.includes("dist/shell.js"));
+  assert.ok(plan.bridgeArgs.includes("signed package"));
+  for (const args of [["--installation=x"], ["--publisher-key=y"], ["--port=65536"], ["--port="],
+    ["--target=../custom"], ["--target=solid", "--feed=feed.xml"], ["--hermes"], ["--unknown"]]) {
+    assert.throws(() => previewPlan(args));
+  }
+});
+
+test("external projects own their config, source and storage namespace", t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "Cavetto 项目 "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.throws(() => previewPlan(["--project", dir]), /cavetto.json/);
+  writeFileSync(path.join(dir, "cavetto.json"), "{}");
+  assert.equal(previewPlan(["--project=" + dir, "--no-watch"]).project, dir);
+  assert.throws(() => previewPlan(["--project", dir, "--project", dir]), /Duplicate/);
+  for (const option of ["--feed=x", "--target=solid", "--port=0", "--installation=x"]) {
+    assert.throws(() => previewPlan(["--project", dir, option]), /--project/);
+  }
+});
+
+test("cleanup is scoped to a verified session and process and preserves native ready data", t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto Web "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const native = path.join(root, "runtime-ready.json");
+  const web = path.join(root, "web-runtime-ready.json");
+  const record = { schema: "cavetto-runtime-ready/v1", pid: process.pid, session_id: "web" };
+  writeFileSync(native, "native session");
+  writeFileSync(web, JSON.stringify(record));
+  removeOwnedReady(web, "", process.pid);
+  removeOwnedReady(web, "obsolete", process.pid);
+  removeOwnedReady(web, "web", process.pid + 1);
+  assert.deepEqual(JSON.parse(readFileSync(web, "utf8")), record);
+  removeOwnedReady(web, "web", process.pid);
+  assert.equal(existsSync(web), false);
+  assert.equal(readFileSync(native, "utf8"), "native session");
+});

@@ -1,176 +1,233 @@
 #!/usr/bin/env node
-/**
- * One-command Web Preview & `cavetto-dev` CLI iteration launcher.
- * - Ensures `pkg/cavetto_gpui_web_host_bg.wasm` + debug JS bundles exist
- * - Starts `cavetto-web-bridge` publishing `.cavetto/runtime-ready.json`
- * - Watches `apps/`, `packages/ui-kit/`, `renderers/`, `shared/` to rebuild & trigger `cavetto-dev reload`
- */
-import { spawn, spawnSync } from "node:child_process";
+// @ts-check
+/** Build the Web Preview hosts, then supervise one isolated application session. */
+import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { createInterface } from "node:readline";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { parseArgs, promisify } from "node:util";
+import { acquire, alive, control, launchProject, projectLock, readInfo } from "./project-dev.mjs";
 
-const args = process.argv.slice(2);
-if (args.includes("--hermes") || args.includes("--rebuild-hermes-wasm")) {
-  throw Error("--hermes has been retired; Web Preview runs exclusively on SpiderMonkey WASI.");
-}
-const target = args.find(a => a.startsWith("--target="))?.slice(9) || "shell";
-const foundation = target === "shell";
-const feed = args.find(a => a.startsWith("--feed="))?.slice(7) || "apps/foundation/welcome.xml";
-const installation = args.find(a => a.startsWith("--installation="))?.slice("--installation=".length);
-const publisher = args.find(a => a.startsWith("--publisher-key="))?.slice("--publisher-key=".length);
-if (args.some(a => /^--(installation|publisher-key)(=|$)/.test(a)) && (!foundation || !installation || !publisher)) {
-  throw Error("Use --installation=DIR and --publisher-key=FILE together with the SpiderMonkey Foundation target");
-}
-const rebuildWasm = args.includes("--rebuild-wasm");
-const noWatch = !!installation || args.includes("--no-watch");
-const tls = args.includes("--tls");
-const framework = foundation ? "foundation" : target === "uikit-showcase" ? "uikit" : "solid";
-const bundlePath = installation ? "dist/shell.js" : `dist/${target}.debug.js`;
-const readyFile = path.resolve(".cavetto/runtime-ready.json");
+const execute = promisify(execFile);
+const debugBuild = ["tools/build.mjs", "--all", "--profile=debug"];
+const engine = "spidermonkey-worker";
+const suffix = process.platform === "win32" ? ".exe" : "";
 
-function runOrFail(cmd, cmdArgs, extraEnv = {}) {
-  const res = spawnSync(cmd, cmdArgs, {
-    stdio: "inherit",
-    env: { ...process.env, ...extraEnv },
+/** @param {string[]} args */
+export function previewPlan(args) {
+  if (args.includes("--hermes") || args.includes("--rebuild-hermes-wasm")) {
+    throw Error("Web Preview requires SpiderMonkey WASI. Remove the retired Hermes options.");
+  }
+  const { values, tokens } = parseArgs({
+    args, strict: true, allowPositionals: false, tokens: true,
+    options: {
+      target: { type: "string" }, project: { type: "string" }, feed: { type: "string" },
+      installation: { type: "string" }, "publisher-key": { type: "string" }, port: { type: "string" },
+      "rebuild-wasm": { type: "boolean" }, "no-watch": { type: "boolean" },
+      tls: { type: "boolean" }, spidermonkey: { type: "boolean" },
+    },
   });
-  if (res.status !== 0) {
-    throw new Error(`Command failed (${res.status}): ${cmd} ${cmdArgs.join(" ")}`);
+  const seen = new Set();
+  for (const option of tokens) {
+    if (option.kind !== "option") continue;
+    if (seen.has(option.name)) throw Error("Duplicate option --" + option.name);
+    seen.add(option.name);
   }
-}
-
-// 1. Build the GPUI module and SpiderMonkey WASI Worker.
-if (rebuildWasm || !fs.existsSync("pkg/cavetto_gpui_web_host_bg.wasm")) {
-  console.log("[Cavetto Web Preview] Building cavetto-gpui-web-host WASM...");
-  runOrFail("cargo", ["build", "-p", "cavetto-gpui-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
-  runOrFail("wasm-bindgen", [
-    "--target",
-    "web",
-    "--out-dir",
-    "pkg",
-    "target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm",
-  ]);
-}
-runOrFail("bash", ["tools/build-core-web.sh"]);
-
-// 2. Ensure debug JS bundles and source manifests exist
-if (!installation) {
-  console.log(`[Cavetto Web Preview] Building debug JS bundles (primary: ${target})...`);
-  runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
-}
-
-// 3. Ensure `cavetto-web-bridge` & `cavetto-dev` binaries exist
-const buildDir = path.join(process.env.CARGO_TARGET_DIR || "target", "debug");
-const ext = process.platform === "win32" ? ".exe" : "";
-const bridgeBin = path.join(buildDir, "cavetto-web-bridge" + ext);
-const cliBin = path.join(buildDir, "cavetto-dev" + ext);
-runOrFail("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge"]);
-runOrFail("cargo", ["build", "--locked", "-p", "cavetto-dev-cli"]);
-
-fs.mkdirSync(path.dirname(readyFile), { recursive: true });
-const bridgeArgs = [
-  "--bundle",
-  bundlePath,
-  "--framework",
-  framework,
-  ...(foundation ? ["--feed", feed, "--web-listen", "127.0.0.1:8788"] : []),
-  ...(installation ? ["--installation", installation, "--publisher-key", publisher] : []),
-  "--ready-file",
-  readyFile,
-];
-if (tls) bridgeArgs.push("--tls");
-
-console.log(`[Cavetto Web Preview] Starting ${bridgeBin} (${bundlePath})...`);
-const bridgeProc = spawn(bridgeBin, bridgeArgs, { stdio: ["ignore", "pipe", "inherit"] });
-
-let readyInfo = null;
-const output = createInterface({ input: bridgeProc.stdout });
-output.on("line", line => {
-  console.log(line);
-  if (line.startsWith("CAVETTO_WEB_BRIDGE_READY:")) {
-    readyInfo = JSON.parse(line.slice("CAVETTO_WEB_BRIDGE_READY:".length));
-    const expected = "spidermonkey-worker";
-    if (readyInfo.engine !== expected) {
-      console.error(`Expected ${expected}, connected to ${readyInfo.engine}`);
-      process.exitCode = 1;
-      bridgeProc.kill();
-      return;
-    }
-    console.log("");
-    console.log("=== Cavetto Web Preview Ready ===");
-    console.log(`Preview URL  : ${readyInfo.web_url}`);
-    console.log("SpiderMonkey WASI Worker");
-    console.log(`RPC Endpoint : ${readyInfo.rpc_endpoint}`);
-    console.log(`MCP URL      : ${readyInfo.mcp_url}`);
-    console.log(`Ready File   : ${readyFile}`);
-    console.log("CLI Examples :");
-    for (const command of ["wait --ready --after-frame-seq 0", "acquire", "observe", "app status", "debug targets", "capture --out results/preview.png", "mcp-stdio"]) {
-      console.log(`  ${cliBin} --target ${readyInfo.session_id} ${command}`);
-    }
-    console.log("=================================");
+  for (const [key, val] of Object.entries(values)) {
+    if (typeof val === "string" && !val.trim()) throw Error("Missing value for --" + key);
   }
-});
+  const options = {
+    tls: !!values.tls, noWatch: !!values["no-watch"], rebuildWasm: !!values["rebuild-wasm"],
+    binDir: path.resolve(process.env.CARGO_TARGET_DIR || "target", "debug"),
+    wasm: path.resolve(process.env.CARGO_TARGET_DIR || "target", "wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm"),
+  };
+  if (values.project) {
+    if (values.target || values.feed || values.installation || values["publisher-key"] || values.port) {
+      throw Error("--project uses its own manifest, sandbox and loopback port");
+    }
+    const project = fs.realpathSync(values.project);
+    if (!fs.existsSync(path.join(project, "cavetto.json"))) throw Error("Missing cavetto.json in " + project);
+    return { ...options, project };
+  }
+  const target = values.target || "shell";
+  if (!["shell", "uikit-showcase", "solid", "settings-solid", "settings-redux"].includes(target)) {
+    throw Error("Unknown standalone preview target " + target);
+  }
+  const foundation = target === "shell";
+  const installation = values.installation;
+  const publisher = values["publisher-key"];
+  if ((installation || publisher) && (!foundation || !installation || !publisher)) {
+    throw Error("Use --installation=DIR and --publisher-key=FILE together with the Foundation target");
+  }
+  if (values.feed && !foundation) throw Error("A feed requires the Foundation target");
+  const port = values.port ?? (foundation ? "8788" : "0");
+  if (!/^\d{1,5}$/.test(port) || Number(port) > 65535) throw Error("Expected a loopback port from 0 to 65535");
+  const framework = foundation ? "foundation" : target === "uikit-showcase" ? "uikit" : target === "settings-redux" ? "redux" : "solid";
+  const bundle = installation ? "dist/shell.js" : "dist/" + target + ".debug.js";
+  const ready = path.resolve(".cavetto/web-runtime-ready.json");
+  const bridgeArgs = [
+    "--bundle", bundle, "--framework", framework,
+    "--listen", "127.0.0.1:0", "--web-listen", "127.0.0.1:" + port, "--ready-file", ready,
+    ...(foundation ? ["--feed", values.feed ?? "apps/foundation/welcome.xml"] : []),
+    ...(installation && publisher ? ["--installation", installation, "--publisher-key", publisher] : []),
+    ...(values.tls ? ["--tls"] : []),
+  ];
+  return { ...options, noWatch: !!installation || options.noWatch, ready, bridgeArgs, installation };
+}
 
-let leaseAcquired = false;
-let reloadTimer = null;
-let rebuilding = false;
+/** @param {string} program @param {string[]} args */
+function run(program, args) {
+  const result = spawnSync(program, args, { stdio: "inherit" });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw Error(program + " failed (" + (result.signal || result.status) + ")");
+}
 
-function triggerRebuildAndReload(changedFile) {
-  if (rebuilding) return;
-  rebuilding = true;
+/** @param {ReturnType<typeof previewPlan>} plan */
+function prepare(plan) {
+  const python = process.platform === "win32" ? "python" : "python3";
+  run(python, ["tools/prepare_gpui_source.py", ...(!fs.existsSync(".zed-source/.git") ? ["--fetch"] : []), "--profile", "android"]);
+  const wasm = "pkg/cavetto_gpui_web_host_bg.wasm";
+  const verify = ["tools/verify-web-abi.mjs", "--wasm=" + wasm];
+  if (plan.rebuildWasm || !fs.existsSync(wasm) || !fs.existsSync("pkg/cavetto_gpui_web_host.js")
+    || spawnSync(process.execPath, verify).status !== 0) {
+    run("cargo", ["build", "--locked", "-p", "cavetto-gpui-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
+    run("wasm-bindgen", ["--target", "web", "--out-dir", "pkg", plan.wasm]);
+    run(process.execPath, verify);
+  }
+  run("bash", ["tools/build-core-web.sh"]);
+  run("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge",
+    "-p", "cavetto-dev-cli", "--bin", "cavetto-dev"]);
+}
+
+/** @param {string} ready @param {string} session @param {number | undefined} pid */
+export function removeOwnedReady(ready, session, pid) {
+  const current = readInfo(ready);
+  if (session && current?.pid === pid && current?.session_id === session) fs.unlinkSync(ready);
+}
+
+/** @param {Extract<ReturnType<typeof previewPlan>, {ready: string}>} plan */
+async function launchBundled(plan) {
+  const unlock = await projectLock(process.cwd(), "web", 0);
+  const bridge = path.join(plan.binDir, "cavetto-web-bridge" + suffix);
+  const cli = path.join(plan.binDir, "cavetto-dev" + suffix);
+  const abort = new AbortController();
+  /** @type {import("node:child_process").ChildProcess | undefined} */
+  let child;
+  /** @type {import("node:fs").FSWatcher[]} */
+  const watchers = [];
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  let session = "";
+  let pending = false;
+  let rebuilding = false;
+  const stop = () => {
+    abort.abort();
+    if (child && child.exitCode === null && child.signalCode === null) child.kill();
+  };
+  async function rebuild() {
+    if (rebuilding || !session || abort.signal.aborted) return;
+    rebuilding = true;
+    try {
+      while (pending && !abort.signal.aborted) {
+        pending = false;
+        await execute(process.execPath, debugBuild, { signal: abort.signal });
+        if (pending) continue;
+        if (readInfo(plan.ready)?.session_id !== session) throw Error("Web Preview session changed");
+        await acquire(cli, plan.ready, abort.signal);
+        const receipt = await control(cli, plan.ready, ["app", "reload"], abort.signal);
+        console.log("[preview:web] Reloaded", receipt?.new_generation || session);
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) console.error("[preview:web]", error instanceof Error ? error.message : "Reload failed");
+    } finally {
+      rebuilding = false;
+      if (pending && !abort.signal.aborted) void rebuild();
+    }
+  }
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
   try {
-    console.log(`[preview:web] Change detected (${changedFile}); rebuilding JS bundles...`);
-    runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
-    if (readyInfo) {
-      const call = (...args) => spawnSync(cliBin, ["--target", readyInfo.session_id, ...args], { encoding: "utf8" });
-      if (!leaseAcquired) leaseAcquired = call("acquire").status === 0;
-      let rel = call("app", "reload");
-      if (rel.status !== 0) {
-        leaseAcquired = call("acquire").status === 0;
-        if (leaseAcquired) rel = call("app", "reload");
-      }
-      if (rel.status === 0) {
-        const parsed = JSON.parse(rel.stdout);
-        console.log(`[preview:web] Reloaded -> ${parsed?.data?.new_generation || "ok"} (rev ${parsed?.data?.scene_revision})`);
-      } else {
-        console.warn(`[preview:web] CLI reload skipped/failed: ${rel.stderr || rel.stdout}`);
-      }
-    }
-  } catch (err) {
-    console.error(`[preview:web] Rebuild failed: ${err.message}`);
-  } finally {
-    rebuilding = false;
-  }
-}
-
-const watchers = [];
-if (!noWatch) {
-  for (const dir of ["apps", "packages/ui-kit", "renderers", "shared"]) {
-    if (!fs.existsSync(dir)) continue;
-    const w = fs.watch(dir, { recursive: true }, (_ev, filename) => {
-      if (!filename) return;
-      clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => triggerRebuildAndReload(path.join(dir, String(filename))), 150);
+    const previous = readInfo(plan.ready);
+    if (previous && alive(previous.pid)) throw Error("Already running: " + plan.ready);
+    if (previous) fs.unlinkSync(plan.ready);
+    if (!plan.installation) run(process.execPath, debugBuild);
+    const proc = spawn(bridge, plan.bridgeArgs, { stdio: ["ignore", "pipe", "inherit"] });
+    child = proc;
+    const prefix = "CAVETTO_WEB_BRIDGE_READY:";
+    const lines = createInterface({ input: proc.stdout });
+    await new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => {
+        stop();
+        reject(Error("Web Preview did not publish its ready file"));
+      }, 60_000);
+      proc.once("error", error => { clearTimeout(deadline); reject(error); });
+      proc.once("close", (code, signal) => {
+        clearTimeout(deadline);
+        if (abort.signal.aborted || (code === 0 && session)) resolve(undefined);
+        else reject(Error("Web Preview exited (" + (signal || code) + ")"));
+      });
+      lines.on("line", line => {
+        if (!line.startsWith(prefix)) return console.log(line);
+        try {
+          const info = JSON.parse(line.slice(prefix.length));
+          const record = readInfo(plan.ready);
+          if (info.engine !== engine || !record || record.session_id !== info.session_id || record.pid !== proc.pid) {
+            throw Error("Unexpected Web Preview connection");
+          }
+          session = record.session_id;
+          clearTimeout(deadline);
+          console.log(line);
+          console.log("Web Preview", info.web_url);
+          console.log("Ready file", plan.ready);
+          for (const command of ["wait --ready --after-frame-seq 0", "acquire", "app status", "debug targets", "mcp-stdio"]) {
+            console.log(JSON.stringify(cli), "--ready-file", JSON.stringify(plan.ready), command);
+          }
+          if (!plan.noWatch) {
+            for (const dir of ["apps", "packages/ui-kit", "renderers", "shared"]) {
+              if (!fs.existsSync(dir)) continue;
+              watchers.push(fs.watch(dir, { recursive: true }, () => {
+                pending = true;
+                clearTimeout(timer);
+                timer = setTimeout(() => void rebuild(), 175);
+              }));
+            }
+          }
+        } catch (error) {
+          stop();
+          reject(error);
+        }
+      });
     });
-    watchers.push(w);
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    clearTimeout(timer);
+    for (const watcher of watchers) watcher.close();
+    stop();
+    try {
+      removeOwnedReady(plan.ready, session, child?.pid);
+    } finally {
+      unlock();
+    }
   }
 }
 
-function cleanup() {
-  for (const w of watchers) w.close();
-  if (fs.existsSync(readyFile)) {
-    try { fs.unlinkSync(readyFile); } catch {}
+/** @param {string[]} args */
+async function main(args) {
+  const plan = previewPlan(args);
+  prepare(plan);
+  if ("project" in plan) {
+    await launchProject({ project: plan.project, web: true, binDir: plan.binDir, webRoot: process.cwd(),
+      noWatch: plan.noWatch, tls: plan.tls });
+  } else {
+    await launchBundled(plan);
   }
-  if (!bridgeProc.killed) bridgeProc.kill("SIGTERM");
-  process.exit(0);
 }
 
-process.on("SIGINT", cleanup);
-process.on("SIGTERM", cleanup);
-bridgeProc.on("exit", (code) => {
-  for (const w of watchers) w.close();
-  if (fs.existsSync(readyFile)) {
-    try { fs.unlinkSync(readyFile); } catch {}
-  }
-  process.exit(process.exitCode || code || 0);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error("[preview:web]", error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}
