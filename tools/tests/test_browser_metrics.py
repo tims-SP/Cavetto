@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,13 +36,21 @@ class TestBrowserMetrics(unittest.TestCase):
         self.assertGreaterEqual(tree, own)
 
     def test_median_is_stable_across_samples(self):
-        samples = [
-            browser_metrics.process_tree_rss_kib(os.getpid()) for _ in range(3)
-        ]
-        median = browser_metrics.median_tree_rss_kib(os.getpid(), samples=3, interval_s=0.0)
-        self.assertIsNotNone(median)
-        self.assertLessEqual(min(samples), median)
-        self.assertLessEqual(median, max(samples))
+        # Reading /proc can itself change RSS. Compare against the same live
+        # observations that went into the median, not a separate earlier batch.
+        samples = []
+        read_rss = browser_metrics.process_tree_rss_kib
+
+        def observe(pid):
+            value = read_rss(pid)
+            self.assertIsNotNone(value)
+            samples.append(value)
+            return value
+
+        with patch.object(browser_metrics, "process_tree_rss_kib", observe):
+            median = browser_metrics.median_tree_rss_kib(os.getpid(), samples=3, interval_s=0.0)
+        self.assertEqual(len(samples), 3)
+        self.assertEqual(median, sorted(samples)[1])
 
     def test_missing_pid_returns_none(self):
         self.assertIsNone(browser_metrics.process_rss_kib(2**31 - 1))
