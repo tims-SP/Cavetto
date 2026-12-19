@@ -72,11 +72,24 @@ fn rune_keyboard_and_ime_reach_scene_listeners() {
     let (mut rt, sink) = runtime();
     key(&mut rt, Key::Tab);
     assert_eq!(rt.state.inputs.focused, Some(2));
+    let editor = |rt: &Runtime<RuneView>| {
+        rt.elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some(node_key(1, 2).as_str()))
+            .unwrap()
+    };
+    let field = editor(&rt);
+    assert_eq!(field.role, "textbox");
+    assert!(field.focused && field.focus_visible);
+    assert_eq!(field.accessible_name.as_deref(), Some("Title"));
     rt.ime(Ime::Preedit("nihao".into(), None, Vec::new()));
     rt.frame(1. / 60.);
     assert!(sink.0.lock().is_empty());
+    assert!(editor(&rt).preedit_range.is_some());
     rt.ime(Ime::Commit("你好".into()));
     rt.frame(1. / 60.);
+    assert!(editor(&rt).preedit_range.is_none());
+    assert_eq!(editor(&rt).text.as_deref(), Some("你好"));
     rt.paste("一\r\n行");
     rt.frame(1. / 60.);
     key(&mut rt, Key::Enter);
