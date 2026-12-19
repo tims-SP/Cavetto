@@ -1514,7 +1514,19 @@ async fn handle_web_conn(
     if method == "GET" && path_only == "/bridge/preview-inspector" {
         rt_core.sync_host_debugger_pause();
         let s = rt_core.session_snapshot();
-        let (scene, bounds, focused, fseq, gen_num, active_pause, host_errors, telemetry_count, motion_snap) = {
+        let (
+            scene,
+            bounds,
+            focused,
+            fseq,
+            gen_num,
+            active_pause,
+            host_errors,
+            telemetry_count,
+            motion_snap,
+            monotonic_ns,
+            cross_origin_isolated,
+        ) = {
             let g = shared.0.lock();
             (
                 g.scene.clone(),
@@ -1526,6 +1538,8 @@ async fn handle_web_conn(
                 g.host_errors.iter().cloned().collect::<Vec<_>>(),
                 g.telemetry_count,
                 g.latest_motion_snapshot.clone(),
+                g.started_at.elapsed().as_nanos() as u64,
+                g.browser_reports["crossOriginIsolated"].as_bool(),
             )
         };
         let gen_str = format!("gen-{gen_num}");
@@ -1533,11 +1547,11 @@ async fn handle_web_conn(
             .to_gcp_snapshot(
                 &s.app_id,
                 &format!("{}:{}", s.runtime_process_instance_id, gen_str),
-                "main-window",
+                "web-main",
                 "web-main",
                 "stream-web",
-                fseq.max(1),
-                fseq.saturating_mul(1000),
+                fseq,
+                monotonic_ns,
                 &bounds,
                 focused,
             )
@@ -1589,7 +1603,7 @@ async fn handle_web_conn(
             "ok": true,
             "readOnly": true,
             "engine": WORKER_ENGINE,
-            "crossOriginIsolated": true,
+            "crossOriginIsolated": cross_origin_isolated,
             "telemetryCount": telemetry_count,
             "generationId": gen_str,
             "sceneRevision": scene.revision(),

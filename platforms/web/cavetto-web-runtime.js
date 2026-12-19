@@ -284,6 +284,8 @@ let activeBundlePath = bundleUrl;
 let inspectorOpen = false;
 let inspectorTab = "tree";
 let inspectorTimer = null;
+let inspectorRequest = null;
+const inspectorNodes = new Map();
 let latestInspectorData = null;
 let selectedNodeId = null;
 let hoveredNodeId = null;
@@ -542,6 +544,9 @@ function updatePreviewHud(snapOverride = null) {
     }
     const genEl = document.getElementById("cavetto-hud-gen");
     if (genEl) genEl.textContent = gen;
+    const rendererEl = document.getElementById("cavetto-hud-renderer");
+    const renderer = activeRenderer();
+    if (rendererEl) rendererEl.textContent = renderer ? (renderer === "cpu" ? "Rune · CPU" : "Rune · WebGPU") : "Waiting for frame";
     const revEl = document.getElementById("cavetto-hud-rev");
     if (revEl) revEl.textContent = String(rev);
     const frameEl = document.getElementById("cavetto-hud-frame");
@@ -549,15 +554,27 @@ function updatePreviewHud(snapOverride = null) {
   } catch (_e) {}
 }
 
-function collectNodesMap(node, out = new Map()) {
-  if (!node || typeof node !== "object") return out;
-  if (node.scene_node_id !== null && node.scene_node_id !== undefined) {
-    out.set(Number(node.scene_node_id), node);
-  }
-  if (Array.isArray(node.children)) {
-    for (const c of node.children) collectNodesMap(c, out);
-  }
-  return out;
+// GCP id is the public name. Geometry is keyed by the numeric scene id in
+// the revision-scoped GCP instanceId, even for mounted provider surfaces.
+function inspectorNodeId(node, revision) {
+  const match = /^scene:(\d+):rev:(\d+)$/.exec(node?.instanceId);
+  if (!match || Number(match[2]) !== revision) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+function collectNodes(node, revision) {
+  if (!node) return;
+  const id = inspectorNodeId(node, revision);
+  if (id !== null) inspectorNodes.set(id, node);
+  for (const child of node.children || []) collectNodes(child, revision);
+}
+
+function clearInspector() {
+  hoveredNodeId = selectedNodeId = latestInspectorData = null;
+  collapsedNodeIds.clear();
+  inspectorNodes.clear();
+  updateBoundsOverlay();
 }
 
 function updateBoundsOverlay() {
@@ -584,21 +601,25 @@ function updateBoundsOverlay() {
   overlay.style.width = `${Math.max(2, Number(b.width || 0))}px`;
   overlay.style.height = `${Math.max(2, Number(b.height || 0))}px`;
 
-  const nodeMap = collectNodesMap(latestInspectorData.gcp?.root);
-  const node = nodeMap.get(Number(targetId));
+  const node = inspectorNodes.get(targetId);
   const idTag = node?.id ? `#${node.id}` : `node:${targetId}`;
   const roleTag = node?.role || node?.kind || "node";
   label.textContent = `${idTag} · ${roleTag} · [${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}×${Math.round(b.height)}]`;
 }
 
-function renderInspectorTreeNode(node, depth, container, nodeMap) {
+function renderInspectorTreeNode(node, depth, container) {
   if (!node) return;
-  const sid = Number(node.scene_node_id);
+  const sid = inspectorNodeId(node, latestInspectorData.sceneRevision);
+  if (sid === null) return;
   const children = Array.isArray(node.children) ? node.children : [];
   const collapsed = collapsedNodeIds.has(sid);
 
-  const row = document.createElement("div");
+  const row = document.createElement("button");
+  row.type = "button";
+  row.dataset.nodeId = String(sid);
   row.className = "cavetto-tree-row";
+  row.setAttribute("aria-pressed", String(selectedNodeId === sid));
+  if (children.length) row.setAttribute("aria-expanded", String(!collapsed));
   if (selectedNodeId === sid) row.classList.add("selected");
   row.style.paddingLeft = `${depth * 12 + 4}px`;
 
@@ -623,7 +644,7 @@ function renderInspectorTreeNode(node, depth, container, nodeMap) {
       if (collapsed) collapsedNodeIds.delete(sid);
       else collapsedNodeIds.add(sid);
     }
-    selectedNodeId = sid;
+    selectedNodeId = !children.length && selectedNodeId === sid ? null : sid;
     updateBoundsOverlay();
     renderInspectorBody();
   });
@@ -631,7 +652,7 @@ function renderInspectorTreeNode(node, depth, container, nodeMap) {
 
   if (!collapsed) {
     for (const c of children) {
-      renderInspectorTreeNode(c, depth + 1, container, nodeMap);
+      renderInspectorTreeNode(c, depth + 1, container);
     }
   }
 }
@@ -639,7 +660,9 @@ function renderInspectorTreeNode(node, depth, container, nodeMap) {
 function renderInspectorBody() {
   const body = document.getElementById("cavetto-insp-body");
   if (!body) return;
-  body.innerHTML = "";
+  const focusedId = body.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
+  const scroll = body.scrollTop;
+  body.replaceChildren();
   const data = latestInspectorData;
   if (!data) {
     const empty = document.createElement("div");
@@ -659,17 +682,16 @@ function renderInspectorBody() {
       return;
     }
     const treeWrap = document.createElement("div");
-    const nodeMap = collectNodesMap(root);
-    renderInspectorTreeNode(root, 0, treeWrap, nodeMap);
+    renderInspectorTreeNode(root, 0, treeWrap);
     body.appendChild(treeWrap);
 
-    if (selectedNodeId !== null && selectedNodeId !== undefined && nodeMap.has(selectedNodeId)) {
-      const sel = nodeMap.get(selectedNodeId);
+    if (selectedNodeId !== null && selectedNodeId !== undefined && inspectorNodes.has(selectedNodeId)) {
+      const sel = inspectorNodes.get(selectedNodeId);
       const card = document.createElement("div");
       card.className = "cavetto-insp-card";
       card.textContent = JSON.stringify(
         {
-          scene_node_id: sel.scene_node_id,
+          scene_node_id: selectedNodeId,
           id: sel.id,
           role: sel.role,
           name: sel.name,
@@ -682,6 +704,10 @@ function renderInspectorBody() {
         2
       );
       body.appendChild(card);
+    }
+    body.scrollTop = scroll;
+    if (focusedId) {
+      treeWrap.querySelector(`[data-node-id="${focusedId}"]`)?.focus({preventScroll:true});
     }
     return;
   }
@@ -812,15 +838,30 @@ function renderInspectorBody() {
 }
 
 async function refreshPreviewInspector() {
-  const r = await previewRequest("/bridge/preview-inspector");
-  if (!r.ok) return;
-  latestInspectorData = await r.json();
-  if (Array.isArray(latestInspectorData.hostErrors) && latestInspectorData.hostErrors.length > 0) {
-    allHostErrors = latestInspectorData.hostErrors;
-  }
-  updateBoundsOverlay();
-  if (inspectorOpen) {
-    renderInspectorBody();
+  if (!inspectorOpen || inspectorRequest) return;
+  const request = inspectorRequest = new AbortController();
+  try {
+    const response = await previewRequest("/bridge/preview-inspector", {signal:request.signal,cache:"no-store"});
+    if (!response.ok) throw new Error(`Inspector HTTP ${response.status}`);
+    const data = await response.json();
+    if (!inspectorOpen || request.signal.aborted) return;
+    const changed = data.generationId !== latestInspectorData?.generationId ||
+                    data.sceneRevision !== latestInspectorData?.sceneRevision;
+    if (changed) {
+      clearInspector();
+      collectNodes(data.gcp?.root, data.sceneRevision);
+    }
+    latestInspectorData = data;
+    if (Array.isArray(data.hostErrors)) allHostErrors = data.hostErrors;
+    updateBoundsOverlay();
+    if (changed || inspectorTab !== "tree") renderInspectorBody();
+  } catch (error) {
+    if (!request.signal.aborted) {
+      clearInspector();
+      document.getElementById("cavetto-insp-body").textContent = `Inspector unavailable. Retrying… ${error.message}`;
+    }
+  } finally {
+    if (inspectorRequest === request) inspectorRequest = null;
   }
 }
 
@@ -883,6 +924,7 @@ function initPreviewHud() {
       drawer.classList.toggle("open", inspectorOpen);
       inspBtn.classList.toggle("active", inspectorOpen);
       if (inspectorOpen) {
+        renderInspectorBody();
         refreshPreviewInspector().catch(() => {});
         if (!inspectorTimer) {
           inspectorTimer = setInterval(() => {
@@ -890,9 +932,12 @@ function initPreviewHud() {
           }, 450);
         }
       } else {
-        hoveredNodeId = null;
-        selectedNodeId = null;
-        updateBoundsOverlay();
+        clearInterval(inspectorTimer);
+        inspectorTimer = null;
+        inspectorRequest?.abort();
+        inspectorRequest = null;
+        clearInspector();
+        document.getElementById("cavetto-insp-body").replaceChildren();
       }
     });
   }
@@ -911,6 +956,7 @@ function initPreviewHud() {
       inspectorTab = btn.getAttribute("data-tab") || "tree";
       document.querySelectorAll(".cavetto-insp-tab").forEach((b) => {
         b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
       });
       renderInspectorBody();
     });
@@ -967,6 +1013,7 @@ function initPreviewHud() {
     const rect = canvas.getBoundingClientRect();
     const x = ev.clientX - rect.left;
     const y = ev.clientY - rect.top;
+    if (ev.target !== canvas) return;
     if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
       if (hoveredNodeId !== null && hoveredNodeId !== undefined) {
         hoveredNodeId = null;
@@ -1064,7 +1111,7 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
     };
   }
   latestBrowserReports.framesPainted = (latestBrowserReports.framesPainted || 0) + 1;
-  updatePreviewHud();
+  updatePreviewHud({sceneRevision:latestPaintedRev, frameSeq:latestFrameSeq});
   flushTelemetrySoon();
 };
 
@@ -1881,7 +1928,7 @@ async function main() {
     dirtyBrowserReports = true;
     flushTelemetrySoon();
   });
-  document.addEventListener("runepanic", ({detail}) => {
+  window.addEventListener("runepanic", ({detail}) => {
     const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
     const record = {source:"rune", message, timestampMs:Date.now()};
     pendingHostErrors.push(record);

@@ -73,8 +73,30 @@ def drive(options, browser, *, host, cli, boots, **_):
             const reload = await fetch("/bridge/reload", {
                 method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"
             });
-            return [reload.status, (await fetch("/bridge/poll")).status];
-        }""") == [403, 403]
+            return [reload.status, (await fetch("/bridge/poll")).status,
+                    (await fetch("/bridge/preview-inspector")).status];
+        }""") == [403, 403, 403]
+        # A GCP public id and a geometry key are different. Check that a real
+        # keyboard selection in the Inspector finds the same painted bounds.
+        inspector = canvas.page.locator("#cavetto-hud-inspector-btn")
+        inspector.click()
+        row = canvas.page.locator(".cavetto-tree-row").filter(has_text="#nav-apps")
+        row.wait_for(state="visible", timeout=15000)
+        row.focus()
+        canvas.page.keyboard.press("Enter")
+        overlay = canvas.page.locator("#cavetto-bounds-overlay.selected")
+        overlay.wait_for(state="visible", timeout=3000)
+        assert "#nav-apps " in overlay.inner_text()
+        assert row.get_attribute("aria-pressed") == "true"
+        assert row.evaluate("(element) => element === document.activeElement")
+        box = overlay.bounding_box()
+        for field in ("x", "y", "width", "height"):
+            assert abs(box[field] - buttons[1][field]) < 1, (box, buttons[1])
+        canvas.snapshot("inspector")
+        canvas.page.keyboard.press("Escape")
+        assert inspector.get_attribute("aria-expanded") == "false"
+        assert inspector.evaluate("(element) => element === document.activeElement")
+        assert not overlay.is_visible()
 
     with host():
         check_boot()
