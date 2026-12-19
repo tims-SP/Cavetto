@@ -941,6 +941,7 @@ dependencies = [
 name = "cavetto-capability-gateway"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "cavetto-evidence-store",
  "cavetto-platform-core",
  "chrono",

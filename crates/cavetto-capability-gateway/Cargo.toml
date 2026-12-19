@@ -14,6 +14,7 @@ specs = ["docs/specs/capability-and-platform.md"]
 contracts = ["CTR-PLATFORM-NATIVE-API", "CTR-NETWORK-GATEWAY", "CTR-PLATFORM-INTEGRATION-ARCH"]
 concepts = ["CON-APP-GATEWAY", "CON-NETWORK-GATEWAY", "CON-PLATFORM-CORE"]
 [features]
+linux-file-portal = ["dep:ashpd"]
 linux-secret-service = ["dep:oo7", "dep:sha2"]
 
 [dependencies]
@@ -31,6 +32,8 @@ url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Share the desktop's XDG portal client without pulling it into other hosts.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "open_uri"], optional = true }
 # Share the desktop's locked Secret Service client. Only its public D-Bus API is used.
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", version = "0.6", default-features = false, features = ["async-std", "native_crypto"], optional = true }
 sha2 = { version = "0.10", optional = true }

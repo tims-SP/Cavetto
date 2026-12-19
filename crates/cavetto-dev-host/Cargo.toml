@@ -51,7 +51,7 @@ uuid = { version = "1", features = ["v4"] }
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer", features = ["headless-capture"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-cavetto-capability-gateway = { path = "../cavetto-capability-gateway", features = ["linux-secret-service"] }
+cavetto-capability-gateway = { path = "../cavetto-capability-gateway", features = ["linux-secret-service", "linux-file-portal"] }
 
 [dev-dependencies]
 cavetto-foundation-app = { package = "cavetto-foundation", path = "../../apps/foundation" }
