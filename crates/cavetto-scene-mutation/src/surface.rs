@@ -75,6 +75,9 @@ impl Scene {
                     return Err("invalid or repeated provider node ID".into());
                 }
                 node.id = prefix | local;
+                if let Some(binding) = provider.data.input_bindings.get(&local) {
+                    result.input_bindings.insert(node.id, binding.clone());
+                }
                 node.parent = match node.parent {
                     Some(id) if id == root => Some(slot),
                     Some(id) => Some(prefix | id),

@@ -381,6 +381,20 @@ pub fn usable_reader(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool 
 
 /// Sink used by any UI backend to deliver captured event chains back into the active app runtime.
 pub trait UiEventSink: Send + Sync {
+    /// Deliver a physical UI event with its immutable rendering snapshot.
+    /// RPC and replay stay on the exact-revision path below.
+    ///
+    /// # Errors
+    /// Fails if the event can no longer be accepted by the runtime queue.
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        _origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        self.dispatch_events(generation, events, None)
+    }
+
     fn dispatch_events(
         &self,
         generation: u64,

@@ -1,0 +1,244 @@
+//! Continue a native text edit when an earlier key advanced the displayed scene.
+//! Revision checks on RPC, snapshots and recorded input remain exact.
+
+use super::{
+    contract::{extract_public_id, EventPhase, HostEvent},
+    Scene,
+};
+use serde_json::Value;
+use std::sync::Arc;
+
+impl Scene {
+    /// Whether a field is still connected to the exact same input listener.
+    /// Numeric node IDs may be reused across mounts or after a rebind.
+    pub fn same_input_binding(&self, other: &Self, id: u64) -> bool {
+        Arc::ptr_eq(&self.data.producer, &other.data.producer)
+            && self
+                .data
+                .input_bindings
+                .get(&id)
+                .zip(other.data.input_bindings.get(&id))
+                .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    /// Update an intact local edit chain to this revision only while it still
+    /// addresses the same mounted field and listeners. No other event may move.
+    /// Callers must also reject a changed host generation before dispatching.
+    pub fn accept_local_edit(&self, origin: &Self, events: &mut [HostEvent]) -> bool {
+        let Some(first) = events.first() else {
+            return false;
+        };
+        if origin.same_snapshot(self) {
+            return events.iter().all(|e| e.scene_revision == self.revision());
+        }
+        let Some(text) = first.text.as_deref() else {
+            return false;
+        };
+        let Some(epoch) = first.input_epoch else {
+            return false;
+        };
+        let id = first.target_node_id;
+        let Some(field) = self.node(id) else {
+            return false;
+        };
+        if origin.revision() >= self.revision()
+            || !Arc::ptr_eq(&self.data.producer, &origin.data.producer)
+            || !matches!(field.name.as_str(), "input" | "textarea")
+            || first.phase != EventPhase::Target
+            || epoch
+                <= field
+                    .attrs
+                    .get("inputEpoch")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            || ["disabled", "readOnly", "readonly"].iter().any(|k| {
+                field
+                    .attrs
+                    .get(*k)
+                    .is_some_and(|v| v == true || v == "true")
+            })
+        {
+            return false;
+        }
+        let mut cursor = Some(id);
+        let mut route = events.iter();
+        while let Some(node_id) = cursor {
+            let (Some(before), Some(now)) = (origin.node(node_id), self.node(node_id)) else {
+                return false;
+            };
+            let public = extract_public_id(&now.attrs);
+            if before.parent != now.parent
+                || before.kind != now.kind
+                || before.name != now.name
+                || extract_public_id(&before.attrs) != public
+                || before.listeners.get("input") != now.listeners.get("input")
+            {
+                return false;
+            }
+            if now.listeners.get("input").is_some_and(|r| r.enabled) {
+                let Some(event) = route.next() else {
+                    return false;
+                };
+                let expected_phase = if node_id == id {
+                    EventPhase::Target
+                } else {
+                    EventPhase::Bubble
+                };
+                if !self.same_input_binding(origin, node_id)
+                    || event.scene_revision != origin.revision()
+                    || event.target_node_id != node_id
+                    || event.public_id != public
+                    || event.event_type != "input"
+                    || event.phase != expected_phase
+                    || event.window_id != first.window_id
+                    || event.input_epoch != Some(epoch)
+                    || event.text.as_deref() != Some(text)
+                    || event.value.as_ref().and_then(Value::as_str) != Some(text)
+                {
+                    return false;
+                }
+            }
+            cursor = now.parent;
+        }
+        if route.next().is_some() {
+            return false;
+        }
+        for event in events {
+            event.scene_revision = self.revision();
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_backend::build_dispatch_chain;
+    use serde_json::json;
+
+    fn form() -> Scene {
+        let mut s = Scene::default();
+        s.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["event", 2, "input", true]),
+            json!(["create", 3, "element", "input", ""]),
+            json!(["attr", 3, "id", "field"]),
+            json!(["event", 3, "input", true]),
+            json!(["insert", 2, 3, null]),
+        ])
+        .unwrap();
+        s
+    }
+
+    fn edit(scene: &Scene, id: u64) -> Vec<HostEvent> {
+        build_dispatch_chain(
+            scene,
+            id,
+            "input",
+            "main",
+            None,
+            None,
+            Some("笔记23".into()),
+            Some(json!("笔记23")),
+            None,
+            8,
+            &mut 0,
+            Some(3),
+            false,
+            10,
+        )
+    }
+
+    #[test]
+    fn complete_queued_edits_can_follow_an_earlier_acknowledgement() {
+        let origin = form();
+        let mut next = origin.clone();
+        let mut chain = edit(&origin, 3);
+        assert_eq!(chain.len(), 2);
+        next.apply_batch(&[
+            json!(["attr", 3, "value", "笔记2"]),
+            json!(["attr", 3, "inputEpoch", 2]),
+        ])
+        .unwrap();
+        assert!(next.accept_local_edit(&origin, &mut chain));
+        assert!(chain
+            .iter()
+            .all(|event| event.scene_revision == next.revision()));
+        assert_eq!(chain[0].text.as_deref(), Some("笔记23"));
+        next.apply_batch(&[json!(["attr", 3, "inputEpoch", 3])])
+            .unwrap();
+        assert!(!next.accept_local_edit(&origin, &mut edit(&origin, 3)));
+    }
+
+    #[test]
+    fn a_new_target_listener_or_ancestor_cannot_receive_an_older_edit() {
+        let original = form();
+        for changes in [
+            vec![
+                json!(["event", 3, "input", false]),
+                json!(["event", 3, "input", true]),
+            ],
+            vec![json!(["event", 2, "input", true])],
+            vec![json!(["attr", 3, "disabled", true])],
+            vec![json!(["attr", 3, "readOnly", true])],
+            vec![json!(["attr", 2, "id", "other-parent"])],
+            vec![json!(["attr", 3, "id", "other"])],
+            vec![json!(["insert", 1, 3, null])],
+        ] {
+            let mut new = original.clone();
+            new.apply_batch(&changes).unwrap();
+            let mut chain = edit(&original, 3);
+            assert!(!new.accept_local_edit(&original, &mut chain), "{changes:?}");
+            assert!(chain
+                .iter()
+                .all(|e| e.scene_revision == original.revision()));
+        }
+        let mut replacement = form();
+        replacement
+            .apply_batch(&[json!(["attr", 3, "value", "new instance"])])
+            .unwrap();
+        assert!(!replacement.accept_local_edit(&original, &mut edit(&original, 3)));
+    }
+
+    #[test]
+    fn only_a_complete_matching_input_chain_can_be_rebased() {
+        let original = form();
+        let mut next = original.clone();
+        next.apply_batch(&[json!(["attr", 3, "value", "笔记"])])
+            .unwrap();
+        let mut events = edit(&original, 3);
+        events[0].event_type = "click".into();
+        assert!(!next.accept_local_edit(&original, &mut events));
+        let mut events = edit(&original, 3);
+        events[1].value = Some(json!("other"));
+        assert!(!next.accept_local_edit(&original, &mut events));
+        let mut events = edit(&original, 3);
+        events.pop();
+        assert!(!next.accept_local_edit(&original, &mut events));
+    }
+
+    #[test]
+    fn replacing_a_mounted_provider_retires_its_queued_edits() {
+        let mut shell = Scene::default();
+        shell
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "column", ""]),
+                json!(["attr", 2, "id", "slot"]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let provider = form();
+        let first = shell.mount_surfaces(&[("slot", &provider, 1)], 10).unwrap();
+        let id = (1 << 32) | 3;
+        let same = shell.mount_surfaces(&[("slot", &provider, 1)], 11).unwrap();
+        let replaced = shell.mount_surfaces(&[("slot", &form(), 1)], 11).unwrap();
+        assert!(same.same_input_binding(&first, id));
+        assert!(!same.same_input_binding(&first, 1));
+        assert!(!replaced.same_input_binding(&first, id));
+        assert!(same.accept_local_edit(&first, &mut edit(&first, id)));
+        assert!(!replaced.accept_local_edit(&first, &mut edit(&first, id)));
+    }
+}

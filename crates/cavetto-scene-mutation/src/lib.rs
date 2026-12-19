@@ -1,9 +1,10 @@
 //! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md, docs/specs/gpui-backend.md (CON-PRESENTATION-MOUNT, CON-SCENE-MUTATION, CON-GCP-SEMANTICS, CTR-APP-ECOSYSTEM-ARCH, CTR-HOST-CONTRACT-0.1)
-//! Strongly-typed host scene mutation protocol shared across Hermes/JSI and Web bridges.
+//! Strongly-typed host scene mutation protocol shared across native and Web bridges.
 //! Decodes both the compact positional JSON array wire format used by `shared/scene.js`
 //! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects
 //! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
 pub mod contract;
+mod edit;
 mod surface;
 pub mod ui_backend;
 pub use surface::WebSurfaces;
@@ -309,6 +310,10 @@ pub struct Scene {
 
 #[derive(Clone, Debug, Default)]
 struct SceneData {
+    // Host-private identity survives immutable revisions and surface projection
+    // but never crosses serialization or a fresh producer/listener registration.
+    producer: Arc<()>,
+    input_bindings: BTreeMap<u64, Arc<()>>,
     nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
@@ -409,6 +414,7 @@ impl SceneData {
         let mut stack = vec![root_id];
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.remove(&id) {
+                self.input_bindings.remove(&id);
                 for &child in &node.children {
                     if self.nodes.get(&child).is_some_and(|c| c.parent == Some(id)) {
                         stack.push(child);
@@ -447,6 +453,22 @@ impl SceneData {
     }
 
     fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
+        match mutation {
+            Mutation::Event { id, event, enabled }
+            | Mutation::EventV2 { id, event, enabled, .. } if event == "input" => {
+                if *enabled {
+                    self.input_bindings.insert(*id, Arc::new(()));
+                } else {
+                    self.input_bindings.remove(id);
+                }
+            }
+            Mutation::Remove { id, .. } | Mutation::Insert { id, .. } => {
+                if let Some(binding) = self.input_bindings.get_mut(id) {
+                    *binding = Arc::new(());
+                }
+            }
+            _ => {}
+        }
         match mutation {
             Mutation::Create {
                 id,

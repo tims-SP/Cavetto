@@ -711,6 +711,8 @@ impl gpui::Render for RootHostView {
         let render_rev = scene.revision();
         let scene_painted = scene.clone();
         let sink = self.event_sink.clone();
+        let input_scene = scene.clone();
+        let input_shared = self.shared.clone();
         let capture = self.active_capture.clone();
         let dispatcher: EventDispatcherFn = Rc::new(move |chain| {
             let mut cap_guard = capture.borrow_mut();
@@ -727,7 +729,9 @@ impl gpui::Render for RootHostView {
                     .get_or_insert_with(|| (sink.clone(), render_gen, Vec::new()));
                 batch.2.extend(chain);
             } else {
-                let _ = sink.dispatch_events(render_gen, chain, None);
+                if sink.dispatch_native_events(render_gen, &input_scene, chain).is_err() {
+                    input_shared.0.lock().failed_dispatches += 1;
+                }
             }
         });
 
