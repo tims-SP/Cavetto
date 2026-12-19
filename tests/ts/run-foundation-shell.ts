@@ -193,6 +193,30 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains("No matching apps."));
   enter("apps", { managerAvailable: false, installed: [] });
   act("apps-manage", null);
+  const links = [
+    { capability: "collect", caller: "feed-reader", provider: "staging-board", version: 1, allowed: true },
+    { capability: "save", caller: "staging-board", provider: "file-manager", version: 1, allowed: false },
+  ];
+  const grants = (available: boolean, confirming = false, unreadable = false) => {
+    enter("apps", { access: { available, unreadable, links: [links[0], { ...links[1], confirming }] } });
+  };
+  grants(false);
+  assert.ok(contains("Not allowed") && contains("Allowed") && created("provider-access-readonly"));
+  act("provider-collect-revoke", null);
+  act("provider-save-allow", null);
+  grants(true);
+  act("provider-collect-revoke", { action: "provider_access", change: "revoke", capability: "collect" });
+  act("provider-save-allow", { action: "provider_access", change: "allow", capability: "save" });
+  act("provider-save-confirm", null); // A request alone cannot render the privileged choice.
+  grants(true, true);
+  assert.ok(created("provider-save-review") && contains("Allow saving"));
+  act("provider-save-allow", null);
+  act("provider-save-cancel", { action: "dismiss_provider_access" });
+  act("provider-save-confirm", { action: "provider_access", change: "confirm", capability: "save" });
+  grants(false, false, true);
+  assert.ok(created("provider-access-error"));
+  act("provider-save-confirm", null);
+  act("provider-collect-revoke", null);
   navigate("activity");
   assert.ok(contains("Saved") && contains("1234 bytes"));
   act("apps-launch-0", null); // Removed surface must not keep a live listener.

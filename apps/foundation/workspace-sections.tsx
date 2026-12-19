@@ -34,6 +34,15 @@ interface Task {
   bytes?: number;
 }
 
+interface Connection {
+  capability: "collect" | "save";
+  version: number;
+  caller: string;
+  provider: string;
+  allowed: boolean;
+  confirming: boolean;
+}
+
 interface Projection {
   section: (typeof sections)[number]["id"];
   platform: string;
@@ -41,6 +50,7 @@ interface Projection {
   managerAvailable: boolean;
   controlAvailable: boolean;
   installed: readonly Installed[];
+  access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
   revision: number;
@@ -144,11 +154,77 @@ function providerVersion(app: Mounted | undefined) {
   return app.bundled ? "Bundled" : "Development";
 }
 
+function Connections(props: PaneProps) {
+  const access = () => props.state.workspace?.access;
+  return (
+    <Box title="App connections">
+      <Show when={access()?.unreadable}>
+        <label id="provider-access-error" role="alert" color={theme().bad}>
+          Connections are paused. Check profile access before reopening Cavetto.
+        </label>
+      </Show>
+      <For each={access()?.links || []}>
+        {(link: Connection) => {
+          const collect = link.capability === "collect";
+          const prefix = "provider-" + link.capability + "-";
+          const ask = (change: "allow" | "confirm" | "revoke") =>
+            props.request("provider_access", { capability: link.capability, change });
+          return (
+            <column minWidth={0} gap={8}>
+              <row gap={8} align="center" flexWrap={true}>
+                <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
+                  <Heading level={3}>{collect ? "Reader to Board" : "Board to Files"}</Heading>
+                  <label color={theme().muted} fontSize={13}>
+                    {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
+                  </label>
+                </column>
+                <label id={prefix + "status"} color={theme().ink} fontSize={13}>
+                  {link.allowed ? "Allowed" : "Not allowed"}
+                </label>
+                <Show when={access()?.available && !link.confirming}>
+                  <Show when={link.allowed} fallback={
+                    <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>Review access</Action>
+                  }>
+                    <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Revoke</Action>
+                  </Show>
+                </Show>
+              </row>
+              <Show when={access()?.available && link.confirming && !link.allowed}>
+                <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
+                  <label color={theme().ink}>
+                    {collect
+                      ? "Allow Board to read the articles you add from Reader, including their titles and text?"
+                      : "Allow Files to receive the selected article from Board after you choose a save location?"}
+                  </label>
+                  <label color={theme().muted} fontSize={13}>
+                    Access applies to these installed versions. Revoking it does not delete existing files.
+                  </label>
+                  <row gap={8} flexWrap={true}>
+                    <Action id={prefix + "cancel"} onClick={() => props.request("dismiss_provider_access")}>Cancel</Action>
+                    <Action id={prefix + "confirm"} primary onClick={() => ask("confirm")}>
+                      {collect ? "Allow sharing" : "Allow saving"}
+                    </Action>
+                  </row>
+                </column>
+              </Show>
+            </column>
+          );
+        }}
+      </For>
+      <Show when={!access()?.available && !access()?.unreadable}>
+        <label id="provider-access-readonly" color={theme().muted} fontSize={13}>
+          Changing access requires a trusted desktop session.
+        </label>
+      </Show>
+    </Box>
+  );
+}
+
 function Apps(props: PaneProps) {
   const mounted = (id: string) => props.state.workspace?.apps.find(app => app.name === id);
   return (
     <row flexWrap={true} minWidth={0} width="full" align="start" gap={14} flexShrink={0}>
-      <column width={290} minWidth={0} flexGrow={1} flexShrink={1}>
+      <column width={290} minWidth={230} flexGrow={1} flexShrink={1}>
         <Box title="Built in">
           <For each={applications}>
             {item => (
@@ -162,7 +238,7 @@ function Apps(props: PaneProps) {
           </For>
         </Box>
       </column>
-      <column width={380} minWidth={0} flexGrow={2} flexShrink={1}>
+      <column width={380} minWidth={230} flexGrow={2} flexShrink={1}>
         <InstalledApps state={props.state} request={props.request} />
       </column>
     </row>
@@ -180,7 +256,11 @@ function Activity(props: PaneProps) {
     <Box title="Recent saves">
       <row gap={10} align="center" flexWrap={true}>
         <Action id="activity-open-files" onClick={() => props.request("files")}>Open Files</Action>
-        <label color={theme().muted} fontSize={13}>See the latest receipt or cancel a pending save in Files.</label>
+        <column minWidth={178} width={260} flexShrink={1} flexGrow={1}>
+          <label width="full" color={theme().muted} fontSize={13}>
+            See the latest receipt or cancel a pending save in Files.
+          </label>
+        </column>
       </row>
       <Show when={tasks()?.length} fallback={
         <label id="activity-empty" color={theme().muted}>
@@ -285,7 +365,12 @@ export function WorkspaceSection(props: PaneProps) {
     <column id={"workspace-" + section()} flex={1} minHeight={0} minWidth={0}
       gap={18} padding={14} overflow="scroll">
       <Heading>{sections.find(s => s.id === section())?.label}</Heading>
-      <Show when={section() === "apps"}><Apps state={props.state} request={props.request} /></Show>
+      <Show when={section() === "apps"}>
+        <Show when={props.state.workspace?.access}>
+          <Connections state={props.state} request={props.request} />
+        </Show>
+        <Apps state={props.state} request={props.request} />
+      </Show>
       <Show when={section() === "activity"}><Activity state={props.state} request={props.request} /></Show>
       <Show when={section() === "control"}><Control state={props.state} request={props.request} /></Show>
       <Show when={section() === "settings"}><Settings state={props.state} request={props.request} /></Show>

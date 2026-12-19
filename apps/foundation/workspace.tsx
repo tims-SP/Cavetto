@@ -60,12 +60,12 @@ function Canvas(props: ShellProps) {
       </Show>
       <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} height={0} gap={12}
         align="stretch" flexWrap={split()} overflow={split() ? "scroll" : undefined}>
-        <column id="app-surface" minWidth={0} minHeight={home() ? 246 : split() ? 162 : 0}
+        <column id="app-surface" minWidth={split() ? 254 : 0} minHeight={home() ? 246 : split() ? 162 : 0}
           width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}
           background={theme().surface} borderColor={theme().line} borderWidth={1}
           radius={14} padding={rail() ? 10 : 14} overflow="scroll" />
         <Show when={split()}>
-          <column id="aux-surface" width={home() ? 294 : 260} minWidth={0} minHeight={162}
+          <column id="aux-surface" width={home() ? 294 : 260} minWidth={254} minHeight={162}
             flexGrow={1} flexShrink={1} background={theme().surface} borderColor={theme().line}
             borderWidth={1} radius={14} padding={14} overflow="scroll" />
         </Show>

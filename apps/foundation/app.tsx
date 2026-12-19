@@ -101,6 +101,7 @@ export function Action(props: {
   primary?: boolean;
   quiet?: boolean;
   compact?: boolean;
+  fullWidth?: boolean;
   disabled?: boolean;
   danger?: boolean;
   children?: unknown;
@@ -112,11 +113,14 @@ export function Action(props: {
     : props.primary ? theme().ink : props.quiet ? theme().surface : theme().tint;
   return (
     <button id={props.id} role="button" theme={theme().name} disabled={disabled()}
+      width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
       name={typeof props.children === "string" ? props.children : undefined}
       onClick={disabled() ? undefined : props.onClick}
       background={background()} color={foreground()} radius={8} padding={props.compact ? 6 : 9}
       stateRecipes={disabled() ? undefined : interaction(props.primary)}>
-      <label color={foreground()} fontSize={props.compact ? 13 : 14}>{props.children}</label>
+      <label width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
+        flexShrink={props.fullWidth ? 1 : undefined} color={foreground()}
+        fontSize={props.compact ? 13 : 14}>{props.children}</label>
     </button>
   );
 }

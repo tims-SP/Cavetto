@@ -75,7 +75,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
         <row id="home-launchers" flexWrap={true} gap={8} minWidth={0}>
           <For each={applications}>
             {app => (
-              <button id={"nav-" + app.id} role="button" width={112} minWidth={0} flexGrow={1}
+              <button id={"nav-" + app.id} role="button" width={112} minWidth={82} flexGrow={1}
                 flexShrink={1} padding={12} radius={10} background={theme().group}
                 name={app.label} description={availability(app.id)} theme={theme().name} stateRecipes={interaction()}
                 onClick={() => open(app.id)}>
@@ -144,7 +144,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
           <label color={theme().muted}>Choose Edit canvas to show or add a widget.</label>
         }>
           {(item: Placement) => (
-            <column id={"home-widget-" + item.id} gap={8} minWidth={0} flexGrow={1} flexShrink={1}
+            <column id={"home-widget-" + item.id} gap={8} minWidth={152} flexGrow={1} flexShrink={1}
               width={item.size === "Wide" ? 480 : item.size === "Compact" ? 164 : 226}
               padding={14} radius={12} borderColor={theme().line} borderWidth={1} background={theme().paper}>
               <Heading level={3}>{target(item)?.label || "Unavailable widget"}</Heading>
@@ -160,7 +160,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
           )}
         </For>
       </row>
-      <label id="home-status" role="status" color={theme().muted} fontSize={13}>{state().status || "Ready"}</label>
+      <Show when={state().status && state().status !== "Ready"}>
+        <label id="home-status" role="status" color={theme().muted} fontSize={13}>{state().status}</label>
+      </Show>
     </column>
   );
 });
