@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -94,7 +95,19 @@ class NotesProject:
             return item and item["name"].startswith(label)
         until(ready, "note status " + label)
 
-    def check_map(self, public_id="save-note"):
+    def example(self, control):
+        """Read the exact TSX shipped in the installed SDK."""
+        readme = (self.root / "node_modules/@cavetto/sdk/README.md").read_text()
+        examples = [code for code in re.findall(r"~~~tsx\n(.*?)\n~~~", readme, re.S)
+                    if f'id="{control}"' in code]
+        require(len(examples) == 1, "expected one SDK example containing " + control)
+        self.source.write_text(examples[0] + "\n")
+
+    def expect_state(self, control, name, expected):
+        until(lambda: (self.query(control) or {}).get("states", {}).get(name) is expected,
+              f"{control} {name} = {expected}")
+
+    def check_map(self, public_id="save-note", *, reverse=False):
         result = self.control("source", "--id", public_id)
         revision = json.loads(Path(str(self.bundle) + ".manifest.json").read_text())["code_revision"]
         require(result["status"] == "resolved" and not result.get("stale")
@@ -108,5 +121,12 @@ class NotesProject:
                      if (component.get("source_file") or "").endswith("src/main.tsx")
                      and component.get("source_line") == expected[0]]
         require(locations, f"{public_id} did not resolve to src/main.tsx line {expected[0]}: {components}")
+        if reverse:
+            lookup = self.control("source", "--file", "src/main.tsx", "--line", str(expected[0]))
+            require(lookup["status"] == "resolved" and not lookup.get("stale")
+                    and lookup["activeCodeRevision"] == revision, "reverse lookup has stale generation")
+            require(any(node["publicId"] == public_id and node["nodeId"] == result["matches"][0]["nodeId"]
+                        for node in lookup["sceneNodes"]),
+                    f"src/main.tsx line {expected[0]} did not resolve back to {public_id}")
         self.record("source", id=public_id, revision=revision, file=locations[0]["source_file"],
-                    line=locations[0]["source_line"])
+                    line=locations[0]["source_line"], reverse=reverse)
