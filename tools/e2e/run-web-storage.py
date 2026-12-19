@@ -64,6 +64,8 @@ async () => {
   await rejects(() => library.store("__proto__", 3), "unknown state");
   await rejects(() => library.readHome("Documents/main.txt", 3), "oversize Home read");
   await rejects(() => library.read("board.json", [], 2), "oversize state read");
+  await rejects(() => library.store("board.json", ["中文"], 9), "oversize UTF-8 state write");
+  require((await library.read("board.json", []))[0] === "one", "rejected write damaged old content");
   await library.store("reader-progress.json", {id:"a".repeat(64), page:2});
   await seed("system/cache/ui/1", "abc");
   await seed("sandboxes/images/cache/image", "12345");

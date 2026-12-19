@@ -147,6 +147,83 @@ function previewUri(png) {
   });
 }
 
+// Keep the full text. Earlier versions silently discarded everything after
+// 900 characters per line and after 2,000 lines. Preserve Unicode code points
+// at page breaks and reject oversized books before modifying the shelf.
+const BOOK_LIMIT = 32 * 1024 * 1024;
+const BOOK_INDEX_LIMIT = 64 * 1024 * 1024;
+function webBook(path, bytes) {
+  if (bytes.byteLength > BOOK_LIMIT) throw Error("Book larger than 32 MiB");
+  const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);
+  const passages = [], chapters = [];
+  let title = path;
+  let heading = title;
+  const label = value => [...value.slice(0, 240)].slice(0, 120).join("");
+  function push(passage) {
+    if (!passage.trim()) return;
+    if (passages.length >= 120000) throw Error("Too many passages");
+    if (chapters.at(-1)?.[1] !== heading) {
+      if (chapters.length >= 4096) throw Error("Too many chapters");
+      chapters.push([passages.length, heading]);
+    }
+    passages.push(passage);
+  }
+  function append(line) {
+    let size = 0, start = 0, end = 0;
+    for (const ch of line) {
+      const code = ch.codePointAt(0);
+      const length = code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+      if (size + length > 900) {
+        push(line.slice(start, end));
+        start = end;
+        size = 0;
+      }
+      end += ch.length;
+      size += length;
+    }
+    push(line.slice(start));
+  }
+  if (/\.html?$/i.test(path)) {
+    // Template contents remain inert. Never mount them into the document,
+    // load a linked resource, or interpret script and styling as book text.
+    const template = document.createElement("template");
+    template.innerHTML = text;
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      const parent = node.parentElement;
+      if (parent?.closest("script,style,template,noscript,nav,svg,[hidden]")) continue;
+      const line = node.data.trim();
+      if (!line) continue;
+      if (parent?.matches("title")) {
+        title = heading = label(line);
+        continue;
+      }
+      if (parent?.closest("h1,h2,h3,h4,h5,h6")) heading = label(line);
+      append(line);
+    }
+    template.content.replaceChildren();
+  } else {
+    const markdown = /\.(md|markdown)$/i.test(path);
+    for (const [raw] of text.matchAll(/[^\r\n]+/g)) {
+      let line = raw.trim();
+      if (!line) continue;
+      if (markdown && /^#{1,6}\s/.test(line)) {
+        line = line.replace(/^#{1,6}\s+/, "");
+        heading = label(line);
+      } else if (/^(Chapter |CHAPTER )/.test(line) || (line.startsWith("第") && line.includes("章") && line.length < 240)) {
+        heading = label(line);
+      }
+      append(line);
+    }
+  }
+  if (!passages.length) throw Error("No readable text in this publication");
+  return {title, chapters, passages};
+}
+
+function chapterAt(record, position) {
+  return record.chapters?.findLast(([start]) => start <= position)?.[1] ?? "Section 1";
+}
+
 async function exportData(folder, record) {
   const bytes = new TextEncoder().encode(record.text);
   const sha256 = await digest(bytes);
@@ -197,9 +274,11 @@ async function readPath(root, segments, fallback, limit = Infinity) {
   }
 }
 
-async function writePath(root, segments, value) {
+async function writePath(root, segments, value, limit = Infinity) {
+  const data = new Blob([JSON.stringify(value)], {type:"application/json"});
+  if (data.size > limit) throw Error("Saved state exceeds the size limit");
   const dir = await directoryPath(root, segments.slice(0, -1), true);
-  await write(dir, segments[segments.length - 1], JSON.stringify(value));
+  await write(dir, segments[segments.length - 1], data);
 }
 
 async function directoryStats(dir) {
@@ -547,7 +626,7 @@ export async function openLibrary(installation) {
         return file.size === size ? file.arrayBuffer() : null;
       },
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
-      store:(key, value) => writePath(root, statePath(key), value),
+      store:(key, value, limit) => writePath(root, statePath(key), value, limit),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
@@ -699,7 +778,10 @@ export async function openLibrary(installation) {
       if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
       return value;
     },
-    store:(key, value) => transaction("state", "readwrite", t => t.put(value, idbStateKey(key))),
+    async store(key, value, limit = Infinity) {
+      if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+      return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
+    },
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
@@ -841,16 +923,16 @@ export async function foundation(boot, open, wake, validate) {
     {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null};
   const normalizeVideos = value => value && Array.isArray(value.playlist) && value.positions ? value :
     {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
-  let images = normalizeImages(await library.read("images.json", null));
-  let books = normalizeBooks(await library.read("books.json", null));
-  let videos = normalizeVideos(await library.read("videos.json", null));
+  let images = normalizeImages(await library.read("images.json", null, 2 * 1024 * 1024));
+  let books = normalizeBooks(await library.read("books.json", null, BOOK_INDEX_LIMIT));
+  let videos = normalizeVideos(await library.read("videos.json", null, 64 * 1024 * 1024));
   videos.playing = false;
   if (videos.status === "Playing") videos.status = "Paused";
 
   // One ephemeral preview. Do not serialize it into the application index.
   let cachedPreview;
   async function readImage(item) {
-    const bytes = await library.readHome(item.path);
+    const bytes = await library.readHome(item.path, IMAGE_LIMIT);
     if (bytes.byteLength > IMAGE_LIMIT || (await digest(bytes)).slice(0, 16) !== item.id) {
       throw new Error("Image changed since import. Remove the entry and import it again.");
     }
@@ -894,7 +976,9 @@ export async function foundation(boot, open, wake, validate) {
   const state = (index, value) => message(index, {type:"state", value});
   async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
-    const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {cache:"no-store"});
+    const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {
+      cache:"no-store", signal:AbortSignal.timeout(vms.length ? 3000 : 15000),
+    });
     if (!response.ok) throw Error("Missing shell skin package " + targetApp);
     const bundle = await response.json();
     if (bundle.installation !== boot.installation) throw Error("Mixed installation");
@@ -953,19 +1037,19 @@ export async function foundation(boot, open, wake, validate) {
       const position = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       const marks = books.bookmarks[record.id] || [];
       current = {
-        id:record.id, title:record.title, author:record.author || "", chapter:"Section 1",
+        id:record.id, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
         bookmarked:marks.includes(position), bookmarks:marks,
       };
     }
     return {
       shelf:books.shelf.map(book => ({id:book.id, name:book.name, title:book.title, author:book.author || "", passages:book.passages.length})),
-      available:[], current, excerpts:books.excerpts.map((e, index) => ({index, ...e})),
+      available:[], current, excerpts:books.excerpts.map((e, index) => ({...e, index})),
       status:books.status, receipt:books.receipt,
     };
   }
   async function bookStatePayload() {
-    return {...bookPayload(), available:await library.scanHome(BOOK_EXT, 32 * 1024 * 1024)};
+    return {...bookPayload(), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
   }
   async function videoPayload() {
     const current = videos.current;
@@ -1068,7 +1152,7 @@ export async function foundation(boot, open, wake, validate) {
       active = NAMES.indexOf(action);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
       try {
-        await library.store("reader-progress.json", {id, page:request.page});
+        await library.store("reader-progress.json", {id, page:request.page}, 4096);
       } catch {
         status = "Could not save the reading position.";
       }
@@ -1083,13 +1167,13 @@ export async function foundation(boot, open, wake, validate) {
         return;
       }
       const next = [id, ...board.filter(item => item !== id)];
-      await library.store("board.json", next);
+      await library.store("board.json", next, 512 * 1024);
       board = next;
       status = "Added to board";
       if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
-      await library.store("board.json", next);
+      await library.store("board.json", next, 512 * 1024);
       board = next;
       status = "Removed from board";
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
@@ -1173,7 +1257,7 @@ export async function foundation(boot, open, wake, validate) {
     if (action === "images_import") {
       if (images.items.length >= 200) throw new Error("Image library supports up to 200 images");
       await chooseFile(path, IMAGE_EXT, IMAGE_LIMIT);
-      const bytes = await library.readHome(path);
+      const bytes = await library.readHome(path, IMAGE_LIMIT);
       const id = (await digest(bytes)).slice(0, 16);
       if (images.items.some(item => item.id === id)) {
         images.receipt = {status:"conflict", reason:"image already imported"};
@@ -1211,7 +1295,8 @@ export async function foundation(boot, open, wake, validate) {
     } else if (action === "images_tag") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
-      if (typeof tag !== "string" || !tag.trim() || tag.length > 32) throw Error("tag must be 1-32 visible characters");
+      if (typeof tag !== "string" || !tag.trim() || /\p{Cc}/u.test(tag) ||
+          new TextEncoder().encode(tag.trim()).byteLength > 32) throw Error("tag must be 1-32 visible UTF-8 bytes");
       const trimmed = tag.trim();
       if (!item.tags.includes(trimmed) && item.tags.length >= 16) throw new Error("Image supports up to 16 tags");
       item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed];
@@ -1239,7 +1324,7 @@ export async function foundation(boot, open, wake, validate) {
     } else {
       throw new Error("Operation denied for this provider");
     }
-    await library.store("images.json", images);
+    await library.store("images.json", images, 2 * 1024 * 1024);
     return images;
   }
 
@@ -1247,19 +1332,17 @@ export async function foundation(boot, open, wake, validate) {
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
-      await chooseFile(path, BOOK_EXT, 32 * 1024 * 1024);
+      await chooseFile(path, BOOK_EXT, BOOK_LIMIT);
       if (/\.epub$/i.test(path)) throw new Error("EPUB import is unavailable in Web Preview");
-      const bytes = await library.readHome(path);
-      const id = (await digest(bytes)).slice(0, 16);
+      const bytes = await library.readHome(path, BOOK_LIMIT);
+      const revision = await digest(bytes);
+      const id = revision.slice(0, 16);
       if (books.shelf.some(book => book.id === id)) {
         books.receipt = {status:"conflict", reason:"book already imported"};
         books.status = "Book already imported";
       } else {
-        const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);
-        const passages = text.split(/\n\s*\n|\n/).map(line => line.trim().slice(0, 900)).filter(Boolean).slice(0, 2000);
-        if (!passages.length) throw Error("No readable text in this publication");
-        const title = passages[0].slice(0, 120);
-        books.shelf.push({id, name:path, title, author:"", revision:await digest(bytes), passages});
+        const book = webBook(path, bytes);
+        books.shelf.push({id, name:path, ...book, author:"", revision});
         books.current = id;
         books.positions[id] = 0;
         books.status = "Book imported";
@@ -1274,7 +1357,8 @@ export async function foundation(boot, open, wake, validate) {
     } else if (action === "books_page") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");
-      const next = Math.max(0, Math.min(record.passages.length - 1, (books.positions[record.id] || 0) + Number(delta || 0)));
+      if (!Number.isSafeInteger(delta)) throw Error("Page step must be an integer");
+      const next = Math.max(0, Math.min(record.passages.length - 1, (books.positions[record.id] || 0) + delta));
       books.positions[record.id] = next;
       books.status = "Passage " + (next + 1);
     } else if (action === "books_bookmark") {
@@ -1289,7 +1373,7 @@ export async function foundation(boot, open, wake, validate) {
       if (!record) throw Error("select a book first");
       const positionNow = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       if (!books.excerpts.some(e => e.revision === record.revision && e.passage === positionNow + 1)) {
-        books.excerpts.push({title:record.title, chapter:"Section 1", passage:positionNow + 1, text:record.passages[positionNow], revision:record.revision});
+        books.excerpts.push({title:record.title, chapter:chapterAt(record, positionNow), passage:positionNow + 1, text:record.passages[positionNow], revision:record.revision});
         if (books.excerpts.length > 500) throw new Error("Excerpt collection is full");
       }
       books.status = "Excerpt saved";
@@ -1298,10 +1382,12 @@ export async function foundation(boot, open, wake, validate) {
       const excerpt = books.excerpts[index];
       if (!excerpt) throw Error("excerpt unavailable");
       const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage}\n`;
-      const name = `Documents/books/excerpt-${(await digest(new TextEncoder().encode(excerptText))).slice(0, 12)}.md`;
+      const bytes = new TextEncoder().encode(excerptText);
+      const sha256 = await digest(bytes);
+      const name = `Documents/books/excerpt-${sha256.slice(0, 12)}.md`;
       try {
-        await library.writeHome(name, new TextEncoder().encode(excerptText));
-        books.receipt = {status:"saved", file:name, bytes:new TextEncoder().encode(excerptText).byteLength};
+        await library.writeHome(name, bytes);
+        books.receipt = {status:"saved", file:name, bytes:bytes.byteLength, sha256};
         books.status = "Excerpt exported";
       } catch (error) {
         books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
@@ -1317,7 +1403,7 @@ export async function foundation(boot, open, wake, validate) {
     } else {
       throw new Error("Operation denied for this provider");
     }
-    await library.store("books.json", books);
+    await library.store("books.json", books, BOOK_INDEX_LIMIT);
     return books;
   }
 
@@ -1363,7 +1449,7 @@ export async function foundation(boot, open, wake, validate) {
     } else {
       throw new Error("Operation denied for this provider");
     }
-    await library.store("videos.json", videos);
+    await library.store("videos.json", videos, 64 * 1024 * 1024);
     return videos;
   }
 
@@ -1392,7 +1478,9 @@ export async function foundation(boot, open, wake, validate) {
   try {
     const bundles = await Promise.all(APPS.map(async (app, index) => {
       if (index === 0) return loadShellBundle(currentShell);
-      const response = await fetch("/bridge/source?bundle=dist/" + app + suffix, {cache:"no-store"});
+      const response = await fetch("/bridge/source?bundle=dist/" + app + suffix, {
+        cache:"no-store", signal:AbortSignal.timeout(15000),
+      });
       if (!response.ok) throw Error("Missing application " + app);
       const bundle = await response.json();
       if (bundle.installation !== boot.installation) throw Error("Mixed installation");
