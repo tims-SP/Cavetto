@@ -1,7 +1,10 @@
+#[cfg(feature = "webdav")]
 use crate::dav::Dav;
 use crate::local::{self, Entry, Local, Progress};
 use std::fs;
+#[cfg(feature = "webdav")]
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(feature = "webdav")]
 use std::net::TcpListener;
 #[cfg(unix)]
 fn create_dir_symlink(original: &Path, link: &Path) -> std::io::Result<()> {
@@ -23,7 +26,10 @@ fn symlink_privilege_unavailable(_error: &std::io::Error) -> bool {
     false
 }
 use std::path::Path;
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::atomic::Ordering;
+#[cfg(feature = "webdav")]
+use std::sync::Arc;
+#[cfg(feature = "webdav")]
 use std::time::Duration;
 use tempfile::{tempdir, TempDir};
 
@@ -178,6 +184,7 @@ fn cancellation_and_truncation_do_not_publish_partial_data() {
         .contains("8 KiB"));
 }
 
+#[cfg(feature = "webdav")]
 struct Exchange {
     request: &'static str,
     required_header: &'static str,
@@ -187,6 +194,7 @@ struct Exchange {
     output: &'static str,
 }
 
+#[cfg(feature = "webdav")]
 fn server(exchanges: Vec<Exchange>) -> (Dav, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let dav = Dav::new(
@@ -253,6 +261,7 @@ fn server(exchanges: Vec<Exchange>) -> (Dav, std::thread::JoinHandle<()>) {
     (dav, thread)
 }
 
+#[cfg(feature = "webdav")]
 const LIST: &str = r#"<D:multistatus xmlns:D="DAV:">
 <D:response><D:href>/dav/</D:href></D:response>
 <D:response><D:href>/dav/folder/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
@@ -262,6 +271,7 @@ const LIST: &str = r#"<D:multistatus xmlns:D="DAV:">
 <D:response><D:href>/outside</D:href></D:response>
 </D:multistatus>"#;
 
+#[cfg(feature = "webdav")]
 #[test]
 fn webdav_depth_one_preview_conditional_download_and_upload_over_http() {
     let (_dir, local) = library();
@@ -328,6 +338,7 @@ fn webdav_depth_one_preview_conditional_download_and_upload_over_http() {
     server.join().unwrap();
 }
 
+#[cfg(feature = "webdav")]
 #[test]
 fn webdav_subtitle_is_read_once_in_memory_for_the_selected_revision() {
     let text = "WEBVTT\n\n00:00.000 --> 00:01.000\nCaption";
@@ -362,6 +373,7 @@ fn webdav_subtitle_is_read_once_in_memory_for_the_selected_revision() {
     assert!(!crate::dav::can_send_subtitles(&entry));
 }
 
+#[cfg(feature = "webdav")]
 #[test]
 fn webdav_rejects_embedded_secrets_cleartext_auth_and_redirects() {
     for url in [
@@ -423,6 +435,7 @@ fn mixed_folder_copy_fails_without_exposing_a_partial_tree() {
     assert_eq!(fs::read_dir(dir.path().join("library")).unwrap().count(), 1);
 }
 
+#[cfg(feature = "webdav")]
 #[test]
 fn webdav_authoring_is_conditional_and_never_recursive() {
     let (dav, server) = server(vec![

@@ -792,6 +792,7 @@ dependencies = [
  "cavetto-capability-gateway",
  "cavetto-control",
  "cavetto-evidence-store",
+ "cavetto-host-files",
  "cavetto-motion",
  "cavetto-platform-core",
  "cavetto-scene-mutation",

@@ -1,20 +1,18 @@
 //! WebDAV is a separate, deliberately narrower provider. The endpoint and
 //! credentials are local configuration, never supplied by a document or href.
-use super::local::{self, Entry, Listing, Local, Progress, Revision};
+use super::local::{self, Entry, Listing, Progress, Revision};
 use percent_encoding::percent_decode_str;
 use reqwest::{
-    blocking::{Body, Client, RequestBuilder, Response},
+    blocking::{Client, RequestBuilder, Response},
     redirect::Policy,
     Method,
 };
 use roxmltree::{Document, Node, ParsingOptions};
 use std::io::{Error, Read, Result};
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
 use url::Url;
 
-const LIMIT: u64 = 512 * 1024 * 1024;
 const SUBTITLE_LIMIT: u64 = 512 * 1024;
 const XML_LIMIT: u64 = 4 * 1024 * 1024;
 const PROPS: &str = r#"<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getetag/></D:prop></D:propfind>"#;
@@ -301,62 +299,6 @@ impl Dav {
         }
         Ok(bytes)
     }
-
-    pub fn download(
-        &self,
-        entry: &Entry,
-        local: &Local,
-        target: &Path,
-        progress: &Progress,
-    ) -> Result<()> {
-        progress.check()?;
-        if entry.size.is_some_and(|n| n > LIMIT) {
-            return Err(Error::other("Download exceeds 512 MiB"));
-        }
-        let response = self.get(entry, false)?;
-        let size = entry.size.or_else(|| response.content_length());
-        if size.is_some_and(|n| n > LIMIT) {
-            return Err(Error::other("Download exceeds 512 MiB"));
-        }
-        local.save(
-            target,
-            entry.name(),
-            Bounded {
-                inner: response,
-                remaining: LIMIT,
-            },
-            size,
-            progress,
-        )
-    }
-
-    pub fn upload(
-        &self,
-        local: &Local,
-        entry: &Entry,
-        folder: &Path,
-        progress: Arc<Progress>,
-    ) -> Result<()> {
-        progress.check()?;
-        let file = local.read(entry)?;
-        let size = file.metadata()?.len();
-        if size > LIMIT {
-            return Err(Error::other("Upload exceeds 512 MiB"));
-        }
-        let target = self.url(&folder.join(local::name(entry.name())?), false)?;
-        let body = Body::sized(
-            Upload {
-                inner: file.take(size),
-                progress,
-            },
-            size,
-        );
-        let request = self
-            .request(Method::PUT, &target)?
-            .header("If-None-Match", "*")
-            .body(body);
-        change(request, &[201])
-    }
 }
 
 fn change(request: RequestBuilder, success: &[u16]) -> Result<()> {
@@ -371,35 +313,103 @@ fn change(request: RequestBuilder, success: &[u16]) -> Result<()> {
     Ok(())
 }
 
-struct Upload<R> {
-    inner: R,
-    progress: Arc<Progress>,
-}
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
+mod transfer {
+    use super::*;
+    use crate::local::Local;
+    use reqwest::blocking::Body;
+    use std::sync::{atomic::Ordering, Arc};
 
-impl<R: Read> Read for Upload<R> {
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-        self.progress.check()?;
-        let count = self.inner.read(buf)?;
-        self.progress
-            .bytes
-            .fetch_add(count as u64, Ordering::Relaxed);
-        Ok(count)
+    const LIMIT: u64 = 512 * 1024 * 1024;
+
+    impl Dav {
+        pub fn download(
+            &self,
+            entry: &Entry,
+            local: &Local,
+            target: &Path,
+            progress: &Progress,
+        ) -> Result<()> {
+            progress.check()?;
+            if entry.size.is_some_and(|n| n > LIMIT) {
+                return Err(Error::other("Download exceeds 512 MiB"));
+            }
+            let response = self.get(entry, false)?;
+            let size = entry.size.or_else(|| response.content_length());
+            if size.is_some_and(|n| n > LIMIT) {
+                return Err(Error::other("Download exceeds 512 MiB"));
+            }
+            local.save(
+                target,
+                entry.name(),
+                Bounded {
+                    inner: response,
+                    remaining: LIMIT,
+                },
+                size,
+                progress,
+            )
+        }
+
+        pub fn upload(
+            &self,
+            local: &Local,
+            entry: &Entry,
+            folder: &Path,
+            progress: Arc<Progress>,
+        ) -> Result<()> {
+            progress.check()?;
+            let file = local.read(entry)?;
+            let size = file.metadata()?.len();
+            if size > LIMIT {
+                return Err(Error::other("Upload exceeds 512 MiB"));
+            }
+            let target = self.url(&folder.join(local::name(entry.name())?), false)?;
+            let body = Body::sized(
+                Upload {
+                    inner: file.take(size),
+                    progress,
+                },
+                size,
+            );
+            let request = self
+                .request(Method::PUT, &target)?
+                .header("If-None-Match", "*")
+                .body(body);
+            change(request, &[201])
+        }
     }
-}
 
-struct Bounded<R> {
-    inner: R,
-    remaining: u64,
-}
+    struct Upload<R> {
+        inner: R,
+        progress: Arc<Progress>,
+    }
 
-impl<R: Read> Read for Bounded<R> {
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-        let count = self.inner.read(buf)?;
-        self.remaining = self
-            .remaining
-            .checked_sub(count as u64)
-            .ok_or_else(|| Error::other("Download exceeds 512 MiB"))?;
-        Ok(count)
+    impl<R: Read> Read for Upload<R> {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            self.progress.check()?;
+            let count = self.inner.read(buf)?;
+            self.progress
+                .bytes
+                .fetch_add(count as u64, Ordering::Relaxed);
+            Ok(count)
+        }
+    }
+
+    struct Bounded<R> {
+        inner: R,
+        remaining: u64,
+    }
+
+    impl<R: Read> Read for Bounded<R> {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            let count = self.inner.read(buf)?;
+            self.remaining = self
+                .remaining
+                .checked_sub(count as u64)
+                .ok_or_else(|| Error::other("Download exceeds 512 MiB"))?;
+            Ok(count)
+        }
     }
 }
 

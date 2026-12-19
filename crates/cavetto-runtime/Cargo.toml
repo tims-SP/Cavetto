@@ -29,6 +29,9 @@ serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[target.'cfg(any(unix, windows))'.dependencies]
+cavetto-host-files = { path = "../cavetto-host-files", default-features = false }
+
 [dev-dependencies]
 tempfile = "3"
 
