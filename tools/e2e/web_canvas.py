@@ -137,7 +137,10 @@ class Canvas:
         stages = runtime["spiderMonkeyBoot"]
         for stage in ("connectMs", "modulesMs", "storageCheckMs", "workerBootMs", "waitForPaintMs"):
             assert 0 <= stages[stage] <= runtime["firstInteractiveMs"] + 1, stages
-        assert stages["storageCheckMs"] + stages["workerBootMs"] <= stages["hostAndAppsMs"] + 1, stages
+        # Engine compilation and storage diagnostics overlap. Workers wait for both.
+        critical = max(stages["modulesMs"], stages["storageCheckMs"]) + stages["workerBootMs"]
+        assert critical <= stages["modulesMs"] + stages["hostAndAppsMs"] + 1, stages
+        assert stages["connectMs"] + critical + stages["waitForPaintMs"] <= runtime["firstInteractiveMs"] + 1, stages
         assert self.page.locator("#cavetto-startup").is_hidden()
         assert not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert")
         snapshots = self.page.evaluate("""async () => {

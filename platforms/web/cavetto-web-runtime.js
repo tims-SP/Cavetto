@@ -50,35 +50,37 @@ const OPFS_FILE = "cavetto-evidence-db5.json";
 function openIdb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
+    let blocked = false;
+    req.onblocked = () => {
+      blocked = true;
+      reject(Error("Preview diagnostics database is in use"));
+    };
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      if (blocked) req.result.close();
+      else resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
 }
 
-async function idbGet(key) {
+async function db5Transaction(mode, request) {
   const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const req = tx.objectStore(STORE_NAME).get(key);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function idbSet(key, value) {
-  const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const req = tx.objectStore(STORE_NAME).put(value, key);
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || req.error);
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, mode);
+      const req = request(tx.objectStore(STORE_NAME));
+      tx.oncomplete = () => resolve(req.result ?? null);
+      tx.onabort = () => reject(tx.error || Error("Preview diagnostics transaction aborted"));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 async function probeDb5Storage() {
@@ -106,7 +108,7 @@ async function probeDb5Storage() {
   }
   if (idbApiPresent) {
     try {
-      priorIdb = await idbGet("db5_state");
+      priorIdb = await db5Transaction("readonly", store => store.get("db5_state"));
     } catch (err) {
       priorIdb = { error: String(err) };
     }
@@ -136,7 +138,7 @@ async function writeDb5State(stateObj) {
   await writable.write(JSON.stringify(stateObj));
   await writable.close();
 
-  await idbSet("db5_state", stateObj);
+  await db5Transaction("readwrite", store => store.put(stateObj, "db5_state"));
   return { persisted: true, db5Backend: probe.db5Backend, state: stateObj };
 }
 
@@ -1983,10 +1985,15 @@ async function main() {
   if (!latestBrowserReports.crossOriginIsolated || !latestBrowserReports.sharedArrayBuffer) {
     throw Error("Cross-origin isolation and SharedArrayBuffer are required for Web Preview.");
   }
-  startupStatus.textContent = "Preparing Rune and SpiderMonkey…";
+  startupStatus.textContent = "Preparing Rune, SpiderMonkey and browser storage…";
   const started = performance.now();
-  await Promise.all([initWasm(), prepareEngine()]);
-  const modulesReady = performance.now();
+  // The diagnostics database is separate from the application's storage.
+  // Compile both modules while the browser opens it, before booting Workers.
+  const [modulesReady, storage] = await Promise.all([
+    Promise.all([initWasm(), prepareEngine()]).then(() => performance.now()),
+    probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
+  ]);
+  latestBrowserReports.db5Probe = storage.probe;
   document.addEventListener("runegpufallback", ({detail}) => {
     latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
     dirtyBrowserReports = true;
@@ -1998,10 +2005,6 @@ async function main() {
   });
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 
-  startupStatus.textContent = "Checking browser storage…";
-  const storageCheck = performance.now();
-  latestBrowserReports.db5Probe = await probeDb5Storage();
-  const storageReady = performance.now();
   initPreviewHud();
 
   startupStatus.textContent = "Opening application workers…";
@@ -2014,7 +2017,7 @@ async function main() {
     connectMs: started - connecting,
     modulesMs: modulesReady - started,
     hostAndAppsMs: workersReady - modulesReady,
-    storageCheckMs: storageReady - storageCheck,
+    storageCheckMs: storage.ready - started,
     workerBootMs: workersReady - opening,
   };
 
