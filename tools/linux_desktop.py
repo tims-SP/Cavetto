@@ -170,10 +170,9 @@ def deb_dependencies(directory, binary):
                     if line.startswith("shlibs:Depends=")), "")
     if "libc6" not in depends:
         raise ValueError("dpkg-shlibdeps did not report the runtime C library")
-    # These are loaded on demand by GPUI and its backend.
-    return (depends + ", libvulkan1, mesa-vulkan-drivers | vulkan-icd, "
-            "libwayland-client0, libxcursor1, libx11-6, libx11-xcb1, "
-            "libfontconfig1, fonts-dejavu-core | fonts-liberation")
+    # Rune loads its window system, fonts and optional GPU drivers on demand.
+    return (depends + ", libwayland-client0, libxkbcommon0, libx11-6, libxcb1, "
+            "libfontconfig1, libfreetype6, fonts-dejavu-core | fonts-liberation")
 
 
 def write_deb(payload, destination, arch, version, revision, epoch):
@@ -199,7 +198,7 @@ def write_deb(payload, destination, arch, version, revision, epoch):
             f"Architecture: {ARCHITECTURES[arch]}\nSection: utils\nPriority: optional\n"
             "Maintainer: Cavetto contributors <noreply@github.com>\n"
             f"Installed-Size: {installed_size}\nDepends: {dependencies}\n"
-            "Recommends: fonts-noto-cjk, mpv, zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
+            "Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-noto-cjk, mpv, zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
             "Homepage: https://github.com/tims-SP/Cavetto\n"
             "Description: Cavetto desktop workspace\n"
             " Local reader, staging board, file library and signed applications.\n",
