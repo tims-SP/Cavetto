@@ -120,6 +120,16 @@ fn element(
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
         return None;
     }
+    if category == NodeCategory::Divider {
+        // A separator has no children to supply intrinsic height. Resolve its
+        // defaults before projection so shared transitions can size it too.
+        layout.width.get_or_insert(LengthValue::Full);
+        layout.height.get_or_insert(LengthValue::Px(1.));
+        layout.flex_shrink.get_or_insert(0.);
+        visual
+            .background
+            .get_or_insert_with(|| RgbaColor::from_hex_u32(0x444741, 1.));
+    }
     if projecting && depth == 0 {
         layout = super::shared_proxy::projected_layout(layout);
         // The sampled geometry already includes the endpoint transform.

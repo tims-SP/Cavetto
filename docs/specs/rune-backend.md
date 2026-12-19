@@ -6,11 +6,15 @@
 
 [工作区](../../Cargo.toml) 和锁文件统一固定 [anomalyco/rune 的 dbc123fea7ed079d32b496bfdcfea5623bf8735a](https://github.com/anomalyco/rune/tree/dbc123fea7ed079d32b496bfdcfea5623bf8735a)。只调用上游公开 API。升级依赖须评估输入、文本、绘制、CI、许可证及设备支持，禁止私有补丁、并行旧后端和运行时切换开关。
 
+升级时在干净目录重建 Web Host 和浏览器基准的 wasm-bindgen 产物。[打包工具](../../tools/rune_web_assets.py) 只复制当前绑定实际导入的脚本。生成器可能保留被链接器裁掉的功能模块。用固定提交下的 `git show <提交>:crates/<crate>/src/…` 与生成文件分别计算 SHA-256，复核用途后同步[架构检查](../../tools/architecture_check.py)的 `RUNE_UNUSED_REVISION` 和 `RUNE_UNUSED_MODULES`。仅允许同一已导入目录下路径与摘要均匹配的副本。未知脚本、旧目录和内容变动须调查，不能豁免整个 `pkg/snippets`。
+
 - L1 的 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 提供不可变修订。[UiBackendHost](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost) 定义窗口与截图边界。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 连接应用的 JS 所有者。Core 和应用只依赖产品契约。
 - L4 的 [RuneView](../../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView) 为每个表面维护输入、视口与 [Motion](motion.md) 的消费进度。原生窗口使用 [RuneUiBackend](../../crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend)。[view](../../crates/cavetto-rune-host-renderer/src/lib.rs::view) 把同一 Scene 映射到 Rune 元素。
 - L6 组装 [桌面宿主](../../crates/cavetto-dev-host)、[Web 宿主](../../crates/cavetto-rune-web-host)、移动端与基准入口。浏览器主线程负责 UI，Worker 运行 JavaScript 并提交 Scene，见 [Scene 与 Host](scene-and-host.md)。原生正式程序不连接开发控制服务。
 
 ## 渲染和事件
+
+[UI Kit](../../packages/ui-kit/solid/base.tsx::Separator) 的 `Separator` 对应 Scene 的 `divider`。与同类节点 `separator`、`hr` 一样，默认占满父容器内容宽度，高一逻辑像素，颜色为 `#444741`。显式尺寸、背景色、收缩和隐藏属性优先。
 
 L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依赖提供无样式的键盘、指针和辅助功能行为，视觉与受控值仍来自 Solid UI Kit 和 Scene。工作区校验会阻止它与 Rune 主库的版本发生偏离。
 
