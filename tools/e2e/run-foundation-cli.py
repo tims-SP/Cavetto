@@ -776,10 +776,7 @@ if __name__ == "__main__":
             with sync_playwright() as playwright:
                 options = {}
                 if args.browser == "chromium":
-                    options.update(executable_path=shutil.which("chromium"),
-                                   args=["--enable-unsafe-swiftshader"])
-                elif args.browser == "firefox":
-                    options.update(firefox_user_prefs={"webgl.force-enabled": True})
+                    options.update(executable_path=shutil.which("chromium"))
                 browser = playwright[args.browser].launch(**options)
                 try:
                     verify(args, dict(os.environ), Path(tmp), browser.new_context(viewport={"width": args.width, "height": args.height}))

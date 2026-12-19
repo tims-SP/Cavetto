@@ -217,9 +217,7 @@ def run_session(args, output, identity, expected=None):
             playwright = stack.enter_context(sync_playwright())
             options = {}
             if args.browser == "chromium":
-                options.update(executable_path=shutil.which("chromium"), args=["--enable-unsafe-swiftshader"])
-            elif args.browser == "firefox":
-                options.update(firefox_user_prefs={"webgl.force-enabled": True})
+                options.update(executable_path=shutil.which("chromium"))
             instance = playwright[args.browser].launch(**options)
             stack.callback(instance.close)
             browser = instance.new_context(viewport={"width": args.width, "height": args.height})
