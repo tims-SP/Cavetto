@@ -1,0 +1,599 @@
+{
+  "profile": "debug",
+  "browser": "156.0.8078.79",
+  "boots": [
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 115,
+      "revision": 1,
+      "storage": "IndexedDB",
+      "startup": {
+        "hostAndAppsMs": 34009.10500000045,
+        "modulesMs": 5491.4900000002235
+      },
+      "toHostFrameMs": 54208
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 115,
+      "revision": 1,
+      "storage": "IndexedDB",
+      "startup": {
+        "hostAndAppsMs": 23852.054999999706,
+        "modulesMs": 5973.940000001341
+      },
+      "toHostFrameMs": 36015
+    }
+  ],
+  "clicks": [
+    {
+      "id": "nav-images",
+      "point": [
+        443.453125,
+        166.375
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "image-candidate"
+    },
+    {
+      "id": "image-file-next",
+      "point": [
+        985.21875,
+        211.25
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "image-candidate"
+    },
+    {
+      "id": "image-import",
+      "point": [
+        1077.3671875,
+        211.25
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-import",
+      "point": [
+        1077.3671875,
+        211.25
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-prev",
+      "point": [
+        75.078125,
+        579.625
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-rotate",
+      "point": [
+        933.7578125,
+        379.0
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-mirror",
+      "point": [
+        999.0390625,
+        379.0
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "image-mirror"
+    },
+    {
+      "id": "image-mono",
+      "point": [
+        931.453125,
+        420.5
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "image-mono"
+    },
+    {
+      "id": "image-brighter",
+      "point": [
+        934.0625,
+        335.125
+      ],
+      "before": 9,
+      "committed": 10,
+      "observed": "image-brightness"
+    },
+    {
+      "id": "image-export",
+      "point": [
+        824.109375,
+        259.75
+      ],
+      "before": 10,
+      "committed": 11,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-export",
+      "point": [
+        824.109375,
+        277.75
+      ],
+      "before": 11,
+      "committed": 12,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-remove",
+      "point": [
+        961.25,
+        539.25
+      ],
+      "before": 12,
+      "committed": 13,
+      "observed": "image-remove-confirm"
+    },
+    {
+      "id": "image-remove-confirm",
+      "point": [
+        977.4921875,
+        653.25
+      ],
+      "before": 13,
+      "committed": 14,
+      "observed": "image-name"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294.296875,
+        104.0
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-file-next",
+      "point": [
+        992.4375,
+        211.25
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1080.9765625,
+        211.25
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        323.875,
+        445.75
+      ],
+      "before": 17,
+      "committed": 18,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark",
+      "point": [
+        1081.53125,
+        283.75
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        547.5625,
+        445.75
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "book-excerpts"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        444.328125,
+        445.75
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark-prev",
+      "point": [
+        345.984375,
+        493.625
+      ],
+      "before": 21,
+      "committed": 22,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-prev",
+      "point": [
+        337.0234375,
+        445.75
+      ],
+      "before": 22,
+      "committed": 23,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark-next",
+      "point": [
+        333.7734375,
+        493.625
+      ],
+      "before": 23,
+      "committed": 24,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        444.328125,
+        445.75
+      ],
+      "before": 24,
+      "committed": 25,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-excerpt-return",
+      "point": [
+        345.1484375,
+        656.625
+      ],
+      "before": 25,
+      "committed": 26,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1080.9765625,
+        211.25
+      ],
+      "before": 26,
+      "committed": 27,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        427.109375,
+        427.75
+      ],
+      "before": 27,
+      "committed": 28,
+      "observed": "book-excerpts"
+    },
+    {
+      "id": "book-excerpt-prev",
+      "point": [
+        352.3828125,
+        594.375
+      ],
+      "before": 28,
+      "committed": 29,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-export",
+      "point": [
+        563.765625,
+        594.375
+      ],
+      "before": 29,
+      "committed": 30,
+      "observed": "book-status"
+    },
+    {
+      "id": "book-prev",
+      "point": [
+        83.7265625,
+        452.375
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-select",
+      "point": [
+        139.3984375,
+        555.25
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "book-excerpt-next",
+      "point": [
+        461.34375,
+        612.375
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        547.5625,
+        445.75
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-export",
+      "point": [
+        563.765625,
+        612.375
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "book-status"
+    },
+    {
+      "id": "book-next",
+      "point": [
+        176.96875,
+        452.375
+      ],
+      "before": 35,
+      "committed": 36,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-remove",
+      "point": [
+        105.1328125,
+        602.75
+      ],
+      "before": 36,
+      "committed": 37,
+      "observed": "book-remove-confirm"
+    },
+    {
+      "id": "book-remove-confirm",
+      "point": [
+        107.8984375,
+        734.25
+      ],
+      "before": 37,
+      "committed": 38,
+      "observed": "book-count"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        356.90625,
+        104.0
+      ],
+      "before": 38,
+      "committed": 39,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005.34375,
+        211.25
+      ],
+      "before": 39,
+      "committed": 40,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087.4296875,
+        211.25
+      ],
+      "before": 40,
+      "committed": 41,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087.4296875,
+        211.25
+      ],
+      "before": 41,
+      "committed": 42,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-forward",
+      "point": [
+        85.140625,
+        347.25
+      ],
+      "before": 42,
+      "committed": 43,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-playlist-previous",
+      "point": [
+        284.6015625,
+        347.25
+      ],
+      "before": 43,
+      "committed": 44,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-select",
+      "point": [
+        1009.796875,
+        509.75
+      ],
+      "before": 44,
+      "committed": 45,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-prev",
+      "point": [
+        951.1015625,
+        436.375
+      ],
+      "before": 45,
+      "committed": 46,
+      "observed": "video-title"
+    },
+    {
+      "id": "video-remove",
+      "point": [
+        981.6796875,
+        557.25
+      ],
+      "before": 46,
+      "committed": 47,
+      "observed": "video-remove-confirm"
+    },
+    {
+      "id": "video-remove-confirm",
+      "point": [
+        977.4921875,
+        671.25
+      ],
+      "before": 47,
+      "committed": 48,
+      "observed": "video-count"
+    },
+    {
+      "id": "nav-images",
+      "point": [
+        443.453125,
+        166.375
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "image-name"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294.296875,
+        104.0
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "book-passage"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        356.90625,
+        104.0
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "video-position"
+    }
+  ],
+  "captures": {
+    "original": "25b640fea306b8f2f411424e9a51e83608d9b7dc3ccadfc5d0716a66aafaedfb",
+    "edited": "7394dac9ff9a04063d4e8771f153369a6386afb2898944008785791dadd8c070",
+    "book": "d0ab0b1293f8916ba84592cf1f80f176c75fe4dabb177229eb59c86c09e8852d",
+    "playlist": "0e7ab882cdab80ea373974e75a1688903912de3f3a5a5d9263aa965c38501412",
+    "restored": "a13973e2d4082357df273d277594d0af92fabb4237e1da6b09c32eb77ca37e04"
+  },
+  "inputs": {
+    "cavetto-web-bridge": "01eddaf320a3e5232378cd3126f18184abe500da1bd97e8c06e01205a36ed282",
+    "cavetto-dev": "88158abb55afd35d3d0f7bcf03ddaa8fdc6163a5e381aecb549ed8522a2f577d",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "cavetto-foundation.js": "83a3f55a0775807b5f3709471f8e8b5bc4adae5b318f97405d776d25e8bad27b",
+    "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+    "cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+    "cavetto-web-runtime.html": "704adf92c0d93fbeb21bb32843912ea020376ab4100e61deb7159b109d30444d",
+    "cavetto-web-runtime.js": "99dbdb983dc0984eade6b05ef9d4877e860bb9f01fca8e405558be5f1aee8e56",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "cavetto_rune_web_host.js": "22f72ea6b60bbab59eb39ee38cc0ac0408b76586385d9fb69fd497343a05c5a2",
+    "cavetto_rune_web_host_bg.wasm": "cbe9f830b9c0e8ad808ec2119e754412a84fca8ef2b82a9d8ac651d1e6c63777",
+    "shell.debug.js": "0adbc594866393cc0fca1eda7c11fb6f1b242f88bf3fdea08a222957b1aa869b",
+    "feed-reader.debug.js": "05c78d9b68dbb8f79e98004360c6fc4f050c83fc87347d5b02a7bbdd43489990",
+    "staging-board.debug.js": "c1bfb7ec53018a9b1ab323d92a65835e4dc2ef7c0b89b63f74b67fea19b2b68a",
+    "file-manager.debug.js": "898e4808a89d7f1ee363116c4afd901c2b23a2e33f2b46deb35eb4dc91316f5a",
+    "home.debug.js": "0ffe959de8e9deacc1c89e159beb3e7f5f174ef0f61593b2c7fec089a6904eae",
+    "images.debug.js": "0d854de2664f907813a2996bf294734b7b99b5ac7fbe36f336b32690c86f7a33",
+    "books.debug.js": "83b2dd2baf853e11af921a8ed9c4378ff8500a139b096d71ae9d4dfa6d4395bc",
+    "video.debug.js": "b81b681030598af15bfd6cd4b693fcc7cc2e6fcdd1a43dad198cba1cfbc2d756",
+    "shell-deck.debug.js": "69611cf5466e5c400012e7fb6cba02dd9f524aa999a71592bb5db6757ebc2f59"
+  },
+  "image-receipt": {
+    "bytes": 111,
+    "file": "Documents/images/image-dbaa5e5e1994dc16.png",
+    "sha256": "d46ae69e1076fe2a6d94ed71c2275427e823df1585f350a8c7da2874709b36af",
+    "status": "saved"
+  },
+  "book-receipt": {
+    "bytes": 54,
+    "file": "Documents/books/excerpt-f759d5b61190.md",
+    "sha256": "f759d5b611908ddbd81285a30e7ed04678e06e8bb3bda645b4d5ce840c84dcdb",
+    "status": "saved"
+  },
+  "originals": {
+    "a.jpg": "b36e94ed04fe02eb15ae04d8cdf48e77ac5cc06e0bcea233824b06ece4a5f63d",
+    "b.png": "dbaa5e5e1994dc1661637b357c6c3fd2dde2e7a7ef53ba8f77118c63f215d2ad",
+    "a.txt": "345c23ee3b414228be2a8c237cb5885dbeed6e84f89b2142ce710eb488dddb33",
+    "b.txt": "2bc1031339bf3f33122dc86ccc0323ac2efc02c2ed41fec2b5a18b8a85781c2f",
+    "a.mp4": "8c3141f2d83fb92aa44a1549c4027fb3bc5588dc55d671c6965efdad598289b2",
+    "b.mp4": "8c3141f2d83fb92aa44a1549c4027fb3bc5588dc55d671c6965efdad598289b2"
+  }
+}
