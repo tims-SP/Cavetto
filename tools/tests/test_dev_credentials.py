@@ -45,7 +45,8 @@ class ControlEnvTests(unittest.TestCase):
         for platform in ("android", "ios", "web-chrome", "xvfb", "cross-platform"):
             with self.subTest(platform=platform):
                 runner = harness(f"run-{platform}-e2e")
-                with patch("subprocess.check_output", return_value='{"ok":true}') as run:
+                # check_output delegates to run, so this intercepts both launch paths.
+                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, '{"ok":true}')) as run:
                     reply = runner.run_cli("cavetto-dev", "http://127.0.0.1:8787", secret, 7, "status")
                 self.assertTrue(reply["ok"])
                 self.assertEqual(run.call_args.kwargs["env"][TOKEN_ENV], secret)
