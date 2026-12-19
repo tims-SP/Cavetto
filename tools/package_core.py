@@ -8,6 +8,11 @@ import tarfile
 import tempfile
 import zipfile
 
+if __package__:
+    from .rune_web_assets import copy_rune_assets
+else:
+    from rune_web_assets import copy_rune_assets
+
 DESKTOP = ("windows", "linux", "macos")
 WEB_ASSETS = ("foundation.js", "web-runtime.html", "web-runtime.js", "spidermonkey.js",
               "spidermonkey-worker.js", "wasi.js")
@@ -96,14 +101,13 @@ def stage(root, target):
     if target == "web":
         for name in WEB_ASSETS:
             copy("platforms/web/cavetto-" + name)
-        for name in ("gpui_web_host.js", "gpui_web_host_bg.wasm", "spidermonkey.wasm"):
-            copy("pkg/cavetto_" + name)
+        copy_rune_assets(Path("pkg"), root / "pkg")
     for motion in ([False, True] if target in DESKTOP else [False]):
         name, text = launcher(target, motion)
         path = root / name
         path.write_bytes(text.encode())
         path.chmod(0o755)
-    hint = ("After startup open http://127.0.0.1:8788/ in a WebGL browser on this computer."
+    hint = ("After startup open http://127.0.0.1:8788/ in a local browser. Keep the Linux x86_64 bridge running."
             if target == "web" else "Use the motion launcher for the UI Kit and animation lab.")
     (root / "README.txt").write_text(
         f"Cavetto Core  |  SpiderMonkey  |  {target} development build\n\n"

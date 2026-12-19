@@ -17,6 +17,11 @@ import re
 import tomllib
 from pathlib import Path
 
+if __package__:
+    from .rune_web_assets import snippets
+else:
+    from rune_web_assets import snippets
+
 ARCH_POLICY_REL = Path("docs/architecture-policy.json")
 ARCH_BEGIN_MARKER = "<!-- BEGIN GENERATED: ARCH_MODEL -->"
 ARCH_END_MARKER = "<!-- END GENERATED: ARCH_MODEL -->"
@@ -566,6 +571,7 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
         u["internal_deps"] = set()
         u["external_deps"] = set()
 
+    generated_snippets = None
     for dirpath, dirnames, filenames in __import__("os").walk(repo_root):
         dirnames[:] = sorted(d for d in dirnames if d not in JS_SCAN_PRUNE)
         for fname in sorted(filenames):
@@ -575,6 +581,11 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
             rel = path.relative_to(repo_root).as_posix()
             owner = _owning_unit(rel, js_by_dir_sorted)
             if owner is None:
+                if rel.startswith("pkg/snippets/"):
+                    if generated_snippets is None:
+                        generated_snippets = snippets(repo_root / "pkg")
+                    if path.relative_to(repo_root / "pkg") in generated_snippets:
+                        continue
                 if any(rel == e["prefix"] or (e["prefix"].endswith("/") and rel.startswith(e["prefix"])) for e in exempt):
                     # Allowed non-unit JS: if the file belongs to another (Rust) unit
                     # directory it is still exempt; it is not treated as a JS unit.

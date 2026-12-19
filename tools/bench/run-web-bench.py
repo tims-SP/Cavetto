@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run 4 independent Web WASM+JS Release benchmark packages in headless Chrome WebGL2."""
+"""Build and run the standalone Rune Web benchmark in Chrome on Xvfb."""
 
 import argparse
 import functools
@@ -16,6 +16,9 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rune_web_assets import BENCH, copy_rune_assets
+
 FRAMEWORKS = ("solid",)
 
 
@@ -29,7 +32,7 @@ def find_free_display() -> str:
 def build_web_packages(pkg_root: Path) -> dict[str, Path]:
     subprocess.check_call(["node", "tools/build_bench.mjs"])
     subprocess.check_call(
-        ["cargo", "build", "-p", "cavetto-bench-web", "--target", "wasm32-unknown-unknown", "--release"]
+        ["cargo", "build", "--locked", "-p", "cavetto-bench-web", "--target", "wasm32-unknown-unknown", "--release"]
     )
     wasm_in = Path("target/wasm32-unknown-unknown/release/cavetto_bench_web.wasm")
     assert wasm_in.is_file(), f"Missing compiled {wasm_in}"
@@ -41,6 +44,7 @@ def build_web_packages(pkg_root: Path) -> dict[str, Path]:
     subprocess.check_call(
         ["wasm-bindgen", "--target", "web", "--out-dir", str(shared_pkg), str(wasm_in)]
     )
+    subprocess.check_call(["node", "tools/verify-web-abi.mjs", f"--stage-fonts-only={shared_pkg}"])
     wasm_opt = shutil.which("wasm-opt")
     if wasm_opt:
         wasm_bg = shared_pkg / "cavetto_bench_web_bg.wasm"
@@ -52,8 +56,7 @@ def build_web_packages(pkg_root: Path) -> dict[str, Path]:
         if d.exists():
             shutil.rmtree(d)
         d.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(shared_pkg / "cavetto_bench_web.js", d / "cavetto_bench_web.js")
-        shutil.copy2(shared_pkg / "cavetto_bench_web_bg.wasm", d / "cavetto_bench_web_bg.wasm")
+        copy_rune_assets(shared_pkg, d, BENCH)
         shutil.copy2(Path("dist") / f"bench-{fw}.prod.js", d / f"bench-{fw}.prod.js")
         shutil.copy2(Path("platforms/web/bench-index.html"), d / "index.html")
         packages[fw] = d
@@ -61,7 +64,7 @@ def build_web_packages(pkg_root: Path) -> dict[str, Path]:
 
 
 def package_total_bytes(pkg_dir: Path) -> int:
-    return sum(p.stat().st_size for p in pkg_dir.iterdir() if p.is_file())
+    return sum(p.stat().st_size for p in pkg_dir.rglob("*") if p.is_file())
 
 
 def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_dir: Path) -> dict:
@@ -113,11 +116,6 @@ def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-dev-shm-usage",
-                "--enable-webgl",
-                "--ignore-gpu-blocklist",
-                "--use-gl=angle",
-                "--use-angle=swiftshader",
-                "--enable-unsafe-swiftshader",
                 f"--user-data-dir={user_data}",
                 "--window-position=0,0",
                 "--window-size=1280,800",
@@ -139,7 +137,7 @@ def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_
                 subprocess.check_call(["import", "-window", "root", str(png_path)], env=env)
                 im = Image.open(png_path).convert("RGB")
                 max_stddev = round(max(ImageStat.Stat(im).stddev), 2)
-                assert max_stddev > 1.0, f"WebGL2 bench screenshot blank for {fw}: stddev={max_stddev}"
+                assert max_stddev > 1.0, f"Rune benchmark screenshot blank for {fw}: stddev={max_stddev}"
                 png_stats = {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev}
 
             payload["artifact_bytes"] = package_total_bytes(pkg_dir)
