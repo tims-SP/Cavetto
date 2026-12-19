@@ -338,11 +338,36 @@ impl Presentation {
         if scene.root_id().is_none() {
             return Err("empty scene".into());
         }
-        root.scene = scene;
+        let same_producer = root.scene.same_producer(&scene);
+        if !same_producer {
+            self.focus.retain(|(mount, _)| *mount != id);
+        }
         if let Some((mount, node)) = self.capture {
-            if mount == id && !root.input_target(node) {
+            // Worker synchronization supplies complete scenes, not the mutation
+            // batch seen by commit(). Compare the listener identity here too.
+            if mount == id
+                && (!same_producer
+                    || !root
+                        .scene
+                        .node(node)
+                        .zip(scene.node(node))
+                        .is_some_and(|(old, new)| {
+                            old.name == new.name
+                                && old.parent == new.parent
+                                && old.listeners == new.listeners
+                                && (!old.listeners.contains_key("input")
+                                    || root.scene.same_input_binding(&scene, node))
+                        }))
+            {
                 self.capture = None;
             }
+        }
+        root.scene = scene;
+        if self
+            .capture
+            .is_some_and(|(mount, node)| mount == id && !root.input_target(node))
+        {
+            self.capture = None;
         }
         self.restore_focus();
         Ok(())
@@ -454,6 +479,25 @@ impl Presentation {
         home_root.scene.mount_surfaces(&specs, revision)
     }
 
+    /// Publish a composition and retire input state for previously visible
+    /// roots that no longer participate. Hidden VMs may keep their business
+    /// state but cannot hold capture or regain a stale focus on the next visit.
+    ///
+    /// # Errors
+    /// A failed composition leaves focus and capture in the current window intact.
+    pub fn compose_active(
+        &mut self,
+        home: MountId,
+        mounts: &[(&str, MountId, u16)],
+        revision: u64,
+    ) -> Result<Scene, String> {
+        let scene = self.compose(home, mounts, revision)?;
+        let visible = |id| id == home || mounts.iter().any(|(_, mount, _)| *mount == id);
+        self.focus.retain(|(id, _)| visible(*id));
+        self.capture = self.capture.filter(|(id, _)| visible(*id));
+        Ok(scene)
+    }
+
     /// Resolves a composed node ID `(namespace << 32) | local_id` back to its owning
     /// live provider Subject, MountId, and local node ID for target/bubble routing.
     pub fn route_slot(
@@ -468,7 +512,8 @@ impl Presentation {
         if composed_revision != expected_composed_revision {
             return Err("stale composed scene revision".into());
         }
-        let ns = (target_node_id >> 32) as u16;
+        let ns = u16::try_from(target_node_id >> 32)
+            .map_err(|_| "invalid surface namespace".to_owned())?;
         let local_id = target_node_id & u64::from(u32::MAX);
         let mount_id = if ns == 0 {
             home
@@ -526,6 +571,73 @@ mod tests {
         assert!(host.scene(other).is_err());
         assert!(host.route(left, 2, 2, "click").is_err());
         assert_eq!(host.route(right, 1, 2, "click").unwrap(), &b);
+    }
+
+    #[test]
+    fn only_visible_roots_retain_input_after_a_successful_composition() {
+        let shell = Subject::test("shell");
+        let left = Subject::test("left");
+        let right = Subject::test("right");
+        let mut host = Presentation::default();
+        host.switch_skin(&shell, Skin::deck(), |_| Ok(())).unwrap();
+        let mut chrome = button();
+        chrome
+            .apply_batch(&[
+                json!(["attr", 2, "id", "left"]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "right"]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let home = host.mount_home(&shell, chrome).unwrap();
+        let a = host.mount(&left, button(), true).unwrap();
+        let b = host.mount(&right, button(), true).unwrap();
+        let slots = [("left", a, 1), ("right", b, 2)];
+        host.compose_active(home, &slots, 1).unwrap();
+        host.focus(a, 2).unwrap();
+        host.focus(b, 2).unwrap();
+        host.capture(b, 1, 2).unwrap();
+        let alias = (1u64 << 48) | (2u64 << 32) | 2;
+        assert!(host.route_slot(home, &slots, alias, 1, 1, "click").is_err());
+        assert!(host.compose_active(home, &[("absent", a, 1)], 2).is_err());
+        assert_eq!(host.focused(), Some((b, 2)));
+        assert_eq!(host.captured(), Some((b, 2)));
+        host.compose_active(home, &slots[..1], 2).unwrap();
+        assert_eq!(host.focused(), Some((a, 2)));
+        assert_eq!(host.captured(), None);
+        host.compose_active(home, &slots, 3).unwrap();
+        assert_eq!(host.focused(), Some((a, 2)));
+        host.capture(a, 1, 2).unwrap();
+        host.compose_active(home, &[], 4).unwrap();
+        assert_eq!(host.focused(), None);
+        assert_eq!(host.captured(), None);
+        assert!(host.scene(a).is_ok() && host.scene(b).is_ok());
+    }
+
+    #[test]
+    fn synchronizing_workers_cannot_transfer_input_to_a_rebound_control() {
+        let mut host = Presentation::default();
+        let app = Subject::test("reader");
+        let mut scene = button();
+        let mount = host.mount(&app, scene.clone(), true).unwrap();
+        host.focus(mount, 2).unwrap();
+        host.capture(mount, 1, 2).unwrap();
+        scene
+            .apply_batch(&[json!(["attr", 2, "label", "Progress"])])
+            .unwrap();
+        host.sync_scene(&app, mount, scene.clone()).unwrap();
+        assert_eq!(host.captured(), Some((mount, 2)));
+        scene
+            .apply_batch(&[json!(["event", 2, "click", true,
+                                  {"listenerId":"save","generation":2}])])
+            .unwrap();
+        host.sync_scene(&app, mount, scene.clone()).unwrap();
+        assert_eq!(host.captured(), None);
+        assert_eq!(host.focused(), Some((mount, 2)));
+        host.capture(mount, scene.revision(), 2).unwrap();
+        host.sync_scene(&app, mount, button()).unwrap();
+        assert_eq!(host.focused(), None);
+        assert_eq!(host.captured(), None);
     }
 
     #[test]
