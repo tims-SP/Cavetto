@@ -6,9 +6,9 @@
 
 ## 1. Design Rule
 
-A Native Primitive is a bounded Host capability required by more than one component, implemented against [GPUI](../specs/gpui-backend.md) today. It is not a second component framework, a duplicate [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene), or an application-facing universal platform API.
+A Native Primitive is a bounded Host capability required by more than one component, implemented against [Rune](../specs/rune-backend.md) today. It is not a second component framework, a duplicate [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene), or an application-facing universal platform API.
 
-Express requirements in terms of component semantics rather than GPUI internal types; the [UI backend reservation](../specs/gpui-backend.md) does not require the UI Kit to run on another backend now. Reuse existing GPUI [v1.30.2](../specs/gpui-backend.md) capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
+Specify observable behavior and diagnostics for missing capabilities. Check the [pinned Rune APIs](../specs/rune-backend.md) before extending the Cavetto Host. Keep runtime, accessibility, focus and input contracts independent of Rune types. An unsupported operation remains explicit until platform evidence exists.
 
 ## 2. Ownership Boundary
 
@@ -17,12 +17,12 @@ Express requirements in terms of component semantics rather than GPUI internal t
 | Component props, open/value/selection state, reactive updates | Framework component |
 | Component composition and recipes | UI Kit |
 | Node identity and committed parent/child structure | Shared Scene |
-| Hit testing and physical pointer/keyboard input | GPUI Host |
-| Focus execution and pointer capture | GPUI Host |
-| Overlay presentation, positioning and dismissal machinery | GPUI Host |
+| Hit testing and physical pointer/keyboard input | Rune Host |
+| Focus execution and pointer capture | Rune Host |
+| Overlay presentation, positioning and dismissal machinery | Rune Host |
 | Animation evaluation and lifecycle | Cavetto [Motion](../specs/motion.md) Runtime |
-| Frame scheduling and actual presentation of Motion values | GPUI Host |
-| Actual layout, text layout and painting | GPUI |
+| Frame scheduling and actual presentation of Motion values | Rune Host |
+| Actual layout, text layout and painting | Rune |
 | Accessible component meaning | Component contract + semantic projection |
 | Framework callback execution | [SpiderMonkey](../specs/runtime-and-core.md) framework listener bridge |
 
@@ -33,7 +33,7 @@ Do not store framework state twice in Rust. Host transient state is allowed only
 ### 3.1 Layout and Composition
 
 - Container / Flex / Stack.
-- Grid only where required by a concrete component and supported by pinned GPUI.
+- Grid only where required by a concrete component and supported by pinned Rune.
 - Positioned child relative to an explicit containing host.
 - Clipping and scroll viewport.
 - Intrinsic measurement and bounds observation.
@@ -41,13 +41,13 @@ Do not store framework state twice in Rust. Host transient state is allowed only
 
 ### 3.2 Layering and Overlay
 
-Prefer GPUI-native rendering and composition. Do not expose browser `z-index` as the component library's layer API.
+Prefer Rune-native rendering and composition. Do not expose browser `z-index` as the component library's layer API.
 
 Required concepts:
 
 - **Normal composition:** Stack-like children and explicit paint order.
 - **Anchored presentation:** content positioned relative to a trigger or anchor.
-- **Deferred presentation:** native GPUI deferred/anchored mechanisms where supported.
+- **Deferred presentation.** Preserve anchor, dismissal scope and input routing until exit animation completes where supported.
 - **Overlay scope:** ownership, opening order, nested overlays and dismissal boundaries.
 - **Modal scope:** backdrop, input modality, focus scope and restoration.
 - **Topmost semantic presentation:** a host-managed layer for UI that must escape ordinary clipping/layout constraints.
@@ -74,7 +74,7 @@ Keyboard behavior must be component-specific and testable. Do not synthesize bro
 
 ### 3.4 Animation and Lifecycle
 
-Use the existing [Cavetto Motion Runtime](../specs/motion.md) for authoritative animation evaluation and GPUI's frame scheduling/presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
+Use the existing [Cavetto Motion Runtime](../specs/motion.md) for authoritative animation evaluation and the Rune Host’s frame scheduling and presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
 
 - target node/primitive;
 - property or typed presentation track;
@@ -105,7 +105,7 @@ Business filtering, sorting, pagination, validation and data fetching remain in 
 
 ### 3.6 Visual Resources
 
-Reuse GPUI native drawing/resource support for:
+Reuse the [Host rendering contract](../specs/rune-backend.md) for the following resources and drawing operations.
 
 - text and typography;
 - image resources;
@@ -130,7 +130,7 @@ Advanced compositor, GPU effect, subtree-transform and mask requirements are tra
 
 ## 5. Verification Requirements
 
-Before adopting a primitive, test it through the pinned GPUI version:
+Before adopting a primitive, test it through the pinned Rune version:
 
 - compile/API proof;
 - actual window rendering;
@@ -140,4 +140,4 @@ Before adopting a primitive, test it through the pinned GPUI version:
 - release-mode performance;
 - platform capability status.
 
-Do not infer support from a different GPUI fork or an unpinned upstream branch.
+Record which pinned Rune revision and which target passed each operation. An upstream example or a different target cannot establish support.

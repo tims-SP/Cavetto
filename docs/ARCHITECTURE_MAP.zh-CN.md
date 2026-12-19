@@ -1,8 +1,8 @@
 # Cavetto 架构总览（全局入口）
 
-> **Status:** 现行唯一全局架构入口；机器可读单元状态以 architecture-policy.json 与产品目录为准。
+> 本文是现行全局架构入口。机器可读的单元状态见 [架构策略](architecture-policy.json) 和[产品目录](product/catalog.json)。
 
-> 本文是 Cavetto 的唯一全局架构入口：负责把 [AGENTS.md](../AGENTS.md) 中的项目方向收束为可检验的不变式、分层边界与运行时执行模型，而不是按 PR 累积的流水账。具体行为与状态分别以所属[有效契约](README.md)和[产品目录](product/catalog.json)为准；历史 PR 核查记录见 [ARCHITECTURE_PR_REVIEW.zh-CN.md](evidence/ARCHITECTURE_PR_REVIEW.zh-CN.md)。
+> 依据 [AGENTS.md](../AGENTS.md) 检查分层、依赖与执行模型。历史运行记录只能支持对应版本的结论。各端安装、交互和正式交付需要独立证据。
 
 ---
 
@@ -12,11 +12,11 @@
 
 | 编号 | 不变式 | 方向出处（AGENTS.md） |
 |---|---|---|
-| **I1** | **应用与 [Core](../crates/cavetto-core/src/lib.rs::Core) 只依赖 Cavetto 自有契约**（Host/Scene 契约、SDK、Capability），不得直接引入 JS 引擎（[`mozjs`](specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎)）或 UI 后端（`gpui*`）类型。 | 当前技术栈是手段而非目标；实现假设限制在所属边界内 |
-| **I2** | **第三方引擎只走官方公开 API**。除 [GPUI](specs/gpui-backend.md) UI 后端这一唯一获批例外外，严禁 fork、依赖私有 API 或新增侵入式补丁；GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 [Zed GPUI](specs/gpui-backend.md) [v1.30.2](specs/gpui-backend.md) 与受控下游补丁集，扩展须经架构评审并具备退出条件。 | Graphics 与 UI backend evolution（规则 A13）；GPUI 例外见 `architecture-policy.json` 的 `gpui_exception` |
+| **I1** | **应用和 [Core](../crates/cavetto-core/src/lib.rs::Core) 通过自有契约交互**。保留 Host、Scene、SDK 与能力接口，禁止向应用暴露 [SpiderMonkey](specs/runtime-and-core.md) 或 Rune 的内部类型。 | 应用和核心不依赖第三方引擎 |
+| **I2** | **第三方引擎只走官方公开 API**。工作区使用[固定的 Rune 依赖](specs/rune-backend.md)，核验提交、实际来源和传递依赖。禁止分叉、私有接口或侵入式补丁。 | 第三方集成边界 |
 | **I3** | **宿主能力与应用行为分离**。应用只能经 Capability Gateway 与动态权限获得平台能力；Core 负责协调，不持有业务状态。 | Application ecosystem：宿主能力与应用自有行为分开 |
 | **I4** | **每个宿主实例持有一个 [CavettoRuntime](specs/dev-runtime-control-plane.md)，工具连接不改变应用生命周期**。 | Agent-first |
-| **I5** | **每项能力只保留单一现行实现**。过时路径（例如已退役的 Hermes）清理并归入证据/存档，不保留双轨或推测性兼容。 | Engineering intent：只保留一个正确现行实现 |
+| **I5** | **每种能力只保留一条现行实现路径**。上层界面使用 SolidJS。旧实现仅保留必要的历史证据。 | 单一现行实现 |
 | **I6** | **依赖单向且实现细节在组装入口接线**。依赖只能从上层指向下层；引擎、UI 后端与平台适配只在 `L6` 组装入口接线。 | Architectural evolvability：开闭原则与可替换边界 |
 | **I7** | **只维护一份全局架构总览**，显式区分「现行实现 / 已接受方向 / 探索研究」，不累积竞争叙事。 | Architecture documentation |
 
@@ -36,7 +36,7 @@ capability-gateway · host-files/books/images/video/feeds/home`")
   L3("`**L3 应用协调、运行时与 JS 共享层**
 core · runtime · shared(scene/workload) · renderers/solid · packages/ui-kit`")
   L4("`**L4 可替换适配器**
-引擎：spidermonkey ｜ UI 后端：gpui-host-renderer · gpui-android-backend`")
+JS 引擎 spidermonkey ｜ UI 后端 rune-host-renderer`")
   L5("`**L5 工具接入**
 dev-mcp · test-sdk · dev-cli · JS SDK/DevTools`")
   L6("L6 组装入口")
@@ -55,23 +55,23 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 
 **强约束规则**（由 `docs_catalog.py --check` 检查所有 `Cargo.toml` 与 `package.json` 对应的真实依赖/导入关系）：
 
-- **第三方引擎隔离（I1）**：`L1`、`L2`、`L3`、`L5` 与 `App` 禁止直接依赖 `gpui*` 或 `mozjs`（按通配规则匹配）。
+- **第三方引擎隔离（I1 / I2）**。`L1`、`L2`、`L3`、`L5` 与 `App` 禁止直接依赖 Rune 或 `mozjs`。执行 [verify_rune_dependencies.py](../tools/verify_rune_dependencies.py::verify_graph) 核对锁定依赖图和渲染器的直接依赖。
 - **依赖解析口径（G01）**：从每个 Cargo 清单解析 normal/dev/build 依赖、重命名（`package =`）、`workspace = true` 继承、`[target.'cfg(...)']` 条件与 optional/feature 门控；按六个目标配置（Linux、Windows、macOS、Android、iOS、Web/WASM）与 `default` / `all-features` 两种 feature 模式分别校验，并区分“清单声明的依赖图”与“按目标/特性解析后的活动边”。本仓库校验器不执行 Cargo，真实验证以 CI 的 `cargo metadata` 输出为补充。
 - **JS/TS 真实导入（G03）**：每个 JS/TS 单元通过自身的 `package.json` `cavetto` 元数据登记层级；检查真实 `import`/`require` 边（相对路径与内部包名/子路径解析到文件）、循环依赖、跨层导入以及绕过 `js_public_entries` 公共入口的深层导入。
-- **待清理违规必须显式登记（G06）**：任何历史遗留越界必须在 [architecture-policy.json](architecture-policy.json) 的 `known_violations` 中登记并关联清理 Issue、到期日与违反的不变式；新增未登记越界、已修复未删除的过期登记、或已过期的登记都会触发 CI 失败。「例外」一词仅用于 §3.4 的 GPUI 上游补丁集。待清理项的合并顺序与退出条件见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md)。
+- **待清理违规必须显式登记（G06）**：任何历史遗留越界必须在 [architecture-policy.json](architecture-policy.json) 的 `known_violations` 中登记并关联清理 Issue、到期日与违反的不变式；新增未登记越界、已修复未删除的过期登记、或已过期的登记都会触发 CI 失败。待清理项的合并顺序与退出条件见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md)。
 
 ### 2.1 六端组装映射（按 Cargo 清单整理）
 
 | 目标 | 组装单元 | 引擎 / UI 后端 / 平台分支 |
 |---|---|---|
-| Linux | `cavetto-foundation-host`、`cavetto-dev-host`、`cavetto-bench-core`、`cavetto-bench-runner` | `cavetto-spidermonkey`、`cavetto-gpui-host-renderer`（`cfg(target_os = "linux")` 引入 `gpui` / `gpui_platform`） |
-| Windows | `cavetto-foundation-host`、`cavetto-dev-host`、`cavetto-bench-core`、`cavetto-bench-runner` | `cavetto-gpui-host-renderer`（`cfg(target_os = "windows")` 引入 `gpui`，`cavetto-dev-host` 使用 `gpui_windows`） |
-| macOS | `cavetto-foundation-host`、`cavetto-dev-host`、`cavetto-bench-core`、`cavetto-bench-runner` | `cavetto-gpui-host-renderer`（`cfg(target_os = "macos")` 引入 `gpui_platform`，`cavetto-dev-host` 使用 `gpui_apple`） |
-| Android | `cavetto-foundation-host`（跨目标库）、`cavetto-dev-host-android`、`cavetto-bench-android` | [`cavetto-gpui-android-backend`](specs/gpui-backend.md)（由 `cavetto-dev-host-android` 在 L6 组装入口直接接线） |
-| iOS | `cavetto-foundation-host`（跨目标库）、`cavetto-dev-host`（`cavetto-dev-host-ios` 二进制）、`cavetto-bench-runner`（`cfg(target_os = "ios")` 引入 `gpui_ios`） | `cavetto-gpui-host-renderer`（`cfg(target_os = "ios")` 引入 `gpui_ios`）、`cavetto-spidermonkey`（iOS `mozjs` 分支） |
-| Web / WASM | `cavetto-gpui-web-host`、`cavetto-dev-host`（web bridge 二进制）、`cavetto-bench-web` | `cavetto-spidermonkey`（wasm/WASI 分支）、[`gpui_web`](specs/runtime-and-core.md#11-wasi-worker-调试边界ctr-spidermonkey-runtime)、`cavetto-gpui-host-renderer`（`target_family = "wasm"`） |
+| Linux | `cavetto`、`cavetto-dev-host`、`cavetto-foundation-host` | [RuneUiBackend](../crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend) 负责桌面窗口。分别核对正式启动、开发控制、本地存储、输入与绘制。 |
+| Windows | `cavetto-dev-host`、`cavetto-foundation-host` | 复用原生宿主。单独检查平台输入、路径、窗口事件与安装包。 |
+| macOS | `cavetto-dev-host`、`cavetto-foundation-host` | 复用原生宿主。独立核对应用包、缩放、输入法和真机呈现。 |
+| Android | [cavetto-dev-host-android](../crates/cavetto-dev-host-android/src/lib.rs)、`cavetto-foundation-host` | 核对 Activity、Surface、暂停和恢复、软键盘、APK 与 ABI。保留模拟器与真机区别。 |
+| iOS | [cavetto-dev-host-ios](../crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs)、`cavetto-foundation-host` | 独立核对应用包、触摸、生命周期及系统权限。区分模拟器与设备构建。 |
+| Web / WASM | `cavetto-rune-web-host`、`cavetto-web-bridge`、`cavetto-spidermonkey` | 应用在 WASI Worker 中运行，浏览器[主线程](../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_start)负责 Rune 绘制与输入。开发桥和正式 Web 发布分别验收。 |
 
-> 本表只描述“哪个组装单元接到哪个目标”，不代表六端真机验收已完成；各能力验证状态以 [catalog.json](product/catalog.json) 的 `verification` 字段为准。
+> 组装和验收范围见[平台矩阵](../tools/matrix_spec.json)，当前验证状态见[产品目录](product/catalog.json)。矩阵中的构建或运行目标不能作为通过证明。`cavetto-bench-core` 与各端基准入口独立采样，其结果仅适用于对应工作负载。
 
 ---
 
@@ -91,21 +91,21 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 | `DOM-FRM` Framework Runtime | `CMP-SOLID-ADAPTER` SolidJS 2.0 Universal Renderer & App | `@cavetto/sdk` (L3-core)、`@cavetto/renderer-solid` (L3-core)、`@cavetto/app-solid` (app) |
 | `DOM-FRM` Framework Runtime | `CMP-CAVETTO-SPIDERMONKEY` SpiderMonkey embedding and Host integration | `cavetto-spidermonkey` (L4-adapter) |
 | `DOM-SCN` Scene & Rendering | `CMP-UI-MUTATION` cavetto-scene-mutation crate | `cavetto-scene-mutation` (L1-primitives) |
-| `DOM-SCN` Scene & Rendering | `CMP-HOST-RENDERER` cavetto-gpui-host-renderer Renderer Crate | `cavetto-gpui-host-renderer` (L4-adapter)、`cavetto-dev-host` (L6) |
+| `DOM-SCN` Scene & Rendering | `CMP-HOST-RENDERER` Cavetto Rune Host Renderer | `cavetto-rune-host-renderer` (L4-adapter)、`cavetto-dev-host` (L6) |
 | `DOM-SCN` Scene & Rendering | `CMP-MOTION-ENGINE` cavetto-motion Engine crate (M1) | `cavetto-motion` (L1-primitives) |
-| `DOM-INP` Input & Event | `CMP-EVENT-BRIDGE` Bidirectional GPUI-to-SpiderMonkey Event Bridge | —（文档/契约型 Component） |
+| `DOM-INP` Input & Event | `CMP-EVENT-BRIDGE` Bidirectional Rune-to-SpiderMonkey Event Bridge | —（文档/契约型 Component） |
 | `DOM-DEV` Development Runtime | `CMP-AGENT-RUNTIME` cavetto-runtime Core Library | `cavetto-runtime` (L3-core) |
 | `DOM-DEV` Development Runtime | `CMP-REDUX-DEVTOOLS-ADAPTER` Cavetto First-Party Redux Toolkit DevTools Adapter | `@cavetto/devtools-redux` (L5)、`@cavetto/app-settings-redux` (L6) |
 | `DOM-DEV` Development Runtime | `CMP-APP-UPDATE-MANAGER` Cavetto Application Update Manager | —（文档/契约型 Component） |
 | `DOM-OBS` Observability & Evidence | `CMP-EVIDENCE-STORE` SQLite Persistent Evidence Store | `cavetto-evidence-store` (L1-primitives) |
 | `DOM-IFC` Developer Interface | `CMP-CLI-MCP-SDK` cavetto-dev CLI, MCP Server & Test SDK | `cavetto-control` (L1-primitives)、`cavetto-dev-cli` (L5)、`cavetto-dev-mcp` (L5)、`cavetto-test-sdk` (L5)、`@cavetto/test-sdk` (L5) |
 | `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-NATIVE` Native Cavetto Benchmark Runner | `cavetto-bench-core` (L6)、`cavetto-bench-runner` (L6) |
-| `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-WEB` Web/WASM SpiderMonkey & gpui_web Runner | `cavetto-bench-web` (L6)、`cavetto-gpui-web-host` (L6) |
-| `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-MOBILE` iOS gpui_ios and Cavetto Android GPUI Runners | `cavetto-gpui-android-backend` (L4-adapter)、`cavetto-bench-android` (L6)、`cavetto-dev-host-android` (L6) |
+| `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-WEB` Web Preview with SpiderMonkey WASI Workers and Rune | `cavetto-bench-web` (L6)、`cavetto-rune-web-host` (L6) |
+| `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-MOBILE` iOS and Android Host entry points | `cavetto-bench-android` (L6)、`cavetto-dev-host-android` (L6) |
 | `DOM-PLT` Platform & Benchmark | `CMP-CI-TOOLS` Build, Packaging, Matrix & Docs Tools | —（文档/契约型 Component） |
 | `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-UPSTREAM` shadcn/ui Upstream Reference | —（文档/契约型 Component） |
 | `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-DESIGN` Cavetto UI Kit Design System | `@cavetto/ui-kit` (L3-core) |
-| `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-PRIMITIVES` GPUI Native UI Primitive Contracts | —（文档/契约型 Component） |
+| `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-PRIMITIVES` Shared UI primitive contracts | —（文档/契约型 Component） |
 | `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-COMPONENTS` Cavetto UI Kit Components | `@cavetto/app-settings-solid` (app)、`@cavetto/app-uikit-showcase` (app) |
 | `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-REGISTRY` Cavetto UI Kit Registry | —（文档/契约型 Component） |
 | `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-CONFORMANCE` Cavetto UI Kit Conformance Suite | —（文档/契约型 Component） |
@@ -131,7 +131,7 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 | `L1-primitives` | Rust | [`crates/cavetto-install`](../crates/cavetto-install) | `cavetto-install` | `DOM-ECO` | `CMP-CAVETTO-INSTALL` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | — | 合规 |
 | `L1-primitives` | Rust | [`crates/cavetto-motion`](../crates/cavetto-motion) | `cavetto-motion` | `DOM-SCN` | `CMP-MOTION-ENGINE` | [`motion.md`](../docs/specs/motion.md) | `cavetto-platform-core` | 合规 |
 | `L1-primitives` | Rust | [`crates/cavetto-platform-core`](../crates/cavetto-platform-core) | `cavetto-platform-core` | `DOM-CAP` | `CMP-PLATFORM-CORE` | [`capability-and-platform.md`](../docs/specs/capability-and-platform.md) | — | 合规 |
-| `L1-primitives` | Rust | [`crates/cavetto-scene-mutation`](../crates/cavetto-scene-mutation) | `cavetto-scene-mutation` | `DOM-SCN` | `CMP-UI-MUTATION` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md)、[`scene-and-host.md`](../docs/specs/scene-and-host.md)、[`gpui-backend.md`](../docs/specs/gpui-backend.md) | `cavetto-motion` | 合规 |
+| `L1-primitives` | Rust | [`crates/cavetto-scene-mutation`](../crates/cavetto-scene-mutation) | `cavetto-scene-mutation` | `DOM-SCN` | `CMP-UI-MUTATION` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md)、[`scene-and-host.md`](../docs/specs/scene-and-host.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-motion` | 合规 |
 | `L2-services` | Rust | [`crates/cavetto-capability-gateway`](../crates/cavetto-capability-gateway) | `cavetto-capability-gateway` | `DOM-CAP` | `CMP-CAPABILITY-GATEWAY` | [`capability-and-platform.md`](../docs/specs/capability-and-platform.md) | `cavetto-evidence-store`, `cavetto-platform-core` | 合规 |
 | `L2-services` | Rust | [`crates/cavetto-host-books`](../crates/cavetto-host-books) | `cavetto-host-books` | `DOM-CAP` | `CMP-HOST-BOOKS` | [`FTR-ECO-002-foundation-workspace.md`](../docs/product/features/FTR-ECO-002-foundation-workspace.md)、[`capability-and-platform.md`](../docs/specs/capability-and-platform.md) | — | 合规 |
 | `L2-services` | Rust | [`crates/cavetto-host-feeds`](../crates/cavetto-host-feeds) | `cavetto-host-feeds` | `DOM-CAP` | `CMP-HOST-FEEDS` | [`FTR-ECO-002-foundation-workspace.md`](../docs/product/features/FTR-ECO-002-foundation-workspace.md)、[`capability-and-platform.md`](../docs/specs/capability-and-platform.md) | — | 合规 |
@@ -145,8 +145,7 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 | `L3-core` | JS/TS | [`packages/ui-kit`](../packages/ui-kit) | `@cavetto/ui-kit` | `DOM-UIK` | `CMP-UIK-DESIGN` | [`README.md`](../docs/ui-kit/README.md)、[`TOKENS.md`](../docs/design-system/TOKENS.md) | `@cavetto/shared-scene` | 合规 |
 | `L3-core` | JS/TS | [`renderers`](../renderers) | `@cavetto/renderer-solid` | `DOM-FRM` | `CMP-SOLID-ADAPTER` | [`scene-and-host.md`](../docs/specs/scene-and-host.md) | `@cavetto/shared-scene` | 合规 |
 | `L3-core` | JS/TS | [`shared`](../shared) | `@cavetto/shared-scene` | `DOM-FRM` | `CMP-SHARED-SCENE` | [`scene-and-host.md`](../docs/specs/scene-and-host.md)、[`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md) | — | 合规 |
-| `L4-adapter` | Rust | [`crates/cavetto-gpui-android-backend`](../crates/cavetto-gpui-android-backend) | `cavetto-gpui-android-backend` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | [`gpui-backend.md`](../docs/specs/gpui-backend.md) | — | 合规 |
-| `L4-adapter` | Rust | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | [`scene-and-host.md`](../docs/specs/scene-and-host.md)、[`gpui-backend.md`](../docs/specs/gpui-backend.md)、[`FTR-TST-009-visual-regression-testing.md`](../docs/product/features/FTR-TST-009-visual-regression-testing.md) | `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 合规 |
+| `L4-adapter` | Rust | [`crates/cavetto-rune-host-renderer`](../crates/cavetto-rune-host-renderer) | `cavetto-rune-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | [`scene-and-host.md`](../docs/specs/scene-and-host.md)、[`rune-backend.md`](../docs/specs/rune-backend.md)、[`FTR-TST-009-visual-regression-testing.md`](../docs/product/features/FTR-TST-009-visual-regression-testing.md) | `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 合规 |
 | `L4-adapter` | Rust | [`crates/cavetto-spidermonkey`](../crates/cavetto-spidermonkey) | `cavetto-spidermonkey` | `DOM-FRM` | `CMP-CAVETTO-SPIDERMONKEY` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md)、[`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)、[`node-compat.md`](../docs/specs/node-compat.md) | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-evidence-store`, `cavetto-scene-mutation` | 合规 |
 | `L5` | Rust | [`crates/cavetto-dev-cli`](../crates/cavetto-dev-cli) | `cavetto-dev-cli` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | [`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) | `cavetto-control`, `cavetto-core`, `cavetto-install` | 合规 |
 | `L5` | Rust | [`crates/cavetto-dev-mcp`](../crates/cavetto-dev-mcp) | `cavetto-dev-mcp` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | [`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) | `cavetto-control` | 合规 |
@@ -154,14 +153,14 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 | `L5` | JS/TS | [`packages/cavetto-devtools-redux`](../packages/cavetto-devtools-redux) | `@cavetto/devtools-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | [`evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) | `@cavetto/shared-scene` | 合规 |
 | `L5` | JS/TS | [`packages/cavetto-test-sdk`](../packages/cavetto-test-sdk) | `@cavetto/test-sdk` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | [`evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)、[`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) | — | 合规 |
 | `L6` | JS/TS | [`apps/settings-redux`](../apps/settings-redux) | `@cavetto/app-settings-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | [`evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md) | `@cavetto/devtools-redux`, `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
-| `L6` | Rust | [`crates/cavetto-bench-android`](../crates/cavetto-bench-android) | `cavetto-bench-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`gpui-backend.md`](../docs/specs/gpui-backend.md) | `cavetto-bench-core`, `cavetto-gpui-android-backend` | 合规 |
-| `L6` | Rust | [`crates/cavetto-bench-core`](../crates/cavetto-bench-core) | `cavetto-bench-core` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md) | `cavetto-gpui-host-renderer`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
-| `L6` | Rust | [`crates/cavetto-bench-runner`](../crates/cavetto-bench-runner) | `cavetto-bench-runner` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md) | `cavetto-bench-core` | 合规 |
-| `L6` | Rust | [`crates/cavetto-bench-web`](../crates/cavetto-bench-web) | `cavetto-bench-web` | `DOM-PLT` | `CMP-PLATFORM-WEB` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md) | `cavetto-gpui-host-renderer`, `cavetto-scene-mutation` | 合规 |
-| `L6` | Rust | [`crates/cavetto-dev-host`](../crates/cavetto-dev-host) | `cavetto-dev-host` | `DOM-SCN` | `CMP-HOST-RENDERER` | [`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)、[`scene-and-host.md`](../docs/specs/scene-and-host.md) | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-dev-mcp`, `cavetto-evidence-store`, `cavetto-foundation-host`, `cavetto-gpui-host-renderer`, `cavetto-install`, `cavetto-motion`, `cavetto-runtime`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
-| `L6` | Rust | [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android) | `cavetto-dev-host-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`gpui-backend.md`](../docs/specs/gpui-backend.md) | `cavetto-dev-host`, `cavetto-gpui-android-backend`, `cavetto-gpui-host-renderer`, `cavetto-scene-mutation` | 合规 |
+| `L6` | Rust | [`crates/cavetto-bench-android`](../crates/cavetto-bench-android) | `cavetto-bench-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-bench-core` | 合规 |
+| `L6` | Rust | [`crates/cavetto-bench-core`](../crates/cavetto-bench-core) | `cavetto-bench-core` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-rune-host-renderer`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
+| `L6` | Rust | [`crates/cavetto-bench-runner`](../crates/cavetto-bench-runner) | `cavetto-bench-runner` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-bench-core` | 合规 |
+| `L6` | Rust | [`crates/cavetto-bench-web`](../crates/cavetto-bench-web) | `cavetto-bench-web` | `DOM-PLT` | `CMP-PLATFORM-WEB` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-rune-host-renderer`, `cavetto-scene-mutation` | 合规 |
+| `L6` | Rust | [`crates/cavetto-dev-host`](../crates/cavetto-dev-host) | `cavetto-dev-host` | `DOM-SCN` | `CMP-HOST-RENDERER` | [`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)、[`scene-and-host.md`](../docs/specs/scene-and-host.md) | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-dev-mcp`, `cavetto-evidence-store`, `cavetto-foundation-host`, `cavetto-install`, `cavetto-motion`, `cavetto-rune-host-renderer`, `cavetto-runtime`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
+| `L6` | Rust | [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android) | `cavetto-dev-host-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-dev-host`, `cavetto-rune-host-renderer`, `cavetto-scene-mutation` | 合规 |
 | `L6` | Rust | [`crates/cavetto-foundation-host`](../crates/cavetto-foundation-host) | `cavetto-foundation-host` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md)、[`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md) | `cavetto-core`, `cavetto-host-books`, `cavetto-host-feeds`, `cavetto-host-home`, `cavetto-host-images`, `cavetto-host-video`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
-| `L6` | Rust | [`crates/cavetto-gpui-web-host`](../crates/cavetto-gpui-web-host) | `cavetto-gpui-web-host` | `DOM-PLT` | `CMP-PLATFORM-WEB` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `cavetto-gpui-host-renderer`, `cavetto-motion`, `cavetto-scene-mutation` | 合规 |
+| `L6` | Rust | [`crates/cavetto-rune-web-host`](../crates/cavetto-rune-web-host) | `cavetto-rune-web-host` | `DOM-PLT` | `CMP-PLATFORM-WEB` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `cavetto-motion`, `cavetto-rune-host-renderer`, `cavetto-scene-mutation` | 合规 |
 | `app` | Rust | [`apps/foundation`](../apps/foundation) | `cavetto-foundation` | `DOM-ECO` | `CMP-FOUNDATION` | [`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md)、[`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `cavetto-core`, `cavetto-host-feeds` | 合规 |
 | `app` | JS/TS | [`apps/foundation`](../apps/foundation) | `@cavetto/app-foundation` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | [`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md)、[`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
 | `app` | JS/TS | [`apps/settings-solid`](../apps/settings-solid) | `@cavetto/app-settings-solid` | `DOM-UIK` | `CMP-UIK-COMPONENTS` | [`README.md`](../docs/ui-kit/README.md) | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
@@ -173,14 +172,10 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 | ID | 来源 | 依赖类型 | 目标 | 违反不变式 | 裁决 | 清理 Issue | 到期 | 原因 |
 |---|---|---|---|---|---|---|---|---|
 
-### 3.4 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）
+### 3.4 UI 引擎来源（I2 / A13，自动生成）
 
-- 例外 ID：`EX-GPUI-UPSTREAM`；范围：仅限 L4-adapter 的 UI 后端适配器
-- 上游基线：Zed GPUI v1.30.2；维护方式：Cavetto 维护的固定下游补丁集
-- 受控清单：[`tools/upstream/gpui.toml`](../tools/upstream/gpui.toml) (`sha256:a2315697eace…`)
-- 受控补丁脚本（内容哈希已锁定，禁止静默变更）：[`patch_zed_android.py`](../tools/patch_zed_android.py)、[`patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py)、[`patch_zed_compositor.py`](../tools/patch_zed_compositor.py)、[`patch_zed_macos.py`](../tools/patch_zed_macos.py)、[`patch_zed_segmenter.py`](../tools/patch_zed_segmenter.py)
-- 评审规则：任何补丁脚本内容或脚本集合的变更都必须同步更新本记录与哈希，并经显式架构评审；CI 阻止静默变更。
-- 退出条件：当上游公开能力或替代 UI 后端覆盖合成层、2D 变换与滤镜后，评估缩减或退出该例外。
+- 通过 [工作区依赖](../Cargo.toml) 绑定 [Rune 上游提交](https://github.com/anomalyco/rune/commit/dbc123fea7ed079d32b496bfdcfea5623bf8735a)。
+- 在干净检出上运行 `python3 tools/verify_rune_dependencies.py`，核验锁定后的完整依赖图和渲染器接线。
 
 <!-- END GENERATED: ARCH_MODEL -->
 
@@ -192,7 +187,7 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 
 ### 4.1 宿主、应用与开发控制全景
 
-**应用决定业务状态，Rust [Scene](../crates/cavetto-scene-mutation/src/lib.rs::Scene) 保存已提交的界面结构，GPUI Host 负责实际交互与呈现，CavettoRuntime 负责观察、控制和调试。宿主先启动本体，工具按需连接。**
+**应用决定业务状态，Rust [Scene](../crates/cavetto-scene-mutation/src/lib.rs::Scene) 保存已提交的界面结构，Rune Host 负责实际交互与呈现，CavettoRuntime 负责观察、控制和调试。宿主先启动本体，工具按需连接。**
 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false, "curve": "linear"}}}%%
@@ -202,7 +197,7 @@ flowchart TB
 通用渲染器与 JS 节点`")
   Solid -->|Mutation 批次| Scene("`**Rust Scene**
 原子提交 revision`")
-  Scene -->|结构与属性| Host("`**GPUI Host**
+  Scene -->|结构与属性| Host("`**Rune Host**
 布局、命中、绘制`")
   Scene -->|动画指令| Motion("`**Motion**
 时钟与轨道`")
@@ -228,15 +223,15 @@ SQLite 与制品`")]
   class Clients dev
 ```
 
-- **现行与待收敛边界**：上层 JS 应用经 SolidJS（TSX）→ `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。工作区由 L6 `cavetto-foundation-host` 组装 Shell、Feed Reader、Staging Board、File Manager、Home、Images、Books 与 Video 八个 SolidJS 应用；L2/Host crates 复用存储、WebDAV、图片、电子书、视频、Feed 与 Home 状态能力。过渡性 `cavetto-desktop-host` 与 `apps/desktop/tests` 已删除，`retiring_ui` 冻结记录已清空；所有上层 UI 只使用 SolidJS 编写，架构校验器禁止新增 Rust/GPUI 上层应用视图。[Reading desk](../crates/cavetto-dev-host/examples/core_desktop.rs) 与渲染器响应性集成测试已迁入 L6 宿主 `cavetto-dev-host`，L4 不再反向依赖上层 app（EX-004 已清理）。
+- [Solid 渲染器](../renderers/solid.ts::render) 与 `shared/scene.js` 生成变更批次，SpiderMonkey 交给 Rust Scene 校验和提交。L4 [Rune 适配器](../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView) 将快照转换为可交互元素。L6 [Foundation Host](../crates/cavetto-foundation-host/src/lib.rs) 组装 Shell、Feed Reader、Staging Board、File Manager、Home、Images、Books 和 Video 八个应用，复用 L2 存储、图片、图书、视频、Feed 与 Home 服务。上层产品界面统一使用 SolidJS，独立的 [Rust Reading desk 示例](product/features/FTR-ECO-001-reading-desk.md) 在 L6 验证可信 Provider 组合。L4 无需依赖应用。
 
 ### 4.2 一次点击到一帧的线程、事务与动画边界
 
-GPUI UI 线程负责命中与绘制，Host 工作线程协调事件与快照发布，[SpiderMonkey](specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) 实例在各自执行所有者内运行 JS 监听器、Promise jobs 与 `__cavettoCheckpoint`，一次性提交 [Mutation](../crates/cavetto-scene-mutation/src/lib.rs::Mutation::Create) 批次（失败时整体保留旧 revision，JS 副作用不自动回滚）。实时动画由 Host 逐帧采样 [Motion](../crates/cavetto-motion/src/lib.rs) 轨道，不每帧往返 JS。
+[Rune 输入](../crates/cavetto-rune-host-renderer/src/input.rs)在 UI 线程处理命中、焦点和文本编辑。[UiEventSink](../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 向执行所有者发送事件。宿主在调用 JS 监听器前核对代次和节点归属，避免持锁重入。[SpiderMonkey](specs/runtime-and-core.md) 处理监听器、Promise jobs 和 checkpoint。[Mutation](../crates/cavetto-scene-mutation/src/lib.rs::Mutation) 批次失败时保留之前的已提交版本。JS 副作用不会被自动撤销。动画时钟和轨道由 [Motion](specs/motion.md) 管理。
 
 ```mermaid
 sequenceDiagram
-  participant Window as GPUI 窗口
+  participant Window as Rune 窗口
   participant Worker as Host 工作线程
   participant App as SpiderMonkey 实例
   participant Scene as Rust Scene
@@ -259,11 +254,11 @@ sequenceDiagram
   end
 ```
 
-- 证据读取必须区分「已分发」「已提交」与「已绘制」，跨重载与动画帧断言需核对 generation、revision 与帧标识（详见 [scene-and-host.md](specs/scene-and-host.md)）。
+- [publish_ui_host_state](../crates/cavetto-scene-mutation/src/ui_backend.rs::publish_ui_host_state) 发布快照，[view](../crates/cavetto-rune-host-renderer/src/lib.rs::view) 构造元素，[frame_drawn](../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn) 回报已绘制的快照、帧序号、几何、焦点和缩放。应区分分发、提交、绘制与实际呈现，详见 [Scene 和 Host](specs/scene-and-host.md)。后一提交可能先于前一帧完成。查询已绘制的内容时必须使用同代次、同版本、同帧的几何。显示器呈现时间只能来自单独的硬件测量。
 
 ### 4.3 六平台执行分叉
 
-**原生路径**在进程内通过 SpiderMonkey 工作线程提交 [`SharedHostState`](specs/gpui-backend.md) 并经 [`RootHostView`](../crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render) 渲染；**Web 路径**在浏览器 Worker 中运行 SpiderMonkey WASI，将批次消息发回浏览器主线程上的 `gpui_web` WASM 执行提交与绘制（Windows ARM64 与 Android armeabi-v7a 仍标记为 unsupported，真机 iOS/Android 与独立 Safari 仍属待实测范围）。
+原生宿主将已提交的 Scene 发布到 [UiHostState](../crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState)。Web Preview 在 [SpiderMonkey WASI Worker](../crates/cavetto-spidermonkey/src/lib.rs::run_worker) 中运行应用，浏览器主线程接收并[提交批次](../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_commit_batch)。两者共用 Rune 视图和事件契约，分别验证输入、文件系统及生命周期。Windows ARM64 与 Android armeabi-v7a 仍由平台矩阵标为不支持。
 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false, "curve": "linear"}}}%%
@@ -273,24 +268,24 @@ SpiderMonkey`")
   Build --> WebWorker("`**Web · 应用 Worker**
 SpiderMonkey WASI`")
   NativeVM -->|进程内回调| NativeScene("`**Rust Scene 提交**
-SharedHostState`")
+UiHostState`")
   WebWorker -->|批次消息| WebScene("`**浏览器主线程 · Rust WASM**
 cavetto_web_commit_batch`")
-  NativeScene --> RootHostView("`**RootHostView**
-render_scene_tree`")
-  WebScene --> WebHost("`**Web Host**
-render_scene_tree`")
-  RootHostView --> Desktop("`**桌面 GPUI**
+  NativeScene --> RuneView("`**原生 Rune 窗口**
+view / frame_drawn`")
+  WebScene --> WebHost("`**Web Rune 视图**
+view / frame_drawn`")
+  RuneView --> Desktop("`**桌面**
 Windows / Linux / macOS`")
-  RootHostView --> iOS("`**iOS**
-gpui_ios`")
-  RootHostView --> Android("`**Android**
-cavetto-gpui-android-backend`")
+  RuneView --> iOS("`**iOS**
+cavetto-dev-host-ios`")
+  RuneView --> Android("`**Android**
+cavetto-dev-host-android`")
   WebHost --> Browser("`**Web**
-gpui_web`")
+cavetto-rune-web-host`")
   classDef native fill:#e1eee5,stroke:#5f826a,color:#193727
   classDef web fill:#e2ebf5,stroke:#607e9d,color:#192f48
-  class NativeVM,NativeScene,RootHostView,Desktop,iOS,Android native
+  class NativeVM,NativeScene,RuneView,Desktop,iOS,Android native
   class WebWorker,WebScene,WebHost,Browser web
 ```
 
@@ -302,7 +297,7 @@ gpui_web`")
 
 - **身份与生命周期（[`cavetto-core`](specs/runtime-and-core.md)）**：将稳定应用身份（Application）、本地安装（Installation/Release）、执行代次（[Generation](specs/runtime-and-core.md)）、挂载呈现（[Presentation](../crates/cavetto-core/src/presentation.rs::Presentation)）与提供方任务（Task）解耦；切换 Shell/Skin 或重载时只废弃旧代次与挂载捕获，不连带破坏上游数据。
 - **[三空间存储](specs/runtime-and-core.md)容器（`System` / [`App Sandbox`](specs/runtime-and-core.md) / [`Cavetto Home`](specs/runtime-and-core.md)）**：[storage.rs](../crates/cavetto-core/src/storage.rs::StorageSpaces) 隔离系统控制数据、按应用摘要隔离的私有沙箱与独立于应用安装周期的用户个人文件区；分级卸载（`RetainAppData` / `DeleteAppData` / `CleanupScope`）永不删除 `Cavetto Home`，宿主机目录同步（[`storage.sync`](specs/runtime-and-core.md)）明确延后并在全平台返回 [`UNSUPPORTED_CAPABILITY`](specs/dev-runtime-control-plane.md)。 Provider 业务数据必须位于 App Sandbox `business/`、可再生缓存位于 `cache/`，小型 KV 走 `storage.app`，用户文件位于 `Cavetto Home`，开发证据位于独立 `cavetto-evidence-store`；不得在应用或宿主适配器另造数据库/缓存层。
-- **可替换 UI 后端边界（已接受长期方向）**：详见 [gpui-backend.md](specs/gpui-backend.md)，遵循统一绘制语义、共享计算、原生渲染、后端自治原则；第三方引擎只走官方公开 API，唯一获批例外是 §3.4 的 GPUI 下游补丁集。
+- [Rune 集成边界](specs/rune-backend.md)将应用语义、共享计算和平台渲染分开。处理合成、缩放或输入差异时核对 [Scene 契约](specs/scene-and-host.md)、逆变换命中和平台能力。依赖来源见 §3.4。
 
 ### 4.6 跨子系统耦合矩阵（全局决策大局观）
 
@@ -311,8 +306,8 @@ gpui_web`")
 | 变更焦点 | 必须联动的邻居子系统 | 跨系统核心不变量 |
 |---|---|---|
 | `Generation` / 热重载 / 卸载 | `Capability Gateway` + `Scene` + `DevTools` | 代次切换使旧租约、旧句柄、旧暂停栈帧与旧挂载定位器同时失效；未准备完的 Candidate 保留旧代次 |
-| `Scene` Mutation / 节点 / 几何 | `Solid Renderer` + `Motion` + `GPUI Host` + `DevTools` | `revision` 原子递增；内部数字 ID 不跨代次；2D 变换同步更新逆变换命中与语义边界 |
-| `Motion` 轨道 / 时钟 / 过渡 | `Scene` + `GPUI Host` + `Evidence/Replay` | Host 逐帧采样不每帧往返 JS；[`MotionSpec`](specs/motion.md) 预期与 [`PresentationSnapshot`](../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 实测严格分离 |
+| `Scene` Mutation / 节点 / 几何 | `Solid Renderer` + `Motion` + `Rune Host` + `DevTools` | `revision` 原子递增；内部数字 ID 不跨代次；2D 变换同步更新逆变换命中与语义边界 |
+| `Motion` 轨道 / 时钟 / 过渡 | `Scene` + `Rune Host` + `Evidence/Replay` | Host 逐帧采样不每帧往返 JS；[`MotionSpec`](specs/motion.md) 预期与 [`PresentationSnapshot`](../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 实测严格分离 |
 | `Capability` / [`NetworkGateway`](../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway::redact_url) | `Core` + `Platform Core` + [`Evidence Store`](specs/evidence-replay-and-testing.md) | 应用授权 ≠ OS 权限；重定向逐跳复验防 SSRF；撤销立即停采集并释放句柄；脱敏写审计库 |
 | `DevTools` 干预 / 暂停 / 录制 | `SpiderMonkey` + `Scene` + `Evidence Store` | 单一目标控制面；干预必写溯源否则拒执行；WASI 暂停调试 fail-closed `UNSUPPORTED_CAPABILITY`；真实 GUI 必须走 Host 输入 |
 

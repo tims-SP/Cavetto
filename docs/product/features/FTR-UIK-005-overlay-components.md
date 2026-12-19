@@ -7,7 +7,7 @@
 
 ## 1. Purpose
 
-Provide GPUI-native behavior for shadcn-derived [`Dialog`](../../../packages/ui-kit/solid/overlays.tsx#Dialog), Alert Dialog, Popover, Tooltip, Dropdown Menu, Context Menu, Select surfaces, Sheet and Drawer without importing browser Portal, z-index, DOM focus, or Dismissable Layer implementations.
+Provide Rune-native behavior for shadcn-derived [`Dialog`](../../../packages/ui-kit/solid/overlays.tsx#Dialog), Alert Dialog, Popover, Tooltip, Dropdown Menu, Context Menu, Select surfaces, Sheet and Drawer without importing browser Portal, z-index, DOM focus, or Dismissable Layer implementations.
 
 ## 2. Required Behavior
 
@@ -24,7 +24,7 @@ Provide GPUI-native behavior for shadcn-derived [`Dialog`](../../../packages/ui-
 
 ## 3. Layering Decision
 
-Components request semantic overlay intent. They do not provide global z-index integers. The Host uses pinned [GPUI](../../specs/gpui-backend.md) facilities where possible and owns the ordering of overlay scopes.
+Components request semantic overlay intent. They do not provide global z-index integers. The Host uses pinned [Rune](../../specs/rune-backend.md) facilities where possible and owns the ordering of overlay scopes.
 
 The implementation must not mutate [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) child order to simulate overlay order. Logical ownership and visual presentation are separate. Layout order, paint order and hit-test order must remain coherent.
 
@@ -40,11 +40,11 @@ The framework owns the logical open state. The host owns transient presentation 
 
 ## 5. Dependencies and Reuse
 
-Reuse GPUI's pinned overlay, anchored/deferred rendering, focus and animation APIs if they satisfy the contract. Any missing capability is recorded with exact source evidence and added as a minimal host extension. Do not create a private implementation for each overlay component.
+Use the public [Rune Host](../../specs/rune-backend.md) surface for positioning, clipping, focus and presentation. Record missing behavior before introducing a small shared Host capability. Verify each overlay with real pointer and keyboard input.
 
 ## 6. Acceptance Criteria
 
-- Dialog opens and closes from actual GPUI pointer and keyboard input.
+- Dialog opens and closes from actual Rune pointer and keyboard input.
 - Escape and outside interaction follow component mode.
 - Focus enters appropriately and returns to the trigger after close.
 - Nested menu/popover/dialog surfaces have deterministic ordering and dismissal.

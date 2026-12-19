@@ -1,14 +1,14 @@
 # FTR-ECO-003 — Read, collect and save a local feed article
 
-The first [Core product slice](../../specs/runtime-and-core.md) runs four trusted, separately loaded bundles. Delivery status and test ownership live in [the product catalog](../catalog.json).
+In the [Foundation workspace](FTR-ECO-002-foundation-workspace.md), Shell, Reader, Board and Files collaborate through the [Core product contract](../../specs/runtime-and-core.md). Delivery status and test ownership live in the [product catalog](../catalog.json).
 
 ## User contract
 
-1. Launch with a local UTF-8 RSS or Atom document. Reader displays the title, paged article text and a local progress indicator. The indicator follows the article selection across navigation and reverses from its current width on a rapid return. It does not visit links, execute HTML or fetch external entities. The local import accepts up to 2 MiB, at most 64 candidate entries and at most 256 KiB of exported text per article.
+1. Launch with a local UTF-8 RSS or Atom document. On Home, open Reader. Search article titles, choose an article and page through the text. Reader does not follow links, execute HTML or fetch external entities. The local import accepts up to 2 MiB, at most 64 candidate entries and at most 256 KiB of exported text per article.
 2. Reader can ask Board to collect an article from this import. Board stores the SHA-256 reference of the plain-text export. Collecting the same content again moves the reference to the front. Removing the reference preserves exported files.
 3. Board can initiate Save as for a collected reference. Files displays the active request, offers Documents and Archive within the host-selected library, and owns confirmation. Navigating away or cancelling before confirmation abandons that request. A stale reference cannot silently resolve to newly modified content.
 4. Files writes a new UTF-8 file containing the title, link, blank line and plain text. The host chooses the name from the digest. No application supplies filesystem paths. Completion requires a read-back check. A saved receipt includes relative filename, byte count and SHA-256. Existing files produce a conflict. I/O failures and indeterminate outcomes stay distinct. The Host journals the most recent confirmed save before writing. After restart a saved receipt requires matching bytes. An interrupted request with matching bytes reports recovered content with unconfirmed authorship. Missing or changed content reports an unknown outcome. Recovery never rewrites files. Recovery of multiple concurrent saves remains open.
-5. Top tabs and the sidebar are two layouts in the bundled Shell. Selection and Board references survive reload and restart. The mounted application's input is scoped by host generation, composed revision and node namespace. Reusing local node numbers in different VMs must never deliver input to another application.
+5. Switch layouts in the bundled Shell. Selection and Board references survive reload and restart. The mounted application’s input is scoped by host generation, composed revision and node namespace. Reusing local node numbers in separate VMs must never deliver input to another application.
 
 ## Confirmed local saves
 
@@ -24,7 +24,7 @@ This is a local provider projection. Revision is scoped to one task. Durable str
 
 Native Hosts export under the app's private library. Browser Hosts use origin-private files (OPFS) and Web Locks where both are present. On browsers without these APIs the local library uses an IndexedDB object store with unique file keys, transactional inserts and independent read-back. Files labels the backend. An IndexedDB entry is a library object, not an OS-visible download. State belongs to the current browser origin and profile. Quota, private browsing and site-data removal can limit retention. Do not silently fall back to volatile storage after a write error.
 
-Shell owns a 180 ms selection indicator for each destination. The app providers do not need a JS timer to animate it. Mounted provider motion tracks are rejected until track namespaces are supported.
+The [workspace](../../../apps/foundation/workspace.tsx) requests a 180 ms destination indicator for the standard layout and 160 ms for Deck. The Host applies [Motion](../../specs/motion.md) values. Verify their effect through observed frames on each target. Keep provider tracks scoped to the mounted owner.
 
 ## Acceptance
 

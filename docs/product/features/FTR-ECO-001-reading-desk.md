@@ -1,15 +1,15 @@
 # Cavetto Reading desk
 
-A reader selects an RSS item, collects a reference on Staging Board and asks File Manager to save the article text. Three provider-owned Scenes share one [GPUI](../../specs/gpui-backend.md) window. The same application logic also runs headlessly. This is a local, trusted Rust composition. Keep the existing JavaScript application host and engine migration separate.
+A reader selects an RSS item, collects a reference on Staging Board and asks File Manager to save the article text. Three provider-owned Scenes share one [Rune](../../specs/rune-backend.md) window. The same application logic also runs headlessly. This local, trusted Rust composition exercises the Core provider contracts independently of the application runtime.
 
-The [Foundation workspace](FTR-ECO-002-foundation-workspace.md) hosts the full eight-application [SolidJS](../../specs/scene-and-host.md) suite. This feature covers only the minimal [Reading desk](../../../apps/foundation/src/lib.rs) Rust workflow and its [GPUI example](../../../crates/cavetto-dev-host/examples/core_desktop.rs).
+The [Foundation workspace](FTR-ECO-002-foundation-workspace.md) hosts the full eight-application [SolidJS](../../specs/scene-and-host.md) suite. This feature covers only the minimal [Reading desk](../../../apps/foundation/src/lib.rs) Rust workflow and its [desktop example](../../../crates/cavetto-dev-host/examples/core_desktop.rs).
 
 ## Run on Linux
 
-Use the repository's [Linux GPUI build dependencies](../../../.github/workflows/cavetto-cross-platform-runtime.yml), Rust with file locking support (1.89 or later, tested with 1.100.1), Python 3 and a Vulkan-capable desktop. Prepare the pinned GPUI workspace on a fresh checkout. The Android patch profile matches the dependency graph in the workspace lockfile.
+Install the [Linux build dependencies](../../../.github/workflows/cavetto-cross-platform-runtime.yml), Rust and Python 3. Run the example from the repository root with the locked official dependencies. A fresh checkout requires access to the pinned sources.
 
 ```sh
-python3 tools/prepare_gpui_source.py --fetch --profile android
+python3 tools/verify_rune_dependencies.py
 cargo run --locked -p cavetto-dev-host --example core_desktop
 ```
 
@@ -38,4 +38,4 @@ python3 tools/test_core_desktop.py
 
 The [package tests](../../../crates/cavetto-core/tests/packages.rs) interrupt a child process during activation and reopen the same private state. The [lifecycle tests](../../../crates/cavetto-core/tests/lifecycle.rs) verify isolation, resource release and retained data after reinstallation.
 
-The Linux smoke test uses Xvfb, xdotool and a Vulkan driver such as Mesa Lavapipe. It starts a private display, selects the second item through GPUI, types a filename, verifies the receipt and actual bytes, edits the destination externally and requires a conflict. After a process restart it saves the restored selection from the stacked layout, resets the layout and checks cancellation and retry. The test assumes the default window dimensions and scale. The Rust tests separately exercise capture, stale events, generation replacement, resource release, journal recovery, installation policy and independent grants. Neither a logical capture test nor a virtual display measures physical presentation.
+The [Linux smoke test](../../../tools/test_core_desktop.py) runs on a private Xvfb desktop. Select the second item, enter a name, verify the receipt and actual bytes, edit the destination externally and require a conflict. After a process restart, save the restored selection from the stacked layout, reset the layout, cancel and retry. The Rust tests cover stale events, generation replacement, resource release, journal recovery, installation policy and independent grants. Physical presentation and the production desktop entry point require separate acceptance.

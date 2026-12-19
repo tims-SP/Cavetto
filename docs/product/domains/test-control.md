@@ -8,8 +8,8 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 
 ## 2. Explicit Non-Goals
 
-- Does **not** build an in-Hermes JS/TS widget testing framework (`docs/archive/JS_TS_UI_TESTING_SPEC.md` is rejected).
-- Does **not** bypass the [GPUI](../../specs/gpui-backend.md) Host Renderer to manufacture UI outcomes.
+- Keeps test orchestration outside the application VM. Scoped test hooks and fixtures must use the runtime control plane.
+- Does **not** bypass the [Rune](../../specs/rune-backend.md) Host Renderer to manufacture UI outcomes.
 - Does **not** treat exploration traces as tests without explicit expected outcomes and repeated independent passes.
 
 ## 3. Capabilities

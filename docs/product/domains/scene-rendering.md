@@ -4,12 +4,12 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the project-owned retained [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) graph, transactional [`Mutation`](../../../crates/cavetto-scene-mutation/src/lib.rs::Mutation::Create) decoding/rollback, UI Host rendering, layout geometry bounds capture, [Motion](../../specs/motion.md) and semantic UI projection (`[GCP](../../specs/scene-and-host.md) 0.1`). The Cavetto [GPUI](../../specs/gpui-backend.md) Host Renderer remains the sole supported implementation mapping Scene revisions to actual UI. [UI Backend Architecture](../../specs/gpui-backend.md) owns the long-term extension reservation: reusable semantics, backend-local execution, explicit capabilities and real observations. No alternate backend feature or migration is scheduled.
+The [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) owns the logical order, stable identity, properties and listener registrations of the application tree. A validated [Mutation](../../../crates/cavetto-scene-mutation/src/lib.rs::Mutation) batch creates a committed snapshot. The [Rune adapter](../../specs/rune-backend.md) constructs elements, keeps interaction state and records actual drawing. [Motion](../../specs/motion.md) owns effective animated values. [Input](input-events.md) and [inspection](development-runtime.md) must agree on frame identity.
 
 ## 2. Explicit Non-Goals
 
 - Does **not** embed framework-specific reactive branches inside Rust `Scene` or `Host Renderer`.
-- Does **not** allow `platforms/native/bench_view.rs` summary rendering to satisfy [`FTR-SCN-002`](../features/FTR-SCN-002-cavetto-gpui-host-renderer.md).
+- Application behavior needs real rendering and input evidence. Summary benchmarks cover only explicitly measured workload phases.
 - Does **not** parse arbitrary HTML/CSS or expose unrestricted DOM semantics.
 
 ## 3. Capabilities
@@ -17,25 +17,25 @@ Owns the project-owned retained [`Scene`](../../../crates/cavetto-scene-mutation
 ### Retained Scene & Mutations
 - [`FTR-SCN-001`](../features/FTR-SCN-001-scene-mutation-engine.md): Strongly-typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) and atomic transactional `Scene` commit/rollback (`crates/cavetto-scene-mutation`).
 
-### GPUI Host Rendering
-- `FTR-SCN-002`: `Cavetto GPUI Host Renderer` (`P1`) consuming committed `Scene` revisions to render complete interactive framework UIs.
+### Rune Host Rendering
+- [FTR-SCN-002](../features/FTR-SCN-002-cavetto-rune-host-renderer.md) maps committed revisions through [RuneView](../../../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView). Window creation and the [browser entry point](../../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_start) must use the same Scene semantics.
 
 ### Geometry & Semantics
-- [`FTR-SCN-003`](../feature-catalog.md#ftr-scn-003): Revision-pinned GPUI prepaint/layout bounds in window-logical coordinates, rendered-frame identity, visibility/clipping and effective layout/geometry inspection (DT1/DT4).
+- [FTR-SCN-003](../feature-catalog.md#ftr-scn-003) ties bounds in logical coordinates to the generation, Scene revision and frame. Use [actual draw observations](../../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn) and report unknown visibility or clipping where appropriate.
 - [`FTR-SCN-004`](../feature-catalog.md#ftr-scn-004): Framework-neutral semantic projection (GCP) supporting role, name, label, testId, actual supported control states, scoped identity and bounded query (DT1).
 
 ### Motion Engine & Effective Presentation
 - [`FTR-SCN-005`](../feature-catalog.md#ftr-scn-005): [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md), shared `cavetto-motion` engine, typed values/tracks, property mixing, and effective presentation state.
-- The Cavetto GPUI Host Renderer owns GPUI-specific application of effective motion values, including layout invalidation where required and frame-correlated [Presentation](../../../crates/cavetto-core/src/presentation.rs::Presentation) Snapshots.
+- The Host applies Motion samples, requests layout when required and correlates effective values to the drawn frame. A [Core Presentation](../../../crates/cavetto-core/src/presentation.rs::Presentation) identifies application surfaces separately from frame timing.
 - Motion must not write a new Scene mutation for every sample. Base Scene values and effective animated presentation values remain separate.
 - Implementation and verification status are tracked by the existing feature in the catalog.
 
 ### Rendering Capabilities & Visual Effects
-- [`FTR-SCN-006`](../features/FTR-SCN-006-gpui-compositor-transform-blur.md): GPUI compositor, transforms and blur under the GPUI upstream plan. Remaining candidate effects are tracked in the [Rendering Capability & Visual Effects Roadmap](../../specs/scene-and-host.md); the catalog owns status. `DOM-SCN` owns rendering and [`DOM-UIK`](ui-kit.md) consumes the capabilities.
+- [FTR-SCN-006](../features/FTR-SCN-006-rune-compositor-transform-blur.md) specifies group opacity, blending, transforms, inverse hit testing and blur. The [UI Kit](../../ui-kit/README.md) can rely on a capability once actual pixel and input tests pass for the selected target.
 
 ## 4. Authoritative Contracts & References
 
-- [`UI_BACKEND_ARCHITECTURE.md`](../../specs/gpui-backend.md) (accepted design reservation; no new feature)
+- [Rune integration](../../specs/rune-backend.md)
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md)
 - [`GUI_CONTRACT_SPEC.md`](../../specs/scene-and-host.md)

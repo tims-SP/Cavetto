@@ -36,18 +36,18 @@
       "id": "DOM-SCN",
       "slug": "scene-rendering",
       "name": "Scene & Rendering",
-      "summary": "Retained Scene graph, transactional mutation engine, Motion, actual UI Host rendering (GPUI today), geometry and semantic projection; owns the long-term UI backend reservation.",
+      "summary": "Retained Scene graph, transactional mutations, Motion, Rune Host rendering, input geometry and semantic projection.",
       "doc_path": "docs/product/domains/scene-rendering.md",
       "capabilities": [
         "Retained Scene & Mutations",
-        "GPUI Host Rendering",
+        "Rune Host Rendering",
         "Geometry & Semantics",
-        "GPUI Compositor & Visual Effects"
+        "Rune Compositor & Visual Effects"
       ],
       "aliases": [
         "Scene & Rendering",
         "Scene Graph",
-        "GPUI Host",
+        "Rune Host",
         "Motion",
         "场景图",
         "保留场景",
@@ -67,7 +67,7 @@
       "id": "DOM-INP",
       "slug": "input-events",
       "name": "Input & Event",
-      "summary": "Real Host input normalization and reverse Host-to-JS-runtime event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.",
+      "summary": "Host input normalization, listener lifetimes and event delivery to the SpiderMonkey owner or browser Worker. Frame checks correlate input, commit and drawing.",
       "doc_path": "docs/product/domains/input-events.md",
       "capabilities": [
         "Host-to-Framework Event Bridge",
@@ -209,20 +209,20 @@
       "id": "DOM-PLT",
       "slug": "platform-benchmark",
       "name": "Platform & Benchmark",
-      "summary": "Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, layered T0-T3 matrix gates (G1-G5), and Metal T4 probes.",
+      "summary": "Six-platform build and installation targets, Rune dependency verification, layered T0–T3 benchmarks and separate hardware presentation checks.",
       "doc_path": "docs/product/domains/platform-benchmark.md",
       "capabilities": [
         "Cross-Platform Packaging & Backends",
         "Performance & Acceptance Gates",
-        "Canonical GPUI Upstream Source Governance"
+        "Canonical Rune Upstream Source Governance"
       ],
       "aliases": [
         "Platform & Benchmark",
-        "GPUI Upstream",
+        "Rune Upstream",
         "Matrix Gate",
         "六端平台",
         "性能基线",
-        "Android GPUI"
+        "Android Rune"
       ],
       "couplings": [
         "DOM-SCN",
@@ -236,7 +236,7 @@
       "id": "DOM-UIK",
       "slug": "cavetto-ui-kit",
       "name": "Cavetto UI Kit & Components",
-      "summary": "In-repository GPUI-native component system adapted from shadcn/ui, including upstream provenance, design tokens, component contracts, native primitive requirements, framework implementations, tests and registry.",
+      "summary": "Solid components, design tokens, behavior contracts, upstream shadcn/ui provenance, conformance tests and registry metadata.",
       "doc_path": "docs/product/domains/ui-kit.md",
       "capabilities": [
         "Upstream Reference & Adaptation",
@@ -423,7 +423,7 @@
     },
     {
       "id": "CMP-PLATFORM-WEB",
-      "name": "Web/WASM SpiderMonkey & gpui_web Runner",
+      "name": "Web Preview with SpiderMonkey WASI Workers and Rune",
       "kind": "platform",
       "status": "existing",
       "owner_domain": "DOM-PLT",
@@ -441,33 +441,30 @@
         "platforms/web/cavetto-web-runtime.html",
         "platforms/web/cavetto-web-runtime.js",
         "platforms/web/verify-cavetto-canvas.py",
-        "platforms/web/verify-cavetto-live.py"
+        "platforms/web/verify-cavetto-live.py",
+        "crates/cavetto-rune-web-host/src/page.rs",
+        "crates/cavetto-rune-web-host/src/motion.rs"
       ],
-      "summary": "Cavetto Web Preview: dedicated SpiderMonkey WASI Worker (JS source plus Stencil cache, single VM per generation) driving a single-threaded Zed v1.30.2 gpui_web WebGL2 host over the `cavetto_web_*` wasm ABI, COOP/COEP bridge, OPFS three-space storage (system/app_sandbox/cavetto_home), read-only Cavetto Preview Inspector, and Chrome E2E verification.",
+      "summary": "Browser coordinator and WebAssembly entry point. Workers run application JavaScript and send committed mutations to the main-thread Rune renderer.",
       "aliases": [
         "Web Runner",
-        "gpui_web"
+        "cavetto-rune-web-host"
       ],
       "code_refs": [
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch"
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/lib.rs::web_ui_backend_identity",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot"
       ]
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
-      "name": "iOS gpui_ios and Cavetto Android GPUI Runners",
+      "name": "iOS and Android Host entry points",
       "kind": "platform",
       "status": "existing",
       "owner_domain": "DOM-PLT",
       "source_paths": [
         "platforms/mobile/android-emulator-aarch64-package.xml",
-        "crates/cavetto-gpui-android-backend/Cargo.toml",
-        "crates/cavetto-gpui-android-backend/src/lib.rs",
-        "crates/cavetto-gpui-android-backend/src/android/mod.rs",
-        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs",
-        "crates/cavetto-gpui-android-backend/src/android/display.rs",
-        "crates/cavetto-gpui-android-backend/src/android/platform.rs",
-        "crates/cavetto-gpui-android-backend/src/android/window.rs",
         "crates/cavetto-dev-host-android/Cargo.toml",
         "crates/cavetto-dev-host-android/src/lib.rs",
         "crates/cavetto-bench-android/Cargo.toml",
@@ -478,15 +475,16 @@
         "platforms/mobile/cavetto-bench/app/src/main/AndroidManifest.xml",
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs"
       ],
-      "summary": "Zed v1.30.2 gpui_ios Simulator/device & cavetto-gpui-android-backend KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners.",
+      "summary": "Mobile application lifecycles, platform bridges and packaging. Device launch and rendering must be verified independently of host-side builds.",
       "aliases": [
         "Mobile Runner",
-        "Android GPUI",
-        "gpui_ios"
+        "Android Rune",
+        "iOS Rune"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher",
-        "crates/cavetto-gpui-android-backend/src/android/display.rs::AndroidDisplay"
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "platforms/mobile/cavetto-dev-host/app/src/main/AndroidManifest.xml",
+        "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs"
       ]
     },
     {
@@ -502,9 +500,8 @@
         "tools/verify_package.py",
         "tools/verify-web-abi.mjs",
         "tools/docs_catalog.py",
-        "tools/extract_apple_present.py",
-        "tools/patch_zed_macos.py",
-        "tools/patch_zed_apple_present.py",
+        "tools/collect_standard_baseline.py",
+        "tools/verify_rune_dependencies.py",
         "tools/test-protocol.mjs",
         "tools/verify-mobile-live-image.py",
         "tools/verify-node.mjs",
@@ -519,48 +516,42 @@
         "tools/e2e/run-cross-platform-e2e.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         ".github/workflows/cavetto-performance-suite.yml",
-        "tools/patch_zed_android.py",
         "tools/build_mobile_bundles.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "tools/tests/test_patch_zed_android.py",
+        "tools/tests/test_rune_dependencies.py",
         "tools/run-ts.mjs",
-        "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
         "tools/collect_perf_baseline.py",
         "tools/tests/test_collect_perf_baseline.py",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts",
-        "tools/upstream/gpui.toml",
-        "tools/prepare_gpui_source.py",
-        "tools/patch_zed_compositor.py",
-        "tools/tests/test_prepare_gpui_source.py",
+        "Cargo.toml",
         "tools/package_core.py",
         "tools/dev-preview.mjs"
       ],
-      "summary": "Bundle builder, 6-platform Solid 2.0 Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator.",
+      "summary": "Bundle builds, platform packaging, benchmark collection, dependency and catalog verification.",
       "aliases": [
         "CI Tools",
         "Catalog Tools",
-        "GPUI Patch Tools"
+        "Rune dependency verification"
       ],
       "code_refs": [
         "tools/docs_catalog.py::query_trace",
         "tools/verify_package.py::main",
-        "tools/prepare_gpui_source.py::main"
+        "tools/verify_rune_dependencies.py::verify_graph"
       ]
     },
     {
       "id": "CMP-HOST-RENDERER",
-      "name": "cavetto-gpui-host-renderer Renderer Crate",
+      "name": "Cavetto Rune Host Renderer",
       "kind": "crate",
       "status": "existing",
       "owner_domain": "DOM-SCN",
       "source_paths": [
         "crates/cavetto-rune-host-renderer/Cargo.toml",
         "crates/cavetto-rune-host-renderer/src/lib.rs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
         "crates/cavetto-dev-host/Cargo.toml",
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/lib.rs",
@@ -568,39 +559,48 @@
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
         "crates/cavetto-dev-host-android/src/lib.rs",
         "crates/cavetto-dev-host/examples/core_desktop.rs",
-        "crates/cavetto-rune-host-renderer/src/drag.rs",
-        "crates/cavetto-rune-host-renderer/src/viewport.rs",
-        "crates/cavetto-dev-host/src/js_queue.rs"
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs",
+        "crates/cavetto-rune-host-renderer/src/input.rs",
+        "crates/cavetto-dev-host/src/js_queue.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/backend.rs",
+        "crates/cavetto-rune-host-renderer/src/capture.rs"
       ],
-      "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1).",
+      "summary": "The L4 adapter maps committed Scene revisions into Rune elements, routes input and correlates layout with drawn frame observations.",
       "aliases": [
-        "cavetto-gpui-host-renderer",
-        "RootHostView",
-        "GpuiUiBackend"
+        "cavetto-rune-host-renderer",
+        "RuneView",
+        "RuneUiBackend"
       ],
       "code_refs": [
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
+        "crates/cavetto-rune-host-renderer/src/input.rs::InputState",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::RuneView",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::view",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs"
       ]
     },
     {
       "id": "CMP-EVENT-BRIDGE",
-      "name": "Bidirectional GPUI-to-SpiderMonkey Event Bridge",
+      "name": "Bidirectional Rune-to-SpiderMonkey Event Bridge",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-INP",
       "source_paths": [
         "crates/cavetto-scene-mutation/src/contract.rs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "crates/cavetto-spidermonkey/src/lib.rs",
         "crates/cavetto-dev-host/src/sm_host.rs",
-        "shared/scene.js"
+        "shared/scene.js",
+        "crates/cavetto-rune-host-renderer/src/input.rs"
       ],
-      "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __cavettoDispatchEvent bridge (P2).",
+      "summary": "Host input routing, target and bubble phases, owner-thread dispatch, listener replacement and generation checks through __cavettoDispatchEvent.",
       "aliases": [
         "Event Bridge",
         "JsQueue",
@@ -608,8 +608,10 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
-        "crates/cavetto-dev-host/src/js_queue.rs::JsQueue"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
+        "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::build_dispatch_chain",
+        "crates/cavetto-rune-host-renderer/src/input.rs"
       ]
     },
     {
@@ -745,22 +747,22 @@
     },
     {
       "id": "CMP-UIK-PRIMITIVES",
-      "name": "GPUI Native UI Primitive Contracts",
+      "name": "Shared UI primitive contracts",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-UIK",
       "source_paths": [
         "crates/cavetto-scene-mutation/src/contract.rs",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "docs/ui-kit/NATIVE_PRIMITIVES.md"
       ],
-      "summary": "P0 Host Contract categories and GPUI v1.30.2 primitives for layout, overlay, focus, input, collection, scroll, and animation (U2).",
+      "summary": "Typed front-end requirements for layout, overlays, focus, input, collections, scrolling and animation. Platform behavior is verified against the Rune Host.",
       "aliases": [
-        "GPUI Native Primitives"
+        "Rune Native Primitives"
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree"
+        "crates/cavetto-rune-host-renderer/src/lib.rs"
       ]
     },
     {
@@ -819,7 +821,7 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
-      "summary": "Automated 81-component Solid 2.0 export check, Settings/Retry/Capability conformance, live Xvfb GPUI E2E, and Chrome WASM 81-component verification suite (U8).",
+      "summary": "Checks Solid component exports and interactions in settings and showcase applications. Real window and browser acceptance are separate from the component tests.",
       "aliases": [
         "UI Kit Conformance"
       ],
@@ -973,7 +975,7 @@
         "crates/cavetto-motion/src/domain.rs",
         "crates/cavetto-motion/src/inspector.rs"
       ],
-      "summary": "Platform-independent Rust Motion Engine crate (no GPUI/JS-engine deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly.",
+      "summary": "Platform-independent Rust Motion Engine crate (no UI or JavaScript engine dependencies): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly.",
       "aliases": [
         "cavetto-motion",
         "MotionEngine",
@@ -1170,7 +1172,10 @@
         "apps/foundation/shell.tsx",
         "apps/foundation/shell-deck.tsx",
         "apps/foundation/staging-board.tsx",
-        "apps/foundation/welcome.xml"
+        "apps/foundation/welcome.xml",
+        "apps/foundation/work-list.tsx",
+        "apps/foundation/media-workspace.tsx",
+        "apps/foundation/media-selection.ts"
       ],
       "summary": "SolidJS Shell plus Feed Reader, Staging Board, File Manager, Home, Images, Books and Video orchestrated by Foundation Host with Three-Space persistence and explicit exports.",
       "aliases": [
@@ -1214,12 +1219,12 @@
   "contracts": [
     {
       "id": "CTR-HOST-CONTRACT-0.1",
-      "name": "Cavetto Framework Host Contract — GPUI Implementation",
+      "name": "Cavetto Framework Host Contract — Rune Implementation",
       "kind": "spec",
       "status": "accepted",
       "path": "docs/specs/scene-and-host.md",
       "version": "0.1",
-      "summary": "Portable Host semantics, typed properties, layout/geometry coordinates and event contract; current GPUI mapping.",
+      "summary": "Framework-neutral control properties, layout coordinates, accessibility and input semantics shared by Solid and the Rune adapter.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-UI-BACKEND-ARCH"
@@ -1269,7 +1274,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState"
       ]
     },
     {
@@ -1690,7 +1695,7 @@
       "status": "active",
       "path": "schemas/bench/cavetto-browser-benchmark-v2.schema.json",
       "version": "2",
-      "summary": "Schema for Chrome/Firefox/Safari Native-JS vs Hermes-WASM-HBC + Native Hermes reference across B1-B4 and T5 stress limits.",
+      "summary": "Browser benchmark result v2 records a Rune backend, workload and runtime identities, measured B1–B4 metrics or T5 stress limits, and an explicit status.",
       "owner_domain": "DOM-PLT",
       "depends_on": [],
       "aliases": [
@@ -1736,7 +1741,7 @@
       "status": "accepted",
       "path": "docs/ui-kit/README.md",
       "version": "0.1",
-      "summary": "Product boundary, source separation, ownership and overall architecture for the GPUI-native shadcn adaptation.",
+      "summary": "Component ownership, upstream provenance and host-independent semantics for the shadcn/ui adaptation.",
       "owner_domain": "DOM-UIK",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1"
@@ -1808,7 +1813,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree"
+        "crates/cavetto-rune-host-renderer/src/lib.rs"
       ]
     },
     {
@@ -2200,8 +2205,8 @@
       ],
       "code_refs": [
         "Cargo.toml",
-        "tools/verify_rune_dependencies.py",
-        "crates/cavetto-rune-host-renderer/src/lib.rs"
+        "tools/architecture_check.py::rune_revision",
+        "tools/verify_rune_dependencies.py::verify_graph"
       ]
     },
     {
@@ -2261,7 +2266,7 @@
       ],
       "code_refs": [
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_render_png"
       ]
     },
     {
@@ -2271,7 +2276,7 @@
       "status": "accepted",
       "path": "docs/specs/runtime-and-core.md",
       "version": "0.1",
-      "summary": "Selected engine, source/Stencil cache, isolation, Rust Host, six-platform execution and authorized debugging; actual replacement requires independent verification.",
+      "summary": "JavaScript and Stencil compilation, isolated runtime ownership, native and WASI Worker delivery, and capability-gated debugging.",
       "owner_domain": "DOM-FRM",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1",
@@ -2305,13 +2310,13 @@
       "status": "accepted",
       "path": "docs/specs/rune-backend.md",
       "version": "0.1",
-      "summary": "Long-term UI Host extension boundary and delegated execution, capability and observation ownership; GPUI remains sole supported backend, no second implementation scheduled.",
+      "summary": "Public Rune APIs remain inside platform assembly and rendering. Cavetto owns Scene, Motion, application permissions and evidence.",
       "owner_domain": "DOM-SCN",
       "depends_on": [],
       "aliases": [
         "UI Backend",
-        "RootHostView",
-        "GpuiUiBackend",
+        "RuneView",
+        "RuneUiBackend",
         "Backend Autonomy",
         "UI 后端架构"
       ],
@@ -2325,8 +2330,13 @@
       "code_refs": [
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend"
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::RuneView",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::view",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs"
       ]
     }
   ],
@@ -2704,17 +2714,17 @@
     },
     {
       "id": "FTR-SCN-002",
-      "title": "Cavetto GPUI Host Renderer",
+      "title": "Cavetto Rune Host Renderer",
       "domain": "DOM-SCN",
-      "capability": "GPUI Host Rendering",
-      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive Solid (primary) and Svelte (second) UIs in GPUI with persistent NodeHostState.",
+      "capability": "Rune Host Rendering",
+      "summary": "Map committed Scene revisions to Rune elements using public APIs. Route real input and capture actual geometry, focus and drawing without adding a second application state.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
-      "spec_path": "docs/product/features/FTR-SCN-002-cavetto-gpui-host-renderer.md",
+      "spec_path": "docs/product/features/FTR-SCN-002-cavetto-rune-host-renderer.md",
       "phase_refs": [
         "P0",
         "P1",
@@ -2749,8 +2759,8 @@
         "CTR-UIK-PRIM-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
@@ -2759,7 +2769,9 @@
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
         "crates/cavetto-dev-host/tests/renderer_responsiveness.rs",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-evidence-store/src/visual.rs::compare_png_bytes",
+        "tools/e2e/run-linux-media.py",
+        "tools/e2e/run-web-media.py"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",
@@ -2772,11 +2784,11 @@
         "GitHub Actions Run 47639392930 (5/5 jobs pass, 43/43 standardized cells across Linux/Web/macOS/iOS/Windows/Android x Solid/Svelte/Vue/React + UIKit recorded in benchmarks/results/standard-baseline.json)",
         "GitHub Actions Run 47664606635 (5/5 jobs pass, 24/24 standalone Release packages across all 6 platforms x 4 frameworks recorded in benchmarks/results/perf-baseline.json + benchmarks/results/PERFORMANCE_REPORT.md with Scene CoW & UIKit reactivity parity)"
       ],
-      "platforms": "Zed GPUI v1.30.2 across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web), iOS Simulator Metal (gpui_ios), and Android gpui_android (Vulkan-first / GLES fallback).",
+      "platforms": "Linux, Windows, macOS, Android, iOS and Web require separate Rune runtime evidence. Historical runs do not establish current support.",
       "aliases": [
-        "GPUI Host Renderer",
-        "RootHostView",
-        "GPUI 宿主渲染器"
+        "Rune Host Renderer",
+        "RuneView",
+        "Rune 宿主渲染器"
       ],
       "couplings": [
         "DOM-INP",
@@ -2784,14 +2796,16 @@
         "CTR-UI-BACKEND-ARCH"
       ],
       "code_refs": [
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::render",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend::new",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
-        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
+        "crates/cavetto-rune-host-renderer/src/input.rs::InputState",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::RuneView",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::view",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs"
       ]
     },
     {
@@ -2799,12 +2813,12 @@
       "title": "Layout & Geometry Bounds Projection",
       "domain": "DOM-SCN",
       "capability": "Geometry & Semantics",
-      "summary": "Window-logical GPUI layout geometry from the actual rendered revision/frame, with visibility, clipping, availability and geometry inspection; latest logical Scene is distinct.",
+      "summary": "Project actual layout, clipping, visibility and logical bounds for a specific drawn frame, including explicit unavailable geometry.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2840,15 +2854,15 @@
         "CTR-GCP-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular",
+        "crates/cavetto-evidence-store/src/visual.rs::compare_png_bytes"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live GPUI BoundsRect layout hit-test via xdotool click)"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android).",
+      "platforms": "Linux, Windows, macOS, Android, iOS and Web require separate Rune runtime evidence. Historical runs do not establish current support.",
       "aliases": [
         "Geometry Bounds Projection",
         "Layout Bounds",
@@ -2860,17 +2874,16 @@
         "CTR-GCP-0.1"
       ],
       "code_refs": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable",
-        "crates/cavetto-rune-host-renderer/src/viewport.rs::Viewport",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiWindowSpec",
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory::Button",
         "crates/cavetto-scene-mutation/src/contract.rs::OverlaySpec",
         "schemas/gcp/0.1/element.schema.json#/$defs/bounds",
         "schemas/gcp/0.1/snapshot.schema.json#/properties/revision",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::render",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend::new",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
+        "crates/cavetto-rune-host-renderer/src/input.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_render_stats",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
       ]
     },
@@ -2883,8 +2896,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2919,13 +2932,13 @@
         "crates/cavetto-scene-mutation/src/lib.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular"
       ],
       "evidence": [
         "cargo test -p cavetto-scene-mutation (p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection)",
         "python3 tools/e2e/run-xvfb-e2e.py (ui.observe & ui.query GCP 0.1)"
       ],
-      "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets.",
+      "platforms": "Shared semantics across targets. Rendered bounds and actionable controls depend on the Rune adapter for each platform.",
       "aliases": [
         "Semantic Projection",
         "GCP Snapshot",
@@ -2946,15 +2959,15 @@
     },
     {
       "id": "FTR-INP-001",
-      "title": "Bidirectional GPUI Event Bridge",
+      "title": "Bidirectional Rune Event Bridge",
       "domain": "DOM-INP",
       "capability": "Host-to-Framework Event Bridge",
-      "summary": "Actual in-process GPUI Window input via current ID-to-coordinate or explicit point and typed owner-thread dispatch to the JS runtime; explicit separate framework invocation, pointer/key/text/gesture coverage and actual routing evidence.",
+      "summary": "Map physical window and browser input into typed HostEvents. Route events through current scene, generation and listener checks before SpiderMonkey dispatch.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2993,7 +3006,7 @@
         "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
         "crates/cavetto-dev-host/src/sm_host.rs",
         "crates/cavetto-spidermonkey/src/native.rs",
         "tools/e2e/run-xvfb-e2e.py",
@@ -3001,16 +3014,16 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::dispatch_chain_bubbles_from_target_to_enabled_parent"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
         "cargo test -p cavetto-spidermonkey --test runtime (live_generations_permissions_jobs_and_failure_recovery)",
         "GitHub Actions Run 47558965029 (XVFB_E2E_PASS, WEB_CHROME_E2E_PASS xdotool, XPLAT_E2E_PASS & XPLAT_REPLAY_20X_PASS macOS/Windows, IOS_E2E_PASS Simulator, ANDROID_E2E_PASS real_input_tap on KVM AVD)"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android).",
+      "platforms": "Linux, Windows, macOS, Android, iOS and Web require separate Rune runtime evidence. Historical runs do not establish current support.",
       "aliases": [
-        "GPUI Event Bridge",
+        "Rune Event Bridge",
         "HostEvent",
         "双向事件桥"
       ],
@@ -3021,7 +3034,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
@@ -3072,8 +3085,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3102,10 +3115,10 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
         "shared/scene.js",
         "tools/test-protocol.mjs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::dispatch_chain_bubbles_from_target_to_enabled_parent"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
@@ -3124,7 +3137,7 @@
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
         "shared/scene.js#makeNode",
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
       ]
@@ -3134,12 +3147,12 @@
       "title": "Framework Flush & Commit Barrier",
       "domain": "DOM-INP",
       "capability": "Listener & Commit Synchronization",
-      "summary": "Causally verified framework flush, Scene commit, layout and frame stages; distinguish no-op/not-required, pending, unsupported, timeout and failure; Runtime event/predicate waits.",
+      "summary": "Track application listener dispatch, framework flush, Scene commit and frame drawing as distinct phases. Require an explicit source for presentation time.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3172,13 +3185,13 @@
         "crates/cavetto-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::dispatch_chain_bubbles_from_target_to_enabled_parent"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (FrameComplete stage receipt synchronized on RootHostView paint)",
         "DT2/R1.6 clean-break ui.act removal -> host.input/framework.invoke/ui.wait verified across cargo test -p cavetto-runtime (slice2_host_input_framework_invoke_and_ui_wait) and run-web-chrome-e2e.py --all --tls --full-suite"
       ],
-      "platforms": "Shared across native, Web, and mobile GPUI targets.",
+      "platforms": "Linux, Windows, macOS, Android, iOS and Web require separate Rune runtime evidence. Historical runs do not establish current support.",
       "aliases": [
         "Flush & Commit Barrier",
         "提交栅栏"
@@ -3190,10 +3203,10 @@
       ],
       "code_refs": [
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState",
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
       ]
     },
@@ -4133,8 +4146,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4168,8 +4181,8 @@
         "CTR-VISUAL-TESTING-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
+        "crates/cavetto-evidence-store/src/visual.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "crates/cavetto-evidence-store/src/envelope.rs",
         "tools/e2e/run-xvfb-e2e.py",
@@ -4177,8 +4190,8 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-evidence-store/src/visual.rs::verify_visual_profile",
+        "crates/cavetto-evidence-store/src/visual.rs::compare_png_bytes"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (frame_capture_reports_unsupported_without_display + headless_capture WGPU readback)",
@@ -4188,7 +4201,7 @@
         "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)",
         "GitHub Actions Run 47558965029 (IOS_E2E_PASS 1206x2622 Metal screencapture max_stddev 52.15..74.54; ANDROID_E2E_PASS 1920x1200 AVD screencap max_stddev 34.83..48.61)"
       ],
-      "platforms": "Per-target capture capability reported honestly in P9 capability matrix.",
+      "platforms": "Probe each Rune Host for actual frame capture and committed geometry. Record unavailable or uncorrelated captures explicitly.",
       "aliases": [
         "Frame Capture",
         "Observation",
@@ -4200,11 +4213,11 @@
         "CTR-EVIDENCE-OBS-0.2"
       ],
       "code_refs": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::NativeFrameCapture",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_frame_png",
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_render_png"
       ]
     },
     {
@@ -4631,8 +4644,7 @@
       ],
       "verified_by": [
         ".github/workflows/ssh-debug.yml",
-        "tools/tests/test_verify_and_collect_matrix.py::TestVerifyAndCollectMatrix::test_extract_apple_present_probe",
-        "tools/tests/test_verify_and_collect_matrix.py::TestVerifyAndCollectMatrix::test_patch_zed_apple_present_idempotent"
+        "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4"
       ],
       "evidence": [
         "docs/specs/devtools-and-ci-runbook.md",
@@ -4652,8 +4664,7 @@
       ],
       "code_refs": [
         "tools/matrix_spec.json#/targets",
-        "tools/extract_apple_present.py::extract_present_probe",
-        "tools/patch_zed_apple_present.py::main"
+        "tools/collect_standard_baseline.py"
       ]
     },
     {
@@ -4733,7 +4744,7 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
+        "development": "in_progress",
         "verification": "regressed"
       },
       "spec_path": null,
@@ -4798,11 +4809,11 @@
         "crates/cavetto-spidermonkey/src/lib.rs::Bundle::from_trusted_manifest",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start",
         "crates/cavetto-spidermonkey/src/lib.rs::WebDevCall",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_snapshot",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot",
         "crates/cavetto-bench-core/src/lib.rs::LatencyDistribution",
-        "crates/cavetto-bench-runner/src/main.rs::backend_label",
+        "crates/cavetto-bench-core/src/lib.rs::start_bench_session",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_start",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_commit_batch",
         "crates/cavetto-bench-android/src/lib.rs::android_bench_crate_info",
@@ -4810,20 +4821,21 @@
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
         "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics",
-        "tools/package_core.py::stage"
+        "tools/package_core.py::stage",
+        "crates/cavetto-bench-runner/src/main.rs::main"
       ]
     },
     {
       "id": "FTR-PLT-002",
-      "title": "Official Zed GPUI v1.30.2 Target Alignment",
+      "title": "Rune Target Alignment",
       "domain": "DOM-PLT",
       "capability": "Cross-Platform Packaging & Backends",
-      "summary": "Align Linux, Windows, macOS (with opt-in CVDisplayLink fallback for headless VMs), Web, iOS, and Android (crates/cavetto-gpui-android-backend) onto upstream Zed v1.30.2.",
+      "summary": "Use the pinned public Rune APIs on each target. Record package, launch, input and drawing evidence on the actual supported device or browser.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4853,48 +4865,47 @@
         "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [
-        "tools/patch_zed_macos.py",
+        "tools/verify_rune_dependencies.py",
         "tools/tests/test_verify_and_collect_matrix.py",
-        "tools/patch_zed_android.py",
-        "tools/tests/test_patch_zed_android.py",
+        "tools/tests/test_rune_dependencies.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
-        "tools/tests/test_prepare_gpui_source.py::TestPrepareGpuiSource::test_canonical_manifest_is_pinned_to_v1_30_2_sha"
+        "tools/tests/test_rune_dependencies.py::TestRuneGraph::test_official_workspace_and_renderer_edge"
       ],
       "evidence": [
         "Run 46936065076 (G5 pass; 0/120 >50ms outliers on macOS)",
         "docs/evidence/R07_MACOS_LATENCY_ROOT_CAUSE.md",
         "GitHub Actions Run 47558965029 (official Zed v1.30.2 runtime E2E passing on all 6 targets including gpui_ios Simulator & gpui_android KVM AVD + arm64-v8a NDK)"
       ],
-      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device), and Android (arm64-v8a, x86_64 via crates/cavetto-gpui-android-backend).",
+      "platforms": "Linux, Windows, macOS, Android, iOS and Web require separate Rune runtime evidence. Historical runs do not establish current support.",
       "aliases": [
-        "Zed GPUI Alignment",
-        "GPUI v1.30.2",
-        "六端 GPUI 对齐"
+        "Rune Target Alignment",
+        "六端 Rune 对齐"
       ],
       "couplings": [
         "DOM-SCN",
         "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
-        "tools/patch_zed_macos.py::main",
-        "tools/patch_zed_android.py::main",
-        "tools/prepare_gpui_source.py::main",
-        "tools/patch_zed_apple_present.py::main"
+        "Cargo.toml",
+        "tools/verify_rune_dependencies.py::verify_graph",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
+        "crates/cavetto-rune-web-host/src/lib.rs::web_ui_backend_identity"
       ]
     },
     {
       "id": "FTR-PLT-003",
-      "title": "Cavetto Android GPUI Backend",
+      "title": "Android Rune Host",
       "domain": "DOM-PLT",
       "capability": "Cross-Platform Packaging & Backends",
-      "summary": "cavetto-gpui-android-backend integrates Zed GPUI and gpui_wgpu with native-activity, APK/AAB packaging and KVM emulator verification.",
+      "summary": "Exercise the Android activity, lifecycle, input and Rune surface through real APK or AAB installation. Report unsupported graphics configurations.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4922,7 +4933,7 @@
       "verified_by": [
         "tools/verify_package.py",
         "tools/verify-mobile-live-image.py",
-        "tools/patch_zed_android.py",
+        "tools/verify_rune_dependencies.py",
         "tools/e2e/run-android-e2e.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/e2e/run-android-e2e.py::main",
@@ -4934,10 +4945,9 @@
         "docs/specs/rune-backend.md",
         "GitHub Actions Run 47558965029 (P9 Runtime: official Zed v1.30.2 crates/cavetto-gpui-android-backend ANDROID_E2E_PASS 5/5 on KVM Android 35 AVD + arm64-v8a NDK APK; kept distinct from G5 R03 benchmark Run 46936065076)"
       ],
-      "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded.",
+      "platforms": "Test Android arm64-v8a and x86_64 separately. Record emulator and hardware results, including devices without Vulkan.",
       "aliases": [
-        "Android GPUI Backend",
-        "AndroidDispatcher",
+        "Android Rune Host",
         "Android 后端"
       ],
       "couplings": [
@@ -4945,10 +4955,10 @@
         "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher",
-        "crates/cavetto-gpui-android-backend/src/android/display.rs::AndroidDisplay",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "platforms/mobile/cavetto-dev-host/app/src/main/AndroidManifest.xml",
         "crates/cavetto-bench-core/src/lib.rs::LatencyDistribution",
-        "crates/cavetto-bench-runner/src/main.rs::backend_label",
+        "crates/cavetto-bench-core/src/lib.rs::start_bench_session",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_start",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_commit_batch",
         "crates/cavetto-bench-android/src/lib.rs::android_bench_crate_info",
@@ -4963,11 +4973,11 @@
       "title": "Layered T0-T3 Benchmark & G1-G5 Matrix Gate",
       "domain": "DOM-PLT",
       "capability": "Performance & Acceptance Gates",
-      "summary": "Same-SHA 18-cell benchmark collector enforcing matched controls, immediate_burst coalescing, T0-T3 percentiles, and T4=null integrity.",
+      "summary": "Collect same-revision Release benchmarks with matched controls, natural application batches, burst saturation and independent checks for the T0–T3 stages. Unmeasured presentation timing remains null.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
+        "development": "in_progress",
         "verification": "regressed"
       },
       "spec_path": "docs/product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md",
@@ -5030,7 +5040,7 @@
         "tests/ts/run-runtime-suite.ts",
         "tools/bench/run_motion_host.py",
         "tools/tests/test_motion_host_baseline.py",
-        "crates/cavetto-rune-host-renderer/examples/motion_host.rs",
+        "tools/e2e/foundation_motion.py",
         "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4",
         "tools/tests/test_collect_perf_baseline.py::TestCollectPerfBaseline::test_validates_all_6_platform_cells_and_renders_markdown"
       ],
@@ -5046,7 +5056,7 @@
         "历史（Hermes 时期）：GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)",
         "benchmarks/results/motion-host/README.md — local Linux Chromium and GPUI Host stages, 1,260 paint observations and 42 B4 clicks. No T4 measurement."
       ],
-      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference.",
+      "platforms": "Linux, Web, macOS, iOS Simulator, Windows and Android emulator. Use the current matrix and workload definitions.",
       "aliases": [
         "Layered Benchmark",
         "T0-T3 Matrix Gate",
@@ -5063,14 +5073,15 @@
         "tools/collect_perf_baseline.py::main",
         "shared/workload.ts#runBenchmark",
         "crates/cavetto-bench-core/src/lib.rs::LatencyDistribution",
-        "crates/cavetto-bench-runner/src/main.rs::backend_label",
+        "crates/cavetto-bench-core/src/lib.rs::start_bench_session",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_start",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_commit_batch",
         "crates/cavetto-bench-android/src/lib.rs::android_bench_crate_info",
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics"
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics",
+        "crates/cavetto-bench-runner/src/main.rs::main"
       ]
     },
     {
@@ -5078,12 +5089,12 @@
       "title": "Apple Metal T4 Diagnostic Probe",
       "domain": "DOM-PLT",
       "capability": "Performance & Acceptance Gates",
-      "summary": "Targeted opt-in Metal present/compositor latency diagnostics separating CPU Render from GPU completion on macOS VM and iOS Simulator.",
+      "summary": "Apple GPU completion and compositor handoff diagnostics need a public Rune integration and new hardware measurements. Current baseline checks reject invented presentation times.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "blocked",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -5109,18 +5120,15 @@
         "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [
-        "tools/patch_zed_apple_present.py",
-        "tools/extract_apple_present.py",
-        "tools/tests/test_verify_and_collect_matrix.py",
-        "tools/tests/test_verify_and_collect_matrix.py::TestVerifyAndCollectMatrix::test_extract_apple_present_probe",
-        "tools/tests/test_verify_and_collect_matrix.py::TestVerifyAndCollectMatrix::test_patch_zed_apple_present_idempotent"
+        "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4",
+        "tools/tests/test_collect_perf_baseline.py::TestCollectPerfBaseline::test_rejects_silent_uikit_or_non_null_t4"
       ],
       "evidence": [
         "Run 46970934870",
         "Run 46992482234",
         "docs/evidence/T4_GPU_PRESENT_VALIDATION.md"
       ],
-      "platforms": "Targeted diagnostic probe for macOS Apple Silicon / x86_64 and iOS Simulator.",
+      "platforms": "macOS and iOS. No current Metal-specific probe result.",
       "aliases": [
         "Apple Metal T4 Probe",
         "Metal 呈现探针"
@@ -5130,9 +5138,8 @@
         "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
-        "tools/patch_zed_apple_present.py::main",
-        "tools/extract_apple_present.py::extract_present_probe",
-        "tools/matrix_spec.json#/targets"
+        "tools/collect_standard_baseline.py",
+        "tools/collect_perf_baseline.py"
       ]
     },
     {
@@ -5140,7 +5147,7 @@
       "title": "shadcn/ui Upstream Baseline & Adaptation",
       "domain": "DOM-UIK",
       "capability": "Upstream Reference & Adaptation",
-      "summary": "Pin the selected shadcn/ui reference, record source provenance and licensing, and define the original-versus-GPUI adaptation rules.",
+      "summary": "Record the source pin and licensing of shadcn/ui and define how semantics map to Cavetto controls.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -5176,7 +5183,7 @@
       "evidence": [
         "docs/ui-kit/baseline-pin.json (65 upstream shadcn-ui/ui files SHA-256 verified against commit f171c8ffcd10316e1133fc176d5c67cbe862c03c)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
         "shadcn Upstream Baseline",
         "UI Kit 上游基线"
@@ -5238,7 +5245,7 @@
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
         "UI Kit Design System",
         "Design Tokens",
@@ -5263,15 +5270,15 @@
     },
     {
       "id": "FTR-UIK-003",
-      "title": "GPUI Native UI Primitive Contract",
+      "title": "Native UI Primitive Contract",
       "domain": "DOM-UIK",
       "capability": "Native Component Primitives",
-      "summary": "Define reusable host requirements and ownership for NodeHostState, layout, exit-retained overlay_scope, focus, input epoch guard, virtual_list, AnimationTrack, CustomPaint/Surface and lifecycle behavior.",
+      "summary": "Specify shared ownership and behavior for layout, overlays, focus, editing epochs, virtual lists, motion and custom surfaces.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-UIK-003-native-primitives.md",
       "phase_refs": [
@@ -5300,18 +5307,18 @@
       ],
       "verified_by": [
         "crates/cavetto-scene-mutation/src/contract.rs",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "tools/tests/test_uikit_parity.mjs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance"
       ],
       "evidence": [
         "cargo test -p cavetto-scene-mutation",
         "cargo test -p cavetto-gpui-host-renderer"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
-        "GPUI Native UI Primitives",
+        "Rune Native UI Primitives",
         "原生 UI 图元"
       ],
       "couplings": [
@@ -5320,7 +5327,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory::Button",
         "crates/cavetto-scene-mutation/src/contract.rs::OverlaySpec",
         "schemas/gcp/0.1/element.schema.json#/$defs/bounds",
@@ -5339,15 +5346,15 @@
     },
     {
       "id": "FTR-UIK-004",
-      "title": "GPUI Base Components",
+      "title": "Rune Base Components",
       "domain": "DOM-UIK",
       "capability": "Base and Composite Components",
-      "summary": "Implement foundational visual and input components using typed recipes and the shared GPUI Host primitives.",
+      "summary": "Implement visual and input controls using typed recipes and shared Host primitives.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -5387,9 +5394,9 @@
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (Avatar PNG + fallback, Slider track, Spinner pulse, Skeleton shimmer)",
         "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
-        "GPUI Base Components",
+        "Rune Base Components",
         "基础组件"
       ],
       "couplings": [
@@ -5409,15 +5416,15 @@
     },
     {
       "id": "FTR-UIK-005",
-      "title": "GPUI Overlay & Composite Interaction Components",
+      "title": "Rune Overlay & Composite Interaction Components",
       "domain": "DOM-UIK",
       "capability": "Base and Composite Components",
       "summary": "Implement dialog, popover, menu, tooltip, sheet, drawer, desktop/mobile companion sheets, and declarative motion transitions using semantic overlay scopes, focus, anchoring, dismissal and animation.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-UIK-005-overlay-components.md",
       "phase_refs": [
@@ -5449,7 +5456,7 @@
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance"
       ],
       "evidence": [
@@ -5457,9 +5464,9 @@
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (10/10 interactive overlays + ActionSheet/BottomSheet + X11 Escape dismissal + Animated/Transition/AnimatedPresence)",
         "python3 tools/e2e/run-xvfb-e2e.py (Dialog/Toast/Tabs overlays & focus)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
-        "GPUI Overlay Components",
+        "Rune Overlay Components",
         "浮层与复合组件"
       ],
       "couplings": [
@@ -5479,15 +5486,15 @@
     },
     {
       "id": "FTR-UIK-006",
-      "title": "GPUI Data, Date, Visualization & Content Components",
+      "title": "Rune Data, Date, Visualization & Content Components",
       "domain": "DOM-UIK",
       "capability": "Data, Date & Content Components",
       "summary": "Implement data/date/content/desktop/mobile components with explicit framework-owned data contracts and bounded host virtualization, input, resource and custom-paint capabilities.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-UIK-006-data-content-components.md",
       "phase_refs": [
@@ -5519,16 +5526,16 @@
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_79X4_OK & Demo Table/Chart/MessageScroller)",
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (24 Collections/Data + TitleBar/Toolbar/SplitPane/StatusBar/TreeView/SafeArea/TopBar/BottomTabBar)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
-        "GPUI Data Components",
+        "Rune Data Components",
         "数据与内容组件"
       ],
       "couplings": [
@@ -5586,7 +5593,7 @@
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (79 components verified across Solid, Svelte, Vue, React)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
         "UI Kit Component Registry",
         "组件注册表"
@@ -5610,12 +5617,12 @@
       "title": "Solid 2.0 UI Kit Conformance",
       "domain": "DOM-UIK",
       "capability": "Registry & Framework Conformance",
-      "summary": "Verify consistent 81-component behavior on Solid 2.0 (@solidjs/universal + @solidjs/babel-plugin) across all 6 host platforms.",
+      "summary": "Exercise Solid components through the real Rune Host on each target. Export counts alone cannot verify focus, pointer, keyboard or touch behavior.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-UIK-008-framework-conformance.md",
       "phase_refs": [
@@ -5657,7 +5664,7 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_81_SOLID_OK & DEMO_CONFORMANCE_OK:solid)",
         "npm run test:ts (TS_CONTRACT_AND_PARITY_PASS uikit_components=81 frameworks=[solid] + redux-fast-check-properties)"
       ],
-      "platforms": "Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer.",
+      "platforms": "Solid component source is shared. Real keyboard, touch, focus, scrolling and painting need target-specific Rune evidence.",
       "aliases": [
         "Solid 2 UI Kit Conformance",
         "UI Kit 一致性"
@@ -5904,13 +5911,13 @@
       "id": "FTR-SCN-005",
       "title": "Platform-Independent Motion Engine & Presentation Scene (M1–M2)",
       "domain": "DOM-SCN",
-      "capability": "GPUI Host Rendering",
-      "summary": "Standalone crates/cavetto-motion engine (Apple (duration, bounce) spring physics, typed MotionValue channels, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer) integrated isomorphically into Native and Chrome WASM Cavetto GPUI Host Renderer.",
+      "capability": "Rune Host Rendering",
+      "summary": "The Rust Motion engine owns tracks, clocks, springs, retargeting and effective property values. Native and Web Rune Hosts must use the same samples and preserve interaction geometry.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -5950,13 +5957,13 @@
       "verified_by": [
         "crates/cavetto-motion/src/lib.rs",
         "crates/cavetto-scene-mutation/src/lib.rs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
         "tools/test-protocol.mjs",
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
         "tools/e2e/run-web-chrome-e2e.py",
         "crates/cavetto-motion/tests/continuity.rs",
-        "crates/cavetto-rune-host-renderer/tests/motion_resync.rs",
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs::nested_drag_reaches_parent_and_releases_capture",
         "crates/cavetto-motion/tests/continuity.rs::size_only_progress_resize_then_reverse_preserve_position_and_velocity",
         "crates/cavetto-motion/tests/continuity.rs::reduced_motion_finishes_spatial_tracks_and_shared_bounds_exactly_once"
       ],
@@ -5998,8 +6005,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -6033,7 +6040,7 @@
         "crates/cavetto-motion/src/inspector.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs::invalid_final_step_keeps_the_original_domain",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6069,8 +6076,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -6105,7 +6112,7 @@
         "crates/cavetto-runtime/src/lib.rs",
         "platforms/web/cavetto-web-runtime.js",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs::invalid_final_step_keeps_the_original_domain",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6140,8 +6147,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -6171,9 +6178,9 @@
       "verified_by": [
         "crates/cavetto-runtime/src/test_control.rs",
         "crates/cavetto-runtime/src/lib.rs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs::invalid_final_step_keeps_the_original_domain",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6208,8 +6215,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -6240,7 +6247,7 @@
         "crates/cavetto-test-sdk/src/lib.rs",
         "packages/cavetto-test-sdk/src/index.ts",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs::invalid_final_step_keeps_the_original_domain",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6275,8 +6282,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -6847,10 +6854,10 @@
     },
     {
       "id": "FTR-FRM-010",
-      "title": "SpiderMonkey Six-Platform Runtime Migration",
+      "title": "SpiderMonkey Native and WASI Runtime",
       "domain": "DOM-FRM",
       "capability": "SpiderMonkey Runtime Migration",
-      "summary": "Implement and verify the selected SpiderMonkey engine, Native/WASI embedding, JITless/PBL, source and Stencil cache, isolation, Rust capability bridge, debugger and actual Host integration; retire Hermes after replacement gates.",
+      "summary": "Support JavaScript bundles, local Stencil caching, isolation, Rust capability access and target-specific debugging. Verify each Rune Host integration separately.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -6950,9 +6957,9 @@
         "crates/cavetto-spidermonkey/src/lib.rs::Bundle::from_trusted_manifest",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start",
         "crates/cavetto-spidermonkey/src/lib.rs::WebDevCall",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_snapshot",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::compile_stencil_only",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs::compile_stencil_isolated",
         "crates/cavetto-spidermonkey/src/node_host.rs::NodeConfig",
@@ -6965,15 +6972,15 @@
     },
     {
       "id": "FTR-PLT-006",
-      "title": "Canonical Zed GPUI Upstream Pin & Patch Governance (G0)",
+      "title": "Official Rune Dependency and Source Verification",
       "domain": "DOM-PLT",
-      "capability": "Canonical GPUI Upstream Source Governance",
-      "summary": "Centralizes Zed GPUI v1.30.2 commit pin (610ea4b8de1c6e887f03563f067278002f41256e) and ordered patch profiles (base, android, macos-ci, apple-present) in tools/upstream/gpui.toml and tools/prepare_gpui_source.py across local and CI workflows.",
+      "capability": "Canonical Rune Upstream Source Governance",
+      "summary": "Verify the pinned anomalyco/rune workspace source and resolved dependency graph, including transitive dependencies, feature configurations and the direct renderer dependency.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -6997,8 +7004,8 @@
         "CTR-RUNE-UPSTREAM-PLAN"
       ],
       "verified_by": [
-        "tools/tests/test_prepare_gpui_source.py",
-        "tools/tests/test_prepare_gpui_source.py::TestPrepareGpuiSource::test_canonical_manifest_is_pinned_to_v1_30_2_sha"
+        "tools/verify_rune_dependencies.py",
+        "tools/tests/test_rune_dependencies.py"
       ],
       "evidence": [
         "python3 -m unittest discover -s tools/tests -v (test_prepare_gpui_source pass)",
@@ -7006,34 +7013,32 @@
       ],
       "platforms": "Shared source governance across Linux, macOS, Windows, iOS, Android, and Web CI runners.",
       "aliases": [
-        "EX-GPUI-UPSTREAM",
-        "GPUI Upstream Pin",
-        "GPUI 上游补丁治理"
+        "Rune Upstream Pin",
+        "Rune 上游治理"
       ],
       "couplings": [
         "DOM-SCN",
         "CTR-RUNE-UPSTREAM-PLAN"
       ],
       "code_refs": [
-        "tools/prepare_gpui_source.py::main",
-        "tools/patch_zed_android.py::main",
-        "tools/patch_zed_macos.py::main",
-        "tools/patch_zed_apple_present.py::main"
+        "Cargo.toml",
+        "tools/architecture_check.py::rune_revision",
+        "tools/verify_rune_dependencies.py::verify_graph"
       ]
     },
     {
       "id": "FTR-SCN-006",
-      "title": "GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6)",
+      "title": "Rune Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6)",
       "domain": "DOM-SCN",
-      "capability": "GPUI Compositor & Visual Effects",
-      "summary": "Selective GPUI-CE/Sonora donor audit (G1) and reproducible Zed v1.30.2 compositor layer foundation with 64 MiB bucketed TexturePool + dual-source Multiply/Screen t_backdrop capture (G2), synchronized 2D subtree transforms + inverse Hitbox/HostStateTable hit testing (G3), Auto/GaussianSeparable/DualKawase content blur + DevTools override (G4), non-feedback backdrop blur + tint (G5), and cross-platform capability reporting (G6).",
+      "capability": "Rune Compositor & Visual Effects",
+      "summary": "Verify group opacity, blending, transformed clipping and inverse hit testing, content blur and backdrop sampling with real Rune pixels and input. Unsupported effects need explicit diagnostics.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
-      "spec_path": "docs/product/features/FTR-SCN-006-gpui-compositor-transform-blur.md",
+      "spec_path": "docs/product/features/FTR-SCN-006-rune-compositor-transform-blur.md",
       "phase_refs": [
         "G1",
         "G2",
@@ -7064,24 +7069,8 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
-        "crates/cavetto-scene-mutation/src/lib.rs",
-        "crates/cavetto-motion/src/lib.rs",
-        "tests/ts/run-runtime-suite.ts",
-        "tools/e2e/run-xvfb-e2e.py",
-        "tools/e2e/run-web-chrome-e2e.py",
-        "tools/e2e/run-cross-platform-e2e.py",
-        "tools/e2e/run-ios-e2e.py",
-        "tools/e2e/run-android-e2e.py",
-        "tools/tests/test_prepare_gpui_source.py",
-        "crates/cavetto-rune-host-renderer/tests/clip_hit.rs",
-        "crates/cavetto-rune-host-renderer/examples/surface_effects.rs",
-        "tools/bench/run_surface_effects.py",
-        "tools/tests/test_surface_effects.py",
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g2_group_opacity_porter_duff_isolation_and_pool_reuse",
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test",
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g5_backdrop_blur_softens_underlying_boundary_without_feedback"
+        "crates/cavetto-motion/src/lib.rs::compositor_transform2d_and_blur_capabilities_and_tracks",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular"
       ],
       "evidence": [
         "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 WGPU G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass on Linux)",
@@ -7091,9 +7080,9 @@
         "docs/evidence/GPUI_DONOR_AUDIT_G1.md",
         "benchmarks/surface-effects/README.md — Linux software Vulkan, pixel checks and X11 hits across layouts with four animated roots."
       ],
-      "platforms": "Verified across all 6 platforms (`linux`, `web`, `macos`, `ios`, `windows`, `android`): Linux/Android/Web via `gpui_wgpu` (`shaders.wgsl` + `wgpu_renderer.rs`), macOS/iOS via `gpui_apple` Metal (`shaders.metal` + `metal_renderer.rs`, `metal_g2_g5_compositor_and_blur_parity`), and Windows via `gpui_windows` DirectX 11 (`shaders.hlsl` + `directx_renderer.rs`, `dx11_g2_g5_compositor_and_blur_parity`), with `RendererCapabilities::for_host_platform()` enabled and verified live.",
+      "platforms": "Linux, Windows, macOS, Android, iOS and Web require separate Rune runtime evidence. Historical runs do not establish current support.",
       "aliases": [
-        "GPUI Compositor",
+        "Rune Compositor",
         "2D Transform",
         "Backdrop Blur",
         "合成器与模糊"
@@ -7103,11 +7092,8 @@
         "CTR-UI-BACKEND-ARCH"
       ],
       "code_refs": [
-        "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d",
-        "crates/cavetto-scene-mutation/src/ui_backend.rs::inverse_apply",
-        "crates/cavetto-rune-host-renderer/src/render_target.rs::RenderPixelFormat",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d::inverse_apply",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
+        "crates/cavetto-motion/src/lib.rs::compositor_transform2d_and_blur_capabilities_and_tracks"
       ]
     },
     {
@@ -7218,7 +7204,7 @@
       "verified_by": [
         "crates/cavetto-capability-gateway/tests/platform_providers.rs",
         "crates/cavetto-capability-gateway/src/lib.rs",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs",
         "crates/cavetto-runtime/src/lib.rs",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "crates/cavetto-capability-gateway/tests/platform_providers.rs::six_target_domain_providers_compose_permissions_and_preserve_honest_support"
@@ -7253,12 +7239,12 @@
       "title": "Frame-bound Golden & Visual Regression Testing",
       "domain": "DOM-TST",
       "capability": "Visual Regression Testing",
-      "summary": "Compare actual identified GPUI frame pixels to reviewed Golden PNG/profile, with explicit capture class, geometry assertions, deterministic animation samples and Expected/Actual/Diff failure evidence.",
+      "summary": "Compare pixels from an identified Rune frame with a reviewed profile and Golden PNG. Verify dimensions, color, identity and known differences separately.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "not_verified"
       },
       "spec_path": "docs/product/features/FTR-TST-009-visual-regression-testing.md",
       "phase_refs": [
@@ -7298,21 +7284,19 @@
       "verified_by": [
         "crates/cavetto-evidence-store/src/visual.rs",
         "crates/cavetto-runtime/src/lib.rs",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs",
         "tests/visual/settings/golden/linux/manifest.json",
         "tests/visual/settings/golden/macos/manifest.json",
         "tests/visual/settings/golden/windows/manifest.json",
         "tools/e2e/verify-devtools-convergence.py",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-evidence-store/src/visual.rs::verify_visual_profile",
+        "crates/cavetto-evidence-store/src/visual.rs::compare_png_bytes"
       ],
       "evidence": [
         "cargo test -p cavetto-runtime (slice5_capture_render_and_golden_workflow: capture.render, golden.compare, golden.diff, golden.update, VISUAL_REGRESSION artifact emission & PROFILE_MISMATCH)",
         "cargo test -p cavetto-gpui-host-renderer --test visual_golden (per-OS Linux Vulkan Lavapipe, macOS Metal, and Windows DX12 WARP calibration + button-card/confirm-dialog Goldens)",
         "python3 tools/e2e/verify-devtools-convergence.py --profile debug (live host offscreen/annotated capture, golden.diff, inspect-node, hit-test, perf.snapshot with t4=null, dev.eval, and 6-platform matrix)"
       ],
-      "platforms": "Per-OS headless WGPU Golden baselines verified on Linux (Lavapipe), macOS (Metal), and Windows (DX12 WARP) plus live host convergence E2E and Web canvas readback.",
+      "platforms": "A Rune frame requires a matching capture profile and reviewed baseline per rendering environment. Earlier captures remain historical.",
       "aliases": [
         "Visual Regression Testing",
         "Golden Frame",
@@ -7326,8 +7310,8 @@
       "code_refs": [
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::NativeFrameCapture"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_render_png",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_frame_png"
       ]
     },
     {
@@ -7339,7 +7323,7 @@
       "complexity": "complex",
       "status": {
         "decision": "proposed",
-        "development": "implemented",
+        "development": "in_progress",
         "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-ECO-001-reading-desk.md",
@@ -7377,7 +7361,7 @@
         "apps/foundation/tests/reading_desk.rs",
         "tools/test_core_desktop.py",
         "crates/cavetto-core/tests/packages.rs",
-        "crates/cavetto-rune-host-renderer/examples/panel_cost.rs",
+        "tools/e2e/run-linux-media.py",
         "tools/bench/run_panel_cost.py",
         "crates/cavetto-core/tests/lifecycle.rs::failed_bind_or_update_preserves_the_live_generation_but_cutover_retires_it",
         "crates/cavetto-core/tests/lifecycle.rs::concurrent_apps_isolate_calls_and_close_releases_only_the_target_installation",
@@ -7445,11 +7429,11 @@
       "title": "Foundation workspace with bundled applications",
       "domain": "DOM-ECO",
       "capability": "Provider-owned Surface & Composition",
-      "summary": "Open eight bundled SolidJS applications, exchange articles and files, persist Home, Images, Books and Video state across Three Spaces, and recover cleanly after layout or process changes.",
+      "summary": "Launch eight bundled Solid applications, find and select library entries without changing the open item, collect articles, edit images, read and export excerpts, and resume supported videos. Preserve the provider sandbox and Home boundary.",
       "complexity": "complex",
       "status": {
         "decision": "proposed",
-        "development": "implemented",
+        "development": "in_progress",
         "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-ECO-002-foundation-workspace.md",
@@ -7481,7 +7465,11 @@
       "verified_by": [
         "crates/cavetto-foundation-host/src/permissions.rs",
         "crates/cavetto-foundation-host/src/providers.rs",
-        "tools/e2e/run-foundation-cli.py"
+        "tools/e2e/run-foundation-cli.py",
+        "tests/ts/run-foundation-media.ts",
+        "tests/ts/run-foundation-shell.ts",
+        "tools/e2e/run-linux-media.py",
+        "tools/e2e/run-web-media.py"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
@@ -7576,7 +7564,9 @@
         "crates/cavetto-core/src/tasks.rs::cancellation_before_commit_never_reports_success",
         "crates/cavetto-core/src/tasks.rs::no_overwrite_or_path_escape",
         "apps/foundation/tests/reading_desk.rs::export_survives_shell_switch_and_restart_without_overwriting_user_files",
-        "apps/foundation/tests/reading_desk.rs::stale_cancelled_and_escaping_choices_cannot_export"
+        "apps/foundation/tests/reading_desk.rs::stale_cancelled_and_escaping_choices_cannot_export",
+        "tests/ts/run-foundation-media.ts",
+        "tests/ts/run-foundation-shell.ts"
       ],
       "evidence": [
         "docs/evidence/CORE_VERIFICATION.zh-CN.md",
@@ -8186,17 +8176,17 @@
       "aliases": [
         "WASI Worker",
         "WASI",
-        "gpui_web",
+        "cavetto-rune-web-host",
         "WebDevCall",
         "浏览器 Worker"
       ],
       "match_terms": [
         "WASI Worker",
-        "gpui_web",
+        "cavetto-rune-web-host",
         "cavetto_web_commit_batch",
         "WebDevCall"
       ],
-      "summary": "浏览器端在独立 Worker 中运行 SpiderMonkey WASI，并将批次消息发回主线程 gpui_web WASM；暂停调试保持 fail-closed。",
+      "summary": "浏览器的独立 Worker 运行 SpiderMonkey WASI。应用批次回到主线程，由 Rune 渲染。暂停调试不可用时返回明确错误。",
       "canonical_doc": "docs/specs/runtime-and-core.md#11-wasi-worker-调试边界ctr-spidermonkey-runtime",
       "domain": "DOM-FRM",
       "features": [
@@ -8213,9 +8203,9 @@
       "code_refs": [
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start",
         "crates/cavetto-spidermonkey/src/lib.rs::WebDevCall",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch",
-        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_snapshot"
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot"
       ],
       "verified_by": [
         "crates/cavetto-runtime/src/debugger.rs::DebugTargetDescriptor::frame_eval_supported"
@@ -8402,7 +8392,7 @@
         "schemas/gcp/0.1/snapshot.schema.json#/properties/revision"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular"
       ],
       "couplings": [
         "CON-SCENE-MUTATION",
@@ -8428,7 +8418,7 @@
         "JsQueue",
         "DispatchEvents"
       ],
-      "summary": "GPUI 宿主命中事件经目标→冒泡阶段回传 JS 工作线程，并通过提交栅栏保证观测顺序与隔离。",
+      "summary": "Rune 宿主命中后按目标和冒泡阶段把事件送到 JS 执行所有者，分开记录分发、提交和绘制。",
       "canonical_doc": "docs/specs/scene-and-host.md",
       "domain": "DOM-INP",
       "features": [
@@ -8447,12 +8437,12 @@
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::dispatch_chain_bubbles_from_target_to_enabled_parent"
       ],
       "couplings": [
         "CON-SCENE-MUTATION",
@@ -8462,23 +8452,21 @@
     },
     {
       "id": "CON-RUNE-HOST-RENDERER",
-      "name": "GPUI 宿主渲染器 (RootHostView / HostStateTable)",
+      "name": "Rune 宿主渲染器",
       "aliases": [
-        "RootHostView",
-        "GpuiUiBackend",
-        "HostStateTable",
-        "render_scene_tree",
-        "SharedHostState"
+        "RuneView",
+        "RuneUiBackend",
+        "UiHostState",
+        "Rune renderer",
+        "宿主渲染器"
       ],
       "match_terms": [
-        "RootHostView",
-        "GpuiUiBackend",
-        "HostStateTable",
-        "render_scene_tree",
-        "SharedHostState",
-        "GPUI"
+        "RuneView",
+        "RuneUiBackend",
+        "cavetto-rune-host-renderer",
+        "Rune Host"
       ],
-      "summary": "L4 GPUI 宿主渲染器实现：读取最新已提交 Scene，执行布局、点击命中、局部重绘与无头像素捕获。",
+      "summary": "L4 读取已提交的 Scene，以 Rune 公开接口实现布局、绘制、输入和帧观测。各端按真实能力验收。",
       "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-SCN",
       "features": [
@@ -8493,15 +8481,19 @@
         "CMP-HOST-RENDERER"
       ],
       "code_refs": [
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::render",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
-        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend::new",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
-        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
-        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
+        "crates/cavetto-rune-host-renderer/src/input.rs",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost",
+        "crates/cavetto-rune-web-host/src/page.rs::cavetto_web_render_stats",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::RuneView",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::view",
+        "crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-evidence-store/src/visual.rs::compare_png_bytes"
       ],
       "couplings": [
         "CON-SCENE-MUTATION",
@@ -8511,7 +8503,7 @@
     },
     {
       "id": "CON-RUNE-COMPOSITOR",
-      "name": "GPUI 合成层与 2D 变换 (TransformMatrix2d)",
+      "name": "Rune 合成层与 2D 变换 (TransformMatrix2d)",
       "aliases": [
         "TransformMatrix2d",
         "inverse_apply",
@@ -8526,7 +8518,7 @@
         "Backdrop Blur",
         "Content Blur"
       ],
-      "summary": "实现离屏组透明隔离、2D 子树仿射变换及其逆变换命中测试、内容模糊与背景模糊合成。",
+      "summary": "验证组透明度、二维变换、逆变换命中与前景和背景模糊。共享数学测试与设备像素验收分开记录。",
       "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-SCN",
       "features": [
@@ -8542,13 +8534,11 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d::inverse_apply",
-        "crates/cavetto-rune-host-renderer/src/render_target.rs::RenderPixelFormat",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
+        "crates/cavetto-motion/src/lib.rs::compositor_transform2d_and_blur_capabilities_and_tracks"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g2_group_opacity_porter_duff_isolation_and_pool_reuse",
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test",
-        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g5_backdrop_blur_softens_underlying_boundary_without_feedback"
+        "crates/cavetto-motion/src/lib.rs::compositor_transform2d_and_blur_capabilities_and_tracks",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular"
       ],
       "couplings": [
         "CON-RUNE-HOST-RENDERER",
@@ -8557,18 +8547,18 @@
     },
     {
       "id": "CON-RUNE-UPSTREAM-PIN",
-      "name": "Zed GPUI 上游治理 (EX-GPUI-UPSTREAM)",
+      "name": "Rune 上游版本治理",
       "aliases": [
-        "EX-GPUI-UPSTREAM",
-        "Zed GPUI v1.30.2",
-        "prepare_gpui_source"
+        "Rune upstream",
+        "Rune 上游治理",
+        "verify_rune_dependencies"
       ],
       "match_terms": [
-        "EX-GPUI-UPSTREAM",
-        "v1.30.2",
-        "Zed GPUI"
+        "anomalyco/rune",
+        "verify_rune_dependencies",
+        "Rune 上游"
       ],
-      "summary": "锁定 Zed GPUI v1.30.2 基线与五个受控补丁脚本（内容哈希校验），禁止静默新增补丁或修改引擎私有实现。",
+      "summary": "工作区锁定 anomalyco/rune 官方提交。校验 Cargo 解析结果和渲染器直接依赖，禁止依赖私有接口与下游补丁。",
       "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-PLT",
       "features": [
@@ -8583,13 +8573,13 @@
         "CMP-CI-TOOLS"
       ],
       "code_refs": [
-        "tools/prepare_gpui_source.py::main",
-        "tools/patch_zed_android.py::main",
-        "tools/patch_zed_macos.py::main",
-        "tools/patch_zed_apple_present.py::main"
+        "Cargo.toml",
+        "tools/architecture_check.py::rune_revision",
+        "tools/verify_rune_dependencies.py::verify_graph"
       ],
       "verified_by": [
-        "tools/tests/test_prepare_gpui_source.py::TestPrepareGpuiSource::test_canonical_manifest_is_pinned_to_v1_30_2_sha"
+        "tools/tests/test_rune_dependencies.py::TestRuneGraph::test_official_workspace_and_renderer_edge",
+        "tools/tests/test_rune_dependencies.py::TestRuneGraph::test_transitive_engine_or_replaced_component"
       ],
       "couplings": [
         "CON-RUNE-COMPOSITOR",
@@ -8598,18 +8588,17 @@
     },
     {
       "id": "CON-ANDROID-RUNE",
-      "name": "Android GPUI 后端 (AndroidDispatcher)",
+      "name": "Android Rune 宿主集成",
       "aliases": [
-        "AndroidDispatcher",
-        "AndroidDisplay",
-        "cavetto-gpui-android-backend"
+        "Android Rune",
+        "Android Host",
+        "Android 后端"
       ],
       "match_terms": [
-        "AndroidDispatcher",
-        "AndroidDisplay",
-        "cavetto-gpui-android-backend"
+        "Android Rune",
+        "Android Rune Host"
       ],
-      "summary": "独立实现 Android 平台 GPUI Platform/Window/Dispatcher 与 wgpu/Surface 生命周期绑定。",
+      "summary": "Android 宿主负责 Activity 生命周期、显示与输入接线。Vulkan 支持与设备回退需分别验收。",
       "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-PLT",
       "features": [
@@ -8623,8 +8612,8 @@
         "CMP-PLATFORM-MOBILE"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher",
-        "crates/cavetto-gpui-android-backend/src/android/display.rs::AndroidDisplay"
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "platforms/mobile/cavetto-dev-host/app/src/main/AndroidManifest.xml"
       ],
       "verified_by": [
         "tools/e2e/run-android-e2e.py::main"
@@ -8726,7 +8715,7 @@
         "crates/cavetto-motion/src/inspector.rs::PresentationSnapshot"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/trajectory.rs::invalid_final_step_keeps_the_original_domain",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "couplings": [
@@ -9267,12 +9256,12 @@
       "code_refs": [
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
-        "crates/cavetto-rune-host-renderer/src/host_state.rs::NativeFrameCapture",
-        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_frame_png",
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost::capture_render_png"
       ],
       "verified_by": [
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
-        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-evidence-store/src/visual.rs::verify_visual_profile",
+        "crates/cavetto-evidence-store/src/visual.rs::compare_png_bytes"
       ],
       "couplings": [
         "CON-RUNE-HOST-RENDERER",
@@ -9298,7 +9287,7 @@
         "Design Tokens",
         "shadcn"
       ],
-      "summary": "基于 GPUI 原生图元与 Design Tokens 构建的 81 组件 Solid 2 UI Kit 及一致性基线。",
+      "summary": "Solid 2 UI Kit 复用设计令牌和原生控件契约，在 Rune 各平台入口验证交互。",
       "canonical_doc": "docs/ui-kit/README.md",
       "domain": "DOM-UIK",
       "features": [
@@ -9361,7 +9350,7 @@
         "Foundation workspace",
         "Foundation"
       ],
-      "summary": "Foundation 三应用协作（Reader/Board/Files）与八应用 SolidJS 工作区（Shell/Home/Images/Books/Video 等）及 L2 Host Provider；过渡性 Rust/GPUI 桌面宿主已退役删除。",
+      "summary": "Reader、Board、Files 协作的 Rust 示例与八个 Solid 应用的工作区。真实操作经受控 Host Provider 分发。",
       "canonical_doc": "docs/product/features/FTR-ECO-003-article-save.md",
       "domain": "DOM-ECO",
       "features": [
@@ -9395,13 +9384,16 @@
         "crates/cavetto-host-video/src/player.rs::Player",
         "crates/cavetto-host-feeds/src/lib.rs::BusinessState",
         "crates/cavetto-host-home/src/lib.rs::Layout",
-        "crates/cavetto-foundation-host/src/providers.rs::HomeState"
+        "crates/cavetto-foundation-host/src/providers.rs::HomeState",
+        "apps/foundation/work-list.tsx::WorkList",
+        "apps/foundation/media-workspace.tsx::MediaImport"
       ],
       "verified_by": [
         "apps/foundation/tests/reading_desk.rs::export_survives_shell_switch_and_restart_without_overwriting_user_files",
         "apps/foundation/tests/reading_desk.rs::stale_cancelled_and_escaping_choices_cannot_export",
         "crates/cavetto-foundation-host/src/providers.rs",
-        "crates/cavetto-foundation-host/src/permissions.rs"
+        "crates/cavetto-foundation-host/src/permissions.rs",
+        "tests/ts/run-foundation-media.ts"
       ],
       "couplings": [
         "CON-CORE-IDENTITY",
@@ -9495,14 +9487,15 @@
       ],
       "code_refs": [
         "crates/cavetto-bench-core/src/lib.rs::LatencyDistribution",
-        "crates/cavetto-bench-runner/src/main.rs::backend_label",
+        "crates/cavetto-bench-core/src/lib.rs::start_bench_session",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_start",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_commit_batch",
         "crates/cavetto-bench-android/src/lib.rs::android_bench_crate_info",
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics"
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics",
+        "crates/cavetto-bench-runner/src/main.rs::main"
       ],
       "verified_by": [
         "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4",
@@ -9516,18 +9509,17 @@
     },
     {
       "id": "CON-CI-SSH-AND-METAL-PROBE",
-      "name": "CI SSH 调试与 Apple Metal T4 探针",
+      "name": "CI SSH 诊断与呈现测量边界",
       "aliases": [
         "SSH Debug",
         "ssh-debug",
         "T4 Metal Probe",
-        "extract_apple_present",
         "SSH 调试"
       ],
       "match_terms": [
-        "extract_present_probe"
+        "T4 Metal Probe"
       ],
-      "summary": "在 GitHub Runners 上按需开启受控公钥 Tailscale SSH 增量调试，并以独立探针提取 Apple Metal 呈现计时。",
+      "summary": "受控 CI SSH 调试与呈现数据校验。Apple Metal 专项需重新接入并实测，现有基准拒绝填入未测量的 T4。",
       "canonical_doc": "docs/specs/devtools-and-ci-runbook.md",
       "domain": "DOM-IFC",
       "features": [
@@ -9541,13 +9533,12 @@
         "CMP-CI-TOOLS"
       ],
       "code_refs": [
-        "tools/extract_apple_present.py::extract_present_probe",
-        "tools/patch_zed_apple_present.py::main",
-        "tools/matrix_spec.json#/targets"
+        ".github/workflows/ssh-debug.yml",
+        "tools/matrix_spec.json#/targets",
+        "tools/collect_standard_baseline.py"
       ],
       "verified_by": [
-        "tools/tests/test_verify_and_collect_matrix.py::TestVerifyAndCollectMatrix::test_extract_apple_present_probe",
-        "tools/tests/test_verify_and_collect_matrix.py::TestVerifyAndCollectMatrix::test_patch_zed_apple_present_idempotent"
+        "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4"
       ],
       "couplings": [
         "CON-BENCHMARK-MATRIX",

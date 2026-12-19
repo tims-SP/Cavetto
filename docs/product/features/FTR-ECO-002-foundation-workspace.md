@@ -1,12 +1,22 @@
 # Foundation workspace
 
-Cavetto's Foundation workspace hosts eight bundled [SolidJS](../../specs/scene-and-host.md) applications—Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video—on one [Core](../../../crates/cavetto-core/README.md) and [Foundation Host](../../../crates/cavetto-foundation-host/src/lib.rs). All upper-layer application UI is written in [SolidJS](../../specs/scene-and-host.md)/TSX through [SpiderMonkey](../../specs/runtime-and-core.md) and [Scene](../../specs/scene-and-host.md) mutations; there are no Rust/[GPUI](../../specs/gpui-backend.md) application views.
+The Foundation workspace bundles Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video. [SolidJS](../../specs/scene-and-host.md) applications use [SpiderMonkey](../../specs/runtime-and-core.md) and submit Scene mutations to the [Rune Host](../../specs/rune-backend.md). On Linux, [Core](../../../crates/cavetto-core/README.md) and the [Foundation Host](../../../crates/cavetto-foundation-host/src/lib.rs) own provider and storage operations. [Web Preview](../../../platforms/web/cavetto-foundation.js) runs the same application bundles through a browser adapter with different platform capabilities.
 
 ## Start and storage
 
-Run `npm run dev` for the local development window or `npm run preview:web` for the Web bridge. To build the complete set of release bundles separately, use `npm run build -- --all`. The Host loads the bundled manifests and mounts active application Surfaces into the replaceable Shell skins (`shell` columns/rows and `shell-deck`). Switching skins preserves provider generations and state.
+From the source checkout, run `npm run dev` for the Linux development window or `npm run preview:web` for the Web bridge. To build all release bundles separately, use `npm run build -- --all`. See the [setup instructions](../../../README.md) for prerequisites. Verify the packaged desktop launch separately.
 
-Each application owns its Three-Space boundary: business state lives under the Provider sandbox `business/` directory via `Core::data_dir`, regenerable caches (image thumbnails and previews) live under `Core::app_cache_dir`, small settings use `storage.app`, and user exports go to create-only [Cavetto Home](../../../crates/cavetto-core/src/storage.rs) files through `Core::write_home_file`. Uninstall retain keeps Provider business data, delete removes it, and cleanup removes caches without touching Cavetto Home.
+Start on Home with Board alongside it. Open Reader, Board, Files, Images, Books or Video from a launcher. The [workspace sections](../../../apps/foundation/workspace-sections.tsx) have these responsibilities.
+
+- **Home** shows launchers and customizable placements.
+- **Apps** lists the bundled applications. Where a trusted Host provides signed application management, it can show those entries too. Actions require a user gesture and a fresh Host authorization check.
+- **Activity** shows the current save and up to 50 recent task states. Keep private paths and receipts out of this overview.
+- **Control** reports runtime, layout and capability information supplied by the Host.
+- **Settings** changes theme and layout and opens Files for storage details.
+
+Switching workspace layouts preserves application state. A Shell-only browser view sends `shellOnly: true` with `active: 0` and `mounts: []`. Keep provider Scenes private and route input only to the Shell. An ordinary workspace update without mounts must fail.
+
+On Linux, each application stores private business data in `business/` via `Core::data_dir`. Regenerable thumbnails and previews use `Core::app_cache_dir`. Small preferences use `storage.app`. User exports go to create-only [Cavetto Home files](../../../crates/cavetto-core/src/storage.rs) through `Core::write_home_file`. An uninstall can retain or delete provider business data. Cache cleanup and removal of a library entry leave Home files in place.
 
 | Application | Capabilities | Persistence |
 |---|---|---|
@@ -18,13 +28,15 @@ Each application owns its Three-Space boundary: business state lives under the P
 
 ## Using the media library
 
-The Linux desktop uses `$XDG_DATA_HOME/cavetto/apps/foundation` for Cavetto Home, defaulting to `~/.local/share/cavetto/apps/foundation`. A window launched with `--data-dir DIR` uses `DIR/apps/foundation`. The default development Home is `.cavetto/core/apps/foundation`. To add a local file, copy it into that window's Home and reopen the relevant app in the Shell. Use visible, regular files. Symbolic links are rejected. Each scan returns up to 100 matching files.
+Open **Files → Import a file…** where available. Select one supported image, book or video of at most 32 MiB. The Host copies it into `Imports/` under Cavetto Home. The source stays in place. Choose a different name if the destination already exists. Empty files, hidden names and links are rejected by the desktop importer. Linux also accepts an SRT or WebVTT subtitle file of at most 512 KiB. Browser import supports text, Markdown and HTML books. Use Linux for EPUB and subtitles.
 
-1. Use **Previous file** or **Next file** to choose a candidate. Check the displayed path before importing. A file already listed under that name is omitted from the candidates.
-2. In **Images**, select an image to see edits before exporting. **Hidden images** opens a separate view. PNG export applies all visual edits, including rotation and brightness. If the destination already exists, move or rename that file before exporting again.
-3. In **Books**, browsing the shelf leaves the current passage open until you choose **Open book**. **Save excerpt** records the current passage once. Choose **Previous excerpt** or **Next excerpt** to inspect the text before exporting it.
-4. In **Video**, **Previous item** and **Next item** browse the playlist. **Select video** changes the current item. On Linux, install `mpv` on the desktop user's `PATH`. **Play** opens the selected file in a separate player window. Choose a UTF-8 SRT or WebVTT file in Home and press **Load subtitles**. **Clear subtitles** removes the saved caption copy for the current video and preserves the file in Home. Switching away from Video closes the player. Reopening restores the last saved position in a paused state.
-5. Removal asks for confirmation for the displayed entry. Changing the candidate cancels the prompt. Removing a book clears its bookmarks and reading position. Its saved excerpts remain available. Removing any media entry preserves original files in Home and previously exported files.
+The Linux desktop uses `$XDG_DATA_HOME/cavetto/apps/foundation` for Cavetto Home, defaulting to `~/.local/share/cavetto/apps/foundation`. With `--data-dir DIR`, the library is `DIR/apps/foundation`. Development defaults to `.cavetto/core/apps/foundation`. You can also place regular files there and reopen the application. A scan surfaces up to 200 image candidates or 100 candidates of another media type, subject to format, size and traversal limits.
+
+1. Check the candidate path. **Previous file** and **Next file** appear when more than one file is available. Choose **Import image**, **Import book** or **Add video**. A file already listed under that name is omitted from the candidates.
+2. In **Images**, choose a file and use **Load preview** when offered. Edit the displayed item before exporting. **Favorites** and **Hidden images** filter the library. PNG export applies visual edits including rotation and brightness. If a destination already exists, move or rename the earlier export before trying again.
+3. In **Books**, filter by title and browse the shelf. The current passage stays open until you choose **Open book**. Adjust reading size or navigate to a bookmark. **Save excerpt** records a passage once. Browse saved excerpts, return to the matching passage when available or export the selected quotation.
+4. In **Video**, search the playlist by filename. **Select video** changes the current item. On Linux, install `mpv` on the desktop user’s `PATH`. **Play** opens the selected file in a separate player window. Choose a UTF-8 SRT or WebVTT file in Home and press **Load subtitles**. **Clear subtitles** removes the saved caption copy and preserves the source file. Switching away closes the player. Reopening restores the last saved position without autoplay.
+5. Confirm removal for the displayed entry. Changing the candidate cancels the prompt. Removing a book clears its bookmarks and reading position. Saved excerpts, originals and previously exported files remain available.
 
 ## Behavior and limits
 
@@ -38,8 +50,8 @@ The Linux desktop uses `$XDG_DATA_HOME/cavetto/apps/foundation` for Cavetto Home
 ## Acceptance
 
 ```sh
-cargo test --locked -p cavetto-foundation-host --offline
-cargo test --locked -p cavetto-foundation --offline
+cargo test --locked -p cavetto-foundation-host
+cargo test --locked -p cavetto-foundation
 npm run typecheck
 npm run test:protocol
 npm run test:ts
@@ -59,7 +71,15 @@ CAVETTO_TEST_VIDEO="$fixture/clip.mp4" xvfb-run -a cargo test --locked -p cavett
   --lib real_video_session_stops_and_restores_only_the_checkpoint -- --ignored
 ```
 
-For Web, build the Web bridge, GPUI and SpiderMonkey WASM, Dev CLI and Foundation release bundles using the [browser development instructions](../../../README.md#browser-development). Install Chromium, Playwright, Pillow and ffmpeg. The [media scenario](../../../tools/e2e/run-web-media.py) seeds only Home files in a disposable browser profile. It clicks through the GPUI canvas, checks visible color and monochrome pixels, verifies export bytes and hashes, checks duplicate quotes, then starts a fresh bridge and Workers on the same origin. Each run writes a separate report and screenshots.
+For Linux, build the application bundles, development Host and CLI. Install Xvfb, xauth, xfwm4, D-Bus, xprop, xdotool, ImageMagick, Pillow, ffmpeg and mpv. Run the [native media scenario](../../../tools/e2e/run-linux-media.py) with a new evidence directory. The CLI locates painted controls. X11 input operates the actual windows.
+
+```sh
+npm run build -- --all
+cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host -p cavetto-dev-cli --bin cavetto-dev
+python3 tools/e2e/run-linux-media.py --out target/reports/linux-media
+```
+
+For Web, build the bridge, Rune and SpiderMonkey WASM assets, Dev CLI and Foundation release bundles using the [browser development instructions](../../../README.md#browser-development). Install Chromium, Playwright, Pillow and ffmpeg. The [Web media scenario](../../../tools/e2e/run-web-media.py) seeds Home files in a disposable browser profile. It uses real browser clicks, checks color and monochrome pixels, export bytes, hashes and duplicate quotes, then restarts the bridge and Workers on the same origin. Each storage mode requires a separate report. For both platforms, record the exact Host and assets used. Historical renderer runs cannot verify the current builds.
 
 ```sh
 python3 tools/e2e/run-web-media.py --storage OPFS --out target/reports/web-media-opfs

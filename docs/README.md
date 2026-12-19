@@ -41,7 +41,7 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 | [runtime-and-core.md](specs/runtime-and-core.md) | SpiderMonkey JS 运行时、WASI 调试边界、SM0–SM7、Core 协调与三空间存储 |
 | [scene-and-host.md](specs/scene-and-host.md) | Scene 事务协议、`Mutation`、Host 节点/属性/事件与 GCP 语义投影 |
 | [motion.md](specs/motion.md) | Motion 引擎四正交轴、H01–H20 架构硬场景与 DevTools 时钟/评估 |
-| [gpui-backend.md](specs/gpui-backend.md) | UI 后端自治边界、Zed GPUI `v1.30.2` 固定基线、合成器/2D 变换/模糊 |
+| [rune-backend.md](specs/rune-backend.md) | Rune 官方依赖、Host 渲染与输入边界、变换和合成效果的逐端验收 |
 | [capability-and-platform.md](specs/capability-and-platform.md) | Capability Registry、动态权限、Network Gateway、Environment 与 Android 适配 |
 | [dev-runtime-control-plane.md](specs/dev-runtime-control-plane.md) | DevTools 控制面、Session/Lease、实时介入、热更新与远程调试 |
 | [evidence-replay-and-testing.md](specs/evidence-replay-and-testing.md) | SQLite Evidence Store、事件目录、确定性回放、覆盖账本与 Debug-First 测试标准 |
