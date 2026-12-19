@@ -40,6 +40,12 @@ Portable archive
     ~/.local/bin/cavetto-manage --status
     ~/.local/bin/cavetto-manage --rollback
 
+  If an update or rollback was interrupted, run --status first. The manager
+  uses the active version to finish or undo the switch and restores the
+  matching rollback choice. If the version pointers conflict with the
+  update record, keep the installation directory intact for diagnosis.
+  For an interrupted first installation, run ./install again.
+
   To remove the desktop files without removing your data, run
     ~/.local/bin/cavetto-manage --uninstall
 

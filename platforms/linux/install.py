@@ -100,6 +100,7 @@ class Installation:
         self.current = self.base / "current"
         self.previous = self.base / "previous"
         self.marker = self.base / MARKER
+        self.journal = self.base / ".activation-v1"
         self.links = {
             self.command: self.current / "cavetto",
             local / "bin" / "cavetto-manage": self.current / "install",
@@ -166,10 +167,60 @@ class Installation:
             (directory / file).unlink()
         directory.rmdir()
 
-    def activate(self, digest, old, previous):
+    def record_switch(self, old, previous, digest, created):
+        # A kill between replacing "previous" and "current" must not discard
+        # the pre-existing rollback choice. The current pointer commits the
+        # switch. Publish a whole, synced intent before replacing either link.
+        with tempfile.NamedTemporaryFile(dir=self.base, prefix=".intent-") as tmp:
+            tmp.write(f"Cavetto v1 {old} {previous or '-'} {digest} {int(created)}\n".encode("ascii"))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.link(tmp.name, self.journal)
+        directory_sync(self.base)
+
+    def finish_switch(self):
+        self.journal.unlink()
+        directory_sync(self.base)
+
+    def recover_switch(self, current, previous):
+        if not os.path.lexists(self.journal):
+            return previous
+        message = "Invalid or conflicting Cavetto update record. No versions were removed."
+        info = self.journal.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= 256, message)
+        fd = os.open(self.journal, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            intent = re.fullmatch(rb"Cavetto v1 ([a-f0-9]{64}) (-|[a-f0-9]{64}) "
+                                  rb"([a-f0-9]{64}) ([01])\n", stream.read(257))
+        require(intent, message)
+        old, prior, target, created = [value.decode("ascii") for value in intent.groups()]
+        prior = None if prior == "-" else prior
+        require(old != target and prior != old and not (created == "1" and target == prior), message)
+        if current == old:
+            require(previous in (prior, old), message)
+            restore = prior
+            obsolete = target if created == "1" else None
+        else:
+            require(current == target and previous == old, message)
+            restore = old
+            obsolete = prior if prior != target else None
+        # Validate every pointer before changing any file. A rollback already
+        # has "target" installed, so never clean that release on interruption.
+        for name in {old, prior, target} - {None, current, previous}:
+            self.validate_release(name)
+        if restore != previous:
+            swap_link(self.previous, restore)
+        self.finish_switch()
+        if obsolete:
+            self.remove_release(obsolete)
+            directory_sync(self.base)
+        return restore
+
+    def activate(self, digest, old, previous, *, staged=False):
         binary = self.validate_release(digest) / "cavetto"
         subprocess.run([binary, "--check"], check=True, cwd=self.base, timeout=30)
         created = []
+        switching = False
         try:
             for link, target in self.links.items():
                 link.parent.mkdir(parents=True, exist_ok=True)
@@ -179,19 +230,26 @@ class Installation:
                     directory_sync(link.parent)
             self.check_links()
             if old != digest:
-                swap_link(self.previous, old)
+                if old is not None:
+                    self.record_switch(old, previous, digest, staged)
+                    switching = True
+                    swap_link(self.previous, old)
                 swap_link(self.current, digest)
         except (OSError, ValueError):
             if self.current.is_symlink() and os.readlink(self.current) == digest and old != digest:
                 swap_link(self.current, old)
-            if old != digest:
+            if switching:
                 swap_link(self.previous, previous)
+                self.finish_switch()
             for link in created:
                 if link.is_symlink() and os.readlink(link) == str(self.links[link]):
                     link.unlink()
             raise
-        if old != digest and previous and previous not in (digest, old):
-            self.remove_release(previous)
+        if switching:
+            self.finish_switch()
+            if previous and previous != digest:
+                self.remove_release(previous)
+                directory_sync(self.base)
         print(f"Installed {self.command}\nOpen Cavetto in your applications menu.")
 
     def uninstall(self):
@@ -236,7 +294,9 @@ class Installation:
                     "Use the same HOME and XDG_DATA_HOME as when you installed Cavetto")
             self.check_links()
             old = self.selected(self.current)
-            previous = self.selected(self.previous)
+            previous = self.recover_switch(old, self.selected(self.previous))
+            require(previous is None or (old is not None and previous != old),
+                    "Conflicting installed version pointers")
             if action == "uninstall":
                 self.uninstall()
             elif action == "status":
@@ -247,13 +307,13 @@ class Installation:
             else:
                 digest, created = self.stage(source)
                 try:
-                    self.activate(digest, old, previous)
+                    self.activate(digest, old, previous, staged=created)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     # Keep both working versions. A failed probe must not fill
                     # the profile with a new orphan on every upgrade attempt.
                     referenced = any(link.is_symlink() and os.readlink(link) == digest
                                      for link in (self.current, self.previous))
-                    if created and not referenced:
+                    if created and not referenced and not os.path.lexists(self.journal):
                         self.remove_release(digest)
                         directory_sync(self.base)
                     raise

@@ -119,6 +119,110 @@ class DesktopInstallerTests(unittest.TestCase):
         self.assertEqual(self.invoke(self.launcher), "one")
         self.assertEqual(sum(p.is_dir() and not p.is_symlink() for p in self.root.iterdir()), 2)
 
+    def interrupt(self, source, step, action="install"):
+        # Run the packaged installer in a child and exit after the actual
+        # durable replace, skipping Python cleanup handlers just like a kill.
+        code = """
+import os, runpy, sys
+from pathlib import Path
+install = runpy.run_path(sys.argv[1])["Installation"]
+scope = install.activate.__globals__
+swap = scope["swap_link"]
+def killed(link, target):
+    swap(link, target)
+    if link.name == sys.argv[2]:
+        os._exit(76)
+scope["swap_link"] = killed
+install().run(sys.argv[3], Path(sys.argv[1]).parent)
+"""
+        result = subprocess.run([sys.executable, "-I", "-c", code, source / "install", step, action],
+                                cwd=self.work, env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 76, result.stderr)
+        self.assertTrue(self.manager.journal.is_file())
+
+    def test_kill_after_previous_restores_original_rollback_choice_and_allows_retry(self):
+        self.install(self.v1)
+        self.install(self.package("two"))
+        third = self.package("three")
+        before = self.invoke(self.manage, "--status")
+        self.interrupt(third, "previous")
+        self.assertEqual(self.invoke(self.launcher), "two")
+        self.assertEqual(self.invoke(self.manage, "--status"), before)
+        self.assertEqual(self.invoke(self.manage, "--status"), before)
+        self.assertFalse(self.manager.journal.exists())
+        self.assertFalse((self.root / desktop.installer.verify(third)).exists())
+        self.invoke(self.manage, "--rollback")
+        self.assertEqual(self.invoke(self.launcher), "one")
+        self.install(third)
+        self.assertEqual(self.invoke(self.launcher), "three")
+        self.assertEqual(self.note.read_text(), "keep me")
+
+    def test_kill_after_current_preserves_committed_build_and_can_roll_back(self):
+        self.install(self.v1)
+        second = self.package("two")
+        self.install(second)
+        self.interrupt(self.package("three"), "current")
+        self.assertEqual(self.invoke(self.launcher), "three")
+        status = self.invoke(self.manage, "--status")
+        self.assertIn("Previous: " + desktop.installer.verify(second), status)
+        self.assertFalse((self.root / desktop.installer.verify(self.v1)).exists())
+        self.assertFalse(self.manager.journal.exists())
+        self.invoke(self.manage, "--rollback")
+        self.assertEqual(self.invoke(self.launcher), "two")
+        self.invoke(self.manage, "--uninstall")
+        self.assertEqual(self.note.read_text(), "keep me")
+
+    def test_interrupted_rollback_recovers_without_deleting_either_release(self):
+        self.install(self.v1)
+        second = self.package("two")
+        self.install(second)
+        before = self.invoke(self.manage)
+        self.interrupt(second, "previous", "rollback")
+        self.assertEqual(self.invoke(self.manage), before)
+        self.assertEqual(self.invoke(self.launcher), "two")
+        self.interrupt(second, "current", "rollback")
+        self.assertIn("Previous: " + desktop.installer.verify(second), self.invoke(self.manage))
+        self.assertEqual(self.invoke(self.launcher), "one")
+        self.invoke(self.manage, "--rollback")
+        self.assertEqual(self.invoke(self.launcher), "two")
+
+    def test_first_upgrade_interruption_and_recovery_validate_every_retained_version(self):
+        self.install(self.v1)
+        second = self.package("two")
+        self.interrupt(second, "previous")
+        self.assertIn("Previous: none", self.invoke(self.manage))
+        self.install(second)
+        third = self.package("three")
+        self.interrupt(third, "previous")
+        prior = self.root / desktop.installer.verify(self.v1)
+        (prior / "unknown").write_text("unmanaged")
+        self.invoke(self.manage, failure="Unrecognized files")
+        self.assertTrue(self.manager.journal.is_file())
+        self.assertEqual(self.invoke(self.launcher), "two")
+        self.assertEqual((prior / "unknown").read_text(), "unmanaged")
+        self.assertTrue((self.root / desktop.installer.verify(third)).is_dir())
+
+    def test_bad_and_conflicting_switch_records_cannot_change_or_delete_releases(self):
+        self.install(self.v1)
+        self.install(self.package("two"))
+        third = self.package("three")
+        self.interrupt(third, "previous")
+        journal = self.manager.journal
+        original = journal.read_bytes()
+        journal.write_bytes(original[:-1] + b"invalid")
+        self.invoke(self.manage, "--uninstall", failure="conflicting Cavetto update record")
+        journal.unlink()
+        journal.symlink_to(self.note)
+        self.invoke(self.manage, "--rollback", failure="conflicting Cavetto update record")
+        journal.unlink()
+        journal.write_bytes(original)
+        self.manager.previous.unlink()
+        self.manager.previous.symlink_to(desktop.installer.verify(third))
+        self.invoke(self.manage, "--status", failure="conflicting Cavetto update record")
+        self.assertEqual(self.invoke(self.launcher), "two")
+        self.assertEqual(self.note.read_text(), "keep me")
+        self.assertEqual(sum(p.is_dir() and not p.is_symlink() for p in self.root.iterdir()), 3)
+
     def test_external_replacement_and_unrecognized_files_stop_uninstall(self):
         self.install(self.v1)
         self.desktop.unlink()
