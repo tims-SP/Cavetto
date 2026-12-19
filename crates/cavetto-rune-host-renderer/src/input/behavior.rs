@@ -478,6 +478,74 @@ fn anchored_menu_flips_above_a_clipped_trigger_without_reflow() {
 }
 
 #[test]
+fn composed_menu_anchors_and_restores_focus_inside_the_requesting_application() {
+    for anchor in [json!("open"), json!(2)] {
+        let (mut rt, sink) = runtime();
+        let mut shell = Scene::default();
+        shell
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["attr", 2, "id", "open"]),
+                json!(["attr", 2, "width", 64]),
+                json!(["attr", 2, "height", 30]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "page"]),
+                json!(["attr", 3, "position", "absolute"]),
+                json!(["attr", 3, "left", 212]),
+                json!(["attr", 3, "top", 64]),
+                json!(["attr", 3, "width", 96]),
+                json!(["attr", 3, "height", 48]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let mut app = Scene::default();
+        app.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "button", ""]),
+            json!(["attr", 2, "id", "open"]),
+            json!(["attr", 2, "width", 82]),
+            json!(["attr", 2, "height", 30]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "overlay_scope", ""]),
+            json!(["attr", 3, "overlayScope", "menu"]),
+            json!(["attr", 3, "anchorRef", anchor]),
+            json!(["attr", 3, "width", 82]),
+            json!(["attr", 3, "height", 40]),
+            json!(["event", 3, "dismiss", true]),
+            json!(["insert", 1, 3, null]),
+            json!(["create", 4, "element", "button", ""]),
+            json!(["attr", 4, "label", "Share"]),
+            json!(["attr", 4, "height", 32]),
+            json!(["insert", 3, 4, null]),
+        ])
+        .unwrap();
+        let show = |rt: &mut Runtime<RuneView>, app: &Scene, revision| {
+            rt.update(|view, _| {
+                view.shared.0.lock().scene =
+                    shell.mount_surfaces(&[("page", app, 4)], revision).unwrap();
+                assert!(view.refresh(false));
+            });
+            rt.frame(1. / 60.);
+        };
+        show(&mut rt, &app, 2);
+        let prefix = 4u64 << 32;
+        let button = rt.find(&node_key(1, prefix | 2)).unwrap();
+        let menu = rt.find(&node_key(1, prefix | 3)).unwrap();
+        assert!(
+            (button.0 - menu.0).abs() < 1. && button.1 < menu.1,
+            "{button:?} {menu:?}"
+        );
+        key(&mut rt, Key::Escape);
+        assert_eq!(sink.0.lock().last().unwrap().target_node_id, prefix | 3);
+        app.apply_batch(&[json!(["remove", 1, 3])]).unwrap();
+        show(&mut rt, &app, 3);
+        assert_eq!(rt.state.inputs.focused, Some(prefix | 2));
+    }
+}
+
+#[test]
 fn selection_and_readonly_follow_each_keyboard_policy() {
     use rune::KeyPlatform;
 

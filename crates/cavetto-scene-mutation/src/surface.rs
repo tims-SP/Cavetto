@@ -84,6 +84,47 @@ impl Scene {
         }
     }
 
+    /// Resolve a local numeric or public reference in the requester's mounted
+    /// surface. Shell and sibling applications may legitimately reuse IDs.
+    /// Never accept a pre-composed namespace supplied by application code.
+    pub fn resolve_surface_target(
+        &self,
+        requester: u64,
+        local_id: Option<u64>,
+        public_id: Option<&str>,
+    ) -> Option<u64> {
+        let numeric = match (local_id, public_id) {
+            (Some(id), None) if self.data.mounted_motion.is_empty() => Some(id),
+            (Some(id), None) if u32::try_from(id).is_ok() => {
+                Some((requester & !u64::from(u32::MAX)) | id)
+            }
+            (None, Some(name)) if !name.trim().is_empty() => None,
+            _ => return None,
+        };
+        let root = self.root_id()?;
+        let mut pending = vec![root];
+        let mut attached = false;
+        let mut found = None;
+        while let Some(id) = pending.pop() {
+            let node = self.node(id)?;
+            if self.same_surface(requester, id) {
+                attached |= id == requester;
+                let matches = match numeric {
+                    Some(target) => target == id,
+                    None => super::contract::extract_public_id(&node.attrs).as_deref() == public_id,
+                };
+                if matches && found.replace(id).is_some() {
+                    return None;
+                }
+            } else if !self.same_surface(root, id) {
+                // A provider cannot contain further mounted surfaces.
+                continue;
+            }
+            pending.extend(&node.children);
+        }
+        found.filter(|&id| attached && id != requester)
+    }
+
     /// Local node numbers are u32 in this composition. The host assigns the
     /// high bits, retaining exact JS integer representation across the bridge.
     /// The slot is a leaf owned by the shell. Only mounted nodes are published.
@@ -269,6 +310,87 @@ impl WebSurfaces {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn overlay_references_are_local_unique_and_bound_to_the_published_scene() {
+        let mut shell = Scene::default();
+        shell
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["attr", 2, "id", "open"]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "page"]),
+                json!(["insert", 1, 3, null]),
+                json!(["create", 4, "element", "column", ""]),
+                json!(["attr", 4, "id", "aside"]),
+                json!(["insert", 1, 4, null]),
+            ])
+            .unwrap();
+        let provider = |button: u64| {
+            let mut app = Scene::default();
+            app.apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", button, "element", "button", ""]),
+                json!(["attr", button, "id", "open"]),
+                json!(["insert", 1, button, null]),
+                json!(["create", 3, "element", "overlay_scope", ""]),
+                json!(["insert", 1, 3, null]),
+                json!(["create", 4, "element", "button", ""]),
+                json!(["attr", 4, "id", "open"]),
+            ])
+            .unwrap();
+            app
+        };
+        let mut page = provider(2);
+        let pair = shell
+            .mount_surfaces(&[("page", &page, 3), ("aside", &page, 5)], 4)
+            .unwrap();
+        let prefix = 3u64 << 32;
+        let request = prefix | 3;
+        assert_eq!(pair.resolve_surface_target(3, None, Some("open")), Some(2));
+        assert_eq!(
+            pair.resolve_surface_target(request, Some(2), None),
+            Some(prefix | 2)
+        );
+        assert_eq!(
+            pair.resolve_surface_target(request, None, Some("open")),
+            Some(prefix | 2)
+        );
+        assert_eq!(
+            pair.resolve_surface_target(request, Some((5u64 << 32) | 2), None),
+            None
+        );
+        assert_eq!(
+            pair.resolve_surface_target(request, None, Some("aside")),
+            None
+        );
+        assert_eq!(page.resolve_surface_target(4, None, Some("open")), None);
+        assert_eq!(page.resolve_surface_target(3, Some(4), None), None);
+        assert_eq!(page.resolve_surface_target(3, Some(3), None), None);
+        page.apply_batch(&[json!(["insert", 1, 4, null])]).unwrap();
+        let duplicate = shell.mount_surfaces(&[("page", &page, 3)], 5).unwrap();
+        assert_eq!(
+            duplicate.resolve_surface_target(request, None, Some("open")),
+            None
+        );
+        assert_eq!(
+            shell.resolve_surface_target(request, None, Some("open")),
+            None
+        );
+        let replacement = shell
+            .mount_surfaces(&[("page", &provider(6), 3)], 6)
+            .unwrap();
+        assert_eq!(
+            replacement.resolve_surface_target(request, Some(2), None),
+            None
+        );
+        assert_eq!(
+            replacement.resolve_surface_target(request, None, Some("open")),
+            Some(prefix | 6)
+        );
+    }
 
     #[test]
     fn a_local_batch_cannot_name_or_control_host_surface_tracks() {

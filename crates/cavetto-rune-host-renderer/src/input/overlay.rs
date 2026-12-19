@@ -13,14 +13,9 @@ pub(crate) fn overlay_root(root: El) -> El {
 }
 
 pub(crate) fn overlay(view: &RuneView, node: &SceneNode, el: El, spec: &OverlaySpec) -> El {
-    let anchor = spec
-        .anchor_node_id
-        .or_else(|| {
-            spec.anchor_ref
-                .as_deref()
-                .and_then(|s| view.scene.find_by_public_id(s))
-        })
-        .filter(|&id| id != node.id && view.scene.node(id).is_some());
+    let anchor =
+        view.scene
+            .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref());
     let panel = behavior(view, node, el, spec, anchor);
     let layer = position(
         panel,
@@ -102,8 +97,9 @@ fn behavior(
     }
     let id = node.id;
     let generation = view.generation;
+    let origin = view.scene.clone();
     let dismiss = move |view: &mut RuneView| {
-        if generation == view.generation {
+        if generation == view.generation && view.scene.same_snapshot(&origin) {
             dismiss_overlay(view, id);
         }
     };
@@ -138,7 +134,8 @@ fn behavior(
     if modal {
         el = el.modal_trap();
     } else if spec.dismiss_on_escape {
-        el = el.on_escape(move |view: &mut RuneView, _| dismiss(view));
+        let on_escape = dismiss.clone();
+        el = el.on_escape(move |view: &mut RuneView, _| on_escape(view));
     }
     if spec.dismiss_on_outside {
         el = el.on_any_press(move |view: &mut RuneView, _, p, _| {
