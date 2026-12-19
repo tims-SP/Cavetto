@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "control-server")]
 pub mod control;
+#[cfg(feature = "bundled-desktop")]
+mod bundled;
 mod js_queue;
 pub use js_queue::JsQueue;
 
@@ -61,6 +63,8 @@ pub mod mobile_bundles {
 
 #[derive(Clone)]
 pub enum BundleSource {
+    #[cfg(feature = "bundled-desktop")]
+    Bundled { feed: Option<PathBuf> },
     Installed { session: Arc<cavetto_install::foundation::Session>, feed: PathBuf },
     Foundation { dist: PathBuf, profile: String, feed: PathBuf },
     FilePath { path: PathBuf, profile: String },
@@ -70,6 +74,8 @@ pub enum BundleSource {
 impl BundleSource {
     pub fn label(&self) -> String {
         match self {
+            #[cfg(feature = "bundled-desktop")]
+            BundleSource::Bundled { .. } => "cavetto://shell".into(),
             BundleSource::Foundation { .. } => "cavetto://shell".into(),
             BundleSource::Installed { session, .. } => format!("cavetto://{}/shell/{}", session.id(), session.version()),
             BundleSource::FilePath { path, .. } => path.to_string_lossy().into_owned(),

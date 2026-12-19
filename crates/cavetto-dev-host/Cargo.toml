@@ -15,10 +15,18 @@ contracts = ["CTR-HOST-CONTRACT-0.1", "CTR-DEV-RUNTIME-DESIGN"]
 concepts = ["CON-DEV-RUNTIME", "CON-HOST-EVENT-BRIDGE"]
 [features]
 default = ["spidermonkey", "control-server"]
+bundled-desktop = ["spidermonkey"]
 control-server = ["dep:cavetto-dev-mcp"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation"]
 
+[[bin]]
+name = "cavetto"
+path = "src/bin/cavetto.rs"
+required-features = ["bundled-desktop"]
+
 [dependencies]
+anyhow = "1"
+cavetto-core = { path = "../cavetto-core" }
 cavetto-install = { path = "../cavetto-install", optional = true }
 async-channel = "2"
 base64 = "0.22"
@@ -43,7 +51,6 @@ uuid = { version = "1", features = ["v4"] }
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer", features = ["headless-capture"] }
 
 [dev-dependencies]
-cavetto-core = { path = "../cavetto-core" }
 cavetto-foundation-app = { package = "cavetto-foundation", path = "../../apps/foundation" }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dev-dependencies]

@@ -6,6 +6,8 @@
 
 ## 职责
 - 桌面、iOS 和 Android 共用 `start_host`。应用持有运行时和 JS 工作线程，Web Bridge 接入同一个运行时实现。可选的 `control-server` 只负责 RPC 和 MCP 连接。
+- Linux 桌面发行入口为 `src/bin/cavetto.rs`。在仓库根执行 `node tools/build.mjs --all` 后运行 `cargo build --locked --release -p cavetto-dev-host --no-default-features --features bundled-desktop --bin cavetto`。它包含发布 JS、清单和默认订阅，运行时不从工作目录加载代码。用 `target/release/cavetto --check` 离线检查资源，再运行 `target/release/cavetto` 验证窗口。自选订阅传 `--feed <XML>`，独立用户配置传 `--data-dir <目录>`。
+- 发行入口只调用 `start_host` 和窗口后端，编译时排除 `control-server`。开发控制、外部 JS 和就绪文件由 `cavetto-dev-host` 提供。二者共用应用生命周期和安装包资源校验。
 - 无控制服务构建可使用 `cargo build --locked -p cavetto-dev-host --no-default-features --features spidermonkey`。
 
 ## 非职责与边界

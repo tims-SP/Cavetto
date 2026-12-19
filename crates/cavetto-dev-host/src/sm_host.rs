@@ -22,6 +22,10 @@ use std::{
 impl BundleSource {
     pub fn load_bundle(&self) -> Result<RuntimeBundle, String> {
         let (manifest, source) = match self {
+            #[cfg(feature = "bundled-desktop")]
+            Self::Bundled { feed } => {
+                return crate::bundled::sources(feed.as_deref()).map(RuntimeBundle::Foundation);
+            }
             Self::Installed { session, feed } => {
                 let extra = session
                     .skin("shell-deck")?
