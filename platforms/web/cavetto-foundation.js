@@ -657,7 +657,7 @@ async function openLibrary(installation) {
   };
 }
 
-export async function foundation(boot, open, wake) {
+export async function foundation(boot, open, wake, validate) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
     throw Error("Unexpected shell artifact");
@@ -687,7 +687,10 @@ export async function foundation(boot, open, wake) {
     }
   }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
-  let rail = skin === "rows";
+  // A signed installation may omit the optional independent skin. In that
+  // case the standard Shell itself provides both slots, just as on native.
+  const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
+  let currentShell = shellFor(skin);
   let board = await library.read("board.json", []);
   if (!Array.isArray(board) || !board.every(value => typeof value === "string")) {
     throw Error("Invalid board data");
@@ -696,7 +699,7 @@ export async function foundation(boot, open, wake) {
   let active = 1, picker = null, revision = 0;
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
-  let shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
+  const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
@@ -749,8 +752,8 @@ export async function foundation(boot, open, wake) {
   let books = normalizeBooks(await library.read("books.json", null));
   let videos = normalizeVideos(await library.read("videos.json", null));
 
-  function companionFor(primary) {
-    if (skin !== "deck") return null;
+  function companionFor(primary, layout = skin) {
+    if (layout !== "deck") return null;
     if (primary === 1) return 2;
     if (primary === 2) return 3;
     if (primary === 3) return 2;
@@ -771,11 +774,10 @@ export async function foundation(boot, open, wake) {
     return collect(index, await vms[index].dispatch({message}));
   }
   const state = (index, value) => message(index, {type:"state", value});
-  async function loadShellBundle(skinId) {
-    const targetApp = skinId === "deck" ? "shell-deck" : "shell";
+  async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
     const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {cache:"no-store"});
-    if (!response.ok) return null;
+    if (!response.ok) throw Error("Missing shell skin package " + targetApp);
     const bundle = await response.json();
     if (bundle.installation !== boot.installation) throw Error("Mixed installation");
     if (JSON.parse(bundle.manifest).artifact_id !== targetApp + ":" + profile) {
@@ -783,41 +785,6 @@ export async function foundation(boot, open, wake) {
     }
     shellBundleCache.set(targetApp, bundle);
     return bundle;
-  }
-  async function switchSkin(requestedSkin) {
-    const nextSkin = typeof requestedSkin === "string" && requestedSkin
-      ? requestedSkin.toLowerCase()
-      : (skin === "columns" ? "rows" : "columns");
-    const nextRail = nextSkin === "rows";
-    const wantApp = nextSkin === "deck" ? "shell-deck" : "shell";
-    const currentApp = JSON.parse(vms[0].initial.manifest || boot.manifest)?.artifact_id?.split(":")[0] || "shell";
-    let candidate = null;
-    if (wantApp !== currentApp) {
-      const bundle = await loadShellBundle(nextSkin);
-      if (bundle) {
-        candidate = await open(bundle);
-        try {
-          const aux = nextSkin === "deck" ? companionFor(active) || 2 : null;
-          await candidate.dispatch({
-            message:{type:"state", value:{rail:nextRail, skin:nextSkin, selected:NAMES[active], status}},
-          });
-        } catch (err) {
-          candidate.close();
-          throw err;
-        }
-      }
-    }
-    await library.store("shell.json", {skin:nextSkin});
-    if (candidate) {
-      const previous = vms[0];
-      vms[0] = candidate;
-      changes[0] = [];
-      collect(0, candidate.initial);
-      previous.close();
-    }
-    skin = nextSkin;
-    rail = nextRail;
-    status = "Skin · " + skin;
   }
   function observe() {
     if (!task || task.snapshot === snapshot) return false;
@@ -897,25 +864,59 @@ export async function foundation(boot, open, wake) {
     await library.store("home.json", next);
     home = next;
   }
-  async function publish() {
+  async function publish(layout = skin) {
     observe();
-    const aux = companionFor(active);
-    const pending = [state(0, {rail, skin, selected:NAMES[active], status})];
-    const mounted = [0, active];
-    for (const idx of (aux && aux !== active ? [active, aux] : [active])) {
-      const payload = await providerPayload(idx);
-      if (payload) pending.push(state(idx, payload));
-      if (!mounted.includes(idx)) mounted.push(idx);
-    }
-    const results = await Promise.allSettled(pending);
-    const failure = results.find(result => result.status === "rejected");
-    if (failure) throw failure.reason;
-    const surfaces = changes.map(batches => batches.splice(0));
+    if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
+    const nextStatus = layout === skin ? status : "Skin · " + layout;
+    const aux = companionFor(active, layout);
+    const mounted = aux && aux !== active ? [active, aux] : [active];
     const mounts = [{slot:"app-surface", surface:active}];
-    if (aux && aux !== active) mounts.push({slot:"aux-surface", surface:aux});
-    const nodeTotal = mounted.reduce((acc, idx) => acc + vms[idx].nodes, 0) - mounts.length;
-    return {batches:[{active, mounts, surfaces}], revision:++revision, engine:vms[0].initial.engine,
-      nodes:nodeTotal, instances:vms.length, storage:library.backend};
+    if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
+    const providerStates = await Promise.all(mounted.map(providerPayload));
+    const nextShell = shellFor(layout);
+    const candidate = nextShell === currentShell ? null : await open(await loadShellBundle(nextShell));
+    try {
+      const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active], status:nextStatus};
+      const pending = [candidate
+        ? candidate.dispatch({message:{type:"state", value:shellState}})
+        : state(0, shellState)];
+      for (const [i, payload] of providerStates.entries()) {
+        if (payload) pending.push(state(mounted[i], payload));
+      }
+      const results = await Promise.allSettled(pending);
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+      const surfaces = changes.map(batches => [...batches]);
+      const packet = {active, mounts, surfaces};
+      if (candidate) {
+        // The new VM starts local node numbering from one. Both its initial
+        // render and the first host state must reach a fresh private root.
+        const first = results[0].value;
+        surfaces[0] = [...candidate.initial.batches, ...first.batches];
+        candidate.revision = first.revision;
+        candidate.nodes = first.nodes;
+        packet.replaceShell = true;
+      }
+      if (layout !== skin) {
+        validate([packet], false);
+        await library.store("shell.json", {skin:layout});
+        if (candidate) {
+          const previous = vms[0];
+          vms[0] = candidate;
+          currentShell = nextShell;
+          previous.close();
+        }
+        skin = layout;
+        status = nextStatus;
+      }
+      for (const batches of changes) batches.length = 0;
+      const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
+      return {batches:[packet], revision:++revision, engine:vms[0].initial.engine,
+        nodes:nodeTotal, instances:vms.length, storage:library.backend};
+    } catch (error) {
+      candidate?.close();
+      throw error;
+    }
   }
   function cancel() {
     picker = null;
@@ -923,10 +924,8 @@ export async function foundation(boot, open, wake) {
     status = "Save cancelled";
   }
   async function apply(owner, request) {
-    const {action, id, skin: requestedSkin, path, edit, tag, delta, index, position, text, provider} = request;
-    if (owner === 0 && action === "switch_skin") {
-      await switchSkin(requestedSkin);
-    } else if (owner === 0 && NAMES.includes(action) && action) {
+    const {action, id, path, edit, tag, delta, index, position, text, provider} = request;
+    if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
       active = NAMES.indexOf(action);
     } else if (owner === 1 && action === "collect" && entries.has(id)) {
@@ -1206,13 +1205,17 @@ export async function foundation(boot, open, wake) {
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (owner === 0 && action?.action === "switch_skin") {
+      const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
+      return publish(layout);
+    }
     if (action) await apply(owner, action);
     return publish();
   }
 
   try {
     const bundles = await Promise.all(APPS.map(async (app, index) => {
-      if (index === 0) return {manifest:boot.manifest, source:boot.source};
+      if (index === 0) return loadShellBundle(currentShell);
       const response = await fetch("/bridge/source?bundle=dist/" + app + suffix, {cache:"no-store"});
       if (!response.ok) throw Error("Missing application " + app);
       const bundle = await response.json();
@@ -1220,7 +1223,7 @@ export async function foundation(boot, open, wake) {
       return bundle;
     }));
     for (const [index, bundle] of bundles.entries()) {
-      if (JSON.parse(bundle.manifest).artifact_id !== APPS[index] + ":" + profile) {
+      if (JSON.parse(bundle.manifest).artifact_id !== (index === 0 ? currentShell : APPS[index]) + ":" + profile) {
         throw Error("Unexpected application package");
       }
     }

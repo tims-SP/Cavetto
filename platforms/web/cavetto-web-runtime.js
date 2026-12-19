@@ -1,6 +1,7 @@
-import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
+import { prepareEngine, previewRequest, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import initWasm, {
   cavetto_web_start,
+  cavetto_web_validate_batches,
   cavetto_web_commit_batch,
   cavetto_web_reset_scene,
   cavetto_web_snapshot,
@@ -295,7 +296,7 @@ async function sendBridgeCmdResult(cmdId, ok, data = {}, error = null) {
     const first = settledBridgeCmds.values().next().value;
     settledBridgeCmds.delete(first);
   }
-  await fetch("/bridge/cmd-result", {
+  await previewRequest("/bridge/cmd-result", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cmd_id: cmdId, ok, data, error }),
@@ -365,7 +366,7 @@ async function doPushTelemetryOnce() {
   const insp = needSceneReset ? {} : window.__CAVETTO_PENDING_INSPECTOR__;
   if (!needSceneReset) window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
 
-  await fetch("/bridge/telemetry", {
+  await previewRequest("/bridge/telemetry", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -443,7 +444,12 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
       flushTelemetrySoon();
     })
     .catch((err) => {
-      console.error("__cavettoWebHostOnEvents error:", err);
+      const record = {source:"host-input", message:String(err), timestampMs:Date.now()};
+      allHostErrors.push(record);
+      pendingHostErrors.push(record);
+      showHostErrorBanner(record.message);
+      updatePreviewHud();
+      flushTelemetrySoon();
     });
   if (cap) {
     cap.promises.push(p);
@@ -834,11 +840,20 @@ function initPreviewHud() {
   }
   if (reloadBtn) {
     reloadBtn.addEventListener("click", async () => {
-      await fetch("/bridge/queue-cmd", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cmd_type: "hot_reload", payload: {} }),
-      });
+      reloadBtn.disabled = true;
+      try {
+        const response = await previewRequest("/bridge/reload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const result = await response.json();
+        if (!result.ok) throw Error(result.error?.message || result.message || "Reload failed");
+      } catch (error) {
+        showHostErrorBanner(String(error));
+      } finally {
+        reloadBtn.disabled = false;
+      }
     });
   }
   if (capBtn) {
@@ -968,7 +983,9 @@ function bootWorker(bundleUrl) {
   sharedBuffer = new SharedArrayBuffer(65536);
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
-  runtimeWorker = new SpiderMonkeyWorker();
+  runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
+    cavetto_web_validate_batches(JSON.stringify(batches), reset);
+  });
 
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
@@ -996,39 +1013,24 @@ function bootWorker(bundleUrl) {
         return;
       }
 
-      if (msg.type === "emit") {
-        const rawStr = typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
-        const arr = JSON.parse(rawStr);
-        bridgeBatchQueue.push(arr);
-        try {
-          cavetto_web_commit_batch(rawStr);
-        } catch (e) {
-          console.error("cavetto_web_commit_batch error:", e);
-        }
-        requestAnimationFrame(() => flushTelemetrySoon());
-        return;
-      }
-
-      if (msg.type === "emit_binary") {
-        const rawStr = textDecoder.decode(new Uint8Array(msg.bytes || []));
-        const arr = JSON.parse(rawStr);
-        bridgeBatchQueue.push(arr);
-        try {
-          cavetto_web_commit_batch(rawStr);
-        } catch (e) {
-          console.error("cavetto_web_commit_batch error:", e);
-        }
+      if (msg.type === "emit" || msg.type === "emit_binary") {
+        const rawStr = msg.type === "emit_binary"
+          ? textDecoder.decode(new Uint8Array(msg.bytes || []))
+          : typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
+        // Mirror only a successful GPUI commit. A rejected candidate must
+        // not advance the CLI's revision or produce a successful receipt.
+        cavetto_web_commit_batch(rawStr);
+        bridgeBatchQueue.push(JSON.parse(rawStr));
         requestAnimationFrame(() => flushTelemetrySoon());
         return;
       }
 
       if (msg.type === "reset_scene") {
+        cavetto_web_reset_scene();
+        latestPaintedRev = 0;
         needSceneReset = true;
         window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
         bridgeBatchQueue = [];
-        try {
-          cavetto_web_reset_scene();
-        } catch (_e) {}
         return;
       }
 
@@ -1233,26 +1235,20 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
 async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0) {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
-    try {
-      const snap = JSON.parse(cavetto_web_snapshot());
-      const f = Number(snap.frameSeq ?? latestFrameSeq);
-      const revOk = latestPaintedRev >= minRev && Number(snap.sceneRevision ?? 0) >= minRev;
-      const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
-      if (f > minFrameSeq && revOk && hasBounds) {
-        return snap;
-      }
-    } catch (_e) {}
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const snap = JSON.parse(cavetto_web_snapshot());
+    const f = Number(snap.frameSeq ?? latestFrameSeq);
+    const revOk = latestPaintedRev >= minRev && Number(snap.sceneRevision ?? 0) >= minRev;
+    const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
+    if (f > minFrameSeq && revOk && hasBounds) return snap;
+    // A background tab can suspend animation callbacks entirely.
+    await sleep(16);
   }
-  try {
-    return JSON.parse(cavetto_web_snapshot());
-  } catch (_e) {
-    return {};
-  }
+  throw Error("Timed out waiting for GPUI to paint revision " + minRev);
 }
 
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
+  let committed = false;
   try {
     let data = {};
     if (cmd_type === "host_input") {
@@ -1455,11 +1451,14 @@ async function handleBridgeCommand(cmd) {
     } else if (cmd_type === "hot_reload") {
       const preReloadFrame = latestFrameSeq;
       const target = payload?.bundle || activeBundlePath;
-      const reloadRes = await callWorker("hot_reload", { sourceUrl: sourceUrl(target) }, 32000);
-      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000);
+      const reloadRes = await callWorker("hot_reload", { sourceUrl: sourceUrl(target) }, 33000);
+      committed = true;
+      latestBrowserReports.spiderMonkeyProof = reloadRes.proof;
+      dirtyBrowserReports = true;
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
       }
+      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000, reloadRes.proof.revision);
       await pushTelemetryNow();
       updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
@@ -1668,7 +1667,8 @@ async function handleBridgeCommand(cmd) {
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
-    await sendBridgeCmdResult(cmd_id, false, {}, String(err));
+    if (cmd_type === "hot_reload") showHostErrorBanner(String(err));
+    await sendBridgeCmdResult(cmd_id, false, {committed}, String(err));
   }
 }
 
@@ -1748,7 +1748,7 @@ async function main() {
   // and settle even while another Worker command is blocked at a breakpoint.
   while (true) {
     try {
-      const r = await fetch("/bridge/poll");
+      const r = await previewRequest("/bridge/poll");
       if (r.ok) {
         const msg = await r.json();
         if (msg && msg.command) {

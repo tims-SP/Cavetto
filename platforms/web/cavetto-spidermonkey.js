@@ -3,6 +3,18 @@
 const script = new URL("./cavetto-spidermonkey-worker.js", import.meta.url);
 let engine;
 
+// This credential belongs to the local page. It is never placed in a URL,
+// the application boot record, the public ready file or a Worker message.
+export async function previewRequest(path, options = {}) {
+  const token = document.querySelector('meta[name="cavetto-page"]')?.content;
+  if (!token || !path.startsWith("/bridge/")) throw Error("Missing Web Preview session");
+  const headers = new Headers(options.headers);
+  headers.set("X-Cavetto-Page", token);
+  const response = await fetch(path, {...options, headers, redirect:"error"});
+  if (!response.ok) throw Error("Web Preview request rejected (" + response.status + ")");
+  return response;
+}
+
 // Start compilation alongside GPUI. All application Workers receive the same
 // compiled module and instantiate their own independent runtime and memory.
 export function prepareEngine() {
@@ -14,16 +26,33 @@ export function prepareEngine() {
   return engine;
 }
 
-async function prepare(url, deadline, wake) {
-  const open = boot => openVM(boot, deadline);
+async function prepare(url, deadline, wake, validate) {
   const response = await fetch(url, {cache: "no-store"});
-  if (!response.ok) throw Error("Source bundle unavailable");
+  if (!response.ok) throw Error("Source bundle unavailable: " + (await response.text()).slice(0, 512));
   const boot = await response.json();
   if (boot.feed) {
     const {foundation} = await import("./cavetto-foundation.js");
-    return foundation(boot, open, wake);
+    // Initial providers share the generation deadline. Opening a new Shell
+    // after startup is a separate operation with its own bounded turn.
+    let starting = true;
+    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000);
+    const workspace = await foundation(boot, open, wake, validate);
+    starting = false;
+    return workspace;
   }
-  return open(boot);
+  return openVM(boot, deadline);
+}
+
+// Only the trusted coordinator holds the project ticket. The VM sends
+// projected key/value arguments and cannot select a project or installation.
+async function projectRequest(path, ticket, body, signal) {
+  const response = await previewRequest("/bridge/project/" + path, {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({ticket, ...body}),
+    signal,
+  });
+  return response.json();
 }
 
 async function openVM(boot, deadline) {
@@ -34,36 +63,81 @@ async function openVM(boot, deadline) {
   const mailbox = new SharedArrayBuffer(4 + (reader ? 8 << 20 : 1 << 20));
   const worker = new Worker(script, {type: "module"});
   const size = new Int32Array(mailbox, 0, 1);
+  const {projectTicket, ...application} = boot;
+  const lifetime = new AbortController();
+  const close = () => {
+    lifetime.abort();
+    worker.terminate();
+  };
+  function post(payload) {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload) + "\n");
+    if (bytes.byteLength > mailbox.byteLength - 4) throw Error("Input batch too large");
+    new Uint8Array(mailbox, 4).set(bytes);
+    Atomics.store(size, 0, bytes.byteLength);
+    Atomics.notify(size, 0);
+  }
+  async function capability(request) {
+    if (!projectTicket || request.id !== "storage.app" || !["get", "set"].includes(request.action)) {
+      return {status:"denied", error:"Capability unavailable in this application"};
+    }
+    try {
+      const reply = await projectRequest("storage", projectTicket,
+        {action:request.action, args:request.args},
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(3000)]));
+      return reply;
+    } catch (error) {
+      return {status:"error", error:String(error)};
+    }
+  }
   function turn(send, timeout) {
     return new Promise((resolve, reject) => {
       const fail = message => {
         clearTimeout(timer);
-        worker.terminate();
+        close();
         reject(Error(message));
       };
       const timer = setTimeout(() => fail("SpiderMonkey execution deadline exceeded"), timeout);
       worker.onerror = e => fail(e.message);
-      worker.onmessage = ({data}) => {
+      worker.onmessage = async ({data}) => {
+        if (data.capability) {
+          // The same Worker thread is blocked in WASI stdin. Only a complete
+          // reply wakes it. Leave the original turn deadline in force.
+          const capabilityReply = await capability(data.capability);
+          if (!lifetime.signal.aborted) {
+            try {
+              post({capabilityReply});
+            } catch (error) {
+              fail(String(error));
+            }
+          }
+          return;
+        }
         clearTimeout(timer);
         if (data.error) fail(data.error);
         else if (data.dev_error) reject(Error(data.dev_error));
+        else if (!Array.isArray(data.batches) || !data.batches.every(Array.isArray)) {
+          fail("Application Workers may only submit local mutation batches");
+        }
         else resolve(data);
       };
-      send();
+      try {
+        send();
+      } catch (error) {
+        fail(String(error));
+      }
     });
   }
-  const initial = await turn(() => worker.postMessage({module, boot, mailbox}), remaining);
+  const initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), remaining);
   return {
     initial,
-    close: () => worker.terminate(),
+    close,
+    activate:projectTicket ? async () => {
+      const result = await projectRequest("activate", projectTicket, {},
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(2500)]));
+      if (!result.ok) throw Error("Preview project activation rejected");
+    } : undefined,
     send(payload, timeout = 5000) {
-      const bytes = new TextEncoder().encode(JSON.stringify(payload) + "\n");
-      if (bytes.byteLength > mailbox.byteLength - 4) throw Error("Input batch too large");
-      return turn(() => {
-        new Uint8Array(mailbox, 4).set(bytes);
-        Atomics.store(size, 0, bytes.byteLength);
-        Atomics.notify(size, 0);
-      }, timeout);
+      return turn(() => post(payload), timeout);
     },
     dispatch(events) {
       return this.send(events, 5000);
@@ -77,6 +151,11 @@ export class SpiderMonkeyWorker {
   #queue = Promise.resolve();
   #queued = 0;
   #pending;
+  #validate;
+
+  constructor(validate) {
+    this.#validate = validate;
+  }
 
   // Reuse the command queue so a progress update never races a VM turn.
   // At most one pending notification per generation. Each reads the newest
@@ -115,7 +194,7 @@ export class SpiderMonkeyWorker {
     this.#queued++;
     this.#queue = this.#queue.then(() => this.#handle(command, expires)).catch(error => {
       if (command.type === "init") this.onerror(error);
-      else this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:error.message}});
+      else this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:error.message ?? String(error)}});
     }).finally(() => { this.#queued--; });
   }
 
@@ -126,10 +205,16 @@ export class SpiderMonkeyWorker {
     let payloadData;
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
-      const next = await prepare(sourceUrl, expires, () => this.#wake(next));
-      if (type === "hot_reload" && performance.now() > expires) {
+      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate);
+      try {
+        this.#validate(next.initial.batches, true);
+        if (type === "hot_reload" && performance.now() > expires) {
+          throw Error("Application reload preparation timed out");
+        }
+        await next.activate?.();
+      } catch (error) {
         next.close();
-        throw Error("Application reload preparation timed out");
+        throw error;
       }
       if (this.#vm) {
         this.#vm.close();

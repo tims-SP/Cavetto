@@ -32,7 +32,7 @@ from browser_launcher import launch_browser, normalize_window, resolve_browser
 from browser_metrics import median_tree_rss_kib
 
 
-def http_json(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
+def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test_key: str | None = None) -> dict:
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -40,6 +40,8 @@ def http_json(url: str, body: dict | None = None, timeout: float = 15.0) -> dict
         headers={"Content-Type": "application/json"} if data is not None else {},
         method="POST" if data is not None else "GET",
     )
+    if test_key is not None:
+        req.add_header("X-Cavetto-Test", test_key)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -166,6 +168,7 @@ def verify_single_target(
 
         bridge_cmd = [
             bridge_bin,
+            "--enable-preview-tests",
             "--bundle", str(bundle_path),
             "--framework", framework,
             "--web-root", str(Path.cwd()),
@@ -474,6 +477,7 @@ def verify_single_target(
                             "echoRedirectUrl": ready["echo_redirect_url"],
                         },
                     },
+                    test_key=ready["preview_test_key"],
                 )
                 assert gw_cmd.get("ok"), f"run_gateway_suite failed: {gw_cmd}"
                 gateway_res = gw_cmd["data"]
@@ -492,13 +496,18 @@ def verify_single_target(
                 w_res = http_json(
                     f"{web_url}bridge/queue-cmd",
                     {"cmd_type": "write_db5_marker", "payload": {"marker": marker_val, "grant": "network.http"}},
+                    test_key=ready["preview_test_key"],
                 )
                 assert w_res.get("ok") and w_res["data"]["persisted"] is True, f"write_db5_marker failed: {w_res}"
 
                 st_pre_reload = http_json(f"{web_url}bridge/state")
                 prev_tel = st_pre_reload["telemetryCount"]
                 prev_boot_id = (st_pre_reload.get("browserReports") or {}).get("pageBootId")
-                rel_pg = http_json(f"{web_url}bridge/queue-cmd", {"cmd_type": "reload_page", "payload": {}})
+                rel_pg = http_json(
+                    f"{web_url}bridge/queue-cmd",
+                    {"cmd_type": "reload_page", "payload": {}},
+                    test_key=ready["preview_test_key"],
+                )
                 assert rel_pg.get("ok"), f"reload_page failed: {rel_pg}"
 
                 st_after = None
