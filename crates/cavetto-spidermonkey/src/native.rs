@@ -61,20 +61,7 @@ impl Host {
                 if !active && action == "set" {
                     return Err("cannot write during staged activation".into());
                 }
-                let input = payload
-                    .filter(|s| s.len() <= 65536)
-                    .ok_or("invalid storage request")?;
-                let data: serde_json::Value =
-                    serde_json::from_str(&input).map_err(|_| "invalid storage JSON")?;
-                let key = data["key"]
-                    .as_str()
-                    .filter(|k| !k.is_empty() && k.len() <= 256)
-                    .ok_or("invalid key")?;
-                if action == "set" {
-                    serde_json::json!({"key":key,"value":data.get("value").ok_or("missing value")?})
-                } else {
-                    serde_json::json!({"key":key})
-                }
+                super::project_storage_request(action, payload.as_deref())?
             }
             _ => return Err("capability denied".into()),
         };

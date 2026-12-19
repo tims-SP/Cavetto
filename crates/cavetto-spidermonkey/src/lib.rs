@@ -56,6 +56,52 @@ pub const fn devtools_supported() -> bool {
     cfg!(feature = "devtools")
 }
 
+/// Project the same bounded SDK payload for both native and WASI callers.
+/// The host separately verifies the declaration, activation and app identity.
+#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+fn project_storage_request(
+    action: &str,
+    payload: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let input = payload
+        .filter(|text| text.len() <= 65536)
+        .ok_or("invalid storage request")?;
+    let value: serde_json::Value =
+        serde_json::from_str(input).map_err(|_| "invalid storage JSON")?;
+    let key = value["key"]
+        .as_str()
+        .filter(|key| !key.is_empty() && key.len() <= 256)
+        .ok_or("invalid key")?;
+    match action {
+        "get" => Ok(serde_json::json!({"key":key})),
+        "set" => {
+            Ok(serde_json::json!({"key":key,"value":value.get("value").ok_or("missing value")?}))
+        }
+        _ => Err("capability denied".into()),
+    }
+}
+
+#[cfg(all(test, not(target_os = "wasi")))]
+#[test]
+fn storage_request_projects_only_the_bounded_key_and_value() {
+    use serde_json::json;
+    let data = json!({"key":"笔记", "value":null, "picked_path":"ignored"}).to_string();
+    assert_eq!(
+        project_storage_request("get", Some(&data)).unwrap(),
+        json!({"key":"笔记"})
+    );
+    assert_eq!(
+        project_storage_request("set", Some(&data)).unwrap(),
+        json!({"key":"笔记","value":null})
+    );
+    assert!(project_storage_request("clear", Some(&data)).is_err());
+    assert!(project_storage_request("set", Some(r#"{"key":"x"}"#)).is_err());
+    let long_key = json!({"key":"记".repeat(86)}).to_string();
+    assert!(project_storage_request("get", Some(&long_key)).is_err());
+    let oversized = json!({"key":"x","value":"x".repeat(65536)}).to_string();
+    assert!(project_storage_request("set", Some(&oversized)).is_err());
+}
+
 /// The host must obtain the manifest from a trusted source. A matching digest
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
 #[derive(Clone)]

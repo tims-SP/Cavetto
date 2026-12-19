@@ -9,20 +9,24 @@ fn main() -> Result<(), String> {
         manifest: String,
         source: String,
     }
-    let mut lines = io::stdin().lock().lines();
-    let line = lines
-        .next()
-        .ok_or("missing boot record")?
-        .map_err(|e| e.to_string())?;
+    // Release stdin between records. During a turn the synchronous capability
+    // callback owns its own request/reply, before the next semantic input.
+    let read_record = || {
+        io::stdin()
+            .lock()
+            .lines()
+            .next()
+            .transpose()
+            .map_err(|e| e.to_string())
+    };
+    let line = read_record()?.ok_or("missing boot record")?;
     let boot: Boot = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     let bundle = Bundle::from_trusted_manifest(&boot.manifest, boot.source)?;
     drop(line);
-    let read_next = |lines: &mut io::Lines<io::StdinLock<'_>>| {
-        let Some(next) = lines.next() else {
-            return Ok(None);
-        };
-        serde_json::from_str(&next.map_err(|e| e.to_string())?)
-            .map(Some)
+    let read_next = || {
+        read_record()?
+            .map(|line| serde_json::from_str(&line))
+            .transpose()
             .map_err(|e| e.to_string())
     };
     #[cfg(feature = "devtools")]
@@ -43,7 +47,7 @@ fn main() -> Result<(), String> {
             }
             println!("{msg}");
             io::stdout().flush().map_err(|e| e.to_string())?;
-            read_next(&mut lines)
+            read_next()
         })
     }
     #[cfg(not(feature = "devtools"))]
@@ -60,7 +64,7 @@ fn main() -> Result<(), String> {
                 })
             );
             io::stdout().flush().map_err(|e| e.to_string())?;
-            read_next(&mut lines)
+            read_next()
         })
     }
 }

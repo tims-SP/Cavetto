@@ -11,6 +11,8 @@ use super::{
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
 mod async_context;
+#[cfg(all(target_os = "wasi", feature = "devtools"))]
+mod web_capability;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
@@ -485,7 +487,7 @@ pub(super) fn run(
             {
                 return Err(exception(cx));
             }
-            #[cfg(not(target_os = "wasi"))]
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
             if !state.isolated()
                 && api::JS_DefineFunction(
                     cx,
@@ -941,7 +943,7 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
 // SAFETY: Registered as `__cavettoCapabilityCall`; SpiderMonkey supplies a live
 // context/argument vector and `callback` catches panics and reports host errors
 // without crossing the C ABI.
-#[cfg(not(target_os = "wasi"))]
+#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
         let id = string_arg(cx, args, 0)?;
@@ -951,12 +953,16 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
         } else {
             None
         };
-        let response = state
+        #[cfg(not(target_os = "wasi"))]
+        let result = state
             .host
             .as_ref()
             .ok_or("missing application host")?
-            .invoke(&id, &action, payload, state.active.get())
-            .unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
+            .invoke(&id, &action, payload, state.active.get());
+        #[cfg(target_os = "wasi")]
+        let result = web_capability::invoke(&id, &action, payload.as_deref());
+        let response =
+            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
         // SAFETY: `args.rval()` is a live output slot for this native call.
         let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
         if !parse_json(cx, &response.to_string(), out) {
