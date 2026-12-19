@@ -144,6 +144,57 @@ fn missing_layout_can_arrive_in_prepaint_and_retire_on_source_reuse() {
 }
 
 #[test]
+fn refusing_one_live_proxy_never_cancels_shared_participant_motion_or_revives_a_terminal() {
+    let mut domain = MotionDomain::default();
+    domain.update_layout_snapshot(rect("card", 40.));
+    domain.update_layout_snapshot(rect("detail", 250.));
+    transition(&mut domain, "card", "detail");
+    domain
+        .start_shared_transition(
+            "other",
+            "preview",
+            "detail",
+            "card",
+            ProxyKind::LiveProxy,
+            SpringPreset::Smooth,
+        )
+        .unwrap();
+    domain
+        .submit_track(spatial_track(DriverKind::Spring {
+            preset: SpringPreset::Bouncy,
+        }))
+        .unwrap();
+    domain.advance_ms(16.);
+    assert!(!domain.reject_proxy("missing", "unknown"));
+    assert!(domain.reject_proxy("navigation", "unsupported shared content"));
+    let reason = domain.sessions["navigation"].clone();
+    assert!(!domain.reject_proxy("navigation", "repeated refusal"));
+    assert_eq!(reason.status, SessionStatus::Evicted);
+    assert!(reason.proxy.is_none());
+    assert_eq!(domain.diagnostics.len(), 1);
+    assert_eq!(domain.diagnostics[0].code, "MOTION_PROXY_UNSUPPORTED");
+    assert!(matches!(
+        domain.capability_reports["photo"],
+        CapabilityStatus::Unsupported { .. }
+    ));
+    assert_eq!(domain.presentation_snapshot().proxies.len(), 1);
+    assert!(domain.tracks["x"].state.is_active());
+    domain.update_layout_snapshot(rect("card", 35.));
+    domain.advance_ms(3000.);
+    assert_eq!(domain.sessions["navigation"], reason);
+    assert_eq!(domain.sessions["other"].status, SessionStatus::Completed);
+    assert!(!domain.reject_proxy("other", "late refusal"));
+    assert_eq!(
+        domain
+            .trace_events(None)
+            .iter()
+            .filter(|e| e.kind == TraceEventKind::SessionEvicted)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn reduced_motion_finishes_spatial_tracks_and_shared_bounds_exactly_once() {
     let mut domain = MotionDomain::default();
     domain.update_layout_snapshot(rect("thumb", 40.));

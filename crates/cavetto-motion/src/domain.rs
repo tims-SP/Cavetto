@@ -1137,6 +1137,56 @@ impl MotionDomain {
         Ok(())
     }
 
+    /// Report a renderer restriction on one transition without retiring its
+    /// participants' property tracks or other sessions. Call while resolving
+    /// the current sample, never from a delayed renderer callback.
+    pub fn reject_proxy(&mut self, session_id: &str, reason: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        if matches!(
+            session.status,
+            SessionStatus::Completed | SessionStatus::Cancelled | SessionStatus::Evicted
+        ) {
+            return false;
+        }
+        session.status = SessionStatus::Evicted;
+        session.updated_at_us = self.clock.now_us;
+        session.eviction_reason = Some(reason.to_owned());
+        session.proxy = None;
+        let capability = CapabilityStatus::Unsupported {
+            reason: reason.to_owned(),
+        };
+        self.capability_reports
+            .insert(session.shared_id.clone(), capability.clone());
+        let message = format!("Shared session '{session_id}' evicted: {reason}");
+        self.diagnostics.push(make_diagnostic(
+            "MOTION_PROXY_UNSUPPORTED",
+            DiagnosticSeverity::Warning,
+            session.source_element_id.clone(),
+            None,
+            Vec::new(),
+            message.clone(),
+            self.clock.now_us,
+        ));
+        self.trace.push(MotionTraceEvent {
+            seq: 0,
+            timestamp_us: self.clock.now_us,
+            frame_index: self.clock.frame_index,
+            kind: TraceEventKind::SessionEvicted,
+            track_id: None,
+            element_id: Some(session.source_element_id.clone()),
+            channel: None,
+            state: None,
+            value: None,
+            velocity: vec![],
+            interruption_policy: None,
+            capability: Some(capability),
+            message: Some(message),
+        });
+        true
+    }
+
     /// Starts or updates a SharedElement / Lookahead transition session (`H04`, `H13`).
     pub fn start_shared_transition(
         &mut self,
