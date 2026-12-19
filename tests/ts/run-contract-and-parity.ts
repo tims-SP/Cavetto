@@ -243,6 +243,8 @@ async function main() {
 
   const summary = {
     schema: "cavetto-ts-contract-parity/v1",
+    commit_sha: process.env.GITHUB_SHA,
+    ci_run_id: process.env.GITHUB_RUN_ID,
     uikit_components: registry.components.length,
     frameworks: ["solid"],
     demo_conformance: demoResults,

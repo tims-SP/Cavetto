@@ -163,7 +163,7 @@ jobs:
           fi
           python3 tools/collect_standard_baseline.py \
             --suite-dir results/standard-suite \
-            --expected-platforms linux,web \
+            --ci-gate --expected-platforms linux,web \
             --warn-only-latency \
             --commit-sha "$GITHUB_SHA" \
             --ci-run-id "$GITHUB_RUN_ID" \
@@ -483,13 +483,13 @@ jobs:
         with:
           pattern: cavetto-standard-suite-*
           path: downloaded-suite
-          merge-multiple: true
+          merge-multiple: false
       - name: Collect 6-platform Solid 2.0 report & enforce regression gate
         run: |
           set -euo pipefail
           python3 tools/collect_standard_baseline.py \
             --suite-dir downloaded-suite \
-            --expected-platforms linux,web,macos,ios,windows,android \
+            --ci-gate --expected-platforms linux,web,macos,ios,windows,android \
             --warn-only-latency \
             --commit-sha "$GITHUB_SHA" \
             --ci-run-id "$GITHUB_RUN_ID" \

@@ -327,6 +327,8 @@ interface TraceData { events?: unknown[] }
 
   const summary = {
     schema: "cavetto-standard-suite/v1",
+    commit_sha: process.env.GITHUB_SHA,
+    ci_run_id: process.env.GITHUB_RUN_ID,
     mode,
     platform: platformName,
     arch: archName,

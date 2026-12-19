@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,8 +25,16 @@ VALID_DB5 = {
 
 
 def cell_key(cell: dict) -> str:
-    extra = ":volatile" if cell.get("coop_coep") is False else ""
-    return f"{cell['platform']}:{cell['arch']}:{cell['framework']}:{cell.get('mode', 'full')}{extra}"
+    # The pre-browser v1 files were Chromium. Keep their comparison keys stable.
+    browser = cell.get("browser", "chromium")
+    extra = f":{browser}" if browser != "chromium" else ""
+    if cell.get("coop_coep") is False:
+        extra += ":volatile"
+    return f"{cell['platform']}:{cell['arch']}:{cell['framework']}:{cell['mode']}{extra}"
+
+
+def positive(value: object) -> bool:
+    return type(value) in (int, float) and 0 < value < math.inf
 
 
 def validate_suite_cell(cell: dict, path: Path) -> None:
@@ -32,53 +42,133 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         raise ValueError(f"{path}: suite cell must be a JSON object")
     if cell.get("schema") != SUITE_SCHEMA:
         raise ValueError(f"{path}: expected schema {SUITE_SCHEMA!r}, got {cell.get('schema')!r}")
-    if cell.get("status") == "unsupported":
-        # A browser that cannot satisfy the Web Preview prerequisites records why,
-        # and is skipped here instead of being compared as a passing cell.
-        if not isinstance(cell.get("unsupported_reason"), str) or not cell["unsupported_reason"]:
-            raise ValueError(f"{path}: unsupported cell needs unsupported_reason")
-        if cell.get("first_frame_ms") is not None:
-            raise ValueError(f"{path}: unsupported cell must not report first_frame_ms")
-        return
-    if cell.get("t4_gpu_present_latency_ms") is not None:
+    for key in ("platform", "arch", "backend", "framework"):
+        val = cell.get(key)
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError(f"{path}: missing required string field {key!r}")
+    if cell.get("mode") not in ("full", "bench"):
+        raise ValueError(f"{path}: invalid suite mode {cell.get('mode')!r}")
+    if cell["framework"] not in ("solid", "uikit", "redux"):
+        raise ValueError(f"{path}: unknown framework {cell['framework']!r}")
+    if "browser" in cell and (cell["platform"] != "web" or cell["browser"] not in ("chromium", "firefox", "webkit")):
+        raise ValueError(f"{path}: invalid browser {cell['browser']!r}")
+    if "coop_coep" in cell and type(cell["coop_coep"]) is not bool:
+        raise ValueError(f"{path}: coop_coep must be a boolean")
+    if cell.get("status", "passed") not in ("passed", "unsupported"):
+        raise ValueError(f"{path}: unsuccessful suite status {cell['status']!r}")
+    if cell.get("t4_gpu_present_latency_ms", ...) is not None:
         raise ValueError(f"{path}: t4_gpu_present_latency_ms must stay strictly null")
     hb = cell.get("host_benchmark")
-    if isinstance(hb, dict):
-        if hb.get("t4_gpu_present_latency_ms") is not None:
-            raise ValueError(f"{path}: host_benchmark.t4_gpu_present_latency_ms must stay strictly null")
-        if hb.get("dropped_or_overwritten", 0) != 0:
-            raise ValueError(f"{path}: dropped_or_overwritten must be 0, got {hb.get('dropped_or_overwritten')!r}")
-    for req_key in ("platform", "arch", "backend", "framework"):
-        val = cell.get(req_key)
-        if not isinstance(val, str) or not val.strip():
-            raise ValueError(f"{path}: missing required string field {req_key!r}")
-    for opt_key in ("first_frame_ms", "browser_tree_rss_kib", "ua_memory_bytes"):
-        val = cell.get(opt_key)
-        if val is None:
-            continue
-        if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
-            raise ValueError(f"{path}: {opt_key} must be a positive number when present, got {val!r}")
     smoke = cell.get("os_smoke")
-    if isinstance(smoke, dict):
-        for opt_key in ("first_frame_ms", "browser_tree_rss_kib", "ua_memory_bytes"):
-            val = smoke.get(opt_key)
-            if val is None:
-                continue
-            if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
-                raise ValueError(f"{path}: os_smoke.{opt_key} must be a positive number, got {val!r}")
-    if cell.get("mode", "full") == "full":
-        if cell.get("db5_backend") not in VALID_DB5:
-            raise ValueError(f"{path}: invalid db5_backend {cell.get('db5_backend')!r}")
+    if hb is not None:
+        if not isinstance(hb, dict) or hb.get("t4_gpu_present_latency_ms", ...) is not None:
+            raise ValueError(f"{path}: host_benchmark.t4_gpu_present_latency_ms must stay strictly null")
+        if type(hb.get("dropped_or_overwritten")) is not int or hb["dropped_or_overwritten"] != 0:
+            raise ValueError(f"{path}: dropped_or_overwritten must be 0")
+    if smoke is not None and (not isinstance(smoke, dict) or smoke.get("t4_gpu_present_latency_ms") is not None):
+        raise ValueError(f"{path}: invalid os_smoke or non-null T4")
+    if cell.get("status") == "unsupported":
+        if not isinstance(cell.get("unsupported_reason"), str) or not cell["unsupported_reason"].strip():
+            raise ValueError(f"{path}: unsupported cell needs unsupported_reason")
+        if cell.get("first_frame_ms") is not None or (smoke or {}).get("first_frame_ms") is not None:
+            raise ValueError(f"{path}: unsupported cell must not report first_frame_ms")
+        if hb is not None or cell.get("sdk_action_rtt_us") is not None or cell.get("scenario_replay") is not None:
+            raise ValueError(f"{path}: unsupported cell must not claim benchmark results")
+        return
+    for prefix, data in (("", cell), ("os_smoke.", smoke or {})):
+        for key in ("first_frame_ms", "browser_tree_rss_kib", "ua_memory_bytes"):
+            val = data.get(key)
+            if val is not None and not positive(val):
+                raise ValueError(f"{path}: {prefix}{key} must be a positive number when present, got {val!r}")
+    if cell["mode"] == "full" and cell.get("db5_backend") not in VALID_DB5:
+        raise ValueError(f"{path}: invalid db5_backend {cell.get('db5_backend')!r}")
+
+
+def validate_measurements(cell: dict, path: Path) -> None:
+    """Require actual timings before counting or comparing a complete suite result."""
+    def latency(stats, key):
+        if not all(positive(stats.get(field)) for field in ("p50_us", "p95_us")) or stats["p95_us"] < stats["p50_us"]:
+            raise ValueError(f"{path}: invalid {key} latency percentiles")
+
+    def count(data, key):
+        if type(data.get(key)) is not int or data[key] <= 0:
+            raise ValueError(f"{path}: expected a positive {key}")
+
+    hb = cell.get("host_benchmark")
+    if not isinstance(hb, dict):
+        raise ValueError(f"{path}: missing host_benchmark")
+    count(hb, "steps")
+    mode = hb.get("mode")
+    if mode in ("interactive_host_action", "matched_workload_step"):
+        count(hb, "matched_op_count")
+        latency(hb, "host_benchmark")
+    elif mode not in ("sdk_host_input_fallback", "sdk_ui_act_fallback") or cell["mode"] == "bench":
+        raise ValueError(f"{path}: invalid host_benchmark mode {mode!r}")
+    if cell["mode"] == "full":
+        rtt = cell.get("sdk_action_rtt_us")
+        if not isinstance(rtt, dict):
+            raise ValueError(f"{path}: missing sdk_action_rtt_us")
+        count(rtt, "samples")
+        latency(rtt, "sdk_action_rtt_us")
+        if mode.startswith("sdk_") and rtt["samples"] < hb["steps"]:
+            raise ValueError(f"{path}: too few SDK fallback samples")
+    replay = cell.get("scenario_replay")
+    if replay is not None:
+        if not isinstance(replay, dict) or not positive(replay.get("total_ms")):
+            raise ValueError(f"{path}: invalid scenario_replay")
+        count(replay, "replays")
+
+
+def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gate: bool) -> None:
+    matrix = json.loads(Path(__file__).with_name("matrix_spec.json").read_text(encoding="utf-8"))
+    targets = {(t["os"], t["arch"]): t["gpui_backend"] for t in matrix["targets"]
+               if t["support_status"] == "supported_build_package_run"}
+    targets_seen: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for cell in cells:
+        platform = cell["platform"]
+        # The Windows and macOS launchers report platform.machine().lower().
+        arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(cell["arch"], cell["arch"])
+        backend = cell["backend"]
+        if platform == "android":
+            backend = backend.removeprefix("official-")
+        if targets.get((platform, arch)) != backend:
+            raise ValueError(f"{cell_key(cell)}: unsupported runtime target or unexpected backend {backend!r}")
+        # Browser trials and volatile storage never replace the isolated Chromium suite.
+        if (cell.get("browser", "chromium") != "chromium" or cell.get("coop_coep") is False
+                or cell.get("db5_backend") == "web_volatile_memory"):
+            continue
+        if ci_gate:
+            if not positive(cell.get("first_frame_ms")):
+                raise ValueError(f"{cell_key(cell)}: CI requires first_frame_ms")
+            if platform == "web" and (cell.get("browser") != "chromium" or cell.get("coop_coep") is not True):
+                raise ValueError(f"{cell_key(cell)}: missing isolated Chromium proof")
+            if cell["mode"] == "full" and cell["framework"] == "solid":
+                replay = cell.get("scenario_replay") or {}
+                min_replays = 5 if platform == "web" else 20
+                if (replay.get("replays", 0) < min_replays or type(replay.get("events_recorded")) is not int
+                        or replay["events_recorded"] < replay["replays"]):
+                    raise ValueError(f"{cell_key(cell)}: missing {min_replays} recorded replays")
+        targets_seen.setdefault((platform, arch), set()).add((cell["framework"], cell["mode"]))
+    for platform in expected_platforms:
+        required = {("solid", "full"), ("uikit", "full")}
+        if ci_gate and platform in ("linux", "macos", "windows"):
+            required.add(("solid", "bench"))
+        if ci_gate and platform == "web":
+            required.add(("redux", "full"))
+        if not any(os == platform and required <= results for (os, _), results in targets_seen.items()):
+            raise ValueError(f"Platform {platform!r} missing required full suite on one runtime target: {sorted(required)}")
 
 
 def validate_parity_doc(doc: dict, path: Path) -> None:
     if not isinstance(doc, dict) or doc.get("schema") != PARITY_SCHEMA:
         raise ValueError(f"{path}: expected parity schema {PARITY_SCHEMA!r}")
-    if doc.get("t4_gpu_present_latency_ms") is not None:
+    if doc.get("t4_gpu_present_latency_ms", ...) is not None:
         raise ValueError(f"{path}: parity t4_gpu_present_latency_ms must stay null")
+    if doc.get("status", "passed") != "passed":
+        raise ValueError(f"{path}: unsuccessful parity status")
     if doc.get("uikit_components") != 81:
         raise ValueError(f"{path}: expected 81 UIKit components, got {doc.get('uikit_components')!r}")
-    if "solid" not in set(doc.get("frameworks") or []):
+    if not isinstance(doc.get("frameworks"), list) or "solid" not in doc["frameworks"]:
         raise ValueError(f"{path}: parity must cover solid")
 
 
@@ -87,11 +177,22 @@ def compare_against_baseline(
     baseline: dict,
     warn_only_latency: bool = False,
 ) -> tuple[list[str], list[str]]:
-    base_by_key = {cell_key(c): c for c in baseline.get("cells", [])}
+    base_by_key = {}
+    for previous in baseline.get("cells", []):
+        validate_suite_cell(previous, Path("baseline"))
+        if previous.get("status") == "unsupported":
+            continue
+        validate_measurements(previous, Path("baseline"))
+        key = cell_key(previous)
+        if key in base_by_key:
+            raise ValueError(f"Duplicate baseline cell {key}")
+        base_by_key[key] = previous
     violations: list[str] = []
     warnings: list[str] = []
 
     for c in cells:
+        if c.get("status") == "unsupported":
+            continue
         k = cell_key(c)
         prev = base_by_key.get(k)
         if not prev:
@@ -99,6 +200,8 @@ def compare_against_baseline(
 
         cur_hb = c.get("host_benchmark") or {}
         prev_hb = prev.get("host_benchmark") or {}
+        if cur_hb.get("mode") != prev_hb.get("mode"):
+            warnings.append(f"{k}: host measurement changed from {prev_hb.get('mode')} to {cur_hb.get('mode')}")
         cur_ops = cur_hb.get("matched_op_count")
         prev_ops = prev_hb.get("matched_op_count")
         if isinstance(cur_ops, (int, float)) and isinstance(prev_ops, (int, float)) and prev_ops > 0:
@@ -142,10 +245,11 @@ def render_markdown(report: dict) -> str:
         f"- **Schema**: `{report['schema']}`",
         f"- **Commit SHA**: `{report['commit_sha']}`",
         f"- **CI Run ID**: `{report['ci_run_id']}`",
+        "- **Producer SHA and CI run IDs** " + ("matched" if report.get("source_matched") else "unverified"),
         f"- **Generated (UTC)**: `{report['generated_at_utc']}`",
         f"- **T4 Hardware Present Metric**: `null` (honest boundary; never fabricated)",
         "",
-        "> Replaces the retired legacy `BenchView` + `click.js` + `gpui-pre 0.3.6` dual-framework benchmark matrix (`Run 46936065076`). All rows below execute on real `cavetto-gpui-host-renderer` (`Zed v1.30.2`, including `crates/cavetto-gpui-android-backend`) driven by `tests/ts/run-runtime-suite.ts` + thin OS input Smoke launchers.",
+        "> Host timing stops at T3. SDK fallback measurements report action round trips separately.",
         "",
     ]
 
@@ -182,15 +286,21 @@ def render_markdown(report: dict) -> str:
             hb_s = hb.get("mode", "-")
         rep = c.get("scenario_replay")
         rep_s = f"{rep['replays']}× / {rep['total_ms']}" if isinstance(rep, dict) else "-"
+        target = c["platform"] + (f" ({c['browser']})" if "browser" in c else "")
         lines.append(
-            f"| {c['platform']} | `{c['arch']}` | `{c['backend']}` | `{c['framework']}` | `{c.get('mode', 'full')}` | {ff_s} | {rtt} | {hb_s} | {rep_s} | `{c.get('db5_backend', '-')}` |"
+            f"| {target} | `{c['arch']}` | `{c['backend']}` | `{c['framework']}` | `{c.get('mode', 'full')}` | {ff_s} | {rtt} | {hb_s} | {rep_s} | `{c.get('db5_backend', '-')}` |"
         )
+
+    if report.get("unsupported"):
+        lines += ["", "## Unsupported targets excluded from coverage and regression checks", ""]
+        for cell in sorted(report["unsupported"], key=cell_key):
+            lines.append(f"- `{cell_key(cell)}` {cell['unsupported_reason']}")
 
     warnings = report.get("warnings") or []
     violations = report.get("violations") or []
     lines += ["", "## Regression Gate Summary", ""]
     lines.append(f"- **Hard Violations**: `{len(violations)}`")
-    lines.append(f"- **Soft VM Jitter Warnings**: `{len(warnings)}`")
+    lines.append(f"- **Measurement warnings**: `{len(warnings)}`")
     for w in warnings:
         lines.append(f"  - WARN: {w}")
     for v in violations:
@@ -207,59 +317,75 @@ def collect(
     commit_sha: str,
     ci_run_id: str,
     warn_only_latency: bool = False,
+    *,
+    ci_gate: bool = False,
 ) -> dict:
-    json_files = sorted(suite_dir.rglob("*.json"))
     cells: list[dict] = []
+    unsupported: list[dict] = []
     seen: set[str] = set()
     parity_doc: dict | None = None
-
-    for p in json_files:
-        doc = json.loads(p.read_text(encoding="utf-8"))
-        schema = doc.get("schema")
+    source_complete = bool(re.fullmatch("[0-9a-f]{40}", commit_sha) and ci_run_id.isdecimal())
+    if ci_gate and not source_complete:
+        raise ValueError("Expected the full CI commit SHA and numeric run ID")
+    files = sorted(suite_dir.resolve().rglob("*.json"))
+    if parity_json is not None:
+        parity_json = parity_json.resolve()
+    if parity_json is not None and parity_json not in files:
+        files.append(parity_json)
+    for path in files:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        schema = doc.get("schema") if isinstance(doc, dict) else None
+        if path == parity_json and schema != PARITY_SCHEMA:
+            raise ValueError(f"{path}: expected parity schema {PARITY_SCHEMA!r}")
+        if schema not in (PARITY_SCHEMA, SUITE_SCHEMA):
+            continue
+        for key, expected in (("commit_sha", commit_sha), ("ci_run_id", ci_run_id)):
+            if key not in doc and not ci_gate:
+                source_complete = False
+            elif doc.get(key) != expected:
+                raise ValueError(f"{path}: missing or mismatched {key}, expected {expected!r}")
         if schema == PARITY_SCHEMA:
-            validate_parity_doc(doc, p)
+            validate_parity_doc(doc, path)
+            if parity_doc is not None:
+                raise ValueError(f"{path}: duplicate parity result")
             parity_doc = doc
             continue
-        if schema != SUITE_SCHEMA:
+        validate_suite_cell(doc, path)
+        key = cell_key(doc)
+        if key in seen:
+            raise ValueError(f"Duplicate cell key {key!r} in {path}")
+        seen.add(key)
+        if doc.get("status") == "unsupported":
+            unsupported.append(doc)
             continue
-        validate_suite_cell(doc, p)
-        k = cell_key(doc)
-        if k in seen:
-            raise ValueError(f"Duplicate cell key {k!r} in {p}")
-        seen.add(k)
+        validate_measurements(doc, path)
         cells.append(doc)
 
-    if parity_json is not None and parity_json.is_file():
-        parity_doc = json.loads(parity_json.read_text(encoding="utf-8"))
-        validate_parity_doc(parity_doc, parity_json)
-
-    if not cells:
+    if not cells and not unsupported:
         raise ValueError(f"No {SUITE_SCHEMA} result JSONs found under {suite_dir}")
-
-    if expected_platforms:
-        by_plat: dict[str, set[str]] = {}
-        for c in cells:
-            by_plat.setdefault(c["platform"], set()).add(c["framework"])
-        required_fws = {"solid", "uikit"}
-        for plat in expected_platforms:
-            got = by_plat.get(plat, set())
-            missing = sorted(required_fws - got)
-            if missing:
-                raise ValueError(f"Platform {plat!r} missing required frameworks: {missing}")
+    validate_targets(cells, expected_platforms, ci_gate=ci_gate)
+    if ci_gate and not cells:
+        raise ValueError("No measured suite results")
+    if ci_gate and "linux" in expected_platforms and parity_doc is None:
+        raise ValueError(f"Missing {PARITY_SCHEMA} result from the Linux job")
 
     violations: list[str] = []
     warnings: list[str] = []
-    if baseline_path and baseline_path.is_file():
+    if baseline_path is not None:
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        if not isinstance(baseline, dict) or baseline.get("schema") != BASELINE_SCHEMA or not baseline.get("cells"):
+            raise ValueError(f"{baseline_path}: missing or invalid standard baseline")
         violations, warnings = compare_against_baseline(cells, baseline, warn_only_latency=warn_only_latency)
 
     return {
         "schema": BASELINE_SCHEMA,
         "commit_sha": commit_sha,
         "ci_run_id": ci_run_id,
+        "source_matched": source_complete,
         "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "parity": parity_doc,
         "cells": cells,
+        "unsupported": unsupported,
         "warnings": warnings,
         "violations": violations,
         "t4_gpu_present_latency_ms": None,
@@ -274,6 +400,8 @@ def main() -> int:
     ap.add_argument("--no-baseline-check", action="store_true")
     ap.add_argument("--warn-only-latency", action="store_true", help="Emit latency regressions as warnings instead of hard failures")
     ap.add_argument("--expected-platforms", default="")
+    ap.add_argument("--ci-gate", action="store_true",
+                    help="Require producer commit and run IDs, measured frames, replays and workflow workloads")
     ap.add_argument("--commit-sha", default="local-dev")
     ap.add_argument("--ci-run-id", default="local")
     ap.add_argument("--out-json", default="results/standard-acceptance-report.json")
@@ -293,7 +421,7 @@ def main() -> int:
             tmp_dir = Path(tempfile.mkdtemp(prefix="cavetto-gh-baseline-"))
             tmp_cleanup = tmp_dir
             subprocess.check_call(
-                ["gh", "run", "download", args.from_gh_run, "-D", str(tmp_dir)]
+                ["gh", "run", "download", args.from_gh_run, "-p", "cavetto-standard-suite-*", "-D", str(tmp_dir)]
             )
             run_meta = json.loads(
                 subprocess.check_output(
@@ -306,6 +434,8 @@ def main() -> int:
             suite_dir = tmp_dir
 
         expected_plats = [p.strip() for p in args.expected_platforms.split(",") if p.strip()]
+        if args.write_baseline:
+            expected_plats = ["linux", "web", "macos", "ios", "windows", "android"]
         baseline_path = None if (args.no_baseline_check or args.write_baseline) else Path(args.baseline)
 
         report = collect(
@@ -316,6 +446,7 @@ def main() -> int:
             commit_sha,
             ci_run_id,
             warn_only_latency=args.warn_only_latency,
+            ci_gate=args.ci_gate or args.write_baseline,
         )
         md = render_markdown(report)
 
@@ -334,7 +465,7 @@ def main() -> int:
             (b_json.parent / "README.md").write_text(md, encoding="utf-8")
             print(f"WROTE_STANDARD_BASELINE:{b_json} ({len(report['cells'])} cells)")
 
-        print(f"STANDARD_BASELINE_COLLECTED:cells={len(report['cells'])}:warnings={len(report['warnings'])}:violations={len(report['violations'])}")
+        print(f"STANDARD_BASELINE_COLLECTED:cells={len(report['cells'])}:unsupported={len(report['unsupported'])}:warnings={len(report['warnings'])}:violations={len(report['violations'])}")
         if report["warnings"]:
             for w in report["warnings"]:
                 print(f"::warning::{w}")
