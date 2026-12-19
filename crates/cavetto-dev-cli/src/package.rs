@@ -21,6 +21,17 @@ pub(super) struct Selection {
     data_dir: Option<PathBuf>,
 }
 
+#[derive(Args)]
+pub(super) struct SignedInput {
+    #[arg(long)]
+    package: PathBuf,
+    /// A trusted publisher public key, obtained independently of the package.
+    #[arg(long)]
+    public: PathBuf,
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub(super) enum Level {
     Retain,
@@ -53,15 +64,9 @@ pub(super) enum Command {
         public: PathBuf,
     },
     /// Install or update an app. First launch must confirm a usable frame.
-    Install {
-        #[arg(long)]
-        package: PathBuf,
-        /// A trusted publisher public key, obtained independently of the package.
-        #[arg(long)]
-        public: PathBuf,
-        #[arg(long)]
-        data_dir: Option<PathBuf>,
-    },
+    Install(SignedInput),
+    /// Restore the exact missing or damaged confirmed archive. Never change versions.
+    Repair(SignedInput),
     /// List selected apps and retained installation records without executing code.
     List {
         #[arg(long)]
@@ -117,15 +122,17 @@ pub(super) fn run(command: &Command) -> Result<Value> {
             &app::read_package(package)?,
             &app::read_public_key(public)?,
         )?)?,
-        Command::Install {
-            package,
-            public,
-            data_dir,
-        } => {
-            let bytes = app::read_package(package)?;
-            let key = app::read_public_key(public)?;
-            let mut core = profile(data_dir.as_deref())?;
-            serde_json::to_value(core.import_app(&bytes, &key)?)?
+        Command::Install(input) | Command::Repair(input) => {
+            let bytes = app::read_package(&input.package)?;
+            let key = app::read_public_key(&input.public)?;
+            let mut core = profile(input.data_dir.as_deref())?;
+            let info = if matches!(command, Command::Repair(_)) {
+                let review = core.review_app_repair(&bytes, &key)?;
+                core.repair_app(review, &bytes, &key)?
+            } else {
+                core.import_app(&bytes, &key)?
+            };
+            serde_json::to_value(info)?
         }
         Command::List { data_dir } => {
             let core = profile(data_dir.as_deref())?;

@@ -87,6 +87,17 @@ wait "$server_pid"
 
 在装有 Cavetto 桌面程序的 Linux 上运行 `cavetto --app "$id" --data-dir "$profile"`。输入笔记，点击 Save，待提示已保存后正常关窗。用同一命令重新打开，应显示上次内容。关窗后运行 `"$cli" package status --id "$id" --data-dir "$profile"`，首帧确认成功时 `needs_confirmation` 为 `false`。使用默认目录时，安装和启动两边都省略 `--data-dir`。
 
+### 恢复损坏的已安装包
+
+如果已经正常启动过的应用提示安装包损坏或丢失，请关闭这个应用，取回当前选中版本的原始签名包，并独立核对发布者公钥。以下命令适用于仍选中上文第 1 版的读者配置。
+
+~~~sh
+"$cli" package repair --package "$lab/reader/v1.cavetto" --public "$trusted" --data-dir "$profile"
+"$cli" package status --id "$id" --data-dir "$profile"
+~~~
+
+修复只恢复与已选摘要完全相同的文件，保留用户数据、停用状态、回退选择和最高版本记录。修复不接受其他版本、重新构建的不同内容或不同的发布者。安装记录缺失、损坏或有重定向时请保留原目录，从可信备份恢复。不要手动改写安装记录。
+
 ### 服务接口和维护
 
 | 请求 | 令牌 | 成功响应 |
@@ -142,3 +153,13 @@ group="$(mktemp -d)"
 - 在 Linux 仓库根运行 `python3 tools/e2e/run-registry.py --dev-home "$CAVETTO_DEV_HOME" --desktop "$(command -v cavetto)" --sdk "$SDK_TGZ" --out "$RESULTS"`，其中 `SDK_TGZ` 指向 SDK 压缩包，`RESULTS` 指向尚未创建的证据目录。该流程通过本机服务发布独立应用，在 Xvfb 上用真实鼠标键盘事件验证保存、重启、失败恢复、回退和卸载。需安装 Node、npm、Python Pillow、Xvfb、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 Tesseract 英文语言包。npm 缓存完整时可以追加 `--offline`。
 - `cargo test -p cavetto-dev-cli`；端到端验证通过宿主（`cavetto-dev-host`）运行（需 Rust 工具链）。
 - 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。
+
+## 使用原生作用域调试器
+
+用开发构建启动原生窗口。先按[本地凭据说明](../../docs/specs/dev-runtime-control-plane.md)设置会话环境，使用就绪文件中的 RPC 地址作为 `--endpoint`。运行 `cavetto-dev --endpoint "$endpoint" acquire --role controller`，将返回的 `data.lease_epoch` 作为下列命令的 `epoch`。每条命令的完整前缀是 `cavetto-dev --endpoint "$endpoint" --lease-epoch "$epoch"`。
+
+1. `debug targets` 确认目标支持作用域调试。用 `debug pause` 请求暂停。如状态是 `accepted_pending`，等一会再查。得到 `paused` 后记录 `data.pause.pause_id`。
+2. 用 `debug stack "$pause_id"` 查看调用栈。`debug snapshot` 给出暂停原因、变量、脚本和断点。设置断点可用 `debug breakpoint "$script_url" "$line"`，参数取自实际编译脚本的 URL 和从 1 开始的行号。
+3. `debug eval-frame "$pause_id" 0 'value'` 读取顶层帧的 `value`。只有该作用域确有可写变量时才用 `debug set-variable "$pause_id" value 3`。可用 `--revision "$revision"` 绑定当前代码修订。求值可能执行应用代码或改变应用状态。
+4. `debug step-over "$pause_id"` 执行一步。如返回新的 `data.pause`，使用其中的新标识执行 `debug continue "$next_id"`。旧标识无法重用。
+5. `debug detach` 清除断点并解除当前暂停，应用继续运行。关闭单次 CLI 进程仍会保留暂停，直至显式恢复、租约到期或触达[暂停上限](../../docs/specs/dev-runtime-control-plane.md#41-控制者和暂停标识)。

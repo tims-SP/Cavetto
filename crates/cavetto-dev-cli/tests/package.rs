@@ -155,6 +155,35 @@ fn local_cli_manages_signed_releases_and_offline_trust_with_no_rpc() {
     assert_eq!(rollback["version"], 1);
     assert_eq!(rollback["highest"], 2);
 
+    let selected = Core::open_apps(&user)
+        .unwrap()
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("release-1.bin");
+    let repair = |package, key| {
+        [
+            "repair",
+            "--package",
+            package,
+            "--public",
+            key,
+            "--data-dir",
+            "user",
+        ]
+    };
+    let original = repair("v1.cavetto", "publisher.pub");
+    reject(&original);
+    fs::write(&selected, b"incomplete").unwrap();
+    reject(&["list", "--data-dir", "user"]);
+    reject(&repair("v2.cavetto", "publisher.pub"));
+    reject(&repair("v1.cavetto", "other.pub"));
+    assert_eq!(fs::read(&selected).unwrap(), b"incomplete");
+    assert_eq!(run(&original), v1);
+    assert_eq!(manage("status"), rollback);
+    reject(&original);
+
     reject(&[
         "uninstall",
         "--id",
