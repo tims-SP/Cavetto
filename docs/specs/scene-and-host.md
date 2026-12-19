@@ -38,7 +38,7 @@
 ## 3. 几何投影、语义查询与 GCP 边界
 
 - **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。共享的 [`frame_drawn`](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn) 从 Rune 已绘制的元素读取裁剪后可见区域。布局之外、退出中、虚拟占位和无可见面积的节点没有可点击边界。Web 预览的工具栏位于内容窗口顶部，其高度由 Rune 布局预留，调试工具直接使用窗口坐标。
-- **绘制回执**由 Rune 的帧回调产生。一次成功的 Scene 提交、一次查询或一次 requestAnimationFrame 回调都不能单独证明已绘制。宿主同时记录绘制时的代次、Scene 和可见边界。当前快照尚未被绘制时，Web 的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 不套用旧场景的坐标或焦点。首帧计时仅采纳有可见内容的应用帧。该回执不证明系统合成器已呈现该帧。
+- **绘制回执**由 Rune 的帧回调产生。一次成功的 Scene 提交、一次查询或一次 requestAnimationFrame 回调都不能单独证明已绘制。宿主同时记录绘制时的代次、Scene 和可见边界。当前快照尚未被绘制时，Web 的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 不套用旧场景的坐标或焦点。省略参数可读取完整 GCP 和 Scene 树，传入 `false` 只取当前帧元数据、几何、焦点和 Motion，避免轮询重复序列化应用内容。首帧计时仅采纳有可见内容的应用帧。该回执不证明系统合成器已呈现该帧。
 - **Revision 过期保护**：在 `revision N` 解析的定位器不得盲目复用于 `N+1`；过期或歧义查询（多节点命中）必须显式报错，不得静默挑第一个。
 - **连续文本输入**。原生窗口与 Web Preview 在投递真实输入时一并保留绘制该字段的 Scene。若排队期间前一次按键已经提交，只有 [`Scene::accept_local_edit`](../../crates/cavetto-scene-mutation/src/edit.rs::Scene::accept_local_edit) 确认同一生产者、字段、输入绑定、完整冒泡链和更新的输入序号后，才可将后一次编辑交给当前 revision。CLI 定位、录制回放、点击、重挂及重载均不享有这一例外。
 - **与 [Dev Runtime](dev-runtime-control-plane.md) 的边界（`CTR-GCP-0.1`）**：DevTools 通过 [`HostDriver`](../../crates/cavetto-runtime/src/protocol.rs::HostDriver) 观测真实 Rune 渲染快照与真实窗口输入结果，区分「已分发（dispatched）」「已提交（committed）」与「已绘制（rendered）」，不建立平行影子渲染树。

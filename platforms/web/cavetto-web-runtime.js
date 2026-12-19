@@ -20,6 +20,10 @@ import initWasm, {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Scene batches already synchronize the tree with the bridge. Geometry polls
+// must not walk and serialize every node, label and input value twice.
+const frameSnapshot = () => JSON.parse(cavetto_web_snapshot(false));
+
 // While Rune renders on the CPU, its upper, transparent canvas receives
 // input. The CPU underlay disappears when WebGPU takes over.
 const inputCanvas = () => document.querySelector("canvas[data-rune-canvas]");
@@ -361,7 +365,7 @@ function flushTelemetrySoon() {
 }
 
 function prepareTelemetry() {
-  const snap = JSON.parse(cavetto_web_snapshot());
+  const snap = frameSnapshot();
   const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
   const hostEvents = latestPaintedRev > 0 && latestPaintedRev === snap.sceneRevision
     ? pendingHostEvents.splice(0, pendingHostEvents.length) : [];
@@ -530,7 +534,7 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
 
 function updatePreviewHud(snapOverride = null) {
   try {
-    const snap = snapOverride || JSON.parse(cavetto_web_snapshot());
+    const snap = snapOverride || frameSnapshot();
     const rev = snap.sceneRevision ?? 0;
     const frame = snap.frameSeq ?? latestFrameSeq;
     const gen = window.__CAVETTO_PREVIEW_GEN__ || "gen-1";
@@ -1407,12 +1411,14 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
 
 async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0) {
   const deadline = performance.now() + timeoutMs;
+  let observed = minFrameSeq;
   while (performance.now() < deadline) {
-    const snap = JSON.parse(cavetto_web_snapshot());
-    const f = Number(snap.frameSeq ?? latestFrameSeq);
-    const revOk = latestPaintedRev >= minRev && Number(snap.sceneRevision ?? 0) >= minRev;
-    const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
-    if (f > minFrameSeq && revOk && hasBounds) return snap;
+    if (latestFrameSeq > observed && latestPaintedRev >= minRev) {
+      observed = latestFrameSeq;
+      const snap = frameSnapshot();
+      const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
+      if (snap.frameSeq > minFrameSeq && snap.sceneRevision >= minRev && hasBounds) return snap;
+    }
     // A background tab can suspend animation callbacks entirely.
     await sleep(16);
   }
@@ -1422,7 +1428,7 @@ async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs 
 // Check once before generating DOM events and again on the serialized VM
 // turn. A page, VM or layout can change while a command is waiting.
 function checkedInputScene(payload, geometry = false) {
-  const snapshot = JSON.parse(cavetto_web_snapshot());
+  const snapshot = frameSnapshot();
   const {origin, dispatchUntilMs} = payload;
   if (!Number.isFinite(dispatchUntilMs) || dispatchUntilMs <= Date.now() ||
       origin?.pageBootId !== latestBrowserReports.pageBootId ||
@@ -1602,7 +1608,7 @@ async function handleBridgeCommand(cmd) {
       }
       let snap = {};
       try {
-        snap = JSON.parse(cavetto_web_snapshot());
+        snap = frameSnapshot();
       } catch (_e) {}
       const committedRev = Number(snap.sceneRevision ?? 0);
       if (committedRev > preInputRev) {
@@ -1633,7 +1639,7 @@ async function handleBridgeCommand(cmd) {
       }
       let snap = {};
       try {
-        snap = JSON.parse(cavetto_web_snapshot());
+        snap = frameSnapshot();
       } catch (_e) {}
       const committedDispatchRev = Number(snap.sceneRevision ?? 0);
       if (committedDispatchRev > preDispatchRev) {
@@ -1775,7 +1781,7 @@ async function handleBridgeCommand(cmd) {
       data = JSON.parse(cavetto_web_render_stats());
     } else if (cmd_type === "eval_source") {
       const preEvalFrame = latestFrameSeq;
-      const preEvalRev = Number(JSON.parse(cavetto_web_snapshot())?.sceneRevision ?? 0);
+      const preEvalRev = Number(frameSnapshot()?.sceneRevision ?? 0);
       const evalRes = await callWorker(
         "eval_source",
         {
@@ -1784,7 +1790,7 @@ async function handleBridgeCommand(cmd) {
         },
         10000
       );
-      const postEvalSnap = JSON.parse(cavetto_web_snapshot());
+      const postEvalSnap = frameSnapshot();
       if (Number(postEvalSnap?.sceneRevision ?? 0) > preEvalRev) {
         await waitForPaintedFrame(preEvalFrame, true, 1200);
       }
@@ -1802,7 +1808,7 @@ async function handleBridgeCommand(cmd) {
       );
       await sleep(50);
       await pushTelemetryNow();
-      const snap = JSON.parse(cavetto_web_snapshot());
+      const snap = frameSnapshot();
       updatePreviewHud(snap);
       data = { result: hmrRes?.value ?? hmrRes?.result ?? "hmr applied", sceneRevision: snap.sceneRevision };
     } else if (cmd_type === "read_providers") {

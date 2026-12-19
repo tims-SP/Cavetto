@@ -134,6 +134,17 @@ class Canvas:
         assert first["frameSeq"] > 0 and first["revision"] > 0
         assert first["renderer"] in ("cpu", "webgpu") and runtime["renderer"] in ("cpu", "webgpu")
         assert 0 < runtime["firstFrameMs"] <= runtime["firstInteractiveMs"]
+        snapshots = self.page.evaluate("""async () => {
+            const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
+            const full = cavetto_web_snapshot(), geometry = cavetto_web_snapshot(false);
+            const {sceneSnapshot,gcp,...rest} = JSON.parse(full);
+            const encoder = new TextEncoder();
+            return {fullBytes:encoder.encode(full).length, geometryBytes:encoder.encode(geometry).length,
+                    hasTree:!!(sceneSnapshot && gcp?.root),
+                    matches:JSON.stringify(rest) === JSON.stringify(JSON.parse(geometry))};
+        }""")
+        assert snapshots["hasTree"] and snapshots["matches"], snapshots
+        assert 0 < snapshots["geometryBytes"] < snapshots["fullBytes"], snapshots
         fonts = self.page.evaluate("""() => performance.getEntriesByType('resource')
             .filter(r=>r.name.endsWith('.ttf')).map(r=>[new URL(r.name).pathname,r.responseEnd,r.decodedBodySize])""")
         for weight in ("Regular", "Medium", "SemiBold"):
@@ -164,6 +175,7 @@ class Canvas:
         self.report.setdefault("draws", []).append({
             "first": first, "firstFrameMs": runtime["firstFrameMs"], "interactiveMs": runtime["firstInteractiveMs"],
             "renderer": runtime["renderer"], "fallback": runtime.get("gpuFallback"), "fonts": fonts,
+            "snapshots": snapshots,
             "opaqueFraction": coverage, "stddev": spread, "maxChannelMeanError": error,
         })
 

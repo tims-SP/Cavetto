@@ -303,13 +303,11 @@ pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
     Ok(json!({ "ok":true, "sceneRevision":0 }).to_string())
 }
 
+/// Omit the two application trees for geometry polling and frame telemetry.
+/// Existing no-argument callers continue to receive the full diagnostic view.
 #[wasm_bindgen]
-pub fn cavetto_web_snapshot() -> Result<String, JsValue> {
+pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValue> {
     let runtime = page()?;
-    let captured_ns = web_sys::window()
-        .and_then(|window| window.performance())
-        .map(|clock| (clock.now() * 1_000_000.0) as u64)
-        .ok_or_else(|| JsValue::from_str("Browser timing is unavailable"))?;
     let motion = runtime.motion.lock().snapshot();
     let host = runtime.shared.0.lock();
     let scene = &host.scene;
@@ -325,27 +323,32 @@ pub fn cavetto_web_snapshot() -> Result<String, JsValue> {
         &empty
     };
     let focus = host.painted_focused.filter(|_| current);
-    let gcp = scene
-        .to_gcp_snapshot(
-            "cavetto-rune-web-host",
-            "web-app-1",
-            "web-main",
-            "web-win-1",
-            "web-events",
-            host.frame_seq,
-            captured_ns,
-            bounds,
-            focus,
-        )
-        .unwrap_or(Value::Null);
-    Ok(json!({
+    let mut report = json!({
         "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
         "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
-        "generation":host.generation,
-        "boundsByNode":bounds, "gcp":gcp, "motion":motion,
-        "sceneSnapshot":scene.snapshot().unwrap_or(Value::Null),
-    })
-    .to_string())
+        "generation":host.generation, "boundsByNode":bounds, "motion":motion,
+    });
+    if include_tree.unwrap_or(true) {
+        let captured_ns = web_sys::window()
+            .and_then(|window| window.performance())
+            .map(|clock| (clock.now() * 1_000_000.0) as u64)
+            .ok_or_else(|| JsValue::from_str("Browser timing is unavailable"))?;
+        report["gcp"] = scene
+            .to_gcp_snapshot(
+                "cavetto-rune-web-host",
+                &format!("web-app-{}", host.generation),
+                "web-main",
+                "web-win-1",
+                "web-events",
+                host.frame_seq,
+                captured_ns,
+                bounds,
+                focus,
+            )
+            .unwrap_or(Value::Null);
+        report["sceneSnapshot"] = scene.snapshot().unwrap_or(Value::Null);
+    }
+    Ok(report.to_string())
 }
 
 #[wasm_bindgen]
