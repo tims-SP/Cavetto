@@ -1336,7 +1336,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 rpc(
                     cli,
                     "debug.sourcemap.load",
-                    json!({ "mapJson": local_source_map(&mp)? }),
+                    json!({ "mapJson": local_source_map(mp)? }),
                 )
             } else {
                 rpc(

@@ -162,6 +162,10 @@ fn read_file(mut file: File, max: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(crate) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
+    read_file(checked_open(path)?, max)
+}
+
 /// Read an app package with the same byte budget used by the installer.
 ///
 /// # Errors
@@ -210,12 +214,9 @@ pub fn pack(dist: &Path, secret: &Path, output: &Path) -> Result<AppInfo> {
     if !dist.symlink_metadata()?.is_dir() {
         return Err(AppError::Invalid("expected an SDK release directory"));
     }
-    let key = SigningKey::from_pkcs8(&read_file(checked_open(secret)?, 4096)?)?;
-    let source = read_file(checked_open(&dist.join("app.js"))?, MAX_PACKAGE)?;
-    let sidecar = read_file(
-        checked_open(&dist.join("app.js.manifest.json"))?,
-        artifact::MAX_SIDECAR,
-    )?;
+    let key = SigningKey::from_pkcs8(&read_bounded(secret, 4096)?)?;
+    let source = read_bounded(&dist.join("app.js"), MAX_PACKAGE)?;
+    let sidecar = read_bounded(&dist.join("app.js.manifest.json"), artifact::MAX_SIDECAR)?;
     let mut bytes = artifact::encode(&sidecar, &source, &sha256(key.public_key()))?;
     bytes.extend_from_slice(&key.sign(&bytes));
     let info = verify(&bytes, key.public_key())?;

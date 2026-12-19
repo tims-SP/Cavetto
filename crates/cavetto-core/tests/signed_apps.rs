@@ -371,6 +371,54 @@ fn repairing_requires_the_exact_selected_bytes_and_keeps_disabled_data_and_versi
 }
 
 #[test]
+fn oversized_archive_is_repairable_but_oversized_metadata_stays_quarantined() {
+    let root = tempdir().unwrap();
+    let p = Publisher::new();
+    let bytes = p.package(ID, 1);
+    let open = || Core::open_apps(root.path()).unwrap();
+    let mut core = open();
+    core.import_app(&bytes, &p.public).unwrap();
+    let live = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&live).unwrap();
+    drop(live);
+    let dir = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()));
+    drop(core);
+    let path = dir.join("release-1.bin");
+    let resize = |path: &std::path::Path, size| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    };
+    let over = app::MAX_PACKAGE_BYTES as u64 + 1;
+    resize(&path, over);
+    let mut core = open();
+    assert_eq!(core.installation_inventory().unwrap().unavailable, 1);
+    let stale = core.review_app_repair(&bytes, &p.public).unwrap();
+    resize(&path, over + 1);
+    assert!(core.repair_app(stale, &bytes, &p.public).is_err());
+    assert_eq!(path.metadata().unwrap().len(), over + 1);
+    let review = core.review_app_repair(&bytes, &p.public).unwrap();
+    core.repair_app(review, &bytes, &p.public).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    drop(core);
+
+    let metadata = dir.join("record.json");
+    resize(&metadata, over);
+    let core = open();
+    assert_eq!(core.installation_inventory().unwrap().unavailable, 1);
+    assert!(core.review_app_repair(&bytes, &p.public).is_err());
+    assert_eq!(metadata.metadata().unwrap().len(), over);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn missing_bytes_are_repairable_but_missing_authority_is_not() {
     let root = tempdir().unwrap();
     let p = Publisher::new();

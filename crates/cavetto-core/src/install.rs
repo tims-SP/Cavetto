@@ -208,6 +208,11 @@ fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_dir(dir)
 }
 
+// A record holds at most three revisions with 64 KiB manifests plus
+// their trust pins, storage pointers and cleanup state. Bound both paths
+// so a damaged entry cannot exhaust memory during discovery or recovery.
+const MAX_RECORD_BYTES: usize = 512 * 1024;
+
 impl Record {
     fn read(dir: &Path, data_root: &Path) -> Result<Option<Self>, String> {
         private_dir(dir).map_err(err)?;
@@ -223,7 +228,7 @@ impl Record {
             Err(error) => return Err(err(error)),
             Ok(_) => {}
         }
-        match fs::read(path) {
+        match crate::app::read_bounded(&path, MAX_RECORD_BYTES) {
             Ok(bytes) => {
                 let record = serde_json::from_slice::<Self>(&bytes).map_err(err)?;
                 let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(err)?;
@@ -308,7 +313,8 @@ impl Record {
                 }
                 Ok(Some(record))
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            // An entry disappearing after it passed the preflight check is a
+            // concurrent change, not evidence of an empty installation.
             Err(e) => Err(err(e)),
         }
     }
@@ -329,7 +335,14 @@ impl Record {
         let mut json = serde_json::to_value(self)?;
         json["format"] = if self.latest.signed_app() { 2 } else { 1 }.into();
         json["checksum"] = digest(&serde_json::to_vec(self)?).into();
-        publish(dir, &dir.join("record.json"), &serde_json::to_vec(&json)?)
+        let bytes = serde_json::to_vec(&json)?;
+        if bytes.len() > MAX_RECORD_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "installation record too large",
+            ));
+        }
+        publish(dir, &dir.join("record.json"), &bytes)
     }
 
     fn commit(&mut self, dir: &Path, data_root: &Path) -> Result<(), String> {

@@ -33,15 +33,15 @@ struct Row {
 const RECHECK: Duration = Duration::from_secs(60);
 
 #[derive(PartialEq, Eq)]
-struct FileStamp {
-    bytes: u64,
-    modified: Option<SystemTime>,
+pub(super) struct FileStamp {
+    pub(super) bytes: u64,
+    pub(super) modified: Option<SystemTime>,
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
 }
 
 impl FileStamp {
-    fn read(path: &Path) -> io::Result<Self> {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
         let meta = path.symlink_metadata()?;
         if !meta.is_file() {
             return Err(invalid());

@@ -1,6 +1,6 @@
 //! Spec: docs/specs/runtime-and-core.md. A repair restores missing bytes
 //! under an existing selection. It never grants an installation or an update.
-use super::{digest, publish, validate_app, Health, InstallStore, Record};
+use super::{catalog::FileStamp, digest, publish, validate_app, Health, InstallStore, Record};
 use crate::{
     app::{self, AppError, AppInfo, Result},
     package::Manifest,
@@ -15,8 +15,8 @@ use std::io;
 pub struct AppRepair {
     app: AppInfo,
     archive: std::path::PathBuf,
-    record: Handle,
-    damaged: Option<(Handle, String)>,
+    record: (Handle, FileStamp),
+    damaged: Option<(Handle, FileStamp, Option<String>)>,
 }
 
 impl AppRepair {
@@ -39,6 +39,8 @@ impl InstallStore {
             return Err(AppError::Invalid("no damaged signed selection to repair"));
         }
         let data = self.data_root_for_app(&info.id).map_err(AppError::Store)?;
+        let metadata = dir.join("record.json");
+        let stamp = FileStamp::read(&metadata)?;
         let record = Record::read(&dir, &data)
             .map_err(AppError::Store)?
             .ok_or(AppError::Invalid("original installation record required"))?;
@@ -69,18 +71,36 @@ impl InstallStore {
                 return Err(AppError::Invalid("expected a regular release file"))
             }
             Ok(_) => {
+                let before = FileStamp::read(&path)?;
                 let file = Handle::from_path(&path)?;
-                let observed = digest(&app::read_package(&path)?);
-                if observed == active.sha256 {
-                    return Err(AppError::Invalid("selected release is intact"));
+                let observed = if before.bytes <= app::MAX_PACKAGE_BYTES as u64 {
+                    let hash = digest(&app::read_package(&path)?);
+                    if hash == active.sha256 {
+                        return Err(AppError::Invalid("selected release is intact"));
+                    }
+                    Some(hash)
+                } else {
+                    // The oversized file cannot be the selected package.
+                    // Pin its identity and timestamps without reading it.
+                    if before.modified.is_none() {
+                        return Err(AppError::Invalid("cannot verify damaged file identity"));
+                    }
+                    None
+                };
+                if FileStamp::read(&path)? != before {
+                    return Err(AppError::Invalid("damaged file changed during review"));
                 }
-                Some((file, observed))
+                Some((file, before, observed))
             }
         };
+        let handle = Handle::from_path(&metadata)?;
+        if stamp != FileStamp::read(&metadata)? {
+            return Err(AppError::Invalid("installation changed during review"));
+        }
         Ok(AppRepair {
             app: info,
             archive: path,
-            record: Handle::from_path(dir.join("record.json"))?,
+            record: (handle, stamp),
             damaged,
         })
     }
