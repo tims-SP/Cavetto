@@ -84,6 +84,14 @@ fn fixture(listen: bool) -> (Runtime<RuneView>, Arc<Sink>) {
     let view = RuneView::new(shared.clone(), sink.clone());
     let mut rt = Runtime::new(view, crate::view, (240., 220.), Env::new(false, 1.));
     rt.frame(0.);
+    index_bounds(&rt);
+    sink.native.store(0, Ordering::SeqCst);
+    (rt, sink)
+}
+
+fn index_bounds(rt: &Runtime<RuneView>) {
+    let shared = &rt.state.shared;
+    shared.0.lock().painted_bounds.clear();
     for el in rt.elements() {
         if let Some(id) = el
             .key
@@ -105,8 +113,6 @@ fn fixture(listen: bool) -> (Runtime<RuneView>, Arc<Sink>) {
             );
         }
     }
-    sink.native.store(0, Ordering::SeqCst);
-    (rt, sink)
 }
 
 fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, String> {
@@ -334,4 +340,64 @@ fn polls_before_layout_cannot_consume_the_focus_confirmation() {
     assert_eq!(events[0].event_type, "blur");
     assert_eq!(events[1].event_type, "input");
     assert_eq!(events[1].text.as_deref(), Some("first"));
+}
+
+#[test]
+fn modal_background_keeps_focus_and_applies_the_declared_outside_press_policy() {
+    for dismiss in [true, false] {
+        let (mut rt, sink) = fixture(true);
+        rt.update(move |view, _| {
+            let mut scene = view.scene.clone();
+            scene
+                .apply_batch(&[
+                    json!(["create", 6, "element", "overlay_scope", ""]),
+                    json!(["attr", 6, "modal", true]),
+                    json!(["attr", 6, "overlayScope", "modal"]),
+                    json!(["attr", 6, "id", "confirm"]),
+                    json!(["attr", 6, "width", 100]),
+                    json!(["attr", 6, "height", 80]),
+                    json!(["attr", 6, "dismissOnOutside", dismiss]),
+                    json!(["event", 6, "dismiss", true]),
+                    json!(["insert", 1, 6, null]),
+                    json!(["create", 7, "element", "button", ""]),
+                    json!(["attr", 7, "id", "cancel"]),
+                    json!(["attr", 7, "autoFocus", true]),
+                    json!(["attr", 7, "label", "Cancel"]),
+                    json!(["event", 7, "click", true]),
+                    json!(["insert", 6, 7, null]),
+                ])
+                .unwrap();
+            {
+                let mut host = view.shared.0.lock();
+                host.scene = scene.clone();
+                host.painted_scene = Some(scene);
+            }
+            assert!(view.refresh(false));
+        });
+        rt.frame(0.);
+        index_bounds(&rt);
+        assert_eq!(rt.state.inputs.focused, Some(7));
+        sink.events.lock().clear();
+        sink.native.store(0, Ordering::SeqCst);
+        let click = drive(&mut rt, json!({"point":[20,20],"action":"click"})).unwrap();
+        assert_eq!(click.routed_public_id.as_deref(), Some("confirm"));
+        assert_eq!(click.focus_node_id, Some(7));
+        assert_eq!(click.listener_invoked, dismiss);
+        assert_eq!(sink.events.lock().len(), usize::from(dismiss));
+        if dismiss {
+            assert_eq!(sink.events.lock()[0].event_type, "dismiss");
+        }
+        let blocked = json!({"targetId":"focus","action":"click"});
+        assert!(drive(&mut rt, blocked).is_err());
+        assert!(drive(
+            &mut rt,
+            json!({"point":[20,70],"action":"scroll","value":-40})
+        )
+        .is_err());
+        assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)).unwrap().1, 0.);
+        let inside = drive(&mut rt, json!({"targetId":"cancel","action":"click"})).unwrap();
+        assert_eq!(inside.routed_public_id.as_deref(), Some("cancel"));
+        assert_eq!(sink.events.lock().last().unwrap().event_type, "click");
+        assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    }
 }

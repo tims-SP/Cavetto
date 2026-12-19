@@ -15,6 +15,8 @@ pub(crate) use fields::field;
 pub(crate) use fields::type_text;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use fields::validate_type;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use overlay::{dismiss_overlay, is_modal};
 pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};

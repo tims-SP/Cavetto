@@ -80,6 +80,16 @@ fn position(mut panel: El, node: &SceneNode, spec: &OverlaySpec, anchor: Option<
     }
 }
 
+pub(crate) fn is_modal(spec: &OverlaySpec) -> bool {
+    spec.modal || matches!(spec.scope, OverlayIntent::Menu | OverlayIntent::Modal)
+}
+
+pub(crate) fn dismiss_overlay(view: &RuneView, id: u64) {
+    if view.scene.has_listener(id, "dismiss") {
+        view.emit(id, "dismiss", |_| {});
+    }
+}
+
 fn behavior(
     view: &RuneView,
     node: &SceneNode,
@@ -93,11 +103,10 @@ fn behavior(
     let id = node.id;
     let generation = view.generation;
     let dismiss = move |view: &mut RuneView| {
-        if generation == view.generation && view.scene.has_listener(id, "dismiss") {
-            view.emit(id, "dismiss", |_| {});
+        if generation == view.generation {
+            dismiss_overlay(view, id);
         }
     };
-    let menu = spec.scope == OverlayIntent::Menu;
     el = match spec.scope {
         OverlayIntent::Menu => {
             let role = if node.attrs.get("role").is_some_and(|r| r == "listbox") {
@@ -112,7 +121,7 @@ fn behavior(
         _ if node.attrs.get("role").is_some_and(|r| r == "alertdialog") => el.role("alertdialog"),
         _ => el.role("dialog"),
     };
-    let modal = spec.modal || menu || spec.scope == OverlayIntent::Modal;
+    let modal = is_modal(spec);
     // An informational toast has no close listener. Installing a no-op Escape
     // handler would swallow dismissal of an underlying interactive popover.
     if !view.scene.has_listener(id, "dismiss") {

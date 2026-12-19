@@ -12,6 +12,7 @@ use rune::{Key, KeyEvent, Mods, Pick, Tx};
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc, sync::mpsc};
 
+mod backdrop;
 mod scroll;
 #[cfg(test)]
 mod tests;
@@ -255,6 +256,26 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             .reply
             .send(Err("STALE_FRAME: target changed".into()));
         return;
+    }
+    match backdrop::route(view, &pending) {
+        Err(error) => {
+            let _ = pending.job.reply.send(Err(error.into()));
+            return;
+        }
+        Ok(Some(backdrop)) => {
+            if !pending.job.permit.try_begin() {
+                let _ = pending.job.reply.send(Err(UiInputPermit::EXPIRED.into()));
+                return;
+            }
+            view.injected.replace(Some(Vec::new()));
+            pending.id = Some(backdrop.id);
+            if backdrop.dismiss {
+                input::dismiss_overlay(view, backdrop.id);
+            }
+            finish(view, pending, Ok(()));
+            return;
+        }
+        Ok(None) => {}
     }
     if pending.job.req.action == "scroll" {
         scroll::begin(view, tx, pending);
