@@ -12,6 +12,10 @@ use std::{
 };
 
 const CAPTION_TRACK: &str = "Cavetto subtitles";
+pub(super) const LOCAL_PLAYBACK: bool = cfg!(all(
+    unix,
+    not(any(target_os = "android", target_os = "ios"))
+));
 
 pub(super) struct Playback {
     player: Player,
@@ -21,6 +25,7 @@ pub(super) struct Playback {
     last_checkpoint: Instant,
     captions_pending: bool,
     awaiting_frame: bool,
+    pending_pause: Option<(bool, Instant)>,
 }
 
 impl VideosState {
@@ -29,7 +34,15 @@ impl VideosState {
     }
 
     pub(super) fn opening(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| s.awaiting_frame)
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.awaiting_frame || matches!(s.pending_pause, Some((false, _))))
+    }
+
+    pub(super) fn pausing(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| matches!(s.pending_pause, Some((true, _))))
     }
 
     pub fn stop(&mut self) {
@@ -81,12 +94,16 @@ impl VideosState {
     }
 
     pub fn play(&mut self, business: &Path, root: &Path) -> Result<(), String> {
+        if !LOCAL_PLAYBACK {
+            return Err("Playback unavailable on this host".into());
+        }
         let file = self.checked_file(root)?;
         let id = self.current.as_deref().ok_or("select a video first")?;
-        if let Some(session) = &self.session {
+        if let Some(session) = &mut self.session {
             session
                 .player
                 .send(json!(["set_property", "pause", false]))?;
+            session.pending_pause = Some((false, Instant::now()));
         } else {
             let start = self.positions.get(id).copied().unwrap_or(0.0);
             let player = Player::launch_file(file, start)?;
@@ -99,6 +116,7 @@ impl VideosState {
                 last_checkpoint: now,
                 captions_pending: self.subtitles.contains_key(id),
                 awaiting_frame: true,
+                pending_pause: None,
             });
         }
         self.status = "Opening video…".into();
@@ -110,13 +128,18 @@ impl VideosState {
     }
 
     pub fn pause(&mut self, business: &Path, root: &Path) -> Result<(), String> {
-        if let Some(session) = &self.session {
+        if let Some(session) = &mut self.session {
             session
                 .player
                 .send(json!(["set_property", "pause", true]))?;
-        } else {
-            self.checked_current(root)?;
+            // Keep the last acknowledged state until mpv supplies the actual
+            // stopped timestamp. A speculative "Paused" revision here can
+            // invalidate the very next click on a seek control.
+            session.pending_pause = Some((true, Instant::now()));
+            self.status = "Pausing…".into();
+            return Ok(());
         }
+        self.checked_current(root)?;
         self.playing = false;
         self.status = "Paused".into();
         self.save(business)
@@ -178,7 +201,11 @@ impl VideosState {
         let id = self.current.as_ref().ok_or("no active video")?;
         let position = state.checkpoint_position();
         let timeout = position.is_none() && session.started.elapsed() > Duration::from_secs(45);
-        if state.done.is_some() || timeout || state.error.is_some() {
+        let unresponsive = session.pending_pause.is_some_and(|(target, sent)| {
+            state.prop("pause").as_bool() != Some(target)
+                && sent.elapsed() > Duration::from_secs(10)
+        });
+        if state.done.is_some() || timeout || unresponsive || state.error.is_some() {
             let status = match state.done.as_deref() {
                 Some("eof") => {
                     self.positions.insert(id.clone(), 0.0);
@@ -186,6 +213,7 @@ impl VideosState {
                 }
                 Some("quit" | "stop") => "Stopped",
                 _ if timeout => "Video took too long to open",
+                _ if unresponsive => "No response from the media player. Try playing again.",
                 _ => "Playback failed. Check the file and the local media player.",
             };
             self.stop();
@@ -226,11 +254,17 @@ impl VideosState {
         let (Some(position), Some(paused)) = (position, state.prop("pause").as_bool()) else {
             return Ok(false);
         };
+        if session
+            .pending_pause
+            .is_some_and(|(target, _)| target != paused)
+        {
+            return Ok(false);
+        }
+        let acknowledged = session.pending_pause.take().is_some();
         let first_frame = std::mem::take(&mut session.awaiting_frame);
         let was_playing = self.playing;
         self.playing = !paused;
-        let mut changed =
-            first_frame || self.playing != was_playing || self.status == "Opening video…";
+        let mut changed = first_frame || acknowledged || self.playing != was_playing;
         if changed {
             self.status = if self.playing { "Playing" } else { "Paused" }.into();
         }
@@ -304,9 +338,12 @@ mod tests {
             v.playing && s.seconds() > 0.1 && s.prop("sub-text") == "Local text"
         });
         video.pause(&dir, &home).unwrap();
+        assert!(video.pausing());
+        assert!(video.playing, "queued pause is not an acknowledgement");
         wait_for(&mut video, &dir, |v, s| {
             !v.playing && s.prop("pause") == true
         });
+        assert!(!video.pausing());
         video.clear_subtitle(&dir).unwrap();
         wait_for(&mut video, &dir, |_, s| {
             s.tracks("sub") == "Off" && s.prop("sub-text").as_str().unwrap_or_default().is_empty()
