@@ -77,27 +77,40 @@ mod browser {
                 "Invalid benchmark window or duplicate start",
             ));
         }
-        let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
+        let shared = Arc::new((
+            Mutex::new(UiHostState {
+                generation: 1,
+                ..Default::default()
+            }),
+            Condvar::new(),
+        ));
         let state = RuneView::new(shared.clone(), Arc::new(Events));
         let frames = shared.clone();
         let mut spec = AppSpec::without_init("Cavetto Benchmark", (width, height), workload);
         spec.setup = Some(RuneView::setup);
-        let app = spec.with_state(state).on_frame_drawn(move |runtime| {
-            let end = now();
-            frame_drawn(runtime);
-            let Some(start) = START.take() else { return };
-            let (seq, revision, visible) = {
-                let host = frames.0.lock();
-                (
-                    host.frame_seq,
-                    host.painted_scene_rev,
-                    host.painted_bounds.len(),
-                )
-            };
-            if visible > 0 && revision > 0 {
-                js_on_frame_painted(seq, revision, end - start, visible);
-            }
-        });
+        spec.poll = Some(|state, _, tx| state.poll(tx));
+        let app = spec
+            .with_state(state)
+            .font_url("/Inter-Regular.ttf")
+            .font_url("/Inter-Medium.ttf")
+            .font_url("/Inter-SemiBold.ttf")
+            .on_frame_drawn(move |runtime| {
+                let end = now();
+                let before = frames.0.lock().frame_seq;
+                frame_drawn(runtime);
+                let Some(start) = START.take() else { return };
+                let (seq, revision, visible) = {
+                    let host = frames.0.lock();
+                    (
+                        host.frame_seq,
+                        host.painted_scene_rev,
+                        host.painted_bounds.len(),
+                    )
+                };
+                if seq > before && visible > 0 && revision > 0 {
+                    js_on_frame_painted(seq, revision, end - start, visible);
+                }
+            });
         PAGE.replace(Some(Rc::new(Benchmark {
             app: app.handle(),
             shared,
