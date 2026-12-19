@@ -1484,6 +1484,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     let mut context = DesktopContext {
         platform: "linux".into(),
         manager_available: true,
+        catalog_incomplete: true,
         control_available: false,
         provider_access_available: false,
         installed: selected,
@@ -1494,6 +1495,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     assert!(app.report_desktop_error(&mut runtime, "invalid\nnotice").is_err());
     app.set_desktop_context(&mut runtime, context.clone())?;
     assert_eq!(app.workspace_state(&runtime)["installed"], json!([]));
+    assert_eq!(app.workspace_state(&runtime)["catalogIncomplete"], false);
+    assert!(!DesktopContext::default().catalog_incomplete);
     let manage = json!({"action":"manage_apps"});
     let launch =
         |index: usize| json!({"action":"launch_installed","id":context.installed[index].id});
@@ -1536,6 +1539,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     let event = gesture(&app, "apps-launch-0", launch(0));
     assert!(app.apps_visible());
     let visible = app.workspace_state(&runtime);
+    assert_eq!(visible["catalogIncomplete"], true);
     assert_eq!(
         visible["installed"][0]["capabilities"],
         json!(["storage.app"])
@@ -1729,3 +1733,78 @@ fn a_new_shell_cannot_replace_live_workers_with_an_incomplete_home() -> Result<(
 }
 
 mod provider_access_tests;
+
+#[test]
+fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let article = app.articles[0].id.clone();
+    let lock = fs::File::create(root.join(".save.lock")).unwrap();
+    lock.lock().unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    send(
+        &mut app,
+        &mut runtime,
+        READER,
+        json!({"action":"collect","id":article}),
+    )?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"documents"}))?;
+    let task = app.active_task.as_ref().unwrap().0.clone();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    let activity = json!({"action":"workspace","section":"activity"});
+    send(&mut app, &mut runtime, SHELL, activity.clone())?;
+    let waiting = app.workspace_state(&runtime);
+    assert_eq!(waiting["tasks"][0]["phase"], "waiting");
+    assert_eq!(waiting["tasks"][0]["prepared"], 0);
+    assert!(waiting["latestSave"].is_null());
+    assert!(!waiting.to_string().contains(task.as_str()));
+    drop(lock);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.saving() {
+        assert!(Instant::now() < deadline);
+        app.poll(&mut runtime)?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let Some(Receipt::Saved {
+        file,
+        sha256,
+        bytes,
+    }) = app.receipt.clone()
+    else {
+        return Err("expected a verified receipt".into());
+    };
+    let saved = app.workspace_state(&runtime);
+    assert_eq!(saved["latestSave"], json!({"status":"saved","bytes":bytes}));
+    let last = &saved["tasks"][0];
+    assert_eq!(last["phase"], "saved");
+    assert_eq!(last["prepared"], bytes);
+    assert_eq!(last["bytes"], bytes);
+    for private in [&file, &sha256, &article] {
+        assert!(!saved.to_string().contains(private));
+    }
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    let files = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(files["receipt"]["file"], file);
+    assert_eq!(files["receipt"]["sha256"], sha256);
+    let hidden = app.workspace_state(&runtime);
+    assert!(hidden["latestSave"].is_null());
+    assert_eq!(hidden["tasks"], json!([]));
+    app.close(&mut runtime);
+    fs::write(root.join(&file), "changed by the user").unwrap();
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    send(&mut app, &mut runtime, SHELL, activity)?;
+    let reopened = app.workspace_state(&runtime);
+    assert_eq!(reopened["latestSave"], json!({"status":"unknown"}));
+    assert_eq!(reopened["tasks"][0]["phase"], "saved");
+    app.close(&mut runtime);
+    Ok(())
+}

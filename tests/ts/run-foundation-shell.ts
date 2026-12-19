@@ -212,7 +212,16 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   input("apps-search", "missing", 2);
   assert.ok(contains("No matching apps."));
   enter("apps", { managerAvailable: false, installed: [] });
+  assert.ok(created("apps-empty"));
   act("apps-manage", null);
+  navigate("activity");
+  enter("apps", { catalogIncomplete: true, installed: [] });
+  assert.ok(created("apps-incomplete") && !created("apps-empty"));
+  assert.ok(!contains("No additional apps installed."));
+  enter("apps", { catalogIncomplete: true, installed: [a] });
+  act("apps-launch-0", { action: "launch_installed", id: a.id });
+  enter("apps", { catalogIncomplete: false, installed: [] });
+  assert.ok(created("apps-empty"));
   const links = [
     { capability: "collect", caller: "feed-reader", provider: "staging-board", version: 1, allowed: true },
     { capability: "save", caller: "staging-board", provider: "file-manager", version: 1, allowed: false },
@@ -225,6 +234,13 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("provider-collect-revoke", null);
   act("provider-save-allow", null);
   grants(true);
+  act("builtin-info-reader", null);
+  assert.ok(created("builtin-details-reader") && contains("Running"));
+  assert.ok(contains("collect · Allowed") && !contains("save · Not allowed"));
+  act("builtin-info-board", null);
+  assert.ok(created("builtin-details-board") && contains("save · Not allowed") && contains("collect · Allowed"));
+  act("builtin-info-board", null);
+  assert.ok(contains("Details"));
   act("provider-collect-revoke", { action: "provider_access", change: "revoke", capability: "collect" });
   act("provider-save-allow", { action: "provider_access", change: "allow", capability: "save" });
   act("provider-save-confirm", null); // A request alone cannot render the privileged choice.
@@ -238,6 +254,20 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("provider-save-confirm", null);
   act("provider-collect-revoke", null);
   navigate("activity");
+  assert.ok(contains("Saved") && contains("1234 bytes") && created("activity-result-empty"));
+  const tasks = Array.from({ length: 9 }, (_, n) => ({
+    id: "save-" + n, phase: n === 8 ? "conflict" : "saved", bytes: n + 1,
+  }));
+  enter("activity", { tasks, latestSave: { status: "unknown" } });
+  assert.ok(contains("Check Files") && contains("9 tasks") && contains("1 / 2"));
+  assert.ok(!contains("Save · save-8"));
+  act("activity-next", null);
+  assert.ok(contains("2 / 2") && contains("Save · save-8") && contains("Name already in use"));
+  act("activity-filter", null);
+  assert.ok(contains("1 task") && !contains("Save · save-0"));
+  enter("activity", { latestSave: { status: "saved", bytes: 1234 } });
+  assert.ok(contains("Saved · 1234 bytes") && created("activity-no-issues"));
+  act("activity-filter", null);
   assert.ok(contains("Saved") && contains("1234 bytes"));
   act("apps-launch-0", null); // Removed surface must not keep a live listener.
   act("activity-open-files", { action: "files" });

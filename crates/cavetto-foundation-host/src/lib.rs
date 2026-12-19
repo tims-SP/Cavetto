@@ -1724,10 +1724,11 @@ impl Workspace {
             }
             self.last_task_rev = snap.revision;
             self.snapshot = Some(task_to_json(&snap));
-            if self.active != FILES && self.companion() != Some(FILES) {
-                return Ok(false);
-            }
-            return Ok(true);
+            return Ok(match self.dashboard.section {
+                workspace::Section::Activity => true,
+                workspace::Section::Home => self.active == FILES || self.companion() == Some(FILES),
+                _ => false,
+            });
         }
         let (_, rel_file) = self.active_task.take().unwrap();
         self.last_task_rev = snap.revision;

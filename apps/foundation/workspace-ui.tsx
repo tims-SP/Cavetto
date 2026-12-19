@@ -1,0 +1,90 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
+import { Heading, theme, type ShellNavigation, type Theme } from "./app.tsx";
+
+export const sections = [
+  { id: "home", label: "Home" },
+  { id: "apps", label: "Apps" },
+  { id: "activity", label: "Activity" },
+  { id: "control", label: "Control" },
+  { id: "settings", label: "Settings" },
+] as const;
+
+interface Installed {
+  id: string;
+  label: string;
+  version: number;
+  enabled: boolean;
+  publisher: string | null;
+  capabilities?: readonly string[];
+  digest?: string | null;
+}
+
+export interface Mounted {
+  name: string;
+  version: number;
+  bundled?: boolean;
+  generation?: string;
+  running: boolean;
+  visible?: boolean;
+}
+
+export interface Task {
+  id: string;
+  phase: string;
+  bytes?: number;
+  revision?: number;
+  prepared?: number;
+}
+
+export interface Connection {
+  capability: "collect" | "save";
+  version: number;
+  caller: string;
+  provider: string;
+  allowed: boolean;
+  confirming: boolean;
+}
+
+interface Projection {
+  section: (typeof sections)[number]["id"];
+  platform: string;
+  theme: Theme;
+  managerAvailable: boolean;
+  catalogIncomplete?: boolean;
+  controlAvailable: boolean;
+  installed: readonly Installed[];
+  access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
+  apps: readonly Mounted[];
+  tasks: readonly Task[] | null;
+  latestSave?: { status: string; bytes?: number } | null;
+  revision: number;
+  engine?: string;
+  prefsError?: boolean;
+}
+
+export interface ShellState extends ShellNavigation {
+  rail: boolean;
+  skin: string;
+  workspace?: Projection;
+}
+
+export interface PaneProps {
+  state: ShellState;
+  request: (action: string, data?: Record<string, unknown>) => void;
+}
+
+export function Box(props: { title: string; children?: unknown }) {
+  return (
+    <column minWidth={0} width="full" flexShrink={0} padding={14} gap={12} radius={12}
+      background={theme().surface} borderColor={theme().line} borderWidth={1}>
+      <Heading level={2}>{props.title}</Heading>
+      {props.children}
+    </column>
+  );
+}
+
+export function providerVersion(app: Mounted | undefined) {
+  if (!app) return "Unavailable";
+  if (app.version) return "Version " + app.version;
+  return app.bundled ? "Bundled" : "Development";
+}

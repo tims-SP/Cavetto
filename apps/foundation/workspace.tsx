@@ -2,7 +2,8 @@
 import { For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
-import { sections, WorkspaceSection, type PaneProps, type ShellState } from "./workspace-sections.tsx";
+import { WorkspaceSection } from "./workspace-sections.tsx";
+import { sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
   deck: boolean;

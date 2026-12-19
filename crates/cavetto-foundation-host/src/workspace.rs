@@ -2,10 +2,11 @@
 //! Shell projection and one-shot requests. Package handles, storage paths, task
 //! receipts and installation authority remain in their owning host or provider.
 use super::{
-    storage, Action, Core, HostEvent, Runtime, Status, Target, Workspace, APPS, FILES, HOME,
+    storage, Action, Core, HostEvent, Receipt, Runtime, Status, Target, Workspace, APPS, FILES, HOME,
     READER, SELECTED, SHELL, VIDEO,
 };
 use cavetto_core::app::{validate_declarations, validate_release};
+use cavetto_core::tasks::{SaveError, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -35,6 +36,8 @@ pub struct DesktopContext {
     pub platform: String,
     pub control_available: bool,
     pub manager_available: bool,
+    /// Some entries could not be read or verified. Only valid rows are exposed.
+    pub catalog_incomplete: bool,
     /// Set by a trusted host capable of distinguishing OS input from RPCs.
     pub provider_access_available: bool,
     pub installed: Vec<InstalledSummary>,
@@ -170,6 +173,38 @@ pub(super) fn initial_app(runtime: &Runtime, shell: Target, home: Target) -> Res
         return Err("Home is missing the workspace launchers".into());
     }
     Ok(HOME)
+}
+
+// The Shell receives a summary, never a task handle, file name, content hash
+// or diagnostic text. File receipts remain exclusively in the Files provider.
+fn task_summary(snapshot: &Snapshot) -> Value {
+    let phase = match &snapshot.status {
+        Status::Succeeded(_) => "saved",
+        Status::Cancelled => "cancelled",
+        Status::Failed(SaveError::Conflict) => "conflict",
+        Status::Failed(SaveError::UnknownOutcome) => "unknown",
+        Status::Failed(SaveError::Io) => "failed",
+        _ => super::task_phase_name(snapshot),
+    };
+    let id: String = snapshot.id.as_str().chars().take(8).collect();
+    json!({
+        "id": id,
+        "phase": phase,
+        "bytes": snapshot.total,
+        "prepared": snapshot.completed,
+        "revision": snapshot.revision,
+    })
+}
+
+fn result_summary(receipt: &Receipt) -> Value {
+    match receipt {
+        Receipt::Saved { bytes, .. } => json!({"status":"saved", "bytes":bytes}),
+        Receipt::Recovered { bytes, .. } => json!({"status":"recovered", "bytes":bytes}),
+        Receipt::Conflict { .. } => json!({"status":"conflict"}),
+        Receipt::Cancelled => json!({"status":"cancelled"}),
+        Receipt::Unknown => json!({"status":"unknown"}),
+        Receipt::Failed { .. } => json!({"status":"failed"}),
+    }
 }
 
 impl Workspace {
@@ -379,30 +414,27 @@ impl Workspace {
                 "visible": index == SHELL || (active && (index == self.active || companion == Some(index))),
             })
         }).collect();
-        let tasks = if self.dashboard.section == Section::Activity {
+        let activity = self.dashboard.section == Section::Activity;
+        let tasks = if activity {
             self.core
                 .tasks()
                 .history(&self.apps[&FILES].subject)
                 .ok()
                 .map(|history| {
                     history
-                        .into_iter()
+                        .iter()
                         .take(50)
-                        .map(|snapshot| {
-                            let phase = match &snapshot.status {
-                                Status::Succeeded(_) => "saved",
-                                Status::Cancelled => "cancelled",
-                                Status::Failed(_) => "failed",
-                                _ => super::task_phase_name(&snapshot),
-                            };
-                            let id: String = snapshot.id.as_str().chars().take(8).collect();
-                            json!({"id":id, "phase":phase, "bytes":snapshot.total})
-                        })
+                        .map(task_summary)
                         .collect::<Vec<_>>()
                 })
         } else {
             Some(Vec::new())
         };
+        let latest = self
+            .receipt
+            .as_ref()
+            .filter(|_| activity)
+            .map(result_summary);
         let access = self.apps_visible().then(|| self.provider_state());
         let context = &self.dashboard.context;
         let installed = if self.apps_visible() {
@@ -414,12 +446,14 @@ impl Workspace {
             "section": self.dashboard.section,
             "platform": if context.platform.is_empty() { std::env::consts::OS } else { &context.platform },
             "managerAvailable": context.manager_available,
+            "catalogIncomplete": self.apps_visible() && context.catalog_incomplete,
             "controlAvailable": context.control_available,
             "installed": installed,
             "access": access,
             "revision": self.scene.revision().saturating_add(1),
             "apps": apps,
             "tasks": tasks,
+            "latestSave": latest,
             "theme": self.dashboard.theme(),
             "prefsError": self.dashboard.prefs_error,
             "engine": runtime.engine_version(),
