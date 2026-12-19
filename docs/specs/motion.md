@@ -43,6 +43,14 @@
 | H13–H16 | 3D 卡片空间变换、模糊/玻璃材质、文本重排过渡、过渡中改窗口尺寸 | 透视深度与命中对齐、材质通道与渲染器契约、排版与呈现分离、环境重锚定 |
 | H17–H20 | 虚拟列表源元素卸载、并发新过渡打断旧过渡、多控制器共驱、减弱动态效果 | Proxy 生命周期、Session 抢占交接、统一图混合、保留语义导航结果 |
 
+### Rune 的实时共享过渡
+
+[SharedElement](../../packages/ui-kit/solid/motion.tsx#SharedElement) 两端须在同一根 Scene、同一代次内同时可见，分别使用唯一公开 ID，并声明相同的非空 `sharedId`。发起 `live_proxy` 后保留两个端点直到过渡完成。源与目标互换时继续使用相同的 `sessionId`，以继承上次的位置与速度。
+
+- [MotionDomain](../../crates/cavetto-motion/src/domain.rs::MotionDomain) 负责时间、弹簧、边界与中断。Rune 在完成绘制后记录真实布局。[实时代理](../../crates/cavetto-rune-host-renderer/src/shared_proxy.rs) 用当前源子树重新布局绘制，源内容变化随帧可见。副本不接收指针、焦点或键盘事件，原 Scene 保留输入所有权。根场景和代次变化会清除旧代理。
+- 代理不能复制其他挂载应用的内容。编辑器、滚动或虚拟列表、浮层、自定义绘制与原生表面不支持复制。同帧一个节点最多参与一次源内容复制。过渡中出现不受支持的内容、失去共享声明或端点冲突时，[拒绝该会话](../../crates/cavetto-motion/src/domain.rs::MotionDomain::reject_proxy)，留下 `MOTION_PROXY_UNSUPPORTED` 诊断和 `SessionEvicted` 轨迹。已有独立属性动画继续运行。未获布局的会话沿用一次捕获机会，超时或卸载后不会因迟到的帧恢复。
+- `render stats` 中的 `render_path.drawn_live_proxies` 只计上一帧实际可见的代理层。时钟返回的 `presentation.proxies` 用于检查求解结果，验收还要比对绘制、像素和点击归属。CPU 与 GPU 仍遵循 [Rune 的渲染路径约束](rune-backend.md)。资源代理、快照代理和独占输入交接尚未支持。
+
 ---
 
 ## 4. DevTools 动效观测与评估
