@@ -122,7 +122,8 @@ function Draft() {
   const [confirm, setConfirm] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
   return (
-    <column padding={20} gap={12} background={themes[theme].background} color={themes[theme].foreground}>
+    <column width="full" height="full" overflow="scroll" padding={20} gap={12}
+      background={themes[theme].background} color={themes[theme].foreground}>
       <Label>{editing() ? "编辑中" : "草稿"}</Label>
       <Textarea id="draft" theme={theme} name="草稿正文" value={text()} readOnly={locked()} height={132}
         onInput={setText} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} />
@@ -157,6 +158,51 @@ mount(Draft);
 对可能产生重复操作的异步提交，应用应在开始工作前记录进行中状态，在 finally 中复位。把这个状态传给 Button 的 loading 和可选的 loadingLabel。loading 期间按钮报告 busy 并停止触发 onClick。应用仍应在提交函数中检查同一个状态，防止其他入口重复提交。
 
 autoFocus 只指定新打开的模态弹层中的初始焦点。普通页面不会因此抢走焦点。弹层可分别设置 dismissOnEscape 和 dismissOnOutside。AlertDialog 默认不因外部点击而关闭。关闭两个途径时，必须提供可达的关闭控件。上述步骤是验收方法，各平台需单独记录结果。
+
+## 用键盘调整阅读偏好
+
+将 src/main.tsx 替换为下例。RadioGroup 和 Select 共享一个受控值，切换任一处都会更新另一处。value 在同一个选项组内需要唯一。Tabs 省略 value 时在组件内记录选中项。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount } from "@cavetto/sdk";
+import { Label, RadioGroup, Select, Slider, Tabs } from "@cavetto/sdk/ui";
+import { themes } from "@cavetto/sdk/tokens";
+
+function Preferences() {
+  const theme = "light";
+  const [layout, setLayout] = createSignal("page");
+  const [zoom, setZoom] = createSignal(1);
+  const options = [
+    { value: "line", label: "单栏" },
+    { value: "book", label: "双页", disabled: true },
+    { value: "page", label: "整页" },
+  ];
+  return (
+    <column width="full" height="full" overflow="scroll" padding={20} gap={12}
+      background={themes[theme].background} color={themes[theme].foreground}>
+      <Label>阅读布局</Label>
+      <RadioGroup id="layout" name="阅读布局" theme={theme}
+        options={options} value={layout()} onValueChange={setLayout} />
+      <Select id="picker" name="切换布局" theme={theme}
+        options={options} value={layout()} onValueChange={setLayout} />
+      <Label>正文字号倍率</Label>
+      <Slider id="zoom" name="正文字号倍率" theme={theme} min={0.8} max={1.55} step={0.1}
+        value={zoom()} onValueChange={setZoom} />
+      <Tabs id="section" name="预览" theme={theme} items={[
+        { value: "preview", label: "正文", content: <label id="preview" fontSize={16 * zoom()}>正文示例</label> },
+        { value: "notes", label: "注释", content: <Label>暂无注释</Label> },
+      ]} />
+    </column>
+  );
+}
+
+mount(Preferences);
+~~~
+
+用 Tab 进入单选组，焦点应停在“整页”。按向上键应跳过停用的“双页”，选中“单栏”。再按 Tab 和 Enter 打开选项列表。上下键只移动焦点，Esc 保留原值，Enter 提交选择并返回触发器。
+
+拖动滑块时先预览位置，松开后更新正文，取消拖动保留原值。轨道有焦点时，方向键逐步调整，Home 和 End 到达两端。按钮可以执行相同的增减操作，达到边界后对应按钮停用。最后一个间隔可以小于 step，本例中从 1.5 调到 1.55 即达最大值。范围上下限必须为有限数值，max 大于 min，step 必须为正数且能改变端点值。无效配置会显示错误。继续按 Tab 进入选项卡，左右键切换正文和注释。
 
 ## 产物边界
 

@@ -89,6 +89,7 @@ type StorageCall = (capability: string, action: string, payload: string) => unkn
 async function run(bundle: string, call?: StorageCall, expected = "note-input") {
   const ops: unknown[][] = [];
   const ids = new Map<string, number>();
+  const instances = new Map<string, Set<number>>();
   const props = new Map<number, Map<string, unknown>>();
   const host = vm.createContext({
     console, queueMicrotask, setTimeout, clearTimeout, performance,
@@ -98,7 +99,11 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
         ops.push(op);
         const [kind, id, name, value] = op;
         if (kind === "attr") {
-          if (name === "id") ids.set(value, id);
+          if (name === "id") {
+            ids.set(value, id);
+            if (!instances.has(value)) instances.set(value, new Set());
+            instances.get(value)?.add(id);
+          }
           if (!props.has(id)) props.set(id, new Map());
           props.get(id)?.set(name, value);
         }
@@ -128,14 +133,17 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
     assert.equal(host.__cavettoReadDevOwnership, undefined);
   }
   return {
+    instanceCount(publicId: string) {
+      return instances.get(publicId)?.size ?? 0;
+    },
     attribute(publicId: string, key: string) {
       const id = ids.get(publicId);
       assert(id, "Expected control " + publicId);
       return props.get(id)?.get(key);
     },
-    async dispatch(publicId: string, eventType: string) {
+    async dispatch(publicId: string, eventType: string, value?: unknown) {
       ops.length = 0;
-      host.__cavettoDispatchEvent({ publicId, eventType });
+      host.__cavettoDispatchEvent({ publicId, eventType, value });
       await settle();
     },
     hasText(text: string) {
@@ -221,6 +229,8 @@ try {
   assert(example, "Published SDK must include the public TSX example");
   const interactions = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][1]?.[1];
   assert(interactions, "Published SDK must include the interactive draft editor");
+  const preferences = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][2]?.[1];
+  assert(preferences, "Published SDK must include the preferences example");
   npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
   assert.equal(fs.readFileSync(main, "utf8"), source);
 
@@ -311,12 +321,64 @@ try {
   assert.equal(dark.attribute("confirm", "color"), dark.attribute("draft", "color"));
   assert.notEqual(dark.attribute("confirm", "background"), draft.attribute("confirm", "background"));
 
+  fs.writeFileSync(main, preferences);
+  npm(project, buildDebug);
+  const choices = await run(debug, undefined, "layout");
+  assert.equal(choices.attribute("layout", "role"), "radiogroup");
+  assert.equal(choices.attribute("layout-page", "checked"), true);
+  assert.equal(choices.attribute("layout-book", "disabled"), true);
+  await choices.click("layout-book");
+  assert.equal(choices.attribute("layout-page", "checked"), true);
+  await choices.click("layout-line");
+  assert.equal(choices.attribute("layout-page", "checked"), false);
+  assert.equal(choices.attribute("layout-line", "checked"), true);
+  assert.equal(choices.attribute("picker-trigger", "expanded"), false);
+  await choices.click("picker-trigger");
+  assert.equal(choices.attribute("picker-trigger", "expanded"), true);
+  assert.equal(choices.attribute("picker-listbox", "role"), "listbox");
+  assert.equal(choices.attribute("picker-option-page", "role"), "option");
+  assert.equal(choices.attribute("picker-option-line", "selected"), true);
+  await choices.click("picker-option-book");
+  assert.equal(choices.attribute("picker-trigger", "expanded"), true);
+  await choices.dispatch("picker-listbox", "dismiss");
+  assert.equal(choices.attribute("picker-trigger", "expanded"), false);
+  assert.equal(choices.attribute("layout-line", "checked"), true);
+  await choices.click("picker-trigger");
+  await choices.click("picker-option-page");
+  assert.equal(choices.attribute("picker-trigger", "expanded"), false);
+  assert.equal(choices.attribute("layout-page", "checked"), true);
+  assert.equal(choices.attribute("zoom", "role"), "slider");
+  assert.equal(choices.attribute("zoom", "value"), 1);
+  await choices.click("zoom-inc");
+  assert.equal(choices.attribute("zoom", "value"), 1.1);
+  await choices.dispatch("zoom", "change", 1.55);
+  assert.equal(choices.attribute("zoom", "value"), 1.55);
+  assert.equal(choices.attribute("zoom-inc", "disabled"), true);
+  await choices.click("zoom-dec");
+  assert.equal(choices.attribute("zoom", "value"), 1.5);
+  assert.equal(choices.attribute("preview", "fontSize"), 24);
+  for (const bad of [null, "1.2", 4, -4, Number.NaN]) {
+    await choices.dispatch("zoom", "change", bad);
+    assert.equal(choices.attribute("zoom", "value"), 1.5);
+  }
+  await choices.dispatch("zoom", "change", 0.8);
+  assert.equal(choices.attribute("zoom-dec", "disabled"), true);
+  assert.equal(choices.attribute("section-preview", "selected"), true);
+  await choices.click("section-notes");
+  assert.equal(choices.attribute("section-notes", "selected"), true);
+  assert.equal(choices.attribute("section-preview", "selected"), false);
+  await choices.click("section-preview");
+  await choices.dispatch("zoom", "change", 1);
+  assert.equal(choices.attribute("section-preview", "selected"), true);
+  assert.equal(choices.attribute("preview", "fontSize"), 16);
+  assert.equal(choices.instanceCount("preview"), 1, "Do not recreate panel JSX while reading Tabs.items");
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
-  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft interaction guide");
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft and preferences guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

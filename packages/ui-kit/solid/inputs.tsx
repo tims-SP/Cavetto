@@ -1,5 +1,6 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { resolveTheme, themes, scales } from "../tokens.js";
+import { Button } from "./base.jsx";
 import type { ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
@@ -16,17 +17,19 @@ interface CheckProps extends BaseProps, ControlProps {
   testId?: string | undefined; label?: unknown; checked?: boolean | undefined;
   onCheckedChange?: ((checked: boolean) => void) | undefined;
 }
-interface RadioOption { value: string; label: string; }
-interface RadioGroupProps { id?: string | undefined; options?: RadioOption[] | undefined; value?: string | undefined; onValueChange?: ((value: string) => void) | undefined; }
-interface SliderProps {
+interface RadioOption { value: string; label: string; disabled?: boolean | undefined; }
+interface ChoiceProps {
+  id?: string | undefined; name?: string | undefined; theme?: string | undefined; disabled?: boolean | undefined;
+  value?: string | undefined; onValueChange?: ((value: string) => void) | undefined;
+}
+interface RadioGroupProps extends ChoiceProps { options?: RadioOption[] | undefined; }
+interface SliderProps extends ControlProps {
   id?: string | undefined; min?: number | string | undefined; max?: number | string | undefined;
   value?: number | string | undefined; step?: number | undefined; theme?: string | undefined;
   onValueChange?: ((value: number) => void) | undefined;
 }
-interface ToggleProps extends BaseProps { label?: unknown; pressed?: boolean | undefined; onPressedChange?: ((pressed: boolean) => void) | undefined; }
-interface ToggleItem { value: string; label: string; }
-interface ToggleGroupProps { id?: string | undefined; items?: ToggleItem[] | undefined; value?: string | undefined; onValueChange?: ((value: string) => void) | undefined; }
-interface NativeSelectProps { id?: string | undefined; options?: RadioOption[] | undefined; value?: string | undefined; onValueChange?: ((value: string) => void) | undefined; }
+interface ToggleProps extends BaseProps, ControlProps { label?: unknown; pressed?: boolean | undefined; onPressedChange?: ((pressed: boolean) => void) | undefined; }
+interface ToggleGroupProps extends ChoiceProps { items?: RadioOption[] | undefined; }
 interface InputOTPProps { id?: string | undefined; value?: string | undefined; placeholder?: string | undefined; maxLength?: number | undefined; onChange?: ((value: string) => void) | undefined; }
 
 /** UI Kit primitive for the `Label` component. */
@@ -180,103 +183,140 @@ export function Switch(props: CheckProps) {
   );
 }
 
+/** One mutually exclusive choice. The host owns arrow keys and the group's Tab stop. */
+function Choices(props: RadioGroupProps) {
+  const [local, setLocal] = createSignal<string>();
+  const value = () => props.value ?? local();
+  return (
+    <For each={props.options ?? []}>
+      {(option: RadioOption) => {
+        const selected = () => value() === option.value;
+        return (
+          <Button id={props.id ? `${props.id}-${option.value}` : undefined}
+            theme={props.theme} role="radio" name={option.label} size="sm"
+            checked={selected()} selected={selected()} disabled={props.disabled || option.disabled}
+            variant={selected() ? "default" : "secondary"}
+            onClick={() => {
+              if (selected()) return;
+              if (props.value === undefined) setLocal(option.value);
+              props.onValueChange?.(option.value);
+            }}>
+            {(selected() ? "● " : "○ ") + option.label}
+          </Button>
+        );
+      }}
+    </For>
+  );
+}
+
 /** UI Kit primitive for the `RadioGroup` component. */
 export function RadioGroup(props: RadioGroupProps) {
-  const options = () => props.options || [];
   return (
-    <column id={props.id} role="radiogroup" gap={4}>
-      <For each={options()}>
-        {(opt: RadioOption) => (
-          <button
-            id={props.id ? `${props.id}-${opt.value}` : undefined}
-            role="radio"
-            selected={props.value === opt.value}
-            onClick={() => props.onValueChange?.(opt.value)}
-          >
-            {(props.value === opt.value ? "(o) " : "( ) ") + opt.label}
-          </button>
-        )}
-      </For>
+    <column id={props.id} role="radiogroup" name={props.name} gap={4}>
+      <Choices {...props} />
     </column>
   );
 }
 
-/** UI Kit primitive for the `Slider` component. */
+function numeric(value: string | number): number {
+  if (typeof value === "string" && !value.trim()) return Number.NaN;
+  return Number(value);
+}
+
+function decimalPlaces(value: number) {
+  const [digits, exponent] = String(value).split("e");
+  return Math.max(0, (digits?.split(".")[1]?.length ?? 0) - Number(exponent ?? 0));
+}
+
+/** A controlled numeric track. Changing the preview during a drag is local to the host. */
 export function Slider(props: SliderProps) {
-  const min = () => Number(props.min ?? 0);
-  const max = () => Number(props.max ?? 100);
-  const val = createMemo(() => Math.max(min(), Math.min(max(), Number(props.value ?? 50))));
-  const pct = createMemo(() => Math.max(0, Math.min(100, ((val() - min()) / Math.max(1, max() - min())) * 100)));
-  const step = () => props.step ?? 5;
-  const t = createMemo(() => resolveTheme(props.theme));
+  const [local, setLocal] = createSignal(50);
+  const colors = () => resolveTheme(props.theme);
+  const range = createMemo(() => {
+    const min = numeric(props.min ?? 0);
+    const max = numeric(props.max ?? 100);
+    const step = props.step ?? 5;
+    const value = numeric(props.value ?? local());
+    const valid = [min, max, step, value, max - min].every(Number.isFinite)
+      && min < max && step > 0 && min + step > min && max - step < max;
+    const digits = Math.max(decimalPlaces(min), decimalPlaces(max), decimalPlaces(step));
+    const scale = digits <= 15 ? 10 ** digits : 0;
+    return { min, max, step, valid, scale, value: Math.max(min, Math.min(max, value)) };
+  });
+  const disabled = () => !!props.disabled || (props.value !== undefined && !props.onValueChange);
+  function commit(next: unknown) {
+    const { min, max, valid, value } = range();
+    if (!valid || disabled() || typeof next !== "number" || !Number.isFinite(next)
+        || next < min || next > max || next === value) return;
+    if (props.value === undefined) setLocal(next);
+    props.onValueChange?.(next);
+  }
+  function adjust(direction: 1 | -1) {
+    const { min, max, step, scale, value } = range();
+    // Step to the next grid point in this direction. Keep max reachable
+    // even if the last interval is shorter than a full step.
+    const quotient = (value - min) / step;
+    const rounded = Math.round(quotient);
+    const index = Math.abs(quotient - rounded) <= Number.EPSILON * Math.max(1, Math.abs(quotient)) * 2
+      ? rounded : direction > 0 ? Math.floor(quotient) : Math.ceil(quotient);
+    let next = min + (index + direction) * step;
+    if (scale && Math.abs(next * scale) <= Number.MAX_SAFE_INTEGER) next = Math.round(next * scale) / scale;
+    commit(Math.min(max, Math.max(min, next)));
+  }
   return (
-    <row id={props.id} role="slider" value={val()} gap={8} align="center">
-      <button id={props.id ? `${props.id}-dec` : undefined} onClick={() => props.onValueChange?.(Math.max(min(), val() - step()))}>-</button>
-      <row width={120} height={14} align="center" position="relative">
-        <panel width={120} height={6} radius={9999} background={t().secondary} overflow="hidden">
-          <panel width={Math.max(4, Math.round(pct() * 1.2))} height={6} radius={9999} background={t().primary} />
-        </panel>
-        <panel
-          position="absolute"
-          left={Math.max(0, Math.min(108, Math.round(pct() * 1.08)))}
-          top={1}
-          width={12}
-          height={12}
-          radius={9999}
-          background={t().foreground}
-          borderColor={t().primary}
-          borderWidth={2}
-        />
+    <Show when={range().valid} fallback={
+      <label id={props.id} role="alert" invalid={true} color={colors().errorText}>Invalid slider range</label>
+    }>
+      <row gap={8} align="center" flexWrap={true}>
+        <Button id={props.id ? `${props.id}-dec` : undefined} variant="secondary" size="sm" theme={props.theme}
+          name={props.name ? `Decrease ${props.name}` : "Decrease"} label="−"
+          disabled={disabled() || range().value <= range().min} onClick={() => adjust(-1)} />
+        <row id={props.id} role="slider" name={props.name} description={props.description} theme={props.theme}
+          color={colors().primary} value={range().value} min={range().min} max={range().max} step={range().step}
+          width={120} height={32} align="center" disabled={disabled()}
+          focusable={props.focusable} autoFocus={props.autoFocus} tabIndex={props.tabIndex}
+          onFocus={props.onFocus} onBlur={props.onBlur} onChange={(ev: { value?: unknown }) => commit(ev.value)} />
+        <label>{String(range().value)}</label>
+        <Button id={props.id ? `${props.id}-inc` : undefined} variant="secondary" size="sm" theme={props.theme}
+          name={props.name ? `Increase ${props.name}` : "Increase"} label="+"
+          disabled={disabled() || range().value >= range().max} onClick={() => adjust(1)} />
       </row>
-      <label>{`${val()}`}</label>
-      <button id={props.id ? `${props.id}-inc` : undefined} onClick={() => props.onValueChange?.(Math.min(max(), val() + step()))}>+</button>
-    </row>
+    </Show>
   );
 }
 
 /** UI Kit primitive for the `Toggle` component. */
 export function Toggle(props: ToggleProps) {
+  const [local, setLocal] = createSignal(false);
+  const pressed = () => props.pressed ?? local();
   return (
-    <button
-      id={props.id}
-      role="button"
-      selected={!!props.pressed}
-      variant={props.pressed ? "default" : "outline"}
-      onClick={() => props.onPressedChange?.(!props.pressed)}
+    <Button {...props}
+      selected={pressed()} variant={pressed() ? "default" : "secondary"}
+      onClick={() => {
+        const next = !pressed();
+        if (props.pressed === undefined) setLocal(next);
+        props.onPressedChange?.(next);
+      }}
     >
       {props.children ?? props.label}
-    </button>
+    </Button>
   );
 }
 
 /** UI Kit primitive for the `ToggleGroup` component. */
 export function ToggleGroup(props: ToggleGroupProps) {
-  const items = () => props.items || [];
   return (
-    <row id={props.id} role="group" gap={4}>
-      <For each={items()}>
-        {(it: ToggleItem) => (
-          <Toggle pressed={props.value === it.value} onPressedChange={() => props.onValueChange?.(it.value)}>
-            {it.label}
-          </Toggle>
-        )}
-      </For>
+    <row id={props.id} name={props.name} role="radiogroup" gap={4} flexWrap={true}>
+      <Choices {...props} options={props.items} />
     </row>
   );
 }
 
 /** UI Kit primitive for the `NativeSelect` component. */
-export function NativeSelect(props: NativeSelectProps) {
-  const options = () => props.options || [];
+export function NativeSelect(props: RadioGroupProps) {
   return (
-    <row id={props.id} role="combobox" gap={4}>
-      <For each={options()}>
-        {(opt: RadioOption) => (
-          <button selected={props.value === opt.value} onClick={() => props.onValueChange?.(opt.value)}>
-            {opt.label}
-          </button>
-        )}
-      </For>
+    <row id={props.id} name={props.name} role="radiogroup" gap={4} flexWrap={true}>
+      <Choices {...props} />
     </row>
   );
 }

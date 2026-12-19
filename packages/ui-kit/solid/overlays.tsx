@@ -54,6 +54,7 @@ interface MenuItem {
 }
 
 interface DropdownMenuProps extends PopoverProps {
+  role?: "menu" | "listbox";
   items?: MenuItem[] | undefined;
 }
 
@@ -168,7 +169,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       {props.trigger}
       <OverlaySurface
         id={props.id} theme={props.theme} scope="menu" anchorRef={props.anchorRef}
-        role="menu"
+        role={props.role ?? "menu"}
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >

@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { mount, storage } from "@cavetto/sdk";
 import { Button, Card, Input, Label } from "@cavetto/sdk/ui";
+import { themes } from "@cavetto/sdk/tokens";
 import app from "../cavetto.json";
 
 function Notes() {
@@ -24,11 +25,12 @@ function Notes() {
   }
 
   return (
-    <column id="notes" padding={20} gap={12}>
-      <Card title={app.name} description="Save a short note on this device.">
-        <Input id="note-input" name="Note" value={text()} placeholder="Write a note" onInput={edit} />
-        <row gap={12} align="center">
-          <Button id="save-note" label="Save" disabled={!readable} onClick={save} />
+    <column id="notes" width="full" height="full" overflow="scroll" padding={20} gap={12}
+      background={themes.dark.background} color={themes.dark.foreground}>
+      <Card theme="dark" title={app.name} description="Save a short note on this device.">
+        <Input id="note-input" theme="dark" name="Note" value={text()} placeholder="Write a note" onInput={edit} />
+        <row gap={12} align="center" flexWrap={true}>
+          <Button id="save-note" theme="dark" label="Save" disabled={!readable} onClick={save} />
           <Label id="note-status">{status()}</Label>
         </row>
       </Card>

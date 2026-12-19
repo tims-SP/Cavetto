@@ -8,7 +8,10 @@ import type { ControlProps } from "./control";
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
   testId?: string; label?: unknown; variant?: ButtonVariant; size?: ButtonSize;
-  role?: "button" | "menuitem";
+  role?: "button" | "menuitem" | "option" | "radio" | "tab";
+  selected?: boolean | undefined;
+  checked?: boolean | undefined;
+  expanded?: boolean | undefined;
   loading?: boolean; loadingLabel?: string; onClick?: (ev: unknown) => void;
 }
 interface BadgeProps extends BaseProps { theme?: string; variant?: "default" | "secondary" | "destructive"; label?: unknown; }
@@ -36,6 +39,11 @@ export function Button(props: ButtonProps) {
       id={props.id}
       testId={props.testId}
       role={props.role ?? "button"}
+      selected={props.selected}
+      checked={props.checked}
+      expanded={props.expanded}
+      minWidth={24}
+      minHeight={24}
       label={props.label}
       name={props.name}
       theme={props.theme}

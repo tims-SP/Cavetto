@@ -69,7 +69,7 @@
     { "name": "Sheet", "group": "overlays", "primitives": ["overlay_scope", "column"] },
     { "name": "Sidebar", "group": "data_content", "primitives": ["column"] },
     { "name": "Skeleton", "group": "base", "primitives": ["panel"] },
-    { "name": "Slider", "group": "inputs", "primitives": ["row", "panel", "button", "label"] },
+    { "name": "Slider", "group": "inputs", "primitives": ["row", "button", "label"] },
     { "name": "Spinner", "group": "base", "primitives": ["row", "panel", "label"] },
     { "name": "SplitPane", "group": "desktop", "primitives": ["panel", "row", "divider", "button"] },
     { "name": "StatusBar", "group": "desktop", "primitives": ["row", "label"] },
