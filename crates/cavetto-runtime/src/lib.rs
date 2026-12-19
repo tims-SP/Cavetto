@@ -2423,6 +2423,7 @@ impl CavettoRuntime {
                 let target_desc = self.host.target_descriptor();
                 let inv = TargetCapabilityInventory::build(
                     target_desc.platform(),
+                    self.host.ui_backend_name(),
                     target_desc,
                     self.host.hmr_supported(),
                     self.host.live_capabilities(),
@@ -3674,17 +3675,18 @@ impl CavettoRuntime {
                 let seg_max = p.get("segmentMaxEntries").and_then(Value::as_u64).unwrap_or(64) as usize;
                 let td = self.host.target_descriptor();
                 let mut meta = p.get("manifest").cloned().unwrap_or_else(|| json!({}));
-                if let Some(obj) = meta.as_object_mut() {
-                    obj.entry("framework").or_insert(json!(td.framework));
-                    obj.entry("build_profile").or_insert(json!(td.build_profile));
-                    for key in ["engine", "engine_version", "execution_mode"] {
-                        obj.remove(key);
-                    }
-                    if let Value::Object(identity) = json!(td.engine) {
-                        obj.extend(identity);
-                    }
-                    obj.entry("active_interventions").or_insert(json!(self.intervention.active_intervention_ids(&s.session_id)));
+                let obj = meta.as_object_mut().ok_or((
+                    "INVALID_ARGUMENT", "recording manifest must be an object".into(), false,
+                ))?;
+                // The connected host owns target identity. A client may add
+                // notes, but must not forge the recorded execution environment.
+                obj.insert("framework".into(), json!(td.framework));
+                obj.insert("build_profile".into(), json!(td.build_profile));
+                obj.insert("backend".into(), json!(self.host.ui_backend_name()));
+                if let Value::Object(identity) = json!(td.engine) {
+                    obj.extend(identity);
                 }
+                obj.insert("active_interventions".into(), json!(self.intervention.active_intervention_ids(&s.session_id)));
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let rec = self.recording.start_recording(
                     &ctx,
@@ -4781,6 +4783,8 @@ impl CavettoRuntime {
                         "os": platform,
                         "arch": if desc.is_web() { "wasm32" } else { std::env::consts::ARCH },
                         "engine": desc.engine.name(),
+                        "executionMode": desc.engine.execution_mode(),
+                        "backend": self.host.ui_backend_name(),
                         "framework": desc.framework,
                         "buildProfile": desc.build_profile,
                         "sourceReload": live.source_reload,
@@ -5925,6 +5929,8 @@ mod tests {
         let matrix = call("platform.matrix", json!({}));
         let active = &matrix["data"]["activeTarget"];
         assert_eq!(active["engine"], "spidermonkey");
+        assert_eq!(active["backend"], target["backend"]);
+        assert_eq!(active["executionMode"], target["execution_mode"]);
         assert_eq!(active["freshVmReplay"], true);
         assert_eq!(active["l0_l4_tiers"]["L2_eval_hooks_fakes"], true);
         assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
@@ -6588,9 +6594,16 @@ mod tests {
             principal_id: "rec-agent".into(),
             lease_epoch: Some(epoch),
             method: "record.start".into(),
-            params: json!({ "appId": "settings-redux", "artifactDigest": "rev-rec-1" }),
+            params: json!({ "appId": "settings-redux", "artifactDigest": "rev-rec-1",
+                "manifest": { "backend": "forged", "execution_mode": "forged", "framework": "forged" }
+            }),
         });
         assert_eq!(started["ok"], true);
+        let meta = &started["data"]["recording"]["manifest"];
+        let observed = rt.observed_target();
+        for field in ["backend", "execution_mode", "framework", "engine", "build_profile"] {
+            assert_eq!(meta[field], observed[field]);
+        }
         let rec_id = started["data"]["recording"]["recording_id"].as_str().unwrap().to_string();
 
         // Capture multiple boundary families: HostInput, LogicalClock, TestControl, AsyncCompletion
@@ -6910,6 +6923,8 @@ mod tests {
             assert_eq!(inventory["target_os"], platform);
             assert_eq!(active["os"], platform);
             assert_eq!(active["engine"], inventory["engine"]);
+            assert_eq!(active["backend"], inventory["backend"]);
+            assert_eq!(active["executionMode"], inventory["execution_mode"]);
             assert_eq!(active["buildProfile"], inventory["build_profile"]);
             assert_eq!(active["arch"], if web { "wasm32" } else { std::env::consts::ARCH });
             assert_eq!(active["l0_l4_tiers"]["L1_typed_intervention"], false);

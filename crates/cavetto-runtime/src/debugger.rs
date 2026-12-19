@@ -23,6 +23,12 @@ pub enum EngineIdentity {
 }
 
 impl EngineIdentity {
+    pub(crate) fn execution_mode(&self) -> &str {
+        match self {
+            Self::SpiderMonkey { execution_mode, .. } => execution_mode,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::SpiderMonkey { .. } => "spidermonkey",
