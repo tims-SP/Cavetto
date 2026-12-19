@@ -1,0 +1,35 @@
+[package]
+name = "cavetto-rune-host-renderer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[package.metadata.cavetto]
+layer = "L4-adapter"
+owner_domain = "DOM-SCN"
+component = "CMP-HOST-RENDERER"
+role = "Scene 到 Rune 的渲染适配、真实输入路由、帧观测和截图"
+specs = ["docs/specs/scene-and-host.md", "docs/specs/rune-backend.md", "docs/product/features/FTR-TST-009-visual-regression-testing.md"]
+contracts = ["CTR-HOST-CONTRACT-0.1", "CTR-GCP-EVENT-0.1", "CTR-UI-BACKEND-ARCH", "CTR-RUNE-UPSTREAM-PLAN", "CTR-VISUAL-TESTING-0.1"]
+concepts = ["CON-HOST-EVENT-BRIDGE", "CON-RUNE-HOST-RENDERER", "CON-RUNE-COMPOSITOR", "CON-VISUAL-TESTING"]
+
+[dependencies]
+rune.workspace = true
+cavetto-motion = { path = "../cavetto-motion" }
+cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
+cavetto-platform-core = { path = "../cavetto-platform-core" }
+parking_lot = "0.12"
+async-channel = "2"
+serde_json = "1"
+web-time = "1"
+base64 = "0.22"
+unicode-segmentation = "1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+futures-lite = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+log = "0.4"
+
+[lints]
+workspace = true

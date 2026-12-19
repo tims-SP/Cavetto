@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 layer = "L6-dev-composition"
 owner_domain = "DOM-SCN"
 component = "CMP-HOST-RENDERER"
-role = "桌面与 iOS 共用的宿主组装入口（接线 SM、GPUI 与 DevTools）"
+role = "桌面与 iOS 共用的宿主组装入口（接线 SM、Rune 与 DevTools）"
 
 specs = ["docs/specs/dev-runtime-control-plane.md", "docs/specs/scene-and-host.md"]
 contracts = ["CTR-HOST-CONTRACT-0.1", "CTR-DEV-RUNTIME-DESIGN"]
@@ -39,7 +39,7 @@ clap = { version = "4.4", features = ["derive", "env"] }
 cavetto-runtime = { path = "../cavetto-runtime" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
-cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
+cavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }
 cavetto-foundation = { package = "cavetto-foundation-host", path = "../cavetto-foundation-host", optional = true }
 cavetto-spidermonkey = { path = "../cavetto-spidermonkey", features = ["devtools"], optional = true }
 cavetto-motion = { path = "../cavetto-motion" }
@@ -52,24 +52,11 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
-cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer", features = ["headless-capture"] }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway", features = ["linux-secret-service", "linux-file-portal"] }
 
 [dev-dependencies]
 cavetto-foundation-app = { package = "cavetto-foundation", path = "../../apps/foundation" }
-
-[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dev-dependencies]
-gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }
-gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["x11", "wayland"] }
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["font-kit"] }
 
 [lints]
 workspace = true

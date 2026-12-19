@@ -1,5 +1,5 @@
-//! Backend-neutral UI Host contract shared across Core, Dev Host, GPUI Desktop/Mobile Host Renderer,
-//! and GPUI Web Host (`wasm32-unknown-unknown`). Zero dependency on any concrete UI engine (`gpui`, etc.).
+//! Backend-neutral UI contract shared by Core, the development host and every platform.
+//! No concrete window, drawing or platform type crosses this boundary.
 
 use crate::contract::{extract_public_id, BoundsRect, EventPhase, HostEvent};
 use crate::Scene;
@@ -300,6 +300,23 @@ impl UiHostState {
     }
 }
 
+/// Produce the next safe JS integer for an edit sent by framework.invoke.
+/// A logical ancestor must never inherit a descendant's local editor epoch.
+///
+/// # Errors
+/// Returns an error if the target is stale or the current counter is invalid.
+pub fn next_input_epoch(scene: &Scene, target: u64) -> Result<u64, String> {
+    let node = scene.node(target).ok_or("input target is no longer mounted")?;
+    let epoch = match node.attrs.get("inputEpoch") {
+        None => 0,
+        Some(value) => value.as_u64().ok_or("invalid input epoch")?,
+    };
+    if epoch >= (1_u64 << 53) - 1 {
+        return Err("input epoch exceeds the JS safe integer range".into());
+    }
+    Ok(epoch + 1)
+}
+
 /// Computes Target + Bubble propagation chain (`HostEvent` list) from a `Scene`.
 #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn build_dispatch_chain(
@@ -437,7 +454,7 @@ pub trait UiEventSink: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// Backend-neutral UI Surface/Window/Capture host contract implemented by `GpuiUiBackend`
+/// Backend-neutral UI Surface/Window/Capture host contract implemented by `RuneUiBackend`
 /// (and replaceable by alternative backends without changing `cavetto-core` or `cavetto-dev-host`).
 pub trait UiBackendHost: Send + Sync {
     fn identity(&self) -> UiBackendIdentity;
@@ -463,7 +480,7 @@ pub trait UiBackendHost: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// Minimal no-window backend used by unit/runtime tests that exercise worker logic without GPUI.
+/// Minimal no-window backend used by unit/runtime tests that exercise worker logic without a renderer.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NullUiBackend;
 
@@ -512,6 +529,18 @@ impl UiBackendHost for NullUiBackend {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn framework_edit_epochs_advance_and_reject_an_unsafe_js_number() {
+        let mut scene = Scene::default();
+        scene.apply_batch(&[json!(["create", 1, "element", "input", ""])]).unwrap();
+        assert_eq!(next_input_epoch(&scene, 1), Ok(1));
+        scene.apply_batch(&[json!(["attr", 1, "inputEpoch", 12])]).unwrap();
+        assert_eq!(next_input_epoch(&scene, 1), Ok(13));
+        scene.apply_batch(&[json!(["attr", 1, "inputEpoch", (1_u64 << 53) - 1])]).unwrap();
+        assert!(next_input_epoch(&scene, 1).is_err());
+        assert!(next_input_epoch(&scene, 99).is_err());
+    }
 
     #[test]
     fn workspace_confirmation_needs_the_painted_home_and_live_launchers() {

@@ -1,0 +1,422 @@
+//! Spec: docs/specs/rune-backend.md (FTR-SCN-005).
+//! Consume immutable Scene motion journals. Only Cavetto owns sampling and
+//! deterministic time; the window supplies frames and geometry.
+use cavetto_motion::{ClockMode, MotionDomain, MotionPropertyChannel, MotionValue};
+use cavetto_scene_mutation::contract::{
+    BoxShadowSpec, LayoutProps, LengthValue, LinearGradientSpec, LinearGradientStopSpec, MotionOp,
+    RgbaColor, Transform2DSpec, VisualProps,
+};
+use cavetto_scene_mutation::{MotionGap, Scene, SceneNode, SceneProducer};
+use std::collections::BTreeMap;
+use web_time::Instant;
+
+struct ProviderMotion {
+    producer: SceneProducer,
+    seq: u64,
+    visible: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Stream {
+    motion_root: Option<SceneProducer>,
+    last_scene_revision: u64,
+    last_motion_seq: u64,
+    provider_motion: BTreeMap<u16, ProviderMotion>,
+    pub(super) motion_gap_count: u64,
+    last_motion_gap: Option<MotionGap>,
+    overrides: BTreeMap<String, Vec<(MotionPropertyChannel, MotionValue)>>,
+}
+
+impl Stream {
+    pub(super) fn sample(
+        &mut self,
+        domain: &mut MotionDomain,
+        scene: &Scene,
+        epoch: Instant,
+        changed: bool,
+    ) -> bool {
+        if changed {
+            self.ingest(domain, scene, epoch);
+        }
+        let active = domain.clock.mode != ClockMode::DeterministicTest && domain.needs_frame();
+        if active {
+            domain.sample_to_us(epoch.elapsed().as_micros() as u64);
+        }
+        self.overrides.clear();
+        for ((id, channel), sample) in &domain.resolved_channels {
+            self.overrides
+                .entry(id.clone())
+                .or_default()
+                .push((*channel, sample.value.clone()));
+        }
+        active
+    }
+
+    pub(super) fn apply_to_node(
+        &self,
+        scene: &Scene,
+        node: &SceneNode,
+        visual: &mut VisualProps,
+        layout: &mut LayoutProps,
+    ) {
+        if self.overrides.is_empty() {
+            return;
+        }
+        let id = scene.motion_element_id(node.id, node);
+        if let Some(values) = self.overrides.get(&id) {
+            apply_motion_overrides(visual, layout, values.clone());
+        }
+    }
+
+    fn stale_publication(&self, scene: &Scene) -> bool {
+        self.motion_root.as_ref().is_some_and(|root| {
+            scene.revision() < self.last_scene_revision
+                || (scene.revision() == self.last_scene_revision && !root.owns(scene))
+        })
+    }
+    fn ingest(&mut self, domain: &mut MotionDomain, scene: &Scene, epoch: Instant) {
+        // Composed revisions are ordered within the Host generation, but an
+        // individual shell VM starts its Motion sequence at zero. A delayed
+        // paint of an older shell must never retire a newer one.
+        if self.stale_publication(scene) {
+            return;
+        }
+        if self
+            .motion_root
+            .as_ref()
+            .is_some_and(|root| !root.owns(scene))
+        {
+            domain.retire_root();
+            self.last_motion_seq = 0;
+        }
+        self.motion_root = Some(scene.producer());
+        self.last_scene_revision = scene.revision();
+        let events = match scene.motion_events_since(self.last_motion_seq) {
+            Ok(events) => events,
+            // A stale snapshot must never rewind a consumer or replay terminals.
+            Err(gap) if gap.latest < gap.cursor => return,
+            Err(gap) => {
+                self.motion_gap_count += 1;
+                self.last_motion_gap = Some(gap);
+                domain.cancel_discontinuous_motion(format!(
+                    "missing {}..{}, cancelled through {} at Scene revision {}",
+                    gap.cursor + 1,
+                    gap.first_available - 1,
+                    gap.latest,
+                    scene.revision()
+                ));
+                if let Some(policy) = scene.motion_policy() {
+                    Self::apply(
+                        domain,
+                        MotionOp::UpdateEnvironment {
+                            reduce_motion: Some(policy),
+                        },
+                    );
+                }
+                self.last_motion_seq = gap.latest;
+                self.ingest_providers(domain, scene);
+                return;
+            }
+        };
+        if (!events.is_empty()
+            || scene.mounted_motion().iter().any(|(ns, source)| {
+                self.provider_motion.get(ns).is_none_or(|cursor| {
+                    !cursor.producer.owns(source) || cursor.seq != source.motion_seq()
+                })
+            }))
+            && domain.clock.mode != ClockMode::DeterministicTest
+        {
+            let now_us = Instant::now().saturating_duration_since(epoch).as_micros() as u64;
+            // Sample existing tracks at the handoff timestamp before retargeting.
+            domain.sample_to_us(now_us);
+        }
+        let mut events = events.into_iter().peekable();
+        while let Some((_, _, op)) = events.peek() {
+            if matches!(op, MotionOp::SubmitTrack { .. }) {
+                domain.submit_tracks(std::iter::from_fn(|| {
+                    let (_, _, MotionOp::SubmitTrack { track }) = events.peek()? else {
+                        return None;
+                    };
+                    let track = track.clone();
+                    events.next();
+                    Some(track)
+                }));
+            } else if let Some((_, _, op)) = events.next() {
+                Self::apply(domain, op.clone());
+            }
+        }
+        self.last_motion_seq = scene.motion_seq();
+        self.ingest_providers(domain, scene);
+    }
+
+    fn ingest_providers(&mut self, domain: &mut MotionDomain, scene: &Scene) {
+        for (&ns, cursor) in &mut self.provider_motion {
+            if cursor.visible && !scene.mounted_motion().contains_key(&ns) {
+                domain.retire_surface(ns);
+                cursor.visible = false;
+            }
+        }
+        for (&ns, source) in scene.mounted_motion() {
+            let cursor = match self.provider_motion.get(&ns) {
+                Some(previous) if previous.producer.owns(source) => previous.seq,
+                Some(_) => {
+                    domain.retire_surface(ns);
+                    0
+                }
+                None => 0,
+            };
+            let current = ProviderMotion {
+                producer: source.producer(),
+                seq: source.motion_seq(),
+                visible: true,
+            };
+            let events = match source.motion_events_since(cursor) {
+                Ok(events) => events,
+                Err(gap) if gap.latest < cursor => continue,
+                Err(gap) => {
+                    domain.retire_surface(ns);
+                    self.motion_gap_count += 1;
+                    self.last_motion_gap = Some(gap);
+                    self.provider_motion.insert(ns, current);
+                    continue;
+                }
+            };
+            self.provider_motion.insert(ns, current);
+            if events.is_empty() {
+                continue;
+            }
+            let prefix = format!("@surface/{ns}/");
+            for (_, id, command) in events {
+                if id.is_some_and(|id| source.node(id).is_none())
+                    && matches!(
+                        command,
+                        MotionOp::SubmitTrack { .. } | MotionOp::RegisterIdentity { .. }
+                    )
+                {
+                    continue;
+                }
+                let mut op = command.clone();
+                match &mut op {
+                    MotionOp::SubmitTrack { track } => {
+                        track.track_id.insert_str(0, &prefix);
+                        track.identity.element_id.insert_str(0, &prefix);
+                    }
+                    MotionOp::RegisterIdentity { identity, .. } => {
+                        identity.element_id.insert_str(0, &prefix)
+                    }
+                    MotionOp::ControlTrack { track_id, .. } => track_id.insert_str(0, &prefix),
+                    MotionOp::EvictElement { element_id, .. } => element_id.insert_str(0, &prefix),
+                    _ => continue, // rejected before publication
+                }
+                Self::apply(domain, op);
+            }
+        }
+    }
+
+    fn apply(domain: &mut MotionDomain, op: MotionOp) {
+        match op {
+            MotionOp::RegisterIdentity { identity, .. } => {
+                domain.register_identity(identity);
+            }
+            MotionOp::SubmitTrack { track } => {
+                let _ = domain.submit_track(track);
+            }
+            MotionOp::ControlTrack { track_id, action } => {
+                let _ = domain.control_track(&track_id, action);
+            }
+            MotionOp::RegisterGroup { group } => {
+                domain.register_group(group);
+            }
+            MotionOp::StateMachine {
+                machine,
+                machine_id,
+                event,
+            } => {
+                if let Some(sm) = machine {
+                    domain.register_state_machine(sm);
+                } else if let (Some(mid), Some(ev)) = (machine_id, event) {
+                    if let Some(sm) = domain.state_machines.get_mut(&mid) {
+                        sm.trigger(&ev);
+                    }
+                }
+            }
+            MotionOp::SharedTransition {
+                session_id,
+                shared_id,
+                source_element_id,
+                target_element_id,
+                proxy_kind,
+                preset,
+            } => {
+                let _ = domain.start_shared_transition(
+                    session_id,
+                    shared_id,
+                    source_element_id,
+                    target_element_id,
+                    proxy_kind,
+                    preset,
+                );
+            }
+            MotionOp::EvictElement { element_id, reason } => {
+                domain.evict_virtualized_element(&element_id, &reason);
+            }
+            MotionOp::UpdateEnvironment { reduce_motion } => {
+                if let Some(rm) = reduce_motion {
+                    domain.set_reduce_motion(rm);
+                }
+            }
+        }
+    }
+}
+
+fn apply_motion_overrides(
+    visual: &mut VisualProps,
+    layout: &mut cavetto_scene_mutation::contract::LayoutProps,
+    motion_overrides: Vec<(MotionPropertyChannel, MotionValue)>,
+) {
+    for (ch, mval) in motion_overrides {
+        match (ch, mval) {
+            (MotionPropertyChannel::Opacity, MotionValue::Scalar { value }) => {
+                visual.opacity = Some(value.clamp(0.0, 1.0));
+            }
+            (MotionPropertyChannel::Width, MotionValue::Scalar { value }) => {
+                layout.width = Some(LengthValue::Px(value.max(0.0)));
+            }
+            (MotionPropertyChannel::Height, MotionValue::Scalar { value }) => {
+                layout.height = Some(LengthValue::Px(value.max(0.0)));
+            }
+            (MotionPropertyChannel::Top, MotionValue::Scalar { value }) => {
+                layout.top = Some(LengthValue::Px(value));
+            }
+            (MotionPropertyChannel::Left, MotionValue::Scalar { value }) => {
+                layout.left = Some(LengthValue::Px(value));
+            }
+            (MotionPropertyChannel::Rect, MotionValue::Rect(r)) => {
+                layout.left = Some(LengthValue::Px(r.x));
+                layout.top = Some(LengthValue::Px(r.y));
+                layout.width = Some(LengthValue::Px(r.width.max(0.0)));
+                layout.height = Some(LengthValue::Px(r.height.max(0.0)));
+            }
+            (MotionPropertyChannel::Size, MotionValue::Size { width, height }) => {
+                layout.width = Some(LengthValue::Px(width.max(0.0)));
+                layout.height = Some(LengthValue::Px(height.max(0.0)));
+            }
+            (MotionPropertyChannel::Point, MotionValue::Point { x, y }) => {
+                layout.left = Some(LengthValue::Px(x));
+                layout.top = Some(LengthValue::Px(y));
+            }
+            (MotionPropertyChannel::CornerRadius, MotionValue::Scalar { value }) => {
+                visual.radius = Some(value.max(0.0));
+                visual.corner_radii = None;
+            }
+            (MotionPropertyChannel::CornerRadii, MotionValue::CornerRadii { radii }) => {
+                visual.corner_radii = Some(radii.map(|radius| radius.max(0.0)));
+            }
+            (MotionPropertyChannel::Padding, MotionValue::Scalar { value }) => {
+                layout.padding = Some([value.max(0.0); 4]);
+            }
+            (MotionPropertyChannel::BorderWidth, MotionValue::Scalar { value }) => {
+                visual.border_width = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::FontSize, MotionValue::Scalar { value }) => {
+                visual.font_size = Some(value.max(6.0));
+            }
+            (MotionPropertyChannel::Gap, MotionValue::Scalar { value }) => {
+                layout.gap = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::Background, MotionValue::Color(c)) => {
+                visual.background = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::Color, MotionValue::Color(c)) => {
+                visual.color = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::BorderColor, MotionValue::Color(c)) => {
+                visual.border_color = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::BoxShadow, MotionValue::BoxShadow(s)) => {
+                visual.box_shadow = Some(vec![BoxShadowSpec {
+                    color: RgbaColor {
+                        r: s.color.r,
+                        g: s.color.g,
+                        b: s.color.b,
+                        a: s.color.a,
+                    },
+                    offset_x: s.offset_x,
+                    offset_y: s.offset_y,
+                    blur_radius: s.blur_radius,
+                    spread_radius: s.spread_radius,
+                    inset: s.inset,
+                }]);
+            }
+            (MotionPropertyChannel::LinearGradient, MotionValue::LinearGradient(g))
+                if g.stops.len() >= 2 =>
+            {
+                let a = g.stops[0];
+                let b = g.stops[g.stops.len() - 1];
+                visual.gradient = Some(LinearGradientSpec {
+                    angle: g.angle_deg,
+                    from: LinearGradientStopSpec {
+                        color: RgbaColor {
+                            r: a.color.r,
+                            g: a.color.g,
+                            b: a.color.b,
+                            a: a.color.a,
+                        },
+                        percentage: a.percentage,
+                    },
+                    to: LinearGradientStopSpec {
+                        color: RgbaColor {
+                            r: b.color.r,
+                            g: b.color.g,
+                            b: b.color.b,
+                            a: b.color.a,
+                        },
+                        percentage: b.percentage,
+                    },
+                });
+            }
+            (MotionPropertyChannel::Transform2D, MotionValue::Transform2D(t)) => {
+                visual.transform_2d = Some(Transform2DSpec {
+                    translate_x: t.translate[0],
+                    translate_y: t.translate[1],
+                    rotate_deg: t.rotate_deg,
+                    scale_x: t.scale[0],
+                    scale_y: t.scale[1],
+                    skew_x_deg: t.skew_deg[0],
+                    skew_y_deg: t.skew_deg[1],
+                    origin_x: t.origin[0],
+                    origin_y: t.origin[1],
+                    origin_is_pixels: false,
+                });
+            }
+            (MotionPropertyChannel::ContentBlur, MotionValue::Scalar { value }) => {
+                visual.content_blur = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::BackdropBlur, MotionValue::Scalar { value }) => {
+                visual.backdrop_blur = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::ClipRect, MotionValue::ClipRect(r)) => {
+                visual.clip_rect = Some([r.x, r.y, r.width.max(0.0), r.height.max(0.0)]);
+            }
+            (MotionPropertyChannel::PathProgress, MotionValue::PathOps { segments }) => {
+                visual.motion_path = Some(segments);
+            }
+            _ => {}
+        }
+    }
+}

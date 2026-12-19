@@ -10,7 +10,7 @@ use cavetto_runtime::{
 use cavetto_capability_gateway::default_host_backend;
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 pub use cavetto_scene_mutation::ui_backend::{
-    publish_ui_host_state as publish, usable_reader, UiBackendHost,
+    publish_ui_host_state as publish, usable_reader, usable_workspace, UiBackendHost,
     UiDispatchResult as HostDispatchResult, UiEventSink, UiHostState as SharedHostState,
     UiInputJob as HostInputJob, UiMotionCommand as MotionHostCmd,
 };
@@ -566,7 +566,9 @@ impl HostDriver for LiveBridge {
                         text: value.and_then(|v| v.as_str().map(str::to_string)),
                         value: value.cloned(),
                         checked: value.and_then(|v| v.as_bool()),
-                        input_epoch: Some(1),
+                        input_epoch: (is_target && ev_type == "input")
+                            .then(|| cavetto_scene_mutation::ui_backend::next_input_epoch(&scene, cur))
+                            .transpose()?,
                         scroll_delta: None,
                         scroll_offset: None,
                         pointer_capture: false,

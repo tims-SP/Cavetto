@@ -3,13 +3,13 @@
 
 use clap::Parser;
 use cavetto_dev_host::{start_host, BundleSource};
-use cavetto_gpui_host_renderer::GpuiUiBackend;
+use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser, Clone)]
-#[command(name = "cavetto-dev-host", about = "Cavetto desktop (GPUI)")]
+#[command(name = "cavetto-dev-host", about = "Cavetto desktop (Rune)")]
 struct Args {
     /// JS source bundle with its .manifest.json
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
@@ -74,7 +74,7 @@ fn main() {
             feed,
         }
     } else { source };
-    let ui_backend = Arc::new(GpuiUiBackend::new());
+    let ui_backend = Arc::new(RuneUiBackend::new());
     let init = start_host(
         source,
         args.framework.clone(),
@@ -105,7 +105,7 @@ fn main() {
                 if host.frame_seq > 0 && host.painted_generation == host.generation
                     && host.painted_scene_rev == host.scene.revision()
                     && host.painted_scene.as_ref().is_some_and(|scene| {
-                        cavetto_dev_host::usable_reader(scene, &host.painted_bounds)
+                        cavetto_dev_host::usable_workspace(scene, &host.painted_bounds) || cavetto_dev_host::usable_reader(scene, &host.painted_bounds)
                     })
                 {
                     drop(host);
@@ -130,5 +130,5 @@ fn main() {
             Arc::new(init.js_tx),
             init.wake_rx,
         )
-        .expect("run desktop UI backend window");
+        .unwrap_or_else(|error| { eprintln!("Cannot open Cavetto window: {error}"); std::process::exit(1) });
 }

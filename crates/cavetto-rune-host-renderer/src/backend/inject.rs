@@ -1,0 +1,307 @@
+//! Control requests use Rune's hit list for the last drawn frame and the
+//! same action/edit handlers as the live window. JS treats these as injection
+//! at an exact revision, never as authority from a physical user gesture.
+use super::{RuneView, UiInputJob};
+use crate::{input, node_key, renderer};
+use cavetto_scene_mutation::contract::{extract_public_id, BoundsRect, NodeCategory};
+use cavetto_scene_mutation::ui_backend::{UiDispatchResult, UiInputAnchor as Anchor};
+use cavetto_scene_mutation::Scene;
+use rune::{Key, KeyEvent, Mods, Pick, Tx};
+use serde_json::Value;
+use std::sync::mpsc;
+
+pub(crate) struct Pending {
+    job: UiInputJob,
+    scene: Scene,
+    point: Option<[f32; 2]>,
+    id: Option<u64>,
+    wait_focus: bool,
+}
+
+fn point(b: &BoundsRect, anchor: Anchor) -> [f32; 2] {
+    let dx = 1_f32.min(b.width * 0.5);
+    let dy = 1_f32.min(b.height * 0.5);
+    let x = match anchor {
+        Anchor::Left | Anchor::TopLeft | Anchor::BottomLeft => dx,
+        Anchor::Right | Anchor::TopRight | Anchor::BottomRight => b.width - dx,
+        _ => b.width * 0.5,
+    };
+    let y = match anchor {
+        Anchor::Top | Anchor::TopLeft | Anchor::TopRight => dy,
+        Anchor::Bottom | Anchor::BottomLeft | Anchor::BottomRight => b.height - dy,
+        _ => b.height * 0.5,
+    };
+    [b.x + x, b.y + y]
+}
+
+fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String> {
+    let host = view.shared.0.lock();
+    let req = &job.req;
+    let scene = host.painted_input_scene(job.generation, req.target_id.is_some())?;
+    if !scene.same_snapshot(&view.scene) {
+        return Err("STALE_FRAME: Scene changed before hit testing".into());
+    }
+    let pos = if let Some(ref name) = req.target_id {
+        let mut nodes = scene
+            .nodes()
+            .values()
+            .filter(|node| extract_public_id(&node.attrs).as_ref() == Some(name));
+        let node = nodes
+            .next()
+            .ok_or_else(|| format!("NODE_NOT_FOUND: id='{name}'"))?;
+        if !req.allow_ambiguous && nodes.next().is_some() {
+            return Err(format!(
+                "AMBIGUOUS_LOCATOR: multiple nodes match id='{name}'"
+            ));
+        }
+        let bounds = host
+            .painted_bounds
+            .get(&node.id)
+            .filter(|b| b.width > 0. && b.height > 0.)
+            .ok_or_else(|| format!("ELEMENT_NOT_LAID_OUT: id='{name}'"))?;
+        let [x, y] = point(bounds, req.anchor);
+        let [dx, dy] = req.offset.unwrap_or_default();
+        Some([x + dx, y + dy])
+    } else {
+        req.point
+    };
+    if pos.is_some_and(|p| p.iter().any(|n| !n.is_finite())) {
+        return Err("INVALID_ARGUMENT: non-finite point".into());
+    }
+    Ok(pos)
+}
+
+fn keyboard(job: &UiInputJob) -> Result<KeyEvent, String> {
+    let value = job
+        .req
+        .value
+        .as_ref()
+        .and_then(Value::as_str)
+        .unwrap_or("enter");
+    let modifier = |name| {
+        job.req
+            .modifiers
+            .as_ref()
+            .and_then(|v| v.get(name))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let ctrl = modifier("ctrl") || modifier("control");
+    let logo = modifier("platform") || modifier("meta");
+    let mods = Mods {
+        shift: modifier("shift"),
+        alt: modifier("alt") || modifier("option"),
+        ctrl,
+        logo,
+        cmd: if cfg!(target_os = "macos") {
+            logo
+        } else {
+            ctrl
+        },
+    };
+    let key = match value.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Key::Enter,
+        "escape" | "esc" => Key::Escape,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "tab" => Key::Tab,
+        "space" => Key::Text(" ".into()),
+        "up" | "arrowup" => Key::Up,
+        "down" | "arrowdown" => Key::Down,
+        "left" | "arrowleft" => Key::Left,
+        "right" | "arrowright" => Key::Right,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pagedown" => Key::PageDown,
+        "pageup" => Key::PageUp,
+        _ if value.chars().count() == 1 => Key::Text(value.to_owned()),
+        _ => return Err(format!("INVALID_ARGUMENT: unsupported key '{value}'")),
+    };
+    Ok(KeyEvent { key, mods })
+}
+
+pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
+    let point = match locate(view, &job) {
+        Ok(point) => point,
+        Err(e) => {
+            let _ = job.reply.send(Err(e));
+            return;
+        }
+    };
+    let mut pending = Pending {
+        job,
+        scene: view.scene.clone(),
+        point,
+        id: None,
+        wait_focus: false,
+    };
+    if let Some([x, y]) = point {
+        let interactive = pending.job.req.action != "scroll";
+        tx.element_at_with(
+            x,
+            y,
+            Pick::new().interactive(interactive),
+            move |view: &mut RuneView, picked, tx| {
+                let prefix = format!("cvt-{}-", view.generation);
+                pending.id = picked
+                    .as_ref()
+                    .and_then(|hit| hit.key())
+                    .and_then(|key| key.strip_prefix(&prefix))
+                    .and_then(|k| k.parse().ok());
+                if pending.id.is_none() {
+                    let _ = pending
+                        .job
+                        .reply
+                        .send(Err("NODE_NOT_ACTIONABLE: no visible hit target".into()));
+                    return;
+                }
+                route(view, tx, pending);
+            },
+        );
+    } else {
+        pending.id = view.inputs.focused;
+        route(view, tx, pending);
+    }
+}
+
+fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
+    if view.pending.is_some() || view.injected.borrow().is_some() {
+        let _ = pending
+            .job
+            .reply
+            .send(Err("BUSY: input still pending".into()));
+        return;
+    }
+    if !pending.scene.same_snapshot(&view.scene) || view.generation != pending.job.generation {
+        let _ = pending
+            .job
+            .reply
+            .send(Err("STALE_FRAME: target changed".into()));
+        return;
+    }
+    view.injected.replace(Some(Vec::new()));
+    let result = (|| -> Result<bool, String> {
+        let req = &pending.job.req;
+        if req.action == "key_down" {
+            tx.send_key(keyboard(&pending.job)?);
+            return Ok(true);
+        }
+        let id = pending
+            .id
+            .ok_or("INVALID_ARGUMENT: expected a target or a focused field")?;
+        let node = view.scene.node(id).ok_or("STALE_FRAME: node retired")?;
+        if node
+            .attrs
+            .get("disabled")
+            .is_some_and(|v| v == true || v == "true")
+        {
+            return Err("NODE_NOT_ACTIONABLE: disabled".into());
+        }
+        let kind = NodeCategory::from_node(&node.kind, &node.name);
+        match req.action.as_str() {
+            "click" | "toggle" | "change" | "double_click" => {
+                if pending.point.is_none() {
+                    return Err("INVALID_ARGUMENT: missing point or target".into());
+                }
+                tx.focus(node_key(view.generation, id), false);
+                let count = if req.action == "double_click" {
+                    2
+                } else {
+                    req.click_count.unwrap_or(1)
+                };
+                if !(1..=3).contains(&count) {
+                    return Err("INVALID_ARGUMENT: click count must be 1, 2 or 3".into());
+                }
+                for _ in 0..count {
+                    renderer::activate(view, id, pending.point);
+                }
+                Ok(true)
+            }
+            "input" | "type" => {
+                if !matches!(kind, NodeCategory::Input | NodeCategory::Textarea) {
+                    return Err("NODE_NOT_ACTIONABLE: expected a text field".into());
+                }
+                tx.focus(node_key(view.generation, id), false);
+                pending.wait_focus = true;
+                Ok(true)
+            }
+            "dismiss" => {
+                tx.send_key(KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::NONE,
+                });
+                Ok(true)
+            }
+            "pointer_down" | "pointer_move" | "pointer_up" => {
+                let name = req.action.replace('_', "");
+                if !view.scene.has_listener(id, &name) {
+                    return Err(
+                        "UNSUPPORTED_CAPABILITY: no pointer listener on this hit target".into(),
+                    );
+                }
+                view.emit(id, &name, |e| e.point = pending.point);
+                Ok(false)
+            }
+            _ => Err(format!(
+                "INVALID_ARGUMENT: unsupported host.input action '{}'",
+                req.action
+            )),
+        }
+    })();
+    match result {
+        Ok(true) => {
+            view.pending = Some(pending);
+            tx.request_poll();
+        }
+        Ok(false) => finish(view, pending, Ok(())),
+        Err(error) => finish(view, pending, Err(error)),
+    }
+}
+
+pub(super) fn flush(view: &mut RuneView, _: &mut Tx) -> bool {
+    let Some(pending) = view.pending.take() else {
+        return false;
+    };
+    let result = if pending.wait_focus {
+        let value = pending.job.req.value.as_ref().and_then(Value::as_str);
+        match (pending.id, value) {
+            (Some(id), Some(text)) => input::type_text(view, id, text),
+            _ => Err("INVALID_ARGUMENT: type requires a string value".into()),
+        }
+    } else {
+        Ok(())
+    };
+    finish(view, pending, result);
+    true
+}
+
+fn finish(view: &mut RuneView, pending: Pending, operation: Result<(), String>) {
+    let events = view.injected.take().unwrap_or_default();
+    let outcome = operation.and_then(|()| {
+        if view.generation != pending.job.generation || !view.scene.same_snapshot(&pending.scene) {
+            return Err("STALE_FRAME: target changed during input".into());
+        }
+        let mut js_replies = Vec::new();
+        let id = events
+            .first()
+            .map(|event| event.target_node_id)
+            .or(pending.id);
+        if !events.is_empty() {
+            let (reply, rx) = mpsc::channel();
+            view.sink
+                .dispatch_events(view.generation, events, Some(reply))?;
+            js_replies.push(rx);
+        }
+        Ok(UiDispatchResult {
+            resolved_point: pending.point,
+            routed_node_id: id,
+            routed_public_id: id
+                .and_then(|id| view.scene.node(id))
+                .and_then(|node| extract_public_id(&node.attrs)),
+            listener_invoked: !js_replies.is_empty(),
+            focus_node_id: view.inputs.focused,
+            js_replies,
+        })
+    });
+    let _ = pending.job.reply.send(outcome);
+}

@@ -7,7 +7,7 @@ use cavetto_core::{
     Core,
 };
 use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, SharedHostState};
-use cavetto_gpui_host_renderer::GpuiUiBackend;
+use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_install::Lease;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use clap::Parser;
@@ -96,7 +96,7 @@ fn run(args: Args) -> Result<()> {
             "solid".into(),
             "release".into(),
             &cache,
-            Arc::new(GpuiUiBackend::for_application(DESKTOP_ID)),
+            Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
         )
         .map_err(anyhow::Error::msg)
         .context("Could not open the installed application")?;
@@ -128,7 +128,7 @@ fn run(args: Args) -> Result<()> {
         "foundation".into(),
         "release".into(),
         &root,
-        Arc::new(GpuiUiBackend::for_application(DESKTOP_ID)),
+        Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
     )
     .map_err(anyhow::Error::msg)
     .context("Could not open your Cavetto workspace")?;

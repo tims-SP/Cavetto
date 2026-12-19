@@ -1,4 +1,4 @@
-//! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md, docs/specs/gpui-backend.md (CON-PRESENTATION-MOUNT, CON-SCENE-MUTATION, CON-GCP-SEMANTICS, CTR-APP-ECOSYSTEM-ARCH, CTR-HOST-CONTRACT-0.1)
+//! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md, docs/specs/rune-backend.md (CON-PRESENTATION-MOUNT, CON-SCENE-MUTATION, CON-GCP-SEMANTICS, CTR-APP-ECOSYSTEM-ARCH, CTR-HOST-CONTRACT-0.1)
 //! Strongly-typed host scene mutation protocol shared across native and Web bridges.
 //! Decodes both the compact positional JSON array wire format used by `shared/scene.js`
 //! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects
@@ -1059,7 +1059,7 @@ pub fn matched_control_init() -> Vec<Mutation> {
 }
 
 /// Emits an identical 4-op typed mutation batch (Attribute + Text + Remove + Insert)
-/// per iteration so host `Scene` and GPUI `Render` costs can be compared fairly at
+/// per iteration so host `Scene` and Host rendering costs can be compared fairly at
 /// equal mutation volume.
 pub fn matched_control_batch(iteration: usize) -> Vec<Mutation> {
     let theme = if iteration % 2 == 1 { "dark" } else { "light" };

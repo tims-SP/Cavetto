@@ -1,0 +1,341 @@
+//! Spec: docs/specs/rune-backend.md (CTR-UI-BACKEND-ARCH, CON-RUNE-HOST-RENDERER).
+//! A single retained Scene adapter for desktop, mobile, browser and tests.
+//! Scene publication, view construction and actual drawing are separate events.
+
+#[cfg(not(target_family = "wasm"))]
+mod backend;
+#[cfg(not(target_family = "wasm"))]
+mod capture;
+#[cfg(not(target_family = "wasm"))]
+pub mod harness;
+mod input;
+mod motion;
+mod renderer;
+mod shared_layout;
+mod trajectory;
+mod virtual_list;
+
+#[cfg(not(target_family = "wasm"))]
+pub use backend::RuneUiBackend;
+pub use trajectory::replay_trajectory;
+
+use cavetto_motion::{ClockMode, LayoutSnapshot, MotionDomain, RectValue, RendererCapabilities};
+use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
+use cavetto_scene_mutation::ui_backend::{build_dispatch_chain, UiEventSink, UiHostState};
+use cavetto_scene_mutation::Scene;
+use parking_lot::{Condvar, Mutex};
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use web_time::Instant;
+
+type SharedHost = Arc<(Mutex<UiHostState>, Condvar)>;
+
+/// UI-thread state. Never retain a lock over user code, layout, or a call back
+/// into the owner of the JS VM.
+pub struct RuneView {
+    scene: Scene,
+    generation: u64,
+    shared: SharedHost,
+    sink: Arc<dyn UiEventSink>,
+    inputs: input::InputState,
+    lists: virtual_list::Windows,
+    motion: Arc<Mutex<MotionDomain>>,
+    stream: motion::Stream,
+    drawn_nodes: Cell<usize>,
+    effects: Cell<[usize; 3]>,
+    started: Instant,
+    rendered: Cell<Option<Instant>>,
+    event_seq: Cell<u64>,
+    #[cfg(not(target_family = "wasm"))]
+    injected: std::cell::RefCell<Option<Vec<HostEvent>>>,
+    #[cfg(not(target_family = "wasm"))]
+    pending: Option<backend::Pending>,
+    // Android registers a window with the Activity and returns immediately.
+    // Keep its wake channel alive until the registered state is torn down.
+    #[cfg(target_os = "android")]
+    _wake_lease: Option<backend::WakeLease>,
+}
+
+impl RuneView {
+    /// Bind this surface to the host's immutable publication stream.
+    pub fn new(shared: SharedHost, sink: Arc<dyn UiEventSink>) -> Self {
+        let mut state = Self {
+            generation: 0,
+            scene: Scene::default(),
+            shared,
+            sink,
+            inputs: input::InputState::default(),
+            lists: virtual_list::Windows::default(),
+            motion: Arc::new(Mutex::new(MotionDomain::new(
+                RendererCapabilities::for_host_platform(),
+            ))),
+            stream: motion::Stream::default(),
+            drawn_nodes: Cell::new(0),
+            effects: Cell::new([0; 3]),
+            started: Instant::now(),
+            rendered: Cell::new(None),
+            event_seq: Cell::new(0),
+            #[cfg(not(target_family = "wasm"))]
+            injected: std::cell::RefCell::new(None),
+            #[cfg(not(target_family = "wasm"))]
+            pending: None,
+            #[cfg(target_os = "android")]
+            _wake_lease: None,
+        };
+        state.refresh(true);
+        state
+    }
+
+    /// Motion and tooling use the same timeline on all platforms.
+    pub fn motion(&self) -> Arc<Mutex<MotionDomain>> {
+        self.motion.clone()
+    }
+
+    /// Visible elements with content blur, backdrop blur and group opacity
+    /// respectively, in the last drawn frame. This is not a pixel comparison.
+    pub fn drawn_effects(&self) -> [usize; 3] {
+        self.effects.get()
+    }
+
+    /// Refresh the view from the latest publication. A forced refresh is also
+    /// used after advancing a deterministic timeline without changing Scene.
+    pub fn refresh(&mut self, force: bool) -> bool {
+        let (scene, generation) = {
+            let host = self.shared.0.lock();
+            (host.scene.clone(), host.generation)
+        };
+        let changed = self.generation != generation || !self.scene.same_snapshot(&scene);
+        let mut domain = self.motion.lock();
+        if generation != self.generation {
+            domain.reset_all();
+            self.stream = motion::Stream::default();
+            self.started = Instant::now();
+        }
+        if changed {
+            self.inputs.sync(&scene, generation);
+            self.lists.sync(&scene, generation);
+            self.generation = generation;
+            self.scene = scene;
+        }
+        if !force
+            && !changed
+            && (domain.clock.mode == ClockMode::DeterministicTest || !domain.needs_frame())
+        {
+            return false;
+        }
+        self.stream
+            .sample(&mut domain, &self.scene, self.started, changed);
+        true
+    }
+
+    fn events(&self, id: u64, event: &str) -> Vec<HostEvent> {
+        let frame = {
+            let host = self.shared.0.lock();
+            if host.generation != self.generation {
+                return Vec::new();
+            }
+            host.frame_seq
+        };
+        let mut seq = self.event_seq.get();
+        let chain = build_dispatch_chain(
+            &self.scene,
+            id,
+            event,
+            "main",
+            None,
+            None,
+            None,
+            None,
+            None,
+            frame,
+            &mut seq,
+            None,
+            false,
+            self.started.elapsed().as_nanos() as u64,
+        );
+        self.event_seq.set(seq);
+        chain
+    }
+
+    fn emit(&self, id: u64, event: &str, mut decorate: impl FnMut(&mut HostEvent)) {
+        let mut chain = self.events(id, event);
+        if chain.is_empty() {
+            return;
+        }
+        for e in &mut chain {
+            decorate(e);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(batch) = self.injected.borrow_mut().as_mut() {
+            batch.append(&mut chain);
+            return;
+        }
+        if self
+            .sink
+            .dispatch_native_events(self.generation, &self.scene, chain)
+            .is_err()
+        {
+            self.shared.0.lock().failed_dispatches += 1;
+        }
+    }
+}
+
+fn node_key(generation: u64, id: u64) -> String {
+    format!("cvt-{generation}-{id}")
+}
+
+/// Public Rune view function shared by the platform entry points.
+pub fn view(state: &RuneView, _cx: &mut rune::Cx<RuneView>) -> rune::El {
+    state.rendered.set(Some(Instant::now()));
+    renderer::render(state)
+}
+
+/// Called by Rune only after drawing. Reading a Scene, servicing a request or
+/// building an element tree must never increment a frame counter. This records
+/// draw completion, not compositor presentation or display scanout.
+pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
+    let state = &rt.state;
+    let now = Instant::now();
+    let built = state.rendered.take();
+    let prefix = format!("cvt-{}-", state.generation);
+    let mut bounds = BTreeMap::new();
+    let mut local = BTreeMap::new();
+    let mut presented = 0;
+    rt.visit_layout(|el| {
+        if el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. {
+            presented += 1;
+        }
+    });
+    state.drawn_nodes.set(presented);
+    let mut focus = None;
+    let scale = rt.env().scale;
+    let mut snapshots = Vec::new();
+    let mut effects = [0usize; 3];
+    for el in rt.elements() {
+        let Some(id) = el
+            .key
+            .as_deref()
+            .and_then(|k| k.strip_prefix(&prefix))
+            .and_then(|k| k.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let Some(node) = state.scene.node(id) else {
+            continue;
+        };
+        if el.exiting || el.virtual_extent {
+            continue;
+        }
+        if el.focused {
+            focus = Some(id);
+        }
+        let [x, y, width, height] = el.rect;
+        let visible =
+            el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. && el.layer_opacity > 0.;
+        local.insert(
+            id,
+            BoundsRect {
+                x,
+                y,
+                width,
+                height,
+                coordinate_space: "window-logical".into(),
+                scale_factor: Some(scale),
+            },
+        );
+        if node.attrs.contains_key("sharedId")
+            || node.attrs.contains_key("shared_id")
+            || state.scene.motion_seq() != 0
+            || !state.scene.mounted_motion().is_empty()
+        {
+            snapshots.push(LayoutSnapshot {
+                element_id: state.scene.motion_element_id(id, node),
+                rect: RectValue {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+                opacity: el.opacity * el.layer_opacity,
+                corner_radii: [el.radius; 4],
+                visible,
+                z_index: 0,
+                virtualized_index: None,
+            });
+        }
+        if !visible {
+            continue;
+        }
+        effects[0] += usize::from(el.blur > 0.);
+        effects[1] += usize::from(el.backdrop_blur > 0.);
+        effects[2] += usize::from(el.layer_opacity < 1.);
+        let [x, y, width, height] = el.visible;
+        bounds.insert(
+            id,
+            BoundsRect {
+                x,
+                y,
+                width,
+                height,
+                coordinate_space: "window-logical".into(),
+                scale_factor: Some(scale),
+            },
+        );
+    }
+    state.effects.set(effects);
+    if !snapshots.is_empty() {
+        let mut motion = state.motion.lock();
+        for snap in snapshots {
+            motion.update_layout_snapshot(snap);
+        }
+    }
+    let painted = bounds.clone();
+    let mut host = state.shared.0.lock();
+    if state.generation != host.generation {
+        return;
+    }
+    let rev = state.scene.revision();
+    host.last_paint_gap_us = host
+        .last_paint_at
+        .replace(now)
+        .map(|last| now.saturating_duration_since(last).as_micros() as u64);
+    let retired = (
+        std::mem::replace(&mut host.bounds_by_node, bounds),
+        std::mem::replace(&mut host.local_bounds_by_node, local),
+        std::mem::replace(&mut host.painted_bounds, painted),
+        host.painted_scene.replace(state.scene.clone()),
+    );
+    host.frame_seq += 1;
+    host.painted_scene_rev = rev;
+    host.painted_generation = state.generation;
+    host.focused_node = focus;
+    host.painted_focused = focus;
+    if host.first_frame_ms.is_none() && !host.painted_bounds.is_empty() {
+        host.first_frame_ms = host
+            .started_at
+            .map(|t| now.saturating_duration_since(t).as_secs_f64() * 1000.);
+        #[cfg(target_os = "android")]
+        log::info!(
+            "CAVETTO_RUNE_FRAME_DRAWN generation={} revision={} frame={} visible={}",
+            state.generation,
+            rev,
+            host.frame_seq,
+            host.painted_bounds.len()
+        );
+    }
+    if let Some(entry) = built.filter(|_| state.scene.same_snapshot(&host.scene)) {
+        if let Some((start, dispatch_us, dispatch)) = host.take_render_timing() {
+            host.last_timing_dispatch = dispatch;
+            host.last_timing_rev = rev;
+            host.last_t0_to_t1_us = dispatch_us;
+            host.last_t1_to_t2_us = (entry.saturating_duration_since(start).as_micros() as u64)
+                .saturating_sub(dispatch_us);
+            host.last_t2_to_t3_us = now.saturating_duration_since(entry).as_micros() as u64;
+            host.last_t0_to_t3_us = now.saturating_duration_since(start).as_micros() as u64;
+        }
+    }
+    drop(host);
+    state.shared.1.notify_all();
+    drop(retired);
+}

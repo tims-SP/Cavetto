@@ -1,0 +1,403 @@
+//! Spec: docs/specs/rune-backend.md. Logical dimensions and colors are shared
+//! with the Scene contract; only this layer constructs engine elements.
+use super::{input, node_key, RuneView};
+use cavetto_scene_mutation::contract::{
+    parse_layout_and_visual, AlignProp, BlendModeProp, DirectionProp, FontWeightProp, JustifyProp,
+    LayoutProps, LengthValue, NodeCategory, OverflowProp, PositionProp, RgbaColor, StyleRecipe,
+    Transform2DSpec, VisualProps,
+};
+use cavetto_scene_mutation::SceneNode;
+use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
+use serde_json::Value;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Type {
+    size: f32,
+    weight: f32,
+    color: Color,
+}
+
+impl Type {
+    fn inherit(self, v: &VisualProps) -> Self {
+        Self {
+            color: v.color.map_or(self.color, srgb),
+            size: v.font_size.unwrap_or(self.size),
+            weight: match v.font_weight {
+                Some(FontWeightProp::Normal) => 400.,
+                Some(FontWeightProp::Medium) => 500.,
+                Some(FontWeightProp::Semibold) => 600.,
+                Some(FontWeightProp::Bold) => 700.,
+                None => self.weight,
+            },
+        }
+    }
+
+    fn style(self) -> TextStyle {
+        TextStyle::new(self.size, self.weight)
+    }
+
+    pub(super) fn text(self, value: &str) -> El {
+        text(value.to_owned())
+            .font(self.style())
+            .color(self.color)
+            .wrap()
+    }
+}
+
+fn srgb(c: RgbaColor) -> Color {
+    Color::srgba(c.to_u32_argb())
+}
+
+pub(super) fn render(view: &RuneView) -> El {
+    let mut root = col().key("cavetto-surface").w_full().h_full();
+    if let Some(id) = view.scene.root_id() {
+        let default = Type {
+            size: 14.,
+            weight: 400.,
+            color: Color::srgb(0x171717),
+        };
+        if let Some(child) = render_node(view, id, default, 0) {
+            root = root.child(child);
+        }
+    }
+    root
+}
+
+pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usize) -> Option<El> {
+    let node = view.scene.node(id)?;
+    let category = NodeCategory::from_node(&node.kind, &node.name);
+    if category == NodeCategory::Comment || (node.kind == "text" && node.data.trim().is_empty()) {
+        return None;
+    }
+    if depth > 128 {
+        return Some(inherited.text("Scene exceeds the supported nesting depth"));
+    }
+    let (mut layout, mut visual, overlay, recipe) =
+        parse_layout_and_visual(id, None, &node.attrs, &mut Vec::new());
+    view.stream
+        .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+    if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
+        return None;
+    }
+    let font = inherited.inherit(&visual);
+    let is_row = layout.direction.map_or(
+        matches!(category, NodeCategory::Row | NodeCategory::Button),
+        |d| d == DirectionProp::Row,
+    );
+    let label = |key: &str| node.attrs.get(key).and_then(Value::as_str);
+    let mut el = match category {
+        NodeCategory::VirtualList => super::virtual_list::list(view, node, font, depth),
+        NodeCategory::Input | NodeCategory::Textarea => {
+            input::field(view, node, font.style()).color(font.color)
+        }
+        NodeCategory::Text if node.children.is_empty() => font.text(
+            label("text")
+                .or_else(|| label("label"))
+                .unwrap_or(&node.data),
+        ),
+        _ => {
+            let mut container = if matches!(category, NodeCategory::Checkbox | NodeCategory::Switch)
+            {
+                row().gap(8.).items_center().child(input::toggle(node))
+            } else if is_row {
+                row()
+            } else {
+                col()
+            };
+            if matches!(
+                category,
+                NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch
+            ) {
+                container = container.center();
+                if node.children.is_empty() {
+                    if let Some(value) = label("label").or_else(|| label("text")) {
+                        container = container.child(font.text(value));
+                    }
+                }
+            }
+            for &child in &node.children {
+                if let Some(item) = render_node(view, child, font, depth + 1) {
+                    container = container.child(item);
+                }
+            }
+            container
+        }
+    };
+    el = el.key(node_key(view.generation, id));
+    if depth == 0 {
+        if layout.width.is_none() {
+            el = el.w_full();
+        }
+        if layout.height.is_none() {
+            el = el.h_full();
+        }
+    }
+    if category == NodeCategory::Spacer && layout.flex.is_none() && layout.flex_grow.is_none() {
+        el = el.grow(1.);
+    }
+    el = apply_layout(el, &layout);
+    el = decorate(el, &visual, &recipe);
+    if layout.overflow == Some(OverflowProp::Scroll)
+        || matches!(category, NodeCategory::Scroll | NodeCategory::VirtualList)
+    {
+        el = el.scroll(ScrollSpec::default());
+        if view.scene.has_listener(id, "scroll") {
+            el = el.on_scroll_offset_state(move |s: &mut RuneView, pos, tx| {
+                tx.live_only();
+                s.emit(id, "scroll", |e| e.scroll_offset = Some(pos.offset));
+            });
+        }
+    } else if layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true) {
+        el = if let Some(corners) = visual.corner_radii {
+            el.clip_corners(corners)
+        } else {
+            el.clip_rounded(visual.radius.unwrap_or(0.))
+        };
+    }
+    if let Some(spec) = overlay {
+        el = input::overlay(view, node, el, &spec);
+    }
+    el = pointer(view, node, el, category);
+    Some(input::interactive(view, node, el))
+}
+
+fn apply_layout(mut el: El, l: &LayoutProps) -> El {
+    macro_rules! dimension {
+        ($dim:expr, $points:ident, $fraction:ident) => {
+            match $dim {
+                Some(LengthValue::Px(n)) => el = el.$points(n),
+                Some(LengthValue::Percent(n)) => el = el.$fraction(n),
+                Some(LengthValue::Full) => el = el.$fraction(1.),
+                _ => {}
+            }
+        };
+    }
+    dimension!(l.width, w, w_frac);
+    dimension!(l.height, h, h_frac);
+    dimension!(l.min_width, min_w, min_w_frac);
+    dimension!(l.min_height, min_h, min_h_frac);
+    dimension!(l.max_width, max_w, max_w_frac);
+    dimension!(l.max_height, max_h, max_h_frac);
+    if l.position == Some(PositionProp::Absolute) {
+        let px = |v| {
+            if let Some(LengthValue::Px(n)) = v {
+                Some(n)
+            } else {
+                None
+            }
+        };
+        el = el.pin(px(l.left), px(l.top), px(l.right), px(l.bottom));
+        if let Some(LengthValue::Percent(n)) = l.left {
+            el = el.left_frac(n);
+        }
+        if let Some(LengthValue::Percent(n)) = l.right {
+            el = el.right_frac(n);
+        }
+        if let Some(LengthValue::Percent(n)) = l.top {
+            el = el.top_frac(n);
+        }
+        if let Some(LengthValue::Percent(n)) = l.bottom {
+            el = el.bottom_frac(n);
+        }
+    }
+    if let Some([t, r, b, left]) = l.padding {
+        el = el.pt(t).pr(r).pb(b).pl(left);
+    }
+    if let Some(gap) = l.gap {
+        el = el.gap(gap);
+    }
+    if let Some(grow) = l.flex_grow.or(l.flex) {
+        el = el.grow(grow);
+        if l.flex.is_some() {
+            el = el.flex_basis(0.).shrink();
+            if l.min_height.is_none() {
+                el = el.min_h(0.);
+            }
+            if l.min_width.is_none() {
+                el = el.min_w(0.);
+            }
+        }
+    }
+    if let Some(shrink) = l.flex_shrink {
+        el = el.shrink_by(shrink);
+    }
+    if l.flex_wrap == Some(true) {
+        el = el.flex_wrap();
+    }
+    el = match l.align {
+        Some(AlignProp::Start) => el.items_start(),
+        Some(AlignProp::End) => el.items_end(),
+        Some(AlignProp::Center) => el.items_center(),
+        Some(AlignProp::Stretch) => el.items_stretch(),
+        None => el,
+    };
+    match l.justify {
+        Some(JustifyProp::Start) => el.justify_start(),
+        Some(JustifyProp::End) => el.justify_end(),
+        Some(JustifyProp::Center) => el.justify_center(),
+        Some(JustifyProp::Between | JustifyProp::Around) => el.justify_between(),
+        None => el,
+    }
+}
+
+fn decorate(mut el: El, v: &VisualProps, recipe: &StyleRecipe) -> El {
+    if let Some(color) = v.background {
+        el = el.fill(srgb(color));
+    }
+    if let Some(g) = &v.gradient {
+        el = el.linear_gradient(
+            g.angle.to_radians(),
+            [
+                (g.from.percentage, srgb(g.from.color)),
+                (g.to.percentage, srgb(g.to.color)),
+            ],
+        );
+    }
+    if let Some(shadows) = &v.box_shadow {
+        for shadow in shadows {
+            el = el.box_shadow(rune::Shadow {
+                x: shadow.offset_x,
+                y: shadow.offset_y,
+                blur: shadow.blur_radius,
+                spread: shadow.spread_radius,
+                color: srgb(shadow.color),
+                inset: shadow.inset,
+            });
+        }
+    }
+    if let Some(color) = v.border_color {
+        el = el.border(v.border_width.unwrap_or(1.), srgb(color));
+    }
+    if let Some(corners) = v.corner_radii {
+        el = el.corners(corners);
+    } else if let Some(radius) = v.radius {
+        el = el.radius(radius);
+    }
+    if let Some(opacity) = v.opacity {
+        el = el.opacity(opacity);
+    }
+    if let Some(opacity) = v.group_opacity {
+        el = el.layer_opacity(opacity);
+    }
+    if let Some(t) = v.transform_2d {
+        el = transform(el, t);
+    }
+    if let Some(sigma) = v.content_blur {
+        el = el.blur(sigma);
+    }
+    if let Some(sigma) = v.backdrop_blur {
+        el = el.backdrop_blur(sigma);
+        if let Some(tint) = v.backdrop_tint {
+            el = el.fill(srgb(tint));
+        }
+    }
+    el = match v.blend_mode {
+        Some(BlendModeProp::Multiply) => el.blend_mode(rune::BlendMode::Multiply),
+        Some(BlendModeProp::Screen) => el.blend_mode(rune::BlendMode::Screen),
+        _ => el,
+    };
+    if let Some(c) = recipe.state_styles.get("hover").and_then(|s| s.background) {
+        el = el.hover_fill(srgb(c));
+    }
+    if let Some(c) = recipe
+        .state_styles
+        .get("pressed")
+        .and_then(|s| s.background)
+    {
+        el = el.press_fill(srgb(c));
+    }
+    el
+}
+
+// CSS order T * R * skew * scale. Rune applies this exact transform to
+// descendants and pointer hit testing. Fold a pixel pivot into translation
+// so it never depends on the preceding frame's layout or device scale.
+fn transform(el: El, t: Transform2DSpec) -> El {
+    let (sin, cos) = t.rotate_deg.to_radians().sin_cos();
+    let (sx, sy) = (
+        t.skew_x_deg.to_radians().tan(),
+        t.skew_y_deg.to_radians().tan(),
+    );
+    let (a, b) = ((cos - sin * sy) * t.scale_x, (sin + cos * sy) * t.scale_x);
+    let (c, d) = ((cos * sx - sin) * t.scale_y, (sin * sx + cos) * t.scale_y);
+    let (ox, oy) = (t.origin_x, t.origin_y);
+    let (mut x, mut y) = (t.translate_x, t.translate_y);
+    let el = if t.origin_is_pixels {
+        x += ox - a * ox - c * oy;
+        y += oy - b * ox - d * oy;
+        el.origin(0., 0.)
+    } else {
+        el.origin(ox, oy)
+    };
+    el.transform_matrix([a, b, c, d, x, y])
+}
+
+fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) -> El {
+    if node
+        .attrs
+        .get("disabled")
+        .is_some_and(|v| v == true || v == "true")
+    {
+        return el;
+    }
+    let id = node.id;
+    let gen = view.generation;
+    let toggle = matches!(kind, NodeCategory::Switch | NodeCategory::Checkbox);
+    let action = if toggle && view.scene.has_listener(id, "change") {
+        "change"
+    } else {
+        "click"
+    };
+    if view.scene.has_listener(id, action) {
+        el = el.on_press(move |s: &mut RuneView, tx: &mut Tx| {
+            if gen != s.generation {
+                return;
+            }
+            let point = tx.press_point().map(|p| [p.window_x, p.window_y]);
+            activate(s, id, point);
+        });
+    }
+    if view.scene.has_listener(id, "mouseenter") || view.scene.has_listener(id, "mouseleave") {
+        el = el.on_hover_change(move |s: &mut RuneView, hovered, _| {
+            if gen == s.generation {
+                s.emit(
+                    id,
+                    if hovered { "mouseenter" } else { "mouseleave" },
+                    |_| {},
+                );
+            }
+        });
+    }
+    el
+}
+
+pub(super) fn activate(s: &RuneView, id: u64, point: Option<[f32; 2]>) {
+    let Some(node) = s.scene.node(id) else { return };
+    if node
+        .attrs
+        .get("disabled")
+        .is_some_and(|v| v == true || v == "true")
+    {
+        return;
+    }
+    let toggle = matches!(
+        NodeCategory::from_node(&node.kind, &node.name),
+        NodeCategory::Switch | NodeCategory::Checkbox
+    );
+    let checked = node
+        .attrs
+        .get("checked")
+        .and_then(Value::as_bool)
+        .or_else(|| toggle.then_some(false))
+        .map(|v| !v);
+    let action = if toggle && s.scene.has_listener(id, "change") {
+        "change"
+    } else {
+        "click"
+    };
+    s.emit(id, action, |event| {
+        event.point = point;
+        event.checked = checked;
+        event.value = checked.map(Value::Bool);
+    });
+}
