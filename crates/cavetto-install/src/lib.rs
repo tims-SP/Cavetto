@@ -120,18 +120,49 @@ pub fn check_version(version: u64, highest: u64, exact_restore: bool) -> Result<
 /// unlock also releases the lock if a child briefly inherited the descriptor.
 pub struct Lease(File);
 
+// Create exclusively so a dangling redirect cannot create a file outside
+// the profile. Reopening an existing lease must never follow a special file.
+fn open_lease(path: &Path) -> std::io::Result<File> {
+    use std::io::{Error, ErrorKind};
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let mut options = File::options();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    match options.create_new(true).open(path) {
+        Ok(file) => return Ok(file),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let invalid = || Error::new(ErrorKind::InvalidData, "expected a private lease file");
+    let entry = path.symlink_metadata()?;
+    if !entry.is_file() {
+        return Err(invalid());
+    }
+    let file = options.create_new(false).open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() {
+        return Err(invalid());
+    }
+    #[cfg(unix)]
+    if entry.dev() != opened.dev() || entry.ino() != opened.ino() || opened.nlink() != 1 {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
 impl Lease {
+    /// Acquire an exclusive process lease using a regular file in a trusted directory.
+    ///
+    /// # Errors
+    /// Returns an error for invalid paths, redirected files or a busy lease.
     pub fn acquire(path: &Path) -> Result<Self> {
-        let file = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(|source| InstallError::Open {
-                path: path.to_path_buf(),
-                source,
-            })?;
+        let file = open_lease(path).map_err(|source| InstallError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
         file.try_lock().map_err(|source| match source {
             std::fs::TryLockError::WouldBlock => InstallError::LeaseBusy,
             std::fs::TryLockError::Error(source) => InstallError::Lock {

@@ -210,7 +210,8 @@ fn live_app_lease_is_per_app_and_survives_the_control_handles_drop() {
     core.import_app(&v1, &p.public).unwrap();
     let live = core.begin_app(ID, &p.public).unwrap();
     assert!(core.begin_app(ID, &p.public).is_err());
-    assert!(core.import_app(&p.package(ID, 2), &p.public).is_err());
+    let v2 = p.package(ID, 2);
+    assert!(core.import_app(&v2, &p.public).is_err());
     assert!(core.rollback(ID).is_err());
     assert!(core
         .uninstall_tiered(ID, UninstallLevel::DeleteAppData)
@@ -231,7 +232,7 @@ fn live_app_lease_is_per_app_and_survives_the_control_handles_drop() {
     assert_eq!(manager.trusted_app_info(ID).unwrap().version, 1);
     assert!(manager.confirm_app(&live).is_err());
     assert!(manager.begin_trusted_app(ID).is_err());
-    assert!(manager.import_app(&p.package(ID, 2), &p.public).is_err());
+    assert!(manager.import_app(&v2, &p.public).is_err());
     assert!(manager.set_app_enabled(ID, false).is_err());
     assert!(manager.rollback(ID).is_err());
     assert!(manager
@@ -479,8 +480,21 @@ fn unconfirmed_launch_writes_are_isolated_but_rollback_keeps_confirmed_edits() {
     assert_eq!(get(&trial), "v1 saved");
     set(&trial, "v2 partial");
     assert_eq!(get(&trial), "v2 partial");
-    drop(trial);
     drop(core);
+    {
+        let mut observer = open();
+        let status = observer.install_status(ID).unwrap().unwrap();
+        assert!(status.needs_confirmation);
+        assert_eq!(status.version, Some(2));
+        assert!(observer.rollback(ID).is_err());
+        assert!(observer
+            .uninstall_tiered(ID, UninstallLevel::RetainAppData)
+            .is_err());
+        assert!(observer.confirm_app(&trial).is_err());
+        assert!(known_good.exists());
+        assert_eq!(get(&trial), "v2 partial");
+    }
+    drop(trial);
 
     let mut core = open();
     let restored = core.begin_app(ID, &p.public).unwrap();
@@ -702,4 +716,99 @@ fn signed_metadata_cannot_fall_back_to_a_legacy_unchecked_record() {
     let mut core = Core::open_apps(root.path()).unwrap();
     assert!(core.install_status(ID).is_err());
     assert!(core.begin_trusted_app(ID).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn misdirected_vm_lease_blocks_only_its_own_application() {
+    use std::os::unix::fs::symlink;
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    core.import_app(&p.package(OTHER, 1), &p.public).unwrap();
+    let lock = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("runtime.lock");
+    let missing = root.path().join("user.file");
+    symlink(&missing, &lock).unwrap();
+    assert!(core.begin_trusted_app(ID).is_err());
+    assert!(core.set_app_enabled(ID, false).is_err());
+    drop(core);
+    let mut core = Core::open_apps(root.path()).unwrap();
+    assert!(core.install_status(ID).is_err());
+    assert!(core.begin_trusted_app(ID).is_err());
+    let live = core.begin_trusted_app(OTHER).unwrap();
+    core.confirm_app(&live).unwrap();
+    assert!(!missing.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn profile_leases_reject_redirects_without_creating_or_changing_external_files() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let root = tempdir().unwrap();
+    let core = Core::open_apps(root.path()).unwrap();
+    let lease = core.spaces().system_root.join("installs/store.lock");
+    assert_eq!(lease.metadata().unwrap().permissions().mode() & 0o077, 0);
+    assert!(Core::open_apps(root.path()).is_err());
+    drop(core);
+    fs::remove_file(&lease).unwrap();
+    let user_file = root.path().join("user.file");
+    symlink(&user_file, &lease).unwrap();
+    assert!(Core::open_apps(root.path()).is_err());
+    assert!(!user_file.exists());
+    fs::write(&user_file, b"important").unwrap();
+    assert!(Core::open_apps(root.path()).is_err());
+    fs::remove_file(&lease).unwrap();
+    fs::hard_link(&user_file, &lease).unwrap();
+    assert!(Core::open_apps(root.path()).is_err());
+    assert_eq!(fs::read(&user_file).unwrap(), b"important");
+    fs::remove_file(lease).unwrap();
+    assert!(Core::open_apps(root.path()).is_ok());
+}
+
+#[test]
+fn file_dialog_admission_reads_the_selected_handles_from_the_start_with_strict_limits() {
+    use std::io::{Read, Seek, SeekFrom};
+    let p = Publisher::new();
+    let expected = p.package(ID, 1);
+    let archive = p.dir.path().join(format!("{ID}-1.cavetto"));
+    let key = p.dir.path().join("publisher.pub");
+    let open = |path: &std::path::Path| fs::File::open(path).unwrap();
+    let mut package_file = open(&archive);
+    let mut public_file = open(&key);
+    package_file.read_exact(&mut [0_u8; 8]).unwrap();
+    public_file.seek(SeekFrom::End(0)).unwrap();
+    fs::rename(&archive, archive.with_extension("selected")).unwrap();
+    fs::rename(&key, key.with_extension("selected")).unwrap();
+    fs::write(&archive, b"replaced").unwrap();
+    fs::write(&key, [0_u8; 32]).unwrap();
+    let bytes = app::read_package_file(package_file).unwrap();
+    let public = app::read_public_key_file(public_file).unwrap();
+    assert_eq!(bytes, expected);
+    assert_eq!(public, p.public);
+    assert_eq!(app::verify(&bytes, &public).unwrap().id, ID);
+    assert!(app::verify(&bytes, &app::read_public_key(&key).unwrap()).is_err());
+
+    for length in [0, 31, 33] {
+        fs::File::create(&key).unwrap().set_len(length).unwrap();
+        assert!(app::read_public_key_file(open(&key)).is_err());
+        assert!(app::read_public_key(&key).is_err());
+    }
+    let max = app::MAX_PACKAGE_BYTES;
+    let file = fs::File::create(&archive).unwrap();
+    file.set_len(max as u64).unwrap();
+    assert_eq!(app::read_package_file(open(&archive)).unwrap().len(), max);
+    file.set_len(max as u64 + 1).unwrap();
+    assert!(app::read_package_file(open(&archive)).is_err());
+    assert!(app::read_package(&archive).is_err());
+    #[cfg(unix)]
+    {
+        assert!(app::read_package_file(open(p.dir.path())).is_err());
+        assert!(app::read_public_key_file(open(p.dir.path())).is_err());
+    }
 }

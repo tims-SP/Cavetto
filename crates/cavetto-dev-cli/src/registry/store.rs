@@ -69,11 +69,6 @@ impl Store {
         ensure!(!pins.is_empty(), "at least one publisher pin is required");
         directory(&options.root)?;
         let lock = options.root.join("registry.lock");
-        match lock.symlink_metadata() {
-            Ok(meta) => ensure!(meta.is_file(), "invalid registry lease file"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
         let lease = Lease::acquire(&lock)
             .map_err(|_| anyhow::anyhow!("registry store unavailable or busy"))?;
         let root = options.root.join("objects");

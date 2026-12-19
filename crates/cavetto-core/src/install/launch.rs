@@ -29,23 +29,6 @@ fn acquire(path: &Path) -> io::Result<Lease> {
 
 impl InstallStore {
     fn runtime_lock(&self, app: &str) -> io::Result<std::path::PathBuf> {
-        let dir = self.dir(app).map_err(io::Error::other)?;
-        super::private_dir(&dir)?;
-        let path = dir.join("runtime.lock");
-        match path.symlink_metadata() {
-            Ok(file) if !file.is_file() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid app lease file",
-                ))
-            }
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        Ok(path)
-    }
-
-    pub(super) fn ensure_idle(&self, app: &str) -> io::Result<()> {
         if self
             .launched
             .get(app)
@@ -53,13 +36,20 @@ impl InstallStore {
         {
             return Err(busy());
         }
+        let dir = self.dir(app).map_err(io::Error::other)?;
+        super::private_dir(&dir)?;
+        Ok(dir.join("runtime.lock"))
+    }
+
+    pub(super) fn ensure_idle(&self, app: &str) -> io::Result<()> {
         let path = self.runtime_lock(app)?;
-        if path.try_exists()? {
-            // A VM can stop at any time but a new one cannot start while this
-            // process holds the exclusive store lease. A probe is sufficient.
-            drop(acquire(&path)?);
+        // A VM may stop, but a new one cannot start while this process
+        // holds the profile lease. Probe without creating files in a new app.
+        match path.symlink_metadata() {
+            Ok(_) => acquire(&path).map(drop),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
         }
-        Ok(())
     }
 
     pub(crate) fn install_app(
@@ -103,7 +93,6 @@ impl InstallStore {
     }
 
     pub(crate) fn start_app(&mut self, app: &str) -> Result<(Arc<AppLease>, bool)> {
-        self.ensure_idle(app)?;
         let lock = acquire(&self.runtime_lock(app)?)?;
         let needs_confirmation = self.start_activation(app, true).map_err(AppError::Store)?;
         let lease = Arc::new(AppLease {

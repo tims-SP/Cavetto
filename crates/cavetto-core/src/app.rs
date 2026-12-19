@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::{
     fmt,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -126,18 +126,38 @@ pub fn default_data_dir() -> Result<PathBuf> {
     ))
 }
 
-fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
-    let meta = fs::symlink_metadata(path)?;
+fn checked_open(path: &Path) -> Result<File> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() {
+        return Err(AppError::Invalid("expected a regular file"));
+    }
+    let file = File::open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let current = file.metadata()?;
+        if current.dev() != metadata.dev() || current.ino() != metadata.ino() {
+            return Err(AppError::Invalid("file changed while opening"));
+        }
+    }
+    Ok(file)
+}
+
+fn read_file(mut file: File, max: usize) -> Result<Vec<u8>> {
+    let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > max as u64 {
         return Err(AppError::Invalid(
             "expected a regular file within the size limit",
         ));
     }
-    let file = File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(max as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > max {
-        return Err(AppError::Invalid("application file exceeds size limit"));
+    file.rewind()?;
+    // One sentinel byte detects growth without reading up to the full
+    // package limit if a tiny file is concurrently replaced or appended.
+    let limit = meta.len() + 1;
+    let mut bytes = Vec::with_capacity(limit as usize);
+    file.take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(AppError::Invalid("file size changed while reading"));
     }
     Ok(bytes)
 }
@@ -147,7 +167,17 @@ fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
 /// # Errors
 /// Fails if the input is unreadable, oversized, or not a regular file.
 pub fn read_package(path: &Path) -> Result<Vec<u8>> {
-    read(path, MAX_PACKAGE_BYTES)
+    read_package_file(checked_open(path)?)
+}
+
+/// Consume an already admitted file without reopening its path. Read from
+/// the start even if the caller inspected part of the file. Verify the
+/// returned bytes before displaying application metadata or installing.
+///
+/// # Errors
+/// Fails for unreadable, oversized, size-changing, or non-regular files.
+pub fn read_package_file(file: File) -> Result<Vec<u8>> {
+    read_file(file, MAX_PACKAGE_BYTES)
 }
 
 /// Read the operator-provided Ed25519 trust anchor.
@@ -155,7 +185,16 @@ pub fn read_package(path: &Path) -> Result<Vec<u8>> {
 /// # Errors
 /// Fails for unreadable files and invalid key lengths.
 pub fn read_public_key(path: &Path) -> Result<Vec<u8>> {
-    let key = read(path, 32)?;
+    read_public_key_file(checked_open(path)?)
+}
+
+/// Consume an independently selected Ed25519 public key without reopening
+/// its path. Selecting an archive does not authorize any key it supplies.
+///
+/// # Errors
+/// Fails unless the given handle reads exactly 32 bytes from a regular file.
+pub fn read_public_key_file(file: File) -> Result<Vec<u8>> {
+    let key = read_file(file, 32)?;
     if key.len() != 32 {
         return Err(AppError::Invalid("expected a 32-byte Ed25519 public key"));
     }
@@ -171,9 +210,12 @@ pub fn pack(dist: &Path, secret: &Path, output: &Path) -> Result<AppInfo> {
     if !dist.symlink_metadata()?.is_dir() {
         return Err(AppError::Invalid("expected an SDK release directory"));
     }
-    let key = SigningKey::from_pkcs8(&read(secret, 4096)?)?;
-    let source = read(&dist.join("app.js"), MAX_PACKAGE)?;
-    let sidecar = read(&dist.join("app.js.manifest.json"), artifact::MAX_SIDECAR)?;
+    let key = SigningKey::from_pkcs8(&read_file(checked_open(secret)?, 4096)?)?;
+    let source = read_file(checked_open(&dist.join("app.js"))?, MAX_PACKAGE)?;
+    let sidecar = read_file(
+        checked_open(&dist.join("app.js.manifest.json"))?,
+        artifact::MAX_SIDECAR,
+    )?;
     let mut bytes = artifact::encode(&sidecar, &source, &sha256(key.public_key()))?;
     bytes.extend_from_slice(&key.sign(&bytes));
     let info = verify(&bytes, key.public_key())?;
