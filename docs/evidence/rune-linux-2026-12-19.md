@@ -69,3 +69,21 @@ cavetto --data-dir "$profile" --install "Field Journal 1.cavetto" --publisher-ke
 2. 另一进程用 `cavetto-dev package install` 重新安装原 v2 包。通过 `cavetto --app org.example.logbook` 打开，看见先前的文字。全选、输入并[保存新内容](rune-linux-2026-12-19/race-new-saved.png)，关闭后通过 `package uninstall --level retain` 再次卸载。
 3. 点击原窗口的清除按钮，窗口[拒绝过时的请求](rune-linux-2026-12-19/race-rejected.png)。原确认前、再次卸载后、请求被拒绝后，三份 `package status` 逐字节一致，SHA-256 均为 `a7818ca29ae52ad5fd58a6aca89f7f43ec5dcbaf0bdfeb1258b17a665f297f3c`。仅比较界面字段无法区分这两次操作。
 4. 重装 v2，[新内容仍可读](rune-linux-2026-12-19/race-durability.png)。再次正常关闭。此结果只覆盖 Linux 的文件身份检查和旧确认失效。当前确认的正常清除另有 Core 与管理器回归测试。
+
+## 独立项目、分发与双应用
+
+22:52 完成首轮 [本地分发验收](rune-linux-2026-12-19/registry/summary.json)。工具使用 Node 24.24.0 和 npm 11.21.3，从公开归档独立初始化并离线安装依赖。桌面和 CLI 沿用前一节的二进制，SDK 为 `6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0`。查看[脚本](../../tools/e2e/run-registry.py)及[发布说明](../../crates/cavetto-dev-cli/README.md#本机受控分发服务)了解当前流程。
+
+```sh
+RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null OMP_THREAD_LIMIT=1 \
+python3 tools/e2e/run-registry.py --dev-home "$kit" --desktop "$desktop" \
+  --sdk "$archive" --offline --out "$results"
+```
+
+发布者、服务和读者使用各自的临时目录。服务仅监听回环地址，签名私钥保留在发布者一侧。客户端用独立拿到的公钥验证下载内容。每次启动待测版本前都已关闭分发服务。原始回执记录三个签名版本、安装结果、10 次窗口退出和 18 帧原图的校验值。此前两次 OCR 分别漏掉小号标题和把光标当作字符。重跑时保留原图，对同一帧的卡片区域放大识别，编辑后移开焦点并校验全文仍在。
+
+- v1 [输入并保存](rune-linux-2026-12-19/registry/first-saved.png)后重启读回。停用后拒绝启动，启用后可更新。v2 试运行能读旧笔记，持久写入返回拒绝，触发启动异常，随后[自动回到 v1](rune-linux-2026-12-19/registry/recovered.png)。
+- v3 [恢复旧笔记](rune-linux-2026-12-19/registry/updated.png)，编辑、保存和重启后显示新值。运行期间第二次启动、停用和删除同一应用均被拒绝。同一发布者的另一应用用同一存储键先读到空值，[写入自己的笔记并重新打开](rune-linux-2026-12-19/registry/parallel-journal-reopened.png)。卸载它之后[首个应用保持原值](rune-linux-2026-12-19/registry/parallel-isolated.png)。
+- 主动回退后 v1 读到 v3 保存的新值。卸载时保留数据，拒绝普通降级安装，重新安装 v3 后[读回新值](rune-linux-2026-12-19/registry/retained.png)。明确删除数据后重装，[存储为空](rune-linux-2026-12-19/registry/fresh.png)。最后再次卸载。
+
+本轮未运行后加的空白窗口超时用例。上述入口是调试构建的正式启动路径。发行包、断网续传、系统安装和真实外部分发的验收各自独立。
