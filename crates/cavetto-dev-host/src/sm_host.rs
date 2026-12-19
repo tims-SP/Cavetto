@@ -245,7 +245,6 @@ impl App {
         loop {
             let Some(workspace) = self.workspace.as_mut() else { return rx.recv().ok() };
             let revision = workspace.scene().revision();
-            let pending = workspace.needs_poll();
             let wait = self.desktop.tick(workspace, &mut self.core);
             if workspace.scene().revision() != revision {
                 if let Err(error) = self.publish(None) {
@@ -259,11 +258,7 @@ impl App {
                     Some(Duration::from_secs(2))
                 }
             };
-            if pending {
-                return self.poll_workspace(rx);
-            }
-            self.poll = WorkspacePoll::default();
-            let Some(wait) = wait else { return rx.recv().ok() };
+            let Some(wait) = self.poll_workspace(wait) else { return rx.recv().ok() };
             match rx.recv_timeout(wait) {
                 Ok(command) => return Some(command),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
@@ -272,34 +267,35 @@ impl App {
         }
     }
 
-    fn poll_workspace(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
-        while let Some(workspace) = self.workspace.as_mut().filter(|w| w.needs_poll()) {
-            let saving = workspace.saving();
-            let painted = !saving && {
-                let state = self.shared.0.lock();
-                state.painted_generation == self.generation
-                    && state.painted_scene_rev == state.scene.revision()
-            };
-            if let Some(wait) = self.poll.wait(Instant::now(), saving, painted) {
-                match rx.recv_timeout(wait) {
-                    Ok(command) => return Some(command),
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                }
-            }
+    // One owner drives the workspace, desktop scans and child exits. A
+    // nested receive loop used to starve the latter two throughout playback,
+    // and could sleep forever when a pending save finished without an input.
+    fn poll_workspace(&mut self, desktop: Option<Duration>) -> Option<Duration> {
+        let Some(workspace) = self.workspace.as_mut().filter(|w| w.needs_poll()) else {
             self.poll = WorkspacePoll::default();
-            match workspace.poll(&mut self.core) {
-                Ok(true) => {
-                    if let Err(error) = self.publish(None) {
-                        self.record_publish_error(error);
-                    }
-                }
-                Err(error) => self.record_publish_error(error),
-                Ok(false) => {}
-            }
+            return desktop;
+        };
+        let saving = workspace.saving();
+        let painted = !saving && {
+            let state = self.shared.0.lock();
+            state.painted_generation == self.generation
+                && state.painted_scene_rev == state.scene.revision()
+        };
+        if let Some(wait) = self.poll.wait(Instant::now(), saving, painted) {
+            return Some(desktop.map_or(wait, |other| other.min(wait)));
         }
         self.poll = WorkspacePoll::default();
-        rx.recv().ok()
+        match workspace.poll(&mut self.core) {
+            Ok(true) => {
+                if let Err(error) = self.publish(None) {
+                    self.record_publish_error(error);
+                }
+            }
+            Err(error) => self.record_publish_error(error),
+            Ok(false) => {}
+        }
+        // Give a queued input its turn, then recalculate both deadlines.
+        Some(Duration::ZERO)
     }
 
     fn inspector_updates(&mut self, target: Target) -> Result<InspectorUpdates, String> {

@@ -3,11 +3,12 @@
 //! another copy of itself. The shell receives display metadata, never paths,
 //! external commands, verification handles or launch authority.
 use super::{BundleSource, Runtime, Workspace};
-use cavetto_core::{install::InstallStatus, Core};
+use cavetto_core::install::AppCatalog;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
     collections::BTreeMap,
+    io,
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::Arc,
@@ -24,57 +25,30 @@ const INDEX_INTERVAL: Duration = Duration::from_secs(2);
 const WORKER_POLL: Duration = Duration::from_millis(100);
 const APP_POLL: Duration = Duration::from_millis(750);
 
-#[derive(Default)]
-struct Catalog {
-    records: Vec<InstallStatus>,
-    installed: Vec<InstalledSummary>,
-    digests: BTreeMap<String, String>,
+/// Build only public data on the background thread. A malformed entry cannot
+/// hide healthy neighbors or leave an old release marked launchable.
+fn summaries(catalog: &AppCatalog) -> Vec<InstalledSummary> {
+    catalog
+        .entries()
+        .map(|(info, enabled)| InstalledSummary {
+            id: info.id.clone(),
+            label: info.name.clone(),
+            version: info.version,
+            enabled,
+            publisher: Some(info.publisher.clone()),
+            capabilities: info.capabilities.clone(),
+            digest: Some(info.digest.clone()),
+        })
+        .collect()
 }
 
-impl Catalog {
-    // Verification may read multiple large archives. Never do that on the
-    // JS owner or on the rendering thread. The process lease is short-lived.
-    fn read(root: &Path, previous: Arc<Self>) -> Result<Arc<Self>, String> {
-        let core = Core::open_apps(root).map_err(|e| e.to_string())?;
-        let records = core.installations().map_err(|e| e.to_string())?;
-        if records == previous.records {
-            return Ok(previous);
-        }
-        let mut installed = Vec::new();
-        let mut digests = BTreeMap::new();
-        for record in records.iter().filter(|r| r.installed) {
-            let Ok(info) = core.trusted_app_info(&record.id) else {
-                // An unverified row may be removed with the trusted manager.
-                // Never expose it to the shell as a launchable application.
-                continue;
-            };
-            if info.publisher != record.publisher || Some(info.version) != record.version {
-                continue;
-            }
-            digests.insert(info.id.clone(), info.digest.clone());
-            installed.push(InstalledSummary {
-                id: info.id,
-                label: info.name,
-                version: info.version,
-                enabled: record.enabled,
-                publisher: Some(info.publisher),
-                capabilities: info.capabilities,
-                digest: Some(info.digest),
-            });
-        }
-        Ok(Arc::new(Self {
-            records,
-            digests,
-            installed,
-        }))
-    }
-}
+type Scan = io::Result<(AppCatalog, Vec<InstalledSummary>)>;
 
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
-    catalog: Arc<Catalog>,
-    scanning: Option<JoinHandle<Result<Arc<Catalog>, String>>>,
+    catalog: Arc<AppCatalog>,
+    scanning: Option<JoinHandle<Scan>>,
     next_scan: Instant,
     children: BTreeMap<Option<String>, Child>,
     next_poll: Instant,
@@ -165,7 +139,10 @@ impl Desktop {
         }
         let child = match id.as_deref() {
             Some(id) => {
-                let digest = self.catalog.digests.get(id).ok_or("unknown application")?;
+                let digest = self
+                    .catalog
+                    .enabled_digest(id)
+                    .ok_or("unknown or disabled application")?;
                 crate::desktop::launch_app(root, id, digest)
             }
             None => Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
@@ -213,12 +190,27 @@ impl Desktop {
         if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.scanning.take().expect("checked scanning task");
             self.next_scan = now + INDEX_INTERVAL;
-            let next = worker.join().map_err(|_| "catalog worker stopped")??;
-            if self.context.installed != next.installed {
-                self.context.installed = next.installed.clone();
-                self.project(workspace, rt)?;
+            let (next, installed, incomplete) = match worker.join() {
+                Ok(Ok((catalog, installed))) => {
+                    let incomplete = catalog.incomplete();
+                    (catalog, installed, incomplete)
+                }
+                _ => (AppCatalog::default(), Vec::new(), true),
+            };
+            // Never authorize a launch from a stale or partially published
+            // view. Retry a failed publication with the next read-only scan.
+            self.catalog = Arc::default();
+            if self.context.installed != installed || self.context.catalog_incomplete != incomplete
+            {
+                let context = DesktopContext {
+                    installed,
+                    catalog_incomplete: incomplete,
+                    ..self.context.clone()
+                };
+                workspace.set_desktop_context(rt, context.clone())?;
+                self.context = context;
             }
-            self.catalog = next;
+            self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
             if self.scanning.is_none() && now >= self.next_scan {
@@ -228,7 +220,11 @@ impl Desktop {
                 self.scanning = Some(
                     Builder::new()
                         .name("app-catalog".into())
-                        .spawn(move || Catalog::read(&path, previous))
+                        .spawn(move || {
+                            let next = AppCatalog::scan(&path, &previous)?;
+                            let installed = summaries(&next);
+                            Ok((next, installed))
+                        })
                         .map_err(|e| e.to_string())?,
                 );
             }
