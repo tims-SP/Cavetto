@@ -353,17 +353,30 @@ def delivery_queue(catalog: dict) -> dict:
         if missing:
             raise ValueError(f"{key}: unknown delivery dependencies {sorted(missing)}")
     try:
-        list(TopologicalSorter({k: t["dependencies"] for k, t in by_id.items()}).static_order())
+        order = list(TopologicalSorter({k: t["dependencies"] for k, t in by_id.items()}).static_order())
     except CycleError as exc:
         raise ValueError(f"delivery dependency cycle: {exc.args[1]}") from exc
+    # A P0 blocker can depend on a normally lower priority tool. Propagate the
+    # priority to unfinished prerequisites, retaining the documented order for
+    # ties. Alphabetic issue ids have no bearing on the rollout sequence.
+    effective = {task["id"]: task["priority"] for task in tasks}
+    for key in reversed(order):
+        if by_id[key]["status"] in {"已废弃", "已被替代", "已阻塞"}:
+            continue
+        for dependency in by_id[key]["dependencies"]:
+            if by_id[key]["status"] == "已验证" and by_id[dependency]["status"] != "已验证":
+                raise ValueError(f"{key}: unverified dependency {dependency}")
+            effective[dependency] = min(effective[key], effective[dependency])
     pending = []
     for task in tasks:
         if task["status"] in {"已验证", "已被替代", "已废弃"}:
             continue
         unmet = [key for key in task["dependencies"] if by_id[key]["status"] != "已验证"]
-        pending.append({**task, "waiting_for": unmet})
+        pending.append({**task, "waiting_for": unmet, "effective_priority": effective[task["id"]]})
     pending.sort(key=lambda task: (task["status"] == "已阻塞" or bool(task["waiting_for"]),
-                                   task["priority"], task["id"]))
+                                   task["effective_priority"], task["priority"]))
+    for rank, task in enumerate(pending, start=1):
+        task["rank"] = rank
     return {**delivery, "tasks": pending}
 
 

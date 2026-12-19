@@ -228,8 +228,8 @@
         "DOM-SCN",
         "DOM-CAP",
         "DOM-FRM",
-        "CTR-MATRIX-SPEC-V1",
-        "CTR-GPUI-UPSTREAM-PLAN"
+        "CTR-MATRIX-SPEC-V2",
+        "CTR-RUNE-UPSTREAM-PLAN"
       ]
     },
     {
@@ -428,8 +428,8 @@
       "status": "existing",
       "owner_domain": "DOM-PLT",
       "source_paths": [
-        "crates/cavetto-gpui-web-host/Cargo.toml",
-        "crates/cavetto-gpui-web-host/src/lib.rs",
+        "crates/cavetto-rune-web-host/Cargo.toml",
+        "crates/cavetto-rune-web-host/src/lib.rs",
         "crates/cavetto-bench-web/Cargo.toml",
         "crates/cavetto-bench-web/src/lib.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
@@ -449,8 +449,8 @@
         "gpui_web"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_commit_batch"
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch"
       ]
     },
     {
@@ -557,10 +557,10 @@
       "status": "existing",
       "owner_domain": "DOM-SCN",
       "source_paths": [
-        "crates/cavetto-gpui-host-renderer/Cargo.toml",
-        "crates/cavetto-gpui-host-renderer/src/lib.rs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/Cargo.toml",
+        "crates/cavetto-rune-host-renderer/src/lib.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "crates/cavetto-dev-host/Cargo.toml",
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/lib.rs",
@@ -568,8 +568,8 @@
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
         "crates/cavetto-dev-host-android/src/lib.rs",
         "crates/cavetto-dev-host/examples/core_desktop.rs",
-        "crates/cavetto-gpui-host-renderer/src/drag.rs",
-        "crates/cavetto-gpui-host-renderer/src/viewport.rs",
+        "crates/cavetto-rune-host-renderer/src/drag.rs",
+        "crates/cavetto-rune-host-renderer/src/viewport.rs",
         "crates/cavetto-dev-host/src/js_queue.rs"
       ],
       "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1).",
@@ -579,11 +579,11 @@
         "GpuiUiBackend"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
       ]
     },
     {
@@ -594,8 +594,8 @@
       "owner_domain": "DOM-INP",
       "source_paths": [
         "crates/cavetto-scene-mutation/src/contract.rs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "crates/cavetto-spidermonkey/src/lib.rs",
         "crates/cavetto-dev-host/src/sm_host.rs",
         "shared/scene.js"
@@ -608,7 +608,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue"
       ]
     },
@@ -751,7 +751,7 @@
       "owner_domain": "DOM-UIK",
       "source_paths": [
         "crates/cavetto-scene-mutation/src/contract.rs",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "docs/ui-kit/NATIVE_PRIMITIVES.md"
       ],
       "summary": "P0 Host Contract categories and GPUI v1.30.2 primitives for layout, overlay, focus, input, collection, scroll, and animation (U2).",
@@ -760,7 +760,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree"
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree"
       ]
     },
     {
@@ -1269,7 +1269,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable"
       ]
     },
     {
@@ -1467,7 +1467,7 @@
       "kind": "spec",
       "status": "accepted",
       "path": "docs/specs/evidence-replay-and-testing.md",
-      "version": "0.1",
+      "version": "0.2",
       "summary": "Closed envelope and exact payload catalog for Spans, Events, Logs, and Observations.",
       "owner_domain": "DOM-OBS",
       "depends_on": [],
@@ -1482,17 +1482,17 @@
         "CTR-EVIDENCE-STORE"
       ],
       "code_refs": [
-        "schemas/evidence/0.1/event.schema.json#/$defs/sceneCommitted",
-        "schemas/evidence/0.1/event.schema.json#/$defs/capabilityPermissionEvaluated"
+        "schemas/evidence/0.2/event.schema.json#/$defs/sceneCommitted",
+        "schemas/evidence/0.2/event.schema.json#/$defs/capabilityPermissionEvaluated"
       ]
     },
     {
-      "id": "CTR-EVIDENCE-RECORD-0.1",
-      "name": "Evidence Record Envelope Schema 0.1",
+      "id": "CTR-EVIDENCE-RECORD-0.2",
+      "name": "Evidence Record Envelope Schema 0.2",
       "kind": "schema",
       "status": "accepted",
-      "path": "schemas/evidence/0.1/record.schema.json",
-      "version": "0.1",
+      "path": "schemas/evidence/0.2/record.schema.json",
+      "version": "0.2",
       "summary": "Common record envelope binding record_kind, event_name, and payload_version.",
       "owner_domain": "DOM-OBS",
       "depends_on": [],
@@ -1505,17 +1505,17 @@
         "CTR-EVIDENCE-STORE"
       ],
       "code_refs": [
-        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
+        "schemas/evidence/0.2/record.schema.json#/properties/record_id",
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope"
       ]
     },
     {
-      "id": "CTR-EVIDENCE-SPAN-0.1",
-      "name": "Evidence Span Schema 0.1",
+      "id": "CTR-EVIDENCE-SPAN-0.2",
+      "name": "Evidence Span Schema 0.2",
       "kind": "schema",
       "status": "accepted",
-      "path": "schemas/evidence/0.1/span.schema.json",
-      "version": "0.1",
+      "path": "schemas/evidence/0.2/span.schema.json",
+      "version": "0.2",
       "summary": "Span lifecycle and invocation payload schema.",
       "owner_domain": "DOM-OBS",
       "depends_on": [],
@@ -1527,17 +1527,17 @@
         "DOM-OBS"
       ],
       "code_refs": [
-        "schemas/evidence/0.1/span.schema.json#/$defs/started",
+        "schemas/evidence/0.2/span.schema.json#/$defs/started",
         "crates/cavetto-evidence-store/src/store.rs::StoredSpan"
       ]
     },
     {
-      "id": "CTR-EVIDENCE-EVENT-0.1",
-      "name": "Evidence Event Schema 0.1",
+      "id": "CTR-EVIDENCE-EVENT-0.2",
+      "name": "Evidence Event Schema 0.2",
       "kind": "schema",
       "status": "accepted",
-      "path": "schemas/evidence/0.1/event.schema.json",
-      "version": "0.1",
+      "path": "schemas/evidence/0.2/event.schema.json",
+      "version": "0.2",
       "summary": "Closed evidence event payload variants.",
       "owner_domain": "DOM-OBS",
       "depends_on": [],
@@ -1549,17 +1549,17 @@
         "DOM-OBS"
       ],
       "code_refs": [
-        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
+        "schemas/evidence/0.2/event.schema.json#/$defs/operationStage",
         "crates/cavetto-evidence-store/src/store.rs::StoredEvent"
       ]
     },
     {
-      "id": "CTR-EVIDENCE-LOG-0.1",
-      "name": "Evidence Log Schema 0.1",
+      "id": "CTR-EVIDENCE-LOG-0.2",
+      "name": "Evidence Log Schema 0.2",
       "kind": "schema",
       "status": "accepted",
-      "path": "schemas/evidence/0.1/log.schema.json",
-      "version": "0.1",
+      "path": "schemas/evidence/0.2/log.schema.json",
+      "version": "0.2",
       "summary": "Structured diagnostic log schema.",
       "owner_domain": "DOM-OBS",
       "depends_on": [],
@@ -1571,16 +1571,16 @@
         "DOM-OBS"
       ],
       "code_refs": [
-        "schemas/evidence/0.1/log.schema.json#/properties/severity"
+        "schemas/evidence/0.2/log.schema.json#/properties/severity"
       ]
     },
     {
-      "id": "CTR-EVIDENCE-OBS-0.1",
-      "name": "Evidence Observation Schema 0.1",
+      "id": "CTR-EVIDENCE-OBS-0.2",
+      "name": "Evidence Observation Schema 0.2",
       "kind": "schema",
       "status": "accepted",
-      "path": "schemas/evidence/0.1/observation.schema.json",
-      "version": "0.1",
+      "path": "schemas/evidence/0.2/observation.schema.json",
+      "version": "0.2",
       "summary": "Bounded point-in-time observation schema.",
       "owner_domain": "DOM-OBS",
       "depends_on": [],
@@ -1595,7 +1595,7 @@
         "CTR-VISUAL-TESTING-0.1"
       ],
       "code_refs": [
-        "schemas/evidence/0.1/observation.schema.json#/properties/observation_id"
+        "schemas/evidence/0.2/observation.schema.json#/properties/observation_id"
       ]
     },
     {
@@ -1658,12 +1658,12 @@
       ]
     },
     {
-      "id": "CTR-MATRIX-SPEC-V1",
-      "name": "Six-Platform Target Matrix & Engine Pin Spec v1",
+      "id": "CTR-MATRIX-SPEC-V2",
+      "name": "Six-Platform Target Matrix & Engine Pin Spec v2",
       "kind": "protocol",
       "status": "active",
       "path": "tools/matrix_spec.json",
-      "version": "1",
+      "version": "2",
       "summary": "Authoritative target matrix: supported targets, SpiderMonkey target pins and prebuilt sources, and unsupported target exclusions.",
       "owner_domain": "DOM-PLT",
       "depends_on": [],
@@ -1684,12 +1684,12 @@
       ]
     },
     {
-      "id": "CTR-BROWSER-BENCH-V1",
-      "name": "Browser Differential & Extreme Benchmark Schema v1",
+      "id": "CTR-BROWSER-BENCH-V2",
+      "name": "Browser Differential & Extreme Benchmark Schema v2",
       "kind": "schema",
       "status": "active",
-      "path": "schemas/bench/cavetto-browser-benchmark-v1.schema.json",
-      "version": "1",
+      "path": "schemas/bench/cavetto-browser-benchmark-v2.schema.json",
+      "version": "2",
       "summary": "Schema for Chrome/Firefox/Safari Native-JS vs Hermes-WASM-HBC + Native Hermes reference across B1-B4 and T5 stress limits.",
       "owner_domain": "DOM-PLT",
       "depends_on": [],
@@ -1701,7 +1701,7 @@
         "DOM-PLT"
       ],
       "code_refs": [
-        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics",
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics",
         "tools/collect_perf_baseline.py::main"
       ]
     },
@@ -1808,7 +1808,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree"
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree"
       ]
     },
     {
@@ -2178,22 +2178,20 @@
       ]
     },
     {
-      "id": "CTR-GPUI-UPSTREAM-PLAN",
-      "name": "GPUI Upstream Integration & Renderer Extension Plan",
+      "id": "CTR-RUNE-UPSTREAM-PLAN",
+      "name": "Rune Upstream Integration & Rendering Contract",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/specs/gpui-backend.md",
+      "path": "docs/specs/rune-backend.md",
       "version": "0.1",
-      "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan.",
+      "summary": "Pinned anomalyco/rune, shared Scene adapter, host input, painted frames and platform acceptance gates.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-UI-BACKEND-ARCH"
       ],
       "aliases": [
-        "GPUI Upstream Pin",
-        "EX-GPUI-UPSTREAM",
-        "Zed GPUI v1.30.2",
-        "GPUI 补丁治理"
+        "Rune Upstream Pin",
+        "Rune 后端"
       ],
       "couplings": [
         "DOM-PLT",
@@ -2201,9 +2199,9 @@
         "CTR-UI-BACKEND-ARCH"
       ],
       "code_refs": [
-        "tools/prepare_gpui_source.py::main",
-        "tools/patch_zed_android.py::main",
-        "tools/patch_zed_macos.py::main"
+        "Cargo.toml",
+        "tools/verify_rune_dependencies.py",
+        "crates/cavetto-rune-host-renderer/src/lib.rs"
       ]
     },
     {
@@ -2263,7 +2261,7 @@
       ],
       "code_refs": [
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
       ]
     },
     {
@@ -2305,7 +2303,7 @@
       "name": "Cavetto UI Backend Architecture Reservation",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/specs/gpui-backend.md",
+      "path": "docs/specs/rune-backend.md",
       "version": "0.1",
       "summary": "Long-term UI Host extension boundary and delegated execution, capability and observation ownership; GPUI remains sole supported backend, no second implementation scheduled.",
       "owner_domain": "DOM-SCN",
@@ -2327,8 +2325,8 @@
       "code_refs": [
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend"
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend"
       ]
     }
   ],
@@ -2366,7 +2364,7 @@
       },
       "implemented_by": [],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [],
       "evidence": [
@@ -2407,7 +2405,7 @@
       },
       "implemented_by": [],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [],
       "evidence": [
@@ -2751,8 +2749,8 @@
         "CTR-UIK-PRIM-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
@@ -2761,7 +2759,7 @@
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
         "crates/cavetto-dev-host/tests/renderer_responsiveness.rs",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",
@@ -2786,13 +2784,13 @@
         "CTR-UI-BACKEND-ARCH"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend::new",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::render",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend::new",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
       ]
     },
@@ -2842,10 +2840,10 @@
         "CTR-GCP-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "tools/e2e/run-xvfb-e2e.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect",
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live GPUI BoundsRect layout hit-test via xdotool click)"
@@ -2862,17 +2860,17 @@
         "CTR-GCP-0.1"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable",
-        "crates/cavetto-gpui-host-renderer/src/viewport.rs::Viewport",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable",
+        "crates/cavetto-rune-host-renderer/src/viewport.rs::Viewport",
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory::Button",
         "crates/cavetto-scene-mutation/src/contract.rs::OverlaySpec",
         "schemas/gcp/0.1/element.schema.json#/$defs/bounds",
         "schemas/gcp/0.1/snapshot.schema.json#/properties/revision",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend::new",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::render",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend::new",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
       ]
     },
@@ -2921,7 +2919,7 @@
         "crates/cavetto-scene-mutation/src/lib.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect"
       ],
       "evidence": [
         "cargo test -p cavetto-scene-mutation (p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection)",
@@ -2995,7 +2993,7 @@
         "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
         "crates/cavetto-dev-host/src/sm_host.rs",
         "crates/cavetto-spidermonkey/src/native.rs",
         "tools/e2e/run-xvfb-e2e.py",
@@ -3003,7 +3001,7 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
@@ -3023,7 +3021,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
@@ -3104,10 +3102,10 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
         "shared/scene.js",
         "tools/test-protocol.mjs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
@@ -3126,7 +3124,7 @@
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
         "shared/scene.js#makeNode",
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
       ]
@@ -3174,7 +3172,7 @@
         "crates/cavetto-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (FrameComplete stage receipt synchronized on RootHostView paint)",
@@ -3192,10 +3190,10 @@
       ],
       "code_refs": [
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable",
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
       ]
     },
@@ -3928,8 +3926,8 @@
       ],
       "contracts": [
         "CTR-RUNTIME-EVENT-CATALOG",
-        "CTR-EVIDENCE-RECORD-0.1",
-        "CTR-EVIDENCE-SPAN-0.1"
+        "CTR-EVIDENCE-RECORD-0.2",
+        "CTR-EVIDENCE-SPAN-0.2"
       ],
       "verified_by": [
         "crates/cavetto-runtime/src/lib.rs",
@@ -3948,19 +3946,19 @@
       ],
       "couplings": [
         "DOM-DEV",
-        "CTR-EVIDENCE-SPAN-0.1"
+        "CTR-EVIDENCE-SPAN-0.2"
       ],
       "code_refs": [
         "crates/cavetto-evidence-store/src/store.rs::StoredSpan",
-        "schemas/evidence/0.1/span.schema.json#/$defs/started",
+        "schemas/evidence/0.2/span.schema.json#/$defs/started",
         "crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore",
         "crates/cavetto-evidence-store/src/store.rs::StoredEvent",
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-runtime/src/operations.rs::OperationTracker::begin",
         "crates/cavetto-runtime/src/operations.rs::OperationStage",
-        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
-        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
-        "schemas/evidence/0.1/log.schema.json#/properties/severity",
+        "schemas/evidence/0.2/record.schema.json#/properties/record_id",
+        "schemas/evidence/0.2/event.schema.json#/$defs/operationStage",
+        "schemas/evidence/0.2/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
       ]
     },
@@ -4001,9 +3999,9 @@
       ],
       "contracts": [
         "CTR-RUNTIME-EVENT-CATALOG",
-        "CTR-EVIDENCE-RECORD-0.1",
-        "CTR-EVIDENCE-EVENT-0.1",
-        "CTR-EVIDENCE-LOG-0.1"
+        "CTR-EVIDENCE-RECORD-0.2",
+        "CTR-EVIDENCE-EVENT-0.2",
+        "CTR-EVIDENCE-LOG-0.2"
       ],
       "verified_by": [
         "crates/cavetto-evidence-store/src/envelope.rs",
@@ -4023,19 +4021,19 @@
       "couplings": [
         "DOM-DEV",
         "DOM-CAP",
-        "CTR-EVIDENCE-EVENT-0.1"
+        "CTR-EVIDENCE-EVENT-0.2"
       ],
       "code_refs": [
         "crates/cavetto-evidence-store/src/store.rs::StoredEvent",
-        "schemas/evidence/0.1/log.schema.json#/properties/severity",
+        "schemas/evidence/0.2/log.schema.json#/properties/severity",
         "crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore",
         "crates/cavetto-evidence-store/src/store.rs::StoredSpan",
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-runtime/src/operations.rs::OperationTracker::begin",
         "crates/cavetto-runtime/src/operations.rs::OperationStage",
-        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
-        "schemas/evidence/0.1/span.schema.json#/$defs/started",
-        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
+        "schemas/evidence/0.2/record.schema.json#/properties/record_id",
+        "schemas/evidence/0.2/span.schema.json#/$defs/started",
+        "schemas/evidence/0.2/event.schema.json#/$defs/operationStage",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
       ]
     },
@@ -4119,10 +4117,10 @@
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-runtime/src/operations.rs::OperationTracker::begin",
         "crates/cavetto-runtime/src/operations.rs::OperationStage",
-        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
-        "schemas/evidence/0.1/span.schema.json#/$defs/started",
-        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
-        "schemas/evidence/0.1/log.schema.json#/properties/severity",
+        "schemas/evidence/0.2/record.schema.json#/properties/record_id",
+        "schemas/evidence/0.2/span.schema.json#/$defs/started",
+        "schemas/evidence/0.2/event.schema.json#/$defs/operationStage",
+        "schemas/evidence/0.2/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
       ]
     },
@@ -4165,13 +4163,13 @@
         "CMP-HOST-RENDERER"
       ],
       "contracts": [
-        "CTR-EVIDENCE-OBS-0.1",
+        "CTR-EVIDENCE-OBS-0.2",
         "CTR-GCP-SNAPSHOT-0.1",
         "CTR-VISUAL-TESTING-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "crates/cavetto-evidence-store/src/envelope.rs",
         "tools/e2e/run-xvfb-e2e.py",
@@ -4179,8 +4177,8 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (frame_capture_reports_unsupported_without_display + headless_capture WGPU readback)",
@@ -4199,14 +4197,14 @@
       "couplings": [
         "DOM-SCN",
         "DOM-TST",
-        "CTR-EVIDENCE-OBS-0.1"
+        "CTR-EVIDENCE-OBS-0.2"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::NativeFrameCapture",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::NativeFrameCapture",
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
       ]
     },
     {
@@ -4302,10 +4300,10 @@
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-runtime/src/operations.rs::OperationTracker::begin",
         "crates/cavetto-runtime/src/operations.rs::OperationStage",
-        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
-        "schemas/evidence/0.1/span.schema.json#/$defs/started",
-        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
-        "schemas/evidence/0.1/log.schema.json#/properties/severity",
+        "schemas/evidence/0.2/record.schema.json#/properties/record_id",
+        "schemas/evidence/0.2/span.schema.json#/$defs/started",
+        "schemas/evidence/0.2/event.schema.json#/$defs/operationStage",
+        "schemas/evidence/0.2/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
       ]
     },
@@ -4629,7 +4627,7 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [
         ".github/workflows/ssh-debug.yml",
@@ -4650,7 +4648,7 @@
       ],
       "couplings": [
         "DOM-PLT",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
         "tools/matrix_spec.json#/targets",
@@ -4765,7 +4763,7 @@
         "CMP-PLATFORM-MOBILE"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1",
+        "CTR-MATRIX-SPEC-V2",
         "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
@@ -4789,7 +4787,7 @@
       ],
       "couplings": [
         "DOM-FRM",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
         "tools/verify_package.py::main",
@@ -4800,9 +4798,9 @@
         "crates/cavetto-spidermonkey/src/lib.rs::Bundle::from_trusted_manifest",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start",
         "crates/cavetto-spidermonkey/src/lib.rs::WebDevCall",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_commit_batch",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_snapshot",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_snapshot",
         "crates/cavetto-bench-core/src/lib.rs::LatencyDistribution",
         "crates/cavetto-bench-runner/src/main.rs::backend_label",
         "crates/cavetto-bench-web/src/lib.rs::cavetto_bench_web_start",
@@ -4811,7 +4809,7 @@
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics",
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics",
         "tools/package_core.py::stage"
       ]
     },
@@ -4852,7 +4850,7 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [
         "tools/patch_zed_macos.py",
@@ -4877,7 +4875,7 @@
       ],
       "couplings": [
         "DOM-SCN",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
         "tools/patch_zed_macos.py::main",
@@ -4919,7 +4917,7 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [
         "tools/verify_package.py",
@@ -4933,7 +4931,7 @@
       ],
       "evidence": [
         "Run 46936065076 (arm64-v8a & x86_64 AVD live cells)",
-        "docs/specs/gpui-backend.md",
+        "docs/specs/rune-backend.md",
         "GitHub Actions Run 47558965029 (P9 Runtime: official Zed v1.30.2 crates/cavetto-gpui-android-backend ANDROID_E2E_PASS 5/5 on KVM Android 35 AVD + arm64-v8a NDK APK; kept distinct from G5 R03 benchmark Run 46936065076)"
       ],
       "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded.",
@@ -4944,7 +4942,7 @@
       ],
       "couplings": [
         "DOM-SCN",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
         "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs::AndroidDispatcher",
@@ -4957,7 +4955,7 @@
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics"
       ]
     },
     {
@@ -5008,8 +5006,8 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1",
-        "CTR-BROWSER-BENCH-V1"
+        "CTR-MATRIX-SPEC-V2",
+        "CTR-BROWSER-BENCH-V2"
       ],
       "verified_by": [
         "platforms/native/verify-image.py",
@@ -5032,7 +5030,7 @@
         "tests/ts/run-runtime-suite.ts",
         "tools/bench/run_motion_host.py",
         "tools/tests/test_motion_host_baseline.py",
-        "crates/cavetto-gpui-host-renderer/examples/motion_host.rs",
+        "crates/cavetto-rune-host-renderer/examples/motion_host.rs",
         "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4",
         "tools/tests/test_collect_perf_baseline.py::TestCollectPerfBaseline::test_validates_all_6_platform_cells_and_renders_markdown"
       ],
@@ -5057,7 +5055,7 @@
       "couplings": [
         "DOM-SCN",
         "DOM-FRM",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
         "tools/collect_standard_baseline.py::main",
@@ -5072,7 +5070,7 @@
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics"
       ]
     },
     {
@@ -5108,7 +5106,7 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [
         "tools/patch_zed_apple_present.py",
@@ -5129,7 +5127,7 @@
       ],
       "couplings": [
         "DOM-SCN",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "code_refs": [
         "tools/patch_zed_apple_present.py::main",
@@ -5302,9 +5300,9 @@
       ],
       "verified_by": [
         "crates/cavetto-scene-mutation/src/contract.rs",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "tools/tests/test_uikit_parity.mjs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance"
       ],
       "evidence": [
@@ -5322,7 +5320,7 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory::Button",
         "crates/cavetto-scene-mutation/src/contract.rs::OverlaySpec",
         "schemas/gcp/0.1/element.schema.json#/$defs/bounds",
@@ -5451,7 +5449,7 @@
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance"
       ],
       "evidence": [
@@ -5521,7 +5519,7 @@
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance"
       ],
       "evidence": [
@@ -5952,13 +5950,13 @@
       "verified_by": [
         "crates/cavetto-motion/src/lib.rs",
         "crates/cavetto-scene-mutation/src/lib.rs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
         "tools/test-protocol.mjs",
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
         "tools/e2e/run-web-chrome-e2e.py",
         "crates/cavetto-motion/tests/continuity.rs",
-        "crates/cavetto-gpui-host-renderer/tests/motion_resync.rs",
+        "crates/cavetto-rune-host-renderer/tests/motion_resync.rs",
         "crates/cavetto-motion/tests/continuity.rs::size_only_progress_resize_then_reverse_preserve_position_and_velocity",
         "crates/cavetto-motion/tests/continuity.rs::reduced_motion_finishes_spatial_tracks_and_shared_bounds_exactly_once"
       ],
@@ -6035,7 +6033,7 @@
         "crates/cavetto-motion/src/inspector.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6107,7 +6105,7 @@
         "crates/cavetto-runtime/src/lib.rs",
         "platforms/web/cavetto-web-runtime.js",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6173,9 +6171,9 @@
       "verified_by": [
         "crates/cavetto-runtime/src/test_control.rs",
         "crates/cavetto-runtime/src/lib.rs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6242,7 +6240,7 @@
         "crates/cavetto-test-sdk/src/lib.rs",
         "packages/cavetto-test-sdk/src/index.ts",
         "tools/e2e/run-uikit-cli-suite.py",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "evidence": [
@@ -6800,7 +6798,7 @@
       },
       "implemented_by": [],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "verified_by": [],
       "evidence": [
@@ -6952,9 +6950,9 @@
         "crates/cavetto-spidermonkey/src/lib.rs::Bundle::from_trusted_manifest",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start",
         "crates/cavetto-spidermonkey/src/lib.rs::WebDevCall",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_commit_batch",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_snapshot",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_snapshot",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::compile_stencil_only",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs::compile_stencil_isolated",
         "crates/cavetto-spidermonkey/src/node_host.rs::NodeConfig",
@@ -6996,7 +6994,7 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-GPUI-UPSTREAM-PLAN"
+        "CTR-RUNE-UPSTREAM-PLAN"
       ],
       "verified_by": [
         "tools/tests/test_prepare_gpui_source.py",
@@ -7014,7 +7012,7 @@
       ],
       "couplings": [
         "DOM-SCN",
-        "CTR-GPUI-UPSTREAM-PLAN"
+        "CTR-RUNE-UPSTREAM-PLAN"
       ],
       "code_refs": [
         "tools/prepare_gpui_source.py::main",
@@ -7062,12 +7060,12 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-RUNE-UPSTREAM-PLAN",
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
         "crates/cavetto-scene-mutation/src/lib.rs",
         "crates/cavetto-motion/src/lib.rs",
         "tests/ts/run-runtime-suite.ts",
@@ -7077,13 +7075,13 @@
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
         "tools/tests/test_prepare_gpui_source.py",
-        "crates/cavetto-gpui-host-renderer/tests/clip_hit.rs",
-        "crates/cavetto-gpui-host-renderer/examples/surface_effects.rs",
+        "crates/cavetto-rune-host-renderer/tests/clip_hit.rs",
+        "crates/cavetto-rune-host-renderer/examples/surface_effects.rs",
         "tools/bench/run_surface_effects.py",
         "tools/tests/test_surface_effects.py",
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs::g2_group_opacity_porter_duff_isolation_and_pool_reuse",
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs::g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test",
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs::g5_backdrop_blur_softens_underlying_boundary_without_feedback"
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g2_group_opacity_porter_duff_isolation_and_pool_reuse",
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test",
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g5_backdrop_blur_softens_underlying_boundary_without_feedback"
       ],
       "evidence": [
         "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 WGPU G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass on Linux)",
@@ -7107,9 +7105,9 @@
       "code_refs": [
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::inverse_apply",
-        "crates/cavetto-gpui-host-renderer/src/render_target.rs::RenderPixelFormat",
+        "crates/cavetto-rune-host-renderer/src/render_target.rs::RenderPixelFormat",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d::inverse_apply",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
       ]
     },
     {
@@ -7220,7 +7218,7 @@
       "verified_by": [
         "crates/cavetto-capability-gateway/tests/platform_providers.rs",
         "crates/cavetto-capability-gateway/src/lib.rs",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs",
         "crates/cavetto-runtime/src/lib.rs",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "crates/cavetto-capability-gateway/tests/platform_providers.rs::six_target_domain_providers_compose_permissions_and_preserve_honest_support"
@@ -7300,14 +7298,14 @@
       "verified_by": [
         "crates/cavetto-evidence-store/src/visual.rs",
         "crates/cavetto-runtime/src/lib.rs",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs",
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs",
         "tests/visual/settings/golden/linux/manifest.json",
         "tests/visual/settings/golden/macos/manifest.json",
         "tests/visual/settings/golden/windows/manifest.json",
         "tools/e2e/verify-devtools-convergence.py",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
       ],
       "evidence": [
         "cargo test -p cavetto-runtime (slice5_capture_render_and_golden_workflow: capture.render, golden.compare, golden.diff, golden.update, VISUAL_REGRESSION artifact emission & PROFILE_MISMATCH)",
@@ -7328,8 +7326,8 @@
       "code_refs": [
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::NativeFrameCapture"
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::NativeFrameCapture"
       ]
     },
     {
@@ -7379,7 +7377,7 @@
         "apps/foundation/tests/reading_desk.rs",
         "tools/test_core_desktop.py",
         "crates/cavetto-core/tests/packages.rs",
-        "crates/cavetto-gpui-host-renderer/examples/panel_cost.rs",
+        "crates/cavetto-rune-host-renderer/examples/panel_cost.rs",
         "tools/bench/run_panel_cost.py",
         "crates/cavetto-core/tests/lifecycle.rs::failed_bind_or_update_preserves_the_live_generation_but_cutover_retires_it",
         "crates/cavetto-core/tests/lifecycle.rs::concurrent_apps_isolate_calls_and_close_releases_only_the_target_installation",
@@ -8215,9 +8213,9 @@
       "code_refs": [
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start",
         "crates/cavetto-spidermonkey/src/lib.rs::WebDevCall",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_start",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_commit_batch",
-        "crates/cavetto-gpui-web-host/src/lib.rs::cavetto_web_snapshot"
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_start",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_commit_batch",
+        "crates/cavetto-rune-web-host/src/lib.rs::cavetto_web_snapshot"
       ],
       "verified_by": [
         "crates/cavetto-runtime/src/debugger.rs::DebugTargetDescriptor::frame_eval_supported"
@@ -8359,7 +8357,7 @@
       ],
       "couplings": [
         "CON-SOLID-RENDERER",
-        "CON-GPUI-HOST-RENDERER",
+        "CON-RUNE-HOST-RENDERER",
         "CON-HOST-EVENT-BRIDGE",
         "CON-GCP-SEMANTICS"
       ]
@@ -8404,7 +8402,7 @@
         "schemas/gcp/0.1/snapshot.schema.json#/properties/revision"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect"
       ],
       "couplings": [
         "CON-SCENE-MUTATION",
@@ -8449,21 +8447,21 @@
       "code_refs": [
         "crates/cavetto-scene-mutation/src/contract.rs::EventPhase",
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::EventDispatcherFn",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_state_dispatches_target_then_bubble_and_honors_virtual_clock"
       ],
       "couplings": [
         "CON-SCENE-MUTATION",
-        "CON-GPUI-HOST-RENDERER",
+        "CON-RUNE-HOST-RENDERER",
         "CON-SPIDERMONKEY-RUNTIME"
       ]
     },
     {
-      "id": "CON-GPUI-HOST-RENDERER",
+      "id": "CON-RUNE-HOST-RENDERER",
       "name": "GPUI 宿主渲染器 (RootHostView / HostStateTable)",
       "aliases": [
         "RootHostView",
@@ -8481,7 +8479,7 @@
         "GPUI"
       ],
       "summary": "L4 GPUI 宿主渲染器实现：读取最新已提交 Scene，执行布局、点击命中、局部重绘与无头像素捕获。",
-      "canonical_doc": "docs/specs/gpui-backend.md",
+      "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-SCN",
       "features": [
         "FTR-SCN-002",
@@ -8495,24 +8493,24 @@
         "CMP-HOST-RENDERER"
       ],
       "code_refs": [
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
-        "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend::new",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
-        "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::render",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::RootHostView::execute_host_input_on_window",
+        "crates/cavetto-rune-host-renderer/src/backend.rs::GpuiUiBackend::new",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
+        "crates/cavetto-rune-host-renderer/src/renderer.rs::render_scene_tree",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
       ],
       "couplings": [
         "CON-SCENE-MUTATION",
-        "CON-GPUI-COMPOSITOR",
+        "CON-RUNE-COMPOSITOR",
         "CON-MOTION-ENGINE"
       ]
     },
     {
-      "id": "CON-GPUI-COMPOSITOR",
+      "id": "CON-RUNE-COMPOSITOR",
       "name": "GPUI 合成层与 2D 变换 (TransformMatrix2d)",
       "aliases": [
         "TransformMatrix2d",
@@ -8529,13 +8527,13 @@
         "Content Blur"
       ],
       "summary": "实现离屏组透明隔离、2D 子树仿射变换及其逆变换命中测试、内容模糊与背景模糊合成。",
-      "canonical_doc": "docs/specs/gpui-backend.md",
+      "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-SCN",
       "features": [
         "FTR-SCN-006"
       ],
       "contracts": [
-        "CTR-GPUI-UPSTREAM-PLAN",
+        "CTR-RUNE-UPSTREAM-PLAN",
         "CTR-UI-BACKEND-ARCH"
       ],
       "components": [
@@ -8544,21 +8542,21 @@
       ],
       "code_refs": [
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d::inverse_apply",
-        "crates/cavetto-gpui-host-renderer/src/render_target.rs::RenderPixelFormat",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
+        "crates/cavetto-rune-host-renderer/src/render_target.rs::RenderPixelFormat",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs::g2_group_opacity_porter_duff_isolation_and_pool_reuse",
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs::g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test",
-        "crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs::g5_backdrop_blur_softens_underlying_boundary_without_feedback"
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g2_group_opacity_porter_duff_isolation_and_pool_reuse",
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test",
+        "crates/cavetto-rune-host-renderer/tests/compositor_gpu.rs::g5_backdrop_blur_softens_underlying_boundary_without_feedback"
       ],
       "couplings": [
-        "CON-GPUI-HOST-RENDERER",
-        "CON-GPUI-UPSTREAM-PIN"
+        "CON-RUNE-HOST-RENDERER",
+        "CON-RUNE-UPSTREAM-PIN"
       ]
     },
     {
-      "id": "CON-GPUI-UPSTREAM-PIN",
+      "id": "CON-RUNE-UPSTREAM-PIN",
       "name": "Zed GPUI 上游治理 (EX-GPUI-UPSTREAM)",
       "aliases": [
         "EX-GPUI-UPSTREAM",
@@ -8571,15 +8569,15 @@
         "Zed GPUI"
       ],
       "summary": "锁定 Zed GPUI v1.30.2 基线与五个受控补丁脚本（内容哈希校验），禁止静默新增补丁或修改引擎私有实现。",
-      "canonical_doc": "docs/specs/gpui-backend.md",
+      "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-PLT",
       "features": [
         "FTR-PLT-002",
         "FTR-PLT-006"
       ],
       "contracts": [
-        "CTR-GPUI-UPSTREAM-PLAN",
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-RUNE-UPSTREAM-PLAN",
+        "CTR-MATRIX-SPEC-V2"
       ],
       "components": [
         "CMP-CI-TOOLS"
@@ -8594,12 +8592,12 @@
         "tools/tests/test_prepare_gpui_source.py::TestPrepareGpuiSource::test_canonical_manifest_is_pinned_to_v1_30_2_sha"
       ],
       "couplings": [
-        "CON-GPUI-COMPOSITOR",
-        "CON-ANDROID-GPUI"
+        "CON-RUNE-COMPOSITOR",
+        "CON-ANDROID-RUNE"
       ]
     },
     {
-      "id": "CON-ANDROID-GPUI",
+      "id": "CON-ANDROID-RUNE",
       "name": "Android GPUI 后端 (AndroidDispatcher)",
       "aliases": [
         "AndroidDispatcher",
@@ -8612,13 +8610,13 @@
         "cavetto-gpui-android-backend"
       ],
       "summary": "独立实现 Android 平台 GPUI Platform/Window/Dispatcher 与 wgpu/Surface 生命周期绑定。",
-      "canonical_doc": "docs/specs/gpui-backend.md",
+      "canonical_doc": "docs/specs/rune-backend.md",
       "domain": "DOM-PLT",
       "features": [
         "FTR-PLT-003"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1",
+        "CTR-MATRIX-SPEC-V2",
         "CTR-UI-BACKEND-ARCH"
       ],
       "components": [
@@ -8632,8 +8630,8 @@
         "tools/e2e/run-android-e2e.py::main"
       ],
       "couplings": [
-        "CON-GPUI-UPSTREAM-PIN",
-        "CON-GPUI-HOST-RENDERER"
+        "CON-RUNE-UPSTREAM-PIN",
+        "CON-RUNE-HOST-RENDERER"
       ]
     },
     {
@@ -8681,7 +8679,7 @@
       ],
       "couplings": [
         "CON-MOTION-CLOCK",
-        "CON-GPUI-HOST-RENDERER",
+        "CON-RUNE-HOST-RENDERER",
         "CON-SCENE-MUTATION"
       ]
     },
@@ -8728,7 +8726,7 @@
         "crates/cavetto-motion/src/inspector.rs::PresentationSnapshot"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::host_motion_pause_resume_finish_and_cancel_are_deterministic",
         "crates/cavetto-runtime/src/lib.rs::motion_virtual_clock_profiling_ban_and_report_persistence"
       ],
       "couplings": [
@@ -8877,7 +8875,7 @@
       ],
       "couplings": [
         "CON-APP-GATEWAY",
-        "CON-GPUI-HOST-RENDERER"
+        "CON-RUNE-HOST-RENDERER"
       ]
     },
     {
@@ -9203,10 +9201,10 @@
         "CTR-RUNTIME-EVENT-CATALOG",
         "CTR-AGENT-OP-0.2",
         "CTR-DEV-EVIDENCE-0.1",
-        "CTR-EVIDENCE-EVENT-0.1",
-        "CTR-EVIDENCE-LOG-0.1",
-        "CTR-EVIDENCE-RECORD-0.1",
-        "CTR-EVIDENCE-SPAN-0.1"
+        "CTR-EVIDENCE-EVENT-0.2",
+        "CTR-EVIDENCE-LOG-0.2",
+        "CTR-EVIDENCE-RECORD-0.2",
+        "CTR-EVIDENCE-SPAN-0.2"
       ],
       "components": [
         "CMP-EVIDENCE-STORE",
@@ -9219,10 +9217,10 @@
         "crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope",
         "crates/cavetto-runtime/src/operations.rs::OperationTracker::begin",
         "crates/cavetto-runtime/src/operations.rs::OperationStage",
-        "schemas/evidence/0.1/record.schema.json#/properties/record_id",
-        "schemas/evidence/0.1/span.schema.json#/$defs/started",
-        "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
-        "schemas/evidence/0.1/log.schema.json#/properties/severity",
+        "schemas/evidence/0.2/record.schema.json#/properties/record_id",
+        "schemas/evidence/0.2/span.schema.json#/$defs/started",
+        "schemas/evidence/0.2/event.schema.json#/$defs/operationStage",
+        "schemas/evidence/0.2/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
       ],
       "verified_by": [
@@ -9260,7 +9258,7 @@
       ],
       "contracts": [
         "CTR-VISUAL-TESTING-0.1",
-        "CTR-EVIDENCE-OBS-0.1"
+        "CTR-EVIDENCE-OBS-0.2"
       ],
       "components": [
         "CMP-EVIDENCE-STORE",
@@ -9269,15 +9267,15 @@
       "code_refs": [
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
-        "crates/cavetto-gpui-host-renderer/src/host_state.rs::NativeFrameCapture",
-        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
+        "crates/cavetto-rune-host-renderer/src/host_state.rs::NativeFrameCapture",
+        "crates/cavetto-rune-host-renderer/src/headless_capture.rs::render_scene_to_png"
       ],
       "verified_by": [
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
-        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::calibration_known_color_orientation_scale_and_stability",
+        "crates/cavetto-rune-host-renderer/tests/visual_golden.rs::golden_button_dialog_and_negative_defects"
       ],
       "couplings": [
-        "CON-GPUI-HOST-RENDERER",
+        "CON-RUNE-HOST-RENDERER",
         "CON-EVIDENCE-STORE"
       ]
     },
@@ -9485,8 +9483,8 @@
         "FTR-PLT-003"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1",
-        "CTR-BROWSER-BENCH-V1"
+        "CTR-MATRIX-SPEC-V2",
+        "CTR-BROWSER-BENCH-V2"
       ],
       "components": [
         "CMP-PLATFORM-NATIVE",
@@ -9504,14 +9502,14 @@
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
+        "schemas/bench/cavetto-browser-benchmark-v2.schema.json#/properties/metrics"
       ],
       "verified_by": [
         "tools/tests/test_collect_standard_baseline.py::TestCollectStandardBaseline::test_rejects_non_null_t4",
         "tools/tests/test_collect_perf_baseline.py::TestCollectPerfBaseline::test_validates_all_6_platform_cells_and_renders_markdown"
       ],
       "couplings": [
-        "CON-GPUI-UPSTREAM-PIN",
+        "CON-RUNE-UPSTREAM-PIN",
         "CON-SPIDERMONKEY-RUNTIME",
         "CON-SCENE-MUTATION"
       ]
@@ -9537,7 +9535,7 @@
         "FTR-PLT-005"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V2"
       ],
       "components": [
         "CMP-CI-TOOLS"
@@ -9553,7 +9551,7 @@
       ],
       "couplings": [
         "CON-BENCHMARK-MATRIX",
-        "CON-GPUI-UPSTREAM-PIN"
+        "CON-RUNE-UPSTREAM-PIN"
       ]
     },
     {
@@ -16867,7 +16865,7 @@
   "delivery": {
     "objective": "2026-12-19 Cavetto Goal §§0–22。Linux 本地生产可用优先，Web Preview 同期。普通用户可安装、使用并恢复，第三方用公开 SDK、Solid、UI Kit、CLI 和文档从空工程开发、调试、签名、上传、分发、安装、更新和卸载。最终六端独立交付，§20 全部条件有可复核证据才完成。",
     "baseline": "2026-12-19 UTC · tims-SP/Cavetto · work 从 475bfca 快进至 d3570cc095b9d5b8c6c1c8ae689e320605c059a9。Debian 13 x86_64，Rust 1.100.1，Node 24.22.3，GPUI v1.30.2，Xvfb/Mesa llvmpipe。开发包与浏览器实测不代表正式发布。",
-    "resume": "检查当前修改、目标分支及新增 PR/Issue，复核当前功能目录、最新验收与依赖。按实际断点重新排序。每轮复测，重大改动或约十项后重审。保留用户修改，受控分发只用测试凭据，未经授权不公开发布。",
+    "resume": "2026-12-19 20:52 UTC 起按用户指示优先后端切换、前端及开放问题。在 refactor/rune-desktop 从 7a5f19c 继续。检查 git、任务、PR/Issue、依赖与验收变化，读取 python3 tools/docs_catalog.py --queue。先做可执行项，依赖继承更高优先级，同级按此表顺序。并行改造的结果须通过共同验收。旧后端记录仅为对照。每轮复测，重大变更或约十项后重审。保护用户修改，限本地受控分发，不公开发布。",
     "tasks": [
       {
         "id": "M0-AUDIT",
@@ -16928,6 +16926,337 @@
         "next": "每个候选版本重新构建和安装验收"
       },
       {
+        "id": "M1-RUNE",
+        "title": "移除旧后端，建立唯一 Rune 绘制路径",
+        "source": "Goal §§5–8 · #172 · 2026-12-19 用户优先级指示",
+        "feature": "FTR-SCN-002",
+        "value": "先统一生产、预览、工具和基准的底层接口，消除重复迁移",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "固定 dbc123fea7ed079d32b496bfdcfea5623bf8735a，L4 只用公开 API。保留 7a5f19c 历史链及证据。",
+        "acceptance": "无 Zed 干净构建，Linux 原生窗口渲染 Solid，真实点击驱动 JS、Scene 新修订和可见新帧。",
+        "evidence": [
+          "7a5f19c 已保留，历史目录 jq -S 快照 SHA-256 7c954db6d4f88f3b8055b5cbab5ea81da6f2c00405a1a0936783944fdca1de9f。首轮 cargo metadata --locked 与全目标依赖图 546 包，无 GPUI。"
+        ],
+        "limits": "依赖通过不代表已绘制。全平台合入另验。",
+        "next": "先连接 Linux 窗口、事件与绘制帧。"
+      },
+      {
+        "id": "M1-SHELL",
+        "title": "Solid 工作台与独立业务页重构",
+        "source": "Goal §§5–8 · #167 · 2026-12-19 用户优先级指示",
+        "feature": "FTR-ECO-002",
+        "value": "让用户通过五项导航操作已有数据",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "复用工作台视觉和交互设计，连接真实数据、权限和应用生命周期。",
+        "acceptance": "首页、文件、应用与设置等五项可操作，五个业务页在 Linux/Web 实测，切换和重启保留数据。",
+        "evidence": [],
+        "limits": "PR 原型与单元测试均不能代替集成。",
+        "next": "并行实现导航和独立页，在 Rune 窗口及浏览器验收。"
+      },
+      {
+        "id": "M1-BEHAVIOR",
+        "title": "基础控件行为、焦点与输入规范",
+        "source": "Goal §§5–8 · #169",
+        "feature": "FTR-UIK-008",
+        "value": "避免每个应用重复实现交互",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "联动 SDK、UI Kit、Scene 与系统输入，覆盖禁用、焦点、键盘、弹层、触摸和辅助语义。",
+        "acceptance": "每类控件都有行为用例，真实鼠标、键盘、输入法测试与浏览器对照。",
+        "evidence": [],
+        "limits": "触控真机另验。",
+        "next": "先做工作台和独立应用共用控件。"
+      },
+      {
+        "id": "M2-WORKER",
+        "title": "Web Preview 接入 Rune、Worker 与输入恢复",
+        "source": "Goal §6 M2 · #172 #58 #136",
+        "feature": "FTR-ECO-002",
+        "value": "浏览器切换布局和存储操作不丢数据",
+        "platforms": "Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
+        "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
+        "evidence": [
+          "d3570cc · Chromium 156 实际指针保存，重启后 OPFS 独立读取 206 字节与 SHA-256 相符。旧 HUD reload 未更新代次。",
+          "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。"
+        ],
+        "limits": "浏览器差异逐项标注 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "复测启动刷新、权限、载入错误和 Web 与 Linux 行为"
+      },
+      {
+        "id": "M1-PAINT",
+        "title": "高级绘制和命中契约迁移",
+        "source": "Goal §§5–8 · #61 #172",
+        "feature": "FTR-SCN-006",
+        "value": "防止渲染正确却无法点击或错点",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "按 Scene 和 Motion 契约支持透明度、裁剪、变换、图像和模糊。",
+        "acceptance": "嵌套裁切、逆变换命中、内容及背景模糊均有几何断言和真实帧对照，能力缺口显式报告。",
+        "evidence": [],
+        "limits": "旧合成器证据仅供对照。",
+        "next": "先完成节点布局和真帧观测，再核对动画命中。"
+      },
+      {
+        "id": "M1-RECOVERY",
+        "title": "跨根撤权、跨进程恢复与移动端升级隔离",
+        "source": "Goal §§5–8 · #58",
+        "feature": "FTR-ECO-001",
+        "value": "保护真实用户数据与访问授权",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "撤权、断进程、并发操作均遵循三空间和生命周期约束。",
+        "acceptance": "重启和异常恢复不越权、不丢数据，移动端升级实测独立记录。",
+        "evidence": [],
+        "limits": "移动设备缺失。",
+        "next": "Linux 先完成跨根撤权及进程恢复，再核对移动端。"
+      },
+      {
+        "id": "M2-SM",
+        "title": "SpiderMonkey 真机调试和发布校验",
+        "source": "Goal §§5–8 · #57 #172",
+        "feature": "FTR-FRM-010",
+        "value": "应用与调试链使用共同的运行时语义",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "调试、帧观测、录制回放、平台源及发布校验。",
+        "acceptance": "实际 Linux 与 Worker 调试，热替换可定位到源码，发布端无调试后门，其他平台逐一验收。",
+        "evidence": [],
+        "limits": "部分真机不可用。",
+        "next": "先验证开发宿主事件与生产入口隔离。"
+      },
+      {
+        "id": "M1-DESKTOP",
+        "title": "Linux 正式桌面入口与安装包",
+        "source": "Goal §6 M1/M7,11 A · #171",
+        "feature": "FTR-PLT-001",
+        "value": "普通用户无需源码和 Node 即可使用",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [
+          "M1-RUNE",
+          "M1-SHELL"
+        ],
+        "status": "部分完成",
+        "requirement": "真实 Release、桌面图标、按用户安装、隔离数据、默认无控制端口",
+        "acceptance": "离开仓库安装启动，鼠标完成保存、退出重启、升级卸载并保留用户文件",
+        "evidence": [
+          "ee86433 · 发行入口与校验路径已写入，同一 GPUI Host 编入 8 个基础应用与 Deck，待独立构建及安装验收。",
+          "2c626e8 · 10 项安装器测试通过。Debug ELF c7ee29db16d2 独立安装至带空格、中文和 % 的 HOME。经 GIO 启动，X11 实际保存 193 字节文章，重启及卸载后文件 SHA-256 仍为 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。"
+        ],
+        "limits": "Xvfb + Mesa，Debug 嵌入发行 JS。Debian 仅解包试跑，Rust Release 和系统包升级待验。 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "制作新安装包并重复验证窗口、数据、升级和卸载"
+      },
+      {
+        "id": "M1-INPUT",
+        "title": "窗口、输入与中文",
+        "source": "Goal §6 M1,8 · #61 #169",
+        "feature": "FTR-INP-001",
+        "value": "普通用户能可靠输入和导航",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [
+          "M1-RUNE"
+        ],
+        "status": "部分完成",
+        "requirement": "焦点、Tab、剪贴板、选区、滚动、缩放、IME 与高 DPI",
+        "acceptance": "原生键盘鼠标、CJK 输入和小窗口下的状态、几何、重绘一致",
+        "evidence": [
+          "外部 org.example.notes 在 Linux 原生窗口按 48 ms 间隔输入 lease renewal 1942，实际只保存 lernw 92。原生重载及重启恢复了该错误文本。Scene 监听器连续性与代次回归测试通过，需重编 Host 实测。",
+          "20:37 Host 0c34f606b3fd + CLI 06775f2e41db + SDK 658b52dadd50。X11 Xvfb / Fcitx5 XIM 拼音提交取消、选区、剪切粘贴、复合 Emoji、48ms 和 3ms 连续按键、Tab 保存，重载、重启与 1.5 倍重排通过。"
+        ],
+        "limits": "虚拟显示与软件渲染。多行顶部半行裁切待改，物理高 DPI 和 Wayland 输入法另验。 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "验证多行滚动、整行显示、选区和真实安装窗口"
+      },
+      {
+        "id": "M1-CI",
+        "title": "交互包资源与质量门禁",
+        "source": "Goal §10,14 · #171",
+        "feature": "FTR-PLT-004",
+        "value": "用户不会拿到无法启动或假通过的包",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "补清单和 Web 桥，校验失败、缺测、异版本和错误实例数",
+        "acceptance": "反例被拒绝，受支持旧报告按历史边界读取，真实包可启动",
+        "evidence": [
+          "f2b74ba、f435b9c · 清单/源映射校验及二次打包。原 d3570cc 交互归档缺 sidecar，Web 预览桥 404。修复包 X11 和 Chromium 实点换色，原生退出 0。",
+          "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。"
+        ],
+        "limits": "远端 CI 发布未授权 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "同修订 CI 与离线独立验收"
+      },
+      {
+        "id": "M1-DISPLAY",
+        "title": "无效显示服务的启动恢复",
+        "source": "Goal §6 M1,11 F · X11 故障注入",
+        "feature": "FTR-PLT-001",
+        "value": "给出可处理的启动提示并在有备选显示时启动",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "用 GPUI 公共连接接口获取错误，避免 panic 和无窗口假成功",
+        "acceptance": "无效 X11 和 Wayland 可诊断退出，单个显示失败仍能尝试另一个，验证正常窗口、缺驱动与窗口退出",
+        "evidence": [
+          "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。"
+        ],
+        "limits": "新图及有效 Wayland 待验 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "验收新版本和断开后的行为"
+      },
+      {
+        "id": "M1-STARTUP",
+        "title": "高负荷下窗口启动失败",
+        "source": "Goal §5 P0,15 · d3570cc 实际运行首败",
+        "feature": "FTR-FRM-010",
+        "value": "确保启动可靠并保留不可信代码的时限隔离",
+        "platforms": "Linux，联检其他原生端",
+        "priority": "P0",
+        "dependencies": [
+          "M1-RUNE"
+        ],
+        "status": "验收失败",
+        "requirement": "定位预算起算及中断边界，避免将宿主准备和排队误计为应用执行",
+        "acceptance": "并发编译下重复冷启动和操作无超时，脚本超限仍终止且可恢复",
+        "evidence": [
+          "d3570cc X11+XFWM 高负载首次启动报 SpiderMonkey execution budget exceeded，复试成功。"
+        ],
+        "limits": "仅一次随负载的相关性，根因待证 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "核对原生 watchdog 和激活时间线，分别复测受控忙循环和真实 GUI"
+      },
+      {
+        "id": "M1-DECK",
+        "title": "切换外观导致原生工作区冻结",
+        "source": "Goal §6 M1,8 · #58 #136",
+        "feature": "FTR-ECO-002",
+        "value": "布局切换后仍可操作",
+        "platforms": "Linux, Windows, macOS, Android, iOS",
+        "priority": "P0",
+        "dependencies": [
+          "M1-RUNE",
+          "M1-SHELL"
+        ],
+        "status": "部分完成",
+        "requirement": "切换时更新 Shell 调试目标，保留 Provider 状态",
+        "acceptance": "双栏和标准视图来回切换、导航、重启，失效事件被拒绝",
+        "evidence": [
+          "d3570cc · 选择 Split deck 后 shell-deck 无匹配，继续点击 Reader 无变化，重启后才出现 Deck。",
+          "89b1ed7 更新 Shell 目标。原包运行新增 Desktop E2E 首败为 stale or closed application target。",
+          "Linux 开发包 --signed --task --motion，双栏→标准→Picker→保存流程实测成功。",
+          "c7ee29db16d2 鼠标双栏切换与返回生效，Reader 选中下划线错位，根挂载运动状态需要隔离。"
+        ],
+        "limits": "移动端另验 旧宿主结果只作历史对照，需在 Rune 重新验收。",
+        "next": "复验选择状态、运动和 Web 输入遮挡"
+      },
+      {
+        "id": "M1-SCHED",
+        "title": "多应用并发调度与响应性",
+        "source": "Goal §§5–8 · #60",
+        "feature": "FTR-DEV-001",
+        "value": "后台应用不能阻塞前台操作",
+        "platforms": "六端",
+        "priority": "P1",
+        "dependencies": [
+          "M1-RUNE"
+        ],
+        "status": "待开发",
+        "requirement": "逐项维护 R6-C5、IR01–IR20，跨应用负载和资源回收。",
+        "acceptance": "真实多窗口同步输入与事件传递，记录尾延时、CPU、内存、回收与异常。",
+        "evidence": [],
+        "limits": "需在新渲染路径复跑。",
+        "next": "迁移真实并发测试并跑基线。"
+      },
+      {
+        "id": "M3-NODE",
+        "title": "Linux Node 兼容台账和分阶段交付",
+        "source": "Goal §§5–8 · #59",
+        "feature": "FTR-FRM-010",
+        "value": "明确可移植模块和受限能力",
+        "platforms": "六端",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "待分析",
+        "requirement": "核实指定版本 API，按阶段 A、R8.2–R13 逐步实现。",
+        "acceptance": "API 来源、状态、测试、权限和跨端差异逐项可查。",
+        "evidence": [],
+        "limits": "不可用目标版本不能用近似版本宣称验收。",
+        "next": "核实来源版本，列出现存差距。"
+      },
+      {
+        "id": "M1-WARM",
+        "title": "SpiderMonkey 冷热启动与缓存研究",
+        "source": "Goal §§5–8 · #157",
+        "feature": "FTR-FRM-010",
+        "value": "降低实际应用首帧开销",
+        "platforms": "六端",
+        "priority": "P1",
+        "dependencies": [
+          "M1-RUNE"
+        ],
+        "status": "待分析",
+        "requirement": "测量启动分段、Stencil 缓存、失效和进程隔离。",
+        "acceptance": "相同源码、设备和负载下报告冷、热启动及退化和回退。",
+        "evidence": [],
+        "limits": "实验收益需测量。",
+        "next": "同步测量进程启动、首帧、首次可交互和输入。"
+      },
+      {
+        "id": "M8-PORTS",
+        "title": "六端迁移和历史验收",
+        "source": "Goal §§5–8 · #172",
+        "feature": "FTR-PLT-001",
+        "value": "防止迁移造成平台覆盖退化",
+        "platforms": "六端",
+        "priority": "P1",
+        "dependencies": [
+          "M8-WINDOWS",
+          "M8-MACOS",
+          "M8-ANDROID",
+          "M8-IOS",
+          "M8-WEB"
+        ],
+        "status": "待验证",
+        "requirement": "统一六端生产、开发、测试和 CI，移除旧接口。",
+        "acceptance": "六端安装、输入与恢复证据，历史逐条核对，基准有前后数据。",
+        "evidence": [],
+        "limits": "无设备不能确认覆盖，不合入主线。",
+        "next": "按端记录构建与真机结果。"
+      },
+      {
+        "id": "M5-SERVER",
+        "title": "统一服务端提案与已实现分发链核对",
+        "source": "Goal §§5–8 · #162 Draft",
+        "feature": "FTR-ECO-005",
+        "value": "避免维护两套不兼容发布接口",
+        "platforms": "六端",
+        "priority": "P2",
+        "dependencies": [],
+        "status": "待分析",
+        "requirement": "核对提案与受控注册服务的身份、存储、发布和升级接口。",
+        "acceptance": "给出功能差异和迁移决策，验证受控环境客户端与服务端。",
+        "evidence": [],
+        "limits": "草案未合并，不预设正式部署方式。",
+        "next": "复用已验证的发布链。"
+      },
+      {
         "id": "M0-MAP",
         "title": "追溯与文档纠偏",
         "source": "Goal §2,7,9 · #64 #70 #136 #171",
@@ -16963,82 +17292,6 @@
         ],
         "limits": "当前仅 Linux 和独立 wasm 函数检查",
         "next": "在获授权的多端环境复跑"
-      },
-      {
-        "id": "M1-DESKTOP",
-        "title": "Linux 正式桌面入口与安装包",
-        "source": "Goal §6 M1/M7,11 A · #171",
-        "feature": "FTR-PLT-001",
-        "value": "普通用户无需源码和 Node 即可使用",
-        "platforms": "Linux",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "真实 Release、桌面图标、按用户安装、隔离数据、默认无控制端口",
-        "acceptance": "离开仓库安装启动，鼠标完成保存、退出重启、升级卸载并保留用户文件",
-        "evidence": [
-          "ee86433 · 发行入口与校验路径已写入，同一 GPUI Host 编入 8 个基础应用与 Deck，待独立构建及安装验收。",
-          "2c626e8 · 10 项安装器测试通过。Debug ELF c7ee29db16d2 独立安装至带空格、中文和 % 的 HOME。经 GIO 启动，X11 实际保存 193 字节文章，重启及卸载后文件 SHA-256 仍为 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。"
-        ],
-        "limits": "Xvfb + Mesa，Debug 嵌入发行 JS。Debian 仅解包试跑，Rust Release 和系统包升级待验。",
-        "next": "制作新安装包并重复验证窗口、数据、升级和卸载"
-      },
-      {
-        "id": "M1-STARTUP",
-        "title": "高负荷下窗口启动失败",
-        "source": "Goal §5 P0,15 · d3570cc 实际运行首败",
-        "feature": "FTR-FRM-010",
-        "value": "确保启动可靠并保留不可信代码的时限隔离",
-        "platforms": "Linux，联检其他原生端",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "验收失败",
-        "requirement": "定位预算起算及中断边界，避免将宿主准备和排队误计为应用执行",
-        "acceptance": "并发编译下重复冷启动和操作无超时，脚本超限仍终止且可恢复",
-        "evidence": [
-          "d3570cc X11+XFWM 高负载首次启动报 SpiderMonkey execution budget exceeded，复试成功。"
-        ],
-        "limits": "仅一次随负载的相关性，根因待证",
-        "next": "核对原生 watchdog 和激活时间线，分别复测受控忙循环和真实 GUI"
-      },
-      {
-        "id": "M1-DISPLAY",
-        "title": "无效显示服务的启动恢复",
-        "source": "Goal §6 M1,11 F · X11 故障注入",
-        "feature": "FTR-PLT-001",
-        "value": "给出可处理的启动提示并在有备选显示时启动",
-        "platforms": "Linux",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "开发中",
-        "requirement": "用 GPUI 公共连接接口获取错误，避免 panic 和无窗口假成功",
-        "acceptance": "无效 X11 和 Wayland 可诊断退出，单个显示失败仍能尝试另一个，验证正常窗口、缺驱动与窗口退出",
-        "evidence": [
-          "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。"
-        ],
-        "limits": "新图及有效 Wayland 待验",
-        "next": "验收新版本和断开后的行为"
-      },
-      {
-        "id": "M1-DECK",
-        "title": "切换外观导致原生工作区冻结",
-        "source": "Goal §6 M1,8 · #58 #136",
-        "feature": "FTR-ECO-002",
-        "value": "布局切换后仍可操作",
-        "platforms": "Linux, Windows, macOS, Android, iOS",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "切换时更新 Shell 调试目标，保留 Provider 状态",
-        "acceptance": "双栏和标准视图来回切换、导航、重启，失效事件被拒绝",
-        "evidence": [
-          "d3570cc · 选择 Split deck 后 shell-deck 无匹配，继续点击 Reader 无变化，重启后才出现 Deck。",
-          "89b1ed7 更新 Shell 目标。原包运行新增 Desktop E2E 首败为 stale or closed application target。",
-          "Linux 开发包 --signed --task --motion，双栏→标准→Picker→保存流程实测成功。",
-          "c7ee29db16d2 鼠标双栏切换与返回生效，Reader 选中下划线错位，根挂载运动状态需要隔离。"
-        ],
-        "limits": "移动端另验",
-        "next": "复验选择状态、运动和 Web 输入遮挡"
       },
       {
         "id": "M1-SPACES",
@@ -17136,44 +17389,6 @@
         "next": "验证 Core 卸载与真实服务的清理和重试"
       },
       {
-        "id": "M1-INPUT",
-        "title": "窗口、输入与中文",
-        "source": "Goal §6 M1,8 · #61 #169",
-        "feature": "FTR-INP-001",
-        "value": "普通用户能可靠输入和导航",
-        "platforms": "Linux",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "焦点、Tab、剪贴板、选区、滚动、缩放、IME 与高 DPI",
-        "acceptance": "原生键盘鼠标、CJK 输入和小窗口下的状态、几何、重绘一致",
-        "evidence": [
-          "外部 org.example.notes 在 Linux 原生窗口按 48 ms 间隔输入 lease renewal 1942，实际只保存 lernw 92。原生重载及重启恢复了该错误文本。Scene 监听器连续性与代次回归测试通过，需重编 Host 实测。",
-          "20:37 Host 0c34f606b3fd + CLI 06775f2e41db + SDK 658b52dadd50。X11 Xvfb / Fcitx5 XIM 拼音提交取消、选区、剪切粘贴、复合 Emoji、48ms 和 3ms 连续按键、Tab 保存，重载、重启与 1.5 倍重排通过。"
-        ],
-        "limits": "虚拟显示与软件渲染。多行顶部半行裁切待改，物理高 DPI 和 Wayland 输入法另验。",
-        "next": "验证多行滚动、整行显示、选区和真实安装窗口"
-      },
-      {
-        "id": "M1-CI",
-        "title": "交互包资源与质量门禁",
-        "source": "Goal §10,14 · #171",
-        "feature": "FTR-PLT-004",
-        "value": "用户不会拿到无法启动或假通过的包",
-        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "补清单和 Web 桥，校验失败、缺测、异版本和错误实例数",
-        "acceptance": "反例被拒绝，受支持旧报告按历史边界读取，真实包可启动",
-        "evidence": [
-          "f2b74ba、f435b9c · 清单/源映射校验及二次打包。原 d3570cc 交互归档缺 sidecar，Web 预览桥 404。修复包 X11 和 Chromium 实点换色，原生退出 0。",
-          "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。"
-        ],
-        "limits": "远端 CI 发布未授权",
-        "next": "同修订 CI 与离线独立验收"
-      },
-      {
         "id": "M2-SESSIONS",
         "title": "双端会话独立与认证",
         "source": "Goal §6 M2,11 D · #151 #171",
@@ -17193,25 +17408,6 @@
         "next": "复核凭据脱敏、权限降级、失效目标与并发发布"
       },
       {
-        "id": "M2-WORKER",
-        "title": "浏览器布局、权限与恢复",
-        "source": "Goal §6 M2,11 E · #58 #136",
-        "feature": "FTR-ECO-002",
-        "value": "浏览器切换布局和存储操作不丢数据",
-        "platforms": "Web Preview",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
-        "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
-        "evidence": [
-          "d3570cc · Chromium 156 实际指针保存，重启后 OPFS 独立读取 206 字节与 SHA-256 相符。旧 HUD reload 未更新代次。",
-          "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。"
-        ],
-        "limits": "浏览器差异逐项标注",
-        "next": "复测启动刷新、权限、载入错误和 Web 与 Linux 行为"
-      },
-      {
         "id": "M2-EDIT",
         "title": "同一独立工程预览与重载",
         "source": "Goal §6 M2,11 D · #50 #151",
@@ -17221,7 +17417,9 @@
         "priority": "P1",
         "dependencies": [
           "M3-SDK",
-          "M2-SESSIONS"
+          "M2-SESSIONS",
+          "M2-WORKER",
+          "M1-RUNE"
         ],
         "status": "部分完成",
         "requirement": "相同构建产物、真实映射、热重载错误保留旧代次，明确能力差异",
@@ -17437,7 +17635,9 @@
           "M5-DIST",
           "M1-SCOPE",
           "M5-MANAGER",
-          "M2-MAPS"
+          "M2-MAPS",
+          "M1-BEHAVIOR",
+          "M1-PAINT"
         ],
         "status": "待验证",
         "requirement": "按公开文档从空项目开发到受控分发和使用",
@@ -17462,7 +17662,9 @@
           "M4-MEDIA",
           "M4-UX",
           "M1-STARTUP",
-          "M1-DISPLAY"
+          "M1-DISPLAY",
+          "M1-SCHED",
+          "M1-WARM"
         ],
         "status": "待验证",
         "requirement": "干净 Release、性能、日志、负载、异常、维护与文档",
@@ -17577,7 +17779,12 @@
           "M8-WEB",
           "M1-CFG",
           "M0-MAP",
-          "M3-TOOLS"
+          "M3-TOOLS",
+          "M8-PORTS",
+          "M2-SM",
+          "M1-RECOVERY",
+          "M5-SERVER",
+          "M3-NODE"
         ],
         "status": "待验证",
         "requirement": "冻结同一版本，复审仓库、全部 PR/Issue、产品、SDK、服务、文档、CI 与风险",
