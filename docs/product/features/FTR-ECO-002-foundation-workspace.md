@@ -16,7 +16,9 @@ Each application owns its Three-Space boundary: business state lives under the P
 | Video | Import playlist references, select/play/pause/seek, next/previous, subtitle validation, remove | `videos.json`; media remains in the user library and is referenced by validated relative path |
 | Feed Reader / Staging Board / File Manager | Existing local feed reading, board collection and explicit article export | `cavetto-host-feeds` business/cache split, board JSON, task journal and Cavetto Home exports |
 
-See the [workspace controls](../../FEATURE_MAP.zh-CN.md#workspace) and [provider operations](../../FEATURE_MAP.zh-CN.md#providers). The image provider accepts brightness and hidden-state edits. The current TSX controls omit those edits and apply a fixed `picked` tag. The video list arrows move a local cursor. Select commits the choice. The subtitle action submits sample text for validation. The book export button requests excerpt index zero.
+See the [workspace controls](../../FEATURE_MAP.zh-CN.md#workspace) and [provider operations](../../FEATURE_MAP.zh-CN.md#providers). The image provider accepts brightness and hidden-state edits. The TSX controls change brightness in steps of 15 within −90 to 90, move images between the library and the hidden view, and apply a fixed `picked` tag. Hiding an image changes a library flag only. The video list arrows move a local cursor. Select commits the choice. Previous video and Next video switch the current playlist item and pause it without changing the candidate. The subtitle action submits sample text for validation. The book export button requests excerpt index zero.
+
+The [PR #167 interface guide](../../design-system/prototypes/README.md) lists the local prototype controls separately from the Foundation request paths.
 
 ## Behavior and limits
 

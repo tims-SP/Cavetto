@@ -393,18 +393,18 @@ def render_feature_map(catalog: dict, root: Path, arch: dict) -> str:
             actions = '、'.join(f'{v} `{k}`' for k, v in screen['actions'].items())
             def symbol(key):
                 ref = screen[key]
-                path, name = ref.split('#' if key == 'source' else '::', 1)
+                path, name = ref.split('#' if '#' in ref else '::', 1)
                 return f'[`{name}`](../{path})'
 
             lines.append(row(screen['name']+' · '+link(f['id']), actions,
                              f"{symbol('source')} → {symbol('implementation')} → {symbol('test')}"))
 
     lines += ['', anchor('providers'), '## 宿主能力与界面边界', '',
-              f"从 {link('FTR-ECO-002')} 的 [Action](../{HOST}) 和 [编辑参数](../{PROVIDERS}) 反查，"
-              '以下请求或参数在当前工作区没有直接按钮。', '',
-              '、'.join(f'`{item}`' for item in extra_requests) or '无', '',
-              '图片可以在宿主层调亮、调暗或切换隐藏标志。视频列表的上一个、下一个按钮仅改变候选项，'
-              '选择视频才将候选项交给宿主。编辑参数以“请求名.参数值”展示。', '',
+              f"{link('FTR-ECO-002')} 的 [Action](../{HOST}) 与 [编辑参数](../{PROVIDERS}) 对照结果", '',
+              ('未直接绑定的请求或参数　' + '、'.join(f'`{item}`' for item in extra_requests)
+               if extra_requests else '全部已登记请求及编辑参数均有界面调用。此检查不代表所有底层服务均已接入。'), '',
+              '图片库支持亮度调整、隐藏和恢复。视频候选项用于浏览、选择与移除，播放列表的上一条与下一条直接切换当前视频并暂停。'
+              '编辑参数以“请求名.参数值”展示。', '',
               '以下为可复用的服务能力。具体界面入口见[工作区操作](#workspace)，硬件、网络和外部依赖需单独验证。', '',
               '- 主页与订阅　[布局备份、恢复和导出](../crates/cavetto-host-home/src/lib.rs) · '
               '[RSS、Atom、JSON Feed、OPML 预览与导入导出、刷新和缓存清理](../crates/cavetto-host-feeds/src/lib.rs)',
@@ -442,7 +442,7 @@ def render_feature_map(catalog: dict, root: Path, arch: dict) -> str:
 
     lines += ['', anchor('tasks'), '## 任务与 Issue', '',
               '[未完结任务台账](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks) · [候选功能](product/feature-inbox.md) · '
-              '[应用生态提案](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) · [设计原型](design-system/prototypes/cavetto-core-gui.html)', '',
+              '[应用生态提案](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) · [设计原型](design-system/prototypes/cavetto-core-gui.html) · [PR #167 入口逐项清单](design-system/prototypes/README.md)', '',
               '关联表示任务涉及这些功能。进度以台账和 GitHub Issue 为准。未分配编号的候选项保留在候选清单。', '']
     for issue, ids in sorted(by_issue.items()):
         lines.append(f"- {anchor(f'issue-{issue}')}{issue_link(issue)} → {joined(link(fid) for fid in ids)}")

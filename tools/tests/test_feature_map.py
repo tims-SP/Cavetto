@@ -52,16 +52,30 @@ class TestFeatureMap(unittest.TestCase):
 
     def test_provider_only_requests_and_release_roles(self):
         host = fm.registries(ROOT)["FTR-ECO-002"][2]
-        self.assertEqual(set(fm.host_only(ROOT, host)), {
-            "images_edit.brightness_up", "images_edit.brightness_down", "images_edit.hidden",
-            "video_next", "video_previous",
-        })
+        self.assertEqual(fm.host_only(ROOT, host), [])
+        self.assertEqual(fm.host_only(ROOT, {**host, "future_action": "请求"}), ["future_action"])
         roles = fm.install_contracts(ROOT)
         self.assertEqual(roles["video"], "video.playback@1")
         self.assertIn("images", roles)
         self.assertNotIn("shell-deck", roles)
         for role, contract in roles.items():
             self.assertIn(f"`{role}` → `{contract}`", self.content)
+
+    def test_prototype_links_and_inspection_methods(self):
+        folder = ROOT / "docs/design-system/prototypes"
+        html = (folder / "cavetto-core-gui.html").read_text(encoding="utf-8")
+        guide = (folder / "README.md").read_text(encoding="utf-8")
+        self.assertIn("design-system/prototypes/README.md", self.content)
+        for action in ("brightness_up", "brightness_down", "hidden", "video_previous", "video_next",
+                       "opml-apply", "opml-export", "dav-copy", "dav-move", "dav-preview", "cast", "subtitle"):
+            self.assertIn(f"'{action}'", html)
+        methods = fm.registries(ROOT)["FTR-IFC-001"][2]
+        for name in ("platform.environment", "platform.providers", "platform.permission.sync",
+                     "debug.status", "debug.scopes", "debug.variables", "render.stats",
+                     "render.set_blur_override", "bench.run_matched"):
+            self.assertIn(name, methods)
+            self.assertIn(f"'{name}'", html)
+            self.assertIn(f"`{name}`", guide)
 
     def test_registry_layers_and_examples_are_distinct(self):
         registry = fm.registries(ROOT)

@@ -4537,7 +4537,8 @@
       "aliases": [
         "Dev Runtime Protocol",
         "HostDriver",
-        "开发运行时协议"
+        "开发运行时协议",
+        "平台与调试"
       ],
       "couplings": [
         "DOM-DEV",
@@ -7981,7 +7982,8 @@
         "crates/cavetto-host-feeds/src/lib.rs::opml_preview_import_and_export_stay_bounded",
         "crates/cavetto-host-files/src/tests.rs::local_management_round_trip_preserves_data_and_refuses_overwrite",
         "crates/cavetto-host-files/src/tests.rs::webdav_depth_one_preview_conditional_download_and_upload_over_http",
-        "crates/cavetto-host-video/src/remote.rs::rejects_non_caption_content"
+        "crates/cavetto-host-video/src/remote.rs::rejects_non_caption_content",
+        "tests/ts/run-contract-and-parity.ts#verifyFoundationControls"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
@@ -8015,7 +8017,11 @@
         "图片预览",
         "视频投屏",
         "字幕下载",
-        "mpv"
+        "mpv",
+        "已隐藏图片",
+        "恢复隐藏图片",
+        "上一条视频",
+        "下一条视频"
       ],
       "couplings": [
         "DOM-CAP",
@@ -8181,10 +8187,14 @@
               "image-favorite": "收藏",
               "image-tag": "添加固定标签 picked",
               "image-export": "导出PNG",
-              "image-remove": "移除图片"
+              "image-remove": "移除图片",
+              "image-darker": "调暗图片",
+              "image-brighter": "调亮图片",
+              "image-hidden": "隐藏或恢复图片",
+              "image-hidden-library": "切换图库与已隐藏图片"
             },
             "implementation": "crates/cavetto-foundation-host/src/providers.rs::ImagesState",
-            "test": "crates/cavetto-foundation-host/src/providers.rs::images_state_machine_persists_and_respects_conflicts"
+            "test": "tests/ts/run-contract-and-parity.ts#verifyFoundationControls"
           },
           {
             "name": "电子书阅读器",
@@ -8217,10 +8227,12 @@
               "video-back": "后退十秒",
               "video-forward": "前进十秒",
               "video-subtitle": "视频字幕校验（内置示例）",
-              "video-remove": "移除视频"
+              "video-remove": "移除视频",
+              "video-playlist-previous": "切换到上一条视频",
+              "video-playlist-next": "切换到下一条视频"
             },
             "implementation": "crates/cavetto-foundation-host/src/providers.rs::VideosState::subtitle",
-            "test": "crates/cavetto-foundation-host/src/providers.rs::video_state_machine_validates_media_and_subtitles"
+            "test": "tests/ts/run-contract-and-parity.ts#verifyFoundationControls"
           }
         ]
       }
@@ -10416,20 +10428,26 @@
       "features": [
         "FTR-IFC-006",
         "FTR-ECO-002",
-        "FTR-UIK-002"
+        "FTR-UIK-002",
+        "FTR-IFC-001"
       ],
       "contracts": [
         "CTR-DOCS-CATALOG-0.1"
       ],
       "components": [
-        "CMP-CI-TOOLS"
+        "CMP-CI-TOOLS",
+        "CMP-FOUNDATION-APPS"
       ],
       "paths": [
         "docs/design-system/prototypes/cavetto-core-gui.html",
         "docs/evidence/CAVETTO_FEATURE_TREE_PR167.zh-CN.md",
         "docs/FEATURE_MAP.zh-CN.md",
         "tools/feature_map.py",
-        "docs/README.md"
+        "docs/README.md",
+        "docs/design-system/prototypes/README.md",
+        "apps/foundation/images.tsx",
+        "apps/foundation/video.tsx",
+        "tests/ts/run-contract-and-parity.ts"
       ]
     },
     {

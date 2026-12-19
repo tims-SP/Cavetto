@@ -5,6 +5,8 @@
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
 - **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto [UI Kit](../ui-kit/README.md).
 
+[PR #167 interface guide](prototypes/README.md) · [Interactive prototype](prototypes/cavetto-core-gui.html) · [Feature map](../FEATURE_MAP.zh-CN.md#workspace)
+
 ## 1. Purpose
 
 The Cavetto Design System defines one coherent product identity across desktop, tablet, mobile, and future device categories.

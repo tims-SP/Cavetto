@@ -193,7 +193,48 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
   };
 }
 
+/** Drive the same compiled buttons used by the Foundation hosts. */
+async function verifyFoundationControls() {
+  for (const app of ["images", "video"]) {
+    const file = path.join("dist", `${app}.debug.js`);
+    const ctx: DemoCtx & { __cavettoReceive?: (payload: unknown) => string } = {
+      console, setTimeout, clearTimeout, queueMicrotask, cavettoEmit: () => undefined,
+    };
+    vm.runInNewContext(fs.readFileSync(file, "utf8"), ctx, { filename: file });
+    const receive = ctx.__cavettoReceive;
+    assert.ok(receive && ctx.__cavettoDispatchEvent && ctx.__cavettoTick);
+    async function load(value: unknown) {
+      receive?.({ type: "state", value });
+      await ctx.__cavettoTick?.();
+    }
+    async function click(publicId: string, expected: unknown) {
+      ctx.__cavettoDispatchEvent?.({ publicId, eventType: "click" });
+      await ctx.__cavettoTick?.();
+      assert.deepEqual(JSON.parse(ctx.__cavettoReceive?.({ type: "drain" }) ?? ""), expected, publicId);
+    }
+    if (app === "images") {
+      const image = { id: "i", name: "Image", edits: { brightness: 0 }, hidden: false, labels: "" };
+      await load({ items: [image] });
+      const edit = (value: string) => ({ action: "images_edit", id: image.id, edit: value });
+      await click("image-brighter", edit("brightness_up"));
+      await click("image-darker", edit("brightness_down"));
+      await click("image-hidden", edit("hidden"));
+      await load({ items: [{ ...image, hidden: true }] });
+      await click("image-hidden-library", null);
+      await click("image-hidden", edit("hidden"));
+    } else {
+      await load({ playlist: [{ id: "a", title: "A" }, { id: "b", title: "B" }], current: "a", position: 0 });
+      await click("video-playlist-next", { action: "video_next" });
+      await click("video-playlist-previous", { action: "video_previous" });
+      await click("video-next", null);
+      await click("video-select", { action: "video_select", id: "b" });
+    }
+  }
+}
+
+
 async function main() {
+  await verifyFoundationControls();
   const { outPath } = parseArgs(process.argv.slice(2));
   const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
   assert.equal(registry.components.length, 81, "registry must track all 81 components");

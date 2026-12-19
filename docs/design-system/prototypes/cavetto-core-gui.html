@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/dev-runtime-control-plane.md (FTR-ECO-002, FTR-IFC-001) -->
 <html lang="zh-CN" class="dark">
 <head>
   <meta charset="UTF-8" />
@@ -139,6 +140,55 @@
       animation-duration: 0.01ms !important;
       transition-duration: 0.01ms !important;
     }
+    /* Workspace tools use the same surface tokens on every device preset. */
+    .toolbox {container-type:inline-size; min-width:0; font-size:13px; line-height:1.5}
+    .toolbox * {min-width:0}
+    .toolbox .group-line,.tool-heading,.tool-switch {display:flex; align-items:center; gap:9px; flex-wrap:wrap}
+    .tool-heading {justify-content:space-between; margin-bottom:16px}
+    .toolbox h1 {font-size:26px; font-weight:700; letter-spacing:-.035em}
+    .toolbox h2 {font-size:15px; font-weight:600; margin:0 0 8px}
+    .toolbox p {font-size:12px; color:var(--muted); overflow-wrap:anywhere}
+    .toolbox .tool-grid {display:grid; grid-template-columns:minmax(0,1.65fr) minmax(268px,1fr); gap:16px; align-items:start}
+    .toolbox .panel {padding:18px; background:var(--surface); border:1px solid var(--line); border-radius:18px; overflow-wrap:anywhere}
+    .toolbox .panel > * + * {margin-top:14px}
+    .toolbox button,.tool-open {display:inline-flex; align-items:center; justify-content:center; gap:7px; font-size:12px; font-weight:550; padding:8px 13px; border-radius:999px; border:1px solid var(--line); background:var(--raised); color:var(--ink); transition:background .15s}
+    .toolbox button:hover,.tool-open:hover {background:var(--hover)}
+    .toolbox button.primary,.toolbox button[aria-pressed=true],.tool-open {background:var(--cta-bg);color:var(--cta-ink)}
+    .tool-open:hover {color:var(--ink)}
+    .toolbox button:focus-visible,.tool-open:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+    .toolbox button:disabled {opacity:.4; cursor:not-allowed}
+    .toolbox .tool-icon {width:17px;height:17px;flex:none}
+    .toolbox .tool-row {display:flex; align-items:center; width:100%; text-align:left; justify-content:flex-start; gap:12px; border-radius:12px; padding:11px 12px; background:transparent; border-color:transparent}
+    .toolbox .tool-row:hover,.toolbox .tool-row.selected {background:var(--raised); border-color:var(--line)}
+    .toolbox .tool-row span {flex:1;overflow-wrap:anywhere}
+    .toolbox small {display:block; color:var(--muted); font-weight:400; font-size:11px; overflow-wrap:anywhere}
+    .toolbox .preview-box {border-radius:13px; overflow:hidden; background:var(--raised); position:relative}
+    .preview-box img,.preview-box video {width:100%; aspect-ratio:16/9; object-fit:contain}
+    .toolbox .thumb {padding:3px; border-radius:10px; background:transparent; border:2px solid transparent}
+    .toolbox .thumb.selected {border-color:var(--ink)}
+    .toolbox .thumb img {width:74px;height:48px;object-fit:cover;border-radius:6px}
+    .toolbox .metric {font:500 26px/1.4 ui-monospace,monospace;letter-spacing:-.04em}
+    .toolbox .notice {position:sticky;top:4px;z-index:2;box-shadow:0 4px 16px #0001;font-size:12px; margin:12px 0; padding:10px 14px; border:1px solid var(--line-strong); border-radius:12px; overflow-wrap:anywhere; background:var(--raised)}
+    .toolbox .notice:empty {display:none}
+    .toolbox input:not([type=file]),.toolbox select {max-width:100%; padding:9px 12px; color:var(--ink);background:var(--raised); border-radius:10px; border:1px solid var(--line-strong); font-size:13px}
+    .toolbox input[type=range] {width:100%;accent-color:var(--ink);padding:0}
+    .toolbox pre {font:12px/1.7 ui-monospace,monospace; user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; max-height:245px; overflow:auto; padding:14px; border-radius:12px; background:var(--ground)}
+    .toolbox .danger {color:#db5252}
+    .toolbox .num {font:12px ui-monospace,monospace; color:var(--muted)}
+    .toolbox .art-caption {position:absolute;inset:auto 0 0; padding:28px 18px 16px;background:linear-gradient(transparent,#090a0caa);font-size:15px;font-weight:500;color:white}
+    .toolbox .separator {padding-top:14px;border-top:1px solid var(--line)}
+    @container (max-width:710px) {
+      .toolbox .tool-grid {grid-template-columns:1fr}
+      .toolbox .panel {padding:14px}
+      .toolbox h1 {font-size:22px}
+      .toolbox .tool-switch {display:grid;grid-template-columns:1fr 1fr;width:100%}
+      .toolbox .tool-switch button {padding:9px 6px}
+    }
+    #device-frame {max-height:calc(100dvh - var(--review-height,84px) - 40px);min-height:min(430px,70dvh)}
+    @media(max-width:639px) {
+      #device-switcher {max-width:100%}
+      #device-frame {max-height:calc(100dvh - var(--review-height,116px) - 16px)}
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col select-none">
@@ -155,7 +205,7 @@
       </div>
 
       <!-- Device / Form Factor Presets -->
-      <div id="device-switcher" class="flex items-center gap-1 p-1 rounded-full bg-zinc-900 border border-white/10 overflow-x-auto no-scrollbar"></div>
+      <div id="device-switcher" class="flex items-center max-w-full gap-1 p-1 rounded-full bg-zinc-900 border border-white/10 overflow-x-auto no-scrollbar"></div>
 
       <!-- Quick Controls & Host Boundary Triggers -->
       <div class="flex items-center gap-1.5 flex-wrap">
@@ -193,6 +243,7 @@
     // =========================================================================
     const state = {
       theme: 'dark',           // 'dark' | 'light'
+      workspace: null,
       device: 'desktop',       // 'desktop' | 'tablet' | 'mobile' | 'tv' | 'mini' | 'web'
       tabletOrientation: 'landscape', // 'landscape' | 'portrait'
       miniSurfaceKind: 'board', // 'board' | 'tasks' | 'control'
@@ -343,6 +394,14 @@
           permissions: [
             { cap: 'storage.home.read', scope: 'Pictures / Exports', state: 'ask', support: 'supported' }
           ]
+        },
+        {
+          id:'foundation.video', name:'Video Player', role:'App · Playback & Captions',
+          status:'idle', version:'0.4.2', publisher:'Cavetto First-Party (Ed25519)',
+          subject:{app:'foundation.video',installation:'inst-905e',instance:'—',generation:'gen-5d91-63aa'},
+          generations:[{id:'gen-5d91-63aa',state:'active',label:'v0.4.2',time:'10:24'}],
+          cpuPct:0,memMB:0,cpuLimitPct:50,memLimitMB:384,sandboxMB:0,
+          permissions:[{cap:'storage.home.read',scope:'Video Library',state:'ask',support:'supported'}]
         }
       ],
 
@@ -407,7 +466,7 @@
     // =========================================================================
     function getEnvInfo() {
       const isWeb = state.device === 'web';
-      const isMobile = state.device === 'mobile';
+      const isMobile = state.device === 'mobile' || (state.device !== 'mini' && window.innerWidth < 760);
       const isTablet = state.device === 'tablet';
       const isTV = state.device === 'tv';
       const isMini = state.device === 'mini';
@@ -428,7 +487,7 @@
       render();
       setTimeout(() => {
         state.toasts = state.toasts.filter(t => t.id !== id);
-        render();
+        document.getElementById(id)?.remove();
       }, 4600);
     }
 
@@ -440,6 +499,7 @@
 
     function setDevice(d) {
       state.device = d;
+      studio.resetDebug();
       state.tvFocusIndex = 0;
       if (d === 'mini') state.surfaceOpen = false;
       render();
@@ -447,6 +507,8 @@
 
     function navigate(page, opts = {}) {
       state.page = page;
+      state.workspace = opts.workspace || null;
+      if(page === 'apps' && opts.selectedAppId === undefined) state.selectedAppId = null;
       if (opts.settingsCat !== undefined) state.settingsCat = opts.settingsCat;
       if (opts.selectedAppId !== undefined) state.selectedAppId = opts.selectedAppId;
       if (opts.appsTab !== undefined) state.appsTab = opts.appsTab;
@@ -618,6 +680,457 @@
     // =========================================================================
     // COMPONENT RENDERERS: 5 CORE PAGES + ALL SUB-PAGES
     // =========================================================================
+    // Entry guide: docs/design-system/prototypes/README.md
+    // Local files stay in this tab. Demo providers never send requests or read host credentials.
+    const studio = (() => {
+      const labels = {images:'图片库', video:'视频播放', files:'文件与 WebDAV', reader:'订阅管理'};
+      const paths = {
+        images:'M3 4h18v16H3z M3 16l5-5 5 5 3-3 5 5 M16 8h.1',
+        video:'M4 4h16v16H4z M10 8l6 4-6 4z',
+        files:'M2 6h8l2 2h10v12H2z M2 11h20',
+        reader:'M5 19h.1 M5 12a7 7 0 0 1 7 7 M5 5a14 14 0 0 1 14 14',
+        doc:'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4',
+        display:'M3 4h18v13H3z M12 17v4 M8 21h8'
+      };
+      const icon = name => `<svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+      const escape = v => String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+      const button = (op,label,style='',disabled=false) => `<button type="button" data-tv-item data-tool="${op}" class="${style}" ${disabled?'disabled':''}>${label}</button>`;
+      const row = (op,kind,name,hint,selected) => button(op,`${icon(kind)}<span>${escape(name)}<small>${escape(hint)}</small></span>${selected?'✓':icons.chevronRight}`,'tool-row'+(selected?' selected':''));
+      const picker = (op,title,accept) => `${button('pick:'+op,title)}<input type="file" hidden id="pick-${op}" accept="${accept}" data-file="${op}">`;
+      const feedback = '<div id="tool-message" class="notice" role="status" aria-live="polite"></div>';
+      const tell = text => { const el=document.getElementById('tool-message'); if(el) el.textContent=text; };
+      function download(blob,name) {
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(blob);
+        a.download=name;
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      }
+      function update(message='') {
+        const scroll=document.getElementById('canvas-scroll');
+        const y=scroll?.scrollTop || 0;
+        const focus=document.activeElement?.dataset.tool;
+        render();
+        tell(message);
+        const canvas=document.getElementById('canvas-scroll');
+        if(canvas) {
+          canvas.scrollTop=y;
+          if(focus) canvas.querySelector(`[data-tool="${CSS.escape(focus)}"]`)?.focus({preventScroll:true});
+        }
+      }
+      function open(kind) {
+        const app=state.apps.find(x=>x.id==='foundation.'+kind);
+        if(app)app.status='running';
+        if(state.device==='mini') state.device='desktop';
+        state.surfaceOpen=false;
+        navigate('apps',{selectedAppId:null,workspace:kind});
+      }
+      function view() {
+        const key=state.workspace;
+        return `<section class="toolbox max-w-5xl mx-auto">
+          <div class="tool-heading">
+            <div><button type="button" data-tv-item onclick="navigate('apps',{appsTab:'installed'})">${icons.chevronLeft} Apps</button></div>
+            <div class="tool-switch">${Object.entries(labels).map(([id,name])=>button('open:'+id,icon(id)+name,id===key?'primary':'')).join('')}</div>
+          </div>
+          <div class="tool-heading"><div><p>FOUNDATION &nbsp; / &nbsp; ${key.toUpperCase()}</p><h1>${labels[key]}</h1></div>
+          <p>${key==='files'?'会话内模拟库 · 不连接真实服务器':'仅当前会话 · 刷新后重置'}</p></div>
+          ${feedback}${({images:gallery,video:player,reader:reader,files:files})[key]()}</section>`;
+      }
+
+      // Inline landscapes keep the prototype portable, including without network access.
+      function landscape(i) {
+        const [sky,horizon,ridge,base]=[
+          ['#567187','#f3e4ce','#718494','#243749'],
+          ['#895b50','#ffe0b0','#ad7262','#442a30'],
+          ['#3b625f','#e5ecdb','#71928b','#162e32']
+        ][i];
+        const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+          <defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="${sky}"/><stop offset=".68" stop-color="${horizon}"/><stop offset="1" stop-color="${ridge}"/></linearGradient></defs>
+          <rect width="960" height="540" fill="url(#s)"/><circle cx="${[680,330,562][i]}" cy="${[162,216,120][i]}" r="${[54,75,37][i]}" fill="#fff6dc" opacity=".9"/>
+          <g transform="${i===1?'translate(960 0) scale(-1 1)':''}">
+          <path fill="${ridge}" opacity=".65" d="M0 327L165 187 244 254 396 133 528 248 570 222 679 298 781 208 956 335 960 352H0Z"/>
+          <path d="M306 206L396 133 485 211 416 179 405 202 371 175Z" fill="${horizon}" opacity=".7"/>
+          <path d="M0 164Q132 210 234 271T545 355H0Z" fill="${base}" opacity=".78"/>
+          <path d="M960 178L848 212 774 283 727 289 620 342 518 357H960Z" fill="${base}" opacity=".9"/>
+          <path d="M0 297Q152 396 375 380L175 407 0 437ZM960 337Q879 385 567 421L765 444 960 455Z" fill="${base}"/>
+          ${Array.from({length:42},(_,k)=>`<path d="M${430+130*Math.cos(k*2.1)} ${370+k*4}h${15+(k*53)%100}" stroke="${horizon}" opacity=".5"/>`).join('')}
+          <path fill="${base}" d="M0 433Q175 409 326 470T960 454V540H0Z"/>
+          </g></svg>`;
+        return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+      }
+      const photos=['雾山','暮光','青岚'].map((name,i)=>({name:name+'.png',src:landscape(i),light:0,hidden:false}));
+      let photo=0,hidden=false;
+      function gallery() {
+        const visible=photos.map((item,id)=>({item,id})).filter(x=>x.item.hidden===hidden);
+        if(!visible.some(x=>x.id===photo)) photo=visible[0]?.id ?? -1;
+        const item=photos[photo];
+        return `<div class="tool-grid">
+          <div class="panel">
+            <div class="group-line"><h2 style="margin:0;flex:1">${hidden?'已隐藏':'照片'} · ${visible.length}</h2>
+            ${button('hidden-view',hidden?'返回图库':'已隐藏 · '+photos.filter(x=>x.hidden).length)}
+            ${picker('photo','导入图片','image/jpeg,image/png,image/webp')}</div>
+            ${item?`<div class="preview-box"><img id="preview" alt="${escape(item.name)}" src="${item.src}" style="filter:brightness(${100+item.light}%)"></div>
+              <div class="group-line">${visible.map(({item,id})=>button('photo:'+id,`<img alt="${escape(item.name)}" src="${item.src}" style="filter:brightness(${100+item.light}%)">`,'thumb'+(id===photo?' selected':''))).join('')}</div>`:
+              '<p>此视图暂无图片。切换视图或导入一张照片。</p>'}
+          </div><div class="panel"><h2>${item?escape(item.name):'照片信息'}</h2>
+            ${item?`<div class="separator"><p>亮度</p><div class="group-line"><span class="metric" style="flex:1">${item.light>0?'+':''}${item.light}</span>
+              ${button('brightness_down','− 调暗','',item.light<=-90)}${button('brightness_up','＋ 调亮','',item.light>=90)}</div></div>
+              <input aria-label="图片亮度" type="range" min="-90" max="90" step="15" value="${item.light}" id="light-level">
+              <div class="group-line">${button('reset-light','还原亮度','',!item.light)}${button('hidden',hidden?'恢复到图库':'隐藏图片')}</div>
+              <div class="separator">${button('export-image','导出 PNG','primary')}</div>
+              <p>导出包含当前亮度调整。隐藏只改变图库分组，不会加密或删除原图。</p>`:'<p>选择图片后可调整亮度或恢复隐藏的照片。</p>'}
+          </div></div>`;
+      }
+      function changeLight(value) {
+        const item=photos[photo];
+        if(!item)return;
+        item.light=Math.min(90,Math.max(-90,value));
+        document.querySelectorAll('#preview,.thumb.selected img').forEach(el=>el.style.filter=`brightness(${100+item.light}%)`);
+        document.getElementById('light-level').value=item.light;
+        document.querySelector('.toolbox .metric').textContent=(item.light>0?'+':'')+item.light;
+        for(const [op,limit] of [['brightness_up',90],['brightness_down',-90]]) document.querySelector(`[data-tool="${op}"]`).disabled=item.light===limit;
+        document.querySelector('[data-tool="reset-light"]').disabled=!item.light;
+      }
+      async function exportImage(){
+        const item=photos[photo],img=document.getElementById('preview');
+        await img.decode();
+        const canvas=document.createElement('canvas');
+        canvas.width=img.naturalWidth; canvas.height=img.naturalHeight;
+        const ctx=canvas.getContext('2d');
+        ctx.filter=`brightness(${100+item.light}%)`;
+        ctx.drawImage(img,0,0);
+        canvas.toBlob(blob=>blob?download(blob,item.name.replace(/\.[^.]+$/,'')+'.png'):tell('无法导出图片，请重新选择。'));
+      }
+
+      const subscriptions=[
+        {name:'Cavetto 更新',url:'https://example.org/releases.xml'},
+        {name:'设计周刊',url:'https://example.org/design.xml'}
+      ];
+      let pending=null;
+      function reader() {
+        return `<div class="tool-grid"><div class="panel"><h2>我的订阅 · ${subscriptions.length}</h2>
+          ${subscriptions.map(s=>`<div class="group-line separator">${icon('reader')}<span>${escape(s.group?s.group+' / '+s.name:s.name)}<small>${escape(s.url)}</small></span></div>`).join('')}
+          </div><div class="panel"><h2>迁移订阅</h2>
+          <p>打开 OPML 文件，预览后合并。按订阅地址去重，只读取公开 HTTPS 链接，最多 32 个订阅，不会自动抓取文章。</p>
+          <div class="group-line">${picker('opml','导入 OPML','.opml,.xml') }${button('opml-export','导出 OPML','primary')}</div>
+          ${pending?`<div class="separator"><h2>导入预览 · ${pending.items.length} 项新增</h2>
+          <p>跳过 ${pending.skipped} 个重复或无效地址</p>
+          <pre>${escape(pending.items.map(s=>s.name+' · '+s.url).join('\n')||'没有新订阅')}</pre></div>
+          <div class="group-line">${button('opml-apply','确认合并','primary',!pending.items.length)}${button('opml-cancel','取消')}</div>`:''}
+          </div></div>`;
+      }
+      function previewOPML(source) {
+        if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error('请移除外部文档或实体声明。');
+        const xml=new DOMParser().parseFromString(source,'application/xml');
+        if(xml.querySelector('parsererror') || !xml.querySelector('opml > body'))throw Error('无法读取 OPML，请检查文件格式。');
+        const outlines=xml.querySelectorAll('body outline[xmlUrl]');
+        if(outlines.length>500) throw Error('每次最多导入 500 个订阅。');
+        const known=new Set(subscriptions.map(s=>s.url)),items=[];
+        for(const n of outlines){
+          let url;
+          try {url=new URL(n.getAttribute('xmlUrl'));} catch {continue;}
+          const host=url.hostname.replace(/\.$/,'');
+          if(url.port||url.hash||url.href.length>4096||!host.includes('.')||/^(?:[\d.]+)$|:|\.(?:local|localhost)$/i.test(host)||known.size>=32)continue;
+          if(url.protocol!=='https:'||url.username||url.password||known.has(url.href))continue;
+          known.add(url.href);
+          const name=n.getAttribute('title')||n.getAttribute('text')||url.hostname;
+          const parent=n.parentElement?.closest('outline');
+          const group=parent?.getAttribute('text')||parent?.getAttribute('title')||'';
+          items.push({name:name.trim().slice(0,120)||url.hostname,url:url.href,group:group.slice(0,120)});
+        }
+        pending={items,skipped:outlines.length-items.length};
+        update();
+      }
+      function exportOPML() {
+        const body=subscriptions.map(s=>{
+          const feed=`<outline type="rss" text="${escape(s.name)}" xmlUrl="${escape(s.url)}"/>`;
+          return s.group?`<outline text="${escape(s.group)}">${feed}</outline>`:feed;
+        }).join('\n');
+        download(new Blob([`<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>Cavetto</title></head><body>${body}</body></opml>`],{type:'application/xml'}),'Cavetto.opml');
+      }
+
+      const sampleSub='WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n山谷里的第一束光\n\n00:00:05.000 --> 00:00:10.000\n晨雾慢慢散开';
+      const library=[
+        {id:1,name:'Archive',parent:0,folder:true},
+        {id:2,name:'晨光.vtt',parent:0,file:new File([sampleSub],'晨光.vtt',{type:'text/vtt'})},
+        {id:3,name:'工作笔记.txt',parent:0,file:new File(['Cavetto · 素材归档\n\n本周任务\n01  整理图片\n02  核对字幕\n03  导出订阅清单'],'工作笔记.txt',{type:'text/plain'})}
+      ];
+      let folder=0,selection=3,davMode='',fileCounter=4;
+      const selectedFile=()=>library.find(x=>x.id===selection && x.parent===folder);
+      const duplicate=(name,parent)=>library.some(d=>d.parent===parent&&d.name===name);
+      function files() {
+        const entry=selectedFile(),dir=library.find(d=>d.id===folder);
+        const items=library.filter(x=>x.parent===folder);
+        return `<div class="tool-grid">
+          <div class="panel">
+            <div class="group-line">${dir?button('folder:'+dir.parent,'上一级'):icon('files')}<strong>WebDAV / ${escape(dir?.name||'共享库')}</strong></div>
+            <div class="group-line">${button('dav-new','新建文件夹')}${picker('dav','上传文件','*/*')}</div>
+            ${davMode==='new'?`<form class="group-line" id="mkdir"><input aria-label="文件夹名称" name="name" maxlength="64" placeholder="文件夹名称" required><button class="primary" data-tv-item>创建</button>${button('dav-cancel','取消')}</form>`:''}
+            <div class="separator">${items.map(x=>row('entry:'+x.id,x.folder?'files':'doc',x.name,x.folder?'文件夹':x.file.size.toLocaleString()+' 字节',x.id===selection)).join('')||'<p>此文件夹为空</p>'}</div>
+          </div>
+          <div class="panel"><h2>${escape(entry?.name||'文件详情')}</h2>
+          ${entry?`<div class="group-line">
+            ${entry.folder?button('folder:'+entry.id,'打开文件夹','primary'):
+              button('dav-preview','预览')+button('dav-download','下载','primary')+button('dav-copy','复制')+button('dav-move','移动')}
+            ${button('dav-delete','删除','danger')}</div>
+            ${['copy','move'].includes(davMode)?`<div class="separator"><p>选择${davMode==='copy'?'复制':'移动'}目标</p>
+              ${[{name:'共享库',id:0},...library.filter(x=>x.folder)].filter(x=>x.id!==folder).map(x=>row('target:'+x.id,'files',x.name,'确认放入',false)).join('')||'<p>请先新建文件夹</p>'}</div>
+              ${button('dav-cancel','取消')}`:''}
+            ${davMode==='delete'?`<p>删除此模拟库中的条目？本机文件不受影响。只能删除空文件夹。</p>
+              <div class="group-line">${button('dav-confirm','确认删除','danger') }${button('dav-cancel','取消')}</div>`:''}
+            <div id="file-preview"></div>`:'<p>选择一个文件或目录查看操作。</p>'}
+            <p class="separator">本页模拟 WebDAV 操作。上传只读入当前标签页，下载保存到本机。同名文件不会被覆盖。</p>
+          </div></div>`;
+      }
+      function createFolder(name) {
+        if(!name || /[\\/\x00-\x1f]/.test(name)||name==='.'||name==='..') throw Error('请使用有效的文件夹名称。');
+        if(duplicate(name,folder))throw Error('同名条目已存在。');
+        library.push({id:fileCounter++,name,parent:folder,folder:true});
+        davMode='';update('已新建文件夹');
+      }
+      async function dav(op,id) {
+        const x=selectedFile();
+        if(op==='dav-new'||op==='dav-cancel'){davMode=op==='dav-new'?'new':'';update();return;}
+        if(op==='entry'){selection=id;davMode='';update();return;}
+        if(op==='folder'){folder=id;selection=null;davMode='';update();return;}
+        if(!x)return;
+        if(op==='dav-download'){download(x.file,x.name);return;}
+        if(op==='dav-preview'){
+          const preview=document.getElementById('file-preview');
+          if(/^image\/(png|jpeg|webp)$/.test(x.file.type)){
+            const image=new Image();
+            image.alt=x.name;image.src=URL.createObjectURL(x.file);
+            image.onload=image.onerror=()=>URL.revokeObjectURL(image.src);
+            preview.replaceChildren(image);
+          } else if(/\.(txt|srt|vtt|md|json|xml|opml|csv)$/i.test(x.name)){
+            const pre=document.createElement('pre');
+            pre.textContent=await x.file.slice(0,16384).text();
+            preview.replaceChildren(pre);
+          } else preview.textContent='此格式不支持预览，请下载后查看。';
+          return;
+        }
+        if(op==='target' && ['move','copy'].includes(davMode)){
+          if(duplicate(x.name,id)) throw Error('目标已有同名文件，已保留原文件。');
+          if(davMode==='copy')library.push({...x,parent:id,id:fileCounter++});
+          else x.parent=id;
+          const verb=davMode==='copy'?'复制':'移动';
+          folder=id;selection=library.find(t=>t.name===x.name&&t.parent===id).id;
+          davMode='';update('已'+verb+'到目标文件夹');return;
+        }
+        if(op==='dav-confirm' && davMode==='delete'){
+          if(library.some(t=>t.parent===x.id))throw Error('文件夹非空，请先移出文件。');
+          library.splice(library.indexOf(x),1);selection=null;davMode='';update('已从模拟库删除');return;
+        }
+        davMode=op.slice(4);update();
+      }
+
+      const videos=['山谷 · 晨光','暮色 · 群山'].map((name,i)=>({name,cover:photos[i].src,time:0}));
+      let current=0,discovered=false,receiver='',casting=null;
+      const remoteSamples=['https://media.example.org/daybreak.mp4','https://media.example.org/daybreak.vtt'];
+      const screens=['客厅电视','书房显示器'];
+      const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+      function player(){
+        const v=videos[current];
+        const subs=library.filter(x=>!x.folder&&/\.(srt|vtt)$/i.test(x.name));
+        return `<div class="tool-grid"><div class="panel">
+          <div class="preview-box">${v.src?
+              `<video id="local-movie" src="${v.src}" controls playsinline preload="metadata">${v.track?`<track default kind="subtitles" label="字幕" srclang="zh" src="${v.track}">`:''}</video>`:
+              `<img src="${v.cover}" alt="样片封面"><div class="art-caption">${v.title||escape(v.name)} · 样片封面</div>`}</div>
+          <div class="group-line">${button('video_previous','上一条')}${button('video_next','下一条')}${picker('movie','添加本地视频','video/mp4,video/webm')}</div>
+          <div><h2>播放列表</h2>${videos.map((x,i)=>row('video:'+i,'video',x.name,x.src?'本地视频 · '+clock(x.time):'示例 · 仅展示切换',i===current)).join('')}</div>
+        </div><div class="panel">
+          <h2>字幕</h2><p>${v.track?escape(v.subtitle)+' · '+v.cues+' 条时间轴':'可选用 SRT 或 WebVTT 字幕，最大 512 KiB。'}</p>
+          <div class="group-line">${picker('subtitle','加载本地字幕','.vtt,.srt')}${v.track?button('unload','移除字幕'):''}</div>
+          <p>从 WebDAV 模拟库下载并加载字幕</p>
+          ${subs.map(x=>row('subtitle:'+x.id,'doc',x.name,'加载到当前视频',x.name===v.subtitle)).join('')||'<p>模拟库中没有字幕文件</p>'}
+          ${v.track?button('save-sub','下载 WebVTT'):''}
+          <div class="separator"><h2>远程媒体 · 模拟源</h2>
+            <p>使用公开 HTTPS 样例演示下载流程。视频加入列表，字幕附加到当前项。</p></div>
+          <div>${remoteSamples.map((url,i)=>row('remote:'+i,i?'doc':'video',i?'下载远程字幕':'添加远程视频',url,false)).join('')}</div>
+          <div class="separator"><h2>投屏 · 模拟设备</h2><p>仅演示发现与连接流程，不发送本地视频。</p></div>
+          ${button('scan',discovered?'重新发现设备':'发现设备')}
+          ${discovered?screens.map((name,i)=>row('receiver:'+i,'display',name,'示例接收端',name===receiver)).join(''):''}
+          ${receiver?`<div class="group-line">${button('cast',casting===null?'开始投屏':'停止投屏','primary')}<p>${casting===null?'已选择 '+receiver:escape(videos[casting].name)+' → '+receiver+'（模拟）'}</p></div>`:''}
+        </div></div>`;
+      }
+      async function subtitle(file) {
+        const v=videos[current];
+        if(file.size>524288) throw Error('字幕文件超过 512 KiB。');
+        const raw=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).replace(/\r\n?/g,'\n');
+        if(!/\.(vtt|srt)$/i.test(file.name))throw Error('请选择 SRT 或 WebVTT 文件。');
+        const body=raw.replace(/^WEBVTT[^\n]*\n+/,'').replace(/(\d\d:\d\d),(\d{3})/g,'$1.$2');
+        const cues=body.match(/^(?:\d+:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d+:)?\d{2}:\d{2}\.\d{3}/gm);
+        if(!cues)throw Error('字幕时间轴无效，已保留原字幕。');
+        const blob=new Blob(['WEBVTT\n\n',body],{type:'text/vtt'});
+        if(v.track)URL.revokeObjectURL(v.track);
+        Object.assign(v,{track:URL.createObjectURL(blob),subtitle:file.name,cues:cues.length,blob});
+        update('字幕已加载到 '+v.name);
+      }
+      function bindMovie(){
+        const el=document.getElementById('local-movie'),v=videos[current];
+        if(!el)return;
+        el.onloadedmetadata=()=>{if(v.time)el.currentTime=v.time;};
+        el.ontimeupdate=()=>{if(el.isConnected)v.time=el.currentTime;};
+        el.onerror=()=>tell('浏览器无法解码此文件，请更换 MP4 或 WebM 视频。');
+      }
+      function switchVideo(i){
+        const el=document.getElementById('local-movie');
+        if(el) videos[current].time=el.currentTime;
+        current=(i+videos.length)%videos.length;
+        casting=null;
+        update();
+      }
+
+      const methods={
+        'platform.providers':'平台提供方','platform.environment':'环境快照','platform.permission.sync':'权限同步',
+        'debug.status':'调试状态','debug.scopes':'作用域','debug.variables':'变量',
+        'render.stats':'渲染统计','render.set_blur_override':'模糊算法','bench.run_matched':'等量基准'
+      };
+      let method='platform.providers',paused=false,algorithm='auto',cap='media.camera',steps=30,result=null;
+      function inspect(key){
+        method=key;result=null;
+        if(state.device==='mini') state.device='desktop';
+        state.surfaceOpen=false;
+        navigate('control',{controlTab:'inspect'});
+      }
+      function inspector(){
+        const options=(values,value)=>values.map(v=>`<option ${v===value?'selected':''}>${v}</option>`).join('');
+        const scope=method==='debug.scopes'||method==='debug.variables';
+        return `<div class="toolbox">${feedback}<div class="tool-grid">
+          <div class="panel"><h2>${methods[method]}</h2><p class="num">${method}</p>
+          <p>演示数据 · 不访问本机调试服务，不修改系统权限。</p>
+          ${['platform.permission.sync','render.set_blur_override','bench.run_matched'].includes(method)?'<p>实际调用需要 Controller 控制租约。</p>':''}
+          ${method==='platform.permission.sync'?`<select aria-label="能力" id="sync-cap">${options(['media.camera','clipboard','device.location','notifications'],cap)}</select>`:''}
+          ${method==='render.set_blur_override'?`<select aria-label="模糊算法" id="algorithm">${options(['auto','gaussian','dual_kawase'],algorithm)}</select>`:''}
+          ${method==='bench.run_matched'?`<label>采样步数 <input id="bench-steps" type="number" min="1" max="240" value="${steps}"></label>`:''}
+          <div class="group-line">${method.startsWith('debug.')?button('pause',paused?'继续运行':'暂停示例', '', !state.controlServerRunning||getEnvInfo().isWeb):''}
+          ${button('execute',method==='platform.permission.sync'?'同步权限状态':'运行示例','primary',!state.controlServerRunning||(scope&&!paused))}</div>
+          ${!state.controlServerRunning?'<p>请先在 Server 中启动服务。</p>':scope&&!paused?'<p>先暂停原生示例才能读取作用域和变量。Web 预览不支持暂停。</p>':''}
+          <pre aria-live="polite">${result?escape(JSON.stringify(result,null,2)):'尚未运行'}</pre></div>
+          <div class="panel"><h2>诊断工具</h2><div>${Object.entries(methods).map(([key,name])=>row('rpc:'+key,'display',name,key,key===method)).join('')}</div></div></div>`;
+      }
+      function execute(){
+        if(!state.controlServerRunning)return;
+        const env=getEnvInfo();
+        const args={},selected=document.getElementById('sync-cap');
+        if(selected)args.capabilityId=cap=selected.value;
+        if(method==='render.set_blur_override')args.algorithm=algorithm=document.getElementById('algorithm').value;
+        if(method==='bench.run_matched'){
+          const input=document.getElementById('bench-steps');
+          if(!input.value||!input.reportValidity())return tell('请输入 1 到 240 之间的整数。');
+          args.steps=steps=Number(input.value);
+        }
+        if(['debug.scopes','debug.variables'].includes(method)){
+          if(!paused||env.isWeb)return tell('当前没有可以读取的原生暂停会话。');
+          args.pauseId='demo-1';
+        }
+        const sample={
+          'platform.providers':{providers:['storage.app','file.picker','clipboard','os.health']},
+          'platform.environment':{engine:env.engine,storage:env.storageBackend,input:env.inputMode},
+          'platform.permission.sync':{capabilityId:cap,os_state:cap==='media.camera'?'denied':'not_requested'},
+          'debug.status':{state:env.isWeb?'unsupported':paused?'paused':'running'},
+          'debug.scopes':{scopes:['local','closure','global']},
+          'debug.variables':{scope:'local',values:{page:state.page,apps:state.apps.length,token:'[REDACTED]'}},
+          'render.stats':{renderer:env.renderer,blur:algorithm,layers:4,frame_ms:12.6},
+          'render.set_blur_override':{algorithm},
+          'bench.run_matched':{steps,framework_ops:steps,rust_ops:steps,gpu_present_latency_ms:null}
+        };
+        result={demo:true,method,params:args,result:sample[method]};update();
+      }
+
+      async function onFile(input) {
+        const file=input.files?.[0];
+        if(!file)return;
+        input.value='';
+        switch(input.dataset.file){
+          case 'opml':
+            pending=null;
+            if(file.size>2097152)throw Error('OPML 最大 2 MiB。');
+            previewOPML(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));break;
+          case 'dav':
+            if(duplicate(file.name,folder))throw Error('同名条目已存在，未覆盖。');
+            selection=fileCounter++;
+            library.push({id:selection,name:file.name,file,parent:folder});
+            davMode='';update('已放入模拟库');break;
+          case 'photo':{
+            if(!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>48*1024*1024)throw Error('请选择 48 MiB 以内的 PNG、JPEG 或 WebP。');
+            const src=URL.createObjectURL(file),img=new Image();
+            img.src=src;
+            try{await img.decode();if(img.naturalWidth*img.naturalHeight>32000000)throw Error('too large');}
+            catch{URL.revokeObjectURL(src);throw Error('无法解码图片或尺寸超过 3200 万像素。');}
+            photo=photos.push({name:file.name,src,light:0,hidden:false})-1;
+            hidden=false;update();break;
+          }
+          case 'movie':
+            if(!/^video\/(mp4|webm)$/.test(file.type))throw Error('请选择 MP4 或 WebM 视频。');
+            videos.push({name:file.name,time:0,src:URL.createObjectURL(file)});
+            switchVideo(videos.length-1);break;
+          case 'subtitle':await subtitle(file);break;
+        }
+      }
+      async function act(command) {
+        const [op,arg]=command.split(':'),i=Number(arg);
+        switch(op){
+          case 'open':open(arg);break;
+          case 'pick':document.getElementById('pick-'+arg).click();break;
+          case 'photo':photo=i;update();break;
+          case 'hidden-view':hidden=!hidden;update();break;
+          case 'hidden':photos[photo].hidden=!hidden;update(hidden?'已恢复到图库':'已移入“已隐藏”');break;
+          case 'brightness_down':changeLight(photos[photo].light-15);break;
+          case 'brightness_up':changeLight(photos[photo].light+15);break;
+          case 'reset-light':changeLight(0);break;
+          case 'export-image':await exportImage();break;
+          case 'opml-export':exportOPML();break;
+          case 'opml-cancel':pending=null;update();break;
+          case 'opml-apply':
+            if(!pending)return;
+            subscriptions.push(...pending.items);pending=null;update('已合并订阅');break;
+          case 'video':switchVideo(i);break;
+          case 'video_previous':switchVideo(current-1);break;
+          case 'video_next':switchVideo(current+1);break;
+          case 'remote':{
+            if(i===1){await subtitle(new File([sampleSub],'daybreak.vtt'));break;}
+            let index=videos.findIndex(v=>v.remote===remoteSamples[0]);
+            if(index<0)index=videos.push({name:'daybreak.mp4',cover:photos[2].src,remote:remoteSamples[0],time:0})-1;
+            switchVideo(index);break;
+          }
+          case 'scan':discovered=true;receiver='';casting=null;update('发现 2 台模拟设备');break;
+          case 'receiver':receiver=screens[i];casting=null;update();break;
+          case 'cast':casting=casting===null?current:null;update();break;
+          case 'subtitle':await subtitle(library.find(x=>x.id===i).file);break;
+          case 'unload':URL.revokeObjectURL(videos[current].track);videos[current].track=null;update();break;
+          case 'save-sub':download(videos[current].blob,'Cavetto.vtt');break;
+          case 'rpc':inspect(arg);break;
+          case 'pause':paused=!paused;result=null;update();break;
+          case 'execute':execute();break;
+          default:await dav(op,i);
+        }
+      }
+      const frame=document.getElementById('device-frame');
+      frame.addEventListener('click',e=>{
+        const target=e.target.closest('[data-tool]');
+        if(target)act(target.dataset.tool).catch(error=>tell(error.message));
+      });
+      frame.addEventListener('input',e=>{if(e.target.id==='light-level')changeLight(Number(e.target.value));});
+      frame.addEventListener('change',e=>{
+        if(e.target.dataset.file)onFile(e.target).catch(error=>update(error.message));
+      });
+      frame.addEventListener('submit',e=>{
+        if(e.target.id!=='mkdir')return;
+        e.preventDefault();
+        try{createFolder(e.target.elements.namedItem('name').value.trim());}catch(error){tell(error.message);}
+      });
+      function commands(){
+        const keywords={images:'缩略图 预览 亮度 调亮 调暗 隐藏 恢复 导出 PNG',video:'上一条 下一条 播放列表 字幕下载 投屏 发现设备',files:'建目录 复制 移动 删除 上传 下载 预览',reader:'OPML 导入 导出'};
+        return [
+          ...Object.entries(labels).map(([key,name])=>({label:name+' · '+keywords[key],group:'应用',run:()=>open(key)})),
+          ...Object.entries(methods).map(([key,name])=>({label:name+' · '+key,group:'诊断',run:()=>inspect(key)}))
+        ];
+      }
+      return {view,open,labels,commands,inspector,bindMovie,resetDebug(){paused=false;result=null;}};
+    })();
+
+
     function renderHome() {
       const env = getEnvInfo();
       const isNarrow = env.isMobile || (env.isTablet && state.tabletOrientation === 'portrait');
@@ -625,10 +1138,11 @@
       const twoCol = isNarrow ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2';
 
       const appLaunchers = [
-        { id: 'foundation.files', name: 'File Manager', desc: '本地库与远端存储 · 独立应用', tag: 'App', action: `navigate('apps', { selectedAppId: 'foundation.files' })` },
-        { id: 'foundation.board', name: 'Staging Board', desc: '跨上下文摘录与引文暂存 Surface', tag: 'Surface', action: `toggleSurface('board')` },
-        { id: 'foundation.reader', name: 'Feed Reader', desc: 'RSS / Atom 订阅与离线阅读', tag: 'App', action: `navigate('apps', { selectedAppId: 'foundation.reader' })` },
-        { id: 'foundation.images', name: 'Image Library', desc: '照片目录与 PNG 导出 · 已挂起', tag: 'App', action: `navigate('apps', { selectedAppId: 'foundation.images' })` }
+        { name:'Image Library', desc:'图片库 · 缩略图、亮度与隐藏', tag:'App', action: "studio.open('images')" },
+        { name:'Video Player', desc:'视频 · 播放列表、字幕与投屏', tag:'App', action: "studio.open('video')" },
+        { name:'File Manager', desc:'文件 · WebDAV 模拟库与传输', tag:'App', action: "studio.open('files')" },
+        { name:'Feed Reader', desc:'订阅 · OPML 预览与迁移', tag:'App', action: "studio.open('reader')" },
+        { name:'Staging Board', desc:'跨上下文摘录与引文暂存 Surface', tag:'Surface', action: "toggleSurface('board')" }
       ];
 
       return `
@@ -760,6 +1274,7 @@
     // 2. APPS & DRILL-DOWN SUB-PAGES
     // -------------------------------------------------------------------------
     function renderApps() {
+      if (state.workspace) return studio.view();
       if (state.selectedAppId) return renderAppDetail(state.selectedAppId);
       const env = getEnvInfo();
       const isNarrow = env.isMobile;
@@ -804,6 +1319,7 @@
                   </button>
                   <div class="flex items-center gap-2 shrink-0">
                     ${!isNarrow ? `<span class="hidden sm:inline text-xs font-mono cav-muted">${app.memMB} MB · ${app.cpuPct}%</span>` : ''}
+                    ${studio.labels[app.id.split('.')[1]] ? `<button class="tool-open" data-tv-item onclick="studio.open('${app.id.split('.')[1]}')">打开${studio.labels[app.id.split('.')[1]]}</button>` : ''}
                     <button onclick="state.selectedAppId='${app.id}'; render();" data-tv-item
                       class="apple-press px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--raised)] hover:bg-[var(--hover)] border cav-line inline-flex items-center gap-1 whitespace-nowrap">
                       详情 ${icons.chevronRight}
@@ -880,10 +1396,17 @@
       render();
     }
 
+    function toggleInstance(appId) {
+      const app = state.apps.find(item => item.id === appId);
+      if (app) app.status = app.status === 'running' ? 'suspended' : 'running';
+      render();
+    }
+
     function renderAppDetail(appId) {
       const app = state.apps.find(a => a.id === appId) || state.apps[0];
       const env = getEnvInfo();
       const isNarrow = env.isMobile;
+      const workspace = app.id.split('.')[1];
       return `
         <div class="max-w-4xl mx-auto space-y-5">
           <div class="flex items-center justify-between flex-wrap gap-3">
@@ -892,7 +1415,8 @@
               ${icons.chevronLeft} Apps
             </button>
             <div class="flex items-center gap-2 flex-wrap">
-              <button onclick="app.status = app.status === 'running' ? 'suspended' : 'running'; render();" data-tv-item
+              ${studio.labels[workspace] ? `<button data-tv-item class="tool-open" onclick="studio.open('${workspace}')">打开${studio.labels[workspace]}</button>` : ''}
+              <button onclick="toggleInstance('${app.id}')" data-tv-item
                 class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-surface hover:bg-[var(--hover)]">
                 ${app.status === 'running' ? '挂起实例' : '启动实例'}
               </button>
@@ -1145,6 +1669,7 @@
       const isNarrow = env.isMobile;
       const tabs = [
         ['server', 'Server'],
+        ['inspect', '平台与调试'],
         ['mcp', 'MCP'],
         ['runtime', 'Runtime Inspector'],
         ['ui', 'UI Inspector'],
@@ -1171,12 +1696,13 @@
             `).join('')}
           </div>
 
+          ${state.controlTab === 'inspect' ? studio.inspector() : ''}
           ${state.controlTab === 'server' ? `
             <div class="grid ${isNarrow ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'} gap-4">
               <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
                 <div class="flex items-center justify-between">
                   <h2 class="text-sm font-semibold">服务状态与监听地址</h2>
-                  ${toggleSwitchHTML(state.controlServerRunning, 'state.controlServerRunning=!state.controlServerRunning; render();', 'Control Server')}
+                  ${toggleSwitchHTML(state.controlServerRunning, 'state.controlServerRunning=!state.controlServerRunning; studio.resetDebug(); render();', 'Control Server')}
                 </div>
                 <dl class="space-y-2 text-xs">
                   <div class="flex justify-between"><dt class="cav-muted">状态</dt><dd>${badgeHTML(state.controlServerRunning ? 'Listening' : 'Stopped', state.controlServerRunning ? 'ok' : 'neutral')}</dd></div>
@@ -1774,6 +2300,7 @@
         { label: 'Go to Activity', group: '导航', run: () => navigate('activity') },
         { label: 'Go to Control Plane', group: '导航', run: () => navigate('control') },
         { label: 'Go to Settings', group: '导航', run: () => navigate('settings', { settingsCat: null }) },
+        ...studio.commands(),
         ...settingsCatalog.map(c => ({ label: `Settings › ${c.title}`, group: '设置子页', run: () => navigate('settings', { settingsCat: c.id }) })),
         { label: 'Open Staging Board Surface', group: 'Surface', run: () => { state.commandOpen = false; toggleSurface('board'); } },
         { label: 'Toggle Dark / Light Theme', group: '外观', run: () => { state.commandOpen = false; toggleTheme(); } },
@@ -1816,7 +2343,7 @@
       return `
         <div class="absolute bottom-4 right-4 z-40 flex flex-col gap-2 max-w-xs w-full pointer-events-none">
           ${state.toasts.map(t => `
-            <div class="pointer-events-auto cav-glass-strong rounded-2xl p-3.5 shadow-xl border cav-line-strong flex items-start justify-between gap-2">
+            <div id="${t.id}" class="pointer-events-auto cav-glass-strong rounded-2xl p-3.5 shadow-xl border cav-line-strong flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="text-xs font-semibold">${t.title}</div>
                 <div class="text-[11px] cav-muted mt-0.5">${t.desc}</div>
@@ -1862,7 +2389,7 @@
           <div class="space-y-2.5 text-xs">
             <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
               <span>Control Server (:${state.controlPort})</span>
-              ${toggleSwitchHTML(state.controlServerRunning, 'state.controlServerRunning=!state.controlServerRunning; render();', 'Server')}
+              ${toggleSwitchHTML(state.controlServerRunning, 'state.controlServerRunning=!state.controlServerRunning; studio.resetDebug(); render();', 'Server')}
             </div>
             <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
               <span>MCP Transport</span>
@@ -2043,6 +2570,8 @@
         ${renderToasts()}
       `;
 
+      studio.bindMovie();
+      document.querySelectorAll('#device-frame [data-tv-item]:disabled').forEach(el => el.removeAttribute('data-tv-item'));
       // Apply TV focus highlight if in TV mode
       if (env.isTV) {
         const items = frame.querySelectorAll('[data-tv-item]');
@@ -2072,6 +2601,7 @@
         if (state.hostDialog) { state.hostDialog = null; render(); return; }
         if (state.surfaceOpen) { state.surfaceOpen = false; render(); return; }
         if (state.page === 'settings' && state.settingsCat) { state.settingsCat = null; render(); return; }
+        if (state.page === 'apps' && state.workspace) { navigate('apps',{appsTab:'installed'}); return; }
         if (state.page === 'apps' && state.selectedAppId) { state.selectedAppId = null; render(); return; }
       }
       if (state.commandOpen) {
@@ -2087,13 +2617,13 @@
         if (['ArrowRight', 'ArrowDown'].includes(e.key)) {
           e.preventDefault();
           state.tvFocusIndex = (state.tvFocusIndex + 1) % items.length;
-          render();
-          document.querySelector('[data-tv-focus="true"]')?.scrollIntoView({ block: 'nearest' });
+          items.forEach((item,i)=>item.dataset.tvFocus=String(i===state.tvFocusIndex));
+          items[state.tvFocusIndex].scrollIntoView({block:'nearest'});
         } else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) {
           e.preventDefault();
           state.tvFocusIndex = (state.tvFocusIndex - 1 + items.length) % items.length;
-          render();
-          document.querySelector('[data-tv-focus="true"]')?.scrollIntoView({ block: 'nearest' });
+          items.forEach((item,i)=>item.dataset.tvFocus=String(i===state.tvFocusIndex));
+          items[state.tvFocusIndex].scrollIntoView({block:'nearest'});
         } else if (e.key === 'Enter') {
           e.preventDefault();
           items[state.tvFocusIndex]?.click();
@@ -2106,6 +2636,11 @@
       }
     });
 
+    window.matchMedia('(max-width: 759px)').addEventListener('change', render);
+    const reviewBar = document.getElementById('workbench-bar');
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--review-height', reviewBar.offsetHeight + 'px');
+    }).observe(reviewBar);
     // Boot
     render();
   </script>
