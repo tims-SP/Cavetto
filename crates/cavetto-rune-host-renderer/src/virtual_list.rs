@@ -1,0 +1,252 @@
+//! Spec: docs/specs/rune-backend.md (CON-RUNE-HOST-RENDERER).
+//! The provider owns a contiguous resident slice. Rune owns scrolling and
+//! builds just the mounted rows. Layout feedback is never a user action.
+
+use super::{
+    renderer::{render_node, Type},
+    RuneView,
+};
+use cavetto_scene_mutation::contract::{ListenerRegistration, NodeCategory};
+use cavetto_scene_mutation::{Scene, SceneNode, SceneProducer};
+use rune::{col, El, GrowthSpec};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, ops::Range};
+
+const DEFAULT_HEIGHT: f32 = 28.;
+const DEFAULT_VIEWPORT: f32 = 260.;
+// Rune indexes all logical row keys on initial layout. A malicious sparse
+// Scene must not be able to ask it to allocate usize::MAX entries.
+const MAX_ROWS: usize = 1_000_000;
+const MAX_EXTRA: usize = 64;
+
+#[derive(Default)]
+pub(super) struct Windows {
+    producer: Option<SceneProducer>,
+    generation: u64,
+    lists: BTreeMap<u64, Window>,
+}
+
+#[derive(Default)]
+struct Window {
+    visible: Range<usize>,
+    requested: Range<usize>,
+    bound: usize,
+    backwards: bool,
+    listener: Option<ListenerRegistration>,
+    subscription: u64,
+}
+
+fn listener(node: &SceneNode) -> Option<&ListenerRegistration> {
+    node.listeners.get("rangechange").filter(|r| r.enabled)
+}
+
+impl Windows {
+    pub(super) fn sync(&mut self, scene: &Scene, generation: u64) {
+        if self.generation != generation || !self.producer.as_ref().is_some_and(|p| p.owns(scene)) {
+            self.lists.clear();
+            self.generation = generation;
+            self.producer = Some(scene.producer());
+            return;
+        }
+        self.lists.retain(|id, window| {
+            let Some(node) = scene.node(*id) else {
+                return false;
+            };
+            if NodeCategory::from_node(&node.kind, &node.name) != NodeCategory::VirtualList {
+                return false;
+            }
+            if listener(node) != window.listener.as_ref() {
+                // A newly attached listener needs the current range, even
+                // when no wheel motion occurred since the last subscription.
+                window.subscription = window.subscription.wrapping_add(1);
+            }
+            let offset = number(node, "itemOffset").unwrap_or(0);
+            window.bound = bound_rows(node, offset, &window.visible);
+            true
+        });
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn visible(&self, id: u64) -> Option<Range<usize>> {
+        self.lists.get(&id).map(|state| state.visible.clone())
+    }
+}
+
+impl RuneView {
+    /// Last measured viewport, provider demand and bound row count per list.
+    pub fn virtual_list_stats(&self) -> Vec<Value> {
+        self.lists
+            .lists
+            .iter()
+            .map(|(id, state)| {
+                json!({
+                    "node": id,
+                    "visible": state.visible,
+                    "requested": state.requested,
+                    "rows_bound": state.bound,
+                })
+            })
+            .collect()
+    }
+}
+
+fn number(node: &SceneNode, name: &str) -> Option<usize> {
+    let n = node.attrs.get(name)?.as_f64()?;
+    (n.is_finite() && n >= 0. && n.fract() == 0.).then_some(n as usize)
+}
+
+fn bound_rows(node: &SceneNode, offset: usize, visible: &Range<usize>) -> usize {
+    visible
+        .end
+        .min(offset.saturating_add(node.children.len()))
+        .saturating_sub(visible.start.max(offset))
+}
+
+#[derive(Clone, Copy)]
+struct Rows {
+    id: u64,
+    count: usize,
+    offset: usize,
+    height: f32,
+    fixed: bool,
+    extra: usize,
+}
+
+impl Rows {
+    fn from_node(node: &SceneNode) -> Option<Self> {
+        let offset = number(node, "itemOffset").unwrap_or(0);
+        let count =
+            number(node, "itemCount").unwrap_or_else(|| offset.saturating_add(node.children.len()));
+        if count > MAX_ROWS {
+            return None;
+        }
+        let height = node
+            .attrs
+            .get("itemHeight")
+            .and_then(Value::as_f64)
+            .map(|h| h as f32)
+            .filter(|h| h.is_finite() && *h >= 1.);
+        Some(Self {
+            id: node.id,
+            count,
+            offset,
+            height: height.unwrap_or(DEFAULT_HEIGHT),
+            fixed: height.is_some() || count > node.children.len(),
+            extra: number(node, "overscan").unwrap_or(0).min(MAX_EXTRA),
+        })
+    }
+
+    fn child(self, view: &RuneView, index: usize, font: Type, depth: usize) -> El {
+        // The wrapper takes the logical row key. Its child retains its own
+        // generation-scoped node key, listener identity and accessibility.
+        let mut row = col().w_full();
+        let item = index
+            .checked_sub(self.offset)
+            .and_then(|i| view.scene.node(self.id)?.children.get(i))
+            .and_then(|id| render_node(view, *id, font, depth + 1));
+        if self.fixed || item.is_none() {
+            row = row.h(self.height).clip_rounded(0.);
+        }
+        if let Some(item) = item {
+            row = row.child(item);
+        }
+        row
+    }
+
+    fn observe(self, view: &mut RuneView, visible: Range<usize>) {
+        let Some(node) = view.scene.node(self.id) else {
+            return;
+        };
+        let window = view.lists.lists.entry(self.id).or_default();
+        if visible.start != window.visible.start {
+            window.backwards = visible.start < window.visible.start;
+        }
+        let reserve = self.extra / 4;
+        let before = if window.backwards {
+            self.extra - reserve
+        } else {
+            reserve
+        };
+        let requested = visible.start.saturating_sub(before)
+            ..visible
+                .end
+                .saturating_add(self.extra - before)
+                .min(self.count);
+        let changed = requested != window.requested || listener(node) != window.listener.as_ref();
+        window.listener = listener(node).cloned();
+        window.bound = bound_rows(node, self.offset, &visible);
+        window.requested = requested.clone();
+        window.visible = visible.clone();
+
+        if !changed || window.listener.is_none() {
+            return;
+        }
+        let mut events = view.events(self.id, "rangechange");
+        if events.is_empty() {
+            return;
+        }
+        for event in &mut events {
+            event.value = Some(json!({
+                "start": requested.start, "end": requested.end,
+                "visibleStart": visible.start, "visibleEnd": visible.end,
+            }));
+        }
+        if view
+            .sink
+            .dispatch_events(view.generation, events, None)
+            .is_err()
+        {
+            view.shared.0.lock().failed_dispatches += 1;
+        }
+    }
+}
+
+/// The renderer applies the common outer layout, scroll and focus semantics.
+pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) -> El {
+    let Some(rows) = Rows::from_node(node) else {
+        return font.text("Virtual list exceeds the supported row count");
+    };
+    let id = node.id;
+    let generation = view.generation;
+    let subscription = view.lists.lists.get(&id).map_or(0, |w| w.subscription);
+    let source = view.scene.clone();
+    let mut items = col()
+        .key(format!("vrows-{generation}-{id}-{subscription}"))
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows_key_with(
+            rows.count,
+            rows.height,
+            move |_: &RuneView, i, emit| {
+                // Keys depend only on the logical index. The rows_version
+                // below skips this scan when the resident slice changes.
+                use std::io::Write;
+                let mut key = [0_u8; 48];
+                let mut out = &mut key[..];
+                if write!(out, "vr-{id}-{i}").is_ok() {
+                    let remaining = out.len();
+                    if let Ok(key) = std::str::from_utf8(&key[..key.len() - remaining]) {
+                        emit(key);
+                    }
+                }
+            },
+            move |view: &RuneView, i| rows.child(view, i, font, depth),
+        )
+        .virtual_rows_version((generation, id))
+        .on_visible_rows(move |view: &mut RuneView, visible| {
+            if view.generation == generation && source.same_snapshot(&view.scene) {
+                rows.observe(view, visible);
+            }
+            false
+        });
+    if let Some(index) = number(node, "scrollToIndex").filter(|i| *i < rows.count) {
+        let target = format!("vr-{id}-{index}");
+        items = items
+            .reveal_selected(true)
+            .virtual_selected_row(Some(&target));
+    }
+    col().w_full().h(DEFAULT_VIEWPORT).child(items)
+}
+
+#[cfg(test)]
+mod tests;
