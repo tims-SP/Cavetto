@@ -129,8 +129,14 @@ async () => {
     require(await read("Documents/migrated.txt") === "migrated bytes", "migration failed");
     await rejects(() => legacy.getFileHandle("migrated.txt"), "verified migration left old copy");
   }
+  for (let i = 0; i < 100; i++) {
+    await restored.writeHome("Imports/asset-" + i + ".png", bytes(String(i)));
+  }
+  await restored.writeHome("a/b/c/d/hidden-by-depth.png", bytes("excluded"));
+  const images = await restored.scanHome(["png"], 1024);
+  require(images.length === 101 && images.includes("Imports/asset-99.png"), "image scan stopped too early");
   restored.close?.();
-  return {backend:library.backend, home:before.cavetto_home, receipts};
+  return {backend:library.backend, home:before.cavetto_home, receipts, imageCandidates:images.length};
 }
 """
 

@@ -77,7 +77,15 @@ async function digest(buffer) {
 // Use the same order as cavetto-host-images Edits::apply. The decoder applies
 // EXIF orientation before rotation, centered crop, mirror and color edits.
 const IMAGE_LIMIT = 48 * 1024 * 1024;
+const IMAGE_COUNT = 200;
+const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
 const PREVIEW_EDGE = 256;
+
+// The picker removes imported entries after scanning. A smaller image scan
+// would hide every remaining candidate once the first 100 were imported.
+function scanLimit(extensions) {
+  return extensions.every(ext => IMAGE_EXT.includes(ext)) ? IMAGE_COUNT : 100;
+}
 
 /** @param {ArrayBuffer} bytes @param {object} edits @param {"preview"|"export"} size */
 async function renderImage(bytes, edits, size) {
@@ -670,10 +678,11 @@ export async function openLibrary(installation) {
     };
     const scanHome = async (extensions, limit) => {
       const found = [];
+      const count = scanLimit(extensions);
       const walk = async (dir, prefix, depth) => {
-        if (depth > 3 || found.length >= 100) return;
+        if (depth > 3 || found.length >= count) return;
         for await (const [entryName, handle] of dir.entries()) {
-          if (found.length >= 100) return;
+          if (found.length >= count) return;
           if (entryName.startsWith(".")) continue;
           const rel = prefix ? prefix + "/" + entryName : entryName;
           if (handle.kind === "directory") {
@@ -833,15 +842,17 @@ export async function openLibrary(installation) {
     },
     async scanHome(extensions, limit) {
       const keys = await transaction("files", "readonly", t => t.getAllKeys());
+      const count = scanLimit(extensions);
       const result = [];
       for (const key of keys.sort()) {
         const rel = String(key);
-        if (rel.split("/").some(part => part.startsWith("."))) continue;
+        const parts = rel.split("/");
+        if (parts.length > 4 || parts.some(part => part.startsWith("."))) continue;
         const ext = rel.split(".").pop().toLowerCase();
         if (!extensions.includes(ext)) continue;
         const data = await read("files", key);
         if (data && data.byteLength <= limit) result.push(rel);
-        if (result.length >= 100) break;
+        if (result.length >= count) break;
       }
       return result;
     },
@@ -898,7 +909,7 @@ function validMediaIndex(key, value) {
   const books = key === "books.json";
   const list = images ? value.items : books ? value.shelf : value.playlist;
   const active = images ? value.selected : value.current;
-  if (!Array.isArray(list) || list.length > (images ? 200 : 64)) return false;
+  if (!Array.isArray(list) || list.length > (images ? IMAGE_COUNT : 64)) return false;
   const records = new Map();
   for (const item of list) {
     if (!mediaMap(item) || !mediaString(item.id) || !/^[0-9a-f]{16}$/.test(item.id) ||
@@ -1022,7 +1033,6 @@ export async function foundation(boot, open, wake, validate) {
   const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
-  const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
   const VIDEO_EXT = ["mp4", "webm", "mkv"];
   const importExtensions = [...IMAGE_EXT, ...BOOK_EXT.filter(ext => ext !== "epub"), ...VIDEO_EXT];
@@ -1472,7 +1482,7 @@ export async function foundation(boot, open, wake, validate) {
   async function applyImages(previous, {action, path, id, edit, tag}) {
     const images = {...previous, items:previous.items.map(item => ({...item, edits:{...item.edits}})), receipt:null};
     if (action === "images_import") {
-      if (images.items.length >= 200) throw new Error("Image library supports up to 200 images");
+      if (images.items.length >= IMAGE_COUNT) throw new Error("Image library supports up to 200 images");
       await chooseFile(path, IMAGE_EXT, IMAGE_LIMIT);
       const bytes = await library.readHome(path, IMAGE_LIMIT);
       const id = (await digest(bytes)).slice(0, 16);
