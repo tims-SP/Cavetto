@@ -1,7 +1,12 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-INSTALL-TRUST, CON-THREE-SPACE-STORAGE)
 //! Local SDK package operations. No signing material, paths or source go to RPC.
-use anyhow::{Context, Result};
-use cavetto_core::{app, install::InstallStatus, storage::UninstallLevel, Core};
+use anyhow::{ensure, Context, Result};
+use cavetto_core::{
+    app,
+    install::InstallStatus,
+    storage::{CleanupScope, UninstallLevel},
+    Core,
+};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -70,6 +75,8 @@ pub(super) enum Command {
     Disable(Selection),
     /// Restore the previous compatible release. Keeps confirmed user edits.
     Rollback(Selection),
+    /// Permanently delete private data retained by a previous uninstall.
+    Purge(Selection),
     /// Uninstall after closing the host. Cavetto Home is always preserved.
     Uninstall {
         #[command(flatten)]
@@ -146,6 +153,23 @@ pub(super) fn run(command: &Command) -> Result<Value> {
                     .context("application has no installation record")?,
             };
             status(&core, state)?
+        }
+        Command::Purge(selection) => {
+            let mut core = profile(selection.data_dir.as_deref())?;
+            let id = &selection.id;
+            ensure!(
+                core.install_status(id)?
+                    .is_some_and(|state| state.sandbox_retained),
+                "expected an uninstalled app with retained data"
+            );
+            let receipt = core
+                .cleanup_storage(CleanupScope::RetainedAppSandbox { app: id.clone() })
+                .map_err(anyhow::Error::msg)?;
+            json!({
+                "app":id, "reclaimed_bytes":receipt.reclaimed_bytes,
+                "reclaimed_files":receipt.reclaimed_files,
+                "cavetto_home_preserved":receipt.cavetto_home_untouched,
+            })
         }
         Command::Uninstall { selection, level } => {
             let level = match level {

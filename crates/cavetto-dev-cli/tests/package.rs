@@ -219,3 +219,81 @@ fn linux_defaults_ignore_relative_xdg_paths_and_reject_missing_home() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--data-dir"));
 }
+
+#[test]
+fn retained_storage_can_be_purged_without_reinstall_or_original_publisher_files() {
+    use cavetto_core::execution::SourceGeneration;
+
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let run = |args: &[&str]| data(command(root).args(args).output().unwrap());
+    let purge = || {
+        command(root)
+            .args(["purge", "--id", ID, "--data-dir", "user"])
+            .output()
+            .unwrap()
+    };
+    build(root, 1);
+    run(&["keygen", "--secret", "key.pk8", "--public", "key.pub"]);
+    run(&["pack", "--secret", "key.pk8", "--out", "pkg.cavetto"]);
+    run(&[
+        "install",
+        "--package",
+        "pkg.cavetto",
+        "--public",
+        "key.pub",
+        "--data-dir",
+        "user",
+    ]);
+    for file in ["key.pub", "key.pk8", "pkg.cavetto"] {
+        fs::remove_file(root.join(file)).unwrap();
+    }
+    let user = root.join("user");
+    {
+        let mut core = Core::open_apps(&user).unwrap();
+        core.write_home_file("Documents/keep.txt", b"saved by user")
+            .unwrap();
+        let launch = core.begin_trusted_app(ID).unwrap();
+        core.confirm_app(&launch).unwrap();
+        let (_generation, execution) = SourceGeneration::prepare(
+            ID,
+            &launch.installation,
+            launch.info.version,
+            None,
+            launch.sandbox_dir.join("storage"),
+            &["storage.app"],
+        )
+        .unwrap();
+        execution
+            .invoke(
+                "storage.app",
+                "set",
+                &json!({"key":"note","value":"private draft"}),
+            )
+            .unwrap();
+    }
+    assert!(!purge().status.success());
+    let retained = run(&[
+        "uninstall",
+        "--level",
+        "retain",
+        "--id",
+        ID,
+        "--data-dir",
+        "user",
+    ]);
+    assert_eq!(retained["sandbox_retained"], true);
+    let receipt = data(purge());
+    assert!(receipt["reclaimed_files"].as_u64().unwrap() > 0);
+    assert_eq!(receipt["cavetto_home_preserved"], true);
+    assert!(receipt.get("cleared_paths").is_none());
+    assert!(!purge().status.success());
+    let core = Core::open_apps(&user).unwrap();
+    let status = core.install_status(ID).unwrap().unwrap();
+    assert!(!status.sandbox_retained);
+    assert_eq!(status.highest, 1);
+    assert_eq!(
+        core.read_home_file("Documents/keep.txt").unwrap(),
+        b"saved by user"
+    );
+}
