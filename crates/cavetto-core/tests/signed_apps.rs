@@ -812,3 +812,30 @@ fn file_dialog_admission_reads_the_selected_handles_from_the_start_with_strict_l
         assert!(app::read_public_key_file(open(p.dir.path())).is_err());
     }
 }
+
+#[test]
+fn installation_names_allow_rtl_and_joined_emoji_without_direction_overrides_or_extra_lines() {
+    let p = Publisher::new();
+    let inspect = |name: &str| {
+        let mut sidecar = p.sidecar(ID, 1);
+        sidecar["name"] = json!(name);
+        app::inspect_build(&sidecar.to_string(), SOURCE, "release")
+    };
+    for name in ["ملاحظاتي", "笔记 👩‍💻", "עברית", &"📘".repeat(80)] {
+        assert_eq!(inspect(name).unwrap().name, name);
+    }
+    for name in [
+        "",
+        "\u{200b}\u{200c}\u{200d}\u{2060} \u{feff}",
+        &"📘".repeat(81),
+    ] {
+        assert!(inspect(name).is_err());
+    }
+    for code in [
+        0x1b, 0x85, 0x061c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+        0x2066, 0x2067, 0x2068, 0x2069,
+    ] {
+        let name = format!("Notes{}publisher", char::from_u32(code).unwrap());
+        assert!(inspect(&name).is_err(), "U+{code:X}");
+    }
+}

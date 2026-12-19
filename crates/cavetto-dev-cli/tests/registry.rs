@@ -420,6 +420,71 @@ fn service_requires_local_separate_credentials_and_rejects_incomplete_uploads() 
     server.stop();
 }
 
+// Drive the actual CLI against an untrusted loopback endpoint so a
+// successful validation cannot accidentally rely on the operator's server.
+fn untrusted_response(root: &Path, args: &[&str], headers: &str, bytes: &[u8]) -> Output {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            command(root)
+                .arg("registry")
+                .args(args)
+                .args(["--url", &url, "--token-file", READ])
+                .output()
+                .unwrap()
+        });
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut socket = loop {
+            if let Ok((socket, _)) = listener.accept() {
+                break socket;
+            }
+            assert!(Instant::now() < deadline, "client did not connect");
+            thread::sleep(Duration::from_millis(10));
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut buffer = [0u8; 2048];
+        assert!(socket.read(&mut buffer).unwrap() > 0);
+        socket.write_all(headers.as_bytes()).unwrap();
+        socket.write_all(bytes).unwrap();
+        drop(socket);
+        request.join().unwrap()
+    })
+}
+
+#[test]
+fn discovery_never_displays_explicit_direction_overrides_or_blank_application_names() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let listing = |name: &str| {
+        let body = json!({"applications":[{
+            "id":ID, "name":name, "version":1, "capabilities":["storage.app"],
+            "publisher":"a".repeat(64), "digest":"b".repeat(64)
+        }]})
+        .to_string();
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        untrusted_response(root, &["list"], &headers, body.as_bytes())
+    };
+    let valid = data(listing("ملاحظاتي 👩‍💻"));
+    assert_eq!(valid["verified"], false);
+    assert_eq!(valid["applications"][0]["name"], "ملاحظاتي 👩‍💻");
+    for invalid in [
+        "\u{200b}\u{feff}",
+        "Notes\u{202e}trusted",
+        "Notes\u{2028}publisher",
+    ] {
+        rejected(listing(invalid));
+    }
+}
+
 #[test]
 fn failed_redirected_or_substituted_downloads_do_not_touch_user_state() {
     let work = tempdir().unwrap();
@@ -454,50 +519,22 @@ fn failed_redirected_or_substituted_downloads_do_not_touch_user_state() {
         (format!("{ok}Content-Length: {}\r\n\r\n", v1.len()), &v1),
     ];
     for (headers, bytes) in responses {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        thread::scope(|scope| {
-            let request = scope.spawn(|| {
-                command(root)
-                    .args([
-                        "registry",
-                        "install",
-                        "--url",
-                        &url,
-                        "--token-file",
-                        READ,
-                        "--public",
-                        PUBLIC,
-                        "--id",
-                        ID,
-                        "--version",
-                        "2",
-                        "--data-dir",
-                        "user",
-                    ])
-                    .output()
-                    .unwrap()
-            });
-            listener.set_nonblocking(true).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut socket = loop {
-                if let Ok((socket, _)) = listener.accept() {
-                    break socket;
-                }
-                assert!(Instant::now() < deadline, "client did not connect");
-                thread::sleep(Duration::from_millis(10));
-            };
-            socket.set_nonblocking(false).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut buffer = [0u8; 2048];
-            assert!(socket.read(&mut buffer).unwrap() > 0);
-            socket.write_all(headers.as_bytes()).unwrap();
-            socket.write_all(bytes).unwrap();
-            drop(socket);
-            rejected(request.join().unwrap());
-        });
+        rejected(untrusted_response(
+            root,
+            &[
+                "install",
+                "--public",
+                PUBLIC,
+                "--id",
+                ID,
+                "--version",
+                "2",
+                "--data-dir",
+                "user",
+            ],
+            &headers,
+            bytes,
+        ));
         // Opening this profile would recover the interrupted first launch.
         // A failed network or trust check must not even attempt that recovery.
         assert_eq!(fs::read(&record).unwrap(), before);

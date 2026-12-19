@@ -135,19 +135,14 @@ pub(super) fn list(endpoint: &Endpoint) -> Result<Value> {
     let mut seen = BTreeSet::new();
     for entry in &catalog.applications {
         let release = Release::new(&entry.id, entry.version)?;
+        app::validate_declarations(&entry.name, &entry.capabilities)?;
         let digest = |s: &str| {
             s.len() == 64
                 && s.bytes()
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         };
         ensure!(
-            seen.insert(release)
-                && !entry.name.trim().is_empty()
-                && !entry.name.chars().any(char::is_control)
-                && entry.name.chars().count() <= 80
-                && (entry.capabilities.is_empty() || entry.capabilities == ["storage.app"])
-                && digest(&entry.publisher)
-                && digest(&entry.digest),
+            seen.insert(release) && digest(&entry.publisher) && digest(&entry.digest),
             "invalid registry catalog entry"
         );
     }

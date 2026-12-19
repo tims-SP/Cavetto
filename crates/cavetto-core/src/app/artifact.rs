@@ -57,6 +57,32 @@ pub fn validate_release(id: &str, version: u64) -> Result<()> {
     Ok(())
 }
 
+/// Validate untrusted display and permission declarations from an SDK
+/// build, a signed package or a discovery listing. This grants no authority.
+///
+/// # Errors
+/// Rejects unsupported capabilities or a name unsafe for an installation prompt.
+pub fn validate_declarations(name: &str, capabilities: &[String]) -> Result<()> {
+    // Match the SDK's Unicode White_Space, Cc and Bidi_Control policy.
+    // A joiner inside an emoji or natural right-to-left text is legitimate.
+    let blank = |ch: char| {
+        ch.is_whitespace() || matches!(ch, '\u{feff}' | '\u{200b}'..='\u{200d}' | '\u{2060}')
+    };
+    let forbidden = |ch: char| {
+        ch.is_control()
+            || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    if name.chars().take(81).count() > 80 || name.chars().all(blank) || name.chars().any(forbidden)
+    {
+        return Err(AppError::Invalid("invalid application name"));
+    }
+    if !capabilities.is_empty() && capabilities != ["storage.app"] {
+        return Err(AppError::Invalid("unsupported or duplicate app capability"));
+    }
+    Ok(())
+}
+
 fn valid_id(id: &str) -> bool {
     id.len() <= 128
         && id.contains('.')
@@ -118,18 +144,7 @@ impl Sidecar {
             }
         }
         validate_release(&sidecar.artifact_id, sidecar.version)?;
-        if sidecar
-            .name
-            .chars()
-            .all(|c| c.is_whitespace() || c == '\u{feff}')
-            || sidecar.name.chars().any(char::is_control)
-            || sidecar.name.chars().count() > 80
-        {
-            return Err(AppError::Invalid("invalid application name"));
-        }
-        if !sidecar.capabilities.is_empty() && sidecar.capabilities != ["storage.app"] {
-            return Err(AppError::Invalid("unsupported or duplicate app capability"));
-        }
+        validate_declarations(&sidecar.name, &sidecar.capabilities)?;
         if str::from_utf8(source)?.trim().is_empty() || source.contains(&0) {
             return Err(AppError::Invalid("empty or invalid JS source"));
         }
