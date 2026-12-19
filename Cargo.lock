@@ -448,7 +448,6 @@ dependencies = [
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
  "parking_lot",
- "rune",
  "serde",
  "serde_json",
  "sha2",

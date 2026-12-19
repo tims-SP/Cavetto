@@ -30,7 +30,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 cavetto-core = { path = "../cavetto-core" }
-rune.workspace = true
 
 [lints]
 workspace = true
