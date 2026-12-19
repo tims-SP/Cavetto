@@ -1,4 +1,5 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/evidence-replay-and-testing.md (CON-DEV-RUNTIME, CON-SESSION-LEASE, CON-SCOPE-DEBUGGER, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
+mod capture;
 pub mod coverage;
 pub mod debugger;
 pub mod diagnostics;
@@ -1101,6 +1102,8 @@ impl CavettoRuntime {
                     .host
                     .capture_frame_png()
                     .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let (width, height) = capture::dimensions(&bytes)?;
+                let source = capture::frame_source(&self.host.target_descriptor());
                 let s = self.session.lock().clone();
                 let art = self
                     .evidence
@@ -1115,18 +1118,18 @@ impl CavettoRuntime {
                     .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
                 Ok((
                     format!("captured {} bytes frame artifact {}", bytes.len(), art.artifact_id),
-                    json!({ "artifact": art }),
+                    json!({ "artifact": art, "width": width, "height": height, "captureSource": source }),
                     vec![],
                 ))
             }
             "capture.render" => {
-                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
-                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
-                let scale_factor = p.get("scaleFactor").or_else(|| p.get("scale_factor")).and_then(Value::as_f64).map(|v| v as f32);
-                let bytes = self
-                    .host
-                    .capture_render_png(width, height, scale_factor)
+                let geo = capture::Geometry::parse(p)?;
+                let bytes = self.host
+                    .capture_render_png(geo.width, geo.height, geo.scale_factor)
                     .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let (width, height) = capture::dimensions(&bytes)?;
+                let web = self.host.target_descriptor().is_web();
+                let source = capture::render_source(web);
                 let s = self.session.lock().clone();
                 let art = self
                     .evidence
@@ -1139,14 +1142,14 @@ impl CavettoRuntime {
                         Some(op_id),
                     )
                     .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
-                let dims = image::load_from_memory(&bytes).ok().map(|im| (im.width(), im.height()));
                 Ok((
-                    format!("rendered {} bytes offscreen PNG artifact {}", bytes.len(), art.artifact_id),
+                    format!("captured {} bytes {source} PNG artifact {}", bytes.len(), art.artifact_id),
                     json!({
                         "artifact": art,
-                        "width": dims.map(|d| d.0).or(width),
-                        "height": dims.map(|d| d.1).or(height),
-                        "scaleFactor": scale_factor.unwrap_or(1.0),
+                        "captureSource": source,
+                        "width": width,
+                        "height": height,
+                        "scaleFactor": if web { geo.scale_factor } else { Some(geo.scale_factor.unwrap_or(1.0)) },
                         "gpuRenderer": self.host.gpu_renderer_name(),
                     }),
                     vec![],
@@ -4268,15 +4271,20 @@ impl CavettoRuntime {
                 ))
             }
             "capture.annotated" => {
-                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
-                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
-                let scale_factor = p.get("scaleFactor").and_then(Value::as_f64).map(|v| v as f32);
+                let geo = capture::Geometry::parse(p)?;
+                let mut source = "provided_png";
                 let raw_png = extract_png_bytes(p, "basePngBase64", "basePngPath", || {
-                    self.host
-                        .capture_render_png(width, height, scale_factor)
-                        .or_else(|_| self.host.capture_frame_png())
+                    let target = self.host.target_descriptor();
+                    source = capture::render_source(target.is_web());
+                    let bytes = self.host.capture_render_png(geo.width, geo.height, geo.scale_factor);
+                    if bytes.is_err() && !geo.is_explicit() && !target.is_web() {
+                        source = capture::frame_source(&target);
+                        return self.host.capture_frame_png();
+                    }
+                    bytes
                 })
                 .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let (width, height) = capture::dimensions(&raw_png)?;
                 let coh = self.host.coherent_observation();
                 let hl_id = p.get("highlightId").or_else(|| p.get("id")).and_then(Value::as_str);
                 let pt = match (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64)) {
@@ -4302,6 +4310,9 @@ impl CavettoRuntime {
                     json!({
                         "artifact": art,
                         "captureClass": "annotated_debug_overlay",
+                        "captureSource": source,
+                        "width": width,
+                        "height": height,
                         "goldenModified": false,
                         "boundsCount": coh.bounds.len(),
                         "highlightId": hl_id,
@@ -5551,7 +5562,7 @@ mod tests {
             Some("frame-1".into())
         }
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
-            Ok(vec![0x89, 0x50, 0x4E, 0x47])
+            crate::visual::encode_rgba_png(&image::RgbaImage::new(1, 1))
         }
         fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
             use cavetto_scene_mutation::ui_backend::UiInputPermit;
@@ -6060,7 +6071,23 @@ mod tests {
             params: json!({ "relativeKey": rel_key }),
         });
         assert_eq!(art_read["ok"], true);
-        assert_eq!(art_read["data"]["byteSize"], 4);
+        let frame = crate::visual::encode_rgba_png(&image::RgbaImage::new(1, 1)).unwrap();
+        assert_eq!(cap["data"]["width"], 1);
+        assert_eq!(cap["data"]["height"], 1);
+        assert_eq!(cap["data"]["captureSource"], "host_frame");
+        assert_eq!(art_read["data"]["byteSize"], frame.len());
+        assert_eq!(
+            art_read["data"]["bytesBase64"],
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &frame)
+        );
+        let annotated = rt.handle_request(RuntimeRequest {
+            request_id: "req-cap-explicit".into(),
+            principal_id: "cli-agent".into(),
+            lease_epoch: None,
+            method: "capture.annotated".into(),
+            params: json!({"width": 37, "height": 19}),
+        });
+        assert_eq!(annotated["error"]["code"], "FRAME_CAPTURE_UNSUPPORTED");
 
         // 5. D4 Fault once -> retry succeeds; D6 20x replay gate
         let ctx = rt.session_snapshot().execution_context(None);
@@ -7981,6 +8008,28 @@ mod tests {
         assert_eq!(cap["data"]["width"], 32);
         assert_eq!(cap["data"]["height"], 32);
         assert_eq!(cap["data"]["gpuRenderer"], "mock-wgpu-headless");
+        assert_eq!(cap["data"]["captureSource"], "offscreen_scene");
+        let oversized = rt.handle_request(RuntimeRequest {
+            request_id: "s5-oversized".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "capture.render".into(),
+            params: json!({"width": 4_294_967_297u64}),
+        });
+        assert_eq!(oversized["error"]["code"], "INVALID_ARGUMENT");
+        *host.png.lock().unwrap() = expected_png[..33].to_vec();
+        for method in ["ui.capture_frame", "capture.render", "capture.annotated"] {
+            let broken = rt.handle_request(RuntimeRequest {
+                request_id: format!("s5-truncated-{method}"),
+                principal_id: "s5-agent".into(),
+                lease_epoch: None,
+                method: method.into(),
+                params: json!({}),
+            });
+            assert_eq!(broken["error"]["code"], "INVALID_FRAME", "{broken}");
+            assert!(broken["artifacts"].as_array().unwrap().is_empty());
+        }
+        *host.png.lock().unwrap() = expected_png.clone();
 
         // 2. golden.compare passes on identical PNG
         let gdir = dir.path().join("golden");
@@ -8577,6 +8626,9 @@ mod tests {
         assert_eq!(ann["ok"], true, "capture.annotated failed: {ann:?}");
         assert_eq!(ann["data"]["goldenModified"], false);
         assert_eq!(ann["data"]["captureClass"], "annotated_debug_overlay");
+        assert_eq!(ann["data"]["captureSource"], "provided_png");
+        assert_eq!(ann["data"]["width"], 320);
+        assert_eq!(ann["data"]["height"], 240);
 
         // 4. Unified diagnostics.query
         let diag = rt.handle_request(RuntimeRequest {

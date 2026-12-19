@@ -150,7 +150,7 @@ pub trait HostDriver: Send + Sync {
         _height: Option<u32>,
         _scale_factor: Option<f32>,
     ) -> Result<Vec<u8>, String> {
-        Err("UNSUPPORTED_CAPABILITY: capture.render offscreen GPU readback is not implemented by this host".into())
+        Err("UNSUPPORTED_CAPABILITY: capture.render is not implemented by this host".into())
     }
     fn gpu_renderer_name(&self) -> String {
         format!("{}-host", std::env::consts::OS)

@@ -68,7 +68,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("framework.invoke", "Explicitly invoke target framework event handler by targetId (bypasses host input; marks HostDispatchComplete not_required)"),
         ("ui.wait", "Event-driven Runtime wait barrier (id/state/text/ready/minSceneRevision/afterFrameSeq/operationId)"),
         ("ui.capture_frame", "Capture a window frame as a PNG artifact if supported"),
-        ("capture.render", "Render the committed Scene to an offscreen PNG artifact if supported"),
+        ("capture.render", "Capture a PNG artifact from the offscreen Scene or live Web canvas, with captureSource and pixel dimensions"),
         ("golden.compare", "Compare rendered frame or PNG against golden manifest entry and persist actual/diff PNG artifacts on mismatch"),
         ("golden.diff", "Compute RGBA pixel diff PNG artifact between expected and actual PNG inputs"),
         ("golden.update", "Update golden PNG baseline entry (Controller lease required)"),

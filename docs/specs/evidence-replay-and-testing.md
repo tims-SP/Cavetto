@@ -33,6 +33,20 @@
 
 逐项核对 `HostDispatchComplete`、`FrameworkFlushComplete`、`SceneCommitComplete`、`LayoutComplete`、`FrameComplete`。场景已推进而尚未观察到对应新帧时，布局与帧状态为 `pending`。无需执行的阶段为 `not_required`。绘制完成只证明宿主完成绘制。缺少系统呈现时间戳时，`t4_gpu_present_latency_ms` 保持空值。
 
+### 1.3 帧采集和来源
+
+`ui.capture_frame`、`capture.render` 和 `capture.annotated` 的成功回执包含 `captureSource` 与解码后的 PNG 实际像素宽高 `width`、`height`。核对来源再判断证据适用范围。
+
+| 来源 | 含义 |
+| --- | --- |
+| `window_frame` | 原生窗口读回的帧，可核对窗口绘制。 |
+| `canvas_readback` | Web 画布的实际读回。无已知缩放比例时，渲染回执的 `scaleFactor` 为空。 |
+| `offscreen_scene` | 原生端将场景独立离屏渲染。当前使用 CPU，`gpuRenderer` 描述目标宿主，不能据此推断离屏路径的硬件加速能力。 |
+| `host_frame` | 其他 Host 提供的帧，包括测试替身。 |
+| `provided_png` | 调用方提供的标注底图，来源和时序由调用方核实。 |
+
+渲染请求的单边逻辑尺寸为 1 至 16,384 的整数，缩放范围为 0.25 至 8，输出最多 16,777,216 像素。尺寸参数无效时返回 `INVALID_ARGUMENT`，帧格式异常或像素数超限时返回 `INVALID_FRAME`，均不登记为有效图像产物。显式指定渲染尺寸或缩放但宿主无法满足请求时，标注操作会报告失败。只有原生端在未指定几何参数且离屏采集失败时，才允许改用窗口帧，回执按实际来源记录。
+
 ---
 
 ## 2. 确定性录制与时间旅行回放（[`ReplayTargetSession`](../../crates/cavetto-runtime/src/recording.rs::ReplayTargetSession)）
