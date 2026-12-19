@@ -136,6 +136,14 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
     instanceCount(publicId: string) {
       return instances.get(publicId)?.size ?? 0;
     },
+    owner(publicId: string) {
+      const id = ids.get(publicId);
+      assert(id, "Expected a previously mounted control " + publicId);
+      return host.__cavettoDevOwnership.nodeToInstance[id] as string | undefined;
+    },
+    ownerCount() {
+      return JSON.parse(host.__cavettoReadDevOwnership()).length as number;
+    },
     attribute(publicId: string, key: string) {
       const id = ids.get(publicId);
       assert(id, "Expected control " + publicId);
@@ -333,14 +341,18 @@ try {
   assert.equal(choices.attribute("layout-page", "checked"), false);
   assert.equal(choices.attribute("layout-line", "checked"), true);
   assert.equal(choices.attribute("picker-trigger", "expanded"), false);
+  const initialOwners = choices.ownerCount();
   await choices.click("picker-trigger");
   assert.equal(choices.attribute("picker-trigger", "expanded"), true);
   assert.equal(choices.attribute("picker-listbox", "role"), "listbox");
   assert.equal(choices.attribute("picker-option-page", "role"), "option");
+  assert(choices.owner("picker-option-page"));
   assert.equal(choices.attribute("picker-option-line", "selected"), true);
   await choices.click("picker-option-book");
   assert.equal(choices.attribute("picker-trigger", "expanded"), true);
   await choices.dispatch("picker-listbox", "dismiss");
+  assert.equal(choices.owner("picker-option-page"), undefined);
+  assert.equal(choices.ownerCount(), initialOwners, "Disposed menu retained ownership records");
   assert.equal(choices.attribute("picker-trigger", "expanded"), false);
   assert.equal(choices.attribute("layout-line", "checked"), true);
   await choices.click("picker-trigger");
@@ -364,10 +376,14 @@ try {
   await choices.dispatch("zoom", "change", 0.8);
   assert.equal(choices.attribute("zoom-dec", "disabled"), true);
   assert.equal(choices.attribute("section-preview", "selected"), true);
+  const previewOwner = choices.owner("preview");
+  assert(previewOwner);
   await choices.click("section-notes");
+  assert.equal(choices.owner("preview"), undefined);
   assert.equal(choices.attribute("section-notes", "selected"), true);
   assert.equal(choices.attribute("section-preview", "selected"), false);
   await choices.click("section-preview");
+  assert.equal(choices.owner("preview"), previewOwner);
   await choices.dispatch("zoom", "change", 1);
   assert.equal(choices.attribute("section-preview", "selected"), true);
   assert.equal(choices.attribute("preview", "fontSize"), 16);

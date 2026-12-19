@@ -2,7 +2,8 @@ import vm from "node:vm";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
-  setListener,dispatchEvent,dispatchHostEvent,flush,findById,emitMotion,emitSharedTransition} from "../shared/scene.js";
+  setListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
+  emitMotion,emitSharedTransition} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
 emitMotion(n,{trackId:"probe-fade",channel:"opacity",from:0,to:1,spring:"snappy"});
@@ -102,6 +103,55 @@ for(const kind of ["input","textarea"]){
   assert.equal(seen.length,0);
   assert.equal(dispatchHostEvent({target_node_id:other.id,event_type:"click"}),false);
   detach(parent);detach(other);flush();
+}
+
+// Cached JSX may disappear for a full batch and return much later. A host has
+// already retired the old subtree, including listeners and text descendants.
+{
+  const panel=makeNode("element","column"), action=makeNode("element","button");
+  const caption=makeNode("text","","First");
+  let clicks=0;
+  setAttr(action,"id","again");
+  setListener(action,"click",()=>clicks++);
+  attach(action,caption);
+  attach(panel,action);
+  assert.deepEqual(flush(),[],"unmounted JSX was published");
+  emitMotion(action,{trackId:"before-mount",channel:"opacity",from:0,to:1});
+  attach(root,panel);
+  const first=flush();
+  const created=first.findIndex(op=>op[0]==="create"&&op[1]===action.id);
+  const motion=first.findIndex(op=>op[0]==="motion"&&op[1]===action.id);
+  assert(created>=0 && motion>created);
+  const click={target_node_id:action.id,public_id:"again",event_type:"click"};
+  assert(dispatchHostEvent(click));
+  for(let i=1;i<=4;i++){
+    detach(panel);
+    assert.deepEqual(flush(),[["remove",root.id,panel.id]]);
+    for(const node of [panel,action,caption])assert.equal(findByNumericId(node.id),null);
+    assert.equal(dispatchHostEvent(click),false);
+    changeText(caption,"Hidden edit "+i);
+    setAttr(action,"label","Read "+i);
+    assert.deepEqual(flush(),[],"hidden updates referenced disposed nodes");
+    attach(root,panel);
+    assert.deepEqual(flush(),[
+      ["create",panel.id,"element","column",""],
+      ["create",action.id,"element","button",""],
+      ["attr",action.id,"id","again"],
+      ["attr",action.id,"label","Read "+i],
+      ["event",action.id,"click",true],
+      ["insert",panel.id,action.id,null],
+      ["create",caption.id,"text","","Hidden edit "+i],
+      ["insert",action.id,caption.id,null],
+      ["insert",root.id,panel.id,null],
+    ]);
+    assert(dispatchHostEvent(click));
+    assert.equal(clicks,i+1);
+  }
+  detach(action);
+  attach(root,action);
+  assert.deepEqual(flush(),[["remove",panel.id,action.id],["insert",root.id,action.id,null]]);
+  const next=resetScene();
+  assert.throws(()=>attach(next,panel),/another Scene/);
 }
 
 // Foundation Web bridge must route every new provider action and expose eight app slots.

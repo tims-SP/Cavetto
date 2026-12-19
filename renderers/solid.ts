@@ -1,6 +1,6 @@
 // Spec: docs/specs/scene-and-host.md (CON-SOLID-RENDERER, CTR-HOST-CONTRACT-0.1, CTR-SPIDERMONKEY-RUNTIME)
 import {createRenderer} from "@solidjs/universal";
-import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener} from "../shared/scene.js";
+import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener,getRoot} from "../shared/scene.js";
 import type { SceneNode } from "../shared/scene.js";
 
 interface DevInstance {
@@ -30,15 +30,49 @@ function applyProperty(n: SceneNode, k: string, v: unknown, previous: unknown) {
 // All host builds replace this expression. SpiderMonkey has no global process.
 const _isDevBuild = process.env.NODE_ENV !== "production";
 let _devInstSeq = 0;
-const _devCompStack: DevInstance[] = [];
-function _devOwnershipRoot(): DevOwnership {
-  if (!globalThis.__cavettoDevOwnership) {
-    const root: DevOwnership = { instances: {}, nodeToInstance: {} };
-    globalThis.__cavettoDevOwnership = root;
-    globalThis.__cavettoReadDevOwnership = () => JSON.stringify(Object.values(root.instances));
-  }
-  return globalThis.__cavettoDevOwnership;
+interface DevOwner {
+  instance: Omit<DevInstance, "node_ids">;
+  parent: DevOwner | null;
 }
+
+const _devCompStack: DevOwner[] = [];
+const _devNodeOwners = _isDevBuild ? new WeakMap<SceneNode, DevOwner>() : undefined;
+
+function rememberOwner(node: SceneNode) {
+  const owner = _devCompStack[_devCompStack.length - 1];
+  if (owner) _devNodeOwners?.set(node, owner);
+}
+
+// Keep the producer with the JSX object for as long as Solid retains it.
+// Project only the active root when an inspector asks. A cached panel keeps
+// its original source after remount, while disposed branches need no registry.
+function mountedOwnership(): DevOwnership {
+  const state: DevOwnership = { instances: {}, nodeToInstance: {} };
+  const root = getRoot();
+  if (!root || !_devNodeOwners) return state;
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop()!;
+    for (let child = node._last; child; child = child._prev) pending.push(child);
+    const owner = _devNodeOwners.get(node);
+    if (!owner) continue;
+    for (let current: DevOwner | null = owner; current; current = current.parent) {
+      const instance = current.instance;
+      if (state.instances[instance.instance_id]) break;
+      state.instances[instance.instance_id] = { ...instance, node_ids: [] };
+    }
+    const id = owner.instance.instance_id;
+    state.nodeToInstance[node.id] = id;
+    state.instances[id]!.node_ids.push(node.id);
+  }
+  return state;
+}
+
+if (_isDevBuild) {
+  Object.defineProperty(globalThis, "__cavettoDevOwnership", { configurable: true, get: mountedOwnership });
+  globalThis.__cavettoReadDevOwnership = () => JSON.stringify(Object.values(mountedOwnership().instances));
+}
+
 function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } | null {
   if (typeof stackStr !== "string") return null;
   const lines = stackStr.split("\n");
@@ -61,13 +95,7 @@ function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } 
 const _renderer=createRenderer({
   createElement(name: string, staticProps?: Record<string, unknown>) {
     const node=makeNode("element",name);
-    if(_isDevBuild && _devCompStack.length > 0){
-      const cur = _devCompStack[_devCompStack.length - 1];
-      if (cur) {
-        cur.node_ids.push(node.id);
-        _devOwnershipRoot().nodeToInstance[node.id] = cur.instance_id;
-      }
-    }
+    if (_isDevBuild) rememberOwner(node);
     if(staticProps){
       for(const k in staticProps){
         applyProperty(node,k,staticProps[k],undefined);
@@ -77,13 +105,7 @@ const _renderer=createRenderer({
   },
   createTextNode(t: unknown) {
     const node = makeNode("text","",t);
-    if(_isDevBuild && _devCompStack.length > 0){
-      const cur = _devCompStack[_devCompStack.length - 1];
-      if (cur) {
-        cur.node_ids.push(node.id);
-        _devOwnershipRoot().nodeToInstance[node.id] = cur.instance_id;
-      }
-    }
+    if (_isDevBuild) rememberOwner(node);
     return node;
   },
   replaceText(n: SceneNode, t: unknown) { changeText(n, t); },
@@ -91,16 +113,6 @@ const _renderer=createRenderer({
   insertNode(parent: SceneNode, node: SceneNode, anchor?: SceneNode | null) { attach(parent, node, anchor); },
   removeNode(parent: SceneNode, node: SceneNode) {
     if (node.parent !== parent) throw Error("Remove parent mismatch");
-    if (_isDevBuild) {
-      const own = globalThis.__cavettoDevOwnership;
-      if (own) {
-        const iid = own.nodeToInstance[node.id];
-        if (iid && own.instances[iid]) {
-          own.instances[iid].node_ids = own.instances[iid].node_ids.filter((id: number) => id !== node.id);
-        }
-        delete own.nodeToInstance[node.id];
-      }
-    }
     detach(node);
   },
   isTextNode(n: SceneNode) { return n.type === "text"; },
@@ -111,19 +123,17 @@ const _renderer=createRenderer({
 const _origCreateComponent = _renderer.createComponent;
 export const createComponent = _isDevBuild
   ? function createComponentDev(Comp: { name?: string; displayName?: string }, props: unknown) {
-      const parent = _devCompStack.length > 0 ? (_devCompStack[_devCompStack.length - 1]?.instance_id ?? null) : null;
+      const parent = _devCompStack[_devCompStack.length - 1] ?? null;
       const instance_id = `comp-${++_devInstSeq}`;
       const loc = _parseTopStackLoc(new Error().stack || "");
       const entry = {
         instance_id,
         component_name: (Comp && (Comp.name || Comp.displayName)) || "Anonymous",
-        parent_instance_id: parent,
-        node_ids: [],
+        parent_instance_id: parent?.instance.instance_id ?? null,
         generated_line: loc ? loc.line : null,
         generated_column: loc ? loc.column : null,
       };
-      _devOwnershipRoot().instances[instance_id] = entry;
-      _devCompStack.push(entry);
+      _devCompStack.push({ instance: entry, parent });
       try {
         return _origCreateComponent(Comp as never, props as never);
       } finally {
