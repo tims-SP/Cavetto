@@ -126,6 +126,15 @@ impl UpdateManager {
         }
     }
 
+    /// Mirror a generation already admitted by the host. This is not an
+    /// update request or a receipt. A first launch starts at revision zero.
+    pub fn bind_host_artifact(&self, manifest: ArtifactManifest) {
+        let mut g = self.inner.lock();
+        g.module_revisions.retain(|id, _| manifest.modules.iter().any(|m| &m.module_id == id));
+        g.active_code_revision.clone_from(&manifest.code_revision);
+        g.active_artifact = Some(manifest);
+    }
+
     pub fn active_code_revision(&self) -> String {
         self.inner.lock().active_code_revision.clone()
     }

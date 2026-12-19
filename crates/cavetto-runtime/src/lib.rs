@@ -17,6 +17,7 @@ pub mod test_control;
 pub mod test_run;
 pub mod update;
 pub use cavetto_evidence_store::visual;
+pub use cavetto_control::{write_private_record, ControlPublication};
 
 pub use coverage::{CoverageLedger, CoverageState};
 pub use debugger::{
@@ -392,7 +393,11 @@ impl CavettoRuntime {
         ));
         let recording = Arc::new(RecordingReplayEngine::new(Arc::clone(&evidence)));
         let coverage = Arc::new(CoverageLedger::new(Arc::clone(&evidence)));
+        if let Some(artifact) = host.active_artifact() {
+            update_manager.bind_host_artifact(artifact);
+        }
         let sources = Arc::new(SourceLookupRegistry::new());
+        sources.replace_for_generation(host.take_source_map());
         let jobs = Arc::new(JobManager::new(Arc::clone(&evidence)));
         let cursors = Arc::new(CursorManager::new(Arc::clone(&evidence)));
         let diagnostics = Arc::new(DiagnosticsAndPerfEngine::new());
@@ -484,9 +489,25 @@ impl CavettoRuntime {
         self.inspector.teardown_generation(&old);
         self.debugger.teardown_generation(&old);
         self.permissions.teardown_generation(&old);
-        self.sources.clear_sourcemap();
+        if let Some(artifact) = self.host.active_artifact() {
+            self.update_manager.bind_host_artifact(artifact);
+        }
+        self.sources.replace_for_generation(self.host.take_source_map());
         self.observations.lock().clear();
         Ok((new, self.test_control.clear_hooks(ctx)))
+    }
+
+    fn sync_source_ownership(&self, code_revision: &str) {
+        if let Ok(raw) = self.host.eval_source_in_scene(
+            "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
+            "cavetto://read-ownership.js",
+        ) {
+            if let Ok(entries) = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw) {
+                if !entries.is_empty() {
+                    self.sources.sync_ownership(code_revision, entries);
+                }
+            }
+        }
     }
 
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
@@ -669,7 +690,7 @@ impl CavettoRuntime {
                     }
                 }
                 // Re-running the same source resets the generation, not its content identity.
-                let manifest = manifest.or_else(|| {
+                let manifest = self.host.active_artifact().or(manifest).or_else(|| {
                     self.update_manager.status(self.host.hmr_supported()).active_artifact
                 });
                 let reason = if reload.is_err() {
@@ -1649,13 +1670,20 @@ impl CavettoRuntime {
             "ui.wait" => {
                 let cond: WaitCondition = serde_json::from_value(p.clone())
                     .map_err(|e| ("INVALID_ARGUMENT", format!("invalid ui.wait params: {e}"), false))?;
+                if !matches!(cond.state.as_deref(), None | Some("exists" | "absent" | "enabled" | "disabled"))
+                    || (cond.id.is_none() && (cond.text.is_some() || cond.state.is_some()))
+                    || (cond.state.as_deref() == Some("absent") && cond.text.is_some())
+                {
+                    return Err(("INVALID_ARGUMENT", "invalid UI target or wait state".into(), false));
+                }
                 let timeout_ms = cond.timeout_ms.unwrap_or(8_000).clamp(1, 120_000);
                 let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
                 let start = std::time::Instant::now();
                 loop {
-                    let scene = self.host.snapshot_scene();
-                    let bounds = self.host.layout_bounds();
-                    let frame_id = self.host.frame_id();
+                    let snapshot = self.host.coherent_observation();
+                    let scene = &snapshot.logical_scene;
+                    let bounds = &snapshot.bounds;
+                    let frame_id = &snapshot.frame_id;
                     let rev = scene.revision();
                     let node_count = scene.node_count();
 
@@ -1667,17 +1695,10 @@ impl CavettoRuntime {
                             ok = false;
                         }
                     }
-                    if let Some(after_f) = cond.after_frame_seq {
-                        let fnum = frame_id
-                            .as_deref()
-                            .and_then(|s| s.rsplit('-').next())
-                            .and_then(|n| n.parse::<u64>().ok())
-                            .unwrap_or(0);
-                        if fnum <= after_f {
-                            ok = false;
-                        }
+                    if cond.after_frame_seq.is_some_and(|after| snapshot.frame_seq <= after) {
+                        ok = false;
                     }
-                    if cond.ready && (rev < 1 || node_count < 1) {
+                    if cond.ready && (rev < 1 || node_count < 1 || !snapshot.bounds_consistent) {
                         ok = false;
                     }
                     if let Some(ref target_id) = cond.id {
@@ -1694,7 +1715,8 @@ impl CavettoRuntime {
                                     if cond.ready {
                                         let has_bounds = bounds
                                             .get(&nid)
-                                            .is_some_and(|b| b.width > 0.0 && b.height > 0.0);
+                                            .is_some_and(|b| b.width.is_finite() && b.width > 0.0
+                                                && b.height.is_finite() && b.height > 0.0);
                                         if !has_bounds {
                                             ok = false;
                                         }
@@ -1702,8 +1724,8 @@ impl CavettoRuntime {
                                     match scene.to_gcp_element(
                                         nid,
                                         None,
-                                        &bounds,
-                                        self.host.focused_node(),
+                                        bounds,
+                                        snapshot.focused_node,
                                     ) {
                                         Ok(el) => {
                                             let is_enabled = el.states.enabled.unwrap_or(true);
@@ -1752,6 +1774,7 @@ impl CavettoRuntime {
                             json!({
                                 "matched": matched_el,
                                 "ready": true,
+                                "boundsConsistent": snapshot.bounds_consistent,
                                 "satisfied": true,
                                 "sceneRevision": rev,
                                 "nodeCount": node_count,
@@ -1776,7 +1799,13 @@ impl CavettoRuntime {
                         ));
                     }
                     let rem = deadline.saturating_duration_since(now);
-                    self.host.wait_for_host_change(rem);
+                    // Evidence can advance without a UI publication.
+                    let wait = if cond.operation_id.is_some() {
+                        rem.min(std::time::Duration::from_millis(100))
+                    } else {
+                        rem
+                    };
+                    self.host.wait_for_host_change(&snapshot, wait);
                 }
             }
 
@@ -3462,46 +3491,57 @@ impl CavettoRuntime {
                 Ok((format!("removed dev fake '{target}'"), json!({ "removed": removed, "target": target }), vec![]))
             }
             "debug.sourcemap.load" => {
-                let raw_map = if let Some(raw) = p.get("mapJson").and_then(Value::as_str) {
-                    raw.to_string()
-                } else if let Some(path) = p.get("mapPath").and_then(Value::as_str) {
-                    std::fs::read_to_string(path)
-                        .map_err(|e| ("SOURCEMAP_ERROR", format!("read '{path}': {e}"), false))?
-                } else {
-                    return Err(("INVALID_ARGUMENT", "missing mapJson or mapPath".into(), false));
-                };
-                let active_rev = self.update_manager.active_code_revision();
-                let code_rev = p
-                    .get("codeRevision")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&active_rev);
-                let digest = p
-                    .get("artifactDigest")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let summary = self
-                    .sources
-                    .load_sourcemap(&raw_map, code_rev, digest)
-                    .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
-                if let Some(arr) = p.get("ownership").and_then(Value::as_array) {
-                    if let Ok(entries) = serde_json::from_value::<Vec<ComponentOwnershipEntry>>(Value::Array(arr.clone())) {
-                        self.sources.sync_ownership(code_rev, entries);
+                let _code_change = self.code_change.lock();
+                self.session.lock()
+                    .require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                    .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                if p.get("mapPath").is_some() {
+                    return Err(("INVALID_ARGUMENT", "Send mapJson. Source map paths belong to the client".into(), false));
+                }
+                let raw_map = p.get("mapJson").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing mapJson".into(), false))?;
+                let state = self.update_manager.status(self.host.hmr_supported());
+                let code_rev = &state.active_code_revision;
+                if p.get("codeRevision").is_some_and(|v| v.as_str() != Some(code_rev)) {
+                    return Err(("STALE_SOURCE_MAP", "code revision differs from the active application".into(), false));
+                }
+                let digest = if let Some(artifact) = state.active_artifact {
+                    let supplied = p.get("artifactDigest");
+                    if supplied.is_some_and(|v| v.as_str().map(|s| s.strip_prefix("sha256:").unwrap_or(s)) != Some(artifact.normalized_digest())) {
+                        return Err(("STALE_SOURCE_MAP", "artifact digest differs from the active application".into(), false));
                     }
-                } else if let Ok(raw_own) = self.host.eval_source_in_scene(
-                    "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
-                    "cavetto://read-ownership.js",
-                ) {
-                    if let Ok(entries) = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw_own) {
-                        if !entries.is_empty() {
-                            self.sources.sync_ownership(code_rev, entries);
+                    if let Some(hash) = &artifact.sourcemap_digest {
+                        if ArtifactManifest::compute_digest(raw_map.as_bytes()) != hash.strip_prefix("sha256:").unwrap_or(hash) {
+                            return Err(("STALE_SOURCE_MAP", "map digest differs from the active build".into(), false));
                         }
                     }
+                    Some(artifact.artifact_digest)
+                } else if p.get("artifactDigest").is_some() {
+                    return Err(("STALE_SOURCE_MAP", "target has no active artifact digest".into(), false));
+                } else {
+                    None
+                };
+                let ownership = p.get("ownership")
+                    .map(|v| serde_json::from_value::<Vec<ComponentOwnershipEntry>>(v.clone()))
+                    .transpose().map_err(|e| ("INVALID_ARGUMENT", format!("invalid ownership: {e}"), false))?;
+                let summary = self.sources.load_sourcemap(raw_map, code_rev, digest)
+                    .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
+                if let Some(entries) = ownership {
+                    self.sources.sync_ownership(code_rev, entries);
+                } else {
+                    self.sync_source_ownership(code_rev);
                 }
                 Ok(("loaded sourcemap and component ownership".into(), summary, vec![]))
             }
             "source.lookup" => {
-                let snap = self.host.coherent_observation();
+                // Browser mounts can finish asynchronously. Resolve ownership
+                // only once a map is active and the scene can be observed.
+                let _code_change = self.code_change.lock();
                 let active_rev = self.update_manager.active_code_revision();
+                if self.sources.needs_ownership(&active_rev) {
+                    self.sync_source_ownership(&active_rev);
+                }
+                let snap = self.host.coherent_observation();
                 if let Some(node_id) = p.get("nodeId").and_then(Value::as_u64) {
                     let res = self.sources.lookup_by_node(
                         &active_rev,
@@ -7357,6 +7397,22 @@ mod tests {
             params: json!({}),
         });
         assert_eq!(obs_lag["data"]["observation"]["bounds_consistent"], false);
+        let wait_ready = |params| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.wait".into(),
+            params,
+        });
+        for params in [
+            json!({"id":"btn-a", "ready":true, "timeoutMs":5}),
+            json!({"id":"btn-b", "state":"absent", "ready":true, "timeoutMs":5}),
+            json!({"ready":true, "timeoutMs":5}),
+        ] {
+            assert_eq!(wait_ready(params)["error"]["code"], "WAIT_TIMEOUT");
+        }
+        assert_eq!(wait_ready(json!({"id":"btn-a","ready":false}))["ok"], true);
+        assert_eq!(wait_ready(json!({"id":"btn-a","state":"typo"}))["error"]["code"], "INVALID_ARGUMENT");
         assert!(obs_lag["data"]["observation"]["logical_scene_revision"].as_u64().unwrap() > obs_lag["data"]["observation"]["rendered_scene_revision"].as_u64().unwrap());
 
         // Now paint catches up with updated bounds for btn-a (moved) and lbl-c (added), btn-b (removed)
@@ -7378,6 +7434,7 @@ mod tests {
         });
         assert_eq!(obs2["ok"], true);
         assert_eq!(obs2["data"]["observation"]["bounds_consistent"], true);
+        assert_eq!(wait_ready(json!({"id":"btn-a","ready":true,"timeoutMs":5}))["data"]["boundsConsistent"], true);
         assert_eq!(obs2["data"]["observation"]["truncated"], true);
         let mono2 = obs2["data"]["observation"]["monotonic_ns"].as_u64().unwrap();
         assert!(mono2 > mono1, "monotonic_ns must strictly advance cleanly");
@@ -8128,16 +8185,34 @@ mod tests {
         });
         assert_eq!(fk_rm["ok"], true);
 
+        let map = json!({"version": 3, "sources": ["main.tsx"], "mappings": "AAAA"}).to_string();
+        for (index, (epoch, params, code)) in [
+            (None, json!({"mapJson": map}), "PERMISSION_DENIED"),
+            (Some(epoch), json!({"mapPath": "arbitrary.map"}), "INVALID_ARGUMENT"),
+            (Some(epoch), json!({"mapJson": map, "ownership": [{}]}), "INVALID_ARGUMENT"),
+            (Some(epoch), json!({"mapJson": map, "codeRevision": "other"}), "STALE_SOURCE_MAP"),
+            (Some(epoch), json!({"mapJson": map, "artifactDigest": "other"}), "STALE_SOURCE_MAP"),
+        ].into_iter().enumerate() {
+            let rejected = rt.handle_request(RuntimeRequest {
+                request_id: format!("s6-map-reject-{index}"),
+                principal_id: if epoch.is_some() { "s6-agent" } else { "s6-observer" }.into(),
+                lease_epoch: epoch,
+                method: "debug.sourcemap.load".into(),
+                params,
+            });
+            assert_eq!(rejected["error"]["code"], code, "{rejected}");
+        }
+
         // 5. Real Babel->esbuild chained sourcemap (.jsx) & bidirectional lookup
         let dist_map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/settings-solid.debug.js.map");
         if dist_map.exists() {
             let load_map = rt.handle_request(RuntimeRequest {
                 request_id: "s6-map".into(),
                 principal_id: "s6-agent".into(),
-                lease_epoch: None,
+                lease_epoch: Some(epoch),
                 method: "debug.sourcemap.load".into(),
                 params: json!({
-                    "mapPath": dist_map,
+                    "mapJson": std::fs::read_to_string(dist_map).unwrap(),
                     "ownership": [{
                         "instance_id": "c-1",
                         "component_name": "SettingsApp",

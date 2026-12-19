@@ -18,7 +18,7 @@ pub struct OriginalLocation {
 #[derive(Debug, Clone)]
 struct MappingSegment {
     gen_col: u32,
-    source_idx: usize,
+    source_idx: Option<usize>,
     orig_line: u32, // 0-based internally
     orig_col: u32,
     name_idx: Option<usize>,
@@ -31,6 +31,54 @@ pub struct ParsedSourceMap {
     pub sources: Vec<String>,
     pub names: Vec<String>,
     lines: Vec<Vec<MappingSegment>>,
+}
+
+/// Bound external maps before JSON allocation or expansion of shared prefixes.
+pub const MAP_BYTES: usize = 16 << 20;
+const MAX_LINES: usize = 262_144;
+const MAX_SEGMENTS: usize = 1_048_576;
+const MAX_ENTRIES: usize = 131_072;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMap {
+    version: u32,
+    source_root: Option<String>,
+    #[serde(deserialize_with = "strings")]
+    sources: Vec<String>,
+    #[serde(default, deserialize_with = "strings")]
+    names: Vec<String>,
+    mappings: String,
+}
+
+// Ignore sourcesContent and extension fields without allocating a JSON tree.
+// A small input containing millions of empty names must stay small in memory.
+fn strings<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<String>, D::Error> {
+    struct Strings;
+    impl<'de> serde::de::Visitor<'de> for Strings {
+        type Value = Vec<String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array of source map strings")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut values = Vec::new();
+            while let Some(value) = seq.next_element::<String>()? {
+                if values.len() == MAX_ENTRIES || value.len() > 4096 {
+                    return Err(serde::de::Error::custom(
+                        "source map string table exceeds limit",
+                    ));
+                }
+                values.push(value);
+            }
+            Ok(values)
+        }
+    }
+    decoder.deserialize_seq(Strings)
 }
 
 fn decode_vlq_char(b: u8) -> Option<u8> {
@@ -74,41 +122,35 @@ impl ParsedSourceMap {
         code_revision: impl Into<String>,
         artifact_digest: Option<String>,
     ) -> Result<Self, String> {
-        let v: Value =
-            serde_json::from_str(raw_json).map_err(|e| format!("parse sourcemap json: {e}"))?;
-        let version = v.get("version").and_then(Value::as_u64).unwrap_or(0);
-        if version != 3 {
-            return Err(format!("unsupported sourcemap version {version} (expected 3)"));
+        if raw_json.len() > MAP_BYTES {
+            return Err("Source map exceeds the 16 MiB limit".into());
         }
-        let source_root = v.get("sourceRoot").and_then(Value::as_str).unwrap_or("");
-        let sources: Vec<String> = v
-            .get("sources")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "sourcemap missing 'sources'".to_string())?
-            .iter()
-            .map(|s| {
-                let raw = s.as_str().unwrap_or("");
-                if source_root.is_empty() {
-                    raw.to_string()
-                } else {
-                    format!("{source_root}{raw}")
+        let RawMap {
+            version,
+            source_root,
+            mut sources,
+            names,
+            mappings,
+        } = serde_json::from_str(raw_json).map_err(|e| format!("parse sourcemap json: {e}"))?;
+        if version != 3 {
+            return Err(format!(
+                "unsupported sourcemap version {version} (expected 3)"
+            ));
+        }
+        if let Some(root) = source_root.filter(|root| !root.is_empty()) {
+            let sep = if root.ends_with('/') { "" } else { "/" };
+            let mut remaining = MAP_BYTES;
+            for path in &mut sources {
+                let len = root.len() + sep.len() + path.len();
+                if len > 4096 || len > remaining {
+                    return Err("expanded source map paths exceed limit".into());
                 }
-            })
-            .collect();
-        let names: Vec<String> = v
-            .get("names")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .map(|n| n.as_str().unwrap_or("").to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mappings = v
-            .get("mappings")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "sourcemap missing 'mappings'".to_string())?;
+                remaining -= len;
+                *path = format!("{root}{sep}{path}");
+            }
+        }
 
+        let mut segments = 0;
         let mut prev_src: i64 = 0;
         let mut prev_orig_line: i64 = 0;
         let mut prev_orig_col: i64 = 0;
@@ -116,20 +158,34 @@ impl ParsedSourceMap {
         let mut lines = Vec::new();
 
         for line_str in mappings.split(';') {
+            if lines.len() == MAX_LINES {
+                return Err("too many generated source map lines".into());
+            }
             let mut gen_col: i64 = 0;
             let mut segs = Vec::new();
             if !line_str.is_empty() {
                 for seg_str in line_str.split(',') {
-                    if seg_str.is_empty() {
-                        continue;
+                    segments += 1;
+                    if segments > MAX_SEGMENTS {
+                        return Err("too many source map segments".into());
                     }
                     let bytes = seg_str.as_bytes();
                     let mut pos = 0;
                     let dc = decode_vlq(bytes, &mut pos)
                         .ok_or_else(|| "invalid VLQ gen_col in sourcemap".to_string())?;
                     gen_col += dc;
-                    if pos >= bytes.len() {
-                        continue; // 1-field unmapped segment
+                    let generated =
+                        u32::try_from(gen_col).map_err(|_| "invalid generated column")?;
+                    if pos == bytes.len() {
+                        // An explicit unmapped span ends the preceding association.
+                        segs.push(MappingSegment {
+                            gen_col: generated,
+                            source_idx: None,
+                            orig_line: 0,
+                            orig_col: 0,
+                            name_idx: None,
+                        });
+                        continue;
                     }
                     let ds = decode_vlq(bytes, &mut pos)
                         .ok_or_else(|| "invalid VLQ source index".to_string())?;
@@ -144,25 +200,29 @@ impl ParsedSourceMap {
                         let dn = decode_vlq(bytes, &mut pos)
                             .ok_or_else(|| "invalid VLQ name index".to_string())?;
                         prev_name += dn;
-                        usize::try_from(prev_name).ok()
+                        let name = usize::try_from(prev_name).map_err(|_| "invalid name index")?;
+                        if pos != bytes.len() || name >= names.len() {
+                            return Err("invalid source map name or trailing segment fields".into());
+                        }
+                        Some(name)
                     } else {
                         None
                     };
-                    if let (Ok(s_idx), Ok(ol), Ok(oc), Ok(gc)) = (
-                        usize::try_from(prev_src),
-                        u32::try_from(prev_orig_line),
-                        u32::try_from(prev_orig_col),
-                        u32::try_from(gen_col),
-                    ) {
-                        segs.push(MappingSegment {
-                            gen_col: gc,
-                            source_idx: s_idx,
-                            orig_line: ol,
-                            orig_col: oc,
-                            name_idx,
-                        });
+                    let source = usize::try_from(prev_src).map_err(|_| "invalid source index")?;
+                    if source >= sources.len() || prev_orig_line >= i64::from(u32::MAX) {
+                        return Err("invalid source map reference".into());
                     }
+                    segs.push(MappingSegment {
+                        gen_col: generated,
+                        source_idx: Some(source),
+                        orig_line: u32::try_from(prev_orig_line)
+                            .map_err(|_| "invalid source line")?,
+                        orig_col: u32::try_from(prev_orig_col)
+                            .map_err(|_| "invalid source column")?,
+                        name_idx,
+                    });
                 }
+                segs.sort_by_key(|segment| segment.gen_col);
             }
             lines.push(segs);
         }
@@ -187,27 +247,28 @@ impl ParsedSourceMap {
         };
         let rest = &js[pos + marker.len()..];
         let b64 = rest.lines().next().unwrap_or("").trim();
+        if b64.len() > MAP_BYTES.div_ceil(3) * 4 {
+            return Err("inline source map exceeds the 16 MiB limit".into());
+        }
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .map_err(|e| format!("decode inline sourcemap base64: {e}"))?;
-        let raw_json = String::from_utf8(decoded)
-            .map_err(|e| format!("inline sourcemap utf8: {e}"))?;
-        Ok(Some(Self::parse_json(&raw_json, code_revision, artifact_digest)?))
+        let raw_json =
+            String::from_utf8(decoded).map_err(|e| format!("inline sourcemap utf8: {e}"))?;
+        Ok(Some(Self::parse_json(
+            &raw_json,
+            code_revision,
+            artifact_digest,
+        )?))
     }
 
     /// Resolve 1-based generated line & 0-based generated column to original source coordinates.
     pub fn resolve(&self, gen_line_1based: u32, gen_col_0based: u32) -> Option<OriginalLocation> {
         let line_idx = gen_line_1based.checked_sub(1)? as usize;
         let segs = self.lines.get(line_idx)?;
-        if segs.is_empty() {
-            return None;
-        }
-        let chosen = match segs.binary_search_by_key(&gen_col_0based, |s| s.gen_col) {
-            Ok(i) => &segs[i],
-            Err(0) => &segs[0],
-            Err(i) => &segs[i - 1],
-        };
-        let src = self.sources.get(chosen.source_idx)?.clone();
+        let i = segs.partition_point(|segment| segment.gen_col <= gen_col_0based);
+        let chosen = segs.get(i.checked_sub(1)?)?;
+        let src = self.sources.get(chosen.source_idx?)?.clone();
         let name = chosen.name_idx.and_then(|ni| self.names.get(ni).cloned());
         Some(OriginalLocation {
             source_file: src,
@@ -278,22 +339,32 @@ impl SourceLookupRegistry {
             "sources": parsed.sources,
             "mappedLines": parsed.lines.len(),
         });
-        self.inner.lock().sourcemap = Some(parsed);
+        self.replace_for_generation(Some(parsed));
         Ok(summary)
     }
 
     pub fn clear_sourcemap(&self) {
+        self.replace_for_generation(None);
+    }
+
+    /// Switch mappings and discard ownership entries from the previous generation
+    /// while holding one lock. Parse candidates before authorizing a reload.
+    pub fn replace_for_generation(&self, map: Option<ParsedSourceMap>) {
         let mut g = self.inner.lock();
-        g.sourcemap = None;
+        g.sourcemap = map;
         g.components.clear();
         g.ownership_revision = None;
     }
 
-    pub fn sync_ownership(
-        &self,
-        code_revision: &str,
-        entries: Vec<ComponentOwnershipEntry>,
-    ) {
+    pub(crate) fn needs_ownership(&self, revision: &str) -> bool {
+        let g = self.inner.lock();
+        g.sourcemap
+            .as_ref()
+            .is_some_and(|map| map.code_revision == revision)
+            && g.ownership_revision.is_none()
+    }
+
+    pub fn sync_ownership(&self, code_revision: &str, entries: Vec<ComponentOwnershipEntry>) {
         let mut g = self.inner.lock();
         let mut resolved_entries = Vec::with_capacity(entries.len());
         for mut e in entries {
@@ -331,7 +402,9 @@ impl SourceLookupRegistry {
                 .nodes()
                 .iter()
                 .filter_map(|(&id, n)| {
-                    if cavetto_scene_mutation::contract::extract_public_id(&n.attrs).as_deref() == Some(pid) {
+                    if cavetto_scene_mutation::contract::extract_public_id(&n.attrs).as_deref()
+                        == Some(pid)
+                    {
                         Some(id)
                     } else {
                         None
@@ -379,7 +452,8 @@ impl SourceLookupRegistry {
                 .filter(|c| c.node_ids.contains(nid))
                 .collect();
             let node = scene.node(*nid);
-            let node_pub = node.and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs));
+            let node_pub =
+                node.and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs));
             let node_tag = node.map(|n| n.name.clone());
             matches.push(json!({
                 "nodeId": nid,
@@ -468,6 +542,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn does_not_invent_locations_before_or_between_mappings() {
+        let map = json!({
+            "version": 3, "sourceRoot": "src", "sources": ["note.tsx"],
+            "mappings": "IAAA,E,EAAC,A,AAAA;AAAD"
+        });
+        let parsed = ParsedSourceMap::parse_json(&map.to_string(), "current", None).unwrap();
+        assert!(parsed.resolve(1, 3).is_none());
+        assert_eq!(parsed.resolve(1, 4).unwrap().source_file, "src/note.tsx");
+        assert!(parsed.resolve(1, 7).is_none());
+        assert_eq!(parsed.resolve(1, 8).unwrap().column, 1);
+        assert_eq!(parsed.resolve(2, 0).unwrap().column, 0);
+        assert!(parsed.resolve(0, 0).is_none());
+    }
+
+    #[test]
+    fn rejects_invalid_references_trailing_fields_and_excessive_expansion() {
+        for bad in [
+            "D",
+            "AAAA,",
+            "ACAA",
+            "AAAD",
+            "AAAAA",
+            "AAAAAA",
+            "AA",
+            "AAg/////HAA",
+        ] {
+            let map = json!({ "version": 3, "sources": ["main"], "mappings": bad });
+            assert!(
+                ParsedSourceMap::parse_json(&map.to_string(), "rev", None).is_err(),
+                "{bad}"
+            );
+        }
+        let mut map = json!({ "version": 3, "sources": [null], "mappings": "AAAA" });
+        assert!(ParsedSourceMap::parse_json(&map.to_string(), "rev", None).is_err());
+        map["sources"] = json!(vec!["file"; 5000]);
+        map["sourceRoot"] = json!("x".repeat(4000));
+        assert!(ParsedSourceMap::parse_json(&map.to_string(), "rev", None).is_err());
+    }
+
+    #[test]
     fn sourcemap_vlq_decode_and_bidirectional_lookup() {
         // Minimal valid SourceMap v3 mapping (genLine=1, genCol=0 -> sources[0] line 10 col 2; genCol=14 -> sources[0] line 10 col 16)
         // Encode line 1: "AAUAA,cAAc" -> let's test explicit standard VLQ tokens:
@@ -480,7 +594,8 @@ mod tests {
             "mappings": "AASE,IAAI"
         })
         .to_string();
-        let parsed = ParsedSourceMap::parse_json(&sm_json, "rev-1", Some("sha256:abc".into())).unwrap();
+        let parsed =
+            ParsedSourceMap::parse_json(&sm_json, "rev-1", Some("sha256:abc".into())).unwrap();
         let loc1 = parsed.resolve(1, 0).expect("segment 1 resolves");
         assert_eq!(loc1.source_file, "apps/solid/App.jsx");
         assert_eq!(loc1.line, 10);
@@ -519,7 +634,10 @@ mod tests {
 
         let by_node = reg.lookup_by_node("rev-1", &scene, &bounds, None, Some("save-btn"));
         assert_eq!(by_node["status"], "resolved");
-        assert_eq!(by_node["matches"][0]["components"][0]["source_file"], "apps/solid/App.jsx");
+        assert_eq!(
+            by_node["matches"][0]["components"][0]["source_file"],
+            "apps/solid/App.jsx"
+        );
         assert_eq!(by_node["matches"][0]["components"][0]["source_line"], 10);
 
         let by_src = reg.lookup_by_source("rev-1", &scene, &bounds, "App.jsx", Some(10));

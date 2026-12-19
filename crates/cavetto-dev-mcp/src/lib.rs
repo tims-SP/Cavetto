@@ -91,7 +91,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("dev.hook.list", "List active dynamic dev hooks and invocation counts"),
         ("dev.fake.install", "Install dynamic stateful Fake or scripted response override on dependency port (Controller required)"),
         ("dev.fake.remove", "Remove stateful Fake override and revoke intervention receipt (Controller required)"),
-        ("debug.sourcemap.load", "Load SourceMap v3 (.map) and sync Solid 2.0 component ownership for source lookup"),
+        ("debug.sourcemap.load", "Load a Source Map v3 string via mapJson and sync Solid component ownership (Controller required)"),
         ("source.lookup", "Bidirectional lookup between Scene nodeId/publicId and original .jsx source location"),
         ("trace.query", "Query correlated Evidence Store events and spans"),
         ("test_control.fixture.load", "Load scoped D4 Fixture with critical persistence provenance"),
@@ -571,7 +571,11 @@ mod tests {
         fn frame_id(&self) -> Option<String> {
             Some(format!("frame-{}", self.frame.load(std::sync::atomic::Ordering::SeqCst)))
         }
-        fn wait_for_host_change(&self, timeout: std::time::Duration) -> bool {
+        fn wait_for_host_change(
+            &self,
+            _previous: &cavetto_runtime::CoherentHostSnapshot,
+            timeout: std::time::Duration,
+        ) -> bool {
             let Some(incoming) = &self.incoming else { return false };
             let (tx, rx) = std::sync::mpsc::channel();
             incoming.send(tx).unwrap();

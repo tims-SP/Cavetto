@@ -93,6 +93,18 @@ pub struct LiveHostCapabilities {
 
 /// Routes Runtime operations to the active application Host.
 pub trait HostDriver: Send + Sync {
+    /// Return the exact SDK artifact activated by this host. Tooling cannot
+    /// supply an unrelated manifest for the same application generation.
+    fn active_artifact(&self) -> Option<crate::update::ArtifactManifest> {
+        None
+    }
+
+    /// Transfer the verified source map of the initial or just committed generation.
+    /// A host with no active debug artifact exposes no mapping.
+    fn take_source_map(&self) -> Option<crate::sourcemap::ParsedSourceMap> {
+        None
+    }
+
     fn live_capabilities(&self) -> LiveHostCapabilities {
         LiveHostCapabilities::default()
     }
@@ -148,7 +160,13 @@ pub trait HostDriver: Send + Sync {
     ) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: framework.invoke is not implemented by this host".into())
     }
-    fn wait_for_host_change(&self, max_wait: std::time::Duration) -> bool {
+    /// Wait relative to the snapshot that was actually tested. A frame
+    /// arriving before the host reacquires its lock must still count.
+    fn wait_for_host_change(
+        &self,
+        _previous: &CoherentHostSnapshot,
+        max_wait: std::time::Duration,
+    ) -> bool {
         std::thread::sleep(max_wait.min(std::time::Duration::from_millis(20)));
         false
     }
