@@ -67,6 +67,9 @@ enum Cmd {
     Acquire {
         #[arg(long, default_value = "controller")]
         role: String,
+        /// Request a lease for 5–3600 seconds. Omit to use the Runtime default.
+        #[arg(long, value_parser = clap::value_parser!(i64).range(5..=3600))]
+        ttl_secs: Option<i64>,
     },
     App {
         #[arg(default_value = "status")]
@@ -760,6 +763,14 @@ fn main() {
     }
 }
 
+fn acquire_params(role: &str, ttl_secs: Option<i64>) -> Value {
+    let mut params = json!({ "role": role });
+    if let Some(ttl) = ttl_secs {
+        params["ttlSecs"] = ttl.into();
+    }
+    params
+}
+
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
         Cmd::Release { command } => release::run(command),
@@ -770,7 +781,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
-        Cmd::Acquire { role } => rpc(cli, "session.lease.acquire", json!({ "role": role })),
+        Cmd::Acquire { role, ttl_secs } => rpc(cli, "session.lease.acquire", acquire_params(role, *ttl_secs)),
         Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
         Cmd::App { sub, source_file: Some(path), revision, .. } => {
             let method = match sub.as_str() {
@@ -1759,6 +1770,27 @@ fn run(cli: &Cli) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acquire_keeps_default_ttl_and_allows_short_preview_leases() {
+        let parse = |args: &[&str]| {
+            let cli = Cli::try_parse_from(args).unwrap();
+            let Cmd::Acquire { role, ttl_secs } = cli.cmd else { panic!("expected acquire") };
+            acquire_params(&role, ttl_secs)
+        };
+        assert_eq!(parse(&["cli", "acquire"]), json!({"role":"controller"}));
+        assert_eq!(
+            parse(&["cli", "acquire", "--ttl-secs", "5"]),
+            json!({"role":"controller", "ttlSecs":5}),
+        );
+        assert_eq!(
+            parse(&["cli", "acquire", "--role", "owner", "--ttl-secs=3600"]),
+            json!({"role":"owner", "ttlSecs":3600}),
+        );
+        for ttl in ["0", "4", "-1", "3601", "1.5", "abc"] {
+            assert!(Cli::try_parse_from(["cli", "acquire", "--ttl-secs", ttl]).is_err());
+        }
+    }
 
     #[test]
     fn source_options_are_unambiguous() {
