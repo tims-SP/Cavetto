@@ -375,7 +375,7 @@ jobs:
           python3 -m venv "$android_venv"
           "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           echo "CAVETTO_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
-      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 APK & run KVM AVD Standard TS Suite
+      - name: Run Android release launch checks and debug-APK TS suite with the same release Rust library
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -416,7 +416,8 @@ jobs:
           adb shell input keyevent 82 || true
 
           "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
-            --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
+            --release-apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
+            --apk platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk \
             --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite || {
               echo "Preserving attempt-1 Android failure evidence before recovery retry..."
               cp results/android-e2e/emulator.log results/android-e2e/attempt1-emulator.log 2>/dev/null || true
@@ -449,7 +450,8 @@ jobs:
               adb shell settings put secure anr_show_background 0 || true
               adb shell input keyevent 82 || true
               "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
-                --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
+                --release-apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
+                --apk platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk \
                 --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
             }
       - uses: actions/upload-artifact@v4

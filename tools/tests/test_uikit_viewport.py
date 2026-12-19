@@ -1,12 +1,9 @@
 """Window geometry and keyboard targeting in the UI Kit acceptance suite."""
-from importlib.util import module_from_spec, spec_from_file_location
-from pathlib import Path
+from importlib import import_module
 import unittest
 from unittest.mock import Mock, patch
 
-spec = spec_from_file_location("uikit_suite", Path(__file__).resolve().parents[1] / "e2e/run-uikit-cli-suite.py")
-suite = module_from_spec(spec)
-spec.loader.exec_module(suite)
+suite = import_module("tools.e2e.run-uikit-cli-suite")
 
 
 class ViewportTest(unittest.TestCase):

@@ -12,7 +12,6 @@ mod android_entry {
     use std::ffi::CString;
     use std::fs;
     use std::os::raw::{c_char, c_int};
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     #[link(name = "log")]
@@ -68,10 +67,16 @@ mod android_entry {
     pub extern "C" fn android_main(app: AndroidApp) {
         let _ = log::set_logger(&ANDROID_LOGGER);
         log::set_max_level(log::LevelFilter::Info);
-        let files_dir = app
-            .internal_data_path()
-            .unwrap_or_else(|| PathBuf::from("/data/local/tmp/cavetto-dev-host-android"));
-        let _ = fs::create_dir_all(&files_dir);
+        // The profile may contain private control credentials. Never fall back
+        // to a shared temporary directory if Android cannot supply filesDir.
+        let Some(files_dir) = app.internal_data_path().filter(|path| path.is_absolute()) else {
+            log_info("CAVETTO_ANDROID_DEV_ERROR:private filesDir unavailable");
+            return;
+        };
+        if fs::create_dir_all(&files_dir).is_err() {
+            log_info("CAVETTO_ANDROID_DEV_ERROR:cannot prepare private filesDir");
+            return;
+        }
 
         let framework = fs::read_to_string(files_dir.join("framework.txt"))
             .ok()

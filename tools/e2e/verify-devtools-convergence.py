@@ -12,7 +12,6 @@ import argparse
 import json
 import os
 import platform
-import secrets
 import shutil
 import socket
 import subprocess
@@ -20,6 +19,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from dev_credentials import control_env
 
 
 def free_port() -> int:
@@ -37,8 +38,8 @@ def os_golden_dir() -> str:
     return "linux"
 
 
-def run_cli(cli_bin: str, endpoint: str, token: str, args: list[str], env: dict[str, str]) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token, *args]
+def run_cli(cli_bin: str, ready_file: Path, args: list[str], env: dict[str, str]) -> dict:
+    cmd = [cli_bin, "--ready-file", str(ready_file), *args]
     res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=30)
     if res.returncode != 0:
         raise RuntimeError(
@@ -119,7 +120,7 @@ def main() -> int:
     if not Path(args.bundle).exists():
         raise FileNotFoundError(f"Missing debug JS bundle: {args.bundle}")
 
-    env = dict(os.environ)
+    env = control_env()
     xvfb_proc = None
     if platform.system() == "Darwin":
         env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")
@@ -140,7 +141,6 @@ def main() -> int:
     ready_file = tmp_dir / "ready.json"
     data_dir = tmp_dir / "data"
     port = free_port()
-    token = f"conv-{secrets.token_hex(8)}"
     host_proc: subprocess.Popen[str] | None = None
     keep_evidence = False
 
@@ -158,8 +158,6 @@ def main() -> int:
                     "--listen",
                     f"127.0.0.1:{port}",
                     "--tls",
-                    "--token",
-                    token,
                     "--data-dir",
                     str(data_dir),
                     "--ready-file",
@@ -171,14 +169,13 @@ def main() -> int:
                 env=env,
             )
 
-            ready = wait_for_ready(ready_file, host_proc, host_log)
-            endpoint = ready["rpc_endpoint"]
+            wait_for_ready(ready_file, host_proc, host_log)
             steps: list[str] = []
 
-            run_cli(cli_bin, endpoint, token, ["acquire", "--role", "controller"], env)
+            run_cli(cli_bin, ready_file, ["acquire", "--role", "controller"], env)
             steps.append("acquire")
 
-            st = run_cli(cli_bin, endpoint, token, ["status"], env)
+            st = run_cli(cli_bin, ready_file, ["status"], env)
             st_data = st.get("data", {})
             assert st_data.get("session", {}).get("build_profile") == "debug", st_data.get("session")
             assert st_data.get("storeHealth", {}).get("db5_capability", {}).get("durable_wal") is True, st_data.get("storeHealth")
@@ -189,7 +186,7 @@ def main() -> int:
             obs_data: dict = {}
             frame_deadline = time.monotonic() + 15.0
             while time.monotonic() < frame_deadline:
-                obs = run_cli(cli_bin, endpoint, token, ["observe"], env)
+                obs = run_cli(cli_bin, ready_file, ["observe"], env)
                 obs_data = obs.get("data", {})
                 if obs_data.get("boundsConsistent") is True:
                     break
@@ -231,17 +228,16 @@ def main() -> int:
                 inspect_args += ["--id", first_node_id]
             else:
                 inspect_args += ["--node", "1"]
-            run_cli(cli_bin, endpoint, token, inspect_args, env)
+            run_cli(cli_bin, ready_file, inspect_args, env)
             steps.append("inspect-node")
 
-            run_cli(cli_bin, endpoint, token, ["hit-test", "40", "40"], env)
+            run_cli(cli_bin, ready_file, ["hit-test", "40", "40"], env)
             steps.append("hit-test")
 
             cap_png = tmp_dir / "offscreen.png"
             run_cli(
                 cli_bin,
-                endpoint,
-                token,
+                ready_file,
                 ["capture", "--mode", "offscreen", "--width", "320", "--height", "160", "--out", str(cap_png)],
                 env,
             )
@@ -251,8 +247,7 @@ def main() -> int:
             ann_png = tmp_dir / "annotated.png"
             run_cli(
                 cli_bin,
-                endpoint,
-                token,
+                ready_file,
                 ["capture", "--mode", "annotated", "--width", "320", "--height", "160", "--out", str(ann_png)],
                 env,
             )
@@ -263,8 +258,7 @@ def main() -> int:
             assert golden_btn.exists(), f"missing golden baseline {golden_btn}"
             gdiff = run_cli(
                 cli_bin,
-                endpoint,
-                token,
+                ready_file,
                 [
                     "golden",
                     "diff",
@@ -282,26 +276,26 @@ def main() -> int:
             assert gdiff.get("data", {}).get("outcome", {}).get("matched") is True, gdiff
             steps.append("golden:diff")
 
-            perf = run_cli(cli_bin, endpoint, token, ["perf", "snapshot"], env)
+            perf = run_cli(cli_bin, ready_file, ["perf", "snapshot"], env)
             assert_t4_null(perf)
             steps.append("perf:snapshot(t4=null)")
 
-            ev = run_cli(cli_bin, endpoint, token, ["dev", "eval", "1 + 1"], env)
+            ev = run_cli(cli_bin, ready_file, ["dev", "eval", "1 + 1"], env)
             ev_res = ev.get("data", {}).get("result")
             ev_val = ev_res.get("value") if isinstance(ev_res, dict) else ev_res
             assert ev_val in (2, "2"), ev
             steps.append("dev:eval")
 
-            run_cli(cli_bin, endpoint, token, ["budgets", "get"], env)
+            run_cli(cli_bin, ready_file, ["budgets", "get"], env)
             steps.append("budgets:get")
 
-            run_cli(cli_bin, endpoint, token, ["flight", "status"], env)
+            run_cli(cli_bin, ready_file, ["flight", "status"], env)
             steps.append("flight:status")
 
-            run_cli(cli_bin, endpoint, token, ["diag", "--limit", "10"], env)
+            run_cli(cli_bin, ready_file, ["diag", "--limit", "10"], env)
             steps.append("diag")
 
-            mat = run_cli(cli_bin, endpoint, token, ["matrix"], env)
+            mat = run_cli(cli_bin, ready_file, ["matrix"], env)
             mat_json = json.dumps(mat)
             for plat in ("linux", "web", "macos", "ios", "windows", "android"):
                 assert plat in mat_json, f"matrix missing platform '{plat}': {mat}"

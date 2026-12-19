@@ -30,6 +30,7 @@ from PIL import Image, ImageStat
 
 from browser_launcher import launch_browser, normalize_window, resolve_browser
 from browser_metrics import median_tree_rss_kib
+from dev_credentials import control_env, session_token
 
 
 def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test_key: str | None = None) -> dict:
@@ -47,20 +48,20 @@ def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test
 
 
 def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if lease_epoch is not None:
         cmd.extend(["--lease-epoch", str(lease_epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, text=True, timeout=25)
+    out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=25)
     return json.loads(out)
 
 
 def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if lease_epoch is not None:
         cmd.extend(["--lease-epoch", str(lease_epoch)])
     cmd.extend(args)
-    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=25)
+    proc = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
     raw = (proc.stdout or proc.stderr or "{}").strip()
     return json.loads(raw)
 
@@ -199,24 +200,25 @@ def verify_single_target(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        env = dict(os.environ, DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1",
+        env = dict(control_env(), DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1",
                    WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1", MOZ_DISABLE_CONTENT_SANDBOX="1")
 
+        token = session_token()
         bridge_cmd = [
             bridge_bin,
             "--enable-preview-tests",
+            "--listen", "127.0.0.1:0",
             "--bundle", str(bundle_path),
             "--framework", framework,
             "--web-root", str(Path.cwd()),
             "--data-dir", str(data_dir),
-            "--token", "local-dev-token",
         ]
         if tls:
             bridge_cmd.append("--tls")
 
         bridge_proc = subprocess.Popen(
             bridge_cmd,
-            env=env,
+            env=control_env(token, base=env),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -237,11 +239,11 @@ def verify_single_target(
                     ready = json.loads(line[len("CAVETTO_WEB_BRIDGE_READY:"):])
                     break
             assert ready, "Timed out waiting for CAVETTO_WEB_BRIDGE_READY"
+            test_key = ready.pop("preview_test_key")
             assert ready.get("engine") == "spidermonkey-worker", f"Unexpected engine: {ready}"
 
             rpc_endpoint = ready["rpc_endpoint"]
             web_url = ready["web_url"]
-            token = "local-dev-token"
 
             chrome_proc = launch_browser(browser, web_url, td_path, env)
             time.sleep(0.4)
@@ -455,10 +457,10 @@ def verify_single_target(
                     "node",
                     "tools/run-ts.mjs",
                     "tests/ts/run-live-intervention-and-replay-e2e.ts",
+                    "--principal", "cli-dev",
                     "--endpoint", rpc_endpoint,
-                    "--token", token,
                     "--bundle", str(bundle_path),
-                ])
+                ], env=control_env(token))
                 # Re-acquire CLI controller lease after SDK run and inspect Web Preview Inspector summary
                 acq_post = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
                 epoch = acq_post["data"]["lease_epoch"]
@@ -489,7 +491,7 @@ def verify_single_target(
                             "echoRedirectUrl": ready["echo_redirect_url"],
                         },
                     },
-                    test_key=ready["preview_test_key"],
+                    test_key=test_key,
                 )
                 assert gw_cmd.get("ok"), f"run_gateway_suite failed: {gw_cmd}"
                 gateway_res = gw_cmd["data"]
@@ -508,7 +510,7 @@ def verify_single_target(
                 w_res = http_json(
                     f"{web_url}bridge/queue-cmd",
                     {"cmd_type": "write_db5_marker", "payload": {"marker": marker_val, "grant": "network.http"}},
-                    test_key=ready["preview_test_key"],
+                    test_key=test_key,
                 )
                 assert w_res.get("ok") and w_res["data"]["persisted"] is True, f"write_db5_marker failed: {w_res}"
 
@@ -518,7 +520,7 @@ def verify_single_target(
                 rel_pg = http_json(
                     f"{web_url}bridge/queue-cmd",
                     {"cmd_type": "reload_page", "payload": {}},
-                    test_key=ready["preview_test_key"],
+                    test_key=test_key,
                 )
                 assert rel_pg.get("ok"), f"reload_page failed: {rel_pg}"
 
@@ -588,8 +590,8 @@ def verify_single_target(
                 "node",
                 "tools/run-ts.mjs",
                 "tests/ts/run-runtime-suite.ts",
+                "--principal", "cli-dev",
                 "--endpoint", rpc_endpoint,
-                "--token", token,
                 "--framework", framework,
                 "--mode", "full",
                 "--platform", "web",
@@ -599,7 +601,7 @@ def verify_single_target(
                 "--replays", str(ts_replays),
                 "--smoke-json", json.dumps(smoke_payload),
                 "--out", str(out_json),
-            ])
+            ], env=control_env(token))
             summary = json.loads(out_json.read_text(encoding="utf-8"))
             summary["browser"] = browser
             summary["wasm_gpui_web"] = True

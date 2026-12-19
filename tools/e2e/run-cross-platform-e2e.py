@@ -12,6 +12,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from dev_credentials import control_env, session_token
+
 
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -20,11 +22,11 @@ def free_port() -> int:
 
 
 def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if lease_epoch is not None:
         cmd.extend(["--lease-epoch", str(lease_epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, text=True, timeout=20)
+    out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=20)
     return json.loads(out)
 
 
@@ -51,7 +53,7 @@ def run_single(
     env: dict,
 ) -> dict:
     port = free_port()
-    token = "local-dev-token"
+    token = session_token()
     scheme = "https" if tls else "http"
     endpoint = f"{scheme}://127.0.0.1:{port}"
     ready_target = (
@@ -74,7 +76,6 @@ def run_single(
         "--profile", profile,
         "--listen", f"127.0.0.1:{port}",
         "--data-dir", str(data_dir),
-        "--token", token,
     ]
     if tls:
         cmd.append("--tls")
@@ -86,7 +87,7 @@ def run_single(
     import collections
     import threading
     log_tail: collections.deque[str] = collections.deque(maxlen=80)
-    app_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    app_proc = subprocess.Popen(cmd, env=control_env(token, base=env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 
     def drain_stdout():
         assert app_proc.stdout is not None
@@ -125,7 +126,6 @@ def run_single(
             "tools/run-ts.mjs",
             "tests/ts/run-runtime-suite.ts",
             "--endpoint", endpoint,
-            "--token", token,
             "--framework", framework,
             "--mode", mode,
             "--platform", plat_id,
@@ -138,7 +138,7 @@ def run_single(
         if require_frame_capture and mode == "full":
             ts_cmd.append("--require-capture")
 
-        subprocess.check_call(ts_cmd, env=env)
+        subprocess.check_call(ts_cmd, env=control_env(token, base=env))
         return json.loads(out_json.read_text(encoding="utf-8"))
     finally:
         app_proc.terminate()
@@ -173,7 +173,7 @@ def main() -> int:
     app_bin = str(Path(args.app_bin or (target_dir / f"cavetto-dev-host{exe_suffix}")))
     cli_bin = str(Path(args.cli_bin or (target_dir / f"cavetto-dev{exe_suffix}")))
 
-    env = dict(os.environ)
+    env = control_env()
     xvfb = None
     if platform.system() == "Darwin":
         env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")

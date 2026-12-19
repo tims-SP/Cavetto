@@ -11,6 +11,11 @@ import uuid
 import subprocess
 from pathlib import Path
 
+if __package__:
+    from .dev_credentials import android_token, control_env, session_token
+else:
+    from dev_credentials import android_token, control_env, session_token
+
 PACKAGE = "app.cavetto.devhost"
 
 
@@ -285,17 +290,18 @@ class TestDevice:
             try:
                 self.execute("shell", "am", "start", "-S", "-n", PACKAGE + "/.CavettoDevActivity",
                              "--es", "framework", "foundation", "--es", "tls", "0")
+                self.token = android_token(self.tool, PACKAGE, "foundation", False)
                 yield "http://127.0.0.1:" + port
             finally:
                 self.execute("forward", "--remove", "tcp:" + port)
         else:
-            import os
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 listen = "127.0.0.1:" + str(sock.getsockname()[1])
-            env = dict(os.environ, SIMCTL_CHILD_CAVETTO_FRAMEWORK="foundation",
+            self.token = session_token()
+            env = dict(control_env(), SIMCTL_CHILD_CAVETTO_FRAMEWORK="foundation",
                        SIMCTL_CHILD_CAVETTO_LISTEN=listen, SIMCTL_CHILD_CAVETTO_TLS="0",
-                       SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN="local-dev-token")
+                       SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN=self.token)
             previous = getattr(self, "pid", None)
             # A newly created --ios-system simulator has no process to terminate.
             # On restarts and pre-existing simulators insist on a cold launch.
@@ -307,6 +313,8 @@ class TestDevice:
                 subprocess.run([*self.tool, "terminate", self.udid, PACKAGE], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 subprocess.run([*self.tool, "bootstatus", self.udid, "-b"], check=False, timeout=60)
                 time.sleep(2)
+                self.token = session_token()
+                env["SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN"] = self.token
                 launch = self.execute("launch", "--terminate-running-process", self.udid, PACKAGE, env=env)
             self.pid = simulator_pid(launch, PACKAGE)
             if previous == self.pid:

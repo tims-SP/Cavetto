@@ -14,6 +14,11 @@ import time
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .dev_credentials import control_env
+else:
+    from dev_credentials import control_env
+
 
 @contextmanager
 def running(command, **kwargs):
@@ -40,6 +45,7 @@ def until(check, timeout=10):
 
 
 def verify(args, env, root, browser=None, *, driver=None):
+    env = control_env(base=env)
     web_listen = "127.0.0.1:0"
     page = None
     device = None
@@ -82,12 +88,13 @@ def verify(args, env, root, browser=None, *, driver=None):
     blank_frames = {}
 
     def cli(*command):
-        options = (["--endpoint", endpoint, "--token", "local-dev-token"] if device
+        options = (["--endpoint", endpoint] if device
                    else ["--ready-file", ready])
         if epoch:
             options.extend(["--lease-epoch", str(epoch)])
         proc = subprocess.run([args.cli, *options, *command], text=True,
-                              capture_output=True, timeout=45 if command == ("app", "reload") else 30, env=env)
+                              capture_output=True, timeout=45 if command == ("app", "reload") else 30,
+                              env=control_env(device.token, base=env) if device else env)
         if proc.returncode:
             raise RuntimeError(f"{command}: {proc.stdout} {proc.stderr}")
         response = json.loads(proc.stdout)

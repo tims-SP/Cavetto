@@ -1,0 +1,79 @@
+"""Test-only runtime credentials. Never put them in argv, URLs, or evidence."""
+import json
+import os
+import re
+import secrets
+import subprocess
+import time
+
+
+def session_token() -> str:
+    return secrets.token_hex(32)
+
+
+def control_env(token: str | None = None, *, base=None) -> dict[str, str]:
+    """Keep discovery automatic unless this client must use a direct connection."""
+    env = dict(os.environ if base is None else base)
+    for prefix in ("", "SIMCTL_CHILD_"):
+        for name in ("RUNTIME_ENDPOINT", "RUNTIME_TOKEN", "OBSERVER_TOKEN"):
+            env.pop(f"{prefix}CAVETTO_DEV_{name}", None)
+    if token is not None:
+        if not re.fullmatch(r"[!-~]{1,1024}", token):
+            raise ValueError("Missing or invalid runtime control credential")
+        env["CAVETTO_DEV_RUNTIME_TOKEN"] = token
+    return env
+
+
+def android_token(adb, package: str, framework: str, tls: bool, *, timeout=45) -> str:
+    """Match the active debuggable process, its ready descriptor and its private key.
+
+    The forwarded port belongs to adb on the workstation. Only the in-app
+    loopback address is valid in the device's discovery files.
+    """
+    if package != "app.cavetto.devhost" or framework not in ("foundation", "solid", "uikit"):
+        raise ValueError("Unexpected Android test target")
+    endpoint = ("https" if tls else "http") + "://127.0.0.1:8787"
+    deadline = time.monotonic() + timeout
+
+    def shell(*args):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        try:
+            result = subprocess.run([*adb, "shell", "-T", *args], env=control_env(),
+                                    timeout=min(5, left), capture_output=True)
+        except subprocess.TimeoutExpired:
+            return None
+        if result.returncode or len(result.stdout) > 65536:
+            return None
+        return result.stdout.strip()
+
+    def record(path):
+        raw = shell("run-as", package, "cat", path)
+        try:
+            data = json.loads(raw) if raw else None
+        except (ValueError, RecursionError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    while time.monotonic() < deadline:
+        pid = shell("pidof", package)
+        if pid and re.fullmatch(rb"[1-9][0-9]{0,9}", pid):
+            prefix = f"files/cavetto-dev-data-{framework}/targets/target-{int(pid)}"
+            ready = record(prefix + ".json")
+            if (ready and ready.get("schema") == "cavetto-runtime-ready/v1"
+                    and ready.get("tls") is tls and ready.get("rpc_endpoint") == endpoint
+                    and type(ready.get("pid")) is int and ready["pid"] == int(pid)):
+                key = record(prefix + ".key")
+                if (key and key.get("schema") == "cavetto-local-control/v1"
+                        and type(key.get("pid")) is int and key["pid"] == int(pid)
+                        and key.get("rpc_endpoint") == endpoint
+                        and all(isinstance(key.get(name), str) and key[name].strip()
+                                and key[name] == ready.get(name)
+                                for name in ("session_id", "runtime_process_instance_id"))
+                        and isinstance(key.get("token"), str)
+                        and re.fullmatch(r"[!-~]{32,1024}", key["token"])
+                        and shell("pidof", package) == pid):
+                    return key["token"]
+        time.sleep(0.2)
+    raise TimeoutError("No matching private Android control session. Use a debuggable test APK with adb run-as.")

@@ -12,7 +12,6 @@ Thin platform launcher responsible for:
 
 import argparse
 import json
-import os
 import platform
 import re
 import subprocess
@@ -24,22 +23,24 @@ import ssl
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from dev_credentials import control_env, session_token
+
 
 def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if epoch is not None:
         cmd.extend(["--lease-epoch", str(epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, text=True, stderr=subprocess.PIPE, timeout=25)
+    out = subprocess.check_output(cmd, env=control_env(token), text=True, stderr=subprocess.PIPE, timeout=25)
     return json.loads(out)
 
 
 def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if epoch is not None:
         cmd.extend(["--lease-epoch", str(epoch)])
     cmd.extend(args)
-    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=25)
+    proc = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
     raw = (proc.stdout or proc.stderr or "{}").strip()
     return json.loads(raw)
 
@@ -87,7 +88,7 @@ def run_single(
     work_dir = Path(tempfile.mkdtemp(prefix=f"cavetto-xvfb-{framework}-{mode}-"))
     display_num = next(n for n in range(98, 125) if not Path(f"/tmp/.X{n}-lock").exists())
     display = f":{display_num}"
-    env = os.environ.copy()
+    env = control_env()
     env["DISPLAY"] = display
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["MESA_GL_VERSION_OVERRIDE"] = "3.3"
@@ -103,6 +104,7 @@ def run_single(
     time.sleep(0.8)
 
     app_fw = "solid" if framework in ("uikit", "redux") else framework
+    token = session_token()
     app_cmd = [
         app_bin,
         "--bundle", bundle,
@@ -110,14 +112,13 @@ def run_single(
         "--profile", profile,
         "--listen", "127.0.0.1:0",
         "--data-dir", str(work_dir / "data"),
-        "--token", "local-dev-token",
     ]
     if tls:
         app_cmd.append("--tls")
 
     app_proc = subprocess.Popen(
         app_cmd,
-        env=env,
+        env=control_env(token, base=env),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -141,7 +142,6 @@ def run_single(
             raise TimeoutError("Timed out waiting for CAVETTO_DEV_HOST_READY")
 
         endpoint = ready_info["endpoint"]
-        token = "local-dev-token"
         arch = platform.machine()
         smoke_info: dict = {}
 
@@ -404,10 +404,10 @@ def run_single(
                     "node",
                     "tools/run-ts.mjs",
                     "tests/ts/run-live-intervention-and-replay-e2e.ts",
+                    "--principal", "cli-dev",
                     "--endpoint", endpoint,
-                    "--token", token,
                     "--bundle", bundle,
-                ], env=env)
+                ], env=control_env(token, base=env))
                 acq_post = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
                 epoch = acq_post["data"]["lease_epoch"]
 
@@ -426,8 +426,8 @@ def run_single(
             "node",
             "tools/run-ts.mjs",
             "tests/ts/run-runtime-suite.ts",
+            "--principal", "cli-dev",
             "--endpoint", endpoint,
-            "--token", token,
             "--framework", framework,
             "--mode", mode,
             "--platform", "linux",
@@ -439,7 +439,7 @@ def run_single(
         ]
         if mode == "full":
             ts_cmd.extend(["--require-capture", "--smoke-json", json.dumps(smoke_info)])
-        subprocess.check_call(ts_cmd, env=env)
+        subprocess.check_call(ts_cmd, env=control_env(token, base=env))
         summary = json.loads(out_json.read_text(encoding="utf-8"))
         print(f"XVFB_E2E_PASS:{json.dumps(summary)}")
         return summary

@@ -11,29 +11,29 @@ Verifies on Android 35 AVD (`x86_64` + optional `arm64-v8a` NDK build):
 """
 
 import argparse
+from contextlib import contextmanager
+import hashlib
 import json
 import os
+import re
 import shutil
-import socket
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 from PIL import Image, ImageStat
 
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+from dev_credentials import android_token, control_env
+from foundation_mobile import PACKAGE
 
 
 def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if epoch is not None:
         cmd.extend(["--lease-epoch", str(epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, text=True, timeout=25)
+    out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=25)
     return json.loads(out)
 
 
@@ -43,7 +43,73 @@ def check_png_non_blank(png_path: Path) -> dict:
     max_stddev = round(max(stat.stddev), 2)
     assert im.size[0] >= 400 and im.size[1] >= 600, f"Unexpected Android screenshot size {im.size}"
     assert max_stddev > 1.0, f"Android screenshot appears blank (stddev={max_stddev})"
-    return {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev}
+    return {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev,
+            "sha256": hashlib.sha256(png_path.read_bytes()).hexdigest()}
+
+
+def native_library(apk: Path, abi: str) -> str:
+    """The Gradle wrappers used for release smoke and adb run-as must use the same Rust library."""
+    with zipfile.ZipFile(apk) as archive:
+        name = f"lib/{abi}/libcavetto_dev_host_android.so"
+        if archive.namelist().count(name) != 1 or not archive.getinfo(name).file_size:
+            raise ValueError(f"Expected one {abi} Dev Host library in {apk}")
+        with archive.open(name) as source:
+            digest = hashlib.sha256()
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+            return digest.hexdigest()
+
+
+@contextmanager
+def fresh_install(apk: Path, abi: str):
+    # Never uninstall an existing package to make a test pass.
+    shell = ["adb", "shell"]
+    if subprocess.check_output([*shell, "getprop", "ro.kernel.qemu"]).strip() != b"1":
+        raise RuntimeError("Use a fresh Android test emulator")
+    if PACKAGE in subprocess.check_output([*shell, "pm", "list", "packages", PACKAGE], text=True):
+        raise RuntimeError("Expected a fresh AVD without an existing Cavetto installation")
+    subprocess.check_call(["adb", "install", "--abi", abi, str(apk)])
+    try:
+        yield
+    finally:
+        subprocess.check_call(["adb", "uninstall", PACKAGE])
+
+
+def android_pid() -> str:
+    pid = subprocess.check_output(["adb", "shell", "pidof", PACKAGE], text=True, timeout=10).strip()
+    if not re.fullmatch(r"[1-9][0-9]*", pid):
+        raise RuntimeError("Expected one Dev Host process on the emulator")
+    return pid
+
+
+def wait_for_drawing(pid: str) -> None:
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        logs = subprocess.check_output(["adb", "logcat", "-d", f"--pid={pid}"], timeout=10)
+        if b"cavetto_gpui_android: draw ok=true" in logs:
+            window = subprocess.check_output(["adb", "shell", "dumpsys", "window"], text=True, timeout=10)
+            if any("mCurrentFocus" in line and PACKAGE + "/" in line for line in window.splitlines()):
+                if android_pid() != pid:
+                    raise RuntimeError("Dev Host restarted before the screenshot")
+                return
+        time.sleep(0.25)
+    raise TimeoutError("No confirmed GPUI draw and focused Android window")
+
+
+def release_smoke(framework: str, out_dir: Path, library: str) -> dict:
+    """No debug privilege, private key access, or runtime control for the release APK."""
+    check = subprocess.run(["adb", "shell", "run-as", PACKAGE, "id"], capture_output=True, timeout=10)
+    if not check.returncode or b"not debuggable" not in (check.stdout + check.stderr).lower():
+        raise RuntimeError("Expected run-as to reject the non-debuggable release APK")
+    subprocess.check_call(["adb", "shell", "am", "start", "-S", "-W", "-n", PACKAGE + "/.CavettoDevActivity",
+                           "--es", "framework", framework, "--es", "tls", "0"], timeout=60)
+    pid = android_pid()
+    wait_for_drawing(pid)
+    png = out_dir / f"android-release-{framework}.png"
+    with png.open("wb") as image:
+        subprocess.check_call(["adb", "exec-out", "screencap", "-p"], stdout=image, timeout=10)
+    return {"apk_variant": "release", "library_sha256": library, "pid": int(pid),
+            "draw": True, "focused": True, "run_as_denied": True, "screenshot": check_png_non_blank(png)}
 
 
 def run_framework(
@@ -58,25 +124,18 @@ def run_framework(
     out_dir: Path,
     suite_dir: Path,
     engine: str,
+    library: str,
+    release: dict | None,
 ) -> dict:
-    host_port = free_port()
-    token = "local-dev-token"
+    ready_target = "tab-overlays-btn" if framework == "uikit" else "save-settings-btn"
+    subprocess.check_call(["adb", "shell", "am", "force-stop", pkg_id])
+    host_port = int(subprocess.check_output(["adb", "forward", "tcp:0", "tcp:8787"]))
     scheme = "https" if tls else "http"
     endpoint = f"{scheme}://127.0.0.1:{host_port}"
-    ready_target = "tab-overlays-btn" if framework == "uikit" else "save-settings-btn"
-
-    subprocess.run(["adb", "shell", "am", "force-stop", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["adb", "forward", "--remove", f"tcp:{host_port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.check_call(["adb", "forward", f"tcp:{host_port}", "tcp:8787"])
-    subprocess.check_call(["adb", "logcat", "-c"])
 
     log_path = out_dir / f"android-{framework}.log"
     log_fh = open(log_path, "w", encoding="utf-8")
-    log_proc = subprocess.Popen(
-        ["adb", "logcat", "-b", "main,crash", "-v", "threadtime"],
-        stdout=log_fh,
-        stderr=subprocess.STDOUT,
-    )
+    log_proc = None
     try:
         subprocess.check_call([
             "adb",
@@ -94,6 +153,12 @@ def run_framework(
             "1" if tls else "0",
         ])
 
+        pid = android_pid()
+        log_proc = subprocess.Popen(
+            ["adb", "logcat", f"--pid={pid}", "-b", "main,crash", "-v", "threadtime"],
+            stdout=log_fh, stderr=subprocess.STDOUT,
+        )
+        token = android_token(["adb"], pkg_id, framework, tls)
         ready = False
         for _ in range(180):
             try:
@@ -131,18 +196,7 @@ def run_framework(
             time.sleep(0.15)
         assert bounds is not None, f"Timed out waiting for GPUI Android prepaint bounds on '{tap_target}'"
 
-        for _ in range(120):
-            log_fh.flush()
-            log_txt = log_path.read_text(encoding="utf-8", errors="ignore")
-            if "cavetto_gpui_android: draw ok=true" in log_txt:
-                focus_out = subprocess.check_output(
-                    ["adb", "shell", "dumpsys", "window", "displays"],
-                    text=True,
-                    stderr=subprocess.DEVNULL,
-                )
-                if f"{pkg_id}/{pkg_id}{activity}" in focus_out or pkg_id in focus_out:
-                    break
-            time.sleep(0.25)
+        wait_for_drawing(pid)
 
         png_path = out_dir / f"android-{framework}.png"
         with open(png_path, "wb") as pf:
@@ -219,14 +273,15 @@ def run_framework(
             _ = check_png_non_blank(comp_png)
             run_cli(cli_bin, endpoint, token, epoch, "reload")
 
-        smoke_info = {"real_input_tap": [tap_x, tap_y], "screenshot": png_stats}
+        smoke_info = {"real_input_tap": [tap_x, tap_y], "screenshot": png_stats,
+                      "apk_variant": "debug", "library_sha256": library, "release_smoke": release}
         out_json = suite_dir / f"android-{abi}-{framework}-full.json"
         subprocess.check_call([
             "node",
             "tools/run-ts.mjs",
             "tests/ts/run-runtime-suite.ts",
+            "--principal", "cli-dev",
             "--endpoint", endpoint,
-            "--token", token,
             "--framework", framework,
             "--mode", "full",
             "--platform", "android",
@@ -236,16 +291,18 @@ def run_framework(
             "--replays", str(replays if framework != "uikit" else 0),
             "--smoke-json", json.dumps(smoke_info),
             "--out", str(out_json),
-        ])
+        ], env=control_env(token))
         return json.loads(out_json.read_text(encoding="utf-8"))
     finally:
         subprocess.run(["adb", "shell", "am", "force-stop", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["adb", "forward", "--remove", f"tcp:{host_port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        log_proc.terminate()
-        try:
-            log_proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            log_proc.kill()
+        if log_proc is not None:
+            log_proc.terminate()
+            try:
+                log_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                log_proc.kill()
+                log_proc.wait()
         log_fh.close()
 
 
@@ -261,7 +318,8 @@ def main() -> int:
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
-    ap.add_argument("--apk", default=None, help="Prebuilt APK path (skips cargo-ndk/gradle build if supplied)")
+    ap.add_argument("--apk", type=Path, help="Prebuilt Gradle debug APK for adb run-as, with the chosen Rust profile")
+    ap.add_argument("--release-apk", type=Path, help="Additional non-debuggable APK for release launch and drawing")
     ap.add_argument("--build-only", action="store_true", help="Only build APK and exit before adb install/E2E")
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--out-dir", default="results/android-e2e")
@@ -280,13 +338,18 @@ def main() -> int:
     suite_dir.mkdir(parents=True, exist_ok=True)
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
-    apk_path = Path(args.apk) if args.apk else None
+    apk_path = args.apk
+    release_apk = args.release_apk
+    if release_apk and (not apk_path or args.framework == "foundation"):
+        ap.error("--release-apk requires --apk and a standard runtime suite")
+    if args.all and args.profile == "release" and apk_path and not release_apk:
+        ap.error("A release run of --all requires both --release-apk and --apk")
     if apk_path is None:
         bundle_env = subprocess.check_output(
             ["python3", "tools/build_mobile_bundles.py", "--out-dir", "target/dev-sm-bundles"],
             text=True,
         )
-        build_env = os.environ.copy()
+        build_env = control_env()
         for line in bundle_env.splitlines():
             if "=" in line:
                 k, v = line.split("=", 1)
@@ -316,25 +379,27 @@ def main() -> int:
             cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
             shutil.copy2(cpp_shared, jni_libs / a / "libc++_shared.so")
 
-        # The product test reads back the exact saved bytes with adb run-as.
-        variant = "debug" if args.framework == "foundation" else "release"
-        task = ":app:assemble" + variant.capitalize()
-        gradle_bin = shutil.which("gradle")
-        if gradle_bin:
-            subprocess.check_call([gradle_bin, task, "--no-daemon"], cwd=android_proj, env=build_env)
-        else:
-            gradlew = android_proj / "gradlew"
-            subprocess.check_call([str(gradlew), task, "--no-daemon"], cwd=android_proj, env=build_env)
-        apk_path = android_proj / f"app/build/outputs/apk/{variant}/app-{variant}.apk"
+        # Use a single cargo-ndk product. Never add android:debuggable to a release APK.
+        tasks = [":app:assembleDebug"]
+        outputs = android_proj / "app/build/outputs/apk"
+        if args.framework != "foundation":
+            tasks.append(":app:assembleRelease")
+            release_apk = outputs / "release/app-release.apk"
+        gradle = shutil.which("gradle") or str((android_proj / "gradlew").resolve())
+        subprocess.check_call([gradle, *tasks, "--no-daemon"], cwd=android_proj, env=build_env)
+        apk_path = outputs / "debug/app-debug.apk"
 
-    assert apk_path.is_file(), f"Missing APK at {apk_path}"
+    library = native_library(apk_path, args.abi)
+    if release_apk and native_library(release_apk, args.abi) != library:
+        raise RuntimeError("Debug and release APKs contain different Dev Host libraries")
     if args.build_only:
-        print(f"ANDROID_INTERACTIVE_APK_BUILT:{apk_path}:bytes={apk_path.stat().st_size}")
+        for variant, path in (("debug", apk_path), ("release", release_apk)):
+            if path:
+                print(f"ANDROID_INTERACTIVE_APK_BUILT:{variant}:{path}:bytes={path.stat().st_size}")
         return 0
     if args.framework == "foundation":
         serial = subprocess.check_output(["adb", "get-serialno"], text=True).strip()
         if args.android_system:
-            from foundation_mobile import PACKAGE
             adb = ["adb", "-s", serial, "shell"]
             if subprocess.check_output([*adb, "getprop", "ro.kernel.qemu"]).strip() != b"1":
                 ap.error("--android-system requires a test emulator")
@@ -346,16 +411,21 @@ def main() -> int:
             "--cli", cli_bin, "--motion", "--out", str(out_dir / "foundation"),
             *(["--android-system", "--task"] if args.android_system else []),
         ])
-    pkg_id = "app.cavetto.devhost"
-    activity = ".CavettoDevActivity"
-    subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.check_call(["adb", "install", "--abi", args.abi, str(apk_path)])
-
+    # Pin all commands, including teardown, to the same emulator.
+    os.environ["ANDROID_SERIAL"] = subprocess.check_output(["adb", "get-serialno"], text=True).strip()
     frameworks = ("solid", "uikit") if args.all else (args.framework,)
-    for fw in frameworks:
-        rep = args.replays if fw == "solid" else 3
-        res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir, "spidermonkey")
-        print("ANDROID_E2E_PASS:" + json.dumps(res))
+    release = {}
+    if release_apk:
+        with fresh_install(release_apk, args.abi):
+            for fw in frameworks:
+                release[fw] = release_smoke(fw, out_dir, library)
+                print("ANDROID_RELEASE_SMOKE_PASS:" + json.dumps(release[fw]))
+    with fresh_install(apk_path, args.abi):
+        for fw in frameworks:
+            rep = args.replays if fw == "solid" else 3
+            res = run_framework(cli_bin, PACKAGE, ".CavettoDevActivity", fw, args.abi, args.tls, rep,
+                                args.steps, out_dir, suite_dir, "spidermonkey", library, release.get(fw))
+            print("ANDROID_E2E_PASS:" + json.dumps(res))
     return 0
 
 
