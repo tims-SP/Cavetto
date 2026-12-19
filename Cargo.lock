@@ -1143,6 +1143,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "uuid",
  "web-time",
 ]

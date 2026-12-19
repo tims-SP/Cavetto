@@ -18,6 +18,7 @@ default = []
 headless-capture = ["gpui/test-support", "gpui_wgpu/test-support", "dep:gpui_wgpu", "dep:image"]
 
 [dependencies]
+unicode-segmentation = "1"
 async-channel = "2"
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 cavetto-motion = { path = "../cavetto-motion" }
