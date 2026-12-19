@@ -51,7 +51,7 @@ Reuse the [Host permission engine](../specs/capability-and-platform.md) and [app
 | Skin reads a file, uses location or makes a network request itself | Apply ordinary App capabilities to the Skin's identity, including applicable OS checks. |
 | Skin removes a panel | Invalidate that mount and its event delivery. Independent grants and provider-owned Tasks retain their own lifetimes. |
 
-Derive the caller from the Runtime context. A caller-supplied identifier, synthetic input or reference to a placement cannot impersonate the provider or establish user intent. Validate declared outputs as well as inputs. Keep private view contents out of production Skin inspection, snapshots and event streams. Trusted development inspection remains a separate path.
+Derive the caller from the Runtime context. A caller-supplied identifier, synthetic input or reference to a placement cannot impersonate the provider or establish user intent. Validate declared outputs as well as inputs. Keep private view contents out of Skin inspection, snapshots and event streams. Authorized debugger inspection remains a separate path.
 
 The permission implementation at main revision caa65ac stores grants by capability within an engine. The development Host opens a grants file within its data directory. Before sharing an engine or directory between Apps, demonstrate subject isolation using separate stores or subject-aware keys. Bind prompts, outstanding handles, audit events and revocation to the correct owner and live generation. Reject stale replies. Never silently assign an ambiguous legacy grant to all Apps.
 

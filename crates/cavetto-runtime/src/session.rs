@@ -8,13 +8,7 @@ use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LeaseRole {
-    Observer = 0,
-    Controller = 1,
-    Owner = 2,
-}
+pub use cavetto_control::{default_ready_dir, is_pid_alive, LeaseRole, RuntimeReadyDescriptor};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionState {
@@ -192,50 +186,26 @@ impl SessionState {
         self.generation_id = format!("gen-{}", self.generation_num);
         (old, self.generation_id.clone())
     }
-}
 
-/// Published by `cavetto-dev-host` / `cavetto-web-bridge` on startup so `cavetto-dev` CLI
-/// and external agents discover the actual bound RPC endpoint and Preview URL without guessing ports.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RuntimeReadyDescriptor {
-    pub schema: String,
-    pub rpc_endpoint: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_url: Option<String>,
-    pub runtime_process_instance_id: String,
-    pub session_id: String,
-    pub target_environment_id: String,
-    pub app_id: String,
-    pub generation_id: String,
-    #[serde(default)]
-    pub engine: String,
-    pub framework: String,
-    pub build_profile: String,
-    pub tls: bool,
-    pub pid: u32,
-    pub written_at_utc: String,
-}
-
-impl RuntimeReadyDescriptor {
-    pub fn from_session(
-        session: &SessionState,
+    /// Snapshot the identity of the running target for CLI, MCP and Preview.
+    pub fn ready_descriptor(
+        &self,
         engine: &str,
         rpc_endpoint: impl Into<String>,
-        preview_url: Option<String>,
         tls: bool,
-    ) -> Self {
-        Self {
+    ) -> RuntimeReadyDescriptor {
+        RuntimeReadyDescriptor {
             schema: "cavetto-runtime-ready/v1".to_string(),
             rpc_endpoint: rpc_endpoint.into(),
-            preview_url,
-            runtime_process_instance_id: session.runtime_process_instance_id.clone(),
-            session_id: session.session_id.clone(),
-            target_environment_id: session.target_environment_id.clone(),
-            app_id: session.app_id.clone(),
-            generation_id: session.generation_id.clone(),
+            preview_url: self.preview_url.clone(),
+            runtime_process_instance_id: self.runtime_process_instance_id.clone(),
+            session_id: self.session_id.clone(),
+            target_environment_id: self.target_environment_id.clone(),
+            app_id: self.app_id.clone(),
+            generation_id: self.generation_id.clone(),
             engine: engine.to_string(),
-            framework: session.framework.clone(),
-            build_profile: session.build_profile.clone(),
+            framework: self.framework.clone(),
+            build_profile: self.build_profile.clone(),
             tls,
             pid: std::process::id(),
             written_at_utc: Utc::now().to_rfc3339(),
@@ -243,20 +213,11 @@ impl RuntimeReadyDescriptor {
     }
 }
 
-pub fn default_ready_dir() -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return std::path::PathBuf::from(dir).join("cavetto").join("targets");
-        }
-    }
-    std::env::temp_dir().join("cavetto-targets")
-}
-
 pub fn write_ready_descriptor(
     desc: &RuntimeReadyDescriptor,
     explicit_ready_file: Option<&std::path::Path>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
-    let payload = serde_json::to_string_pretty(desc).map_err(|e| e.to_string())?;
+    let payload = serde_json::to_string_pretty(&desc.connection_info()).map_err(|e| e.to_string())?;
     let mut written = Vec::new();
 
     let dir = default_ready_dir();
@@ -278,40 +239,9 @@ pub fn write_ready_descriptor(
     Ok(written)
 }
 
-pub fn is_pid_alive(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        pid > 0
-    }
-}
-
+/// Retain the Runtime discovery API for existing in-process consumers.
 pub fn discover_ready_targets(dir: Option<&std::path::Path>) -> Vec<RuntimeReadyDescriptor> {
-    let target_dir = dir.map(std::path::Path::to_path_buf).unwrap_or_else(default_ready_dir);
-    let Ok(entries) = std::fs::read_dir(&target_dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(desc) = serde_json::from_str::<RuntimeReadyDescriptor>(&raw) {
-                if is_pid_alive(desc.pid) {
-                    out.push(desc);
-                } else {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
-        }
-    }
-    out.sort_by(|a, b| b.written_at_utc.cmp(&a.written_at_utc));
-    out
+    cavetto_control::discover_ready_targets(dir.unwrap_or(&default_ready_dir()), false)
 }
 
 #[cfg(test)]
@@ -323,7 +253,7 @@ mod ready_tests {
         let dir = tempfile::TempDir::new().unwrap();
         let mut s = SessionState::new("cavetto", "web-wasm32", "dist/uikit.js", "solid", "debug");
         s.preview_url = Some("http://127.0.0.1:41000/".into());
-        let desc = RuntimeReadyDescriptor::from_session(&s, "spidermonkey", "http://127.0.0.1:41001", s.preview_url.clone(), false);
+        let desc = s.ready_descriptor("spidermonkey", "http://127.0.0.1:41001", false);
         let p = dir.path().join("target-self.json");
         std::fs::write(&p, serde_json::to_string_pretty(&desc).unwrap()).unwrap();
         let found = discover_ready_targets(Some(dir.path()));

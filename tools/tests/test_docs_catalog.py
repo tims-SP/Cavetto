@@ -514,8 +514,8 @@ class TestDocsCatalog(unittest.TestCase):
             policy["layers"]["L6-prod-composition"]["allowed_internal_layers"].append("L5-devtools")
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
             manifest = tmp_root / "crates" / "cavetto-foundation-host" / "Cargo.toml"
-            self._insert_dep(manifest, 'cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }')
-            with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-runtime via cavetto-foundation-host -> cavetto-dev-runtime \[linux-x86_64\]"):
+            self._insert_dep(manifest, 'cavetto-dev-mcp = { path = "../cavetto-dev-mcp" }')
+            with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-mcp via cavetto-foundation-host -> cavetto-dev-mcp \[linux-x86_64\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_gpui_wildcard_external_dependency(self):
@@ -617,6 +617,19 @@ class TestDocsCatalog(unittest.TestCase):
             stray.write_text("export const x = 1;\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: scratch/loose\.js"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_web_preview_bindings_do_not_exempt_other_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = self._copy_arch_fixture(root)
+            pkg = root / "pkg"
+            pkg.mkdir(exist_ok=True)
+            for suffix in (".js", ".d.ts", "_bg.wasm.d.ts"):
+                (pkg / f"cavetto_gpui_web_host{suffix}").touch()
+            docs_catalog.validate_architecture_policy(root, catalog)
+            (pkg / "loose.js").touch()
+            with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: pkg/loose\.js"):
+                docs_catalog.validate_architecture_policy(root, catalog)
 
     def test_arch_policy_rejects_js_public_entry_bypass(self):
         with tempfile.TemporaryDirectory() as tmp:

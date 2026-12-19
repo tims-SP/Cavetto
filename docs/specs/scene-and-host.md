@@ -7,7 +7,7 @@
 - **分层归属**：`cavetto-scene-mutation`（L1 协议与事务型 Scene 图）、`cavetto-gpui-host-renderer`（L4 [GPUI](gpui-backend.md) 宿主渲染器）、`shared/scene.js` + `renderers/solid.ts`（L3 JS 侧适配器）。
 - **必须联检的邻居**：
   - 改 `Mutation` / 节点属性 / [`HostEvent`](../../crates/cavetto-scene-mutation/src/contract.rs::EventPhase) → 必须联检 [Runtime & Core](runtime-and-core.md)（[`makeNode`](../../shared/scene.js#makeNode) / JS listener 生命周期）与 [Motion 规范](motion.md)（属性通道混合）。
-  - 改几何投影、语义查询或快照格式 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（[`ObserveOptions`](../../crates/cavetto-dev-runtime/src/lib.rs::ObserveOptions) / [`QueryCriteria`](../../crates/cavetto-dev-runtime/src/lib.rs::QueryCriteria)）与 [`schemas/gcp/0.1/`](../../schemas/gcp/0.1/snapshot.schema.json)。
+  - 改几何投影、语义查询或快照格式 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（[`ObserveOptions`](../../crates/cavetto-runtime/src/lib.rs::ObserveOptions) / [`QueryCriteria`](../../crates/cavetto-runtime/src/lib.rs::QueryCriteria)）与 [`schemas/gcp/0.1/`](../../schemas/gcp/0.1/snapshot.schema.json)。
   - 改图层合成/2D 变换/模糊效果 → 必须联检 [GPUI 后端规范](gpui-backend.md)。
 - **核心代码符号**：[`Mutation`](../../crates/cavetto-scene-mutation/src/lib.rs::Mutation)、[`Scene`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene)、[`NodeCategory`](../../crates/cavetto-scene-mutation/src/contract.rs::NodeCategory)、[`InteractionState`](../../crates/cavetto-scene-mutation/src/contract.rs::InteractionState)、[`EventPhase`](../../crates/cavetto-scene-mutation/src/contract.rs::EventPhase)、[`RootHostView`](../../crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView)、[`HostStateTable`](../../crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable)、[`element.schema.json`](../../schemas/gcp/0.1/element.schema.json#/$defs/bounds)、[`event.schema.json`](../../schemas/gcp/0.1/event.schema.json#/properties/type)、[`snapshot.schema.json`](../../schemas/gcp/0.1/snapshot.schema.json#/properties/revision)。
 
@@ -34,4 +34,4 @@
 
 - **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。`HostRenderer` 只能公布真实经过 GPUI layout/prepaint 计算的节点边界；未参与布局的节点不得编造坐标。
 - **Revision 过期保护**：在 `revision N` 解析的定位器不得盲目复用于 `N+1`；过期或歧义查询（多节点命中）必须显式报错，不得静默挑第一个。
-- **与 [Dev Runtime](dev-runtime-control-plane.md) 的边界（`CTR-GCP-0.1`）**：DevTools 通过 [`HostDriver`](../../crates/cavetto-dev-runtime/src/protocol.rs::HostDriver) 观测真实 GPUI 渲染快照与真实窗口输入结果，区分「已分发（dispatched）」「已提交（committed）」与「已绘制（rendered）」，不建立平行影子渲染树。
+- **与 [Dev Runtime](dev-runtime-control-plane.md) 的边界（`CTR-GCP-0.1`）**：DevTools 通过 [`HostDriver`](../../crates/cavetto-runtime/src/protocol.rs::HostDriver) 观测真实 GPUI 渲染快照与真实窗口输入结果，区分「已分发（dispatched）」「已提交（committed）」与「已绘制（rendered）」，不建立平行影子渲染树。

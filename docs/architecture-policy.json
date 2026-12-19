@@ -23,8 +23,8 @@
     },
     {
       "id": "I4",
-      "title": "单一 Dev Runtime 与开发/生产组装隔离",
-      "summary": "全仓只有一套 Dev Runtime 观察真实宿主；L5 开发工具与开发权限不得进入生产或基准组装。",
+      "title": "本体持有运行时",
+      "summary": "每个宿主实例仅有一个 CavettoRuntime，观察、控制和调试独立于工具连接的生命周期。",
       "source": "AGENTS.md#项目方向"
     },
     {
@@ -75,7 +75,7 @@
     "L3-core": {
       "order": 3,
       "label": "L3 应用协调",
-      "description": "应用身份、生命周期、代次执行、资源租约、跨应用交换与三空间存储容器；不耦合引擎或 UI 后端。",
+      "description": "应用身份、生命周期、代次执行、资源租约、跨应用交换、存储与宿主会话。运行时负责观察、控制、调试与操作授权。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
@@ -99,8 +99,8 @@
     },
     "L5-devtools": {
       "order": 5,
-      "label": "L5 开发工具与测试控制",
-      "description": "DevRuntimeCore、MCP、CLI、Test SDK 与框架开发期适配；仅允许进入开发组装，禁止进入生产或基准组装。",
+      "label": "L5 工具接入",
+      "description": "MCP、CLI、Test SDK 与框架适配。接入端不持有应用会话。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
@@ -114,8 +114,8 @@
     },
     "L6-prod-composition": {
       "order": 6,
-      "label": "L6 生产组装入口",
-      "description": "生产宿主与多应用 Shell/Web 宿主组装根，负责接线 Core 与 L4 适配器；严禁引入 L5 开发工具。",
+      "label": "L6 组装入口",
+      "description": "多应用工作区和 Web 宿主。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
@@ -127,8 +127,8 @@
     },
     "L6-dev-composition": {
       "order": 6,
-      "label": "L6 开发组装入口",
-      "description": "桌面、iOS、Android 开发宿主入口，接线 L4 适配器与 L5 开发工具。",
+      "label": "L6 组装入口",
+      "description": "桌面、iOS、Android 宿主与示例。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
@@ -143,8 +143,8 @@
     },
     "L6-bench-composition": {
       "order": 6,
-      "label": "L6 基准组装入口",
-      "description": "纯 Release 性能基准宿主，仅接线 L4 与 Core/Scene，严禁引入 L5 开发开销。",
+      "label": "L6 组装入口",
+      "description": "性能测量入口。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
@@ -207,6 +207,18 @@
     "shared"
   ],
   "js_scan_exempt": [
+    {
+      "prefix": "pkg/cavetto_gpui_web_host.js",
+      "reason": "Web Preview 由 wasm-bindgen 生成的宿主绑定，随 WASM 接口校验"
+    },
+    {
+      "prefix": "pkg/cavetto_gpui_web_host.d.ts",
+      "reason": "Web Preview 由 wasm-bindgen 生成的宿主绑定，随 WASM 接口校验"
+    },
+    {
+      "prefix": "pkg/cavetto_gpui_web_host_bg.wasm.d.ts",
+      "reason": "Web Preview 由 wasm-bindgen 生成的宿主绑定，随 WASM 接口校验"
+    },
     {
       "prefix": "tools/",
       "reason": "构建、验证与代码生成工具脚本，不属于应用/库 JS 单元"

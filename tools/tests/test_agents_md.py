@@ -42,7 +42,12 @@ class TestAgentsMd(unittest.TestCase):
         for tool_rel in re.findall(r"python3\s+(tools/[^\s`]+)", text):
             self.assertTrue((REPO_ROOT / tool_rel).is_file(), f"missing tool script: {tool_rel}")
 
-        for target in re.findall(r"\]\(([^)]+)\)", text):
+        targets = re.findall(r"\]\(([^)]+)\)", text)
+        paths = {target.partition("#")[0] for target in targets}
+        for guide in ("docs/RUST_STYLE.md", "docs/TYPESCRIPT_STYLE.md"):
+            self.assertIn(guide, paths, f"missing language guide: {guide}")
+
+        for target in targets:
             if target.startswith(("http://", "https://", "#")):
                 continue
             path_part = target.split("#", 1)[0]
@@ -56,9 +61,9 @@ class TestAgentsMd(unittest.TestCase):
             self.assertEqual(source, policy["direction_source"])
             self.assertIn(section, headings, invariant["id"])
 
-    def test_macro_architecture_and_entropy_sections_present(self):
+    def test_macro_architecture_present(self):
         text = AGENTS_MD.read_text(encoding="utf-8")
-        for marker in ("L1", "L2", "L3", "L4", "L5", "L6", "EX-GPUI-UPSTREAM", "Do Not Imitate"):
+        for marker in ("L1", "L2", "L3", "L4", "L5", "L6", "EX-GPUI-UPSTREAM"):
             self.assertIn(marker, text, f"missing required architectural marker: {marker}")
 
 

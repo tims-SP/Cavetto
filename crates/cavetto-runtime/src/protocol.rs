@@ -7,21 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RuntimeRequest {
-    pub request_id: String,
-    #[serde(default = "default_principal")]
-    pub principal_id: String,
-    #[serde(default)]
-    pub lease_epoch: Option<u64>,
-    pub method: String,
-    #[serde(default)]
-    pub params: Value,
-}
-
-fn default_principal() -> String {
-    "local-dev".to_string()
-}
+pub use cavetto_control::RuntimeRequest;
 
 pub use cavetto_scene_mutation::ui_backend::{
     UiInputAnchor as InputAnchor, UiInputRequest as HostInputRequest,

@@ -1,6 +1,6 @@
 # cavetto-foundation-host
 
-> 架构定位：`L6-prod-composition` · `DOM-ECO` · `CMP-FOUNDATION-APPS` · **多应用隔离、跨应用 Exchange 与可替换 Shell/Skin 组装宿主**
+> 架构定位：`L6` · `DOM-ECO` · `CMP-FOUNDATION-APPS` · **多应用隔离、跨应用 Exchange 与可替换 Shell/Skin 组装宿主**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 

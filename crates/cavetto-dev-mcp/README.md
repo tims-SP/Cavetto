@@ -1,14 +1,14 @@
 # cavetto-dev-mcp
 
-> 架构定位：`L5-devtools` · `DOM-IFC` · `CMP-CLI-MCP-SDK` · **面向 DevRuntimeCore 的本地 stdio 与远程 Streamable HTTP MCP 适配**
+> 架构定位：`L5` · `DOM-IFC` · `CMP-CLI-MCP-SDK` · **面向 CavettoRuntime 的本地 stdio 与远程 Streamable HTTP MCP 适配**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 
 ## 职责
-- 把 MCP 协议（P7 本地 stdio 与 RD3 远程 Streamable HTTP over HTTPS）适配到唯一的 Rust DevRuntimeCore，不另建调试器或控制引擎。
+- 把 MCP 协议（P7 本地 stdio 与 RD3 远程 Streamable HTTP over HTTPS）适配到唯一的 Rust CavettoRuntime，不另建调试器或控制引擎。
 
 ## 非职责与边界
-- 不持有独立的运行时/调试状态；不进入生产或基准组装；不直接暴露未授权主机能力。
+- 不持有独立的运行时/调试状态；不直接暴露未授权主机能力。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

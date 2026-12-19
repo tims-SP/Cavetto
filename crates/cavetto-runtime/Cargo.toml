@@ -1,19 +1,20 @@
 [package]
-name = "cavetto-dev-runtime"
+name = "cavetto-runtime"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [package.metadata.cavetto]
-layer = "L5-devtools"
+layer = "L3-core"
 owner_domain = "DOM-DEV"
 component = "CMP-AGENT-RUNTIME"
-role = "DevRuntimeCore：会话、调试、检查、干预、录制回放与覆盖率"
+role = "CavettoRuntime：会话、调试、检查、干预、录制回放与覆盖率"
 
 specs = ["docs/specs/dev-runtime-control-plane.md", "docs/specs/evidence-replay-and-testing.md"]
 contracts = ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2", "CTR-REMOTE-DEBUG", "CTR-LIVE-DEV-0.1", "CTR-INTERVENTION-0.1"]
 concepts = ["CON-DEV-RUNTIME", "CON-SESSION-LEASE", "CON-SCOPE-DEBUGGER", "CON-LIVE-INTERVENTION", "CON-REPLAY-COVERAGE"]
 [dependencies]
+cavetto-control = { path = "../cavetto-control" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
