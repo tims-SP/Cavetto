@@ -4,24 +4,18 @@
 Run from a workspace containing the Foundation bundles and a native Rune Host.
 The CLI locates painted controls. Every application action is a real X11 click.
 """
-import argparse
-from contextlib import contextmanager, suppress
 import hashlib
-import importlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 
 from PIL import Image, ImageChops
 
+from foundation_x11 import FoundationWindow, run_linux_check
 from media_scenario import check_preview, exercise_libraries, start_playlist, trim_playlist, verify_libraries
 from project_sdk import require, sha256, until
-from project_x11 import X11, desktop
-
-foundation = importlib.import_module("run-foundation-cli")
+from project_x11 import X11
 
 
 def seed(home):
@@ -42,83 +36,13 @@ def seed(home):
     return {p.name: sha256(p) for p in home.iterdir() if p.is_file()}
 
 
-class NativeMedia:
+class NativeMedia(FoundationWindow):
     def __init__(self, options, env, host, cli, storage):
-        self.options, self.env = options, env
-        self.host, self.cli, self.home = host, cli, storage
-        suffix = ".js" if options.profile == "release" else ".debug.js"
-        apps = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
-                "home", "images", "books", "video")
-        files = [options.host, options.cli, options.feed, *(Path("dist") / (app + suffix) for app in apps)]
-        self.report = {
-            "bundleProfile": options.profile, "display": "Xvfb", "input": "X11 XTEST",
-            "player": subprocess.check_output(["mpv", "--version"], text=True, env=env).splitlines()[0],
-            "inputs": {path.name: sha256(path) for path in files},
-            "captures": {}, "clicks": [], "exits": [], "frames": [],
-        }
-
-    @contextmanager
-    def session(self):
-        with self.host() as process:
-            self.window = X11(self.env, process.pid)
-            self.pid = process.pid
-            try:
-                engine = self.cli("engine", "--expect", "spidermonkey")
-                self.report.update(engine=engine["engine"], engineVersion=engine["engine_version"],
-                                   host=engine["execution_mode"])
-                yield
-                self.window.close()
-                code = process.wait(timeout=30)
-                require(code == 0, f"Unexpected desktop exit {code}")
-                self.report["exits"].append(code)
-            except Exception:
-                if process.poll() is None:
-                    with suppress(Exception):
-                        self.activate()
-                        self.snapshot("failure")
-                        self.window.close()
-                        process.wait(timeout=10)
-                raise
-
-    def activate(self):
-        self.window.command("windowactivate", "--sync", self.window.wid)
-        self.window.active()
-
-    def node(self, name, text="", minimum=0):
-        def painted():
-            data = self.cli("query", "--id", name)
-            items = data.get("matches", [])
-            if not data["boundsConsistent"] or len(items) != 1 or data["sceneRevision"] < minimum:
-                return None
-            if text not in items[0].get("name", ""):
-                return None
-            return items[0], data["sceneRevision"]
-        return until(painted, f"{name} containing {text!r}", timeout=45)
-
-    @staticmethod
-    def bounds(node):
-        box = node["bounds"]
-        require(box["coordinateSpace"] == "window-logical", "Unexpected coordinate space")
-        return tuple(round(box[field] * box["scaleFactor"]) for field in ("x", "y", "width", "height"))
-
-    def click(self, name, expected, text=""):
-        target, before = self.node(name)
-        x, y, width, height = self.bounds(target)
-        point = [x + width // 2, y + height // 2]
-        require(width > 0 and height > 0 and 0 < point[0] < self.options.width
-                and 0 < point[1] < self.options.height, f"{name} outside the visible desktop")
-        self.window.click(*point)
-        item, committed = self.node(expected, text, before + 1)
-        self.report["clicks"].append({"id": name, "point": point, "before": before,
-                                      "committed": committed, "observed": expected})
-        print(f"{name} → {expected} at {committed}", flush=True)
-        return item
-
-    def snapshot(self, name, window=None):
-        path = self.options.out / (name + ".png")
-        (window or self.window).screenshot(path)
-        self.report["captures"][name] = sha256(path)
-        return path
+        super().__init__(options, env, host, cli)
+        self.home = storage
+        self.report["player"] = subprocess.check_output(
+            ["mpv", "--version"], text=True, env=env).splitlines()[0]
+        self.report["frames"] = []
 
     def preview(self, name):
         x, y, width, height = self.bounds(self.node("image-preview")[0])
@@ -217,25 +141,5 @@ def drive(options, env, *, host, cli, storage, **_):
     print("LINUX_MEDIA_PASS", len(view.report["clicks"]))
 
 
-def main():
-    require(__debug__, "Media checks require Python assertions")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", type=Path, default=Path("target/debug/cavetto-dev-host"))
-    parser.add_argument("--cli", type=Path, default=Path("target/debug/cavetto-dev"))
-    parser.add_argument("--feed", type=Path, default=Path("apps/foundation/welcome.xml"))
-    parser.add_argument("--profile", choices=("debug", "release"), default="release")
-    parser.add_argument("--out", type=Path, required=True)
-    options = parser.parse_args()
-    options.android_serial = options.ios_udid = None
-    options.signed = False
-    options.width, options.height = 1152, 1050
-    options.out.mkdir(parents=True, exist_ok=True)
-    require(not any(options.out.iterdir()), "Use an empty evidence directory")
-    with tempfile.TemporaryDirectory(prefix="cavetto-media-") as temp:
-        root = Path(temp)
-        with desktop(root, os.environ) as env:
-            foundation.verify(options, env, root, driver=lambda **kw: drive(options, env, **kw))
-
-
 if __name__ == "__main__":
-    main()
+    run_linux_check(drive, __doc__, 1152, 1050)

@@ -30,6 +30,15 @@ The [workspace](../../../apps/foundation/workspace.tsx) requests a 180 ms destin
 
 ## Acceptance
 
+For Linux, build the [Foundation workspace](FTR-ECO-002-foundation-workspace.md#acceptance) and install Xvfb, xauth, xfwm4, D-Bus, xprop, xdotool, ImageMagick and Pillow. Run the [reading check](../../../tools/e2e/run-linux-reading.py) from the repository root using the bundled welcome feed and two fresh output directories.
+
+```sh
+python3 tools/e2e/run-linux-reading.py --out target/reports/reading-compact
+python3 tools/e2e/run-linux-reading.py --width 960 --height 680 --out target/reports/reading-desktop
+```
+
+The [X11 driver](../../../tools/e2e/foundation_x11.py) checks the actual client size against the requested dimensions. The compact run requests 320 × 568. Both sizes exercise title search in Reader and Board, selection, collection, sidebar layout and Split deck navigation. The checks use XTEST pointer and keyboard events, painted control bounds and screenshots. Keep the resulting reports separate from touch or physical-device results.
+
 Run [the real Host flow](../../../tools/e2e/run-foundation-cli.py) using two articles and a fresh library. Verify input routing, layout bounds, provider switch, cancellation without files, real bytes and receipt, no overwrite after an external edit, reload, restart, alternate destination and removal. On desktop, Web, a fresh iOS Simulator or a debuggable Android emulator add `--task` to occupy the real writer lock, detach and reattach Files, cancel the confirmed request, verify no export, release the lock and verify a new save. Use `--motion` to retarget the Shell indicator after 90 ms, compare resolved widths against rendered layout, and require interruption, restart and completion on both tracks. A virtual clock does not measure physical display time. Repeat on each declared platform. See [evidence and limitations](../../evidence/CORE_VERIFICATION.zh-CN.md).
 
 Run `--references` separately on desktop and Web. The driver restarts the application three times using its own temporary RSS inputs. The second input has an identical title and link but different text. Check deduplication, leaving an unconfirmed picker, invalid Shell preference recovery, refusal to save through a stale reference, independent saved bytes and file retention when removing both references.

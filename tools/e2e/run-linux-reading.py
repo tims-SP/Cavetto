@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Check Reader and Board filtering in Linux Foundation using real X11 input.
+
+Run from a workspace containing the nine Foundation bundles. The default RSS
+fixture has two distinct titles and the second contains "reading".
+"""
+import json
+from xml.etree import ElementTree
+
+from PIL import Image
+
+from foundation_x11 import FoundationWindow, run_linux_check
+from project_sdk import require
+
+
+def inside(view, panel, *controls):
+    """Fail if the next tap would fall outside the visible provider."""
+    surface = view.bounds(view.node(panel)[0])
+    left, top, width, height = surface
+    area = {"surface": surface}
+    for control in controls:
+        bounds = view.bounds(view.node(control)[0])
+        x, y, w, h = bounds
+        require(w > 0 and h > 0 and left <= x and top <= y
+                and x + w <= left + width + 1 and y + h <= top + height + 1,
+                f"Clipped {control} at {bounds} in {surface}")
+        area[control] = bounds
+    return area
+
+
+def filter_titles(view, group, selected, match):
+    """Type through the focused editor. Confirm the active item stays put."""
+    search = group + "-search"
+    title = group + "-title"
+    target = view.click(group + "-titles", search)
+    x, y, w, h = view.bounds(target)
+    point = [x + w // 2, y + h // 2]
+    view.window.click(*point)
+    query = "reading"
+    view.window.type(query)
+    view.report.setdefault("edits", []).append(
+        {"id": search, "focusClick": point, "characters": len(query)})
+    view.node(group + "-matches", "Matches · 1")
+    view.node(title, selected)
+    view.node(group + "-pick-1", match)
+    # The initial theme is dark. A dark-on-dark input once matched correctly
+    # but the typed text stayed invisible. Exclude borders and a lone caret.
+    with Image.open(view.snapshot(group + "-filtered")) as image:
+        crop = image.crop((x + 4, y + 4, x + w - 4, y + h - 4)).convert("L")
+        columns = sum(max(crop.getpixel((u, v)) for v in range(crop.height)) > 190
+                      for u in range(crop.width))
+        require(columns >= 8, f"No visible text in {search}")
+        view.report[group + "TextColumns"] = columns
+    view.click(group + "-pick-1", title, match)
+    view.click(group + "-titles", group + "-titles", "Titles")
+    view.node(title, match)
+    require(not view.cli("query", "--id", search)["matches"], "Dismissed search still mounted")
+
+
+def drive(options, env, *, host, cli, **_):
+    view = FoundationWindow(options, env, host, cli)
+    titles = [item.findtext("title") for item in ElementTree.parse(options.feed).findall("./channel/item")]
+    require(len(titles) == 2 and "reading" not in titles[0].lower()
+            and "reading" in titles[1].lower(), "Use apps/foundation/welcome.xml")
+    first, second = titles
+    reader_controls = ("article-prev", "article-next", "article-titles", "article-page", "collect")
+    try:
+        with view.session():
+            view.click("nav-reader", "article-title", first)
+            view.report["initial"] = inside(view, "app-surface", *reader_controls, "article-title")
+            view.node("article-body", "Select Add to board")
+            view.snapshot("initial")
+            filter_titles(view, "article", first, second)
+            view.click("collect", "board-title", second)
+            view.click("nav-reader", "article-title", second)
+            view.click("article-prev", "article-title", first)
+            view.click("collect", "board-title", first)
+            view.node("board-count", "2")
+            filter_titles(view, "board", first, second)
+            view.report["board"] = inside(view, "app-surface", "board-prev", "board-next",
+                                          "board-titles", "save-as")
+            view.snapshot("board")
+            view.click("skin-switch", "skin-switch", "Top tabs")
+            view.click("nav-reader", "article-title", first)
+            view.report["sidebar"] = inside(view, "app-surface", *reader_controls)
+            view.click("article-next", "article-title", second)
+            view.snapshot("sidebar")
+            view.click("skin-switch", "skin-switch", "Sidebar")
+            view.click("skin-deck", "skin-switch", "Standard Shell")
+            view.click("article-prev", "article-title", first)
+            view.click("article-next", "article-title", second)
+            view.snapshot("deck")
+    except Exception:
+        (options.out / "failure.json").write_text(json.dumps(view.report, indent=2) + "\n")
+        raise
+    (options.out / "report.json").write_text(json.dumps(view.report, indent=2) + "\n")
+    print("LINUX_READING_PASS", len(view.report["clicks"]), "controls,", len(view.report["edits"]), "edits")
+
+
+if __name__ == "__main__":
+    run_linux_check(drive, __doc__, 320, 568, resize=True)
