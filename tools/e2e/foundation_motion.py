@@ -105,6 +105,16 @@ def navigation(cli, click, query, until, capture, out):
     return report
 
 
+def check_reader_progress(samples, count):
+    if count < 2 or [sample["delta_ms"] for sample in samples] != [90, 45, 135]:
+        raise ValueError("incomplete Reader progress samples")
+    if not all(math.isclose(row["bounds"], row["resolved"], abs_tol=1) for row in samples):
+        raise ValueError("Reader progress layout and motion disagree")
+    a, b, c = [row["resolved"] for row in samples]
+    if not (64 / count > a > b > c and math.isclose(c, 32 / count, abs_tol=0.01)):
+        raise ValueError(f"unexpected progress reversal: {samples}")
+
+
 def reader_progress(cli, click, query, until, count):
     """Reverse a provider-owned track after remount and check actual GPUI bounds."""
     if count < 2:
@@ -130,9 +140,7 @@ def reader_progress(cli, click, query, until, count):
                 return None
 
             samples.append({"delta_ms":ms, "resolved":width, "bounds":until(measured)})
-        a, b, c = [row["resolved"] for row in samples]
-        if not (64 / count > a > b > c and math.isclose(c, 32 / count, abs_tol=0.01)):
-            raise ValueError(f"unexpected progress reversal: {samples}")
+        check_reader_progress(samples, count)
         return samples
     finally:
         cli("clock", "mode", "live_debug")

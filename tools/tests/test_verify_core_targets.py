@@ -7,7 +7,8 @@ import zipfile
 
 from PIL import Image
 
-from tools.verify_core_targets import digest, screenshot, verify
+from tools.e2e.foundation_motion import check_reader_progress
+from tools.verify_core_targets import check_inputs, check_web_boots, digest, screenshot, verify
 
 
 class CoreTargetChecks(unittest.TestCase):
@@ -39,3 +40,56 @@ class CoreTargetChecks(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, name):
                         screenshot(z, name, {"sha256": digest(raw)})
+
+    def test_every_boot_must_match_the_explicit_application_set(self):
+        for name, count in (("references-chromium", 3), ("signed-chromium", 5)):
+            boot = {"instances": 8, "engine": "JavaScript-C153", "nodes": 79, "toHostFrameMs": 300}
+            flow = {"browser": "chromium", "boots": [boot.copy() for _ in range(count)]}
+            check_web_boots(flow, name, None)
+            check_web_boots(flow, name, "eight-apps")
+            flow["boots"][-1]["instances"] = 4
+            for version in (None, "four-apps", "eight-apps"):
+                with self.subTest(name=name, version=version), self.assertRaisesRegex(ValueError, "instances"):
+                    check_web_boots(flow, name, version)
+            for item in flow["boots"]:
+                item["instances"] = 4
+            check_web_boots(flow, name, "four-apps")
+            with self.assertRaisesRegex(ValueError, "8 live"):
+                check_web_boots(flow, name, None)
+
+    def test_compact_requires_deck_and_changed_receipt_in_current_evidence(self):
+        actions = ("nav-board nav-reader article-next article-prev article-next article-prev collect "
+                   "skin-deck nav-reader article-next article-prev skin-switch nav-board "
+                   "skin-switch nav-reader nav-board save-as save-cancel save-as save-documents skin-switch "
+                   "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
+                   "nav-files nav-board save-as save-documents nav-board nav-board save-as save-archive "
+                   "storage-cleanup-caches nav-board board-remove").split()
+        captures = ("motion-turn motion-reverse 01-reader 02-board 02-deck 03-sidebar 04-picker "
+                    "task-waiting task-cancelled 05-saved 05-changed").split()
+        flow = {"actions": [[key, i] for i, key in enumerate(actions)], "captures": dict.fromkeys(captures)}
+        with self.assertRaisesRegex(ValueError, "cache cleanup"):
+            check_inputs(flow, "linux", "compact", None)
+        flow["cache_cleanup"] = "ui"
+        check_inputs(flow, "linux", "compact", None)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            check_inputs(flow, "linux", "compact", "eight-apps")
+        flow["actions"].pop(-3)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            check_inputs(flow, "linux", "compact", None)
+        flow["cache_cleanup"] = "cli"
+        check_inputs(flow, "linux", "compact", None)
+        flow["captures"].pop("05-changed")
+        flow["captures"]["irrelevant"] = None
+        with self.assertRaisesRegex(ValueError, "screenshots"):
+            check_inputs(flow, "linux", "compact", None)
+        flow["actions"][7][0] = "nav-reader"
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            check_inputs(flow, "linux", "compact", None)
+
+    def test_reader_progress_requires_measured_reversal(self):
+        samples = [{"delta_ms": ms, "resolved": value, "bounds": round(value)}
+                   for ms, value in ((90, 26.95), (45, 22.81), (135, 16))]
+        check_reader_progress(samples, 2)
+        for key, value in (("bounds", 18), ("resolved", 19), ("delta_ms", 90)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_reader_progress([*samples[:2], dict(samples[-1], **{key: value})], 2)

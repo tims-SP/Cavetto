@@ -16,11 +16,11 @@ import zipfile
 from PIL import Image, ImageStat
 
 if __package__:
-    from .e2e.foundation_motion import check_navigation
+    from .e2e.foundation_motion import check_navigation, check_reader_progress
     from .e2e.foundation_pixels import reader_pixels
     from .verify_core_evidence import require, verify_lifecycle
 else:
-    from e2e.foundation_motion import check_navigation
+    from e2e.foundation_motion import check_navigation, check_reader_progress
     from e2e.foundation_pixels import reader_pixels
     from verify_core_evidence import require, verify_lifecycle
 
@@ -28,7 +28,8 @@ else:
 MOBILE = {"android-emulator": "android", "ios-simulator": "ios"}
 TARGETS = {"linux", "macos", "windows", "web", *MOBILE}
 BROWSERS = ("chromium", "firefox", "webkit")
-MOBILE_EXPORT = (194, "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df")
+WELCOME_EXPORT = (193, "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b")
+LEGACY_WELCOME_EXPORT = (194, "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df")
 SIGNED_EXPORT = (79, "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e")
 REFERENCE_EXPORTS = [
     (67, "78acea3db99b358c2826cc2bb508024d065f8c83dc33df23b648d18ae0849346"),
@@ -57,11 +58,68 @@ def screenshot(z, stem, metadata, system=False):
         require(metadata["bytes"] == len(raw), stem)
 
 
+def check_inputs(flow, target, name, historical):
+    """Check routed controls and capture identities, not only coincidentally equal counts."""
+    desktop = target != "web" and target not in MOBILE
+    signed = name.startswith("signed-")
+    legacy = historical == "four-apps"
+    actions = [event[0] for event in flow["actions"]]
+    if name.startswith("references-"):
+        steps = ("collect nav-reader collect save-as nav-reader nav-files nav-board save-as save-documents "
+                 "skin-switch nav-board save-as nav-reader collect save-as save-documents nav-board board-next "
+                 "board-remove board-remove nav-files").split()
+        frames = {"ref-abandoned", "ref-original", "ref-stale", "ref-revised", "ref-retained"}
+    else:
+        frames = {"motion-turn", "motion-reverse", "01-reader", "02-board", "03-sidebar", "04-picker",
+                  "task-waiting", "task-cancelled", "05-saved"}
+        steps = ["nav-board", "nav-reader"]
+        if not legacy:
+            steps.extend(["article-next", "article-prev"])
+        steps.extend(["article-next", "article-prev", "collect"])
+        if desktop and not historical:
+            frames.add("02-deck")
+            # Signed test packages omit the optional separate Deck VM.
+            steps.extend(["skin-deck", "nav-reader", "article-next", "article-prev",
+                          "skin-deck" if signed else "skin-switch", "nav-board"])
+        steps.extend(("skin-switch nav-reader nav-board save-as save-cancel save-as save-documents "
+                      "skin-switch nav-reader nav-board save-as skin-switch save-stop "
+                      "nav-board save-as save-documents").split())
+        if signed:
+            frames.update({"06-updated", "07-rolled-back", "08-recovered"})
+            steps.extend(["nav-files", "nav-files"])
+        elif desktop and not historical:
+            frames.add("05-changed")
+            steps.append("nav-files")
+        steps.extend(["nav-board", "save-as", "save-documents", "nav-board"])
+        if signed:
+            steps.extend(["nav-files", "nav-board"])
+        steps.extend(["nav-board", "save-as", "save-archive"])
+        if desktop and not legacy:
+            # Earlier reports did not distinguish a clipped button from missing cleanup.
+            cleanup = flow.get("cache_cleanup")
+            if not historical:
+                require(cleanup in ("ui", "cli"), f"{name}: missing cache cleanup route")
+            if cleanup == "ui" or (historical and "storage-cleanup-caches" in actions):
+                steps.append("storage-cleanup-caches")
+        steps.extend(["nav-board", "board-remove"])
+    require(actions == steps, f"{name}: unexpected input sequence")
+    require(set(flow["captures"]) == frames, f"{name}: missing or unexpected screenshots")
+
+
+def check_web_boots(flow, name, historical):
+    expected = 4 if historical == "four-apps" else 8
+    boots = flow["boots"]
+    require(name.endswith("-" + flow["browser"]) and len(boots) == (3 if name.startswith("references-") else 5)
+            and all(b["instances"] == expected and b["engine"].startswith("JavaScript-C")
+                    and b["nodes"] > 0 and b["toHostFrameMs"] > 0 for b in boots),
+            f"{name}: expected {expected} live Web instances on every boot")
+
+
 def verify_mobile(z, prefix, target, flow):
     session = read(z, prefix + "mobile-session")
     require(flow["file_verified"] and len(session["starts"]) == 2
             and session["starts"] == flow["mobile_launches"], "cold start or file")
-    require(len(session["routed_inputs"]) == len(flow["actions"]) == 30, "mobile inputs")
+    require(len(session["routed_inputs"]) == len(flow["actions"]), "mobile inputs")
     for event, action in zip(session["routed_inputs"], flow["actions"]):
         require(event["route"] == "host_input" and [event["id"], event["scene_revision"]] == action,
                 "mobile input target or scene")
@@ -82,15 +140,20 @@ def verify_mobile(z, prefix, target, flow):
     return system
 
 
-def check_save(z, prefix, target, flow):
+def check_save(z, prefix, target, flow, historical):
     require(all(flow[key] for key in ("cancelled", "conflict_preserved", "restarted", "reload")),
             "missing operation")
     receipt = flow["receipt"]
-    expected = MOBILE_EXPORT if target in MOBILE or prefix == "compact/" else SIGNED_EXPORT
+    welcome = LEGACY_WELCOME_EXPORT if historical == "four-apps" else WELCOME_EXPORT
+    expected = welcome if target in MOBILE or prefix == "compact/" else SIGNED_EXPORT
     require(receipt["status"] == "saved" and (receipt["bytes"], receipt["sha256"]) == expected
             and receipt["file"] == f"Documents/article-{expected[1][:16]}.txt", "export mismatch")
-    check_navigation(flow["motion"])
-    require(flow["motion"] == read(z, prefix + "motion"), "motion mismatch")
+    # navigation() persists motion.json before the subsequent Reader exercise.
+    motion = flow["motion"].copy()
+    if historical != "four-apps":
+        check_reader_progress(motion.pop("reader_progress", []), count=2)
+    check_navigation(motion)
+    require(motion["physical_present_ms"] is None and motion == read(z, prefix + "motion"), "motion mismatch")
     watch = flow["task_watch"]
     require(watch["waiting"] == watch["reattached"] and watch["waiting"]["phase"] == "waiting"
             and watch["cancelled"]["phase"] == "finished" and watch["cancelled"]["preparedBytes"] == 0
@@ -106,16 +169,24 @@ def check_save(z, prefix, target, flow):
     if target in MOBILE:
         result["system"] = verify_mobile(z, prefix, target, flow)
     elif prefix == "compact/":
-        require(len(flow["actions"]) == 30, "compact layout inputs")
         with Image.open(io.BytesIO(z.read(prefix + "03-sidebar.png"))) as image:
             require(image.size == (320, 568), "compact layout size")
+    elif target != "web" and historical != "four-apps":
+        # The desktop flow now also deletes app data after the restore test.
+        *lifecycle, last = flow["lifecycle"]
+        verify_lifecycle({**flow, "lifecycle": lifecycle})
+        staged = next(e["result"] for e in lifecycle if e["operation"] == "stage" and "result" in e)
+        deletion = last.get("result", {})
+        require(deletion.get("installation") == staged["installation"]
+                and last["operation"] == "uninstall" and deletion.get("data_policy") == "delete"
+                and deletion.get("packages_removed") == 1 and deletion.get("app_data_deleted") is True
+                and deletion.get("cavetto_home_preserved") is True, "missing app-only deletion receipt")
     else:
-        require(len(flow["actions"]) == 34, "signed flow inputs")
         verify_lifecycle(flow)
     return result
 
 
-def check_flow(z, target, name, require_identity=False):
+def check_flow(z, target, name, require_identity=False, historical=None):
     prefix = name + "/"
     flow = read(z, prefix + "report")
     active = flow["active_target"]
@@ -135,22 +206,20 @@ def check_flow(z, target, name, require_identity=False):
             require(all(b["engine"] == checks[0]["engine_version"] for b in flow["boots"]),
                     "CLI and Web Worker versions differ")
         result.update(engine_version=checks[0]["engine_version"], verified_launches=len(checks))
-    require(result["screens"] == (5 if name.startswith("references-") else (9 if target in MOBILE or name == "compact" else 12)),
-            "missing screenshots")
+    check_inputs(flow, target, name, historical)
     for stem, capture in flow["captures"].items():
         screenshot(z, prefix + stem, capture, target in MOBILE)
     if name.startswith("references-"):
         refs = flow["references"]
         require(refs["stale_reference"] == "denied" and refs["invalid_skin"] == "default"
-                and refs["remaining_exports"] == 2 and len(flow["actions"]) == 21
+                and refs["remaining_exports"] == 2
                 and [(r["bytes"], r["sha256"]) for r in refs["receipts"]] == REFERENCE_EXPORTS,
                 "stale or overwritten article")
     else:
-        result.update(check_save(z, prefix, target, flow))
+        result.update(check_save(z, prefix, target, flow, historical))
     if target == "web":
-        require(name.endswith("-" + flow["browser"]) and len(flow["boots"]) == (3 if "references" in flow else 5)
-                and all(b["instances"] == 4 and b["engine"].startswith("JavaScript-C") for b in flow["boots"]),
-                "browser or Worker evidence")
+        check_web_boots(flow, name, historical)
+        result["instances"] = flow["boots"][0]["instances"]
         result.update(version=flow["version"], host_frame_ms=[b["toHostFrameMs"] for b in flow["boots"]])
     return result
 
@@ -219,7 +288,9 @@ def check_replay(z, target):
     return {"inputs": 34, "screens": 14, "recording_sha256": digest(recording)}
 
 
-def verify(path, expected_revision, *, require_identity=False):
+def verify(path, expected_revision, *, require_identity=False, historical=None):
+    require(historical in (None, "four-apps", "eight-apps"), "unknown historical evidence format")
+    require_identity = require_identity or historical != "four-apps"
     with zipfile.ZipFile(path) as z:
         require(len(z.namelist()) == len(set(z.namelist())), "duplicate archive entries")
         target = z.read("target.txt").decode().strip()
@@ -233,7 +304,8 @@ def verify(path, expected_revision, *, require_identity=False):
         if target == "linux":
             names.append("compact")
         result = {"sha256": digest(path.read_bytes()), "revision": revision,
-                  "flows": {name: check_flow(z, target, name, require_identity) for name in names}}
+                  "evidence_format": f"historical-{historical}" if historical else "current",
+                  "flows": {name: check_flow(z, target, name, require_identity, historical) for name in names}}
         if target not in MOBILE:
             result["uikit"] = check_uikit(z, target, require_identity)
             result["host_replay"] = check_replay(z, target)
@@ -244,6 +316,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True, help="Expected 40-character Git commit")
     parser.add_argument("--require-identity", action="store_true", help="Require live Dev CLI version checks on every launch")
+    parser.add_argument("--historical", choices=("four-apps", "eight-apps"),
+                        help="Review archived evidence before Reader progress or desktop Deck tests")
     parser.add_argument("--all", action="store_true", help="Require all six platforms in this run")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
@@ -251,7 +325,7 @@ def main():
         parser.error("Supply a full Git commit SHA")
     reports = {}
     for path in args.files:
-        target, summary = verify(path, args.revision, require_identity=args.require_identity)
+        target, summary = verify(path, args.revision, require_identity=args.require_identity, historical=args.historical)
         require(target not in reports, f"duplicate target: {target}")
         reports[target] = summary
     if args.all:
