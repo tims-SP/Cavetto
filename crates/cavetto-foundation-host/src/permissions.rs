@@ -471,6 +471,46 @@ fn source_generation_rejects_a_redirected_storage_directory() -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn files_panel_contains_only_authorized_names_and_survives_a_redirected_folder(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("apps/foundation");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let sources = Sources {
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
+    };
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    let docs = home.join("Documents");
+    fs::create_dir(&docs).unwrap();
+    fs::write(docs.join("article-not-a-public-reference.txt"), b"data").unwrap();
+    fs::write(docs.join("article-0123456789abcdef.txt"), b"article").unwrap();
+    let payload = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(
+        payload["files"],
+        json!(["Documents/article-0123456789abcdef.txt"])
+    );
+    assert_eq!(payload["storage"]["cavetto_home"]["file_count"], 2);
+    let serialized = payload.to_string();
+    assert!(!serialized.contains("not-a-public-reference"));
+    assert!(!serialized.contains("sandbox_dir") && !serialized.contains("sha256"));
+    let private = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(private.path(), home.join("Archive")).unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    let denied = app.provider_payload(FILES)?.unwrap();
+    assert!(denied["listError"].is_string());
+    assert_eq!(denied["files"], json!([]));
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    assert_eq!(app.active, READER);
+    assert!(private.path().read_dir().unwrap().next().is_none());
+    app.close(&mut runtime);
+    Ok(())
+}
+
 #[test]
 fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();

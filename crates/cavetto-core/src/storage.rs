@@ -209,6 +209,73 @@ pub struct StorageUsageReport {
     pub host_directory_sync_note: String,
 }
 
+/// Metadata-only usage for an application-facing storage panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StorageTotals {
+    /// Combined file lengths, without reading file contents.
+    pub total_bytes: u64,
+    /// Number of regular files.
+    pub file_count: u64,
+}
+
+/// Storage totals without application identities, file names, paths or hashes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StorageSummary {
+    /// Host metadata and caches.
+    pub system: StorageTotals,
+    /// Private application totals.
+    pub app_sandboxes: Vec<StorageTotals>,
+    /// User-owned library totals.
+    pub cavetto_home: StorageTotals,
+    /// Whether the current host supports directory synchronization.
+    pub host_directory_sync_supported: bool,
+}
+
+impl crate::Core {
+    /// Return path-free usage totals for the UI. Large media contribute their
+    /// lengths without entering the bounded file read or export path.
+    ///
+    /// # Errors
+    /// Returns an error for inaccessible or excessively large inventories.
+    pub fn storage_summary(&self) -> Result<StorageSummary, String> {
+        let system = self.store.system_usage()?;
+        let app_sandboxes = self
+            .store
+            .sandbox_inventory()?
+            .into_iter()
+            .map(|usage| StorageTotals {
+                total_bytes: usage.total_bytes,
+                file_count: usage.file_count,
+            })
+            .collect();
+        let mut home = StorageTotals {
+            total_bytes: 0,
+            file_count: 0,
+        };
+        visit_home_files(self.home_root(), |_, path| {
+            let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+            if !meta.is_file() {
+                return Err("Cavetto Home entry changed during scan".into());
+            }
+            home.total_bytes = home
+                .total_bytes
+                .checked_add(meta.len())
+                .ok_or("home size overflow")?;
+            home.file_count += 1;
+            Ok(())
+        })?;
+        Ok(StorageSummary {
+            system: StorageTotals {
+                total_bytes: system.total_bytes,
+                file_count: system.metadata_files.saturating_add(system.cache_files),
+            },
+            app_sandboxes,
+            cavetto_home: home,
+            host_directory_sync_supported: HOST_DIRECTORY_SYNC_SUPPORTED,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CleanupReceipt {
     pub scope: String,
@@ -320,12 +387,16 @@ pub fn clear_directory_contents(dir: &Path) -> Result<(u64, u64), String> {
     Ok((bytes, files))
 }
 
-pub fn list_home_entries(home_root: &Path) -> Result<Vec<HomeEntry>, String> {
+fn visit_home_files(
+    home_root: &Path,
+    mut visit: impl FnMut(&Path, &Path) -> Result<(), String>,
+) -> Result<(), String> {
     if !home_root.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let canonical_root = home_root.canonicalize().map_err(|e| e.to_string())?;
-    let mut entries = Vec::new();
+    let mut entries = 0;
+    let mut directories = 0;
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {
         let dir = home_root.join(&rel);
@@ -342,26 +413,38 @@ pub fn list_home_entries(home_root: &Path) -> Result<Vec<HomeEntry>, String> {
             let next_rel = rel.join(&name);
             let abs = item.path();
             if ft.is_dir() {
+                directories += 1;
+                if directories > MAX_HOME_ENTRIES {
+                    return Err("Cavetto Home directory limit exceeded".into());
+                }
                 stack.push(next_rel);
             } else if ft.is_file() {
-                if entries.len() >= MAX_HOME_ENTRIES {
+                if entries >= MAX_HOME_ENTRIES {
                     return Err("Cavetto Home entry limit exceeded".into());
                 }
                 let canonical = abs.canonicalize().map_err(|e| e.to_string())?;
                 if !canonical.starts_with(&canonical_root) {
                     return Err("Cavetto Home entry escapes home root".into());
                 }
-                let data = read_bounded_file(&canonical, MAX_HOME_FILE_BYTES)?;
-                entries.push(HomeEntry {
-                    relative_path: next_rel
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    bytes: data.len() as u64,
-                    sha256: sha256_hex(&data),
-                });
+                visit(&next_rel, &canonical)?;
+                entries += 1;
             }
         }
     }
+    Ok(())
+}
+
+pub fn list_home_entries(home_root: &Path) -> Result<Vec<HomeEntry>, String> {
+    let mut entries = Vec::new();
+    visit_home_files(home_root, |relative, path| {
+        let data = read_bounded_file(path, MAX_HOME_FILE_BYTES)?;
+        entries.push(HomeEntry {
+            relative_path: relative.to_string_lossy().replace('\\', "/"),
+            bytes: data.len() as u64,
+            sha256: sha256_hex(&data),
+        });
+        Ok(())
+    })?;
     entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(entries)
 }
@@ -507,4 +590,42 @@ fn read_bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         return Err(format!("file exceeds {limit}-byte safety limit"));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn summary_counts_large_media_without_disclosing_paths_or_weakening_export_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        let spaces = StorageSpaces::unified(temp.path());
+        let core = crate::Core::open_spaces(spaces.clone()).unwrap();
+        let private_name = "private-title";
+        let home = spaces.home_root.join(private_name);
+        fs::create_dir(&home).unwrap();
+        fs::write(home.join("document"), b"abc").unwrap();
+        fs::write(home.join(".internal"), b"ignored").unwrap();
+        let regular = core.storage_usage().unwrap();
+        let summary = core.storage_summary().unwrap();
+        assert_eq!(
+            summary.cavetto_home.total_bytes,
+            regular.cavetto_home.total_bytes
+        );
+        assert_eq!(summary.cavetto_home.file_count, 1);
+        assert_eq!(summary.system.total_bytes, regular.system.total_bytes);
+
+        let media = home.join("film.mp4");
+        let large = MAX_HOME_FILE_BYTES as u64 + 1;
+        File::create(&media).unwrap().set_len(large).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&media, home.join("alias")).unwrap();
+        let summary = core.storage_summary().unwrap();
+        assert_eq!(summary.cavetto_home.file_count, 2);
+        assert_eq!(summary.cavetto_home.total_bytes, large + 3);
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(!json.contains(private_name));
+        assert!(!json.contains("root") && !json.contains("sha256") && !json.contains("entries"));
+        assert!(core.read_home_file("private-title/film.mp4").is_err());
+    }
 }

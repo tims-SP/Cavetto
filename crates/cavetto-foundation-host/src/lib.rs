@@ -898,24 +898,8 @@ impl Workspace {
                 };
                 // Only the trusted Host can inspect complete paths, package IDs
                 // and the contents of other applications' storage.
-                let (storage_report, storage_error) = match self.core.storage_usage() {
-                    Ok(usage) => {
-                        let sandboxes: Vec<_> = usage
-                            .app_sandboxes
-                            .iter()
-                            .map(|sandbox| json!({"total_bytes":sandbox.total_bytes}))
-                            .collect();
-                        let summary = json!({
-                            "system":{"total_bytes":usage.system.total_bytes},
-                            "app_sandboxes":sandboxes,
-                            "cavetto_home":{
-                                "total_bytes":usage.cavetto_home.total_bytes,
-                                "file_count":usage.cavetto_home.file_count,
-                            },
-                            "host_directory_sync_supported":usage.host_directory_sync_supported,
-                        });
-                        (Some(summary), None)
-                    }
+                let (storage_report, storage_error) = match self.core.storage_summary() {
+                    Ok(usage) => (Some(usage), None),
                     Err(_) => (None, Some("Storage details unavailable.")),
                 };
                 Ok(Some(json!({
