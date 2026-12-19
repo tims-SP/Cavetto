@@ -1,6 +1,6 @@
 /**
  * Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
- * Check the compiled Solid shells and reading surfaces. GPUI presentation and installation
+ * Check the compiled Solid shells and reading surfaces. Rune presentation and installation
  * authority are tested separately by the native host.
  */
 import assert from "node:assert/strict";
@@ -10,11 +10,11 @@ import vm from "node:vm";
 
 interface ProviderContext {
   __cavettoReceive?: (message: { type: "drain" | "state"; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: "click" }) => void;
+  __cavettoDispatchEvent?: (event: { publicId: string; eventType: "click" | "input"; value?: string; inputEpoch?: number }) => void;
   __cavettoTick?: () => void;
 }
 
-function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-board") {
+function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-board" | "home" | "file-manager") {
   const path = `dist/${bundle}.debug.js`;
   if (!existsSync(path)) {
     execFileSync(process.execPath, ["tools/build.mjs", "--target=" + bundle, "--profile=debug"]);
@@ -50,7 +50,17 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
   };
   const created = (id: string) => operations.some(op =>
     op[0] === "attr" && op[2] === "id" && op[3] === id);
-  return { operations, warnings, update, act, created };
+  const input = (publicId: string, value: string, inputEpoch: number) => {
+    operations.length = 0;
+    dispatch({ publicId, eventType: "input", value, inputEpoch });
+    tick();
+    assert.equal(JSON.parse(receive({ type: "drain" })), null);
+  };
+  const contains = (text: string) => operations.some(op => (
+    (op[0] === "text" && op[2] === text)
+    || (op[0] === "create" && op[2] === "text" && op[4] === text)
+  ));
+  return { operations, warnings, update, act, created, input, contains };
 }
 
 function verify(shell: "shell" | "shell-deck") {
@@ -143,6 +153,117 @@ function verifyBoard() {
   assert.deepEqual(warnings, []);
 }
 
+function verifyWorkspace(bundle: "shell" | "shell-deck") {
+  const { update, act, input, warnings, created, contains } = provider(bundle);
+  const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64), enabled: true };
+  const b = { ...a, id: "org.example.calendar", label: "Calendar" };
+  const paused = { ...a, id: "org.example.paused", enabled: false };
+  const unverified = { ...a, id: "org.example.unverified", publisher: null };
+  const workspace = {
+    platform: "linux", theme: "dark", managerAvailable: true, controlAvailable: false,
+    installed: [a, b, paused, unverified], apps: [{ name: "reader", version: 1, running: true }],
+    tasks: [{ id: "b7651ef9", phase: "saved", bytes: 1234 }], revision: 1, engine: "JavaScript",
+  };
+  const enter = (section: string, extra = {}) =>
+    update({ selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, section, ...extra } });
+  const navigate = (section: string) => {
+    act("nav-" + section, { action: "workspace", section });
+    enter(section);
+  };
+  enter("home");
+  act("nav-reader", null); // The Home provider owns this launcher.
+  navigate("apps");
+  assert.ok(created("apps-launch-0") && created("apps-launch-1"));
+  assert.ok(!created("apps-launch-2") && !created("apps-launch-3"));
+  act("apps-launch-2", null);
+  act("apps-launch-3", null);
+  act("apps-manage", { action: "manage_apps" });
+  input("apps-search", "CALENDAR", 1);
+  act("apps-launch-0", null);
+  act("apps-info-1", null);
+  assert.ok(contains(("f".repeat(16) + " ").repeat(4).trim()));
+  act("apps-launch-1", { action: "launch_installed", id: b.id });
+  input("apps-search", "missing", 2);
+  assert.ok(contains("No matching apps."));
+  enter("apps", { managerAvailable: false, installed: [] });
+  act("apps-manage", null);
+  navigate("activity");
+  assert.ok(contains("Saved") && contains("1234 bytes"));
+  act("apps-launch-0", null); // Removed surface must not keep a live listener.
+  act("activity-open-files", { action: "files" });
+  navigate("control");
+  assert.ok(contains("Developer control is unavailable."));
+  act("control-refresh", { action: "workspace", section: "control" });
+  navigate("settings");
+  act("theme-light", { action: "appearance", theme: "light" });
+  enter("settings", { theme: "light" });
+  assert.ok(contains("Light theme"));
+  act("settings-deck", { action: "switch_skin", skin: "deck" });
+  act("settings-files", { action: "files" });
+  navigate("home");
+  assert.ok(created("app-surface") && created("aux-surface"));
+  act("theme-dark", null);
+  enter("home", { platform: "android" });
+  act("nav-control", { action: "workspace", section: "control" });
+  assert.deepEqual(warnings, [], bundle);
+}
+
+function verifyHome() {
+  const { update, act, warnings, created } = provider("home");
+  const entry = { id: 6, provider: "News", contract: 1, size: "Wide", hidden: false };
+  const placements = [entry, { ...entry, id: 8, provider: "Files", hidden: true }];
+  update({ primary: true, placements });
+  assert.ok(created("home-open-6") && !created("home-open-8"));
+  for (const app of ["reader", "board", "files", "images", "books", "video"]) {
+    act("nav-" + app, { action: "open_workspace_app", app });
+  }
+  act("home-open-6", { action: "open_workspace_app", app: "reader" });
+  act("home-edit", null);
+  act("home-earlier", null);
+  act("home-later", { action: "home_edit", edit: "later", id: 6 });
+  act("home-next", null);
+  act("home-hide", { action: "home_edit", edit: "hide", id: 8 });
+  act("home-add-files", { action: "home_add", provider: "files" });
+  act("home-reset", null);
+  act("home-reset-cancel", null);
+  act("home-reset", null);
+  act("home-reset-confirm", { action: "home_reset" });
+  update({ primary: false, placements });
+  act("nav-reader", null);
+  act("home-open-6", null);
+  assert.deepEqual(warnings, []);
+}
+
+function verifyFiles() {
+  const { update, act, warnings, created, contains, input } = provider("file-manager");
+  const base = { files: ["Imports/one.txt", "Documents/two.txt"], canImportFiles: true, canOpenHome: true };
+  update(base);
+  act("files-import", { action: "import_files" });
+  act("files-open-home", { action: "open_home_folder" });
+  input("file-search", "ONE", 1);
+  assert.ok(contains("Imports/one.txt"));
+  update({ ...base, importPending: true });
+  assert.ok(created("files-cancel-import"));
+  act("files-import", null);
+  act("files-cancel-import", { action: "cancel_import" });
+  update({ ...base, picker: "Article" });
+  act("files-import", null);
+  act("save-documents", { action: "documents" });
+  update({ ...base, task: { id: "test", phase: "waiting", totalBytes: 42 }, storage: {} });
+  act("storage-cleanup-caches", null);
+  act("save-stop", { action: "stop", id: "test" });
+  update({ ...base, receipt: { status: "saved", bytes: 42, sha256: "b".repeat(64) } });
+  assert.ok(!created("file-digest"));
+  act("file-receipt-toggle", null);
+  assert.ok(created("file-digest"));
+  assert.deepEqual(warnings, []);
+}
+
+verifyWorkspace("shell");
+verifyWorkspace("shell-deck");
+verifyHome();
+verifyFiles();
 verifyReader();
 verifyBoard();
 verify("shell");

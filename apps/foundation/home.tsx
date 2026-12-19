@@ -1,5 +1,6 @@
-import { start, Heading, Action } from "./app.tsx";
-import { Show, createSignal } from "solid-js";
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { Action, applications, Heading, start, theme } from "./app.tsx";
 
 interface Placement {
   id: number;
@@ -14,44 +15,152 @@ interface HomeState {
   next_id: number;
   status?: string;
   notice?: string;
-  providers?: string[];
+  primary?: boolean;
+  unavailable?: readonly string[];
+  disabled?: readonly string[];
+  failed?: readonly string[];
 }
 
-start<HomeState>({ placements: [], next_id: 1, status: "", notice: "" }, (state, request) => {
-  const [pos, setPos] = createSignal(0);
+const MAX_WIDGETS = 20;
+
+function target(item: Placement) {
+  if (item.contract !== 1) return undefined;
+  switch (item.provider.toLowerCase()) {
+    case "news": return { id: "reader", label: "Feed reader", hint: "Browse articles and resume reading." };
+    case "files": return { id: "files", label: "Cavetto Home", hint: "Open your library or import a file." };
+    default: return undefined;
+  }
+}
+
+start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
+  const [editing, setEditing] = createSignal(false);
+  const [pendingReset, setPendingReset] = createSignal(false);
+  const [selection, setSelection] = createSignal<number>();
   const count = () => state().placements.length;
-  const item = () => count() ? state().placements[pos() % count()] : undefined;
-  const move = (delta: number) => count() && setPos((pos() + delta + count()) % count());
+  const full = () => count() >= MAX_WIDGETS;
+  const visible = createMemo(() => state().placements.filter(entry => !entry.hidden));
+  const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection())));
+  const selected = () => state().placements[position()];
+  const primary = () => state().primary !== false;
+  const move = (step: number) => {
+    const next = state().placements[(position() + step + count()) % count()];
+    if (next) setSelection(next.id);
+  };
+  const edit = (edit: string) => {
+    const id = selected()?.id;
+    if (id === undefined) return;
+    setSelection(id);
+    request("home_edit", { edit, id });
+  };
+  const open = (app: string | undefined) => {
+    if (app && primary()) request("open_workspace_app", { app });
+  };
+  const availability = (app: string) => {
+    if (state().unavailable?.includes(app)) return "Not installed";
+    if (state().disabled?.includes(app)) return "Disabled";
+    if (state().failed?.includes(app)) return "Needs attention";
+    return "";
+  };
+  const toggle = () => {
+    setPendingReset(false);
+    setEditing(!editing());
+  };
   return (
-    <column id="home" gap={10} minWidth={0}>
-      <Heading>Home</Heading>
-      <label id="home-count" color="#46655F">{`Placements · ${count()}`}</label>
-      <row flexWrap={true} gap={8}>
-        <Action id="home-add-news" onClick={() => request("home_add", { provider: "news" })}>Add news</Action>
-        <Action id="home-add-files" onClick={() => request("home_add", { provider: "files" })}>Add files</Action>
-        <Action id="home-reset" onClick={() => request("home_reset")}>Reset layout</Action>
+    <column id="home" minWidth={0} width="full" gap={16} flexShrink={0}>
+      <row align="center" justify="between" gap={8} flexWrap={true}>
+        <Heading>{primary() ? "Cavetto" : "Home"}</Heading>
+        <Action id="home-edit" quiet compact onClick={toggle}>{editing() ? "Done" : "Edit canvas"}</Action>
       </row>
-      <Show when={item()} fallback={<label color="#536B66">No placements yet.</label>}>
-        <label id="home-placement" color="#163F36" fontSize={18}>
-          {`${item()?.provider} · ${item()?.size}${item()?.hidden ? " · hidden" : ""}`}
-        </label>
-        <row flexWrap={true} gap={8}>
-          <Action id="home-prev" onClick={() => move(-1)}>Previous</Action>
-          <Action id="home-next" onClick={() => move(1)}>Next</Action>
-          <Action id="home-earlier" onClick={() => request("home_edit", { edit: "earlier", id: item()?.id })}>Earlier</Action>
-          <Action id="home-later" onClick={() => request("home_edit", { edit: "later", id: item()?.id })}>Later</Action>
-          <Action id="home-resize" onClick={() => request("home_edit", { edit: "resize", id: item()?.id })}>Resize</Action>
-          <Action id="home-hide" onClick={() => request("home_edit", { edit: "hide", id: item()?.id })}>
-            {item()?.hidden ? "Show" : "Hide"}
-          </Action>
-          <Action id="home-duplicate" onClick={() => request("home_edit", { edit: "duplicate", id: item()?.id })}>Duplicate</Action>
-          <Action id="home-remove" onClick={() => request("home_edit", { edit: "remove", id: item()?.id })}>Remove</Action>
+      <Show when={primary()}>
+        <row id="home-launchers" flexWrap={true} gap={8} minWidth={0}>
+          <For each={applications}>
+            {app => (
+              <button id={"nav-" + app.id} role="button" width={112} minWidth={0} flexGrow={1}
+                flexShrink={1} padding={12} radius={10} background={theme().group}
+                stateRecipes={{ hover: { background: theme().hover }, pressed: { opacity: 0.72 } }}
+                onClick={() => open(app.id)}>
+                <column gap={4} minWidth={0}>
+                  <label color={theme().ink} fontSize={15} fontWeight="semibold">{app.label}</label>
+                  <Show when={availability(app.id)}>
+                    <label color={theme().warn} fontSize={12}>{availability(app.id)}</label>
+                  </Show>
+                </column>
+              </button>
+            )}
+          </For>
         </row>
       </Show>
       <Show when={state().notice}>
-        <label id="home-notice" color="#8A5A18">{state().notice}</label>
+        <label id="home-notice" color={theme().warn}>{state().notice}</label>
       </Show>
-      <label id="home-status" color="#30564F">{state().status || "Ready"}</label>
+      <Show when={editing()}>
+        <column id="home-editor" gap={12} minWidth={0} radius={12} padding={12} background={theme().group}>
+          <Heading level={3}>Edit canvas</Heading>
+          <row gap={6} flexWrap={true}>
+            <Action id="home-add-news" disabled={full()} compact
+              onClick={() => request("home_add", { provider: "news" })}>Add news</Action>
+            <Action id="home-add-files" disabled={full()} compact
+              onClick={() => request("home_add", { provider: "files" })}>Add files</Action>
+          </row>
+          <Show when={full()}>
+            <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
+          </Show>
+          <Show when={selected()}>
+            <label id="home-placement" color={theme().ink} fontSize={15}>
+              {(position() + 1) + " / " + count() + " · " + selected()?.provider + " · " + selected()?.size
+                + (selected()?.hidden ? " · hidden" : "")}
+            </label>
+            <row gap={6} flexWrap={true}>
+              <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
+              <Action id="home-next" compact disabled={count() < 2} onClick={() => move(1)}>Next</Action>
+              <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit("earlier")}>Earlier</Action>
+              <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit("later")}>Later</Action>
+              <Action id="home-resize" compact onClick={() => edit("resize")}>Resize</Action>
+              <Action id="home-hide" compact onClick={() => edit("hide")}>{selected()?.hidden ? "Show" : "Hide"}</Action>
+              <Action id="home-duplicate" compact disabled={full()} onClick={() => edit("duplicate")}>Duplicate</Action>
+              <Action id="home-remove" compact danger onClick={() => edit("remove")}>Remove</Action>
+            </row>
+          </Show>
+          <row gap={6} flexWrap={true}>
+            <Show when={pendingReset()} fallback={
+              <Action id="home-reset" quiet compact onClick={() => setPendingReset(true)}>Reset layout</Action>
+            }>
+              <Action id="home-reset-cancel" compact onClick={() => setPendingReset(false)}>Cancel</Action>
+              <Action id="home-reset-confirm" compact danger onClick={() => {
+                setPendingReset(false);
+                setSelection(undefined);
+                request("home_reset");
+              }}>Restore default widgets</Action>
+            </Show>
+          </row>
+        </column>
+      </Show>
+      <row align="center" justify="between" flexWrap={true} gap={8}>
+        <Heading level={2}>Canvas</Heading>
+        <label id="home-count" color={theme().muted} fontSize={13}>{visible().length + " visible · " + count() + " total"}</label>
+      </row>
+      <row flexWrap={true} minWidth={0} gap={10}>
+        <For each={visible()} fallback={
+          <label color={theme().muted}>Choose Edit canvas to show or add a widget.</label>
+        }>
+          {(item: Placement) => (
+            <column id={"home-widget-" + item.id} gap={8} minWidth={0} flexGrow={1} flexShrink={1}
+              width={item.size === "Wide" ? 480 : item.size === "Compact" ? 164 : 226}
+              padding={14} radius={12} borderColor={theme().line} borderWidth={1} background={theme().paper}>
+              <Heading level={3}>{target(item)?.label || "Unavailable widget"}</Heading>
+              <Show when={item.size !== "Compact" || !target(item)}>
+                <label color={theme().muted} fontSize={13}>{target(item)?.hint || "Remove this incompatible widget."}</label>
+              </Show>
+              <Show when={primary() && target(item)}>
+                <row>
+                  <Action id={"home-open-" + item.id} compact onClick={() => open(target(item)?.id)}>Open</Action>
+                </row>
+              </Show>
+            </column>
+          )}
+        </For>
+      </row>
+      <label id="home-status" role="status" color={theme().muted} fontSize={13}>{state().status || "Ready"}</label>
     </column>
   );
 });

@@ -111,6 +111,15 @@ export function Action(props: {
   );
 }
 
+export const applications = [
+  { id: "reader", label: "Reader" },
+  { id: "board", label: "Board" },
+  { id: "files", label: "Files" },
+  { id: "images", label: "Images" },
+  { id: "books", label: "Books" },
+  { id: "video", label: "Video" },
+] as const;
+
 export interface ShellNavigation {
   selected: string;
   status?: string;
