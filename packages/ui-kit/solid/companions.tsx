@@ -22,6 +22,7 @@ export function TitleBar(props: TitleBarProps) {
       align="center"
       justify="between"
       background={t().card}
+      color={t().cardForeground}
       borderColor={t().border}
       borderWidth={1}
       radius={scales.radius.md}
@@ -70,6 +71,7 @@ export function Toolbar(props: ToolbarProps) {
       padding={6}
       radius={scales.radius.md}
       background={t().muted}
+      color={t().mutedForeground}
       borderColor={t().border}
       borderWidth={1}
       align="center"
@@ -115,6 +117,7 @@ export function SplitPane(props: SplitPaneProps) {
         flex={ratio()}
         minWidth={isVert() ? undefined : minW()}
         background={t().card}
+        color={t().cardForeground}
         borderColor={t().border}
         borderWidth={1}
         radius={scales.radius.md}
@@ -153,6 +156,7 @@ export function SplitPane(props: SplitPaneProps) {
         flex={Math.max(0.15, 1 - ratio())}
         minWidth={isVert() ? undefined : minW()}
         background={t().card}
+        color={t().cardForeground}
         borderColor={t().border}
         borderWidth={1}
         radius={scales.radius.md}
@@ -179,6 +183,7 @@ export function StatusBar(props: StatusBarProps) {
       align="center"
       justify="between"
       background={t().muted}
+      color={t().mutedForeground}
       borderColor={t().border}
       borderWidth={1}
       radius={scales.radius.sm}
@@ -225,6 +230,7 @@ export function TreeView(props: TreeViewProps) {
       gap={2}
       padding={6}
       background={t().card}
+      color={t().cardForeground}
       borderColor={t().border}
       borderWidth={1}
       radius={scales.radius.md}
@@ -272,6 +278,7 @@ export function SafeArea(props: SafeAreaProps) {
       height={props.height}
       padding={[props.top ?? 12, props.right ?? 12, props.bottom ?? 12, props.left ?? 12]}
       background={props.background ?? t().background}
+      color={props.background ? undefined : t().foreground}
       borderColor={t().border}
       borderWidth={1}
       radius={scales.radius.lg}
@@ -296,6 +303,7 @@ export function TopBar(props: TopBarProps) {
       align="center"
       justify="between"
       background={t().card}
+      color={t().cardForeground}
       borderColor={t().border}
       borderWidth={1}
       radius={scales.radius.md}
@@ -336,6 +344,7 @@ export function BottomTabBar(props: BottomTabBarProps) {
       align="center"
       justify="around"
       background={t().card}
+      color={t().cardForeground}
       borderColor={t().border}
       borderWidth={1}
       radius={scales.radius.md}
@@ -370,6 +379,8 @@ export function ActionSheet(props: ActionSheetProps) {
         <overlay_scope
           id={props.id}
           overlayScope="sheet"
+          background={t().popover}
+          color={t().popoverForeground}
           modal={true}
           open={true}
           dismissOnEscape={true}
@@ -423,6 +434,8 @@ export function BottomSheet(props: BottomSheetProps) {
         <overlay_scope
           id={props.id}
           overlayScope="sheet"
+          background={t().popover}
+          color={t().popoverForeground}
           modal={true}
           open={true}
           dismissOnEscape={true}

@@ -137,6 +137,7 @@ export function Tabs(props: TabsProps) {
               role="tab"
               selected={active() === it.value}
               background={active() === it.value ? themes.dark.primary : themes.dark.secondary}
+              color={active() === it.value ? themes.dark.primaryForeground : themes.dark.secondaryForeground}
               onClick={() => props.onValueChange?.(it.value)}
             >
               {it.label}

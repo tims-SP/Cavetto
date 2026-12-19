@@ -27,8 +27,9 @@
 | `accentForeground` | `#1B1C1A` | High-contrast ink on Grey Blue |
 | `warning` | `#D6A477` | Warning / attention badge & border (Brand Warm Gold) |
 | `warningForeground` | `#1B1C1A` | High-contrast ink on Warm Gold |
-| `destructive` | `#C85A54` | Destructive action fill |
-| `destructiveHover` | `#B54B45` | Destructive hover fill |
+| `errorText` | `#F3918A` | Validation error text on a dark surface |
+| `destructive` | `#B5443E` | Destructive action fill |
+| `destructiveHover` | `#9E3934` | Destructive hover fill |
 | `destructiveForeground` | `#F4F1EA` | Text on destructive |
 | `border` | `#444741` | Default `1px` structural hairline |
 | `input` | `#1F201D` | Input control background |
@@ -56,7 +57,8 @@
 | `accent` | `#546D8E` | Accessible Grey Blue accent |
 | `accentForeground` | `#F4F1EA` | Warm White ink on accent |
 | `warning` | `#B87D4B` | Accessible Warm Gold warning fill |
-| `warningForeground` | `#F4F1EA` | Warm White ink on warning |
+| `warningForeground` | `#1B1C1A` | Dark ink on warning |
+| `errorText` | `#9E3934` | Validation error text on a light surface |
 | `destructive` | `#B5443E` | Destructive action fill |
 | `destructiveHover` | `#9E3934` | Destructive hover fill |
 | `destructiveForeground` | `#F4F1EA` | Warm White ink on destructive |
@@ -64,6 +66,8 @@
 | `input` | `#FFFFFF` | Input control background |
 | `ring` | `#4E6B56` | Keyboard / pointer focus ring |
 | `backdrop` | `#27292699` | Modal backdrop scrim |
+
+The [UI Kit tests](../../tools/tests/test_uikit_parity.mjs) check a minimum contrast ratio of 4.5 to 1 for normal text in these foreground and background pairs, including button hover fills. Use the errorText token for a text warning on a surface and destructiveForeground for the text on a destructive button. Test opacity, gradients and overlapping layers separately in the target window.
 
 ## 2. Scale Tokens
 

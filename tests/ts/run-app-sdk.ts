@@ -267,6 +267,8 @@ try {
   npm(project, buildDebug);
   const draft = await run(debug, undefined, "draft");
   assert.equal(draft.attribute("clear", "disabled"), true);
+  assert.equal(draft.attribute("draft", "theme"), "light");
+  assert.equal(draft.attribute("lock", "minHeight"), 32);
   await draft.dispatch("draft", "focus");
   assert(draft.hasText("编辑中"));
   await draft.input("abc 中文");
@@ -281,10 +283,15 @@ try {
   await draft.click("actions");
   assert.equal(draft.attribute("edit-menu", "role"), "menu");
   assert.equal(draft.attribute("upper", "role"), "menuitem");
+  assert.equal(draft.attribute("upper", "color"), draft.attribute("edit-menu", "color"));
+  assert.equal(draft.attribute("upper", "theme"), "light");
+  assert(Number(draft.attribute("upper", "padding")) >= 8);
   await draft.click("upper");
   assert.equal(draft.attribute("draft", "value"), "ABC 中文");
   await draft.click("clear");
   assert.equal(draft.attribute("confirm", "role"), "alertdialog");
+  assert.equal(draft.attribute("confirm", "color"), draft.attribute("draft", "color"));
+  assert.equal(draft.attribute("confirm", "theme"), "light");
   assert.equal(draft.attribute("confirm", "dismissOnOutside"), false);
   assert.equal(draft.attribute("cancel", "autoFocus"), true);
   await draft.click("cancel");
@@ -293,6 +300,16 @@ try {
   await draft.click("delete");
   assert.equal(draft.attribute("draft", "value"), "");
   assert.equal(draft.attribute("clear", "disabled"), true);
+
+  fs.writeFileSync(main, interactions.replace('const theme = "light"', 'const theme = "dark"'));
+  npm(project, buildDebug);
+  const dark = await run(debug, undefined, "draft");
+  await dark.input("example");
+  await dark.click("clear");
+  assert.equal(dark.attribute("confirm", "theme"), "dark");
+  assert.notEqual(dark.attribute("draft", "color"), draft.attribute("draft", "color"));
+  assert.equal(dark.attribute("confirm", "color"), dark.attribute("draft", "color"));
+  assert.notEqual(dark.attribute("confirm", "background"), draft.attribute("confirm", "background"));
 
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));

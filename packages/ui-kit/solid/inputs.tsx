@@ -1,11 +1,10 @@
 import { createMemo, For, Show } from "solid-js";
-import { themes, scales } from "../tokens.js";
-import { resolveTheme } from "../tokens.js";
+import { resolveTheme, themes, scales } from "../tokens.js";
 import type { ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface LabelProps extends BaseProps { text?: unknown; }
-interface FieldProps extends BaseProps { label?: unknown; description?: unknown; error?: unknown; }
+interface FieldProps extends BaseProps { theme?: string; label?: unknown; description?: unknown; error?: unknown; }
 interface TextInputProps extends BaseProps, ControlProps {
   testId?: string | undefined; value?: string | undefined;
   placeholder?: string | undefined; required?: boolean | undefined; readOnly?: boolean | undefined;
@@ -37,17 +36,18 @@ export function Label(props: LabelProps) {
 
 /** UI Kit primitive for the `Field` component. */
 export function Field(props: FieldProps) {
+  const colors = () => resolveTheme(props.theme);
   return (
-    <column id={props.id} gap={4}>
+    <column id={props.id} gap={4} color={props.theme ? colors().foreground : undefined}>
       <Show when={props.label}>
         <Label>{props.label}</Label>
       </Show>
       {props.children}
       <Show when={props.description}>
-        <label fontSize={11} color={themes.dark.mutedForeground}>{props.description}</label>
+        <label fontSize={11} color={colors().mutedForeground}>{props.description}</label>
       </Show>
       <Show when={props.error}>
-        <label fontSize={11} color={themes.dark.destructive}>{props.error}</label>
+        <label fontSize={11} color={colors().errorText}>{props.error}</label>
       </Show>
     </column>
   );
@@ -60,6 +60,9 @@ export function Input(props: TextInputProps) {
       id={props.id}
       testId={props.testId}
       role="textbox"
+      theme={props.theme}
+      color={props.theme ? resolveTheme(props.theme).foreground : undefined}
+      background={props.theme ? resolveTheme(props.theme).input : undefined}
       name={props.name || props.placeholder}
       description={props.description}
       autoFocus={props.autoFocus}
@@ -73,6 +76,7 @@ export function Input(props: TextInputProps) {
       disabled={!!props.disabled}
       readOnly={!!props.readOnly}
       invalid={!!props.invalid}
+      height={props.height}
       onInput={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onInput?.(ev.value ?? ev.text ?? "")}
       onChange={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onChange?.(ev.value ?? ev.text ?? "")}
     />
@@ -86,6 +90,9 @@ export function Textarea(props: TextInputProps) {
       id={props.id}
       testId={props.testId}
       role="textbox"
+      theme={props.theme}
+      color={props.theme ? resolveTheme(props.theme).foreground : undefined}
+      background={props.theme ? resolveTheme(props.theme).input : undefined}
       name={props.name || props.placeholder}
       description={props.description}
       autoFocus={props.autoFocus}
@@ -129,6 +136,9 @@ export function Checkbox(props: CheckProps) {
       testId={props.testId}
       role="checkbox"
       label={props.label}
+      minHeight={32}
+      theme={props.theme}
+      color={props.theme ? resolveTheme(props.theme).foreground : undefined}
       name={props.name}
       description={props.description}
       autoFocus={props.autoFocus}
@@ -152,6 +162,9 @@ export function Switch(props: CheckProps) {
       testId={props.testId}
       role="switch"
       label={props.label}
+      minHeight={32}
+      theme={props.theme}
+      color={props.theme ? resolveTheme(props.theme).foreground : undefined}
       name={props.name}
       description={props.description}
       autoFocus={props.autoFocus}

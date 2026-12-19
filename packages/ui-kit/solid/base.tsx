@@ -5,9 +5,10 @@ import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
 import type { ControlProps } from "./control";
 
-interface BaseProps { id?: string; children?: unknown; }
+interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
-  testId?: string; label?: unknown; variant?: ButtonVariant; size?: ButtonSize; theme?: string;
+  testId?: string; label?: unknown; variant?: ButtonVariant; size?: ButtonSize;
+  role?: "button" | "menuitem";
   loading?: boolean; loadingLabel?: string; onClick?: (ev: unknown) => void;
 }
 interface BadgeProps extends BaseProps { theme?: string; variant?: "default" | "secondary" | "destructive"; label?: unknown; }
@@ -34,7 +35,7 @@ export function Button(props: ButtonProps) {
     <button
       id={props.id}
       testId={props.testId}
-      role="button"
+      role={props.role ?? "button"}
       label={props.label}
       name={props.name}
       theme={props.theme}
@@ -73,15 +74,11 @@ export function ButtonGroup(props: BaseProps) {
 /** UI Kit primitive for the `Badge` component. */
 export function Badge(props: BadgeProps) {
   const t = createMemo(() => resolveTheme(props.theme));
-  const bg = createMemo(() =>
-    props.variant === "destructive"
-      ? t().destructive
-      : props.variant === "secondary"
-        ? t().secondary
-        : t().primary
-  );
+  const fill = () => props.variant === "secondary" || props.variant === "destructive" ? props.variant : "primary";
+  const color = () => t()[props.variant === "destructive" ? "destructiveForeground" :
+    props.variant === "secondary" ? "secondaryForeground" : "primaryForeground"];
   return (
-    <panel id={props.id} role="status" background={bg()} color={t().primaryForeground} radius={scales.radius.full} padding={4} fontSize={scales.fontSize.xs}>
+    <panel id={props.id} role="status" background={t()[fill()]} color={color()} radius={scales.radius.full} padding={4} fontSize={scales.fontSize.xs}>
       <label>{props.children ?? props.label}</label>
     </panel>
   );
@@ -109,7 +106,7 @@ export function Alert(props: AlertProps) {
   const t = createMemo(() => resolveTheme(props.theme));
   const border = () => (props.variant === "destructive" ? t().destructive : t().border);
   return (
-    <column id={props.id} role="alert" borderColor={border()} borderWidth={1} radius={scales.radius.md} padding={scales.spacing[3]} background={t().card}>
+    <column id={props.id} role="alert" borderColor={border()} borderWidth={1} radius={scales.radius.md} padding={scales.spacing[3]} background={t().card} color={t().cardForeground}>
       <Show when={props.title}>
         <label fontWeight="semibold">{props.title}</label>
       </Show>
@@ -130,7 +127,7 @@ export function Avatar(props: AvatarProps) {
   const t = createMemo(() => resolveTheme(props.theme));
   const sz = () => props.size || 36;
   return (
-    <panel id={props.id} width={sz()} height={sz()} radius={9999} clip={true} background={t().secondary} align="center" justify="center">
+    <panel id={props.id} width={sz()} height={sz()} radius={9999} clip={true} background={t().secondary} color={t().secondaryForeground} align="center" justify="center">
       <Show when={props.src} fallback={<label>{props.fallback || "?"}</label>}>
         <image src={props.src} alt={props.alt || "avatar"} fit={props.fit || "cover"} width={sz()} height={sz()} radius={9999} />
       </Show>
@@ -182,7 +179,7 @@ export function Item(props: ItemProps) {
 /** UI Kit primitive for the `Kbd` component. */
 export function Kbd(props: BaseProps) {
   return (
-    <panel id={props.id} background={themes.dark.secondary} borderColor={themes.dark.border} borderWidth={1} radius={4} padding={4}>
+    <panel id={props.id} background={themes.dark.secondary} color={themes.dark.secondaryForeground} borderColor={themes.dark.border} borderWidth={1} radius={4} padding={4}>
       <label fontSize={11}>{props.children}</label>
     </panel>
   );

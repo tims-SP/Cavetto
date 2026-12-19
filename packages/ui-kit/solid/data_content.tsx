@@ -33,7 +33,7 @@ export function ScrollArea(props: ScrollAreaProps) {
 /** UI Kit primitive for the `Sidebar` component. */
 export function Sidebar(props: SidebarProps) {
   return (
-    <column id={props.id} width={props.collapsed ? 56 : props.width || 220} background={themes.dark.card} padding={8} gap={6}>
+    <column id={props.id} width={props.collapsed ? 56 : props.width || 220} background={themes.dark.card} color={themes.dark.cardForeground} padding={8} gap={6}>
       {props.children}
     </column>
   );
@@ -69,7 +69,7 @@ export function Table(props: TableProps) {
   const rows = () => props.rows || [];
   return (
     <column id={props.id} role="table" borderColor={themes.dark.border} borderWidth={1} radius={6}>
-      <row background={themes.dark.secondary} padding={6} gap={8}>
+      <row background={themes.dark.secondary} color={themes.dark.secondaryForeground} padding={6} gap={8}>
         <For each={cols()}>
           {(c: TableColumn) => <label fontWeight="bold" flex={1}>{c.header}</label>}
         </For>
@@ -93,7 +93,7 @@ export function DataTable(props: DataTableProps) {
   const rows = () => props.rows || [];
   return (
     <column id={props.id} role="grid" gap={4}>
-      <row background={themes.dark.secondary} padding={6} gap={8}>
+      <row background={themes.dark.secondary} color={themes.dark.secondaryForeground} padding={6} gap={8}>
         <For each={cols()}>
           {(c: TableColumn) => (
             <button variant="ghost" size="sm" onClick={() => props.onSort?.(c.key)}>{c.header}</button>
@@ -177,7 +177,7 @@ export function Chart(props: ChartProps) {
 /** UI Kit primitive for the `Bubble` component. */
 export function Bubble(props: BubbleProps) {
   return (
-    <column id={props.id} padding={10} radius={10} background={themes.dark.card}>
+    <column id={props.id} padding={10} radius={10} background={themes.dark.card} color={themes.dark.cardForeground}>
       {props.children ?? <label>{props.text}</label>}
     </column>
   );
@@ -186,7 +186,7 @@ export function Bubble(props: BubbleProps) {
 /** UI Kit primitive for the `CodeBlock` component. */
 export function CodeBlock(props: CodeBlockProps) {
   return (
-    <column id={props.id} padding={10} radius={6} background={themes.dark.background} borderColor={themes.dark.border} borderWidth={1}>
+    <column id={props.id} padding={10} radius={6} background={themes.dark.background} color={themes.dark.foreground} borderColor={themes.dark.border} borderWidth={1}>
       <label fontSize={12}>{props.code ?? props.children}</label>
     </column>
   );

@@ -1,7 +1,9 @@
 import { For, Show } from "solid-js";
-import { themes, scales } from "../tokens.js";
+import { resolveTheme, scales } from "../tokens.js";
+import { Button } from "./base.jsx";
 
 interface DismissProps {
+  theme?: string | undefined;
   dismissOnEscape?: boolean | undefined;
   dismissOnOutside?: boolean | undefined;
 }
@@ -56,6 +58,7 @@ interface DropdownMenuProps extends PopoverProps {
 }
 
 interface ToastProps {
+  theme?: string | undefined;
   id?: string | undefined;
   open?: boolean | undefined;
   title?: unknown;
@@ -64,12 +67,19 @@ interface ToastProps {
 }
 
 function OverlaySurface(props: OverlaySurfaceProps) {
+  const colors = () => resolveTheme(props.theme);
   return (
     <Show when={props.open}>
       <overlay_scope
         id={props.id}
         overlayScope={props.scope}
         role={props.role}
+        theme={props.theme}
+        background={colors().popover}
+        color={colors().popoverForeground}
+        borderColor={colors().border}
+        borderWidth={1}
+        radius={scales.radius.lg}
         name={props.name}
         description={props.description}
         dismissOnEscape={props.dismissOnEscape}
@@ -91,19 +101,19 @@ export function Dialog(props: DialogProps) {
     <column id={props.id ? `${props.id}-root` : undefined}>
       {props.trigger}
       <OverlaySurface
-        id={props.id} scope="modal" modal={true}
+        id={props.id} theme={props.theme} scope="modal" modal={true}
         role={props.role ?? "dialog"}
         name={props.name ?? (typeof props.title === "string" ? props.title : undefined)}
         description={typeof props.description === "string" ? props.description : undefined}
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
-        <column gap={8} padding={8}>
+        <column gap={12} padding={16}>
           <Show when={props.title}>
             <label fontSize={16} fontWeight="bold">{props.title}</label>
           </Show>
           <Show when={props.description}>
-            <label fontSize={12} color={themes.dark.mutedForeground}>{props.description}</label>
+            <label fontSize={12} color={resolveTheme(props.theme).mutedForeground}>{props.description}</label>
           </Show>
           {props.children}
         </column>
@@ -124,7 +134,7 @@ export function Popover(props: PopoverProps) {
     <column>
       {props.trigger}
       <OverlaySurface
-        id={props.id} scope="popover" anchorRef={props.anchorRef}
+        id={props.id} theme={props.theme} scope="popover" anchorRef={props.anchorRef}
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
@@ -140,7 +150,7 @@ export function Tooltip(props: TooltipProps) {
     <column>
       {props.children}
       <OverlaySurface
-        id={props.id} scope="tooltip" anchorRef={props.anchorRef}
+        id={props.id} theme={props.theme} scope="tooltip" anchorRef={props.anchorRef}
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
@@ -157,21 +167,21 @@ export function DropdownMenu(props: DropdownMenuProps) {
     <column>
       {props.trigger}
       <OverlaySurface
-        id={props.id} scope="menu" anchorRef={props.anchorRef}
+        id={props.id} theme={props.theme} scope="menu" anchorRef={props.anchorRef}
         role="menu"
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
-        <column gap={4}>
+        <column gap={4} padding={6}>
           <For each={items()}>
             {(it: MenuItem) => (
-              <button
+              <Button
                 id={it.id}
                 role="menuitem"
                 label={it.label}
                 disabled={!!it.disabled}
                 variant="ghost"
-                size="sm"
+                theme={props.theme}
                 onClick={() => {
                   if (it.disabled) return;
                   it.onSelect?.();
@@ -179,7 +189,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
                 }}
               >
                 {it.label}
-              </button>
+              </Button>
             )}
           </For>
           {props.children}
@@ -203,7 +213,7 @@ export function HoverCard(props: PopoverProps) {
 export function Sheet(props: OverlayControlProps) {
   return (
     <OverlaySurface
-      id={props.id} scope="sheet" modal={true}
+      id={props.id} theme={props.theme} scope="sheet" modal={true}
       open={props.open} onOpenChange={props.onOpenChange}
       dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
     >
@@ -216,7 +226,7 @@ export function Sheet(props: OverlayControlProps) {
 export function Drawer(props: OverlayControlProps) {
   return (
     <OverlaySurface
-      id={props.id} scope="drawer" modal={true}
+      id={props.id} theme={props.theme} scope="drawer" modal={true}
       open={props.open} onOpenChange={props.onOpenChange}
       dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
     >
@@ -227,10 +237,11 @@ export function Drawer(props: OverlayControlProps) {
 
 /** UI Kit primitive for the `Toast` component. */
 export function Toast(props: ToastProps) {
+  const colors = () => resolveTheme(props.theme);
   return (
     <Show when={props.open !== false}>
       <overlay_scope id={props.id} overlayScope="toast" modal={false} open={true}>
-        <row gap={8} padding={8} radius={scales.radius.md} background={themes.dark.card} borderColor={themes.dark.border} borderWidth={1}>
+        <row gap={8} padding={8} radius={scales.radius.md} background={colors().card} color={colors().cardForeground} borderColor={colors().border} borderWidth={1}>
           <column gap={2}>
             <Show when={props.title}>
               <label fontWeight="semibold">{props.title}</label>

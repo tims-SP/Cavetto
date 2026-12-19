@@ -112,32 +112,34 @@ storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有
 import { createSignal } from "solid-js";
 import { mount } from "@cavetto/sdk";
 import { AlertDialog, Button, Checkbox, DropdownMenu, Label, Textarea } from "@cavetto/sdk/ui";
+import { themes } from "@cavetto/sdk/tokens";
 
 function Draft() {
+  const theme = "light";
   const [text, setText] = createSignal("");
   const [locked, setLocked] = createSignal(false);
   const [menu, setMenu] = createSignal(false);
   const [confirm, setConfirm] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
   return (
-    <column padding={20} gap={12}>
+    <column padding={20} gap={12} background={themes[theme].background} color={themes[theme].foreground}>
       <Label>{editing() ? "编辑中" : "草稿"}</Label>
-      <Textarea id="draft" name="草稿正文" value={text()} readOnly={locked()} height={132}
+      <Textarea id="draft" theme={theme} name="草稿正文" value={text()} readOnly={locked()} height={132}
         onInput={setText} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} />
-      <Checkbox id="lock" label="只读" checked={locked()} onCheckedChange={setLocked} />
-      <Button id="actions" label="整理文字" disabled={locked() || !text()} onClick={() => setMenu(true)} />
-      <DropdownMenu id="edit-menu" anchorRef="actions" open={menu()} onOpenChange={setMenu}
+      <Checkbox id="lock" theme={theme} label="只读" checked={locked()} onCheckedChange={setLocked} />
+      <Button id="actions" theme={theme} label="整理文字" disabled={locked() || !text()} onClick={() => setMenu(true)} />
+      <DropdownMenu id="edit-menu" theme={theme} anchorRef="actions" open={menu()} onOpenChange={setMenu}
         items={[
           { id: "trim", label: "去掉首尾空白", onSelect: () => setText(text().trim()) },
           { id: "upper", label: "转为大写", onSelect: () => setText(text().toUpperCase()) },
         ]} />
-      <Button id="clear" label="清空草稿" disabled={locked() || !text()} onClick={() => setConfirm(true)} />
-      <AlertDialog id="confirm" title="清空草稿？" open={confirm()} onOpenChange={setConfirm}>
-        <Button id="delete" label="确认清空" variant="destructive" onClick={() => {
+      <Button id="clear" theme={theme} label="清空草稿" disabled={locked() || !text()} onClick={() => setConfirm(true)} />
+      <AlertDialog id="confirm" theme={theme} title="清空草稿？" open={confirm()} onOpenChange={setConfirm}>
+        <Button id="delete" theme={theme} label="确认清空" variant="destructive" onClick={() => {
           setText("");
           setConfirm(false);
         }} />
-        <Button id="cancel" label="取消" autoFocus onClick={() => setConfirm(false)} />
+        <Button id="cancel" theme={theme} label="取消" autoFocus onClick={() => setConfirm(false)} />
       </AlertDialog>
     </column>
   );
@@ -145,6 +147,8 @@ function Draft() {
 
 mount(Draft);
 ~~~
+
+把示例里的 theme 从 "light" 改成 "dark" 可检查另一套主题。根容器同时设置背景和前景，随组件一起切换。菜单和模态层也要显式传入 theme。没有传入主题的编辑框继承父级文字颜色。
 
 1. 用 Tab 进入草稿框，输入英文和中文。候选词未确认时按 Esc，应保留已提交的内容。用平台快捷键复制选区、撤销和重做。
 2. 选中“只读”后仍可复制，不能写入。两个修改按钮应停用。取消只读后，打开“整理文字”，用方向键选择“转为大写”并按 Enter。
