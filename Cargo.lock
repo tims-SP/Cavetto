@@ -948,6 +948,7 @@ dependencies = [
  "oo7",
  "parking_lot",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
