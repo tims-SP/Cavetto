@@ -4,20 +4,21 @@
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-scene-mutation`（L1 协议与事务型 Scene 图）、`cavetto-gpui-host-renderer`（L4 [GPUI](gpui-backend.md) 宿主渲染器）、`shared/scene.js` + `renderers/solid.ts`（L3 JS 侧适配器）。
+- **分层归属**：`cavetto-scene-mutation`（L1 协议与事务型 Scene 图）、`cavetto-rune-host-renderer`（L4 [Rune](rune-backend.md) 宿主渲染器）、`shared/scene.js` + `renderers/solid.ts`（L3 JS 侧适配器）。
 - **必须联检的邻居**：
-  - 改 `Mutation` / 节点属性 / [`HostEvent`](../../crates/cavetto-scene-mutation/src/contract.rs::EventPhase) → 必须联检 [Runtime & Core](runtime-and-core.md)（[`makeNode`](../../shared/scene.js#makeNode) / JS listener 生命周期）与 [Motion 规范](motion.md)（属性通道混合）。
+  - 改 `Mutation` / 节点属性 / [`HostEvent`](../../crates/cavetto-scene-mutation/src/contract.rs::HostEvent) → 必须联检 [Runtime & Core](runtime-and-core.md)（[`makeNode`](../../shared/scene.js#makeNode) / JS listener 生命周期）与 [Motion 规范](motion.md)（属性通道混合）。
   - 改几何投影、语义查询或快照格式 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（[`ObserveOptions`](../../crates/cavetto-runtime/src/lib.rs::ObserveOptions) / [`QueryCriteria`](../../crates/cavetto-runtime/src/lib.rs::QueryCriteria)）与 [`schemas/gcp/0.1/`](../../schemas/gcp/0.1/snapshot.schema.json)。
-  - 改图层合成/2D 变换/模糊效果 → 必须联检 [GPUI 后端规范](gpui-backend.md)。
-- **核心代码符号**：[`Mutation`](../../crates/cavetto-scene-mutation/src/lib.rs::Mutation)、[`Scene`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene)、[`NodeCategory`](../../crates/cavetto-scene-mutation/src/contract.rs::NodeCategory)、[`InteractionState`](../../crates/cavetto-scene-mutation/src/contract.rs::InteractionState)、[`EventPhase`](../../crates/cavetto-scene-mutation/src/contract.rs::EventPhase)、[`RootHostView`](../../crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView)、[`HostStateTable`](../../crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable)、[`element.schema.json`](../../schemas/gcp/0.1/element.schema.json#/$defs/bounds)、[`event.schema.json`](../../schemas/gcp/0.1/event.schema.json#/properties/type)、[`snapshot.schema.json`](../../schemas/gcp/0.1/snapshot.schema.json#/properties/revision)。
+  - 改图层合成/2D 变换/模糊效果 → 必须联检 [Rune 后端规范](rune-backend.md)。
+- **核心代码符号**：[`Mutation`](../../crates/cavetto-scene-mutation/src/lib.rs::Mutation)、[`Scene`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene)、[`NodeCategory`](../../crates/cavetto-scene-mutation/src/contract.rs::NodeCategory)、[`InteractionState`](../../crates/cavetto-scene-mutation/src/contract.rs::InteractionState)、[`EventPhase`](../../crates/cavetto-scene-mutation/src/contract.rs::EventPhase)、[`RuneView`](../../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView)、[`UiHostState`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiHostState)、[`frame_drawn`](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn)、[`element.schema.json`](../../schemas/gcp/0.1/element.schema.json#/$defs/bounds)、[`event.schema.json`](../../schemas/gcp/0.1/event.schema.json#/properties/type)、[`snapshot.schema.json`](../../schemas/gcp/0.1/snapshot.schema.json#/properties/revision)。
 
 ---
 
 ## 1. Scene 与事务提交契约
 
 - **非浏览器 DOM**：Scene 是 Cavetto 自有保留式（Retained）UI 模型，不承诺完整 HTML/CSS 级联或浏览器默认样式；未知元素或属性必须生成结构化诊断，**禁止静默近似降级**。
-- **原子提交与 Revision**：[`apply_batch`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene::apply_batch) 整体成功才递增单调 `revision` 并唤醒窗口重绘（单帧合批）；任意解码或结构错误回退至上一已提交 `revision`（注意：JS 侧副作用不自动回滚）。GPUI 布局/绘制阶段绝不观察半截批次，也不得在布局/绘制回调中直接调用 JS 监听器。
+- **原子提交与 Revision**：[`apply_batch`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene::apply_batch) 整体成功才递增单调 `revision` 并唤醒窗口重绘（单帧合批）；任意解码或结构错误回退至上一已提交 `revision`（注意：JS 侧副作用不自动回滚）。Rune 读取已提交的不可变场景快照。不得在布局或绘制回调中直接调用应用 JS 监听器。
 - **Web 外壳切换**由宿主工作区协调器发起。应用 VM 只提交本地 Mutation 数组。仅在已有工作区内，协调器可对分组包设置 `replaceShell: true`，要求 [`WebSurfaces::commit`](../../crates/cavetto-scene-mutation/src/surface.rs::WebSurfaces::commit) 在空的外壳根上依次应用新 VM 的初始化与状态批次。Provider 私有场景、命名空间与工作区代次保持不变。候选根、各 Provider 更新与所有插槽挂载须一起通过校验，成功后只递增一次可见 revision。失败时仍使用原有根、输入目标与私有场景。
+- **Web 工作区管理页**仅发布 Shell。仅当分组包显式包含 `shellOnly: true`、`active: 0` 和 `mounts: []` 时，允许不挂载应用。Provider 保留私有场景和命名空间，隐藏节点退出查询和输入路由。回到首页后再按新挂载关系恢复输入。其他空挂载、无效的替换根和过期输入仍须拒绝。
 - **外壳和应用的状态归属**由 Scene 生产者身份决定。外壳替换后，新根从自己的首条 Motion 命令开始，清除旧根的动画填充、输入、焦点、指针捕获和命中几何。仍在挂载的同一生产者保持自己的进度。重复使用数字节点或插槽编号不能继承其他生产者的状态。宿主按同一工作区代次的可见 revision 丢弃迟到的旧快照。
 - **宿主保留前缀** `@surface/` 用于合成场景中的私有 Motion 元素和轨道。应用和外壳提交的 `id`、`testId`、`testid`、`sharedId`、Motion 身份及轨道和组引用不得以此开头，包括状态机中的引用。违反约束时整个批次失败，原场景仍然有效。文本、标签和标识中间出现该字符串不受影响。调试器可读取合成后的私有名称，应用在自己的场景中继续使用本地名称。
 - **节点类别（[`NodeCategory`](../../crates/cavetto-scene-mutation/src/contract.rs::NodeCategory)）**：Container (`panel/div/section/container`)、Text (`label/text/span/p`)、Button、Input、Textarea、Checkbox、Switch、Image (`image/img`)、List、Row、Column、Scroll、Divider (`divider/hr`)、Spacer、Fragment、Comment。
@@ -28,14 +29,16 @@
 ## 2. 属性、控制流与事件契约
 
 - **类型化属性投影**：布局（flex/direction/gap/padding/align/justify/overflow/clip，逻辑像素显式解析）、视觉（background/color/border/radius/opacity/fontSize/fontWeight/textAlign/lineHeight/fit）、语义（`role/name/label/disabled/hidden/selected/checked/expanded/value`）。详细枚举与坐标模型以 [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) 与 [`element.schema.json`](../../schemas/gcp/0.1/element.schema.json) 为准。
-- **单向受控值流**：状态变更走 `框架 → Mutation 批次 → Scene → Host Renderer`；用户输入走 `GPUI 命中测试 → HostEvent → JS 事件回调 → 框架状态 → 新 Mutation 批次`。**禁止把直接篡改 Scene 节点值当作真实用户输入**。
+- **单向受控值流**：状态变更走 `框架 → Mutation 批次 → Scene → Host Renderer`；用户输入走 `Rune 命中测试 → HostEvent → JS 事件回调 → 框架状态 → 新 Mutation 批次`。**禁止把直接篡改 Scene 节点值当作真实用户输入**。
+- **文本事件序号**由宿主分配。调试接口对输入目标调用 [`next_input_epoch`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::next_input_epoch)，在当前值上递增。冒泡祖先和非文本事件不附加该序号。
 - **监听器与闭包边界**：JS 侧持有回调闭包，Rust 不序列化或持有 JS 函数指针。反桥通过明确定义的 JS 入口按 `node_id` + `generation` 派发，派发前校验监听器是否仍有效。
 
 ---
 
 ## 3. 几何投影、语义查询与 GCP 边界
 
-- **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。`HostRenderer` 只能公布真实经过 GPUI layout/prepaint 计算的节点边界；未参与布局的节点不得编造坐标。
+- **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。共享的 [`frame_drawn`](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn) 从 Rune 已绘制的元素读取裁剪后可见区域。布局之外、退出中、虚拟占位和无可见面积的节点没有可点击边界。Web 预览的工具栏位于内容窗口顶部，其高度由 Rune 布局预留，调试工具直接使用窗口坐标。
+- **绘制回执**由 Rune 的帧回调产生。一次成功的 Scene 提交、一次查询或一次 requestAnimationFrame 回调都不能单独证明已绘制。宿主同时记录绘制时的代次、Scene 和可见边界。当前快照尚未被绘制时，Web 的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 不套用旧场景的坐标或焦点。首帧计时仅采纳有可见内容的应用帧。该回执不证明系统合成器已呈现该帧。
 - **Revision 过期保护**：在 `revision N` 解析的定位器不得盲目复用于 `N+1`；过期或歧义查询（多节点命中）必须显式报错，不得静默挑第一个。
 - **连续文本输入**。原生窗口与 Web Preview 在投递真实输入时一并保留绘制该字段的 Scene。若排队期间前一次按键已经提交，只有 [`Scene::accept_local_edit`](../../crates/cavetto-scene-mutation/src/edit.rs::Scene::accept_local_edit) 确认同一生产者、字段、输入绑定、完整冒泡链和更新的输入序号后，才可将后一次编辑交给当前 revision。CLI 定位、录制回放、点击、重挂及重载均不享有这一例外。
-- **与 [Dev Runtime](dev-runtime-control-plane.md) 的边界（`CTR-GCP-0.1`）**：DevTools 通过 [`HostDriver`](../../crates/cavetto-runtime/src/protocol.rs::HostDriver) 观测真实 GPUI 渲染快照与真实窗口输入结果，区分「已分发（dispatched）」「已提交（committed）」与「已绘制（rendered）」，不建立平行影子渲染树。
+- **与 [Dev Runtime](dev-runtime-control-plane.md) 的边界（`CTR-GCP-0.1`）**：DevTools 通过 [`HostDriver`](../../crates/cavetto-runtime/src/protocol.rs::HostDriver) 观测真实 Rune 渲染快照与真实窗口输入结果，区分「已分发（dispatched）」「已提交（committed）」与「已绘制（rendered）」，不建立平行影子渲染树。

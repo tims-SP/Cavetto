@@ -244,6 +244,7 @@ async function exportData(folder, record) {
 const LAST_SAVE = "last-save.json";
 const STATE_PATHS = {
   "shell.json": ["system", "presentation", "shell.json"],
+  "workspace.json": ["system", "presentation", "workspace.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
@@ -981,6 +982,35 @@ export async function foundation(boot, open, wake, validate, request) {
     library.close?.();
   };
   let skin = "columns";
+  const sections = ["home", "apps", "activity", "control", "settings"];
+  let section = "home", theme = "dark", prefsError = false, workspace = false;
+  let manifests = [];
+  async function readTheme() {
+    const value = await library.read("workspace.json", {theme:"dark"}, 1024);
+    if (!value || Object.keys(value).length !== 1 || !["dark","light"].includes(value.theme)) {
+      throw Error("Invalid appearance preferences");
+    }
+    return value.theme;
+  }
+  async function appearance(next) {
+    if (!workspace || section !== "settings" || !["dark","light"].includes(next)) {
+      throw Error("Unexpected appearance request");
+    }
+    try {
+      if (await readTheme() !== theme) throw Error("Preferences changed");
+      await library.store("workspace.json", {theme:next}, 1024);
+    } catch {
+      prefsError = true;
+      status = "Appearance could not be saved. Check the browser profile.";
+      return;
+    }
+    prefsError = false;
+    theme = next;
+    status = "Appearance saved";
+    // Reader owns its current position. A visual change must not reset it
+    // or replay the source feed and a stale reading checkpoint.
+    await message(1, {type:"appearance", theme});
+  }
   const VALID_SKINS = new Set(["columns", "rows", "deck"]);
   try {
     const savedShell = await library.read("shell.json", null);
@@ -1145,6 +1175,8 @@ export async function foundation(boot, open, wake, validate, request) {
   }
 
   function companionFor(primary, layout = skin) {
+    if (section !== "home") return null;
+    if (workspace && primary === 4) return 2;
     if (layout !== "deck") return null;
     if (primary === 1) return 2;
     if (primary === 2) return 3;
@@ -1165,7 +1197,7 @@ export async function foundation(boot, open, wake, validate, request) {
   async function message(index, message) {
     return collect(index, await vms[index].dispatch({message}));
   }
-  const state = (index, value) => message(index, {type:"state", value});
+  const state = (index, value) => message(index, {type:"state", value:workspace ? {...value, theme} : value});
   async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
     const response = await request("/bridge/source?bundle=dist/" + targetApp + suffix, {
@@ -1194,10 +1226,40 @@ export async function foundation(boot, open, wake, validate, request) {
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
       return true;
     }
-    return active === 3 || companionFor(active) === 3;
+    return section === "activity" || (section === "home" && (active === 3 || companionFor(active) === 3));
+  }
+  function failedProviders() {
+    return Object.keys(indexes).filter(name => unavailable.has(indexes[name]));
+  }
+  function activity() {
+    // Files owns receipts and file names. Only transfer status and size
+    // while the user is viewing Activity. The browser retains one save.
+    if (section !== "activity") return [];
+    if (task) return [{id:String(task.snapshot.id), phase:task.snapshot.phase, bytes:task.snapshot.totalBytes}];
+    if (!receipt) return [];
+    if (receipt.status === "unknown") return null;
+    const phase = ["saved", "recovered"].includes(receipt.status) ? "saved" :
+      receipt.status === "cancelled" ? "cancelled" : "failed";
+    return [{id:snapshot ? String(snapshot.id) : "latest", phase, bytes:receipt.bytes}];
+  }
+  function projection(mounted, shell, shellManifest) {
+    const apps = vms.map((vm, index) => {
+      const manifest = index === 0 ? shellManifest : manifests[index];
+      return {
+        name:index === 0 ? shell : NAMES[index],
+        version:Number.isSafeInteger(manifest.version) ? manifest.version : 0,
+        generation:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
+      };
+    });
+    return {
+      section, platform:"web", theme, prefsError, revision:revision + 1,
+      managerAvailable:false, installed:[], controlAvailable:boot.controlAvailable === true,
+      engine:vms[0].initial.engine, apps, tasks:activity(),
+    };
   }
   async function homePayload() {
     return {placements:home.placements, next_id:home.next_id, status:homeNotice || (status.startsWith("Home") ? status : ""),
+      primary:workspace && active === 4, unavailable:[], disabled:[], failed:failedProviders(),
       notice:homeNotice, providers:["news","files"]};
   }
   async function imagePayload() {
@@ -1289,15 +1351,24 @@ export async function foundation(boot, open, wake, validate, request) {
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
     const nextStatus = layout === skin ? status : "Skin · " + layout;
     const aux = companionFor(active, layout);
-    const mounted = aux && aux !== active ? [active, aux] : [active];
-    const mounts = [{slot:"app-surface", surface:active}];
+    const shellOnly = section !== "home";
+    const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
     if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
     const providerStates = await Promise.all(mounted.map(providerPayload));
     const nextShell = shellFor(layout);
-    const candidate = nextShell === currentShell ? null : await open(await loadShellBundle(nextShell));
+    const bundle = layout === skin ? null : await loadShellBundle(nextShell);
+    const candidate = bundle ? await open(bundle) : null;
     try {
-      const failed = Object.keys(indexes).filter(name => unavailable.has(indexes[name]));
-      const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active], status:nextStatus, failed};
+      const manifest = bundle ? JSON.parse(bundle.manifest) : manifests[0];
+      const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active],
+        status:nextStatus, failed:failedProviders()};
+      if (candidate && Boolean(hasButton(candidate, "nav-apps")) !== workspace) {
+        throw Error("Incompatible workspace skin");
+      }
+      if (workspace) {
+        shellState.workspace = projection(mounted, nextShell, manifest);
+      }
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
         : state(0, shellState)];
@@ -1308,7 +1379,7 @@ export async function foundation(boot, open, wake, validate, request) {
       const failure = results.find(result => result.status === "rejected");
       if (failure) throw failure.reason;
       const surfaces = changes.map(batches => [...batches]);
-      const packet = {active, mounts, surfaces};
+      const packet = shellOnly ? {shellOnly:true, active:0, mounts, surfaces} : {active, mounts, surfaces};
       if (candidate) {
         // The new VM starts local node numbering from one. Both its initial
         // render and the first host state must reach a fresh private root.
@@ -1324,6 +1395,7 @@ export async function foundation(boot, open, wake, validate, request) {
         if (candidate) {
           const previous = vms[0];
           vms[0] = candidate;
+          manifests[0] = manifest;
           currentShell = nextShell;
           previous.close();
         }
@@ -1346,7 +1418,17 @@ export async function foundation(boot, open, wake, validate, request) {
   }
   async function apply(owner, request) {
     const {action, id, edit, provider} = request;
-    if (owner === 0 && action === "retry_bundled" && Object.hasOwn(indexes, request.app) &&
+    if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
+      if (picker) cancel();
+      section = request.section;
+      if (section === "home") active = 4;
+    } else if (owner === 0 && action === "appearance") {
+      await appearance(request.theme);
+    } else if (owner === 4 && workspace && active === 4 && section === "home" &&
+        action === "open_workspace_app" && NAMES.includes(request.app) && request.app && request.app !== "home") {
+      if (failedProviders().includes(request.app)) section = "apps";
+      else active = NAMES.indexOf(request.app);
+    } else if (owner === 0 && action === "retry_bundled" && Object.hasOwn(indexes, request.app) &&
         unavailable.has(indexes[request.app])) {
       const key = indexes[request.app];
       const value = await loadMedia(key);
@@ -1357,11 +1439,13 @@ export async function foundation(boot, open, wake, validate, request) {
         status = "Could not open the saved library. Restore the index and retry.";
       } else {
         if (picker) cancel();
+        section = "home";
         active = NAMES.indexOf(request.app);
         status = "Library recovered.";
       }
     } else if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
+      section = "home";
       active = NAMES.indexOf(action);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
       try {
@@ -1681,7 +1765,9 @@ export async function foundation(boot, open, wake, validate, request) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
     const aux = companionFor(active);
-    if (owner !== 0 && owner !== active && owner !== aux) throw Error("Inactive surface");
+    if (owner !== 0 && (section !== "home" || (owner !== active && owner !== aux))) {
+      throw Error("Inactive surface");
+    }
     const local = events.map(event => {
       if (event.scene_revision !== revision || Math.floor(event.target_node_id / NAMESPACE) !== owner) {
         throw Error("Stale or mixed surface input");
@@ -1699,6 +1785,13 @@ export async function foundation(boot, open, wake, validate, request) {
     return publish();
   }
 
+  // Previously signed packages keep their Reader entry. Decide from the
+  // actual click bindings emitted by the two VMs, never a filename alone.
+  function hasButton(vm, name) {
+    const ops = vm.initial.batches.flat();
+    const attr = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === name);
+    return attr && ops.some(op => op[0] === "event" && op[1] === attr[1] && op[2] === "click" && op[3] === true);
+  }
   try {
     const bundles = await Promise.all(APPS.map(async (app, index) => {
       if (index === 0) return loadShellBundle(currentShell);
@@ -1710,8 +1803,9 @@ export async function foundation(boot, open, wake, validate, request) {
       if (bundle.installation !== boot.installation) throw Error("Mixed installation");
       return bundle;
     }));
-    for (const [index, bundle] of bundles.entries()) {
-      if (JSON.parse(bundle.manifest).artifact_id !== (index === 0 ? currentShell : APPS[index]) + ":" + profile) {
+    manifests = bundles.map(bundle => JSON.parse(bundle.manifest));
+    for (const [index, manifest] of manifests.entries()) {
+      if (manifest.artifact_id !== (index === 0 ? currentShell : APPS[index]) + ":" + profile) {
         throw Error("Unexpected application package");
       }
     }
@@ -1724,6 +1818,15 @@ export async function foundation(boot, open, wake, validate, request) {
     const failed = results.find(result => result.status === "rejected");
     if (failed) throw failed.reason;
     vms.forEach((vm, index) => collect(index, vm.initial));
+    workspace = Boolean(hasButton(vms[0], "nav-apps"));
+    if (workspace) {
+      if (!["nav-reader", "nav-files", "nav-board"].every(id => hasButton(vms[4], id))) {
+        throw Error("The Home package does not provide the workspace launchers");
+      }
+      active = 4;
+      try { theme = await readTheme(); }
+      catch { prefsError = true; }
+    }
     await state(1, {articles:boot.feed.map(item => item.reader), trackProgress:true, progress});
     return {
       initial:await publish(), close, dispatch,

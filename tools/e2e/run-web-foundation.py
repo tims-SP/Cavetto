@@ -29,6 +29,8 @@ async ({action, value}) => {
         if (action === "indexes") return {
             board:await library.read("board.json", null), books:await library.read("books.json", null)
         };
+        if (action === "appearance") return library.read("workspace.json", null);
+        if (action === "set-appearance") return library.store("workspace.json", value);
         if (action === "write") {
             await library.store("board.json", value.board);
             await library.store("books.json", value.books);
@@ -54,11 +56,19 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert boots[-1]["storage"] == options.storage
         assert len(canvas.page.workers) == 8
         assert canvas.page.evaluate("crossOriginIsolated")
-        assert canvas.page.evaluate("""() => {
+        node("home")
+        node("board")
+        node("aux-surface")
+        canvas.check_frame()
+        buttons = [node("nav-" + name)[0]["bounds"] for name in ("home", "apps", "activity", "control", "settings")]
+        assert canvas.page.evaluate("""buttons => {
             const hud = document.querySelector("#cavetto-preview-hud").getBoundingClientRect();
-            const app = document.querySelector("canvas").getBoundingClientRect();
-            return hud.bottom <= app.top && app.bottom <= innerHeight + 1;
-        }"""), "Preview controls overlap the application"
+            const app = document.querySelector("canvas[data-rune-canvas]").getBoundingClientRect();
+            return app.bottom <= innerHeight + 1 && buttons.every(b =>
+              b.height > 0 && b.width > 0 && hud.bottom <= app.top + b.y &&
+              document.elementFromPoint(app.left+b.x+b.width/2, app.top+b.y+b.height/2)
+                ?.matches("canvas[data-rune-canvas]"));
+        }""", buttons), "Preview controls overlap application navigation"
         assert canvas.page.evaluate("""async () => {
             const reload = await fetch("/bridge/reload", {
                 method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"
@@ -69,7 +79,26 @@ def drive(options, browser, *, host, cli, boots, **_):
     with host():
         check_boot()
         started = time.monotonic()
-        first = node("article-title")[0]["name"]
+        canvas.snapshot("home")
+        for name in ("apps", "activity", "control", "settings"):
+            click("nav-" + name, "workspace-" + name)
+            for hidden in ("home", "board", "app-surface", "aux-surface"):
+                assert not canvas.read(hidden), (name, hidden)
+            if name == "apps":
+                node("apps-manager-unavailable")
+                assert not canvas.read("apps-manage")
+            elif name == "control":
+                node("control-runtime", boots[-1]["engine"])
+                node("control-availability", "is available")
+                previous = node("control-revision")[0]["name"]
+                assert click("control-refresh", "control-revision")["name"] != previous
+            canvas.snapshot("workspace-" + name)
+        node("appearance-summary", "Dark theme")
+        click("theme-light", "appearance-summary", "Light theme")
+        assert library("appearance") == {"theme": "light"}
+        canvas.snapshot("light")
+        click("nav-home", "home")
+        first = click("nav-reader", "article-title")["name"]
         second = click("article-next", "article-title")["name"]
         assert first and second and first != second, "Use a feed with two distinct titles"
         click("collect", "board-title", second)
@@ -113,7 +142,18 @@ def drive(options, browser, *, host, cli, boots, **_):
         node("skin-badge", "Cavetto Deck")
         node("aux-surface")
         node("board-title", second)
-        node("article-title", first)
+        click("nav-settings", "appearance-summary", "Light theme")
+        # Simulate external damage in this isolated test profile. A change
+        # must protect those bytes and report a recoverable write failure.
+        library("set-appearance", {"theme": "broken"})
+        click("theme-dark", "appearance-error")
+        assert library("appearance") == {"theme": "broken"}
+        node("appearance-summary", "Light theme")
+        library("set-appearance", {"theme": "light"})
+        click("theme-dark", "appearance-summary", "Dark theme")
+        assert not canvas.read("appearance-error")
+        click("nav-home", "home")
+        click("nav-reader", "article-title", first)
         click("article-resume", "article-title", second)
         click("skin-switch", "skin-deck", "Split deck")
         click("nav-books", "book-passage", "真实文件导入")
@@ -126,6 +166,7 @@ def drive(options, browser, *, host, cli, boots, **_):
 
     with host():
         check_boot()
+        click("nav-books", "workspace-apps")
         node("nav-books", "Retry Books")
         click("nav-books", "shell-status", "Restore the index")
         click("nav-board", "board-unavailable")

@@ -159,7 +159,7 @@ impl Scene {
     }
 }
 
-/// A browser sends the same group of private batches to GPUI and its Dev
+/// A browser sends the same group of private batches to Rune and its Dev
 /// bridge. Publish only after the entire group and its mount have succeeded.
 #[derive(Clone, Default)]
 pub struct WebSurfaces(Vec<Scene>);
@@ -174,41 +174,55 @@ impl WebSurfaces {
             .and_then(serde_json::Value::as_array)
             .filter(|list| !list.is_empty() && list.len() <= usize::from(u16::MAX) + 1)
             .ok_or("invalid surface set")?;
-        let mounts_spec: Vec<(String, usize)> =
-            if let Some(explicit) = packet.get("mounts").and_then(serde_json::Value::as_array) {
-                if explicit.is_empty() {
-                    return Err("empty surface mounts".into());
-                }
-                let mut parsed = Vec::with_capacity(explicit.len());
-                for item in explicit {
-                    let slot = item
-                        .get("slot")
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .ok_or("invalid mount slot")?;
-                    let index = item
-                        .get("surface")
-                        .and_then(serde_json::Value::as_u64)
-                        .filter(|i| (1..=u64::from(u16::MAX)).contains(i))
-                        .ok_or("invalid mount surface index")?
-                        as usize;
-                    if index >= changes.len() {
-                        return Err("mount surface index out of bounds".into());
-                    }
-                    parsed.push((slot.to_string(), index));
-                }
-                parsed
-            } else {
-                let active = packet
-                    .get("active")
+        // Management pages have no published provider. Only the trusted
+        // workspace coordinator sends a grouped packet. A Worker sends
+        // ordinary local batch arrays and cannot hide other applications.
+        let shell_only = match packet.get("shellOnly") {
+            None | Some(serde_json::Value::Bool(false)) => false,
+            Some(serde_json::Value::Bool(true)) => true,
+            _ => return Err("invalid shellOnly marker".into()),
+        };
+        let mounts_spec: Vec<(String, usize)> = if shell_only {
+            if packet["active"].as_u64() != Some(0)
+                || !packet["mounts"].as_array().is_some_and(Vec::is_empty)
+            {
+                return Err("invalid shell-only publication".into());
+            }
+            Vec::new()
+        } else if let Some(mounts) = packet.get("mounts") {
+            let explicit = mounts.as_array().ok_or("invalid surface mounts")?;
+            if explicit.is_empty() {
+                return Err("empty surface mounts".into());
+            }
+            let mut parsed = Vec::with_capacity(explicit.len());
+            for item in explicit {
+                let slot = item
+                    .get("slot")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("invalid mount slot")?;
+                let index = item
+                    .get("surface")
                     .and_then(serde_json::Value::as_u64)
-                    .filter(|index| (1..=u64::from(u16::MAX)).contains(index))
-                    .ok_or("invalid active surface")? as usize;
-                if active >= changes.len() {
-                    return Err("invalid surface set or active index".into());
+                    .filter(|i| (1..=u64::from(u16::MAX)).contains(i))
+                    .ok_or("invalid mount surface index")? as usize;
+                if index >= changes.len() {
+                    return Err("mount surface index out of bounds".into());
                 }
-                vec![("app-surface".to_string(), active)]
-            };
+                parsed.push((slot.to_string(), index));
+            }
+            parsed
+        } else {
+            let active = packet
+                .get("active")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|index| (1..=u64::from(u16::MAX)).contains(index))
+                .ok_or("invalid active surface")? as usize;
+            if active >= changes.len() {
+                return Err("invalid surface set or active index".into());
+            }
+            vec![("app-surface".to_string(), active)]
+        };
         // Namespace assignments are stable until a generation reset.
         let mut next = if self.0.is_empty() {
             Self((0..changes.len()).map(|_| Scene::default()).collect())
@@ -231,6 +245,9 @@ impl WebSurfaces {
             for batch in updates.as_array().ok_or("invalid surface updates")? {
                 scene.apply_batch(batch.as_array().ok_or("invalid local batch")?)?;
             }
+        }
+        if next.0[0].root_id().is_none() {
+            return Err("missing shell root".into());
         }
         let mount_refs: Vec<(&str, &Scene, u16)> = mounts_spec
             .iter()
@@ -352,6 +369,45 @@ mod tests {
     }
 
     #[test]
+    fn management_pages_unmount_and_recover_the_same_private_surface() {
+        let mut sources = WebSurfaces::default();
+        let mut published = Scene::default();
+        let first = json!({"active":1,"surfaces":[
+            [[["create",1,"fragment","",""], ["create",2,"element","column",""],
+              ["attr",2,"id","app-surface"], ["insert",1,2,null]]],
+            [[["create",1,"fragment","",""], ["create",2,"element","button",""],
+              ["attr",2,"id","reader"], ["event",2,"click",true], ["insert",1,2,null]]]
+        ]});
+        sources.commit(&mut published, &first).unwrap();
+        let visible = published.clone();
+        let application = sources.0[1].clone();
+        let private_button = (1u64 << 32) | 2;
+        let hide = json!({"shellOnly":true,"active":0,"mounts":[],"surfaces":[[],[]]});
+        for (field, value) in [
+            ("shellOnly", json!(false)),
+            ("shellOnly", json!("true")),
+            ("active", json!(1)),
+            ("mounts", json!(null)),
+            ("mounts", json!([{"slot":"app-surface","surface":1}])),
+            ("replaceShell", json!(true)),
+        ] {
+            let mut invalid = hide.clone();
+            invalid[field] = value;
+            assert!(sources.commit(&mut published, &invalid).is_err());
+            assert!(published.same_snapshot(&visible));
+        }
+        sources.commit(&mut published, &hide).unwrap();
+        assert!(published.node(private_button).is_none());
+        assert!(published.mounted_motion().is_empty());
+        assert!(sources.0[1].same_snapshot(&application));
+        sources
+            .commit(&mut published, &json!({"active":1,"surfaces":[[], []]}))
+            .unwrap();
+        assert!(published.has_listener(private_button, "click"));
+        assert!(published.mounted_motion()[&1].same_producer(&application));
+    }
+
+    #[test]
     fn web_shell_replacement_is_atomic_and_preserves_private_providers() {
         let mut sources = WebSurfaces::default();
         let mut published = Scene::default();
@@ -380,7 +436,7 @@ mod tests {
         }
         let mut invalid = replacement.clone();
         invalid["surfaces"][0][1] = json!([]);
-        invalid["surfaces"][1] = json!([[["attr",2,"id","lost"]]]);
+        invalid["surfaces"][1] = json!([[["attr", 2, "id", "lost"]]]);
         assert!(sources.commit(&mut published, &invalid).is_err());
         assert!(published.same_snapshot(&previous));
         assert!(sources.0[0].same_snapshot(&private[0]));
@@ -494,8 +550,14 @@ mod tests {
             ]
         });
         sources.commit(&mut published, &packet).unwrap();
-        assert_eq!(published.find_by_public_id("reader-btn"), Some((1u64 << 32) | 2));
-        assert_eq!(published.find_by_public_id("board-btn"), Some((2u64 << 32) | 2));
+        assert_eq!(
+            published.find_by_public_id("reader-btn"),
+            Some((1u64 << 32) | 2)
+        );
+        assert_eq!(
+            published.find_by_public_id("board-btn"),
+            Some((2u64 << 32) | 2)
+        );
         assert!(published.has_listener((1u64 << 32) | 2, "click"));
         assert!(published.has_listener((2u64 << 32) | 2, "click"));
 
