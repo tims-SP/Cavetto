@@ -816,12 +816,83 @@ impl gpui::Render for RootHostView {
 
 /// Official Zed GPUI (`v1.30.2`) UI backend implementation across Desktop, iOS, and Android.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct GpuiUiBackend;
+pub struct GpuiUiBackend {
+    application_id: Option<&'static str>,
+}
 
 impl GpuiUiBackend {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
+
+    /// Associate desktop windows with the host's installed application entry.
+    /// An untrusted app cannot supply the desktop identity.
+    pub fn for_application(application_id: &'static str) -> Self {
+        Self { application_id: Some(application_id) }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn display_candidates(
+    mut environment: gpui::GraphicalEnvironment,
+    prefer_wayland: bool,
+) -> Vec<gpui::GraphicalEnvironment> {
+    let mut candidates = Vec::with_capacity(2);
+    if let Some(display) = environment.wayland_display.take().filter(|s| !s.is_empty()) {
+        let mut wayland = environment.clone();
+        wayland.wayland_display = Some(display);
+        candidates.push(wayland);
+    }
+    if environment.x11_display.as_ref().is_some_and(|s| !s.is_empty()) {
+        environment.activation_token = None;
+        candidates.push(environment);
+    }
+    if !prefer_wayland {
+        candidates.reverse();
+    }
+    candidates
+}
+
+/// GPUI's initial windowed connection panics on an unreachable display.
+/// Use the fallible switch API and create no window until a real connection
+/// succeeds. Retain X11 preference for development captures and input tools.
+#[cfg(target_os = "linux")]
+fn run_on_display(
+    prefer_wayland: bool,
+    failure: Rc<RefCell<Option<String>>>,
+    open: impl FnOnce(&mut App) + 'static,
+) {
+    use gpui::{GraphicalEnvironment, WindowingModes, WindowingRequest};
+    let mut environment = GraphicalEnvironment::detect();
+    environment.activation_token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+    let candidates = display_candidates(environment, prefer_wayland);
+    if candidates.is_empty() {
+        *failure.borrow_mut() = Some("A running Wayland or X11 desktop is required".into());
+        return;
+    }
+    let modes = WindowingModes::HEADLESS | WindowingModes::WAYLAND | WindowingModes::X11;
+    gpui_platform::linux(modes)
+        .with_windowing(WindowingRequest::Headless)
+        .run(move |cx| {
+            cx.spawn(async move |cx| {
+                let mut errors = Vec::new();
+                for environment in candidates {
+                    let request = WindowingRequest::Windowed(environment);
+                    match cx.update(|cx| cx.request_windowing(request)).await {
+                        Ok(()) => {
+                            cx.update(open);
+                            return;
+                        }
+                        Err(error) => errors.push(format!("{error:#}")),
+                    }
+                }
+                *failure.borrow_mut() = Some(format!(
+                    "Cannot connect to the desktop. Check DISPLAY or WAYLAND_DISPLAY. {}",
+                    errors.join(". ")
+                ));
+                cx.update(|cx| cx.quit());
+            }).detach();
+        });
 }
 
 impl UiBackendHost for GpuiUiBackend {
@@ -898,17 +969,11 @@ impl UiBackendHost for GpuiUiBackend {
         event_sink: Arc<dyn UiEventSink>,
         wake_rx: async_channel::Receiver<()>,
     ) -> Result<(), String> {
-        let _ = &spec;
-        #[cfg(target_os = "linux")]
-        let app = if std::env::var_os("DISPLAY").is_some() {
-            gpui_platform::linux(gpui::WindowingModes::X11)
-        } else {
-            gpui_platform::application()
-        };
-        #[cfg(not(target_os = "linux"))]
-        let app = gpui_platform::application();
-
-        app.run(move |cx: &mut App| {
+        let identity = self.application_id;
+        let _ = (&spec, identity);
+        let failure = Rc::new(RefCell::new(None));
+        let open_error = failure.clone();
+        let open = move |cx: &mut App| {
             #[cfg(target_os = "ios")]
             if spec.status_bar_dark {
                 gpui_ios::ios::set_status_bar_style(gpui_ios::StatusBarContentStyle::Dark);
@@ -916,12 +981,23 @@ impl UiBackendHost for GpuiUiBackend {
 
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let options = {
-                let bounds = gpui::Bounds {
-                    origin: gpui::point(px(0.0), px(0.0)),
-                    size: size(px(spec.width_px), px(spec.height_px)),
+                let mut requested = size(px(spec.width_px), px(spec.height_px));
+                let bounds = if identity.is_some() {
+                    if let Some(display) = cx.primary_display() {
+                        let screen = display.bounds().size;
+                        requested.width = requested.width.min(screen.width);
+                        requested.height = requested.height.min((screen.height - px(64.0)).max(px(1.0)));
+                    }
+                    WindowBounds::centered(None, requested, cx)
+                } else {
+                    WindowBounds::Windowed(gpui::Bounds {
+                        origin: gpui::point(px(0.0), px(0.0)),
+                        size: requested,
+                    })
                 };
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    app_id: identity.map(str::to_owned),
+                    window_bounds: Some(bounds),
                     show: true,
                     focus: true,
                     ..Default::default()
@@ -933,11 +1009,16 @@ impl UiBackendHost for GpuiUiBackend {
             let shared_w = shared.clone();
             let sink_w = event_sink.clone();
             let wake_rx_w = wake_rx.clone();
-            let wh = cx
-                .open_window(options, move |window, cx| {
-                    cx.new(|cx| RootHostView::new(shared_w, sink_w, wake_rx_w, window, cx))
-                })
-                .expect("open GPUI host window");
+            let wh = match cx.open_window(options, move |window, cx| {
+                cx.new(|cx| RootHostView::new(shared_w, sink_w, wake_rx_w, window, cx))
+            }) {
+                Ok(window) => window,
+                Err(error) => {
+                    *open_error.borrow_mut() = Some(format!("open GPUI window: {error:#}"));
+                    cx.quit();
+                    return;
+                }
+            };
 
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             cx.activate(true);
@@ -945,14 +1026,41 @@ impl UiBackendHost for GpuiUiBackend {
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {
                 let title = spec.title.clone();
-                let _ = wh.update(cx, |_, window, _| {
+                if let Err(error) = wh.update(cx, |_, window, _| {
                     window.set_window_title(&title);
-                });
+                }) {
+                    *open_error.borrow_mut() = Some(format!("set window title: {error:#}"));
+                    cx.quit();
+                }
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             let _ = wh;
-        });
-        Ok(())
+        };
+        #[cfg(target_os = "linux")]
+        run_on_display(identity.is_some(), failure.clone(), open);
+        #[cfg(not(target_os = "linux"))]
+        gpui_platform::application().run(open);
+        let failure = failure.borrow_mut().take();
+        failure.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn display_preferences_keep_an_independent_x11_fallback() {
+    let mut env = gpui::GraphicalEnvironment::default();
+    assert!(display_candidates(env.clone(), true).is_empty());
+    env.x11_display = Some(":12".into());
+    env.wayland_display = Some("wayland-1".into());
+    env.activation_token = Some("open".into());
+    for (prefer_wayland, index) in [(true, 0), (false, 1)] {
+        let choices = display_candidates(env.clone(), prefer_wayland);
+        assert_eq!(choices.len(), 2);
+        assert_eq!(choices[index].wayland_display, env.wayland_display);
+        assert_eq!(choices[index].activation_token, env.activation_token);
+        assert_eq!(choices[1 - index].x11_display, env.x11_display);
+        assert!(choices[1 - index].wayland_display.is_none());
+        assert!(choices[1 - index].activation_token.is_none());
     }
 }
 

@@ -38,12 +38,15 @@ impl Render for OffscreenSceneView {
     }
 }
 
-/// Probes whether WGPU headless rendering is functional and identifies the GPU backend label.
+/// Label from the first headless probe in this process. A platform query
+/// must not create another GPU device or recompile shaders on each call.
+/// Actual captures still report their own initialization and rendering errors.
 pub fn detect_gpu_renderer_name() -> String {
-    match WgpuHeadlessRenderer::new() {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| match WgpuHeadlessRenderer::new() {
         Ok(_) => format!("{}-wgpu-headless", std::env::consts::OS),
         Err(_) => format!("{}-host", std::env::consts::OS),
-    }
+    }).clone()
 }
 
 /// Renders a committed `Scene` offscreen via `HeadlessAppContext` + `WgpuHeadlessRenderer`
