@@ -18,7 +18,7 @@ Tests: `python3 -m unittest discover -s tools/tests -p 'test_*.py'`.
 
 ## Evidence boundary
 
-The retired `click.hbc` + native `BenchView` R01–R11 harness verified framework callback → JSI → Rust Scene updates without real GPUI hit testing; active Cavetto runtime & benchmark targets run on `cavetto-gpui-host-renderer` with real host input and `tests/ts/run-runtime-suite.ts`. See [the iterative testing and debugging guide](../docs/ITERATIVE_TESTING_AND_DEBUGGING.md).
+The retired `click.hbc` + native `BenchView` R01–R11 harness verified framework callback → JSI → Rust Scene updates without real GPUI hit testing; active Cavetto runtime & benchmark targets run on `cavetto-gpui-host-renderer` with real host input and `tests/ts/run-runtime-suite.ts`. See [the iterative testing and debugging guide](../docs/specs/devtools-and-ci-runbook.md).
 
 ## Real Hermes Mutation → Rust apply stage
 
@@ -43,6 +43,6 @@ keeps its original revision and measurement scope.
 
 - [Panel cost](panel-cost/README.md) compares one placement with twenty across eight Core identities and checks suspension, release and input routing.
 - [Concurrent surface effects](surface-effects/README.md) compares plain, blurred and blended animated roots with pixel and X11 routing checks.
-- [Host responsiveness](../docs/RESPONSIVENESS_IMPLEMENTATION.md) documents publication costs, worker stalls, scrolling, image decoding, input and animation recovery across IR01–IR20.
+- [Host responsiveness](../docs/evidence/RESPONSIVENESS_IMPLEMENTATION.md) documents publication costs, worker stalls, scrolling, image decoding, input and animation recovery across IR01–IR20.
 
 These are local diagnostics. Compare only measurements from equivalent stages, profiles and workloads.

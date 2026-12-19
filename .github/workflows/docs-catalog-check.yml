@@ -8,8 +8,7 @@ on:
       - 'schemas/**'
       - 'benchmarks/**'
       - 'tools/**'
-      - 'README.md'
-      - 'AGENTS.md'
+      - '**/*.md'
       - '.github/workflows/docs-catalog-check.yml'
   pull_request:
     paths:
@@ -17,8 +16,7 @@ on:
       - 'schemas/**'
       - 'benchmarks/**'
       - 'tools/**'
-      - 'README.md'
-      - 'AGENTS.md'
+      - '**/*.md'
       - '.github/workflows/docs-catalog-check.yml'
   workflow_dispatch:
 

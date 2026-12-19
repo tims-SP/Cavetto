@@ -22,7 +22,7 @@
 | 长测试卡死或偶发失败 | 遵循 [Evidence、回放与测试](evidence-replay-and-testing.md)：锁定首次失败步骤、保留 Trace/Recording，缩小复现后再晋升为仓库回归测试 |
 | 视觉截图、几何或动画比对 | 使用真帧采集与虚拟时钟固定采样（[`FTR-TST-009`](../product/features/FTR-TST-009-visual-regression-testing.md)），不自动覆盖基线 |
 
-**改善工具环境**：遇到缓慢、重复或盲目流程时先查根因；若对 `cavetto-dev*` / `tools/` 改动小且边界清楚则当场改进并验证，属范围外体验摩擦或新功能需求则按 [AGENTS.md](../../AGENTS.md#L100) 查重后建 `[DevTools]` Issue。
+**改善工具环境**：遇到缓慢、重复或盲目流程时先查根因；若对 `cavetto-dev*` / `tools/` 改动小且边界清楚则当场改进并验证，属范围外体验摩擦或新功能需求则按 [AGENTS.md](../../AGENTS.md#完成标准) 查重后建 `[DevTools]` Issue。
 
 ---
 

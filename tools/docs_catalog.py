@@ -6,6 +6,7 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1992,18 +1993,56 @@ check_mermaid_blocks = architecture_check.check_mermaid_blocks
 TARGET_PROFILES = architecture_check.TARGET_PROFILES
 
 
+SKIP_DIRS = {
+    ".git", ".gpui-mobile", ".ibex-source", ".zed-source", ".cavetto",
+    "node_modules", "target", "vendor", "dist", ".venv",
+}
+
+
 def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
     files: list[Path] = []
-    for candidate in (repo_root / "README.md", repo_root / "AGENTS.md"):
-        if candidate.is_file():
-            files.append(candidate)
-    docs_dir = repo_root / "docs"
-    if docs_dir.is_dir():
-        files.extend(sorted(docs_dir.rglob("*.md")))
-    for pattern in ("crates/*/README.md", "apps/*/README.md", "packages/*/README.md",
-                    "renderers/README.md", "shared/README.md"):
-        files.extend(sorted(repo_root.glob(pattern)))
-    return files
+    for directory, dirs, names in os.walk(repo_root):
+        parent = Path(directory)
+        if not parent.is_relative_to(repo_root / "docs"):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        files.extend(parent / name for name in names if name.endswith(".md"))
+    return sorted(files)
+
+
+def check_document_ownership(repo_root: Path, catalog: dict, markdown_files: list[Path]) -> None:
+    """Check reverse ownership as well as the catalog's forward file references."""
+    index_path = repo_root / "docs/README.md"
+    if not index_path.is_file():
+        raise ValueError("missing document index docs/README.md")
+    index = index_path.read_text(encoding="utf-8")
+    indexed = {
+        Path("docs") / _strip_anchor(target).split("?", 1)[0]
+        for line in index.splitlines()
+        for target in _markdown_link_targets(line)
+        if not _is_external_markdown_target(target)
+    }
+    indexed_dirs = {p.parts[:2] for p in indexed}
+    domains = {d["doc_path"] for d in catalog["domains"]}
+    features = {f["spec_path"] for f in catalog["features"] if f["spec_path"]}
+    code_dirs = {"apps", "crates", "packages", "platforms", "renderers", "schemas", "shared", "tests", "tools"}
+    for path in markdown_files:
+        rel = path.relative_to(repo_root)
+        name = rel.as_posix()
+        if rel.parent == Path(".") and name not in {"AGENTS.md", "README.md"}:
+            raise ValueError(f"{name}: standalone root document, see docs/README.md for ownership")
+        if rel.parts[0] in code_dirs and rel.name != "README.md":
+            raise ValueError(f"{name}: update the module README or owning document in docs/README.md")
+        if name.startswith("docs/product/domains/") and name not in domains:
+            raise ValueError(f"{name}: missing domain doc_path in docs/product/catalog.json")
+        if name.startswith("docs/product/features/") and name not in features:
+            raise ValueError(f"{name}: missing feature spec_path in docs/product/catalog.json")
+        if name == "docs/README.md" or not name.startswith("docs/"):
+            continue
+        if rel.parent in {Path("docs"), Path("docs/product")} or name.startswith("docs/specs/"):
+            if rel not in indexed:
+                raise ValueError(f"{name}: missing direct link in docs/README.md")
+        elif rel.parts[:2] not in indexed_dirs:
+            raise ValueError(f"{name}: unknown document directory, see docs/README.md")
 
 
 def _display_path(path: Path, repo_root: Path) -> str:
@@ -2100,6 +2139,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"ERROR: architecture units missing from catalog code_refs/verified_by: {uncovered_units}"
                 )
         markdown_files = collect_repo_markdown_files(repo_root)
+        check_document_ownership(repo_root, catalog, markdown_files)
         check_markdown_links(repo_root, markdown_files)
         cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)
         cited_code_entries = check_code_doc_citations(repo_root, catalog, arch)

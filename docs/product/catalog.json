@@ -4655,7 +4655,7 @@
       "title": "Feature Catalog & Traceability Validator",
       "domain": "DOM-IFC",
       "capability": "Catalog & Traceability Tooling",
-      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities.",
+      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, project document ownership and Markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -4681,6 +4681,8 @@
       ],
       "verified_by": [
         "tools/tests/test_docs_catalog.py",
+        "tools/tests/test_agents_md.py",
+        "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_document_ownership_requires_existing_entry_points",
         ".github/workflows/docs-catalog-check.yml",
         "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_query_trace_resolves_alias_feature_and_reverse_file_path",
         "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_verify_code_ref_validates_symbols_and_json_pointers"
@@ -4695,7 +4697,9 @@
         "Feature Catalog",
         "Traceability Validator",
         "目录与架构边界校验",
-        "全局追溯"
+        "全局追溯",
+        "文档归属",
+        "AGENTS.md"
       ],
       "couplings": [
         "DOM-PLT",
@@ -4703,6 +4707,8 @@
       ],
       "code_refs": [
         "tools/docs_catalog.py::query_trace",
+        "tools/docs_catalog.py::collect_repo_markdown_files",
+        "tools/docs_catalog.py::check_document_ownership",
         "tools/docs_catalog.py::verify_code_ref",
         "schemas/docs/0.1/catalog.schema.json#/$defs/feature",
         "tools/docs_catalog.py::check_inline_concept_citations",
@@ -5005,6 +5011,7 @@
         ".github/workflows/cavetto-performance-suite.yml",
         "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
+        "tools/tests/test_browser_metrics.py",
         "tools/collect_perf_baseline.py",
         "tools/tests/test_collect_perf_baseline.py",
         "tools/bench/run-desktop-bench.py",
@@ -5044,6 +5051,7 @@
       ],
       "code_refs": [
         "tools/collect_standard_baseline.py::main",
+        "tools/e2e/browser_metrics.py::median_tree_rss_kib",
         "tools/collect_perf_baseline.py::main",
         "shared/workload.ts#runBenchmark",
         "crates/cavetto-bench-core/src/lib.rs::LatencyDistribution",
