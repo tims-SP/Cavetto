@@ -328,3 +328,78 @@ fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].target_node_id, 8);
 }
+
+#[test]
+fn anchored_menu_flips_above_a_clipped_trigger_without_reflow() {
+    let (mut rt, _) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "column", ""]),
+                json!(["attr", 4, "position", "absolute"]),
+                json!(["attr", 4, "left", 275]),
+                json!(["attr", 4, "top", 174]),
+                json!(["attr", 4, "width", 75]),
+                json!(["attr", 4, "height", 36]),
+                json!(["attr", 4, "overflow", "hidden"]),
+                json!(["insert", 1, 4, null]),
+                json!(["create", 5, "element", "button", ""]),
+                json!(["attr", 5, "id", "menu-trigger"]),
+                json!(["attr", 5, "width", 72]),
+                json!(["attr", 5, "height", 32]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    let trigger = rt.find(&node_key(1, 5)).unwrap();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 6, "element", "overlay_scope", ""]),
+                json!(["attr", 6, "overlayScope", "menu"]),
+                json!(["attr", 6, "anchorRef", "menu-trigger"]),
+                json!(["attr", 6, "width", 192]),
+                json!(["attr", 6, "height", 88]),
+                json!(["event", 6, "dismiss", true]),
+                json!(["insert", 4, 6, null]),
+                json!(["create", 7, "element", "button", ""]),
+                json!(["attr", 7, "label", "Copy"]),
+                json!(["attr", 7, "width", 188]),
+                json!(["attr", 7, "height", 36]),
+                json!(["event", 7, "click", true]),
+                json!(["insert", 6, 7, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    assert!(
+        rt.portal_warnings().is_empty(),
+        "{:?}",
+        rt.portal_warnings()
+    );
+    let panels: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|item| item.key.as_deref() == Some(node_key(1, 6).as_str()))
+        .collect();
+    assert_eq!(panels.len(), 1);
+    let panel = &panels[0];
+    assert_eq!(panel.role, "menu");
+    let [x, y, w, h] = panel.visible;
+    assert!(
+        w > 180. && h > 80. && x >= 8. && x + w <= 352. && y >= 8. && y + h <= 174.,
+        "{:?}",
+        panel.visible
+    );
+    assert_eq!(trigger, rt.find(&node_key(1, 5)).unwrap());
+    assert!(rt.find(&node_key(1, 7)).is_some());
+}
