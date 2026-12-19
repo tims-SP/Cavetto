@@ -33,6 +33,7 @@ members = [
 ]
 
 [workspace.dependencies]
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "dbc123fea7ed079d32b496bfdcfea5623bf8735a", default-features = false }
 rune = { git = "https://github.com/anomalyco/rune", rev = "dbc123fea7ed079d32b496bfdcfea5623bf8735a", default-features = false, features = ["full-runtime", "cpu-boot", "text-full", "embedded-sans", "retained-paint", "partial-damage", "text-edit", "text-selection", "virtual-list", "css-grid", "png", "jpeg", "gif", "webp", "svg", "svg-raster", "layer-effects", "a11y-tree", "accessibility", "x11", "dbus", "wayland-csd-frame", "wayland-csd-title", "web-browser", "jspi", "metal-backend", "wgsl-compiler", "metal-wgsl-compiler"] }
 
 [profile.bench-release]

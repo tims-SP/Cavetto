@@ -268,6 +268,14 @@ def rune_revision(root_data: dict) -> str:
             or {"path", "branch", "tag"}.intersection(spec)
             or not re.fullmatch("[0-9a-f]{40}", str(spec.get("rev", "")))):
         raise ValueError("Cargo.toml: workspace Rune must pin a full upstream Git revision")
+    for name, dependency in deps.items():
+        package = dependency.get("package", name) if isinstance(dependency, dict) else name
+        if not (name.startswith("rune-") or str(package).startswith("rune-")):
+            continue
+        if (not isinstance(dependency, dict) or dependency.get("git") != RUNE_UPSTREAM
+                or dependency.get("rev") != spec["rev"] or package != name
+                or {"path", "branch", "tag"}.intersection(dependency)):
+            raise ValueError(f"Cargo.toml: {name} must use the same upstream revision as Rune")
     return spec["rev"]
 
 

@@ -764,6 +764,7 @@ dependencies = [
  "log",
  "parking_lot",
  "rune",
+ "rune-headless",
  "serde_json",
  "unicode-segmentation",
  "web-time",
@@ -3617,6 +3618,14 @@ dependencies = [
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=dbc123fea7ed079d32b496bfdcfea5623bf8735a#dbc123fea7ed079d32b496bfdcfea5623bf8735a"
+dependencies = [
+ "rune",
 ]
 
 [[package]]

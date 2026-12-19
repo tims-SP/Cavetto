@@ -1,5 +1,6 @@
 import unittest
 
+from tools.architecture_check import rune_revision
 from tools.verify_rune_dependencies import RUNE_UPSTREAM, verify_graph
 
 
@@ -22,6 +23,17 @@ class TestRuneGraph(unittest.TestCase):
 
     def test_official_workspace_and_renderer_edge(self):
         verify_graph(self.metadata, self.REV)
+
+    def test_behavior_components_follow_the_same_pin(self):
+        pin = dict(git=RUNE_UPSTREAM, rev=self.REV)
+        deps = {"rune": pin, "rune-headless": pin.copy()}
+        manifest = {"workspace": {"dependencies": deps}}
+        self.assertEqual(rune_revision(manifest), self.REV)
+        for invalid in ("1", {**pin, "branch": "main"}, {**pin, "path": "../controls"},
+                        {**pin, "rev": "2" * 40}, {**pin, "package": "other"}):
+            deps["rune-headless"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "same upstream"):
+                rune_revision(manifest)
 
     def test_transitive_engine_or_replaced_component(self):
         for name, source, reason in (
