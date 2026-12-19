@@ -41,10 +41,11 @@ start<ShellState>({ rail: false, skin: "columns", selected: "reader" }, (state, 
         <Destination name="books" label="Books" state={state()} request={request} />
         <Destination name="video" label="Video" state={state()} request={request} />
       </panel>
-      <row flex={1} minWidth={0} minHeight={0} gap={10}>
-        <column id="app-surface" minWidth={0} flex={1} padding={state().rail ? 10 : 14} gap={10} overflow="scroll" minHeight={0} background="#FFFFFF" radius={12} />
+      <row flex={1} minWidth={0} minHeight={0} gap={10} align="stretch"
+        flexWrap={state().skin === "deck"} overflow={state().skin === "deck" ? "scroll" : undefined}>
+        <column id="app-surface" width={state().skin === "deck" ? 260 : undefined} minWidth={0} flex={1} padding={state().rail ? 10 : 14} gap={10} overflow="scroll" minHeight={0} background="#FFFFFF" radius={12} />
         <Show when={state().skin === "deck"}>
-          <column id="aux-surface" minWidth={0} flex={1} padding={state().rail ? 10 : 14} gap={10} overflow="scroll" minHeight={0} background="#F8FBFA" radius={12} />
+          <column id="aux-surface" width={260} minWidth={0} flex={1} padding={state().rail ? 10 : 14} gap={10} overflow="scroll" minHeight={0} background="#F8FBFA" radius={12} />
         </Show>
       </row>
     </panel>

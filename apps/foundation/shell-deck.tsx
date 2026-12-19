@@ -15,25 +15,21 @@ function DeckDestination(props: DestinationProps) {
 start<ShellNavigation>({ selected: "reader", status: "Deck workspace ready" }, (state, request) => (
   <column id="cavetto-shell" background="#EDF3F0" width="full" height="full" padding={10} gap={8}>
     <column id="shell-deck" flex={1} minHeight={0} gap={8}>
-      <row align="center" justify="between" gap={10}>
-        <row align="center" gap={8}>
-          <label fontSize={20} color="#10493F" fontWeight="bold">Cavetto Deck</label>
-          <label id="skin-badge" fontSize={12} color="#346158">Dual Surface</label>
-        </row>
-        <row align="center" gap={8}>
-          <Action id="skin-switch" onClick={() => request("switch_skin", { skin: "columns" })}>
-            Standard Shell
-          </Action>
-        </row>
+      <row align="center" justify="between" gap={8} flexWrap={true} flexShrink={0}>
+        <label id="skin-badge" fontSize={20} color="#10493F" fontWeight="bold">Cavetto Deck</label>
+        <Action id="skin-switch" onClick={() => request("switch_skin", { skin: "columns" })}>
+          Standard Shell
+        </Action>
       </row>
-      <row id="shell-workspace" flex={1} minHeight={0} gap={10}>
-        <column id="app-surface" flex={1} minWidth={0} minHeight={0} overflow="scroll"
+      <row id="shell-workspace" align="stretch" flexWrap={true} flex={1} minHeight={0}
+        height={0} gap={10} overflow="scroll">
+        <column id="app-surface" flex={1} width={260} minWidth={0} minHeight={148} overflow="scroll"
           padding={12} gap={10} background="#FFFFFF" radius={10} />
-        <column id="aux-surface" flex={1} minWidth={0} minHeight={0} overflow="scroll"
+        <column id="aux-surface" flex={1} width={260} minWidth={0} minHeight={148} overflow="scroll"
           padding={12} gap={10} background="#F8FBFA" radius={10} />
       </row>
-      <row id="shell-dock" align="center" justify="between" gap={8} padding={6} background="#DFEAE4" radius={8}>
-        <row id="shell-nav" flex={1} minWidth={0} flexWrap={true} gap={6}>
+      <column id="shell-dock" flexShrink={0} gap={5} padding={6} background="#DFEAE4" radius={8}>
+        <row id="shell-nav" width="full" minWidth={0} flexWrap={true} gap={6}>
           <DeckDestination name="reader" label="Reader" state={state()} request={request} />
           <DeckDestination name="board" label="Board" state={state()} request={request} />
           <DeckDestination name="files" label="Files" state={state()} request={request} />
@@ -43,7 +39,7 @@ start<ShellNavigation>({ selected: "reader", status: "Deck workspace ready" }, (
           <DeckDestination name="video" label="Video" state={state()} request={request} />
         </row>
         <label id="shell-status" fontSize={13} color="#1F473F">{state().status || "Ready"}</label>
-      </row>
+      </column>
     </column>
   </column>
 ));
