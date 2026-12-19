@@ -901,3 +901,85 @@ fn slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app() {
     rt.frame(1. / 60.);
     changed_number(&sink, -0.3);
 }
+
+#[test]
+fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        let mut ops = vec![
+            json!(["create", 4, "element", "column", ""]),
+            json!(["attr", 4, "role", "grid"]),
+            json!(["insert", 1, 4, null]),
+        ];
+        for row in 0..3 {
+            ops.extend([
+                json!(["create", 5 + row, "element", "row", ""]),
+                json!(["attr", 5 + row, "role", "row"]),
+                json!(["insert", 4, 5 + row, null]),
+            ]);
+            for col in 0..3 {
+                let id = 10 + row * 3 + col;
+                ops.extend([
+                    json!([
+                        "create",
+                        id,
+                        "element",
+                        if id == 10 { "column" } else { "button" },
+                        ""
+                    ]),
+                    json!(["attr", id, "role", "gridcell"]),
+                    json!(["attr", id, "width", 46]),
+                    json!(["attr", id, "height", 32]),
+                    json!(["insert", 5 + row, id, null]),
+                ]);
+                if id != 10 {
+                    ops.extend([
+                        json!(["attr", id, "selected", id == 11]),
+                        json!(["attr", id, "disabled", id == 14]),
+                        json!(["attr", id, "label", id.to_string()]),
+                        json!(["event", id, "click", true]),
+                    ]);
+                }
+            }
+        }
+        view.shared.0.lock().scene.apply_batch(&ops).unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    for (k, expected) in [
+        (Key::Tab, 2),
+        (Key::Tab, 3),
+        (Key::Tab, 11),
+        (Key::Left, 11),
+        (Key::Down, 17),
+        (Key::Up, 11),
+        (Key::Right, 12),
+        (Key::Right, 13),
+        (Key::End, 15),
+        (Key::Left, 13),
+        (Key::Right, 15),
+        (Key::Home, 13),
+        (Key::Down, 16),
+        (Key::Down, 16),
+    ] {
+        key(&mut rt, k);
+        assert_eq!(rt.state.inputs.focused, Some(expected));
+    }
+    for (k, expected) in [(Key::Home, 11), (Key::End, 18)] {
+        rt.key(KeyEvent {
+            key: k,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.inputs.focused, Some(expected));
+    }
+    assert!(sink.0.lock().is_empty());
+    key(&mut rt, Key::Enter);
+    assert_eq!(sink.0.lock()[0].target_node_id, 18);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+}

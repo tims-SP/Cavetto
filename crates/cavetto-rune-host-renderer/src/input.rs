@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod behavior;
 mod fields;
+mod grid;
 mod overlay;
 mod slider;
 #[cfg(test)]
@@ -125,6 +126,9 @@ pub(crate) fn toggle(node: &SceneNode) -> El {
 fn accessible(node: &SceneNode, mut el: El) -> El {
     let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
         Some("link") => "link",
+        Some("grid") => "grid",
+        Some("row") => "row",
+        Some("gridcell") => "gridcell",
         Some("tab") => "tab",
         Some("tablist") => "tablist",
         Some("radio") => "radio",
@@ -147,7 +151,7 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
     if matches!(role, "tablist" | "radiogroup") {
         el = el.focus_group();
     }
-    if matches!(role, "tab" | "radio" | "option") {
+    if matches!(role, "tab" | "radio" | "option" | "gridcell") {
         el = el.focus_selected(flag(node, "selected") || flag(node, "checked"));
     }
     if let Some(name) = node
@@ -241,7 +245,7 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
 }
 
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
-    let mut el = accessible(node, el);
+    let mut el = grid::navigation(view, node, accessible(node, el));
     if flag(node, "disabled") {
         let el = el.disabled(true);
         return if node.attrs.contains_key("opacity") {

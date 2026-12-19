@@ -39,6 +39,8 @@
 | Text Input | 光标、选区和应用收到的值一致。组合文字无需提交，确认后再发 input。撤销、剪贴板和延迟回显不得丢字。单行 Enter 提交 change，多行 Enter 插入换行。 | 桌面双击选词，触摸设备长按与选择手柄按平台提供。复制、粘贴、撤销使用平台快捷键。 | [Apple 键盘](https://developer.apple.com/design/human-interface-guidelines/keyboards)、[GNOME 键盘](https://developer.gnome.org/hig/guidelines/keyboard.html) |
 | Navigation | 历史、选中目的地和页面一致。优先关闭顶层弹层，再处理返回。取消返回手势不得改变历史或丢失草稿。 | 支持系统返回、前进和侧滑的设备可提供交互式过渡。避免以唯一手势隐藏功能。 | [Android 返回手势](https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav)、[Apple 手势](https://developer.apple.com/design/human-interface-guidelines/gestures) |
 
+[按钮网格](../../crates/cavetto-rune-host-renderer/src/input/grid.rs)使用 grid、row、gridcell 三层角色。等宽行中可用空白单元补齐，Tab 在整体只停一处。左右键依阅读方向移动，上下键沿同一列移动，跳过空位和禁用项。Home 与 End 到达本行首尾，配合主快捷键修饰符可到达整个网格首尾。边界处停留。方向键只移动焦点，Enter 或成功释放的空格键提交。编辑器、弹层、其他应用挂载的子树或非矩形行保留原来的键盘路径。该行为只覆盖日期等按钮矩阵，复杂表格的行编辑、排序与多选仍需各自验证。
+
 按压、滑动和失焦共享同一条取消路径。控件从空闲进入候选按压后，滚动或系统手势一旦取得控制，就撤销按压并忽略后到的释放。业务提交后若进入等待态，先锁定重复提交入口，再开始异步工作。成功更新结果，失败展示原因，两种路径都要恢复用户可操作状态。隐藏或禁用控件时不得遗留组合文字或待激活状态。
 
 编辑器以应用、代次和绑定区分控件。对同一绑定，inputEpoch 早于本地编辑序号时保留本地值。相同值回显须保留选区、撤销和组合状态。应用显式确认的不同值可替换编辑内容。卸载后旧回调不得修改新挂载的控件。
