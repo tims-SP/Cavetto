@@ -20,8 +20,7 @@ use std::process::Command;
 use std::sync::Arc;
 use web_time::Instant;
 
-#[derive(Debug, Clone)]
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub struct InputHostState {
     pub cursor: usize,
     pub local_epoch: u64,
@@ -29,23 +28,27 @@ pub struct InputHostState {
     pub value: String,
 }
 
-
 impl InputHostState {
     /// A delayed acknowledgement must not win merely because JS took >50 ms.
     /// Legacy producers can still replace the value with a new explicit value.
-    fn reconcile(&mut self, value: &str, epoch: Option<u64>, previous: Option<&str>) {
+    fn reconcile(&mut self, value: &str, epoch: Option<u64>, previous: Option<&str>) -> bool {
         if let Some(epoch) = epoch {
             if epoch != self.local_epoch {
-                return;
+                return false;
             }
-        } else if self.last_local_edit_at.is_some() && previous == Some(value) && self.value != value {
-            return;
+        } else if self.last_local_edit_at.is_some()
+            && previous == Some(value)
+            && self.value != value
+        {
+            return false;
         }
         self.last_local_edit_at = None;
         if self.value != value {
             self.value = value.to_owned();
             self.cursor = self.value.len();
+            return true;
         }
+        false
     }
 }
 
@@ -86,6 +89,7 @@ pub struct HostStateTable {
     layout_scene: Option<Scene>,
     pub(crate) windows: BTreeMap<u64, crate::viewport::ListWindow>,
     pub(crate) drags: BTreeMap<u64, crate::drag::Drag>,
+    pub(crate) text_fields: BTreeMap<u64, crate::text_input::State>,
     pub(crate) has_drags: bool,
     pub(crate) images: crate::viewport::InlineImages,
     pub reconciliations: u64,
@@ -126,6 +130,7 @@ impl HostStateTable {
             layout_scene: None,
             windows: BTreeMap::new(),
             drags: BTreeMap::new(),
+            text_fields: BTreeMap::new(),
             has_drags: false,
             images: Default::default(),
             reconciliations: 0,
@@ -267,6 +272,39 @@ impl HostStateTable {
         })
     }
 
+    /// Platform text services can retain an input handler from the previous
+    /// frame. Its selection or pending text must never enter a different field.
+    pub(crate) fn owns_text_input(&self, scene: &Scene, id: u64, focus: &FocusHandle) -> bool {
+        if !self
+            .entries
+            .get(&id)
+            .is_some_and(|entry| entry.focus_handle == *focus)
+        {
+            return false;
+        }
+        let Some(current) = &self.last_scene else {
+            return false;
+        };
+        if current.same_snapshot(scene) {
+            return true;
+        }
+        let (Some(before), Some(after)) = (scene.node(id), current.node(id)) else {
+            return false;
+        };
+        current.same_input_binding(scene, id)
+            && before.name == after.name
+            && [
+                "id",
+                "testId",
+                "testid",
+                "disabled",
+                "readOnly",
+                "focusable",
+            ]
+            .iter()
+            .all(|key| before.attrs.get(*key) == after.attrs.get(*key))
+    }
+
     /// Reconciles `NodeHostState` and `MotionDomain` against committed `Scene` revision
     /// without discarding active FocusHandle / ScrollHandle / input cursor for surviving nodes.
     fn reconcile_nodes(&mut self, scene: &Scene, cx: &mut gpui::App) {
@@ -291,6 +329,7 @@ impl HostStateTable {
             self.transforms_by_node.remove(&rid);
             self.clips_by_node.remove(&rid);
             self.entries.remove(&rid);
+            self.text_fields.remove(&rid);
             if let Some(eid) = self.element_id_by_node.remove(&rid) {
                 self.node_id_by_element.remove(&eid);
                 self.motion_domain
@@ -306,10 +345,35 @@ impl HostStateTable {
 
         for (&nid, node) in scene.nodes() {
             self.has_drags |= node.listeners.contains_key("drag") && node.attrs.contains_key("inputEpoch");
+            let rebound = self.last_scene.as_ref().is_some_and(|prior| {
+                let Some(previous) = prior.node(nid) else {
+                    return false;
+                };
+                let input = matches!(node.name.as_str(), "input" | "textarea");
+                let was_input = matches!(previous.name.as_str(), "input" | "textarea");
+                (input || was_input)
+                    && (node.name != previous.name
+                        || (scene.has_listener(nid, "input") || prior.has_listener(nid, "input"))
+                            && !scene.same_input_binding(prior, nid))
+            });
+            if rebound {
+                self.entries.remove(&nid);
+                self.text_fields.remove(&nid);
+                if self.focused_node == Some(nid) {
+                    self.focused_node = None;
+                }
+            }
             let entry = self.entries.entry(nid).or_insert_with(|| NodeHostEntry {
                 focus_handle: cx.focus_handle(),
                 scroll_handle: ScrollHandle::new(),
-                input: InputHostState::default(),
+                input: InputHostState {
+                    local_epoch: node
+                        .attrs
+                        .get("inputEpoch")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                    ..Default::default()
+                },
             });
             let eid = scene.motion_element_id(nid, node);
             if let Some(prev_eid) = self.element_id_by_node.insert(nid, eid.clone()) {
@@ -320,10 +384,17 @@ impl HostStateTable {
             self.node_id_by_element.insert(eid, nid);
 
             if let Some(value) = node.attrs.get("value").and_then(|v| v.as_str()) {
-                let previous = self.last_scene.as_ref().and_then(|s| s.node(nid))
-                    .and_then(|n| n.attrs.get("value")).and_then(|v| v.as_str());
+                let previous = self
+                    .last_scene
+                    .as_ref()
+                    .and_then(|s| s.node(nid))
+                    .and_then(|n| n.attrs.get("value"))
+                    .and_then(|v| v.as_str());
                 let epoch = node.attrs.get("inputEpoch").and_then(|v| v.as_u64());
-                entry.input.reconcile(value, epoch, previous);
+                if entry.input.reconcile(value, epoch, previous) {
+                    // A controlled replacement invalidates byte offsets and any preedit.
+                    self.text_fields.remove(&nid);
+                }
             }
         }
         self.last_scene = Some(scene.clone());

@@ -1174,100 +1174,24 @@ fn render_node(
                 });
             }
         }
-
-        if matches!(cat, NodeCategory::Input | NodeCategory::Textarea) {
-            let hs_focus = host_state.clone();
-            box_el = box_el.on_mouse_down(MouseButton::Left, move |_ev, window, cx| {
-                let fh_opt = hs_focus
-                    .borrow()
-                    .entries
-                    .get(&node_id)
-                    .map(|e| e.focus_handle.clone());
-                if let Some(fh) = fh_opt {
-                    window.focus(&fh, cx);
-                    hs_focus.borrow_mut().focused_node = Some(node_id);
-                }
-                cx.stop_propagation();
-            });
-            let sc_key = scene.clone();
-            let hs_key = host_state.clone();
-            let wid_key = window_id.clone();
-            let disp_key = dispatcher.clone();
-            box_el = box_el.on_key_down(move |ev, window, cx| {
-                let mut hs = hs_key.borrow_mut();
-                let entry = hs.ensure_entry(node_id, cx);
-                let mut changed = false;
-                if ev.keystroke.key == "backspace" {
-                    if !entry.input.value.is_empty() {
-                        entry.input.value.pop();
-                        entry.input.cursor = entry.input.value.len();
-                        changed = true;
-                    }
-                } else if let Some(ref ch) = ev.keystroke.key_char {
-                    entry.input.value.push_str(ch);
-                    entry.input.cursor = entry.input.value.len();
-                    changed = true;
-                } else if ev.keystroke.key.len() == 1 && !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.platform {
-                    entry.input.value.push_str(&ev.keystroke.key);
-                    entry.input.cursor = entry.input.value.len();
-                    changed = true;
-                }
-                if changed {
-                    entry.input.local_epoch += 1;
-                    entry.input.last_local_edit_at = Some(web_time::Instant::now());
-                    let next_val = entry.input.value.clone();
-                    let chain = hs.build_dispatch_chain(
-                        &sc_key,
-                        node_id,
-                        "input",
-                        &wid_key,
-                        None,
-                        Some(ev.keystroke.key.clone()),
-                        Some(next_val.clone()),
-                        Some(Value::String(next_val)),
-                        None,
-                    );
-                    drop(hs);
-                    // Show the local edit even if the JS worker is stalled.
-                    window.refresh();
-                    if !chain.is_empty() {
-                        disp_key(chain);
-                    }
-                }
-            });
-        }
     }
 
     // Content rendering for leaf controls without explicit children
     if node.children.is_empty() {
         match cat {
             NodeCategory::Input | NodeCategory::Textarea => {
-                let val_str = host_state
-                    .borrow()
-                    .entries
-                    .get(&node_id)
-                    .map(|e| e.input.value.clone())
-                    .unwrap_or_else(|| {
-                        node.attrs
-                            .get("value")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string()
-                    });
-                let placeholder = node
-                    .attrs
-                    .get("placeholder")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if val_str.is_empty() {
-                    box_el = box_el.child(
-                        div()
-                            .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_MUTED_HEX, 1.0)))
-                            .child(placeholder.to_string()),
-                    );
-                } else {
-                    box_el = box_el.child(val_str);
+                box_el = crate::text_input::Field {
+                    id: node_id,
+                    host: host_state.clone(),
+                    scene: scene.clone(),
+                    focus: focus_handle,
+                    window_id: window_id.clone(),
+                    dispatch: dispatcher.clone(),
+                    multiline: cat == NodeCategory::Textarea,
+                    enabled: is_focusable,
+                    read_only: node.attrs.get("readOnly").and_then(Value::as_bool) == Some(true),
                 }
+                .attach(box_el, layout.height.is_some(), window, cx);
             }
             NodeCategory::Checkbox | NodeCategory::Switch => {
                 let checked = node.attrs.get("checked").and_then(Value::as_bool).unwrap_or(false);
