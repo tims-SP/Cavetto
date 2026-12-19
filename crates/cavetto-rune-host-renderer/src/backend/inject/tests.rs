@@ -1,0 +1,203 @@
+//! Control-pipeline unit tests on a Rune Runtime. The painted Scene fields
+//! below are fixtures for admission checks, never native presentation evidence.
+use super::*;
+use cavetto_scene_mutation::contract::HostEvent;
+use cavetto_scene_mutation::ui_backend::{UiEventSink, UiHostState, UiInputRequest};
+use parking_lot::{Condvar, Mutex};
+use rune::{Env, Runtime};
+use serde_json::json;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+#[derive(Default)]
+struct Sink {
+    native: AtomicUsize,
+    events: Mutex<Vec<HostEvent>>,
+}
+
+impl UiEventSink for Sink {
+    fn dispatch_native_events(&self, _: u64, _: &Scene, _: Vec<HostEvent>) -> Result<(), String> {
+        self.native.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn dispatch_events(
+        &self,
+        _: u64,
+        events: Vec<HostEvent>,
+        reply: Option<mpsc::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        self.events.lock().extend(events);
+        reply.unwrap().send(Ok(())).unwrap();
+        Ok(())
+    }
+}
+
+fn fixture(listen: bool) -> (Runtime<RuneView>, Arc<Sink>) {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(
+            json!([
+                ["create", 1, "fragment", "", ""],
+                ["create", 2, "element", "button", ""],
+                ["attr", 2, "label", "Focus"],
+                ["attr", 2, "id", "focus"],
+                ["attr", 2, "width", 120],
+                ["attr", 2, "height", 40],
+                ["event", 2, "click", true],
+                ["event", 2, "blur", true],
+                ["insert", 1, 2, null],
+                ["create", 3, "element", "scroll", ""],
+                ["attr", 3, "id", "list"],
+                ["attr", 3, "width", 140],
+                ["attr", 3, "height", 100],
+                ["event", 3, "scroll", listen],
+                ["insert", 1, 3, null],
+                ["create", 4, "element", "panel", ""],
+                ["attr", 4, "width", 120],
+                ["attr", 4, "height", 500],
+                ["attr", 4, "id", "child"],
+                ["insert", 3, 4, null]
+            ])
+            .as_array()
+            .unwrap(),
+        )
+        .unwrap();
+    let state = UiHostState {
+        scene: scene.clone(),
+        generation: 1,
+        painted_scene: Some(scene),
+        painted_generation: 1,
+        ..Default::default()
+    };
+    let shared = Arc::new((Mutex::new(state), Condvar::new()));
+    let sink = Arc::new(Sink::default());
+    let view = RuneView::new(shared.clone(), sink.clone());
+    let mut rt = Runtime::new(view, crate::view, (240., 220.), Env::new(false, 1.));
+    rt.frame(0.);
+    for el in rt.elements() {
+        if let Some(id) = el
+            .key
+            .as_deref()
+            .and_then(|k| k.strip_prefix("cvt-1-"))
+            .and_then(|k| k.parse().ok())
+        {
+            let [x, y, width, height] = el.rect;
+            shared.0.lock().painted_bounds.insert(
+                id,
+                BoundsRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    scale_factor: Some(1.),
+                    coordinate_space: "window-logical".into(),
+                },
+            );
+        }
+    }
+    sink.native.store(0, Ordering::SeqCst);
+    (rt, sink)
+}
+
+fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, String> {
+    let (reply, rx) = mpsc::channel();
+    let req: UiInputRequest = serde_json::from_value(params).unwrap();
+    rt.update(move |view, tx| {
+        request(
+            view,
+            tx,
+            UiInputJob {
+                req,
+                generation: 1,
+                reply,
+            },
+        )
+    });
+    for _ in 0..10 {
+        rt.frame(0.);
+        rt.update(|view, tx| {
+            flush(view, tx);
+        });
+    }
+    rt.frame(0.);
+    rx.try_recv().expect("input must resolve")
+}
+
+#[test]
+fn blank_click_blurs_without_faking_a_listener_or_bypassing_misses() {
+    let (mut rt, sink) = fixture(false);
+    let blank = json!({"point":[180,160],"action":"click"});
+    let dispatch = drive(&mut rt, blank.clone()).unwrap();
+    assert!(dispatch.routed_node_id.is_none());
+    assert!(!dispatch.listener_invoked);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    for bad in [
+        json!({"point":[240,40],"action":"click"}),
+        json!({"point":[-1,0],"action":"click"}),
+        json!({"targetId":"absent","action":"click"}),
+        json!({"targetId":"focus","action":"click","offset":[110,120]}),
+    ] {
+        assert!(drive(&mut rt, bad).is_err());
+        assert_eq!(rt.state.inputs.focused, Some(2));
+    }
+    let result = drive(&mut rt, blank).unwrap();
+    assert!(result.listener_invoked);
+    assert_eq!(result.focus_node_id, None);
+    assert_eq!(sink.events.lock().last().unwrap().event_type, "blur");
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn scroll_uses_the_live_viewport_and_its_actual_listener() {
+    for listen in [true, false] {
+        let (mut rt, sink) = fixture(listen);
+        drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+        let content = |rt: &Runtime<RuneView>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("cvt-1-4"))
+                .unwrap()
+        };
+        let before = content(&rt).rect;
+        let step = drive(
+            &mut rt,
+            json!({"targetId":"list","action":"scroll","scrollDelta":[0,-60]}),
+        )
+        .unwrap();
+        assert_eq!(step.routed_node_id, Some(3));
+        assert_eq!(step.listener_invoked, listen);
+        assert_eq!(step.js_replies.len(), usize::from(listen));
+        assert_eq!(step.focus_node_id, Some(2), "wheel must preserve focus");
+        // The child is displaced by the scroll offset. The outer viewport
+        // itself remains stationary in window coordinates.
+        let child = content(&rt);
+        assert_eq!(child.scrolled, [0., 60.]);
+        assert_eq!(child.rect[1], before[1] - 60.);
+        if listen {
+            assert_eq!(
+                sink.events.lock().last().unwrap().scroll_offset,
+                Some([0., 60.])
+            );
+        }
+        drive(
+            &mut rt,
+            json!({"point":[20,70],"action":"scroll","value":60}),
+        )
+        .unwrap();
+        assert_eq!(content(&rt).rect, before);
+        for bad in [
+            json!({"targetId":"list","action":"scroll","value":60}),
+            json!({"targetId":"list","action":"scroll","scrollDelta":[0,0]}),
+            json!({"targetId":"focus","action":"scroll"}),
+            json!({"targetId":"child","action":"scroll"}),
+            json!({"point":[180,160],"action":"scroll"}),
+        ] {
+            assert!(drive(&mut rt, bad).is_err());
+        }
+        assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    }
+}

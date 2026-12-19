@@ -8,7 +8,11 @@ use cavetto_scene_mutation::ui_backend::{UiDispatchResult, UiInputAnchor as Anch
 use cavetto_scene_mutation::Scene;
 use rune::{Key, KeyEvent, Mods, Pick, Tx};
 use serde_json::Value;
-use std::sync::mpsc;
+use std::{cell::Cell, rc::Rc, sync::mpsc};
+
+mod scroll;
+#[cfg(test)]
+mod tests;
 
 pub(crate) struct Pending {
     job: UiInputJob,
@@ -16,6 +20,7 @@ pub(crate) struct Pending {
     point: Option<[f32; 2]>,
     id: Option<u64>,
     wait_focus: bool,
+    scroll: Option<scroll::Confirmation>,
 }
 
 fn point(b: &BoundsRect, anchor: Anchor) -> [f32; 2] {
@@ -134,21 +139,49 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
         point,
         id: None,
         wait_focus: false,
+        scroll: None,
     };
     if let Some([x, y]) = point {
         let interactive = pending.job.req.action != "scroll";
+        // The painted Scene can have a small root, margins or scrollable
+        // content larger than the window. Only Rune knows the actual viewport.
+        // Both reads are queued together against the same drawn frame.
+        let viewport = Rc::new(Cell::new(None));
+        let visible = viewport.clone();
+        tx.read_layout("cavetto-surface", move |_: &mut RuneView, rect, _| {
+            visible.set(rect);
+        });
         tx.element_at_with(
             x,
             y,
             Pick::new().interactive(interactive),
             move |view: &mut RuneView, picked, tx| {
+                let inside = viewport.get().is_some_and(|[left, top, width, height]| {
+                    (left..left + width).contains(&x) && (top..top + height).contains(&y)
+                });
+                if !inside {
+                    let _ = pending
+                        .job
+                        .reply
+                        .send(Err("NODE_NOT_ACTIONABLE: outside the visible window".into()));
+                    return;
+                }
                 let prefix = format!("cvt-{}-", view.generation);
-                pending.id = picked
-                    .as_ref()
-                    .and_then(|hit| hit.key())
-                    .and_then(|key| key.strip_prefix(&prefix))
-                    .and_then(|k| k.parse().ok());
-                if pending.id.is_none() {
+                pending.id = picked.as_ref().and_then(|hit| {
+                    if interactive {
+                        hit.key()?.strip_prefix(&prefix)?.parse().ok()
+                    } else {
+                        // Unkeyed generated labels and sparse list placeholders
+                        // still have a keyed Scene ancestor on the visible path.
+                        hit.path()
+                            .rsplit('/')
+                            .find_map(|key| key.strip_prefix(&prefix)?.parse().ok())
+                    }
+                });
+                let anonymous_click = pending.job.req.action == "click"
+                    && pending.job.req.target_id.is_none()
+                    && picked.is_none();
+                if pending.id.is_none() && !anonymous_click {
                     let _ = pending
                         .job
                         .reply
@@ -179,11 +212,23 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             .send(Err("STALE_FRAME: target changed".into()));
         return;
     }
+    if pending.job.req.action == "scroll" {
+        scroll::begin(view, tx, pending);
+        return;
+    }
     view.injected.replace(Some(Vec::new()));
     let result = (|| -> Result<bool, String> {
         let req = &pending.job.req;
         if req.action == "key_down" {
             tx.send_key(keyboard(&pending.job)?);
+            return Ok(true);
+        }
+        if req.action == "click"
+            && req.target_id.is_none()
+            && pending.id.is_none()
+            && pending.point.is_some()
+        {
+            tx.blur();
             return Ok(true);
         }
         let id = pending
@@ -258,10 +303,14 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
     }
 }
 
-pub(super) fn flush(view: &mut RuneView, _: &mut Tx) -> bool {
+pub(super) fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
     let Some(pending) = view.pending.take() else {
         return false;
     };
+    if pending.scroll.is_some() {
+        scroll::confirm(view, tx, pending);
+        return true;
+    }
     let result = if pending.wait_focus {
         let value = pending.job.req.value.as_ref().and_then(Value::as_str);
         match (pending.id, value) {
