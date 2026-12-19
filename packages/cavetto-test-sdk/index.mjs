@@ -296,7 +296,8 @@ class CavettoTestSdkClient {
       timeoutMs
     });
     if (!res.ok) {
-      throw new Error(res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
+      const detail = res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`;
+      throw new Error(detail.replaceAll(this.token, "[REDACTED]"));
     }
     const matched = res.data?.matched;
     return {
@@ -875,62 +876,61 @@ class CavettoTestSdkClient {
       throw new Error(`test.start failed: ${rpcFailure(startRes, this.token)}`);
     }
     const runId = startRes.data.run.run_id;
-    const attRes = await this.call("test.attempt", { runId });
-    if (!attRes.ok || !attRes.data?.attempt?.attempt_id) {
-      throw new Error(`test.attempt failed: ${rpcFailure(attRes, this.token)}`);
-    }
-    const attemptId = attRes.data.attempt.attempt_id;
+    const safeError = (err) => {
+      const message = describeError(err);
+      return message.includes(this.token) ? new Error(message.replaceAll(this.token, "[REDACTED]")) : err;
+    };
     let failed = false;
     try {
+      const attemptId = startRes.data.attempt?.attempt_id ?? startRes.data.run.active_attempt_id;
+      if (!attemptId) throw new Error("test.start failed: missing active attempt");
       await fn({
         runId,
         attemptId,
         step: async (name, body) => {
-          const sb = await this.call("test.step_begin", { runId, attemptId, label: name });
-          const stepId = sb.data?.step?.step_id;
-          if (!sb.ok || !stepId) {
-            failed = true;
-            throw new Error(`test.step_begin('${name}') failed: ${rpcFailure(sb, this.token)}`);
-          }
           try {
-            const out = await body();
-            const se = await this.call("test.step_end", {
+            const begin = await this.call("test.step_begin", {
+              runId,
+              attemptId,
+              label: name
+            });
+            const stepId = begin.data?.step?.step_id;
+            if (!begin.ok || !stepId) {
+              throw new Error(`test.step_begin('${name}') failed: ${rpcFailure(begin, this.token)}`);
+            }
+            let outcome;
+            try {
+              outcome = { passed: true, value: await body() };
+            } catch (err) {
+              outcome = { passed: false, error: safeError(err) };
+            }
+            const end = await this.call("test.step_end", {
               runId,
               stepId,
-              passed: true,
-              receipt: { stepName: name, completed: true }
+              passed: outcome.passed,
+              ...outcome.passed ? { receipt: { stepName: name, completed: true } } : { diagnostics: { message: describeError(outcome.error) } }
             });
-            if (!se.ok) {
-              failed = true;
-              throw new Error(`test.step_end('${name}') failed: ${rpcFailure(se, this.token)}`);
+            if (!end.ok) {
+              const reason = outcome.passed ? "" : ` (${describeError(outcome.error)})`;
+              throw new Error(`test.step_end('${name}') failed${reason}: ${rpcFailure(end, this.token)}`);
             }
-            return out;
+            if (!outcome.passed) throw outcome.error;
+            return outcome.value;
           } catch (err) {
             failed = true;
-            const se = await this.call("test.step_end", {
-              runId,
-              stepId,
-              passed: false,
-              diagnostics: { message: describeError(err).replaceAll(this.token, "[REDACTED]") }
-            });
-            if (!se.ok) {
-              throw new Error(
-                `step '${name}' failed (${describeError(err).replaceAll(this.token, "[REDACTED]")}) and test.step_end failed: ${rpcFailure(se, this.token)}`
-              );
-            }
-            throw err;
+            throw safeError(err);
           }
         }
       });
     } catch (err) {
-      failed = true;
-      const finErr = await this.call("test.finish", { runId, passed: false });
-      if (!finErr.ok) {
+      const failure = safeError(err);
+      const finish = await this.call("test.finish", { runId, passed: false });
+      if (!finish.ok) {
         throw new Error(
-          `test run failed (${describeError(err).replaceAll(this.token, "[REDACTED]")}) and test.finish failed: ${rpcFailure(finErr, this.token)}`
+          `test run failed (${describeError(failure)}) and test.finish failed: ${rpcFailure(finish, this.token)}`
         );
       }
-      throw err;
+      throw failure;
     }
     const finRes = await this.call("test.finish", { runId, passed: !failed });
     if (!finRes.ok) {

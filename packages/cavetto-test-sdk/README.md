@@ -35,3 +35,7 @@ if (!status.ok) throw new Error("Runtime status request rejected");
 ~~~
 
 使用 cavetto-dev 配合 --ready-file 时由 CLI 读取会话信息。直接连接 RPC 的测试客户端需要独立提供上述令牌。
+
+## 记录测试结果
+
+`runDebugFirstTest` 使用 `test.start` 创建的首次尝试。每个已开始的步骤只发送一次 `test.step_end`。步骤主体抛错、宿主拒绝确认或调用方捕获了步骤异常，都会使测试以失败结束。宿主若已断开连接，SDK 无法保证最终记录写入。请在恢复连接后通过 `test.inspect` 核实状态。只有主动重试才使用 `test.attempt`。

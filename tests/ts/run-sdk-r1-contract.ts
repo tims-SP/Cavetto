@@ -49,7 +49,8 @@ async function testAuthentication(ClientCtor: typeof TsClient) {
     request.resume();
     const authenticated = request.headers.authorization === "Bearer " + expected;
     response.writeHead(authenticated ? status : 403);
-    response.end(status === 200 ? JSON.stringify({ ok: authenticated }) : request.headers.authorization);
+    if (status === 202) response.end(JSON.stringify({ ok: false, error: { message: request.headers.authorization } }));
+    else response.end(status === 200 ? JSON.stringify({ ok: authenticated }) : request.headers.authorization);
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -76,7 +77,10 @@ async function testAuthentication(ClientCtor: typeof TsClient) {
     status = 201;
     await assert.rejects(explicit.status(), (error: unknown) =>
       error instanceof Error && error.message.includes("Invalid JSON") && !error.message.includes(testToken));
-    assert.equal(requests, 4);
+    status = 202;
+    await assert.rejects(explicit.waitForId("test"), (error: unknown) =>
+      error instanceof Error && error.message === "Bearer [REDACTED]");
+    assert.equal(requests, 5);
   } finally {
     if (original === undefined) delete process.env.CAVETTO_DEV_RUNTIME_TOKEN;
     else process.env.CAVETTO_DEV_RUNTIME_TOKEN = original;
@@ -91,8 +95,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
   await withMockRpcServer(
     (method, params) => {
       calls.push({ method, params });
-      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-1" } } };
-      if (method === "test.attempt") return { ok: true, data: { attempt: { attempt_id: "tatt-1" } } };
+      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-1" }, attempt: { attempt_id: "tatt-1" } } };
       if (method === "test.step_begin") {
         assert.equal(params.runId, "trun-1");
         assert.equal(params.attemptId, "tatt-1");
@@ -118,11 +121,13 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
     },
     async (endpoint) => {
       const client = new ClientCtor({ endpoint, token: testToken });
-      const res = await client.runDebugFirstTest({ suiteName: "s1", testName: "t1" }, async ({ step }) => {
-        await step("alpha", async () => 42);
+      const res = await client.runDebugFirstTest({ suiteName: "s1", testName: "t1" }, async ({ step, attemptId }) => {
+        assert.equal(attemptId, "tatt-1");
+        assert.equal(await step("alpha", async () => 42), 42);
       });
       assert.equal(res.ok, true);
       assert.equal(calls.find((c) => c.method === "test.start")?.params.suiteId, "s1");
+      assert.deepEqual(calls.map(c => c.method), ["test.start", "test.step_begin", "test.step_end", "test.finish", "test.inspect"]);
       assert.equal(calls.find((c) => c.method === "test.step_end")?.params.passed, true);
       assert.equal(calls.find((c) => c.method === "test.finish")?.params.passed, true);
     }
@@ -132,8 +137,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
   let bodyRan = false;
   await withMockRpcServer(
     (method) => {
-      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-2" } } };
-      if (method === "test.attempt") return { ok: true, data: { attempt: { attempt_id: "tatt-2" } } };
+      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-2", active_attempt_id: "tatt-2" } } };
       if (method === "test.step_begin") return { ok: false, error: { code: "TEST_RUN_PAUSED", message: "paused" } };
       if (method === "test.finish") return { ok: true, data: { run: { run_id: "trun-2", status: "failed" } } };
       return { ok: true, data: {} };
@@ -158,8 +162,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
   await withMockRpcServer(
     (method, params) => {
       failCalls.push({ method, params });
-      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-3" } } };
-      if (method === "test.attempt") return { ok: true, data: { attempt: { attempt_id: "tatt-3" } } };
+      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-3" }, attempt: { attempt_id: "tatt-3" } } };
       if (method === "test.step_begin") return { ok: true, data: { step: { step_id: "tstep-3" } } };
       if (method === "test.step_end") return { ok: true, data: { step: { step_id: "tstep-3", status: "failed" } } };
       if (method === "test.finish") return { ok: true, data: { run: { run_id: "trun-3", status: "failed" } } };
@@ -171,21 +174,26 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
         () =>
           client.runDebugFirstTest({ suiteName: "s3", testName: "t3" }, async ({ step }) => {
             await step("boom", async () => {
-              throw new Error("deliberate failure");
+              throw new Error("deliberate failure " + testToken);
             });
           }),
-        /deliberate failure/
+        (error: unknown) => error instanceof Error && error.message === "deliberate failure [REDACTED]"
       );
+      assert(!JSON.stringify(failCalls).includes(testToken));
+      assert.deepEqual(failCalls.find(c => c.method === "test.step_end")?.params.diagnostics, {
+        message: "deliberate failure [REDACTED]",
+      });
       assert.equal(failCalls.find((c) => c.method === "test.step_end")?.params.passed, false);
       assert.equal(failCalls.find((c) => c.method === "test.finish")?.params.passed, false);
     }
   );
 
-  // 4. Unchecked test.step_end RPC error throws instead of silently succeeding
+  // 4. A rejected acknowledgement must not send a second step_end with a different outcome.
+  const rejected: RpcCallRecord[] = [];
   await withMockRpcServer(
-    (method) => {
-      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-4" } } };
-      if (method === "test.attempt") return { ok: true, data: { attempt: { attempt_id: "tatt-4" } } };
+    (method, params) => {
+      rejected.push({ method, params });
+      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-4" }, attempt: { attempt_id: "tatt-4" } } };
       if (method === "test.step_begin") return { ok: true, data: { step: { step_id: "tstep-4" } } };
       if (method === "test.step_end") return { ok: false, error: { code: "STORE_ERROR", message: "db error" } };
       if (method === "test.finish") return { ok: true, data: { run: { run_id: "trun-4", status: "failed" } } };
@@ -200,6 +208,8 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
           }),
         /test\.step_end\('db-fail'\) failed/
       );
+      assert.deepEqual(rejected.filter(c => c.method === "test.step_end").map(c => c.params.passed), [true]);
+      assert.deepEqual(rejected.filter(c => c.method === "test.finish").map(c => c.params.passed), [false]);
     }
   );
 
@@ -225,6 +235,25 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
         s2Calls.map((c) => c.method),
         ["host.input", "host.input", "framework.invoke", "ui.wait"]
       );
+    }
+  );
+
+  // 6. A malformed start reply with a run id still requires a terminal failure.
+  const incomplete: RpcCallRecord[] = [];
+  await withMockRpcServer(
+    (method, params) => {
+      incomplete.push({ method, params });
+      if (method === "test.start") return { ok: true, data: { run: { run_id: "trun-6" } } };
+      return { ok: method === "test.finish" };
+    },
+    async (endpoint) => {
+      const client = new ClientCtor({ endpoint, token: testToken });
+      await assert.rejects(
+        client.runDebugFirstTest({ suiteName: "s6", testName: "t6" }, async () => assert.fail("no active attempt")),
+        /missing active attempt/
+      );
+      assert.deepEqual(incomplete.map(c => c.method), ["test.start", "test.finish"]);
+      assert.deepEqual(incomplete.at(-1)?.params, { runId: "trun-6", passed: false });
     }
   );
 }

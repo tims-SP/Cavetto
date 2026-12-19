@@ -18,7 +18,11 @@ async function main() {
   const argv = process.argv.slice(2);
   const endpoint = getArg(argv, "--endpoint");
   if (!endpoint) {
-    throw new Error("Usage: run-ts.mjs tests/ts/run-live-intervention-and-replay-e2e.ts --endpoint <url> [--token <tok>] [--bundle <path>] [--out <path>]");
+    throw new Error("Usage: run-ts.mjs tests/ts/run-live-intervention-and-replay-e2e.ts --endpoint <url> [--token <tok>] [--principal <id>] [--bundle <path>] [--out <path>]");
+  }
+  const principal = getArg(argv, "--principal");
+  if (argv.includes("--principal") && (!principal || principal.startsWith("--"))) {
+    throw new Error("Missing --principal value");
   }
   const token = getArg(argv, "--token");
   if (argv.includes("--token") && (!token || token.startsWith("--"))) {
@@ -30,7 +34,7 @@ async function main() {
   const client = new CavettoTestSdkClient({
     endpoint,
     ...(token === null ? {} : { token }),
-    principalId: "live-e2e-sdk",
+    principalId: principal ?? "live-e2e-sdk",
     allowSelfSignedLoopback: true,
   });
   await client.acquireController(600, "controller");
@@ -165,6 +169,7 @@ async function main() {
         });
         assert.equal(d1.ok, true, `toggleTheme dispatch failed: ${JSON.stringify(d1)}`);
 
+        await client.waitForId("trigger-race-btn", 6000);
         const act1 = await client.act("trigger-race-btn", "click");
         assert.equal(act1.ok, true, `trigger-race-btn failed: ${JSON.stringify(act1)}`);
 
@@ -226,10 +231,21 @@ async function main() {
   );
 
   assert.equal(report.ok, true);
+  const { run, attempts, steps } = report.data as {
+    run: { run_id: string; status: string };
+    attempts: { attempt_id: string; attempt_index: number; status: string }[];
+    steps: { attempt_id: string; status: string }[];
+  };
+  assert.equal(run.status, "passed");
+  assert.equal(attempts.length, 1, "a normal run must not create an implicit retry");
+  const [attempt] = attempts;
+  assert(attempt && attempt.attempt_index === 1 && attempt.status === "passed");
+  assert(steps.length > 0);
+  assert(steps.every(step => step.attempt_id === attempt.attempt_id && step.status === "passed"));
   const summary = {
     ok: true,
     suite: "pr20-pr21-live-e2e",
-    testRunId: (report.data as { run?: { run_id?: string } } | undefined)?.run?.run_id,
+    testRunId: run.run_id,
     recordingId,
     replayId,
     forkReplayId,

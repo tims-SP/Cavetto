@@ -35,6 +35,10 @@ async function main() {
   if (!endpoint) {
     throw new Error("Usage: run-ts.mjs tests/ts/run-runtime-suite.ts --endpoint <url> --framework <solid|uikit> [options]");
   }
+  const principal = getArg(argv, "--principal");
+  if (argv.includes("--principal") && (!principal || principal.startsWith("--"))) {
+    throw new Error("Missing --principal value");
+  }
   const token = getArg(argv, "--token");
   if (argv.includes("--token") && (!token || token.startsWith("--"))) {
     throw new Error("Missing --token value. Prefer CAVETTO_DEV_RUNTIME_TOKEN");
@@ -66,7 +70,7 @@ interface TraceData { events?: unknown[] }
   const sdk = new CavettoTestSdkClient({
     endpoint,
     ...(token === null ? {} : { token }),
-    principalId: `ts-suite-${platformName}-${framework}`,
+    principalId: principal ?? `ts-suite-${platformName}-${framework}`,
   });
 
   const statusRes = await sdk.status();
