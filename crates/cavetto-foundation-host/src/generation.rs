@@ -3,10 +3,11 @@
 //! optional applications keep their installation tombstone and no target,
 //! subject, or mount.
 use super::{
-    activate_core_app, install_bundled, reader_article, start_vm, Article, BooksState, Bundle,
-    Core, ImagesState, MountId, Operation, ResourceRef, Runtime, Skin, Sources, Subject, Target,
-    UninstallLevel, VideosState, Workspace, APPS, BOARD, BOOKS, FILES, IMAGES, READER, SHELL,
-    VIDEO,
+    activate_core_app, install_bundled,
+    reading::{reader_state, Position},
+    start_vm, Article, BooksState, Bundle, Core, ImagesState, MountId, Operation, ResourceRef,
+    Runtime, Skin, Sources, Subject, Target, UninstallLevel, VideosState, Workspace, APPS, BOARD,
+    BOOKS, FILES, IMAGES, READER, SHELL, VIDEO,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -106,12 +107,9 @@ impl Staged {
                     return Err(format!("missing root for {app}"));
                 }
             }
-            let articles: Vec<_> = candidate.articles.iter().map(reader_article).collect();
             runtime.message(
                 candidate.targets[&READER],
-                &json!({
-                    "type":"state","value":{"articles":articles}
-                }),
+                &reader_state(&candidate.articles, None),
             )?;
             let shell = candidate.targets[&SHELL];
             runtime.message(
@@ -175,6 +173,13 @@ impl Staged {
                 APPS[index]
             };
             let subject = activate_core_app(core, role)?;
+            if index == READER {
+                // Private checkpoints require an activated Reader subject.
+                let dir = core.data_dir(&subject)?;
+                if let Some(progress) = Position::load(&dir, &self.articles) {
+                    runtime.message(target, &reader_state(&self.articles, Some(progress)))?;
+                }
+            }
             if index >= IMAGES
                 && core
                     .data_dir(&subject)

@@ -13,12 +13,14 @@ use cavetto_core::{
 };
 mod generation;
 mod providers;
+mod reading;
 mod save;
 mod storage;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
 use providers::{BooksState, HomeState, ImagesState, VideosState};
+use reading::{reader_article, BoardState, Position};
 use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -54,12 +56,6 @@ const SELECTED: [&str; 8] = [
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn reader_article(article: &Article) -> Value {
-    let chars: Vec<_> = article.body.chars().collect();
-    let pages: Vec<String> = chars.chunks(320).map(|s| s.iter().collect()).collect();
-    json!({"id":article.id, "title":article.title, "pages":pages})
 }
 
 /// Supply the same bounded input to a browser preview. Only the coordinator
@@ -218,6 +214,11 @@ enum Action {
         #[serde(default)]
         skin: Option<String>,
     },
+    ReadProgress {
+        id: String,
+        page: usize,
+    },
+    RetryBoard,
     Collect {
         id: String,
     },
@@ -316,6 +317,9 @@ impl Action {
             }
             (SHELL, InstallBundled { .. } | EnableBundled { .. }) => {
                 Some("App unavailable. Check installation status and free space.")
+            }
+            (READER, Collect { .. }) | (BOARD, Remove { .. } | RetryBoard) => {
+                Some("Cannot update the board. Check file access and available space.")
             }
             (HOME, HomeAdd { .. } | HomeEdit { .. } | HomeReset) => {
                 Some("Home could not save this layout. Check available space.")
@@ -471,7 +475,7 @@ pub struct Workspace {
     resources: Vec<ResourceRef>,
     root: PathBuf,
     articles: Vec<Article>,
-    board: Vec<String>,
+    board: BoardState,
     active: usize,
     picker: Option<Picker>,
     active_task: Option<(TaskId, String)>,
@@ -484,16 +488,8 @@ pub struct Workspace {
     scene: Scene,
 }
 
-fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 struct ProviderState {
-    board: Vec<String>,
+    board: BoardState,
     receipt: Option<Receipt>,
     status: String,
     home: HomeState,
@@ -501,7 +497,7 @@ struct ProviderState {
 
 impl ProviderState {
     fn load(core: &mut Core, root: &Path, apps: &Applications) -> Result<Self, String> {
-        let board = read_private(&core.data_dir(&apps[&BOARD].subject)?.join("board.json"))?;
+        let board = BoardState::load(&core.data_dir(&apps[&BOARD].subject)?);
         let provider = core.resolve_dependency(&apps[&BOARD].subject, Operation::Save, 1)?;
         let state_dir = core.data_dir(&provider)?;
         let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, &provider)?;
@@ -772,6 +768,7 @@ impl Workspace {
             BOARD => {
                 let items: Vec<_> = self
                     .board
+                    .as_slice()
                     .iter()
                     .map(|id| {
                         let title = self
@@ -782,7 +779,9 @@ impl Workspace {
                         json!({"id":id,"title":title})
                     })
                     .collect();
-                Ok(Some(json!({"items":items})))
+                Ok(Some(
+                    json!({"items":items, "unavailable":self.board.unavailable()}),
+                ))
             }
             FILES => {
                 let (files, list_error) = match storage::files(&self.root) {
@@ -1063,11 +1062,8 @@ impl Workspace {
     }
 
     fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
-        let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
         let state_dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-        storage::write_private(&state_dir.join("board.json"), &data).map_err(|e| e.to_string())?;
-        self.board = next;
-        Ok(())
+        self.board.commit(&state_dir, next)
     }
 
     fn switch_skin_with_probe(
@@ -1219,6 +1215,32 @@ impl Workspace {
                     self.status = format!("{} is unavailable", APPS[next]);
                 }
             }
+            (READER, ReadProgress { id, page }) => {
+                let progress = Position { id, page };
+                if !progress.valid(&self.articles) {
+                    return Err("invalid reading position".into());
+                }
+                let dir = self.core.data_dir(&self.apps[&READER].subject)?;
+                if progress.save(&dir).is_err() {
+                    self.status = "Could not save the reading position.".into();
+                }
+            }
+            (BOARD, RetryBoard) if self.board.unavailable() => {
+                let dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
+                self.board = BoardState::load(&dir);
+                self.status = if self.board.unavailable() {
+                    "Board unavailable. Check the saved collection."
+                } else {
+                    "Board recovered"
+                }
+                .into();
+            }
+            (READER, Collect { .. }) | (BOARD, Remove { .. } | SaveAs { .. })
+                if self.board.unavailable() =>
+            {
+                self.active = BOARD;
+                self.status = "Board unavailable. Check the saved collection and retry.".into();
+            }
             (READER, Collect { id }) => {
                 let index = self
                     .articles
@@ -1233,7 +1255,11 @@ impl Workspace {
                     std::time::Duration::from_secs(300),
                 )?;
                 self.core.exchange().release(&lease);
-                let mut next = self.board.clone();
+                if self.board.full_for(&id) {
+                    self.status = "The board is full. Remove an article and try again.".into();
+                    return Ok(());
+                }
+                let mut next = self.board.as_slice().to_vec();
                 next.retain(|k| k != &id);
                 next.insert(0, id);
                 self.change_board(next)?;
@@ -1242,15 +1268,22 @@ impl Workspace {
                     self.active = BOARD;
                 }
             }
-            (BOARD, Remove { id }) if self.board.contains(&id) => {
-                self.change_board(self.board.iter().filter(|k| **k != id).cloned().collect())?;
+            (BOARD, Remove { id }) if self.board.as_slice().contains(&id) => {
+                self.change_board(
+                    self.board
+                        .as_slice()
+                        .iter()
+                        .filter(|k| **k != id)
+                        .cloned()
+                        .collect(),
+                )?;
                 self.status = "Removed from board".into();
             }
-            (BOARD, SaveAs { id }) if self.board.contains(&id) && self.saving() => {
+            (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) && self.saving() => {
                 self.active = FILES;
                 self.status = "Save already in progress".into();
             }
-            (BOARD, SaveAs { id }) if self.board.contains(&id) => {
+            (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) => {
                 let Some(index) = self.articles.iter().position(|a| a.id == id) else {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());

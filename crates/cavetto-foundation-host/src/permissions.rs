@@ -1196,3 +1196,141 @@ fn unreadable_optional_index_is_quarantined_until_a_successful_retry() -> Result
     workspace.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources {
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: articles.clone(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let index = workspace
+        .core
+        .data_dir(&workspace.apps[&BOARD].subject)?
+        .join("board.json");
+    let id = &articles[0].id;
+    let collect = json!({"action":"collect","id":id});
+    send(&mut workspace, &mut runtime, READER, collect.clone())?;
+    let saved = fs::read(&index).unwrap();
+    workspace.close(&mut runtime);
+
+    let truncated = b"[";
+    fs::write(&index, truncated).unwrap();
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    assert_eq!(workspace.active, READER);
+    let payload = workspace.provider_payload(BOARD)?.unwrap();
+    assert_eq!(payload["unavailable"], true);
+    assert_eq!(payload["items"], json!([]));
+    let retry = json!({"action":"retry_board"});
+    send(&mut workspace, &mut runtime, READER, retry.clone())
+        .expect_err("only the board can authorize rereading its index");
+    send(&mut workspace, &mut runtime, READER, collect)?;
+    assert_eq!(workspace.active, BOARD);
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":id}),
+    )?;
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )?;
+    assert!(workspace.picker.is_none());
+    assert_eq!(fs::read(&index).unwrap(), truncated);
+    send(&mut workspace, &mut runtime, BOARD, retry.clone())?;
+    assert!(workspace.board.unavailable());
+    fs::write(&index, &saved).unwrap();
+    send(&mut workspace, &mut runtime, BOARD, retry.clone())?;
+    assert_eq!(workspace.board.as_slice(), std::slice::from_ref(id));
+    assert_eq!(
+        workspace.provider_payload(BOARD)?.unwrap()["unavailable"],
+        false
+    );
+
+    // A damaged or restored index can also appear while the user is reading.
+    fs::write(&index, truncated).unwrap();
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )
+    .expect_err("a live view cannot silently replace externally changed data");
+    assert!(workspace.board.unavailable());
+    assert_eq!(fs::read(&index).unwrap(), truncated);
+    fs::write(&index, &saved).unwrap();
+    send(&mut workspace, &mut runtime, BOARD, retry)?;
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )?;
+    assert_eq!(fs::read(&index).unwrap(), b"[]");
+    workspace.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources {
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: articles.clone(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let private = workspace.core.data_dir(&workspace.apps[&READER].subject)?;
+    let index = private.join("reader-progress.json");
+    let id = &articles[1].id;
+    let progress = json!({"action":"read_progress","id":id,"page":0});
+    send(&mut workspace, &mut runtime, SHELL, progress.clone())
+        .expect_err("the shell cannot overwrite Reader's position");
+    send(
+        &mut workspace,
+        &mut runtime,
+        READER,
+        json!({"action":"read_progress","id":"absent","page":0}),
+    )
+    .expect_err("cannot reference an article outside this feed");
+    send(
+        &mut workspace,
+        &mut runtime,
+        READER,
+        json!({"action":"read_progress","id":id,"page":100}),
+    )
+    .expect_err("an invalid page must not overwrite a checkpoint");
+    assert!(!index.exists());
+    send(&mut workspace, &mut runtime, READER, progress)?;
+    let saved = fs::read(&index).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap(),
+        json!({"id":id,"page":0})
+    );
+    assert!(!root.join("reader-progress.json").exists());
+    workspace.close(&mut runtime);
+    let workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let position = Position::load(&private, &articles).unwrap();
+    assert_eq!(position.id, *id);
+    assert_eq!(position.page, 0);
+    assert!(Position::load(&private, &articles[..1]).is_none());
+    assert_eq!(fs::read(&index).unwrap(), saved);
+    workspace.close(&mut runtime);
+    fs::write(&index, b"{").unwrap();
+    let workspace = Workspace::start(&mut runtime, sources(), root)?;
+    assert!(Position::load(&private, &articles).is_none());
+    assert_eq!(fs::read(&index).unwrap(), b"{");
+    workspace.close(&mut runtime);
+    Ok(())
+}
