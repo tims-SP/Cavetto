@@ -1,0 +1,218 @@
+//! One browser delivery can contain several GPUI commits. Mirror the full
+//! delivery atomically, including a scene reset, and acknowledge retries once.
+//! A browser refresh starts a fresh page sequence but keeps the session frame
+//! number monotonic for Dev CLI waiters.
+
+use super::SharedWebState;
+use cavetto_scene_mutation::{Scene, WebSurfaces};
+use serde_json::Value;
+
+#[derive(Default)]
+pub(super) struct Delivery {
+    page: String,
+    sequence: u64,
+    frame_offset: u64,
+}
+
+impl SharedWebState {
+    pub(super) fn apply_telemetry(
+        &mut self,
+        parsed: &Value,
+        registry: &cavetto_runtime::InspectorRegistry,
+    ) -> Result<Option<(u64, u64)>, String> {
+        // Decode all fallible fields before publishing any state.
+        let bounds: std::collections::BTreeMap<u64, super::BoundsRect> =
+            serde_json::from_value(parsed["boundsByNode"].clone())
+                .map_err(|_| "invalid browser bounds")?;
+        let focused: Option<u64> = serde_json::from_value(parsed["focusedNode"].clone())
+            .map_err(|_| "invalid browser focus")?;
+        if !self.accept_scene(parsed)? {
+            return Ok(None);
+        }
+        self.bounds_by_node = bounds;
+        self.focused_node = focused;
+        let logical_rev = self.scene.revision();
+        let painted_rev = parsed
+            .get("paintedRev")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if self.frame_seq > 0 && logical_rev > 0 && painted_rev == logical_rev {
+            self.painted_scene = Some(self.scene.clone());
+            self.painted_bounds = self.bounds_by_node.clone();
+            self.painted_focused = self.focused_node;
+            self.painted_scene_rev = painted_rev;
+        }
+        if let Some(rep) = parsed.get("browserReports") {
+            if !rep.is_null() {
+                self.browser_reports = rep.clone();
+            }
+        }
+        if let Some(mot) = parsed.get("motion") {
+            if !mot.is_null() {
+                self.latest_motion_snapshot = mot.clone();
+            }
+        }
+        if parsed
+            .get("debuggerCleared")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            self.active_pause = None;
+        }
+        if let Some(pause_val) = parsed.get("debuggerPause").filter(|v| v.is_object()) {
+            let reason = pause_val
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("breakpoint")
+                .to_string();
+            let frames = pause_val
+                .get("frames")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            self.active_pause = Some(pause_val.clone());
+            if !frames.is_empty() {
+                self.pending_pause_for_runtime = Some((reason, frames));
+            }
+        }
+        if let Some(err_val) = parsed.get("hostError").filter(|v| !v.is_null()) {
+            self.host_errors.push_back(err_val.clone());
+            while self.host_errors.len() > 50 {
+                self.host_errors.pop_front();
+            }
+        }
+        if let Some(errs) = parsed.get("hostErrors").and_then(Value::as_array) {
+            for ev in errs {
+                self.host_errors.push_back(ev.clone());
+                while self.host_errors.len() > 50 {
+                    self.host_errors.pop_front();
+                }
+            }
+        }
+        if let Some(recs) = parsed.get("recordingEvents").and_then(Value::as_array) {
+            for rev_ev in recs {
+                self.recording_events.push_back(rev_ev.clone());
+                while self.recording_events.len() > 2000 {
+                    self.recording_events.pop_front();
+                }
+            }
+        }
+        self.telemetry_count += 1;
+        self.observe_modules(registry, &parsed["inspectorUpdates"]);
+        Ok(Some((logical_rev, self.frame_seq)))
+    }
+
+    /// A false result acknowledges an already accepted retry without replaying
+    /// input evidence, inspector updates or mutations.
+    pub(super) fn accept_scene(&mut self, packet: &Value) -> Result<bool, String> {
+        let page = packet["browserReports"]["pageBootId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 96)
+            .ok_or("missing browser instance")?;
+        let sequence = packet["telemetrySeq"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("missing telemetry sequence")?;
+        let reset = packet["resetScene"]
+            .as_bool()
+            .ok_or("missing reset marker")?;
+        let new_page = self.delivery.page != page;
+        if new_page {
+            if sequence != 1 || !reset {
+                return Err("expected the first delivery from a fresh page".into());
+            }
+        } else if sequence == self.delivery.sequence {
+            return Ok(false);
+        } else if self.delivery.sequence.checked_add(1) != Some(sequence) {
+            return Err("out-of-order browser telemetry".into());
+        }
+        let frame_offset = if new_page {
+            self.frame_seq
+        } else {
+            self.delivery.frame_offset
+        };
+        let frame_seq = packet["frameSeq"]
+            .as_u64()
+            .and_then(|value| value.checked_add(frame_offset))
+            .filter(|value| *value >= self.frame_seq)
+            .ok_or("invalid browser frame")?;
+        let batches = packet["batchOps"]
+            .as_array()
+            .ok_or("invalid browser mutations")?;
+        let (mut scene, mut surfaces) = if reset {
+            (Scene::default(), WebSurfaces::default())
+        } else {
+            (self.scene.clone(), self.surfaces.clone())
+        };
+        for batch in batches {
+            surfaces.commit(&mut scene, batch)?;
+        }
+        if packet["sceneRev"].as_u64() != Some(scene.revision()) {
+            return Err("browser scene does not match the delivered mutations".into());
+        }
+
+        if reset {
+            if let Some(reload) = &mut self.reload {
+                reload.modules = Some(Default::default());
+            }
+            self.painted_scene = None;
+            self.painted_bounds.clear();
+            self.painted_focused = None;
+            self.painted_scene_rev = 0;
+            self.focused_node = None;
+            self.bounds_by_node.clear();
+        }
+        self.frame_seq = frame_seq;
+        self.scene = scene;
+        self.surfaces = surfaces;
+        self.delivery = Delivery {
+            page: page.into(),
+            sequence,
+            frame_offset,
+        };
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deliveries_are_ordered_atomic_and_idempotent() {
+        let mut state = SharedWebState::default();
+        let mut packet = json!({
+            "browserReports":{"pageBootId":"first"},
+            "telemetrySeq":1,"resetScene":true,"frameSeq":4,"sceneRev":1,
+            "batchOps":[[["create",1,"fragment","",""]]]
+        });
+        assert_eq!(state.accept_scene(&packet), Ok(true));
+        assert_eq!(state.accept_scene(&packet), Ok(false));
+        packet["telemetrySeq"] = 2.into();
+        packet["resetScene"] = false.into();
+        packet["batchOps"] = json!([[["create", 2, "element", "column", ""]], [["invalid"]]]);
+        assert!(state.accept_scene(&packet).is_err());
+        assert_eq!(state.scene.node_count(), 1);
+        packet["batchOps"] = json!([[["create", 2, "element", "column", ""]]]);
+        assert!(state.accept_scene(&packet).is_err());
+        assert_eq!(state.scene.node_count(), 1);
+        packet["sceneRev"] = 2.into();
+        assert_eq!(state.accept_scene(&packet), Ok(true));
+        packet["telemetrySeq"] = 4.into();
+        assert!(state.accept_scene(&packet).is_err());
+        packet["browserReports"]["pageBootId"] = "refresh".into();
+        packet["telemetrySeq"] = 1.into();
+        packet["frameSeq"] = 1.into();
+        assert!(state.accept_scene(&packet).is_err());
+        packet["resetScene"] = true.into();
+        assert!(state.accept_scene(&packet).is_err());
+        assert_eq!(state.scene.node_count(), 2);
+        assert_eq!(state.frame_seq, 4);
+        packet["batchOps"] = json!([[["create", 1, "fragment", "", ""]]]);
+        packet["sceneRev"] = 1.into();
+        assert_eq!(state.accept_scene(&packet), Ok(true));
+        assert_eq!(state.scene.node_count(), 1);
+        assert_eq!(state.frame_seq, 5);
+    }
+}

@@ -1,6 +1,11 @@
 //! `cavetto-web-bridge`: Web Preview host for CavettoRuntime.
 //! Serving the browser and attaching RPC/MCP are independent.
 
+#[path = "cavetto-web-bridge/project.rs"]
+mod project;
+#[path = "cavetto-web-bridge/telemetry.rs"]
+mod telemetry;
+
 use clap::Parser;
 use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
 use cavetto_runtime::{
@@ -30,6 +35,9 @@ use tokio::sync::Notify;
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
+    /// Open an independent SDK project using its verified debug outputs.
+    #[arg(long, conflicts_with_all = ["installation", "data_dir", "bundle", "feed", "enable_preview_tests"])]
+    project: Option<PathBuf>,
     #[arg(long)]
     feed: Option<PathBuf>,
     /// Launch a verified installed release with its own persistent data directory.
@@ -78,7 +86,9 @@ struct Reload {
 }
 
 struct SharedWebState {
+    stopping: bool,
     reload: Option<Reload>,
+    delivery: telemetry::Delivery,
     surfaces: cavetto_scene_mutation::WebSurfaces,
     scene: Scene,
     bounds_by_node: BTreeMap<u64, BoundsRect>,
@@ -96,6 +106,7 @@ struct SharedWebState {
     pending_cmds: VecDeque<BridgeCmd>,
     in_flight: BTreeSet<String>,
     cmd_results: BTreeMap<String, BridgeCmdResult>,
+    acknowledged_results: VecDeque<String>,
     browser_reports: Value,
     latest_motion_snapshot: Value,
     active_pause: Option<Value>,
@@ -131,12 +142,34 @@ impl SharedWebState {
             }
         }
     }
+
+    /// An acknowledgement can be lost after delivery. Compare the exact
+    /// retry with recent results without retaining source or image payloads.
+    fn accept_result(
+        &mut self,
+        registry: &cavetto_runtime::InspectorRegistry,
+        response: BridgeCmdResult,
+        fingerprint: String,
+    ) -> bool {
+        if !self.in_flight.remove(&response.cmd_id) {
+            return self.acknowledged_results.contains(&fingerprint);
+        }
+        self.finish_reload(registry, &response);
+        self.cmd_results.insert(response.cmd_id.clone(), response);
+        self.acknowledged_results.push_back(fingerprint);
+        if self.acknowledged_results.len() > 64 {
+            self.acknowledged_results.pop_front();
+        }
+        true
+    }
 }
 
 impl Default for SharedWebState {
     fn default() -> Self {
         Self {
+            stopping: false,
             reload: None,
+            delivery: Default::default(),
             scene: Scene::default(),
             surfaces: Default::default(),
             bounds_by_node: BTreeMap::new(),
@@ -154,6 +187,7 @@ impl Default for SharedWebState {
             pending_cmds: VecDeque::new(),
             in_flight: BTreeSet::new(),
             cmd_results: BTreeMap::new(),
+            acknowledged_results: VecDeque::new(),
             browser_reports: Value::Null,
             latest_motion_snapshot: Value::Null,
             active_pause: None,
@@ -166,6 +200,7 @@ impl Default for SharedWebState {
 }
 
 struct WebProxyHostDriver {
+    project: Option<Arc<project::Project>>,
     build_profile: String,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
     cmd_notify: Arc<Notify>,
@@ -175,11 +210,39 @@ struct WebProxyHostDriver {
 }
 
 impl WebProxyHostDriver {
+    fn reload(&self, supplied: Option<&str>) -> Result<u64, String> {
+        let next_generation = self.shared.0.lock().generation + 1;
+        let mut payload = json!({ "generation": next_generation });
+        if let Some(project) = &self.project {
+            payload["candidate"] = project.stage(supplied, true)?;
+        }
+        // Leave time for activation, paint and the RPC response. Queueing
+        // cannot silently extend the browser's deadline beyond the Host's.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "invalid host clock")?;
+        payload["prepareUntilMs"] = json!(now.as_millis() + 30_000);
+        let ticket = payload["candidate"]["projectTicket"].as_str().map(str::to_owned);
+        let result = self.queue_and_wait("hot_reload", payload, Duration::from_secs(38));
+        if let (Some(project), Some(ticket)) = (&self.project, ticket) {
+            project.cancel(&ticket);
+        }
+        let data = result?;
+        let state = self.shared.0.lock();
+        let revision = data["sceneRevision"].as_u64().ok_or("missing reload revision")?;
+        if state.generation != next_generation || revision == 0 || state.painted_scene_rev < revision {
+            return Err("Web Preview did not confirm the reloaded frame".into());
+        }
+        Ok(revision)
+    }
+
     fn queue_and_wait(&self, cmd_type: &str, payload: Value, timeout: Duration) -> Result<Value, String> {
         let cmd_id = format!("cmd-{}", uuid::Uuid::new_v4());
         {
             let (lock, cv) = &*self.shared;
             let mut g = lock.lock();
+            if g.stopping {
+                return Err("Web Preview is stopping".into());
+            }
             if g.pending_cmds.len() + g.in_flight.len() >= 32 {
                 return Err("Web Preview command queue is full".into());
             }
@@ -208,6 +271,9 @@ impl WebProxyHostDriver {
                         Err(res.error.unwrap_or_else(|| "browser command failed".into()))
                     };
                 }
+                if g.stopping {
+                    return Err("Web Preview stopped before the browser acknowledged the command".into());
+                }
                 if Instant::now() >= deadline {
                     if g.reload.as_ref().is_some_and(|r| r.command == cmd_id) {
                         g.reload = None;
@@ -229,6 +295,14 @@ impl WebProxyHostDriver {
 }
 
 impl HostDriver for WebProxyHostDriver {
+    fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
+        self.project.as_ref()?.active_artifact()
+    }
+
+    fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
+        self.project.as_ref()?.take_source_map()
+    }
+
     fn snapshot_scene(&self) -> Scene {
         self.shared.0.lock().scene.clone()
     }
@@ -553,11 +627,15 @@ impl HostDriver for WebProxyHostDriver {
         })
     }
 
-    fn wait_for_host_change(&self, max_wait: Duration) -> bool {
+    fn wait_for_host_change(
+        &self,
+        previous: &cavetto_runtime::CoherentHostSnapshot,
+        max_wait: Duration,
+    ) -> bool {
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
-        let frame_before = g.frame_seq;
-        let rev_before = g.scene.revision();
+        let frame_before = previous.frame_seq;
+        let rev_before = previous.logical_scene_revision;
         let tel_before = g.telemetry_count;
         let deadline = Instant::now() + max_wait;
         while g.frame_seq == frame_before
@@ -575,20 +653,16 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {
-        let next_gen = self.shared.0.lock().generation + 1;
-        let data = self.queue_and_wait(
-            "hot_reload",
-            json!({ "generation": next_gen }),
-            // Permit the browser's 30 s cold VM preparation deadline plus
-            // a rendered frame and RPC propagation. Input deadlines are separate.
-            Duration::from_secs(36),
-        )?;
-        // Failed preparation leaves the previous Worker and its generation active.
-        debug_assert_eq!(self.shared.0.lock().generation, next_gen);
-        Ok(data
-            .get("sceneRevision")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| self.shared.0.lock().scene.revision()))
+        self.reload(None)
+    }
+
+    fn reload_source(&self, source: &str, artifact_id: &str) -> Result<u64, String> {
+        let project = self.project.as_ref()
+            .ok_or("UNSUPPORTED_CAPABILITY: source reload requires an independent SDK project")?;
+        if artifact_id != project.id {
+            return Err("source artifact does not belong to the active project".into());
+        }
+        self.reload(Some(source))
     }
 
     fn target_descriptor(&self) -> DebugTargetDescriptor {
@@ -731,13 +805,13 @@ impl HostDriver for WebProxyHostDriver {
             .and_then(Value::as_str)
             .unwrap_or(kind)
             .to_string();
-        self.shared.0.lock().host_overrides.insert(oid.clone(), config.clone());
-        let _ = self.queue_and_wait(
+        let result = self.queue_and_wait(
             "install_host_override",
             json!({ "kind": kind, "config": config }),
             Duration::from_secs(5),
-        );
-        Ok(json!({ "applied": true, "kind": kind, "id": oid }))
+        )?;
+        self.shared.0.lock().host_overrides.insert(oid, config.clone());
+        Ok(result)
     }
 
     fn remove_host_override(&self, id: &str) -> Result<(), String> {
@@ -747,18 +821,20 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
+        let single = self.framework != "foundation";
+        let bundled = single && self.project.is_none();
         cavetto_runtime::LiveHostCapabilities {
             interactive: true,
-            eval: true,
-            source_reload: true,
-            provider_edit: true,
-            store_dispatch: true,
-            replay: cfg!(feature = "spidermonkey"),
+            eval: single,
+            source_reload: self.project.is_some(),
+            provider_edit: bundled,
+            store_dispatch: bundled,
+            replay: bundled && cfg!(feature = "spidermonkey"),
         }
     }
 
     fn hmr_supported(&self) -> bool {
-        true
+        self.framework != "foundation" && self.project.is_none()
     }
 
     fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
@@ -805,10 +881,19 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn storage_usage(&self) -> Result<Value, String> {
+        if self.framework != "foundation" {
+            return Err("UNSUPPORTED_CAPABILITY: storage.usage requires a Foundation workspace".into());
+        }
         self.queue_and_wait("storage_usage", json!({}), Duration::from_secs(8))
     }
 
     fn storage_cleanup(&self, scope: &str, app: Option<&str>) -> Result<Value, String> {
+        if self.framework != "foundation" {
+            return Err("UNSUPPORTED_CAPABILITY: storage.cleanup requires a Foundation workspace".into());
+        }
+        if app.is_some() && !matches!(scope, "app_caches" | "apps") {
+            return Err("only app_caches accepts an application ID".into());
+        }
         self.queue_and_wait(
             "storage_cleanup",
             json!({ "scope": scope, "app": app }),
@@ -824,12 +909,10 @@ impl HostDriver for WebProxyHostDriver {
         Err("UNSUPPORTED_CAPABILITY: browser sandbox cannot write directly to arbitrary host filesystem destDir".into())
     }
 
-    fn storage_uninstall(&self, app: &str, level: &str) -> Result<Value, String> {
-        self.queue_and_wait(
-            "storage_uninstall",
-            json!({ "app": app, "level": level }),
-            Duration::from_secs(8),
-        )
+    fn storage_uninstall(&self, _app: &str, _level: &str) -> Result<Value, String> {
+        // Web Preview still mounts the eight built-ins together. Deleting
+        // their storage alone would leave a live VM and writable grants.
+        Err("UNSUPPORTED_CAPABILITY: Web Preview cannot retire individual applications".into())
     }
 }
 
@@ -860,6 +943,7 @@ fn safe_rel_path(raw: &str) -> Option<PathBuf> {
 struct PreviewAccess {
     page: String,
     tests: Option<String>,
+    project: Option<Arc<project::Project>>,
 }
 
 struct HttpRequest {
@@ -886,8 +970,16 @@ impl HttpRequest {
         if header("sec-fetch-site").is_some_and(|site| site != "same-origin") {
             return false;
         }
+        let test_client = header("origin").is_none() && access.tests.as_deref()
+            .is_some_and(|token| header("x-cavetto-test") == Some(token));
         if self.method == "GET" {
-            return path != "/bridge/poll" || header("x-cavetto-page") == Some(&access.page);
+            // An inspector snapshot may contain user-entered text. The
+            // optional local fixture key reads it, never sources or commands.
+            return match path {
+                "/bridge/state" | "/bridge/bundles" => true,
+                "/bridge/preview-inspector" if test_client => true,
+                _ => header("x-cavetto-page") == Some(access.page.as_str()),
+            };
         }
         if self.method != "POST" || !header("content-type").is_some_and(|value| {
             value.split(';').next().is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
@@ -895,10 +987,9 @@ impl HttpRequest {
             return false;
         }
         if path == "/bridge/queue-cmd" {
-            return header("origin").is_none() && access.tests.as_deref()
-                .is_some_and(|token| header("x-cavetto-test") == Some(token));
+            return test_client;
         }
-        header("origin").is_some() && header("x-cavetto-page") == Some(&access.page)
+        header("origin").is_some() && header("x-cavetto-page") == Some(access.page.as_str())
     }
 }
 
@@ -954,7 +1045,7 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
         if n == 0 { return None; }
         buf.extend_from_slice(&tmp[..n]);
     }
-    Ok(HttpRequest { method, path, headers, body: buf.split_off(header_end) })
+    Some(HttpRequest { method, path, headers, body: buf.split_off(header_end) })
 }
 
 async fn send_response(
@@ -1087,6 +1178,14 @@ async fn handle_web_conn(
     if method == "GET" && path_only == "/bridge/source" {
         let requested = query_param(&raw_path, "bundle");
         let load = || -> Result<Vec<u8>, String> {
+            if let Some(project) = &access.project {
+                if requested.as_deref().is_some_and(|value| {
+                    !matches!(value.trim_start_matches('/'), "bundle.js" | project::BUNDLE)
+                }) {
+                    return Err("only the selected SDK application can run in this session".into());
+                }
+                return serde_json::to_vec(&project.stage(None, false)?).map_err(|e| e.to_string());
+            }
             if let Some(session) = &installed {
                 let path = requested.as_deref().unwrap_or("dist/shell.js").trim_start_matches('/');
                 let role = path.strip_prefix("dist/").and_then(|p| p.strip_suffix(".js"))
@@ -1131,6 +1230,11 @@ async fn handle_web_conn(
     }
 
     if method == "GET" && path_only == "/bridge/bundles" {
+        if access.project.is_some() {
+            let info = json!({"ok":true, "defaultBundle":format!("/{}",project::BUNDLE),"bundles":[]});
+            send_response(&mut stream, "200 OK", "application/json", info.to_string().as_bytes(), coop_coep, "").await;
+            return;
+        }
         if installed.is_some() {
             let info = json!({"ok":true, "defaultBundle":"/dist/shell.js","bundles":[]});
             send_response(&mut stream, "200 OK", "application/json", info.to_string().as_bytes(), coop_coep, "").await;
@@ -1210,109 +1314,20 @@ async fn handle_web_conn(
                 return;
             }
         };
-        let reset = parsed.get("resetScene").and_then(Value::as_bool).unwrap_or(false);
-        let (rev_now, fseq_now) = {
-            let (lock, cv) = &*shared;
-            let mut g = lock.lock();
-            if reset {
-                if let Some(reload) = &mut g.reload {
-                    reload.modules = Some(BTreeMap::new());
-                }
-                g.scene = Scene::default();
-                g.surfaces = Default::default();
-                g.painted_scene = None;
-                g.painted_bounds.clear();
-                g.painted_focused = None;
-                g.painted_scene_rev = 0;
+        let accepted = shared.0.lock().apply_telemetry(&parsed, &rt_core.inspector);
+        let (rev_now, fseq_now) = match accepted {
+            Ok(Some(delivery)) => {
+                shared.1.notify_all();
+                delivery
             }
-            if let Some(batches) = parsed.get("batchOps").and_then(Value::as_array) {
-                for b in batches {
-                    let SharedWebState { surfaces, scene, .. } = &mut *g;
-                    if let Err(err) = surfaces.commit(scene, b) {
-                        eprintln!("rejected web scene packet: {err}");
-                    }
-                }
+            Ok(None) => {
+                send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#, coop_coep, "").await;
+                return;
             }
-            if let Some(bmap) = parsed.get("boundsByNode").and_then(Value::as_object) {
-                g.bounds_by_node.clear();
-                for (k, v) in bmap {
-                    if let (Ok(nid), Ok(rect)) = (k.parse::<u64>(), serde_json::from_value::<BoundsRect>(v.clone())) {
-                        g.bounds_by_node.insert(nid, rect);
-                    }
-                }
+            Err(message) => {
+                send_response(&mut stream, "409 Conflict", "text/plain", message.as_bytes(), coop_coep, "").await;
+                return;
             }
-            if let Some(fnode) = parsed.get("focusedNode") {
-                g.focused_node = fnode.as_u64();
-            }
-            if let Some(fseq) = parsed.get("frameSeq").and_then(Value::as_u64) {
-                g.frame_seq = g.frame_seq.max(fseq);
-            }
-            let logical_rev = g.scene.revision();
-            let painted_rev = parsed
-                .get("paintedRev")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            if g.frame_seq > 0 && logical_rev > 0 && painted_rev == logical_rev {
-                g.painted_scene = Some(g.scene.clone());
-                g.painted_bounds = g.bounds_by_node.clone();
-                g.painted_focused = g.focused_node;
-                g.painted_scene_rev = painted_rev;
-            }
-            if let Some(rep) = parsed.get("browserReports") {
-                if !rep.is_null() {
-                    g.browser_reports = rep.clone();
-                }
-            }
-            if let Some(mot) = parsed.get("motion") {
-                if !mot.is_null() {
-                    g.latest_motion_snapshot = mot.clone();
-                }
-            }
-            if parsed.get("debuggerCleared").and_then(Value::as_bool).unwrap_or(false) {
-                g.active_pause = None;
-            }
-            if let Some(pause_val) = parsed.get("debuggerPause").filter(|v| v.is_object()) {
-                let reason = pause_val
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("breakpoint")
-                    .to_string();
-                let frames = pause_val
-                    .get("frames")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                g.active_pause = Some(pause_val.clone());
-                if !frames.is_empty() {
-                    g.pending_pause_for_runtime = Some((reason, frames));
-                }
-            }
-            if let Some(err_val) = parsed.get("hostError").filter(|v| !v.is_null()) {
-                g.host_errors.push_back(err_val.clone());
-                while g.host_errors.len() > 50 {
-                    g.host_errors.pop_front();
-                }
-            }
-            if let Some(errs) = parsed.get("hostErrors").and_then(Value::as_array) {
-                for ev in errs {
-                    g.host_errors.push_back(ev.clone());
-                    while g.host_errors.len() > 50 {
-                        g.host_errors.pop_front();
-                    }
-                }
-            }
-            if let Some(recs) = parsed.get("recordingEvents").and_then(Value::as_array) {
-                for rev_ev in recs {
-                    g.recording_events.push_back(rev_ev.clone());
-                    while g.recording_events.len() > 2000 {
-                        g.recording_events.pop_front();
-                    }
-                }
-            }
-            g.telemetry_count += 1;
-            cv.notify_all();
-            g.observe_modules(&rt_core.inspector, &parsed["inspectorUpdates"]);
-            (g.scene.revision(), g.frame_seq)
         };
         #[cfg(feature = "spidermonkey")]
         if let Some(session) = installed.as_ref().filter(|s| s.needs_confirmation()) {
@@ -1337,7 +1352,7 @@ async fn handle_web_conn(
         }
         rt_core.sync_host_debugger_pause();
         if let Some(hevs) = parsed.get("hostEvents").and_then(Value::as_array) {
-            if !hevs.is_empty() {
+            if !hevs.is_empty() && rev_now > 0 && parsed["paintedRev"].as_u64() == Some(rev_now) {
                 let s = rt_core.session_snapshot();
                 let ev_store = Arc::clone(rt_core.evidence_store());
                 let frame_id = format!("web-frame-{fseq_now}");
@@ -1364,11 +1379,10 @@ async fn handle_web_conn(
 
     if method == "POST" && path_only == "/bridge/cmd-result" {
         let accepted = if let Ok(res) = serde_json::from_slice::<BridgeCmdResult>(&body) {
+            let fingerprint = cavetto_install::sha256(&body);
             let (lock, cv) = &*shared;
             let mut g = lock.lock();
-            if g.in_flight.remove(&res.cmd_id) {
-                g.finish_reload(&rt_core.inspector, &res);
-                g.cmd_results.insert(res.cmd_id.clone(), res);
+            if g.accept_result(&rt_core.inspector, res, fingerprint) {
                 cv.notify_all();
                 cmd_notify.notify_waiters();
                 true
@@ -1390,6 +1404,19 @@ async fn handle_web_conn(
         let result = tokio::task::spawn_blocking(move || reload_from_hud(&rt_core)).await
             .unwrap_or_else(|error| json!({"ok":false,"message":error.to_string()}));
         send_response(&mut stream, "200 OK", "application/json", result.to_string().as_bytes(), coop_coep, "").await;
+        return;
+    }
+
+    if method == "POST" && path_only.starts_with("/bridge/project/") {
+        let route = path_only.to_owned();
+        let result = tokio::task::spawn_blocking(move || {
+            access.project.as_ref().ok_or("no active SDK project")?.request(&rt_core, &route, &body)
+        }).await;
+        match result {
+            Ok(Ok(data)) => send_response(&mut stream, "200 OK", "application/json", data.to_string().as_bytes(), coop_coep, "").await,
+            Ok(Err(error)) => send_response(&mut stream, "400 Bad Request", "text/plain", error.as_bytes(), coop_coep, "").await,
+            Err(_) => send_response(&mut stream, "500 Internal Server Error", "text/plain", b"project host failure", coop_coep, "").await,
+        }
         return;
     }
 
@@ -1464,7 +1491,7 @@ async fn handle_web_conn(
                 "web-main",
                 "stream-web",
                 fseq.max(1),
-                fseq * 1000,
+                fseq.saturating_mul(1000),
                 &bounds,
                 focused,
             )
@@ -1629,6 +1656,20 @@ async fn handle_echo_conn(mut stream: TcpStream) {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    let project = args.project.as_deref().map(|root| {
+        if args.framework != "solid" {
+            eprintln!("SDK projects require the Solid framework");
+            std::process::exit(2);
+        }
+        Arc::new(project::Project::open(root).unwrap_or_else(|error| {
+            eprintln!("Cannot launch SDK project: {error}");
+            std::process::exit(2);
+        }))
+    });
+    let args = if let Some(project) = &project {
+        let data_dir = project.data_dir();
+        Args { bundle: project::BUNDLE.into(), data_dir: Some(data_dir), ..args }
+    } else { args };
     #[cfg(feature = "spidermonkey")]
     let installed = args.installation.as_deref().map(|root| {
         let key = args.publisher_key.as_deref().expect("publisher key required");
@@ -1644,8 +1685,13 @@ async fn main() {
     let args = if let Some(session) = &installed {
         Args { bundle:"dist/shell.js".into(), framework:"foundation".into(), data_dir:Some(session.data_dir()), ..args }
     } else { args };
+    let feed = args.feed.as_deref().map(cavetto_foundation::web_feed)
+        .transpose().unwrap_or_else(|error| {
+            eprintln!("Cannot load requested local RSS or Atom file: {error}");
+            std::process::exit(2);
+        }).map(Arc::new);
     let data_dir = args.data_dir.clone().unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("cavetto-web-bridge-{}", std::process::id()))
+        std::env::temp_dir().join(format!("cavetto-web-bridge-{}", uuid::Uuid::new_v4()))
     });
     let grants = installed.as_ref().map(|s| s.grants_path());
     let services = RuntimeServices::open(&data_dir, grants, |storage, permissions| {
@@ -1663,6 +1709,7 @@ async fn main() {
     let access = Arc::new(PreviewAccess {
         page: uuid::Uuid::new_v4().to_string(),
         tests: args.enable_preview_tests.then(|| uuid::Uuid::new_v4().to_string()),
+        project: project.clone(),
     });
     let web_listener = TcpListener::bind(address).await.expect("bind web server");
     let web_addr = web_listener.local_addr().unwrap();
@@ -1670,14 +1717,15 @@ async fn main() {
 
     let build_profile = {
         let path = args.bundle.to_string_lossy();
-        if path.ends_with(".debug.js") { "web-wasi-debug" }
+        if project.is_some() { "debug" }
+        else if path.ends_with(".debug.js") { "web-wasi-debug" }
         else if path.ends_with(".dev.js") { "web-wasi-dev" }
         else { "web-wasi-release" }
     };
     let session = SessionState::new(
         "cavetto",
         "web-wasm32",
-        args.bundle.to_string_lossy(),
+        project.as_ref().map_or_else(|| args.bundle.to_string_lossy().into_owned(), |project| project.id.clone()),
         args.framework.clone(),
         build_profile,
     )
@@ -1688,6 +1736,7 @@ async fn main() {
     let shared = Arc::new((Mutex::new(SharedWebState::default()), Condvar::new()));
     let cmd_notify = Arc::new(Notify::new());
     let driver = Arc::new(WebProxyHostDriver {
+        project,
         build_profile: build_profile.into(),
         shared: shared.clone(),
         cmd_notify: cmd_notify.clone(),
@@ -1695,6 +1744,25 @@ async fn main() {
         session_id: session_id.clone(),
         process_id,
     });
+
+    // Register process signals before publishing connection files. Returning
+    // from main lets the publication guard retire this session's descriptors.
+    #[cfg(unix)]
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+        .expect("register Web Preview interrupt handler");
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("register Web Preview termination handler");
+    let stop = async move {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = interrupt.recv() => (),
+            _ = terminate.recv() => (),
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    tokio::pin!(stop);
 
     let rt_core = CavettoRuntime::bind(session, services, driver);
     let mut ready = json!({
@@ -1704,9 +1772,19 @@ async fn main() {
         "pid": std::process::id(),
     });
     #[cfg(feature = "control-server")]
-    if args.control.enabled() {
-        (ready, _) = args.control.bind(rt_core.clone(), &data_dir, "127.0.0.1:0")
-            .await.expect("attach Web Preview control server");
+    let _publication = if args.control.enabled() {
+        let (descriptor, publication) = args.control.bind(rt_core.clone(), &data_dir, "127.0.0.1:0")
+            .await.unwrap_or_else(|error| {
+                eprintln!("Cannot attach Web Preview control server: {error}");
+                std::process::exit(2);
+            });
+        ready = descriptor;
+        Some(publication)
+    } else {
+        None
+    };
+    #[cfg(feature = "control-server")]
+    if args.enable_preview_tests {
         let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
         let echo_addr = echo_listener.local_addr().unwrap();
         ready["echo_url"] = format!("http://{echo_addr}/echo/ok").into();
@@ -1726,10 +1804,24 @@ async fn main() {
     ready["engine"] = WORKER_ENGINE.into();
     println!("CAVETTO_WEB_BRIDGE_READY:{ready}");
 
-    let feed = args.feed.as_deref().map(cavetto_foundation::web_feed)
-        .transpose().expect("load the requested local RSS or Atom file").map(Arc::new);
     loop {
-        let (stream, _) = web_listener.accept().await.expect("accept preview connection");
+        let connection = tokio::select! {
+            biased;
+            _ = &mut stop => {
+                shared.0.lock().stopping = true;
+                shared.1.notify_all();
+                break;
+            }
+            connection = web_listener.accept() => connection,
+        };
+        let (stream, _) = match connection {
+            Ok(client) => client,
+            Err(error) => {
+                eprintln!("Could not accept Web Preview connection: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
         tokio::spawn(handle_web_conn(
             stream,
             args.web_root.clone(),
@@ -1747,7 +1839,7 @@ async fn main() {
 #[test]
 fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     let address = "127.0.0.1:8788".parse().unwrap();
-    let mut access = PreviewAccess { page: "page".into(), tests: None };
+    let mut access = PreviewAccess { page: "page".into(), tests: None, project: None };
     let mut request = HttpRequest {
         method: "POST".into(),
         path: "/bridge/reload".into(),
@@ -1776,6 +1868,65 @@ fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     assert!(request.allowed(address, &access));
     request.headers.remove("x-cavetto-page");
     assert!(!request.allowed(address, &access));
+    request.path = "/bridge/preview-inspector".into();
+    assert!(!request.allowed(address, &access));
+    request.headers.remove("origin");
+    assert!(request.allowed(address, &access));
+    request.path = "/bridge/source".into();
+    assert!(!request.allowed(address, &access));
+    request.headers.remove("x-cavetto-test");
+    request.path = "/bridge/preview-inspector".into();
+    assert!(!request.allowed(address, &access));
+    request.headers.insert("x-cavetto-page".into(), "page".into());
+    assert!(request.allowed(address, &access));
+}
+
+#[test]
+fn retrying_a_result_does_not_repeat_the_reload_or_resurrect_a_consumed_reply() {
+    let mut state = SharedWebState::default();
+    let registry = cavetto_runtime::InspectorRegistry::new();
+    let reply = BridgeCmdResult {
+        cmd_id: "reload".into(),
+        ok: true,
+        error: None,
+        data: json!({"sceneRevision": 1}),
+    };
+    assert!(!state.accept_result(&registry, reply.clone(), "first".into()));
+    state.in_flight.insert(reply.cmd_id.clone());
+    state.reload = Some(Reload { command: reply.cmd_id.clone(), modules: None });
+    assert!(state.accept_result(&registry, reply.clone(), "first".into()));
+    assert!(state.cmd_results.remove(&reply.cmd_id).is_some());
+    assert!(state.accept_result(&registry, reply.clone(), "first".into()));
+    assert!(!state.accept_result(&registry, reply, "different".into()));
+    assert!(state.cmd_results.is_empty());
+    assert_eq!(state.generation, 2);
+}
+
+#[test]
+fn wait_observes_a_change_between_the_query_and_the_wait() {
+    let driver = WebProxyHostDriver {
+        project: None,
+        build_profile: "web-wasi-debug".into(),
+        shared: Arc::new((Mutex::new(SharedWebState::default()), Condvar::new())),
+        cmd_notify: Arc::new(Notify::new()),
+        framework: "foundation".into(),
+        session_id: "test".into(),
+        process_id: "test".into(),
+    };
+    let initial = driver.coherent_observation();
+    assert!(!driver.wait_for_host_change(&initial, Duration::ZERO));
+    driver.shared.0.lock().frame_seq += 1;
+    assert!(driver.wait_for_host_change(&initial, Duration::ZERO));
+    let painted = driver.coherent_observation();
+    assert!(!driver.wait_for_host_change(&painted, Duration::ZERO));
+    driver
+        .shared
+        .0
+        .lock()
+        .scene
+        .apply_batch(&[json!(["create", 1, "fragment", "", ""])])
+        .unwrap();
+    assert!(driver.wait_for_host_change(&painted, Duration::ZERO));
 }
 
 #[test]

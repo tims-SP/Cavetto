@@ -37,4 +37,5 @@
 
 - **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。`HostRenderer` 只能公布真实经过 GPUI layout/prepaint 计算的节点边界；未参与布局的节点不得编造坐标。
 - **Revision 过期保护**：在 `revision N` 解析的定位器不得盲目复用于 `N+1`；过期或歧义查询（多节点命中）必须显式报错，不得静默挑第一个。
+- **连续文本输入**。原生窗口与 Web Preview 在投递真实输入时一并保留绘制该字段的 Scene。若排队期间前一次按键已经提交，只有 [`Scene::accept_local_edit`](../../crates/cavetto-scene-mutation/src/edit.rs::Scene::accept_local_edit) 确认同一生产者、字段、输入绑定、完整冒泡链和更新的输入序号后，才可将后一次编辑交给当前 revision。CLI 定位、录制回放、点击、重挂及重载均不享有这一例外。
 - **与 [Dev Runtime](dev-runtime-control-plane.md) 的边界（`CTR-GCP-0.1`）**：DevTools 通过 [`HostDriver`](../../crates/cavetto-runtime/src/protocol.rs::HostDriver) 观测真实 GPUI 渲染快照与真实窗口输入结果，区分「已分发（dispatched）」「已提交（committed）」与「已绘制（rendered）」，不建立平行影子渲染树。

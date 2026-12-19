@@ -11,7 +11,10 @@ export async function previewRequest(path, options = {}) {
   const headers = new Headers(options.headers);
   headers.set("X-Cavetto-Page", token);
   const response = await fetch(path, {...options, headers, redirect:"error"});
-  if (!response.ok) throw Error("Web Preview request rejected (" + response.status + ")");
+  if (!response.ok) {
+    const message = (await response.text()).slice(0, 300);
+    throw Error("Web Preview request rejected (" + response.status + ") " + message);
+  }
   return response;
 }
 
@@ -26,17 +29,19 @@ export function prepareEngine() {
   return engine;
 }
 
-async function prepare(url, deadline, wake, validate) {
-  const response = await fetch(url, {cache: "no-store"});
-  if (!response.ok) throw Error("Source bundle unavailable: " + (await response.text()).slice(0, 512));
-  const boot = await response.json();
+async function prepare(url, deadline, wake, validate, candidate) {
+  const remaining = Math.ceil(deadline - performance.now());
+  if (remaining <= 0) throw Error("Preview preparation expired in the Worker queue");
+  const boot = candidate ?? await (await previewRequest(url, {
+    cache:"no-store", signal:AbortSignal.timeout(remaining),
+  })).json();
   if (boot.feed) {
     const {foundation} = await import("./cavetto-foundation.js");
     // Initial providers share the generation deadline. Opening a new Shell
     // after startup is a separate operation with its own bounded turn.
     let starting = true;
-    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000);
-    const workspace = await foundation(boot, open, wake, validate);
+    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, true);
+    const workspace = await foundation(boot, open, wake, validate, previewRequest);
     starting = false;
     return workspace;
   }
@@ -55,12 +60,15 @@ async function projectRequest(path, ticket, body, signal) {
   return response.json();
 }
 
-async function openVM(boot, deadline) {
+async function openVM(boot, deadline, provider = false) {
   const module = await prepareEngine();
   const remaining = deadline - performance.now();
   if (remaining <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
-  const reader = JSON.parse(boot.manifest).artifact_id.startsWith("feed-reader:");
-  const mailbox = new SharedArrayBuffer(4 + (reader ? 8 << 20 : 1 << 20));
+  // The verified, fixed Foundation providers have different state bounds.
+  // An independently loaded project may not select a larger mailbox by name.
+  const name = provider ? JSON.parse(boot.manifest).artifact_id.split(":")[0] : "";
+  const megabytes = name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
+  const mailbox = new SharedArrayBuffer(4 + (megabytes << 20));
   const worker = new Worker(script, {type: "module"});
   const size = new Int32Array(mailbox, 0, 1);
   const {projectTicket, ...application} = boot;
@@ -90,6 +98,7 @@ async function openVM(boot, deadline) {
     }
   }
   function turn(send, timeout) {
+    if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
     return new Promise((resolve, reject) => {
       const fail = message => {
         clearTimeout(timer);
@@ -132,9 +141,20 @@ async function openVM(boot, deadline) {
     initial,
     close,
     activate:projectTicket ? async () => {
-      const result = await projectRequest("activate", projectTicket, {},
-        AbortSignal.any([lifetime.signal, AbortSignal.timeout(2500)]));
-      if (!result.ok) throw Error("Preview project activation rejected");
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const result = await projectRequest("activate", projectTicket, {},
+            AbortSignal.any([lifetime.signal, AbortSignal.timeout(1200)]));
+          if (!result.ok) throw Error("Preview project activation rejected");
+          return;
+        } catch (error) {
+          // A dropped response may follow a successful activation. Retry the
+          // same ticket once, never ask for a different project or ticket.
+          if (attempt || lifetime.signal.aborted || !["TypeError", "TimeoutError"].includes(error.name)) {
+            throw error;
+          }
+        }
+      }
     } : undefined,
     send(payload, timeout = 5000) {
       return turn(() => post(payload), timeout);
@@ -190,7 +210,9 @@ export class SpiderMonkeyWorker {
     }
     // Include time spent queued. Never swap in a prepared VM after the
     // command deadline and leave the bridge on an older generation.
-    const expires = performance.now() + 30000;
+    const budget = command.type === "hot_reload" && Number.isFinite(command.prepareUntilMs)
+      ? Math.min(30000, command.prepareUntilMs - Date.now()) : 30000;
+    const expires = performance.now() + budget;
     this.#queued++;
     this.#queue = this.#queue.then(() => this.#handle(command, expires)).catch(error => {
       if (command.type === "init") this.onerror(error);
@@ -199,13 +221,13 @@ export class SpiderMonkeyWorker {
   }
 
   async #handle(command, expires) {
-    const {type, id, sourceUrl, events} = command;
+    const {type, id, sourceUrl} = command;
     const send = data => this.onmessage({data});
     let turn;
     let payloadData;
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
-      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate);
+      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate, command.candidate);
       try {
         this.#validate(next.initial.batches, true);
         if (type === "hot_reload" && performance.now() > expires) {
@@ -223,6 +245,7 @@ export class SpiderMonkeyWorker {
       this.#vm = next;
       turn = next.initial;
     } else if (type === "dispatch_events") {
+      const events = command.resolveInput ? command.resolveInput() : command.events;
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");
       }
@@ -263,31 +286,15 @@ export class SpiderMonkeyWorker {
         send({ type: "cmd_result", id, ok: true, data: payloadData });
         return;
       }
-      payloadData = {
-        spaces: ["system:web:system", "app_sandbox:web:sandbox", "cavetto_home:web:home"],
-        system: { root: "web:system", metadata_bytes: 0, cache_bytes: 0, total_bytes: 0 },
-        app_sandboxes: [],
-        cavetto_home: { root: "web:home", total_bytes: 0, file_count: 0, entries: [] },
-        host_directory_sync_supported: false,
-        host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms",
-      };
-      send({ type: "cmd_result", id, ok: true, data: payloadData });
-      return;
+      throw Error("UNSUPPORTED_CAPABILITY: storage.usage requires an active Foundation workspace");
     } else if (type === "storage_cleanup") {
       if (this.#vm?.storageCleanup) {
-        const res = await this.#vm.storageCleanup(command.scope || "all_caches");
+        const res = await this.#vm.storageCleanup(command.scope, command.app);
         turn = res.turn;
         payloadData = res.receipt;
       } else {
-        throw Error("storage.cleanup requires an active foundation workspace");
+        throw Error("UNSUPPORTED_CAPABILITY: storage.cleanup requires an active Foundation workspace");
       }
-    } else if (type === "storage_uninstall") {
-      if (this.#vm?.storageUninstall) {
-        payloadData = await this.#vm.storageUninstall(command.app || "foundation", command.level || "retain");
-        send({ type: "cmd_result", id, ok: true, data: payloadData });
-        return;
-      }
-      throw Error("storage.uninstall requires an active foundation workspace");
     } else {
       throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
     }

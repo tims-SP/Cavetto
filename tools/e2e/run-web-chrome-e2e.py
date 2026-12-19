@@ -336,7 +336,7 @@ def verify_single_target(
             assert any(b.get("label") == "UIKit Showcase (81)" for b in bundles_info.get("bundles", [])), (
                 f"Expected UIKit Showcase (81) in /bridge/bundles: {bundles_info}"
             )
-            insp_info = http_json(f"{web_url}bridge/preview-inspector")
+            insp_info = http_json(f"{web_url}bridge/preview-inspector", test_key=test_key)
             assert insp_info.get("readOnly") is True and insp_info.get("engine") == "spidermonkey-worker"
             assert insp_info.get("gcp", {}).get("root") is not None
             assert insp_info.get("motion") is not None
@@ -464,7 +464,7 @@ def verify_single_target(
                 # Re-acquire CLI controller lease after SDK run and inspect Web Preview Inspector summary
                 acq_post = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
                 epoch = acq_post["data"]["lease_epoch"]
-                insp_redux = http_json(f"{web_url}bridge/preview-inspector")
+                insp_redux = http_json(f"{web_url}bridge/preview-inspector", test_key=test_key)
                 assert any(
                     str(m.get("summary", {}).get("module_id", "")).startswith("redux:")
                     for m in insp_redux.get("inspectorModules", [])

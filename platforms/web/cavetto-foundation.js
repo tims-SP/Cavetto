@@ -959,7 +959,7 @@ function validMediaIndex(key, value) {
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
 }
 
-export async function foundation(boot, open, wake, validate) {
+export async function foundation(boot, open, wake, validate, request) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
     throw Error("Unexpected shell artifact");
@@ -1168,7 +1168,7 @@ export async function foundation(boot, open, wake, validate) {
   const state = (index, value) => message(index, {type:"state", value});
   async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
-    const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {
+    const response = await request("/bridge/source?bundle=dist/" + targetApp + suffix, {
       cache:"no-store", signal:AbortSignal.timeout(vms.length ? 3000 : 15000),
     });
     if (!response.ok) throw Error("Missing shell skin package " + targetApp);
@@ -1702,7 +1702,7 @@ export async function foundation(boot, open, wake, validate) {
   try {
     const bundles = await Promise.all(APPS.map(async (app, index) => {
       if (index === 0) return loadShellBundle(currentShell);
-      const response = await fetch("/bridge/source?bundle=dist/" + app + suffix, {
+      const response = await request("/bridge/source?bundle=dist/" + app + suffix, {
         cache:"no-store", signal:AbortSignal.timeout(15000),
       });
       if (!response.ok) throw Error("Missing application " + app);

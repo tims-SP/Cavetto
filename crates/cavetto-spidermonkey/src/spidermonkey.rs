@@ -945,7 +945,7 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
 // without crossing the C ABI.
 #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
-    let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
+    let handler = |_state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
         let id = string_arg(cx, args, 0)?;
         let action = string_arg(cx, args, 1)?;
         let payload = if id == "storage.app" && argc >= 3 {
@@ -954,11 +954,11 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
             None
         };
         #[cfg(not(target_os = "wasi"))]
-        let result = state
+        let result = _state
             .host
             .as_ref()
             .ok_or("missing application host")?
-            .invoke(&id, &action, payload, state.active.get());
+            .invoke(&id, &action, payload, _state.active.get());
         #[cfg(target_os = "wasi")]
         let result = web_capability::invoke(&id, &action, payload.as_deref());
         let response =

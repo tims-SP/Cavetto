@@ -10,7 +10,7 @@ mod wasm_host {
         WindowBounds, WindowOptions,
     };
     use cavetto_gpui_host_renderer::{render_scene_tree, EventDispatcherFn, HostStateTable};
-    use cavetto_scene_mutation::Scene;
+    use cavetto_scene_mutation::{contract::HostEvent, Scene};
     use serde_json::{json, Value};
     use std::borrow::Cow;
     use std::cell::RefCell;
@@ -20,7 +20,7 @@ mod wasm_host {
     #[wasm_bindgen]
     extern "C" {
         #[wasm_bindgen(js_name = "__cavettoWebHostOnEvents")]
-        fn js_on_host_events(events_json: &str);
+        fn js_on_host_events(events_json: &str, input: LocalInput);
         #[wasm_bindgen(js_name = "__cavettoWebHostOnFrame")]
         fn js_on_frame_painted(frame_seq: u64, revision: u64);
     }
@@ -36,6 +36,33 @@ mod wasm_host {
 
     thread_local! {
         static WEB_RUNTIME: RefCell<Option<WebRuntimeState>> = const { RefCell::new(None) };
+    }
+
+    /// Keep the exact painted scene and event chain until their turn on the
+    /// coordinator. This handle never enters the application or the bridge.
+    #[wasm_bindgen]
+    pub struct LocalInput {
+        origin: Scene,
+        chain: Vec<HostEvent>,
+    }
+
+    #[wasm_bindgen]
+    impl LocalInput {
+        pub fn resolve(&mut self) -> Result<String, JsValue> {
+            WEB_RUNTIME.with(|cell| {
+                let guard = cell.borrow();
+                let rt = guard
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("Web host is unavailable"))?;
+                // Only a continuing edit of the same field may follow a
+                // previous key's acknowledgement. A VM reset creates a new
+                // Scene producer even if it reuses every numeric ID.
+                if !rt.scene.borrow().accept_local_edit(&self.origin, &mut self.chain) {
+                    return Err(JsValue::from_str("Stale input revision or binding"));
+                }
+                serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))
+            })
+        }
     }
 
     struct WebRootHostView {
@@ -72,9 +99,10 @@ mod wasm_host {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let scene_snapshot = self.scene.borrow().clone();
             let revision = scene_snapshot.revision();
+            let origin = scene_snapshot.clone();
             let dispatcher: EventDispatcherFn = Rc::new(move |chain| {
                 if let Ok(json_str) = serde_json::to_string(&chain) {
-                    js_on_host_events(&json_str);
+                    js_on_host_events(&json_str, LocalInput { origin: origin.clone(), chain });
                 }
             });
 
@@ -221,15 +249,9 @@ mod wasm_host {
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch error: {e}")))?;
                 let mut hs = rt.host_state.borrow_mut();
                 let replace_shell = batch.get("replaceShell").and_then(Value::as_bool) == Some(true);
-                // New private Shell nodes can reuse old IDs. Never transfer a
-                // stale focus/drag target or motion cursor to the new root.
-                if replace_shell {
-                    hs.last_motion_seq = 0;
-                    hs.entries.retain(|id, _| *id > u64::from(u32::MAX));
-                    hs.focused_node = hs.focused_node.filter(|id| *id > u64::from(u32::MAX));
-                    hs.pointer_capture_node = hs.pointer_capture_node.filter(|id| *id > u64::from(u32::MAX));
-                    hs.restore_focus_stack.clear();
-                }
+                // Retire published geometry immediately, including IDs reused
+                // by a replacement Shell. HostStateTable owns focus, cursor
+                // and Motion lifetimes for both native and Web producers.
                 let removed: Vec<_> = hs.element_id_by_node.keys().copied()
                     .filter(|id| sc.node(*id).is_none() || (replace_shell && *id <= u64::from(u32::MAX))).collect();
                 for id in removed {
@@ -247,7 +269,6 @@ mod wasm_host {
                     hs.node_id_by_element.insert(eid, nid);
                 }
                 hs.ingest_scene_motion_events(&sc);
-                hs.last_scene_revision = sc.revision();
             }
             let _ = rt.wake_tx.try_send(());
             let sc = rt.scene.borrow();

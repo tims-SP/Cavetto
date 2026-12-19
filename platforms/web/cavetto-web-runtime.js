@@ -22,7 +22,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
-const bridgeEngine = (await (await fetch("/bridge/state")).json()).engine;
+const initialState = await (await previewRequest("/bridge/state", {cache:"no-store"})).json();
+const bridgeEngine = initialState.engine;
+window.__CAVETTO_PREVIEW_GEN__ = "gen-" + initialState.generation;
 if (bridgeEngine !== "spidermonkey-worker") {
   throw new Error(`Unsupported Web runtime: ${bridgeEngine}`);
 }
@@ -192,19 +194,17 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
   }
   if (capId === "device.nfc") {
     const supported = "NDEFReader" in window;
-    return supported
-      ? { status: "invoked", backend: "web-nfc" }
-      : { status: "unsupported", reason: "Web NFC unavailable on desktop Chrome" };
+    return { status: "unsupported", apiPresent: supported, reason: "No NFC reader attached to this preview" };
   }
   if (capId === "storage.app") {
     if (action === "set" && args?.key) {
       volatileKv.set(args.key, args.value);
-      return { status: "invoked", backend: window.crossOriginIsolated ? "web-opfs-or-storage" : "web-volatile" };
+      return { status: "invoked", backend: "web-volatile" };
     }
     if (action === "get" && args?.key) {
-      return { status: "invoked", value: volatileKv.get(args.key) ?? null };
+      return { status: "invoked", backend: "web-volatile", value: volatileKv.get(args.key) ?? null };
     }
-    return { status: "invoked" };
+    return { status: "unsupported", reason: "Unsupported storage probe" };
   }
   if (capId === "storage.sync") {
     return {
@@ -213,7 +213,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     };
   }
   if (capId === "file.picker") {
-    return { status: "invoked", picked: "config-backup.json", backend: "web-file-picker-sim" };
+    return { status: "unsupported", reason: "No user-activated file picker in Web Preview" };
   }
   if (capId === "os.health") {
     return {
@@ -258,6 +258,9 @@ let latestPaintedRev = 0;
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
+let telemetrySequence = 0;
+let retryDelivery = null;
+let retryDelay = 0;
 let latestBrowserReports = {
   runtimeBuild: "metrics-v3",
   sharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
@@ -296,17 +299,32 @@ async function sendBridgeCmdResult(cmdId, ok, data = {}, error = null) {
     const first = settledBridgeCmds.values().next().value;
     settledBridgeCmds.delete(first);
   }
-  await previewRequest("/bridge/cmd-result", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cmd_id: cmdId, ok, data, error }),
-  });
+  const body = JSON.stringify({ cmd_id: cmdId, ok, data, error });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await previewRequest("/bridge/cmd-result", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(2000),
+      });
+      return;
+    } catch (failure) {
+      // Resend the result only. Never execute a command twice if its HTTP
+      // response disappeared after a committed reload, input or file write.
+      if (attempt || !["TypeError", "TimeoutError"].includes(failure.name)) {
+        showHostErrorBanner("Command acknowledgement failed. " + failure.message);
+        throw failure;
+      }
+    }
+  }
 }
 
 function hasPendingTelemetry() {
   return (
+    retryDelivery !== null ||
     bridgeBatchQueue.length > 0 ||
-    pendingHostEvents.length > 0 ||
+    (pendingHostEvents.length > 0 && latestPaintedRev > 0) ||
     pendingHostErrors.length > 0 ||
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
@@ -320,16 +338,22 @@ function flushTelemetrySoon() {
   if (telemetryTimer) return;
   telemetryTimer = setTimeout(async () => {
     telemetryTimer = null;
-    await pushTelemetryNow();
-  }, 30);
+    try {
+      await pushTelemetryNow();
+    } catch (error) {
+      showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
+    }
+  }, Math.max(30, retryDelay));
 }
 
-async function doPushTelemetryOnce() {
+function prepareTelemetry() {
+  const snap = JSON.parse(cavetto_web_snapshot());
   const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
-  const hostEvents = pendingHostEvents.splice(0, pendingHostEvents.length);
+  const hostEvents = latestPaintedRev > 0 && latestPaintedRev === snap.sceneRevision
+    ? pendingHostEvents.splice(0, pendingHostEvents.length) : [];
   const hostErrors = pendingHostErrors.splice(0, pendingHostErrors.length);
   dirtyBrowserReports = false;
-  const resetScene = needSceneReset && batches.length > 0;
+  const resetScene = telemetrySequence === 0 || (needSceneReset && batches.length > 0);
   if (resetScene) {
     needSceneReset = false;
   }
@@ -338,10 +362,7 @@ async function doPushTelemetryOnce() {
   const debuggerCleared = pendingDebuggerCleared;
   pendingDebuggerCleared = false;
 
-  const snapRaw = cavetto_web_snapshot();
-  const snap = JSON.parse(snapRaw);
   const frameSeqToSend = Number(snap.frameSeq || latestFrameSeq || 0);
-  lastSentFrameSeq = frameSeqToSend;
   const canvas = document.querySelector("canvas");
   const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
 
@@ -366,10 +387,10 @@ async function doPushTelemetryOnce() {
   const insp = needSceneReset ? {} : window.__CAVETTO_PENDING_INSPECTOR__;
   if (!needSceneReset) window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
 
-  await previewRequest("/bridge/telemetry", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  return {
+    frame:frameSeqToSend,
+    body:JSON.stringify({
+      telemetrySeq:++telemetrySequence,
       resetScene,
       batchOps: batches,
       hostEvents,
@@ -385,7 +406,27 @@ async function doPushTelemetryOnce() {
       inspectorUpdates: insp,
       browserReports: latestBrowserReports,
     }),
+  };
+}
+
+async function deliverTelemetry() {
+  // Retain the exact bytes until acknowledgement. A dropped HTTP response
+  // can otherwise either lose a mutation or apply it twice on retry.
+  retryDelivery ??= prepareTelemetry();
+  await previewRequest("/bridge/telemetry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: retryDelivery.body,
+    signal:AbortSignal.timeout(3000),
   });
+  lastSentFrameSeq = retryDelivery.frame;
+  retryDelivery = null;
+  retryDelay = 0;
+}
+
+async function doPushTelemetryOnce() {
+  if (retryDelivery) await deliverTelemetry();
+  await deliverTelemetry();
   if (inspectorOpen) {
     refreshPreviewInspector().catch(() => {});
   }
@@ -401,7 +442,10 @@ async function pushTelemetryNow() {
     if (!hasPendingTelemetry()) return;
   }
   const run = doPushTelemetryOnce()
-    .catch((err) => console.error("pushTelemetryNow failed:", err))
+    .catch(error => {
+      retryDelay = Math.min(3000, Math.max(250, 2 * retryDelay));
+      throw error;
+    })
     .finally(() => {
       activeFlushPromise = null;
       if (hasPendingTelemetry()) flushTelemetrySoon();
@@ -412,34 +456,42 @@ async function pushTelemetryNow() {
 
 let activeWebInputCapture = null;
 
-window.__cavettoWebHostOnEvents = function (eventsJson) {
+window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   const cap = activeWebInputCapture;
   let evsList = [];
   try {
     const evs = JSON.parse(eventsJson);
     evsList = Array.isArray(evs) ? evs : evs ? [evs] : [];
   } catch (err) {
+    localInput?.free();
     console.error("__cavettoWebHostOnEvents parse error:", err);
     return;
   }
   if (cap && evsList.length > 0) {
+    // Synthetic CLI input always keeps the revision of its locator.
+    localInput?.free();
     const first = evsList[0];
     if ((cap.routedNodeId === null || cap.routedNodeId === undefined) && first?.target_node_id !== null && first?.target_node_id !== undefined) {
       cap.routedNodeId = Number(first.target_node_id);
       cap.routedPublicId = first.public_id ?? null;
     }
     cap.listenerInvoked = true;
+    // The Runtime already records the originating CLI operation. Do not
+    // misclassify that synthetic input as an independent user action.
     cap.events.push(...evsList);
-    pendingHostEvents.push(...evsList);
     return;
   }
   const p = Promise.resolve()
     .then(async () => {
-      if (evsList.length > 0) {
-        pendingHostEvents.push(...evsList);
-      }
       if (runtimeWorker && workerReady && evsList.length > 0) {
-        await callWorker("dispatch_events", { events: evsList }, 10000);
+        // The trusted in-page coordinator resolves this handle only when
+        // preceding keys have finished. The VM receives plain events.
+        const resolveInput = localInput && (() => {
+          evsList = JSON.parse(localInput.resolve());
+          return evsList;
+        });
+        await callWorker("dispatch_events", { events: evsList, resolveInput }, 10000);
+        pendingHostEvents.push(...evsList);
       }
       flushTelemetrySoon();
     })
@@ -450,7 +502,8 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
       showHostErrorBanner(record.message);
       updatePreviewHud();
       flushTelemetrySoon();
-    });
+    })
+    .finally(() => localInput?.free());
   if (cap) {
     cap.promises.push(p);
   }
@@ -742,7 +795,7 @@ function renderInspectorBody() {
 }
 
 async function refreshPreviewInspector() {
-  const r = await fetch("/bridge/preview-inspector");
+  const r = await previewRequest("/bridge/preview-inspector");
   if (!r.ok) return;
   latestInspectorData = await r.json();
   if (Array.isArray(latestInspectorData.hostErrors) && latestInspectorData.hostErrors.length > 0) {
@@ -799,11 +852,17 @@ function initPreviewHud() {
     errDismiss.addEventListener("click", () => errBanner.classList.remove("visible"));
   }
   if (pill && panel) {
-    pill.addEventListener("click", () => panel.classList.toggle("open"));
+    pill.addEventListener("click", () => {
+      const visible = panel.classList.toggle("open");
+      pill.setAttribute("aria-expanded", String(visible));
+      if (visible && inspectorOpen) inspBtn?.click();
+    });
   }
   if (inspBtn && drawer) {
     inspBtn.addEventListener("click", () => {
       inspectorOpen = !inspectorOpen;
+      inspBtn.setAttribute("aria-expanded", String(inspectorOpen));
+      if (inspectorOpen && panel?.classList.contains("open")) pill?.click();
       drawer.classList.toggle("open", inspectorOpen);
       inspBtn.classList.toggle("active", inspectorOpen);
       if (inspectorOpen) {
@@ -820,6 +879,16 @@ function initPreviewHud() {
       }
     });
   }
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    const control = panel?.classList.contains("open") ? pill : inspectorOpen ? inspBtn : null;
+    if (control) {
+      event.preventDefault();
+      event.stopPropagation();
+      control.click();
+      control.focus();
+    }
+  }, {capture:true});
   document.querySelectorAll(".cavetto-insp-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       inspectorTab = btn.getAttribute("data-tab") || "tree";
@@ -923,7 +992,7 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev) {
   latestPaintedRev = Number(rev || 0);
   // Cold-start frame timing: performance.now() is measured from navigationStart,
   // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
-  if (latestBrowserReports.firstFrameMs == null && latestFrameSeq >= 1) {
+  if (latestBrowserReports.firstFrameMs == null && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
     latestBrowserReports.firstFrameMs = Math.round(performance.now() * 1000) / 1000;
     latestBrowserReports.firstFrameAtIso = new Date().toISOString();
   }
@@ -1031,6 +1100,7 @@ function bootWorker(bundleUrl) {
         needSceneReset = true;
         window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
         bridgeBatchQueue = [];
+        pendingHostEvents = [];
         return;
       }
 
@@ -1451,7 +1521,9 @@ async function handleBridgeCommand(cmd) {
     } else if (cmd_type === "hot_reload") {
       const preReloadFrame = latestFrameSeq;
       const target = payload?.bundle || activeBundlePath;
-      const reloadRes = await callWorker("hot_reload", { sourceUrl: sourceUrl(target) }, 33000);
+      const reloadRes = await callWorker("hot_reload", {
+        sourceUrl: sourceUrl(target), candidate:payload?.candidate, prepareUntilMs:payload?.prepareUntilMs,
+      }, 33000);
       committed = true;
       latestBrowserReports.spiderMonkeyProof = reloadRes.proof;
       dirtyBrowserReports = true;
@@ -1636,34 +1708,26 @@ async function handleBridgeCommand(cmd) {
       await pushTelemetryNow();
     } else if (cmd_type === "install_host_override") {
       const cfg = payload?.config && typeof payload.config === "object" ? { ...payload.config, kind: payload.kind } : payload || {};
+      data = await callWorker("install_host_override", { config: cfg }, 6000);
       if (typeof window !== "undefined") {
         window.__CAVETTO_HOST_OVERRIDES__ = window.__CAVETTO_HOST_OVERRIDES__ || {};
         const key = String(cfg.override_id || cfg.overrideId || cfg.fixtureId || cfg.port_id || cfg.portId || cfg.kind || "override");
         window.__CAVETTO_HOST_OVERRIDES__[key] = cfg;
       }
-      try {
-        data = await callWorker("install_host_override", { config: cfg }, 6000);
-      } catch (_e) {
-        data = { applied: true, hostOnly: true };
-      }
     } else if (cmd_type === "remove_host_override") {
       const oid = String(payload?.id || "");
+      data = await callWorker("remove_host_override", { overrideId: oid }, 6000);
       if (typeof window !== "undefined" && window.__CAVETTO_HOST_OVERRIDES__) {
         delete window.__CAVETTO_HOST_OVERRIDES__[oid];
-      }
-      try {
-        data = await callWorker("remove_host_override", { overrideId: oid }, 6000);
-      } catch (_e) {
-        data = { removed: true };
       }
     } else if (cmd_type === "storage_usage") {
       data = await callWorker("storage_usage", {}, 8000);
     } else if (cmd_type === "storage_cleanup") {
-      data = await callWorker("storage_cleanup", { scope: payload?.scope || "all_caches", app: payload?.app ?? null }, 8000);
+      data = await callWorker("storage_cleanup", { scope: payload?.scope, app: payload?.app }, 8000);
       await sleep(50);
       await pushTelemetryNow();
-    } else if (cmd_type === "storage_uninstall") {
-      data = await callWorker("storage_uninstall", { app: payload?.app || "foundation", level: payload?.level || "retain" }, 8000);
+    } else {
+      throw Error("Unsupported Web Preview command " + cmd_type);
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
@@ -1719,12 +1783,13 @@ function startMemoryReporting() {
 }
 
 async function main() {
-  latestBrowserReports.pageBootId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  latestBrowserReports.pageBootId = crypto.randomUUID();
   latestBrowserReports.workerBooted = false;
   const started = performance.now();
   await Promise.all([initWasm(), prepareEngine()]);
   const modulesReady = performance.now();
-  cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
+  const toolbar = document.getElementById("cavetto-preview-hud");
+  cavetto_web_start(window.innerWidth || 1280, (window.innerHeight || 800) - (toolbar?.offsetHeight ?? 0));
 
   latestBrowserReports.db5Probe = await probeDb5Storage();
   initPreviewHud();
@@ -1737,30 +1802,49 @@ async function main() {
     hostAndAppsMs: performance.now() - modulesReady,
   };
 
-  await sleep(150);
+  await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision);
   latestBrowserReports.workerBooted = true;
+  latestBrowserReports.firstInteractiveMs = Math.round(performance.now() * 1000) / 1000;
   startMemoryReporting();
   dirtyBrowserReports = true;
   updatePreviewHud();
-  await pushTelemetryNow();
+  try {
+    await pushTelemetryNow();
+  } catch (error) {
+    // The pending delivery owns a retry. Keep polling and surface the fault.
+    showHostErrorBanner("Initial frame was not acknowledged. " + error.message);
+  }
 
   // Non-blocking poll loop: debug commands (pause, stack, step, continue) arrive
   // and settle even while another Worker command is blocked at a breakpoint.
+  let pollFailures = 0;
   while (true) {
     try {
-      const r = await previewRequest("/bridge/poll");
+      const r = await previewRequest("/bridge/poll", {signal:AbortSignal.timeout(5000)});
+      pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
         if (msg && msg.command) {
           void handleBridgeCommand(msg.command);
         }
       }
-    } catch (_e) {}
-    await sleep(50);
+    } catch (error) {
+      pollFailures++;
+      if (pollFailures === 3) showHostErrorBanner("Web Preview lost its host. " + error.message);
+    }
+    await sleep(Math.min(2000, 50 * 2 ** Math.min(pollFailures, 6)));
   }
 }
 
-main().catch((err) => {
+// One controller loop per origin. Otherwise two tabs can consume each
+// other's input or reload a generation that the other tab still displays.
+const start = navigator.locks
+  ? navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
+    if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
+    return main();
+  })
+  : main();
+start.catch((err) => {
   console.error("cavetto-web-runtime fatal error:", err);
   showHostErrorBanner(err?.message || String(err));
 });

@@ -17,12 +17,21 @@
     color: #F4F1EA;
     font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
+  /* gpui_web appends a 100% canvas to the body and observes its content
+     box. Reserve the controls' space instead of covering application input. */
+  body {
+    --preview-bar-height: 40px;
+    box-sizing: border-box;
+    padding-top: var(--preview-bar-height);
+  }
   #cavetto-host-error-banner {
     display: none;
     position: fixed;
-    top: 8px;
+    top: calc(var(--preview-bar-height) + 8px);
     left: 8px;
-    right: 360px;
+    width: min(640px, calc(100vw - 16px));
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
     z-index: 10010;
     padding: 8px 12px;
     border-radius: 6px;
@@ -67,8 +76,11 @@
   }
   #cavetto-preview-hud {
     position: fixed;
-    top: 8px;
-    right: 8px;
+    inset: 0 0 auto;
+    height: var(--preview-bar-height);
+    box-sizing: border-box;
+    background: #1D201E;
+    border-bottom: 1px solid #393E3A;
     z-index: 10005;
     font-size: 12px;
     color: #F4F1EA;
@@ -77,14 +89,16 @@
   #cavetto-hud-bar {
     display: flex;
     align-items: center;
-    gap: 6px;
-    justify-content: flex-end;
+    gap: 8px;
+    height: 100%;
+    padding: 0 8px;
+    justify-content: space-between;
   }
   #cavetto-hud-pill, #cavetto-hud-inspector-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 10px;
+    padding: 6px 10px;
     border-radius: 6px;
     border: 1px solid rgba(185, 187, 179, 0.35);
     background: rgba(39, 41, 38, 0.92);
@@ -93,11 +107,32 @@
     font-family: ui-monospace, SFMono-Regular, monospace;
     font-size: 11px;
   }
+  #cavetto-hud-pill {
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  #cavetto-hud-pill::after {
+    content: "▾";
+  }
+  #cavetto-hud-summary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #cavetto-hud-bar button:hover, #cavetto-hud-bar button[aria-expanded=true] {
+    background: #354039;
+    border-color: #829D89;
+  }
+  #cavetto-preview-hud :focus-visible, #cavetto-inspector-drawer :focus-visible {
+    outline: 2px solid #BFD7BF;
+    outline-offset: 2px;
+  }
   #cavetto-hud-inspector-btn.active {
     border-color: #829D89;
     color: #829D89;
   }
   #cavetto-hud-dot {
+    flex: none;
     width: 7px;
     height: 7px;
     border-radius: 9999px;
@@ -111,8 +146,13 @@
   }
   #cavetto-hud-panel {
     display: none;
-    margin-top: 6px;
-    width: 300px;
+    position: absolute;
+    left: 8px;
+    top: calc(100% + 8px);
+    box-sizing: border-box;
+    width: min(324px, calc(100vw - 16px));
+    max-height: calc(100vh - var(--preview-bar-height) - 16px);
+    overflow: auto;
     padding: 10px;
     border-radius: 6px;
     border: 1px solid rgba(185, 187, 179, 0.35);
@@ -156,10 +196,11 @@
   #cavetto-inspector-drawer {
     display: none;
     position: fixed;
-    top: 42px;
+    top: calc(var(--preview-bar-height) + 8px);
     right: 8px;
     bottom: 8px;
-    width: 390px;
+    box-sizing: border-box;
+    width: min(390px, calc(100vw - 16px));
     z-index: 10000;
     flex-direction: column;
     border-radius: 8px;
@@ -253,15 +294,15 @@
 
 <div id="cavetto-preview-hud">
   <div id="cavetto-hud-bar">
-    <button id="cavetto-hud-inspector-btn" type="button" title="Toggle Read-Only Cavetto Preview Inspector">Inspector</button>
-    <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD">
+    <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD" aria-expanded="false" aria-controls="cavetto-hud-panel">
       <span id="cavetto-hud-dot"></span>
       <span id="cavetto-hud-summary">Cavetto Web Preview · init</span>
     </button>
+    <button id="cavetto-hud-inspector-btn" type="button" title="Toggle Read-Only Cavetto Preview Inspector" aria-expanded="false" aria-controls="cavetto-inspector-drawer">Inspector</button>
   </div>
   <div id="cavetto-hud-panel">
     <div class="cavetto-hud-row">
-      <label>Target</label>
+      <label for="cavetto-hud-bundle">Target</label>
       <select id="cavetto-hud-bundle" class="cavetto-hud-select">
         <option value="/dist/settings-solid.debug.js">Loading bundles...</option>
       </select>
