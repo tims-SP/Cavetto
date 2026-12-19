@@ -1,87 +1,107 @@
-# PR #167 界面入口清单
+# PR #167 界面入口与验收
 
-打开 [Cavetto Core 交互原型](cavetto-core-gui.html)。在 Home 点应用卡片，或在 Apps 选择“打开”。按 Ctrl / ⌘ + K 可以按中文名、OPML、WebDAV 或 RPC 方法名查找。Esc 返回应用列表。原型中的修改只保留在当前标签页，刷新后重置。
+[单文件交互原型](cavetto-core-gui.html) · [全局功能地图](../../FEATURE_MAP.zh-CN.md#workspace) · [Foundation 工作区](../../product/features/FTR-ECO-002-foundation-workspace.md) · [开发控制面](../../specs/dev-runtime-control-plane.md) · [旧版快照](../../evidence/CAVETTO_FEATURE_TREE_PR167.zh-CN.md)
 
-[Core 身份与执行边界](../../../crates/cavetto-core/src/lib.rs) · [全局功能地图](../../FEATURE_MAP.zh-CN.md#workspace) · [Foundation 工作区规范](../../product/features/FTR-ECO-002-foundation-workspace.md) · [开发控制面规范](../../specs/dev-runtime-control-plane.md)
+下载 HTML 后用浏览器打开。页面不依赖 CDN。使用本机文件时，内容只在本标签页处理，刷新即重置。需要留存的编辑结果、书摘、回执文件和日志请先导出。浏览器可能限制剪贴板访问。
 
-[单一操作审查与字幕入口](#single-action) · [历史功能树](../../evidence/CAVETTO_FEATURE_TREE_PR167.zh-CN.md)
+[独立 MCP 页面与日志](#mcp) · [工作区](#workspace) · [单一操作与字幕](#single-action) · [控制台](#control) · [设计和来源](#references)
 
-## 已接入 Foundation 的操作
+<a id="mcp"></a>
+## MCP 页面与日志
 
-这些入口也出现在交互原型中。正式界面沿用各应用的请求通道，修改结果以宿主回传的状态为准。
+在侧栏「开发」选择 **MCP**。窄屏先点左上角的侧栏按钮。所有 MCP 管理操作都在这个页面。还有一个共享的 Server 生命周期，归开发控制台管理。设置、迷你窗口和开发控制台中没有第二套 MCP 开关。搜索只定位页面。
 
-| 功能 | 界面入口 | 宿主请求或编辑值 |
+| 区域 | 可以做什么 | 怎么验证 |
 | --- | --- | --- |
-| 调亮图片 | 图片库 → Brighter | `images_edit.brightness_up` |
-| 调暗图片 | 图片库 → Darker | `images_edit.brightness_down` |
-| 隐藏图片 | 图片库 → Hide | `images_edit.hidden` |
-| 查看和恢复隐藏图片 | 图片库 → Hidden images → Unhide | 按隐藏标记分组，再次调用 `images_edit.hidden` |
-| 切换到上一条视频 | 视频 → Previous video | `video_previous` |
-| 切换到下一条视频 | 视频 → Next video | `video_next` |
+| 连接状态 | 启停本地演示、测试连接 | 测试后出现 `initialize` 和 `tools/list`。关闭 Server 后 HTTP 测试产生失败记录，本地 stdio 仍可单独演示。 |
+| 连接配置 | 切换本地 stdio 和 Streamable HTTP、查看和复制命令或端点、选择远程角色上限 | stdio 显示 `cavetto-dev mcp-stdio`。HTTP 地址跟随 Server 的示例端口。 |
+| 工具目录 | 按组或名称查找工具，查看说明、角色要求和请求结构 | 选择 `app.reload`，在 HTTP Observer 下模拟权限检查。日志应显示缺少 Controller 权限。 |
+| 连接与调用日志 | 在本次演示和导入文件之间切换、暂停列表更新、搜索、按结果筛选、打开详情 | 暂停更新后测试连接，继续更新时应看到新增记录。清空只影响选定来源，清空前需确认。 |
+| 导入与导出 | 读取 JSON 数组或逐行 JSON，导出当前筛选结果 | 只导出可见记录，不带请求正文、令牌或原始参数。导入格式出错时保留上一次结果。 |
 
-图片亮度每次变化 15，范围为 −90 到 90。隐藏不会加密或删除文件。切换视频会在列表两端循环并暂停。Previous item 和 Next item 只浏览候选项，Select 才选中候选视频。两组操作独立。
+原型提供真实的本地文件解析与查询。连接测试、角色判断和日志中的演示数据均在页面内生成，不监听真实服务、不执行工具。工具注册、目标可用性与调用权限各有独立条件。真实执行由 [MCP 适配器](../../../crates/cavetto-dev-mcp/src/lib.rs)和 [Dev Runtime](../../../crates/cavetto-dev-runtime/src/lib.rs)负责。
 
-[图库界面](../../../apps/foundation/images.tsx) · [视频界面](../../../apps/foundation/video.tsx) · [宿主状态机](../../../crates/cavetto-foundation-host/src/providers.rs) · [Web 桥接](../../../platforms/web/cavetto-foundation.js) · [按钮协议测试](../../../tests/ts/run-contract-and-parity.ts)
+### 导入示例
 
-## 单文件原型中的其他入口
+下面的三行可存成 UTF-8 `.jsonl`。也接受数组形式的 `.json`。每个文件最多 2 MiB、2,000 条。来源为本次演示时最多保留最近 500 条。
 
-浏览器可以处理本地文件。远程库、设备与控制服务只使用示例数据，页面不会申请系统授权、提交真实网络写入或更改调试会话。下列链接说明对应服务的实现范围。
+~~~jsonl
+{"time":"10:24:08","method":"session.status","status":"ok","duration":12,"transport":"http"}
+{"time":"10:24:12","method":"app.reload","status":"warn","transport":"http"}
+{"time":"10:24:17","method":"ui.observe","status":"error","transport":"stdio"}
+~~~
 
-| 页面 | 可操作的入口 | 验证方法 |
+`time` 支持时分秒或 ISO 日期时间，`duration` 单位为毫秒。方法只保留已注册名称和已知协议事件，未知方法统一显示为「未识别的方法」。只带请求的 JSON-RPC 记录不能证明调用成功。缺失或无法判断的状态会标记为警告。
+
+工具清单来自 [Rust 注册表](../../../crates/cavetto-dev-mcp/src/lib.rs)的 `mcp_tools_manifest` 与 `handle_mcp_jsonrpc` 中的 Controller 判断。[生成器](../../../tools/feature_map.py)与[现行目录](../../FEATURE_MAP.zh-CN.md#registry-ftr-ifc-003)共用解析结果。[目录命令](../../../tools/docs_catalog.py) `python3 tools/docs_catalog.py --generate` 会同步 HTML 内的工具数组，`--check` 会阻止过期清单。查归属可用 `python3 tools/docs_catalog.py --trace "MCP 日志"`。
+
+<a id="workspace"></a>
+## 工作区操作清单
+
+以下路径对应本 PR 的 HTML。正式应用由 [Foundation TSX](../../../apps/foundation/) 和 [宿主](../../../crates/cavetto-foundation-host/src/lib.rs)提供。正式控件与请求名称见[工作区操作](../../FEATURE_MAP.zh-CN.md#workspace)。
+
+| 入口 | 操作 | 验收重点 |
 | --- | --- | --- |
-| [图片库](../../../crates/cavetto-host-images/src/lib.rs) | 导入、缩略图切换、大图预览、亮度滑杆、还原、PNG 导出 | 调亮后导出，打开下载的 PNG 查看。浏览器预览与原生图像处理的像素结果可能不同。 |
-| [订阅管理](../../../crates/cavetto-host-feeds/src/lib.rs) | OPML 文件选择、预览、去重、取消、确认合并、导出 | 导出后再导入，重复地址应被跳过。保留最近一层分组，最多 32 个订阅。 |
-| [文件与 WebDAV](../../../crates/cavetto-host-files/src/dav.rs) | 浏览列表、进入目录、返回上级、新建目录、预览、上传、下载、复制、移动、删除 | 先上传到模拟库，复制到 Archive，尝试移回原位置。应拒绝覆盖同名文件。只能删除空目录。 |
-| [视频播放](../../../crates/cavetto-host-video/src/player.rs) | 本地 MP4 或 WebM、播放、暂停、拖动进度、上一条、下一条、添加远程视频样例 | 选择浏览器可解码的本地文件。内置样片只展示封面和播放列表切换。 |
-| [选择字幕](#single-action) | 视频播放 → 选择字幕 → 本地文件或模拟库中的 SRT、WebVTT 文件 | 播放本地视频时加载、更换、移除字幕，播放应持续。加载后可导出 WebVTT。无效时间轴应保留已有字幕。 |
-| [投屏](../../../crates/cavetto-host-video/src/remote.rs) | 发现设备、选择接收端、开始、停止、重新发现 | 仅显示模拟连接状态，不传输本地媒体。 |
-
-## Control → 平台与调试
-
-[运行时方法分发](../../../crates/cavetto-dev-runtime/src/lib.rs)的以下入口使用独立的演示结果。可在 Server 关闭示例服务，确认执行按钮禁用。
-
-| 操作 | RPC 方法 | 在原型中查看 |
-| --- | --- | --- |
-| 平台提供方 | `platform.providers` | 已声明的服务 |
-| 环境快照 | `platform.environment` | 当前设备预设、存储和输入方式 |
-| 权限同步 | `platform.permission.sync` | 选择能力后读取权限状态 |
-| 调试状态 | `debug.status` | 运行或暂停状态 |
-| 作用域 | `debug.scopes` | 暂停原生示例后查看作用域 |
-| 变量 | `debug.variables` | 暂停后查看变量及敏感字段脱敏 |
-| 渲染统计 | `render.stats` | 渲染器、图层与示例帧耗时 |
-| 模糊算法 | `render.set_blur_override` | 切换算法后重新读取统计 |
-| 等量基准 | `bench.run_matched` | 输入 1 到 240 步，查看示例工作量，未测的显示时延保留为空 |
+| 首页 → 编辑首页 | 添加新闻、文件、运行概况面板，移动、放大、缩小、复制、显示、隐藏、移除、还原布局 | 隐藏后可以在编辑列表中恢复。还原布局保留应用数据。 |
+| 首页 → 继续阅读 | 回到上次打开的书与页码 | 翻页后回到首页，进度随之更新。 |
+| 应用管理 → 已安装 | 打开、挂起、启动、查看身份与代次、激活更新、回滚、授权、撤销、设置内存和 CPU 配额、清理单应用缓存、分级卸载、重装 | 模拟状态和用量。切换代次使原授权失效。不会安装或删除真实文件。 |
+| 应用管理 → 签名与更新、布局 | 查看发布者和签名示例、管理安装代次，切换标准、双面板、大字布局 | 宽屏双面板复用暂存板摘要。签名展示不产生真实验证结论。 |
+| [订阅阅读](../../../apps/foundation/feed-reader.tsx) | 打开本地 RSS、Atom、JSON Feed，查看阅读进度、前后篇、翻页、加入暂存板、导入 OPML、预览、取消、去重合并、导出 | 本地文档限 2 MiB、64 篇，单篇导出文本限 256 KiB。收藏保留阅读位置。订阅按 HTTPS 地址去重，最多 32 项，示例文章不依赖在线抓取。 |
+| [图书](../../../apps/foundation/books.tsx) | 导入 TXT、Markdown，选择图书、翻页、添加或取消书签、跳转书签、保存选区或整页、逐条导出 Markdown 书摘、移除指定图书 | 导出第二条时检查正文。书架移除前核对书名。HTML 不解析 EPUB。 |
+| [图片库](../../../apps/foundation/images.tsx) | 导入、选图、旋转、镜像、黑白、方形裁剪、亮度、还原亮度、收藏、筛选、标记 picked、隐藏、恢复、移除、PNG 导出 | 预览即编辑对象。导出包含编辑，原文件不变。 |
+| [视频播放](../../../apps/foundation/video.tsx) | 追加本地 MP4、WebM 或远程样片，选择播放项、播放、暂停、拖动、前后十秒、上一条、下一条、移除、[字幕](#single-action)、模拟投屏 | 添加不打断当前播放。投屏中扫描不会清掉连接，先停止再切换接收端或视频。样片仅展示封面。 |
+| [文件](../../../crates/cavetto-host-files/src/dav.rs) | 模拟 WebDAV 目录、上级、新建、预览、上传、下载、复制、移动、重命名、删除 | 同名拒绝覆盖，只能删除空目录。无播放器控制。 |
+| [暂存板](../../../apps/foundation/staging-board.tsx) | 输入笔记、主动粘贴、查看、置顶、取消置顶、移除、另存到文档或归档 | 在当前页选择目的地，已有保存任务时拒绝覆盖任务。 |
+| 活动记录 | 查看进度、取消进行中的保存、查回执、下载副本、查看异常和权限审计 | 浏览器支持 Web Crypto 时计算保存内容的 SHA-256。模拟库回读内容并拒绝覆盖。无主动创建任务入口。 |
+| 设置 | 通用、外观与交互、运行与资源、隐私与权限、存储与数据、服务与连接、关于与恢复 | 主题只在外观页修改。系统及全应用缓存只在存储页统一清理。 |
+| 工具栏 | 前后导航、展开侧栏、页面搜索、桌面、平板横竖屏、手机、Web、电视、迷你窗口预设 | Ctrl / ⌘ + K 搜索，Ctrl / ⌘ + B 定位暂存板，Esc 退出当前弹窗或返回。预设只用于布局检查。 |
 
 <a id="single-action"></a>
-## 单一操作审查
+## 单一操作与字幕
 
-### 已调整的字幕入口
+**视频播放 → 选择字幕 → 选一个文件**。有字幕时同一个按钮显示「更换字幕」。本地文件和 WebDAV 模拟库均为来源。支持 SRT、WebVTT，最大 512 KiB。加载后可移除或单独导出 WebVTT。切换视频或退出选择器后旧读取失效。错误时间轴应保留旧字幕。更换字幕时不重建播放元素。
 
-**视频播放 → 选择字幕 → 选一个文件**。有字幕时同一个按钮显示「更换字幕」。只有当前视频接收结果。按 Esc 收起选择器，取消选择或切换视频后，先前未完成的读取不会生效。更换字幕不会切换视频、跳到文件管理器或另存一份文件。
+[文件服务](../../../crates/cavetto-host-files/src/dav.rs)的 `can_send_subtitles` 只检查文件是否符合读取条件，`subtitles` 按版本读取字节。旧快照第 3、5 节中的反向流程不适用于当前界面。
 
-本地和 WebDAV 模拟库提供文件。文件页只做通用文件操作，远程视频区只添加视频。旧版功能树第 3、5 节中的反向流程不适用于当前设计。[文件服务](../../../crates/cavetto-host-files/src/dav.rs)的 `can_send_subtitles` 检查扩展名、大小与版本标识，`subtitles` 按版本读取字节。两者都不选择播放会话。
+[阅读与受控保存契约](../../product/features/FTR-ECO-003-article-save.md)要求正式宿主做独立回读和持久化校验，HTML 的内存副本只能验证界面流程。\n\n### 上次审查的 14 项
 
-[交互原型](cavetto-core-gui.html)可为浏览器实际播放的本地视频加载字幕，模拟库不连接服务器。内置视频样片仅展示封面。[Foundation 视频界面](../../../apps/foundation/video.tsx)的 `video-subtitle` 仍只提交示例文本供校验。
-
-### 其他发现，待评审
-
-检查标准是用户点了一次后，实际改变了哪个对象、是否还做了未要求的事，以及其他页面是否也能独立执行同一操作。以下建议尚未改动界面。原型的开关和权限都是模拟状态。
-
-| 范围 | 当前行为 | 建议保留的操作 |
+| 项目 | HTML 中的处理 | 正式应用的差异 |
 | --- | --- | --- |
-| [正式文件管理器](../../../apps/foundation/file-manager.tsx) | 「Clean caches」要求[宿主](../../../crates/cavetto-foundation-host/src/lib.rs)按 `CleanupScope::AllCaches` 清理系统和应用缓存，范围超出文件页。 | 全局清理放在设置 → 存储，应用详情只清理本应用。 |
-| [正式阅读器](../../../apps/foundation/feed-reader.tsx) | 新增收藏后，[原生宿主](../../../crates/cavetto-foundation-host/src/lib.rs)和 [Web 桥接](../../../platforms/web/cavetto-foundation.js)在非双面板布局都会自动切换到暂存板。 | 收藏只提示结果，保留阅读位置。 |
-| [正式暂存板](../../../apps/foundation/staging-board.tsx) | 「另存为」把活动应用切到文件管理器，取消再跳回。 | 暂存板发起一次保存，宿主就地弹出目的地选择器，继续沿用受控保存。 |
-| [正式电子书](../../../apps/foundation/books.tsx) | 正文显示当前书，删除却使用书架候选项。移动候选后两本书可能不同，删除按钮也未显示书名。 | 只在明确显示书名的书架条目上删除。 |
-| [正式电子书](../../../apps/foundation/books.tsx) | 正文下的导出书摘固定提交 `index: 0`，可能导出其他章节或书籍的内容。 | 在选定书摘上导出这一条。 |
-| [正式视频](../../../apps/foundation/video.tsx) | 两组前后切换分别改变候选和当前视频。用户切换播放后，删除仍针对候选。 | 播放列表直接选择，条目内删除，播放区只保留一组上一条、下一条。 |
-| [正式图库](../../../apps/foundation/images.tsx) | 浏览和编辑操作都指向当前显示的图片，另有一个 Select 写入 `selected`，界面未显示该选择。 | 以正在查看的图片为编辑对象，去掉另一次选中。 |
-| 原型 · 投屏 | `scan` 和 `receiver` 会把 `casting` 清空，重新搜索或点一下设备就会停止投屏。 | 扫描只更新设备列表。连接中由「停止投屏」结束连接。 |
-| 原型 · 添加视频 | 添加本地或远程视频都调用 `switchVideo`，立即换片并停止模拟投屏。 | 「添加」只加入播放列表，由用户选择播放。 |
-| 原型 · 保存任务 | Activity 和 Mini Tasks 都可为虚构条目发起保存。`startControlledSave` 还会替换正在进行的模拟任务。 | 只从具体内容发起保存，任务页查看进度、取消和查回执。 |
-| 原型 · Control Server | Control 和 Mini Quick Control 均直接改 `controlServerRunning`。 | 只在 Control → Server 启停，Mini 显示状态。 |
-| 原型 · MCP | Control 和 Mini Quick Control 均直接改 `mcpEnabled`。 | 只在 Control → MCP 开关传输，Mini 显示状态。 |
-| 原型 · 主题 | 外层演示工具栏、命令面板和外观设置都能改同一主题。 | 设置 → 外观修改，搜索只定位。演示工具与产品入口分开。 |
-| 原型 · 权限 | 工具栏和命令面板都能凭空触发示例授权。`grantPermissionResult` 又把仅本次允许、允许当前代次都写为 `granted`。 | 由实际请求触发一次授权，仅本次决定在请求结束后失效。 |
+| 01 全局清理 | 设置统一管理，应用详情只清理当前应用 | [文件管理器](../../../apps/foundation/file-manager.tsx)仍有全局清理按钮。 |
+| 02 收藏跳转 | 只给出收藏反馈 | 非双面板下[原生宿主](../../../crates/cavetto-foundation-host/src/lib.rs)和 [Web 桥接](../../../platforms/web/cavetto-foundation.js)仍会跳到暂存板。 |
+| 03 另存跳转 | 就地选择目的地 | 原生和 Web 仍切换到文件管理器。 |
+| 04 删除图书 | 书架指定条目确认 | 正式代码仍删除候选书。 |
+| 05 导出书摘 | 按具体条目导出 | 正式代码仍传入索引零。 |
+| 06 视频前后切换 | 播放列表直接选择，仅一组切换按钮 | 正式视频仍有候选和播放两套选择，字幕只提交内置文本校验。 |
+| 07 图片选择 | 直接编辑当前图片 | 正式图库仍保留 Select。 |
+| 08 扫描设备 | 只更新设备列表 | 模拟接收端，不传输媒体。 |
+| 09 添加视频 | 只加入播放列表 | 原型内可用本地可解码视频验收。 |
+| 10 保存任务 | 只从所选内容发起 | 模拟任务，无跨进程持久化。 |
+| 11 Server | 开发控制台负责本次启停，设置负责自启动偏好 | 真实执行见[控制面规范](../../specs/dev-runtime-control-plane.md)。 |
+| 12 MCP | 独立页统一管理，含日志 | 注册表来自 Rust，连接与授权为模拟。 |
+| 13 主题 | 唯一切换入口在设置 | 只改变原型。 |
+| 14 授权 | 去掉无上下文的弹窗快捷键，单次与代次授权分别记录 | 真实安全边界见[能力与平台规范](../../specs/capability-and-platform.md)。 |
 
-仅打开同一页面的导航不重复计算。按次调节和滑杆共用同一亮度值，属于同一组控件。服务自启动策略与本次运行状态、保存目的地与保存回执也分别有独立含义。
+<a id="control"></a>
+## 开发控制台
+
+Server 管理服务、端口和远程模拟租约。运行时查看代次和设备信息。界面检查读取当前 DOM 尺寸。追踪仅展示原型界面操作。录制与回放可记录导航与操作类型、逐步查看、导入和导出。故障测试预览指定应用的超时、锁冲突和网络错误。真实录制证据按[回放与测试规范](../../specs/evidence-replay-and-testing.md)验收。
+
+「平台与调试」展示与[运行时分发](../../../crates/cavetto-dev-runtime/src/lib.rs)对应的本地样例。关闭 Server 禁用执行。原生示例暂停后才能查看作用域和变量。
+
+| 组别 | 方法 |
+| --- | --- |
+| 平台 | `platform.providers`、`platform.environment`、`platform.permission.sync` |
+| 调试 | `debug.status`、`debug.scopes`、`debug.variables` |
+| 渲染 | `render.stats`、`render.set_blur_override` |
+| 基准 | `bench.run_matched`，输入 1 至 240 步，未测量时延留空 |
+
+<a id="references"></a>
+## 设计和来源
+
+本次按 iOS 18 和 macOS 15 的界面习惯试做，使用实体侧栏、分组列表、系统字体、蓝色选择态和浅深双色。保留 [Cavetto 品牌标志](../../brand/logo.md)、[焦点与键盘语义](../INTERACTION_MODEL.md)和[减弱动效](../MOTION.md)。圆角和强调色是原型的局部选择，正式 [P1 视觉语言](../VISUAL_LANGUAGE.md)及 [UI Kit](../../product/features/FTR-UIK-003-native-primitives.md) 令牌维持原定义。
+
+- [已合并 #136](https://github.com/tims-SP/Cavetto/pull/136) 和 [#128](https://github.com/tims-SP/Cavetto/pull/128) 定义当前工作区和提供方。依据 [#64](https://github.com/tims-SP/Cavetto/issues/64) 排除退役桌面宿主的反向入口。
+- [开放 #162](https://github.com/tims-SP/Cavetto/pull/162) 提供 Server、Web、Native 和回放候选方案。原型只采纳共享控制面、离线查看与权限区分。规划中的 166 个候选项不计为已实现功能。
+- [#58](https://github.com/tims-SP/Cavetto/issues/58) 的真实跨进程任务、移动升级和多根撤权仍需平台验证。[#169](https://github.com/tims-SP/Cavetto/issues/169) 为交互研究，当前覆盖弹窗、焦点、键盘及窄屏检查。[#57](https://github.com/tims-SP/Cavetto/issues/57) 的真实调试结论需单独采证。
+- [上次审查提交](https://github.com/tims-SP/Cavetto/commit/e57521ffe1d6afc135e83832bda3e2d4ac8e8462) 保留先前入口与审查依据。[目录校验](../../../tools/tests/test_feature_map.py)和[浏览器回归](../../../tools/tests/test_prototype.py)分别覆盖工具同步与实际点击。具备 Playwright 和 Chromium 时运行 `python3 -m unittest discover -s tools/tests -p 'test_prototype.py' -v`。

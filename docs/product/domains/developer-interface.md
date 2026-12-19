@@ -2,6 +2,8 @@
 
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-IFC`)
 
+[PR #167 MCP tools and local log viewer](../../design-system/prototypes/README.md#mcp) · [Registered tools](../../FEATURE_MAP.zh-CN.md#registry-ftr-ifc-003)
+
 ## 1. Domain Boundary & Responsibilities
 
 Owns the shared versioned Cavetto [Dev Runtime](../../specs/dev-runtime-control-plane.md) protocol, cavetto-dev CLI, local/remote MCP, Test SDK and CI SSH diagnostic tooling. Commands and capability status follow actual source/catalog. Independent external tools are permitted under AGENTS.md; native capability acceptance remains separate.

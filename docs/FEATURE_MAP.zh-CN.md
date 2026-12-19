@@ -127,7 +127,7 @@
     - [版本化开发协议](#ftr-ifc-001) · 开发客户端与运行时通信
   - Agent & Developer Entrypoints
     - [cavetto-dev 命令行](#ftr-ifc-002) · cavetto-dev
-    - [MCP 适配、本地标准输入输出与远程流式 HTTP](#ftr-ifc-003) · 本地 stdio 与远程 Streamable HTTP
+    - [MCP 适配、本地标准输入输出与远程流式 HTTP](#ftr-ifc-003) · 本地 stdio 与远程 Streamable HTTP。PR #167 原型在侧栏 MCP 页展示工具目录、模拟连接与本地日志
     - [Rust 与 TypeScript 测试 SDK](#ftr-ifc-004) · Rust 与 TypeScript 测试客户端
     - [命令行、MCP 和测试 SDK 动效工具](#ftr-ifc-007) · cavetto-dev motion
   - Cloud Diagnostics
@@ -206,7 +206,7 @@
 <a id="tasks"></a>
 ## 任务与 Issue
 
-[未完结任务台账](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks) · [候选功能](product/feature-inbox.md) · [应用生态提案](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) · [设计原型](design-system/prototypes/cavetto-core-gui.html) · [PR #167 入口逐项清单](design-system/prototypes/README.md)
+[未完结任务台账](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks) · [候选功能](product/feature-inbox.md) · [应用生态提案](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) · [设计原型](design-system/prototypes/cavetto-core-gui.html) · [PR #167 入口逐项清单](design-system/prototypes/README.md) · [MCP 工具与日志](design-system/prototypes/README.md#mcp)
 
 关联表示任务涉及这些功能。进度以台账和 GitHub Issue 为准。未分配编号的候选项保留在候选清单。
 
@@ -1262,9 +1262,9 @@ cavetto-dev CLI — cavetto-dev CLI for native debugging, inspection, interactio
 
 MCP Adapter & Streamable HTTP Remote Endpoint — Authenticated MCP adapter over shared Runtime and leases including authorized target development execution and long-job control.
 
-- 入口　本地 stdio 与远程 Streamable HTTP
+- 入口　本地 stdio 与远程 Streamable HTTP。PR #167 原型在侧栏 MCP 页展示工具目录、模拟连接与本地日志
 - 上级　[Developer Interface](../docs/product/domains/developer-interface.md) → Agent & Developer Entrypoints
-- 别名　MCP Adapter · Remote MCP Endpoint · MCP 接口
+- 别名　MCP Adapter · Remote MCP Endpoint · MCP 接口 · MCP 日志 · MCP 工具目录
 - 说明与规范　[`docs/product/domains/developer-interface.md`](../docs/product/domains/developer-interface.md) · [`docs/specs/dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md) · [`docs/product/features/FTR-ECO-004-signed-install.md`](../docs/product/features/FTR-ECO-004-signed-install.md) · [`docs/specs/evidence-replay-and-testing.md`](../docs/specs/evidence-replay-and-testing.md)
 - 契约　[CTR-REMOTE-DEBUG](../docs/specs/dev-runtime-control-plane.md) · [CTR-AGENT-OP-0.2](../schemas/dev-runtime/0.2/operation-result.schema.json)
 - 组件与架构层　[CMP-CLI-MCP-SDK](product/feature-catalog.md#cmp-cli-mcp-sdk) [L5-devtools · cavetto-dev-cli](../crates/cavetto-dev-cli/) [L5-devtools · cavetto-dev-mcp](../crates/cavetto-dev-mcp/) [L5-devtools · cavetto-test-sdk](../crates/cavetto-test-sdk/) [L5-devtools · @cavetto/test-sdk](../packages/cavetto-test-sdk/)
@@ -1275,7 +1275,7 @@ MCP Adapter & Streamable HTTP Remote Endpoint — Authenticated MCP adapter over
 - 依赖　[FTR-IFC-001](#ftr-ifc-001)
 - 相关　[FTR-DEV-005](#ftr-dev-005) · [FTR-IFC-002](#ftr-ifc-002)
 - [任务台账](#tasks)　未登记
-- PR 与提交　[PR#152](https://github.com/tims-SP/Cavetto/pull/152) · [PR#133](https://github.com/tims-SP/Cavetto/pull/133) · [PR#125](https://github.com/tims-SP/Cavetto/pull/125) · [PR#114](https://github.com/tims-SP/Cavetto/pull/114) · [PR#56](https://github.com/tims-SP/Cavetto/pull/56) · [PR#55](https://github.com/tims-SP/Cavetto/pull/55) · [PR#53](https://github.com/tims-SP/Cavetto/pull/53) · [PR#51](https://github.com/tims-SP/Cavetto/pull/51) · [PR#50](https://github.com/tims-SP/Cavetto/pull/50) · [PR#33](https://github.com/tims-SP/Cavetto/pull/33) · [PR#30](https://github.com/tims-SP/Cavetto/pull/30) · [PR#26](https://github.com/tims-SP/Cavetto/pull/26) · [PR#17](https://github.com/tims-SP/Cavetto/pull/17)
+- PR 与提交　[PR#167](https://github.com/tims-SP/Cavetto/pull/167) · [PR#152](https://github.com/tims-SP/Cavetto/pull/152) · [PR#133](https://github.com/tims-SP/Cavetto/pull/133) · [PR#125](https://github.com/tims-SP/Cavetto/pull/125) · [PR#114](https://github.com/tims-SP/Cavetto/pull/114) · [PR#56](https://github.com/tims-SP/Cavetto/pull/56) · [PR#55](https://github.com/tims-SP/Cavetto/pull/55) · [PR#53](https://github.com/tims-SP/Cavetto/pull/53) · [PR#51](https://github.com/tims-SP/Cavetto/pull/51) · [PR#50](https://github.com/tims-SP/Cavetto/pull/50) · [PR#33](https://github.com/tims-SP/Cavetto/pull/33) · [PR#30](https://github.com/tims-SP/Cavetto/pull/30) · [PR#26](https://github.com/tims-SP/Cavetto/pull/26) · [PR#17](https://github.com/tims-SP/Cavetto/pull/17)
 - 验证证据　cargo test -p cavetto-dev-mcp (stdio + RD3 HTTPS auth/origin/observer enforcement) · cargo test -p cavetto-test-sdk · python3 tools/e2e/run-xvfb-e2e.py (--tls /mcp check)
 
 <a id="ftr-ifc-004"></a>

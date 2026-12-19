@@ -4706,7 +4706,9 @@
       "aliases": [
         "MCP Adapter",
         "Remote MCP Endpoint",
-        "MCP 接口"
+        "MCP 接口",
+        "MCP 日志",
+        "MCP 工具目录"
       ],
       "couplings": [
         "DOM-DEV",
@@ -4721,7 +4723,7 @@
       ],
       "navigation": {
         "name": "MCP 适配、本地标准输入输出与远程流式 HTTP",
-        "entry": "本地 stdio 与远程 Streamable HTTP"
+        "entry": "本地 stdio 与远程 Streamable HTTP。PR #167 原型在侧栏 MCP 页展示工具目录、模拟连接与本地日志"
       }
     },
     {
@@ -10437,20 +10439,23 @@
         "FTR-IFC-006",
         "FTR-ECO-002",
         "FTR-UIK-002",
-        "FTR-IFC-001"
+        "FTR-IFC-001",
+        "FTR-IFC-003"
       ],
       "contracts": [
         "CTR-DOCS-CATALOG-0.1"
       ],
       "components": [
         "CMP-CI-TOOLS",
-        "CMP-FOUNDATION-APPS"
+        "CMP-FOUNDATION-APPS",
+        "CMP-CLI-MCP-SDK"
       ],
       "paths": [
         "docs/design-system/prototypes/cavetto-core-gui.html",
         "docs/evidence/CAVETTO_FEATURE_TREE_PR167.zh-CN.md",
         "docs/FEATURE_MAP.zh-CN.md",
         "tools/feature_map.py",
+        "tools/tests/test_prototype.py",
         "docs/README.md",
         "docs/design-system/prototypes/README.md",
         "apps/foundation/images.tsx",

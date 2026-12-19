@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 MAP_PATH = 'docs/FEATURE_MAP.zh-CN.md'
+PROTOTYPE = 'docs/design-system/prototypes/cavetto-core-gui.html'
 TASKS = 'docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md'
 TARGETS = ('Windows', 'Linux', 'macOS', 'Android', 'iOS', 'Web')
 GITHUB = 'https://github.com/tims-SP/Cavetto'
@@ -256,6 +257,43 @@ def validate_navigation(catalog: dict, root: Path) -> None:
                 raise ValueError(f'orphan product document: {path.name}')
 
 
+def mcp_manifest(root: Path) -> list[tuple[str, str, bool]]:
+    """Mirror the Rust descriptions and the explicit Controller gate, not effective permissions."""
+    # Fail explicitly if the Rust manifest stops being a literal array of pairs.
+    source = (root / MCP).read_text(encoding='utf-8')
+    block = re.search(r'fn mcp_tools_manifest\b.*?let tools\s*=\s*\[(.*?)\];', source, re.S)
+    pair = re.compile(r'\(\s*"([\w.]+)"\s*,\s*("(?:[^"\\]|\\.)*")\s*,?\s*\)\s*,?')
+    if not block or pair.sub('', block[1]).strip():
+        raise ValueError(f'{MCP}: cannot read mcp_tools_manifest')
+    pairs = pair.findall(block[1])
+    names = [name for name, _ in pairs]
+    if not names or len(names) != len(set(names)):
+        raise ValueError(f'{MCP}: empty or duplicate MCP names')
+    gate = re.search(r'let requires_controller\s*=\s*matches!\(\s*tool_name\s*,(.*?)\);', source, re.S)
+    if not gate or not re.fullmatch(r'[\s|]*"[\w.]+"(?:\s*\|\s*"[\w.]+")*\s*,?\s*', gate[1]):
+        raise ValueError(f'{MCP}: cannot read the Controller gate')
+    restricted = set(re.findall(r'"([\w.]+)"', gate[1]))
+    return [(name, json.loads(desc), name in restricted) for name, desc in pairs]
+
+
+def sync_prototype_manifest(root: Path, *, write: bool) -> None:
+    """Update only the inline registry so the design artifact remains usable offline."""
+    path = root / PROTOTYPE
+    html = path.read_text(encoding='utf-8')
+    marker = 'const toolCatalog='
+    before, _, rest = html.partition(marker)
+    old, end, after = rest.partition('\n];')
+    if html.count(marker) != 1 or not end or not old.startswith('[\n'):
+        raise ValueError(f'{PROTOTYPE}: missing inline MCP tool array')
+    json.loads(old + '\n]')
+    rows = (json.dumps(row, ensure_ascii=False).replace('<', r'\u003c') for row in mcp_manifest(root))
+    new = '[\n' + ',\n'.join('  ' + row for row in rows)
+    if old != new:
+        if not write:
+            raise ValueError(f'{PROTOTYPE}: stale tool catalog; run --generate')
+        path.write_text(before + marker + new + end + after, encoding='utf-8')
+
+
 def registries(root: Path) -> dict:
     """Read registry names once per view. Do not infer support from registration."""
     ui = json.loads((root / UI).read_text(encoding='utf-8'))
@@ -264,15 +302,7 @@ def registries(root: Path) -> dict:
         raise ValueError(f'{UI}: duplicate component or incorrect componentCount')
     modules = json.loads((root / NODE).read_text(encoding='utf-8'))['modules']
     node = {key: value['status'] for key, value in modules.items()}
-    # Fail explicitly if the Rust manifest stops being a literal array of pairs.
-    source = (root / MCP).read_text(encoding='utf-8')
-    block = re.search(r'fn mcp_tools_manifest\b.*?let tools\s*=\s*\[(.*?)\];', source, re.S)
-    pair = re.compile(r'\(\s*"([\w.]+)"\s*,\s*"(?:[^"\\]|\\.)*"\s*,?\s*\)\s*,?')
-    if not block or pair.sub('', block[1]).strip():
-        raise ValueError(f'{MCP}: cannot read mcp_tools_manifest')
-    names = pair.findall(block[1])
-    if not names or len(names) != len(set(names)):
-        raise ValueError(f'{MCP}: empty or duplicate MCP names')
+    names = [name for name, _, _ in mcp_manifest(root)]
     return {
         **interface_registries(root),
         'FTR-IFC-003': ('MCP', MCP, {name: name.split('.')[0] for name in names}),
@@ -303,6 +333,7 @@ def check_feature_map(catalog: dict, root: Path, arch: dict) -> None:
     path = root / MAP_PATH
     if not path.is_file() or path.read_text(encoding='utf-8') != render_feature_map(catalog, root, arch):
         raise ValueError(f'{MAP_PATH} missing or out of sync; run --generate')
+    sync_prototype_manifest(root, write=False)
     task_text = (root / TASKS).read_text(encoding='utf-8')
     for f in catalog['features']:
         for issue in f.get('navigation', {}).get('issues', []):
@@ -444,7 +475,7 @@ def render_feature_map(catalog: dict, root: Path, arch: dict) -> str:
 
     lines += ['', anchor('tasks'), '## 任务与 Issue', '',
               '[未完结任务台账](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks) · [候选功能](product/feature-inbox.md) · '
-              '[应用生态提案](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) · [设计原型](design-system/prototypes/cavetto-core-gui.html) · [PR #167 入口逐项清单](design-system/prototypes/README.md)', '',
+              '[应用生态提案](rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) · [设计原型](design-system/prototypes/cavetto-core-gui.html) · [PR #167 入口逐项清单](design-system/prototypes/README.md) · [MCP 工具与日志](design-system/prototypes/README.md#mcp)', '',
               '关联表示任务涉及这些功能。进度以台账和 GitHub Issue 为准。未分配编号的候选项保留在候选清单。', '']
     for issue, ids in sorted(by_issue.items()):
         lines.append(f"- {anchor(f'issue-{issue}')}{issue_link(issue)} → {joined(link(fid) for fid in ids)}")

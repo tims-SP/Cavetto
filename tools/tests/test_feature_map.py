@@ -77,6 +77,24 @@ class TestFeatureMap(unittest.TestCase):
             self.assertIn(f"'{name}'", html)
             self.assertIn(f"`{name}`", guide)
 
+    def test_mcp_tool_catalog_tracks_rust_and_preserves_surrounding_html(self):
+        fm.sync_prototype_manifest(ROOT, write=False)
+        tools = fm.mcp_manifest(ROOT)
+        self.assertEqual({name for name, _, _ in tools}, set(fm.registries(ROOT)["FTR-IFC-003"][2]))
+        self.assertTrue(next(gate for name, _, gate in tools if name == "app.reload"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for relative in [fm.PROTOTYPE, fm.MCP]:
+                (root / relative).parent.mkdir(parents=True)
+                (root / relative).write_bytes((ROOT / relative).read_bytes())
+            file = root / fm.PROTOTYPE
+            original = file.read_text(encoding="utf-8")
+            file.write_text(original.replace('"app.reload", "', '"app.reload", "stale ', 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale tool catalog"):
+                fm.sync_prototype_manifest(root, write=False)
+            fm.sync_prototype_manifest(root, write=True)
+            self.assertEqual(file.read_text(encoding="utf-8"), original)
+
     def test_player_owns_subtitle_selection(self):
         folder = ROOT / "docs/design-system/prototypes"
         html = (folder / "cavetto-core-gui.html").read_text(encoding="utf-8")

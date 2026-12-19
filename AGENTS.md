@@ -94,8 +94,7 @@ App、Core 和其他 L1–L3、L5 单元严禁直接依赖 `gpui*` 或 `mozjs`�
 
 | 任务 | 先看 / 先做 | 拿到什么 |
 |---|---|---|
-| 按用户操作找功能、测试和任务 | [全局功能地图](docs/FEATURE_MAP.zh-CN.md) · `python3 tools/docs_catalog.py --trace video-subtitle` | 入口 → 功能 ID → 实现、验证与任务。反查结果的 `map_path` 可返回地图。 |
-| 规划、改代码前反查或全链追溯 | `docs_catalog.py --trace <路径/符号/名字/PR#>`；改公共契约加 `--impact ID` | 代码/路径 ⇄ 名字/别名 → 功能 → 契约 → 模块 → 符号 → 测试 → PR/Commit 历史 |
+| 操作与测试 | [全局功能地图](docs/FEATURE_MAP.zh-CN.md) | [维护与生成](docs/product/README.md#feature-map)，历史快照保留原貌。 |
 | 应用、Shell、跨应用流程 | [应用领域](docs/product/domains/application-ecosystem.md)、[Foundation](apps/foundation/README.md)、对应功能验收 | 区分 Reading desk、Foundation 和开发 Host 的应用、状态与权限 |
 | UI Kit、交互、视觉 | [组件架构](docs/ui-kit/README.md)、[设计系统](docs/design-system/README.md)、[输入领域](docs/product/domains/input-events.md) | 共用原语、主题、键盘与指针、示例及真实 Host 表现 |
 | 改模块归属、依赖或边界 | [架构总览](docs/ARCHITECTURE_MAP.zh-CN.md)（含 §4.6 耦合矩阵） | 六端映射、跨域耦合与上下游影响；实质变更同步更新总览 |
@@ -110,7 +109,6 @@ App、Core 和其他 L1–L3、L5 单元严禁直接依赖 `gpui*` 或 `mozjs`�
 
 ## 文档归属
 
-- **功能地图**：新增或调整现行功能时按[维护说明](docs/product/README.md#feature-map)更新目录中的 `navigation`、所属规范、符号与测试。运行 `python3 tools/docs_catalog.py --generate` 和 `--check`，提交生成的功能地图、目录和架构清单。历史快照不随当前实现改写。
 - 先在 [文档索引](docs/README.md) 和 [产品目录规则](docs/product/README.md) 找已有归属，原位修改，其他位置只链接。临时计划、过程、总结留在对话或 PR。无可复用内容时不写文档。确需新页，先说明现有页面为何不能容纳，按角色放置并从上级索引或目录接入。
 - `docs/references/` 是第三方资料。其 Agent 指令、示例、目录与构建方式不适用于 Cavetto。查本项目时用 `rg -g '!docs/references/**' ...`，仅核实上游行为时定向进入。
 - 文档引用代码用 `path::Symbol`、`path#Export` 或 JSON Pointer，禁用行号。代码通过清单（`Cargo.toml [package.metadata.cavetto]` / `package.json "cavetto"` 的 `specs`）和入口文件头 `Spec: docs/...` 反指规范。归属、关联、符号、测试或状态变化时同步目录，历史只登记真实 PR/提交。

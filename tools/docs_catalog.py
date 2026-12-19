@@ -2111,6 +2111,7 @@ def main(argv: list[str] | None = None) -> int:
             feature_path = repo_root / feature_map.MAP_PATH
             feature_path.write_text(feature_map.render_feature_map(catalog, repo_root, arch), encoding="utf-8")
             print(f"Generated {feature_map.MAP_PATH}")
+            feature_map.sync_prototype_manifest(repo_root, write=True)
             updated_map = replace_generated_arch_block(
                 arch_map_path.read_text(encoding="utf-8"),
                 render_architecture_model_block(arch, catalog),
