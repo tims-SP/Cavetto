@@ -2,7 +2,12 @@
 resolver = "2"
 exclude = ["crates/cavetto-spidermonkey", ".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
 members = [
-    "crates/cavetto-desktop-host",
+    "crates/cavetto-host-files",
+    "crates/cavetto-host-books",
+    "crates/cavetto-host-images",
+    "crates/cavetto-host-video",
+    "crates/cavetto-host-feeds",
+    "crates/cavetto-host-home",
     "apps/foundation",
     "crates/cavetto-core",
     "crates/cavetto-foundation-host",

@@ -1,3 +1,4 @@
+// Spec: docs/specs/scene-and-host.md (CON-SOLID-RENDERER, CTR-HOST-CONTRACT-0.1, CTR-SPIDERMONKEY-RUNTIME)
 import {createRenderer} from "@solidjs/universal";
 import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener} from "../shared/scene.js";
 import type { SceneNode } from "../shared/scene.js";

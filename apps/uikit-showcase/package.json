@@ -5,7 +5,19 @@
     "layer": "app",
     "owner_domain": "DOM-UIK",
     "component": "CMP-UIK-COMPONENTS",
-    "role": "UI Kit 组件展示应用"
+    "role": "UI Kit 组件展示应用",
+    "specs": [
+      "docs/ui-kit/README.md"
+    ],
+    "contracts": [
+      "CTR-UIK-ARCH-0.1",
+      "CTR-UIK-ADAPT-0.1",
+      "CTR-UIK-PRIM-0.1",
+      "CTR-UIK-UPSTREAM-0.1"
+    ],
+    "concepts": [
+      "CON-UI-KIT"
+    ]
   },
   "version": "0.1.0",
   "type": "module"

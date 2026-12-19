@@ -1,0 +1,5 @@
+docs2: https://github.com/solidjs/solid-docs/tree/c32486fb8e61a75d698648064822d54777d77138
+
+只归档所列上游文本，原文件按字节保留；示例和说明不会自动应用到 Cavetto。
+
+Solid 2.0 文档网站页脚标示 MIT，并指向 solidjs/solid 的 LICENSE：https://docs.solidjs.com/ 。docs2/LICENSE 即该许可证的同一归档版本。

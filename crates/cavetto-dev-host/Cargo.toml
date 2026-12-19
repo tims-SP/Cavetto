@@ -10,6 +10,9 @@ owner_domain = "DOM-SCN"
 component = "CMP-HOST-RENDERER"
 role = "桌面与 iOS 共用的开发宿主组装入口（接线 SM、GPUI 与 DevTools）"
 
+specs = ["docs/specs/dev-runtime-control-plane.md", "docs/specs/scene-and-host.md"]
+contracts = ["CTR-HOST-CONTRACT-0.1", "CTR-DEV-RUNTIME-DESIGN"]
+concepts = ["CON-DEV-RUNTIME", "CON-HOST-EVENT-BRIDGE"]
 [features]
 default = ["spidermonkey"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation"]

@@ -971,31 +971,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cavetto-desktop"
-version = "0.1.0"
-dependencies = [
- "cavetto-capability-gateway",
- "cavetto-core",
- "gpui",
- "gpui_platform",
- "image",
- "kamadak-exif",
- "percent-encoding",
- "pulldown-cmark",
- "reqwest",
- "roxmltree 0.21.2",
- "rustix",
- "scraper",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "unicode-segmentation",
- "url",
- "zip",
-]
-
-[[package]]
 name = "cavetto-dev-cli"
 version = "0.1.0"
 dependencies = [
@@ -1111,7 +1086,7 @@ name = "cavetto-foundation"
 version = "0.1.0"
 dependencies = [
  "cavetto-core",
- "roxmltree 0.21.2",
+ "cavetto-host-feeds",
  "serde",
  "serde_json",
  "sha2",
@@ -1123,9 +1098,14 @@ name = "cavetto-foundation-host"
 version = "0.1.0"
 dependencies = [
  "cavetto-core",
+ "cavetto-host-books",
+ "cavetto-host-feeds",
+ "cavetto-host-home",
+ "cavetto-host-images",
+ "cavetto-host-video",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
- "roxmltree 0.21.2",
+ "image",
  "serde",
  "serde_json",
  "sha2",
@@ -1191,6 +1171,73 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "cavetto-host-books"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "pulldown-cmark",
+ "roxmltree 0.21.2",
+ "scraper",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "zip",
+]
+
+[[package]]
+name = "cavetto-host-feeds"
+version = "0.1.0"
+dependencies = [
+ "roxmltree 0.21.2",
+ "scraper",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+]
+
+[[package]]
+name = "cavetto-host-files"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "reqwest",
+ "roxmltree 0.21.2",
+ "rustix",
+ "tempfile",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cavetto-host-home"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cavetto-host-images"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "kamadak-exif",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "cavetto-host-video"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

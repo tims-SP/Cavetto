@@ -34,6 +34,20 @@ if(!missingFailed)throw Error("Detached target dispatch should throw");
 const extra=flush();
 if(!extra.some(x=>x[0]==="remove"&&x[1]===root.id&&x[2]===n.id))throw Error("Remove op missing");
 
+// Foundation Web bridge must route every new provider action and expose eight app slots.
+const foundationBridge = fs.readFileSync("platforms/web/cavetto-foundation.js", "utf8");
+if (!foundationBridge.includes('const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];')) {
+  throw Error("Foundation Web bridge app list drifted");
+}
+for (const action of [
+  "home_add", "home_edit", "home_reset",
+  "images_import", "images_select", "images_edit", "images_tag", "images_export", "images_remove",
+  "books_import", "books_select", "books_page", "books_bookmark", "books_excerpt", "books_export", "books_remove",
+  "video_import", "video_select", "video_play", "video_pause", "video_seek", "video_next", "video_previous", "video_subtitle", "video_remove",
+]) {
+  if (!foundationBridge.includes(`"${action}"`)) throw Error(`Foundation Web bridge missing action ${action}`);
+}
+
 // Solid 2.0 semantic & matched-step protocol verification when bundle is built
 if(fs.existsSync("dist/solid.js")){
   const runBundle=async (file)=>{

@@ -1,3 +1,4 @@
+//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V1, CTR-BROWSER-BENCH-V1)
 //! `cavetto-bench-runner`: Pure standalone Release benchmark executable (1 framework per binary).
 
 use clap::Parser;

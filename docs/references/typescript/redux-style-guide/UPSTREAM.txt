@@ -1,0 +1,7 @@
+Redux Style Guide
+https://redux.js.org/style-guide/
+https://github.com/reduxjs/redux/blob/82edd722b27385c2a42713d4ce4b30c8cf512b5b/docs/style-guide/style-guide.md
+Revision: 82edd722b27385c2a42713d4ce4b30c8cf512b5b
+License: MIT
+完整风格指南。
+上游原文件按字节保留。

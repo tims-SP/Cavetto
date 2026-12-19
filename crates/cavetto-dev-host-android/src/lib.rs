@@ -1,3 +1,4 @@
+//! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/gpui-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-GPUI, CTR-DEV-RUNTIME-DESIGN, CTR-REMOTE-DEBUG)
 //! `cavetto-dev-host-android`: Official Zed `v1.30.2` (`crates/cavetto-gpui-android-backend` + `gpui_wgpu`)
 //! including `cavetto-gpui-host-renderer`, `DevRuntimeCore` and `SqliteEvidenceStore` (`MobileSandboxSqlite`)
 //! Android runtime host.
@@ -96,7 +97,7 @@ mod android_entry {
 
         cavetto_gpui_android_backend::set_android_app(app);
 
-        let init = start_dev_host(
+        let init = match start_dev_host(
             BundleSource::EmbeddedFramework {
                 framework: framework.clone(),
             },
@@ -108,8 +109,15 @@ mod android_entry {
             token,
             None,
             Arc::new(GpuiUiBackend::new()),
-        )
-        .expect("start_dev_host on Android");
+        ) {
+            Ok(init) => init,
+            Err(error) => {
+                log_info(&format!(
+                    "CAVETTO_ANDROID_DEV_ERROR:start_dev_host: {error}"
+                ));
+                return;
+            }
+        };
 
         let scheme = if use_tls { "https" } else { "http" };
         log_info(&format!(
@@ -124,19 +132,20 @@ mod android_entry {
         ));
 
         let _lifetime = init.lifetime;
-        init.ui_backend
-            .run_window(
-                UiWindowSpec {
-                    title: "cavetto-dev-host-android".to_string(),
-                    width_px: 412.0,
-                    height_px: 915.0,
-                    status_bar_dark: true,
-                },
-                init.shared,
-                Arc::new(init.js_tx),
-                init.wake_rx,
-            )
-            .expect("open official cavetto_gpui_android_backend dev host window");
+        if let Err(error) = init.ui_backend.run_window(
+            UiWindowSpec {
+                title: "cavetto-dev-host-android".to_string(),
+                width_px: 412.0,
+                height_px: 915.0,
+                status_bar_dark: true,
+            },
+            init.shared,
+            Arc::new(init.js_tx),
+            init.wake_rx,
+        ) {
+            log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:run_window: {error}"));
+            return;
+        }
         log_info("CAVETTO_ANDROID_DEV_WINDOW_OPENED");
     }
 }

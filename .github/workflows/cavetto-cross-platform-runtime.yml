@@ -16,6 +16,15 @@ on:
       - 'tsconfig.json'
       - 'benchmarks/results/standard-baseline.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
+      - '!crates/cavetto-bench-*/**'
+      - '!tools/docs_catalog.py'
+      - '!tools/architecture_check.py'
+      - '!tools/node-compat/**'
+      - '!tools/bench/**'
+      - '!tools/build_bench.mjs'
+      - '!tools/collect_perf_baseline.py'
+      - '!tools/tests/**'
+      - '!**/*.md'
   push:
     branches: [main]
     paths:
@@ -32,6 +41,15 @@ on:
       - 'tsconfig.json'
       - 'benchmarks/results/standard-baseline.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
+      - '!crates/cavetto-bench-*/**'
+      - '!tools/docs_catalog.py'
+      - '!tools/architecture_check.py'
+      - '!tools/node-compat/**'
+      - '!tools/bench/**'
+      - '!tools/build_bench.mjs'
+      - '!tools/collect_perf_baseline.py'
+      - '!tools/tests/**'
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       full_matrix:
@@ -198,7 +216,7 @@ jobs:
 
   macos-real-runtime:
     name: gate2-macos-15-cocoa-metal-and-ios-sim
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: macos-15
     timeout-minutes: 75
     steps:
@@ -228,8 +246,7 @@ jobs:
           npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
-          # The native workspace file manager depends on Linux openat2.
-          cargo test --workspace --exclude cavetto-desktop
+          cargo test --workspace
           cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
           cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
           cargo check -p cavetto-gpui-host-renderer --target aarch64-apple-ios-sim
@@ -270,7 +287,7 @@ jobs:
 
   windows-real-runtime:
     name: gate2-windows-latest-win32-dx11
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -300,8 +317,7 @@ jobs:
           npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile base
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
-          # The native workspace file manager depends on Linux openat2.
-          cargo test --workspace --exclude cavetto-desktop
+          cargo test --workspace
           cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
@@ -334,7 +350,7 @@ jobs:
 
   android-zed-v1-30-2-runtime:
     name: gate2-android-kvm-avd-cavetto-gpui-android
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

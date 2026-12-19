@@ -11,7 +11,7 @@ def invalid_selection(page, library, storage, backend):
         path.write_text('{"skin":"broken","app":123}')
         return
     page.evaluate("""async ([library, backend]) => {
-      const name = "shell.json";
+      const name = "system/presentation/shell.json";
       const invalid = {skin:"broken", app:123};
       if (backend === "IndexedDB") {
         const db = await new Promise((resolve, reject) => {
@@ -33,8 +33,10 @@ def invalid_selection(page, library, storage, backend):
           });
         } finally { db.close(); }
       } else {
-        const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
-        const file = await directory.getFileHandle(name);
+        const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+        const system = await root.getDirectoryHandle("system");
+        const presentation = await system.getDirectoryHandle("presentation");
+        const file = await presentation.getFileHandle("shell.json");
         if (JSON.parse(await (await file.getFile()).text()).skin !== "rows") throw Error("No persisted selection");
         const stream = await file.createWritable();
         await stream.write(JSON.stringify(invalid));

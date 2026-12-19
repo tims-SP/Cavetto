@@ -24,7 +24,7 @@ Express requirements in terms of component semantics rather than GPUI internal t
 | Frame scheduling and actual presentation of Motion values | GPUI Host |
 | Actual layout, text layout and painting | GPUI |
 | Accessible component meaning | Component contract + semantic projection |
-| Framework callback execution | Hermes framework listener bridge |
+| Framework callback execution | [SpiderMonkey](../specs/runtime-and-core.md) framework listener bridge |
 
 Do not store framework state twice in Rust. Host transient state is allowed only for physical interaction and presentation mechanics.
 

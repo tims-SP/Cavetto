@@ -1,0 +1,7 @@
+TSConfig Reference
+https://www.typescriptlang.org/tsconfig/
+https://github.com/microsoft/TypeScript-Website/tree/901a3821bed47ea8f2e5eaa749f3f4f381a05f42/packages/tsconfig-reference/copy/en
+Revision: 901a3821bed47ea8f2e5eaa749f3f4f381a05f42
+License: CC BY 4.0（文档）；MIT（代码）
+全部英文选项、分类、章节和 CLI 参考文本。
+上游原文件按字节保留。

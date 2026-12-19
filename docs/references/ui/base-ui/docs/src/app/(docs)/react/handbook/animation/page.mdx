@@ -1,0 +1,276 @@
+# Animation
+
+<Subtitle>A guide to animating Base UI components.</Subtitle>
+<Meta name="description" content="A guide to animating Base UI components." />
+
+Base UI components can be animated using CSS transitions, CSS animations, or JavaScript animation libraries. Each component provides a number of data attributes to target its states, as well as a few attributes specifically for animation.
+
+## CSS transitions
+
+Use the following Base UI attributes for creating transitions when a component becomes visible or hidden:
+
+- `[data-starting-style]` corresponds to the initial style to transition from.
+- `[data-ending-style]` corresponds to the final style to transition to.
+
+Transitions are recommended over CSS animations, because a transition can be smoothly cancelled midway.
+For example, if the user closes a popup before it finishes opening, with CSS transitions it will smoothly animate to its closed state without any abrupt changes.
+
+```css title="popover.css"
+.Popup {
+  box-sizing: border-box;
+  padding: 1rem 1.5rem;
+  background-color: canvas;
+  transform-origin: var(--transform-origin);
+  transition:
+    transform 150ms,
+    opacity 150ms;
+
+  /* @highlight-start */
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  /* @highlight-end */
+}
+```
+
+## CSS animations
+
+Use the following Base UI attributes for creating CSS animations when a component becomes visible or hidden:
+
+- `[data-open]` corresponds to the style applied when a component becomes visible.
+- `[data-closed]` corresponds to the style applied before a component becomes hidden.
+
+```css title="popover.css"
+@keyframes scaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes scaleOut {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.Popup[data-open] {
+  animation: scaleIn 250ms ease-out;
+}
+
+.Popup[data-closed] {
+  animation: scaleOut 250ms ease-in;
+}
+```
+
+## JavaScript animations
+
+JavaScript animation libraries such as [Motion](https://motion.dev) need the popup to stay rendered while its exit animation plays, and Base UI to know when that animation is over.
+
+When a popup closes, `open` becomes `false` right away, but the popup stays rendered in a closing phase until its closing animation finishes.
+Base UI detects animations on the popup element. CSS animations are always detected, and so are Motion animations that include `opacity`.
+Once the animation ends, the popup is removed from the DOM, or hidden if the `<Portal>` has `keepMounted`, and `onOpenChangeComplete(false)` fires.
+
+This leaves two choices:
+
+- **Where does the popup go when closed?** Removed from the DOM with `<AnimatePresence>`, or kept in the DOM with `keepMounted`.
+- **Who ends the closing phase?** Base UI, when it can detect the animation, or you, with [manual unmounting](#manual-unmounting).
+
+The examples below animate `opacity`, so Base UI ends the closing phase on its own.
+
+### Animating components unmounted from DOM when closed with Motion
+
+Most popup components like Popover, Dialog, Tooltip, and Menu are removed from the DOM when they are closed by default. To animate them with Motion:
+
+- Make the component controlled with the `open` prop so `<AnimatePresence>` can see the state as a child
+- Specify `keepMounted` on the `<Portal>` part so Base UI doesn't remove it before the exit animation has played
+- Use the `render` prop to compose the `<Popup>` with `motion.div`
+
+import { DemoAnimatedPopoverMotionKeepMountedFalse } from './demos/animated-popover-motion-keep-mounted-false';
+
+<DemoAnimatedPopoverMotionKeepMountedFalse />
+
+```jsx title="animated-popover.tsx"
+function App() {
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger>Trigger</Popover.Trigger>
+      <AnimatePresence>
+        {open && (
+          <Popover.Portal keepMounted> {/* @highlight-text "keepMounted" */}
+            <Popover.Positioner>
+              <Popover.Popup
+                {/* @highlight-start */}
+                render={
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.8 }}
+                  />
+                }
+                {/* @highlight-end */}
+              >
+                Popup
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        )}
+      </AnimatePresence>
+    </Popover.Root>
+  );
+}
+```
+
+### Animating components kept in DOM when closed with Motion
+
+Components that specify `keepMounted` remain rendered in the DOM when they are closed. These elements need a different approach to be animated with Motion:
+
+- Use the `render` prop to compose the `<Popup>` with `motion.div`
+- Animate the properties based on the `open` state, avoiding `<AnimatePresence>`
+
+import { DemoAnimatedPopoverMotionKeepMountedTrue } from './demos/animated-popover-motion-keep-mounted-true';
+
+<DemoAnimatedPopoverMotionKeepMountedTrue />
+
+```jsx title="animated-popover.tsx"
+function App() {
+  return (
+    <Popover.Root>
+      <Popover.Trigger>Trigger</Popover.Trigger>
+      <Popover.Portal keepMounted> {/* @highlight-text "keepMounted" */}
+        <Popover.Positioner>
+          <Popover.Popup
+            // @highlight-start
+            render={(props, state) => (
+              <motion.div
+                {...(props as HTMLMotionProps<'div'>)}
+                initial={false}
+                animate={{
+                  opacity: state.open ? 1 : 0,
+                  scale: state.open ? 1 : 0.8,
+                }}
+              />
+            )}
+            {/* @highlight-end */}
+          >
+            Popup
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+```
+
+### Animating Select component with Motion
+
+The Select component is removed from the DOM until its first interaction and stays in the DOM after that. To animate it with Motion, a mix of the two previous approaches is needed.
+
+import { DemoAnimatedSelectMotion } from './demos/animated-select-motion';
+
+<DemoAnimatedSelectMotion />
+
+### Manual unmounting
+
+Use this when Base UI can't detect your closing animation, for example when it doesn't animate `opacity`, or when the popup should stay in its closing phase until something other than an animation completes.
+
+Call `eventDetails.preventUnmountOnClose()` in `onOpenChange` when the component closes, then call `unmount()` on the `actionsRef` passed to the `<Root>` once the animation finishes.
+This ends the closing phase, and `onOpenChangeComplete(false)` fires. Whether the popup leaves the DOM is still decided by `keepMounted`.
+
+If you need to wait for something before closing, control `open` and keep it `true` while you wait.
+After the `await`, call `eventDetails.preventUnmountOnClose()` and then set `open` to `false`.
+The request holds until the popup opens again, even if more close requests arrive while you wait, but not if you `cancel()` the close it belongs to.
+Don't call it before the `await`: an open request that arrives while you wait clears it.
+Only call it once you've decided to close: `cancel()` has no effect after an `await`, so if you keep the popup open instead, the request stays and the popup's next close won't unmount it.
+Navigation Menu only accepts `preventUnmountOnClose()` synchronously, in `onValueChange`.
+
+```jsx title="manual-unmount-after-await.tsx"
+<Popover.Root
+  open={open}
+  onOpenChange={async (nextOpen, eventDetails) => {
+    if (nextOpen) {
+      setOpen(true);
+      return;
+    }
+    await save();
+    eventDetails.preventUnmountOnClose(); // @highlight-text "preventUnmountOnClose"
+    setOpen(false);
+  }}
+  actionsRef={actionsRef}
+>
+```
+
+```jsx title="manual-unmount.tsx"
+function App() {
+  const [open, setOpen] = React.useState(false);
+  const actionsRef = React.useRef(null); // @highlight-text "actionsRef"
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (!nextOpen) {
+          eventDetails.preventUnmountOnClose(); // @highlight-text "preventUnmountOnClose"
+        }
+        setOpen(nextOpen);
+      }}
+      actionsRef={actionsRef} // @highlight-text "actionsRef"
+    >
+      <Popover.Trigger>Trigger</Popover.Trigger>
+      <AnimatePresence>
+        {open && (
+          <Popover.Portal keepMounted>
+            <Popover.Positioner>
+              <Popover.Popup
+                render={
+                  <motion.div
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    exit={{ scale: 0 }}
+                    onAnimationComplete={() => {
+                      if (!open) {
+                        actionsRef.current.unmount(); // @highlight-text "actionsRef"
+                      }
+                    }}
+                  />
+                }
+              >
+                Popup
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        )}
+      </AnimatePresence>
+    </Popover.Root>
+  );
+}
+```
+
+export const metadata = {
+  keywords: [
+    'Base UI Animation',
+    'React Component Animations',
+    'CSS Transition Guide',
+    'Motion Framer Integration',
+    'Animation Data Attributes',
+    'Handbook Animation',
+    'Spring Animations',
+    'Enter Exit Animations',
+    'Transition Hooks',
+    'Animated Components',
+    'Keyframe Animations',
+  ],
+};

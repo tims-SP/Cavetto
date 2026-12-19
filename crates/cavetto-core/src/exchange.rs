@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
 //! In-process Article → Board → Files contracts for trusted host dispatch.
 //!
 //! The host supplies live subjects, verified provider declarations and user

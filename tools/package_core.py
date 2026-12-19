@@ -51,7 +51,7 @@ exec ./bin/{host} --listen 127.0.0.1:0 --ready-file "$data/ready.json" --data-di
 '''
 
 
-def stage(root, target, *, with_workspace=False):
+def stage(root, target):
     def copy(source, dest=None):
         path = root / (dest if dest else source)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,21 +62,8 @@ def stage(root, target, *, with_workspace=False):
     for binary in ("cavetto-dev", host):
         file = binary + extension
         copy("target/debug/" + file, "bin/" + file)
-    if with_workspace:
-        if target != "linux":
-            raise ValueError("The additional native workspace is tested on Linux only")
-        copy("target/debug/cavetto-desktop", "bin/cavetto-desktop")
-        workspace = root / "workspace"
-        workspace.write_text('''#!/bin/sh
-set -eu
-umask 077
-base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-data="${XDG_DATA_HOME:-$HOME/.local/share}/cavetto-workspace"
-exec "$base/bin/cavetto-desktop" "$data/state" "${1:-$data/library}" "${2:-}"
-''', encoding="utf-8")
-        workspace.chmod(0o755)
     copy("apps/foundation/welcome.xml")
-    for app in ("shell", "feed-reader", "staging-board", "file-manager", "uikit-showcase"):
+    for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video", "uikit-showcase"):
         source = Path(f"dist/{app}.js")
         manifest = Path(str(source) + ".manifest.json")
         metadata = json.loads(manifest.read_bytes())
@@ -96,10 +83,6 @@ exec "$base/bin/cavetto-desktop" "$data/state" "${1:-$data/library}" "${2:-}"
         path.chmod(0o755)
     hint = ("After startup open http://127.0.0.1:8788/ in a WebGL browser on this computer."
             if target == "web" else "Use the motion launcher for the UI Kit and animation lab.")
-    if with_workspace:
-        hint += ("\nRun ./workspace for the separate native Rust desktop with six apps. "
-                 "Pass a trusted library directory and optionally an app name, e.g. ./workspace /path/to/books books. "
-                 "Video playback needs mpv. This launcher has its own state and library.")
     (root / "README.txt").write_text(
         f"Cavetto Core  |  SpiderMonkey  |  {target} development build\n\n"
         "Extract the entire package. Run the start launcher from a terminal.\n"
@@ -112,7 +95,7 @@ exec "$base/bin/cavetto-desktop" "$data/state" "${1:-$data/library}" "${2:-}"
         encoding="utf-8")
 
 
-def package(target, out, *, with_workspace=False):
+def package(target, out):
     out.mkdir(parents=True, exist_ok=True)
     name = "Cavetto-" + target + "-dev"
     if target == "android-emulator":
@@ -125,7 +108,7 @@ def package(target, out, *, with_workspace=False):
     else:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / name
-            stage(root, target, with_workspace=with_workspace)
+            stage(root, target)
             if target == "windows":
                 path = out / (name + ".zip")
                 with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
@@ -146,8 +129,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=(*DESKTOP, "web", "android-emulator", "ios-simulator"))
     parser.add_argument("--out", type=Path, default=Path("target/core-distribution"))
-    parser.add_argument("--with-workspace", action="store_true", help="Also include the native Linux desktop")
     args = parser.parse_args()
-    if args.with_workspace and args.target != "linux":
-        parser.error("--with-workspace is for Linux")
-    package(args.target, args.out, with_workspace=args.with_workspace)
+    package(args.target, args.out)

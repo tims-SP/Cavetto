@@ -252,5 +252,6 @@
     "@cavetto/test-sdk": [
       "index.mjs"
     ]
-  }
+  },
+  "retiring_ui": []
 }

@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-TST-009-visual-regression-testing.md (CON-VISUAL-TESTING, FTR-TST-009)
 //! DT3 (`FTR-TST-009`): Visual Regression Testing, Golden Manifest Validation, and RGBA Pixel Diffing.
 
 use image::{ImageFormat, Rgba, RgbaImage};

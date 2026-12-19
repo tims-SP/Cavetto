@@ -1,0 +1,7 @@
+API Extractor
+https://api-extractor.com/
+https://github.com/microsoft/rushstack-websites/tree/31a9e7c1c9fa32f660e1b51b8aac012a6b76d149/websites/api-extractor.com/docs
+Revision: 31a9e7c1c9fa32f660e1b51b8aac012a6b76d149
+License: CC BY 4.0（文档）；MIT（代码）
+官方站点 docs 文本；不含网站生成器和图片。
+上游原文件按字节保留。

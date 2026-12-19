@@ -73,7 +73,7 @@ def verify_flow(archive, folder, engine, signed, task=False):
             and receipt["file"] == f'Documents/article-{receipt["sha256"][:16]}.txt',
             f"{folder} receipt")
     require(all(abs(report["indicator_widths"][name] - 34) <= 1
-                for name in ("reader", "board", "files")), f"{folder} indicators")
+                for name in ("reader", "board", "files", "home", "images", "books", "video")), f"{folder} indicators")
     steps = STEPS.copy()
     if signed:
         steps[11:11] = ["nav-files", "nav-files"]

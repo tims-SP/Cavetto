@@ -1,4 +1,3 @@
-use roxmltree::{Document, ParsingOptions};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -34,68 +33,16 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
     if xml.len() > LIMIT as usize {
         return Err("feed exceeds 2 MiB".into());
     }
-    let doc = Document::parse_with_options(
-        xml,
-        ParsingOptions {
-            allow_dtd: false,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| format!("invalid feed xml: {e}"))?;
-    let root = doc.root_element();
-    let nodes: Vec<_> = match root.tag_name().name() {
-        "rss" => root
-            .children()
-            .find(|n| n.has_tag_name("channel"))
-            .map(|c| c.children().filter(|n| n.has_tag_name("item")).collect())
-            .unwrap_or_default(),
-        "feed" => root
-            .children()
-            .filter(|n| n.has_tag_name("entry"))
-            .collect(),
-        other => return Err(format!("unsupported feed element {other}")),
-    };
+    let channel = cavetto_host_feeds::parse_foundation("feed.xml", xml.as_bytes())?;
     let mut out = Vec::new();
-    for item in nodes.into_iter().take(64) {
-        let text = |name| {
-            item.children()
-                .find(|n| n.has_tag_name(name))
-                .and_then(|n| n.text())
-                .map(str::trim)
-        };
-        let title = text("title")
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Untitled")
-            .to_owned();
-        let link = text("link")
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let body = text("description")
-            .or_else(|| text("content"))
-            .or_else(|| text("summary"))
-            .unwrap_or_default()
-            .to_owned();
-        let wrapped = format!("<wrap>{body}</wrap>");
-        let html = Document::parse_with_options(
-            &wrapped,
-            ParsingOptions {
-                allow_dtd: false,
-                ..Default::default()
-            },
-        );
-        let body = html
-            .as_ref()
-            .map(|doc| {
-                doc.descendants()
-                    .filter(|n| n.is_text())
-                    .filter_map(|n| n.text())
-                    .collect::<String>()
-            })
-            .unwrap_or(body);
-        let body = body.trim().to_owned();
+    for story in channel.stories.into_iter().take(64) {
+        let title = story.title;
+        let body = story.text.trim().to_owned();
         if body.len() > 256 * 1024 {
             return Err("article exceeds 256 KiB".into());
         }
+        let link = story.link.trim();
+        let link = (!link.is_empty()).then(|| link.to_owned());
         let bytes = match &link {
             Some(url) => format!("{title}\n{url}\n\n{body}\n"),
             None => format!("{title}\n\n{body}\n"),

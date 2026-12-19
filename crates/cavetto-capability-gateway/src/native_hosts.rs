@@ -1,3 +1,4 @@
+//! Spec: docs/specs/capability-and-platform.md (CON-APP-GATEWAY, CON-PLATFORM-CORE, FTR-CAP-005)
 //! Cross-platform Host-First Capability Backends (`FTR-CAP-005` / `CAP0–CAP2` + `P9`).
 //! Decomposes macOS, Windows, iOS, Android (`v1.30.2` target semantics), and Web hosts
 //! into typed `DomainCapabilityProvider` units and platform `OsPermissionProvider`s

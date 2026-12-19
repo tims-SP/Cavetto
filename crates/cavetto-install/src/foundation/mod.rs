@@ -19,12 +19,25 @@ const HEADER: &[u8] = b"Cavetto/Foundation/v1\n";
 const SIGNATURE_LEN: usize = 64;
 const MAX_PACKAGE: u64 = 16 << 20;
 const MAX_SOURCE: u64 = 3 << 20;
-const ROLES: [&str; 4] = ["shell", "feed-reader", "staging-board", "file-manager"];
-const CONTRACTS: [&str; 4] = [
+const ROLES: [&str; 8] = [
+    "shell",
+    "feed-reader",
+    "staging-board",
+    "file-manager",
+    "home",
+    "images",
+    "books",
+    "video",
+];
+const CONTRACTS: [&str; 8] = [
     "shell.mount@1",
     "article.read@1",
     "board.collect@1",
     "files.save@1",
+    "home.layout@1",
+    "images.library@1",
+    "books.library@1",
+    "video.playback@1",
 ];
 
 use crate::sha256 as hash;
@@ -86,7 +99,7 @@ struct Package {
     engine: String,
     data_schema: u32,
     version: u64,
-    apps: [App; 4],
+    apps: [App; 8],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skins: Vec<App>,
 }
@@ -146,11 +159,7 @@ impl Package {
 
 fn dependencies(index: usize) -> Vec<String> {
     match index {
-        0 => vec![
-            CONTRACTS[1].into(),
-            CONTRACTS[2].into(),
-            CONTRACTS[3].into(),
-        ],
+        0 => CONTRACTS[1..].iter().map(|contract| (*contract).into()).collect(),
         1 => vec![CONTRACTS[2].into()],
         2 => vec![CONTRACTS[3].into()],
         _ => vec![],

@@ -11,6 +11,9 @@ owner_domain = "DOM-SCN"
 component = "CMP-MOTION-ENGINE"
 role = "平台无关的确定性动画求解与时间轴引擎"
 
+specs = ["docs/specs/motion.md"]
+contracts = ["CTR-MOTION-ARCH", "CTR-DS-MOTION-P3"]
+concepts = ["CON-MOTION-ENGINE", "CON-MOTION-CLOCK"]
 [dependencies]
 cavetto-platform-core = { path = "../cavetto-platform-core" }
 serde = { version = "1", features = ["derive"] }

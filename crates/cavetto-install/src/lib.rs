@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-INSTALL-TRUST, CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
 //! Trusted local installation policy. The Host supplies trust inputs,
 //! never the archive. Neither verification nor selection executes code.
 use std::{

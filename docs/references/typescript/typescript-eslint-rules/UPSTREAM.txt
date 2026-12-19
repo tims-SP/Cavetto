@@ -1,0 +1,7 @@
+typescript-eslint Rules
+https://typescript-eslint.io/rules/
+https://github.com/typescript-eslint/typescript-eslint/tree/0ae54607866d6dce5a491a9b5ece09b2a90af3d1/packages/eslint-plugin/docs/rules
+Revision: 0ae54607866d6dce5a491a9b5ece09b2a90af3d1
+License: MIT
+全部规则文档源码；含 mdx，但不运行网站生成器。
+上游原文件按字节保留。

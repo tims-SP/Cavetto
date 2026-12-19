@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-THREE-SPACE-STORAGE, CTR-APP-ECOSYSTEM-ARCH)
 //! Unified Three-Space Storage Container (`System`, `App Sandbox`, `Cavetto Home`).
 //!
 //! - `System`: Host/runtime metadata (install records, tasks, presentation,

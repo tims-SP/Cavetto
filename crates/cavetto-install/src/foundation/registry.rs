@@ -359,7 +359,7 @@ pub struct Session {
 
 impl Session {
     /// Keep an exclusive process lease and use one verified in-memory snapshot
-    /// for all four providers, even across reloads.
+    /// for all eight installed applications, even across reloads.
     pub fn begin(root: &Path, key: &Path) -> Result<Self> {
         let mut registry = Registry::open(root, read(key, 32)?, false)?;
         if registry.state.trial.take().is_some() {

@@ -10,6 +10,9 @@ owner_domain = "DOM-IFC"
 component = "CMP-CLI-MCP-SDK"
 role = "Rust 测试 SDK（/runtime/v1/rpc 与进程内控制）"
 
+specs = ["docs/specs/evidence-replay-and-testing.md", "docs/specs/dev-runtime-control-plane.md"]
+contracts = ["CTR-TEST-RUN-0.1", "CTR-DEBUG-FIRST-TEST-0.1"]
+concepts = ["CON-TEST-CONTROL", "CON-DEV-RUNTIME"]
 [dependencies]
 cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }

@@ -1,0 +1,7 @@
+Microsoft TypeScript Coding Guidelines
+https://github.com/microsoft/TypeScript/wiki/Coding-guidelines
+https://github.com/microsoft/TypeScript-wiki/blob/42f7efcd4a74e6bbaecc718adbd9ba88ba48f52d/Coding-guidelines.md
+Revision: 42f7efcd4a74e6bbaecc718adbd9ba88ba48f52d
+License: CC BY 4.0
+完整编译器项目编码指南。
+上游原文件按字节保留。

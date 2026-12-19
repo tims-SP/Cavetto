@@ -160,9 +160,9 @@ impl HostDriver for SdkMockHost {
             generation_id: "gen-1".into(),
             process_instance_id: "proc-sdk".into(),
             framework: "solid".into(),
-            engine: cavetto_dev_runtime::EngineIdentity::Hermes {
-                hermes_engine_digest: "sha256-sdk-test".into(),
-                bytecode_version: "99".into(),
+            engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                engine_version: "sdk-test".into(),
+                execution_mode: "headless".into(),
             },
             build_profile: "debug".into(),
             scope_debug_supported: true,
@@ -222,12 +222,12 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
         assert_eq!(targets["ok"], true);
         let target = &targets["data"]["targets"][0];
         assert_eq!(target["scope_debug_supported"], true);
-        assert_eq!(target["engine"], "hermes");
+        assert_eq!(target["engine"], "spidermonkey");
         let caps = client.session_capabilities().unwrap();
         assert_eq!(caps["data"]["engine"], target["engine"]);
-        assert_eq!(caps["data"]["hermes_engine_digest"], "sha256-sdk-test");
-        assert_eq!(caps["data"]["bytecode_version"], "99");
-        assert!(caps["data"].get("engine_version").is_none());
+        assert_eq!(caps["data"]["engine_version"], "sdk-test");
+        assert_eq!(caps["data"]["execution_mode"], "headless");
+        assert!(caps["data"].get("hermes_engine_digest").is_none());
 
         let scenario = client
             .run_scenario(json!({
@@ -269,7 +269,7 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
     assert!(!lines[1]["result"]["tools"].as_array().unwrap().is_empty());
     assert_eq!(lines[2]["result"]["structuredContent"]["ok"], true);
-    assert_eq!(lines[2]["result"]["structuredContent"]["data"]["target"]["engine"], "hermes");
+    assert_eq!(lines[2]["result"]["structuredContent"]["data"]["target"]["engine"], "spidermonkey");
     assert_eq!(
         lines[3]["result"]["structuredContent"]["data"]["gcp"]["protocolVersion"],
         "0.1"

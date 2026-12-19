@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-CORE-IDENTITY, CON-SOURCE-GENERATION, CON-THREE-SPACE-STORAGE, CTR-APP-ECOSYSTEM-ARCH, CTR-APP-UPDATE-0.1)
 //! Trusted, in-process host for bundled Cavetto applications.
 //!
 //! Only the composition root owns Core. Bind a Subject when creating an execution

@@ -310,7 +310,7 @@
         "Three-Space Storage",
         "Generation",
         "Foundation",
-        "Desktop Workspace",
+        "Foundation Workspace",
         "应用生态",
         "三空间存储",
         "代次"
@@ -845,6 +845,104 @@
       ]
     },
     {
+      "id": "CMP-HOST-FILES",
+      "name": "Host File & WebDAV Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-files/Cargo.toml",
+        "crates/cavetto-host-files/src/lib.rs",
+        "crates/cavetto-host-files/src/local.rs",
+        "crates/cavetto-host-files/src/dav.rs",
+        "crates/cavetto-host-files/src/tests.rs"
+      ],
+      "summary": "Bounded local-library and optional WebDAV provider with descriptor-based path containment, conditional writes, receipts, and one-shot subtitle reads.",
+      "code_refs": [
+        "crates/cavetto-host-files/src/lib.rs::SubtitleRequest",
+        "crates/cavetto-host-files/src/dav.rs::Dav"
+      ]
+    },
+    {
+      "id": "CMP-HOST-BOOKS",
+      "name": "Host E-book Parser Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-books/Cargo.toml",
+        "crates/cavetto-host-books/src/lib.rs"
+      ],
+      "summary": "Bounded local text, Markdown, HTML and unencrypted text-EPUB parser with no script execution, linked-resource fetching, or ZIP path extraction; exposes portable Excerpt projection.",
+      "code_refs": [
+        "crates/cavetto-host-books/src/lib.rs::Excerpt"
+      ]
+    },
+    {
+      "id": "CMP-HOST-IMAGES",
+      "name": "Host Image Processing Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-images/Cargo.toml",
+        "crates/cavetto-host-images/src/lib.rs"
+      ],
+      "summary": "Bounded image metadata (dimensions/EXIF), decoding limits, non-destructive edit recipes, thumbnails, revision-bound previews and PNG export.",
+      "code_refs": [
+        "crates/cavetto-host-images/src/lib.rs::Edits"
+      ]
+    },
+    {
+      "id": "CMP-HOST-VIDEO",
+      "name": "Host Video & Remote Media Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-video/Cargo.toml",
+        "crates/cavetto-host-video/src/lib.rs",
+        "crates/cavetto-host-video/src/net.rs",
+        "crates/cavetto-host-video/src/player.rs",
+        "crates/cavetto-host-video/src/remote.rs",
+        "crates/cavetto-host-video/src/cast.py"
+      ],
+      "summary": "Bounded direct-HTTPS media fetch with public-address validation, UTF-8 subtitle validation, optional Cast receiver control and private-channel mpv playback status.",
+      "code_refs": [
+        "crates/cavetto-host-video/src/player.rs::Player"
+      ]
+    },
+    {
+      "id": "CMP-HOST-FEEDS",
+      "name": "Host Feed & Subscription Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-feeds/Cargo.toml",
+        "crates/cavetto-host-feeds/src/lib.rs"
+      ],
+      "summary": "Bounded RSS/Atom/JSON Feed parsing, OPML preview/import/export and split subscription business state versus refresh cache.",
+      "code_refs": [
+        "crates/cavetto-host-feeds/src/lib.rs::BusinessState"
+      ]
+    },
+    {
+      "id": "CMP-HOST-HOME",
+      "name": "Host Home Layout Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-home/Cargo.toml",
+        "crates/cavetto-host-home/src/lib.rs"
+      ],
+      "summary": "Home placement layout state machine with versioned bounded decode, local repair, previous-layout fallback and provider identity.",
+      "code_refs": [
+        "crates/cavetto-host-home/src/lib.rs::Layout"
+      ]
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",
@@ -991,7 +1089,7 @@
         "apps/foundation/src/feed.rs",
         "apps/foundation/src/lib.rs"
       ],
-      "summary": "Bundled Feed Reader, Staging Board and File Manager with two layout choices.",
+      "summary": "Legacy trusted Reading desk Rust composition (Feed Reader, Staging Board, File Manager and two layouts); Foundation Host is the production workspace.",
       "aliases": [
         "apps/foundation",
         "Reading Desk"
@@ -999,45 +1097,6 @@
       "code_refs": [
         "apps/foundation/src/lib.rs::Workspace",
         "apps/foundation/src/feed.rs::Article"
-      ]
-    },
-    {
-      "id": "CMP-DESKTOP-WORKSPACE",
-      "name": "Cavetto Desktop",
-      "kind": "app",
-      "status": "existing",
-      "owner_domain": "DOM-ECO",
-      "source_paths": [
-        "crates/cavetto-desktop-host/Cargo.toml",
-        "crates/cavetto-desktop-host/src/board.rs",
-        "crates/cavetto-desktop-host/src/books.rs",
-        "crates/cavetto-desktop-host/src/books/parse.rs",
-        "crates/cavetto-desktop-host/src/files.rs",
-        "crates/cavetto-desktop-host/src/files/dav.rs",
-        "crates/cavetto-desktop-host/src/files/local.rs",
-        "crates/cavetto-desktop-host/src/files/tests.rs",
-        "crates/cavetto-desktop-host/src/home.rs",
-        "crates/cavetto-desktop-host/src/images.rs",
-        "crates/cavetto-desktop-host/src/images/assets.rs",
-        "crates/cavetto-desktop-host/src/input.rs",
-        "crates/cavetto-desktop-host/src/inspect.rs",
-        "crates/cavetto-desktop-host/src/library.rs",
-        "crates/cavetto-desktop-host/src/main.rs",
-        "crates/cavetto-desktop-host/src/news.rs",
-        "crates/cavetto-desktop-host/src/remote.rs",
-        "crates/cavetto-desktop-host/src/video.rs",
-        "crates/cavetto-desktop-host/src/video/player.rs",
-        "crates/cavetto-desktop-host/src/video/remote.rs",
-        "crates/cavetto-desktop-host/src/widgets.rs",
-        "crates/cavetto-desktop-host/src/video/cast.py"
-      ],
-      "summary": "Linux GPUI shell, six trusted applications, shared library, private state and explicit transfers.",
-      "aliases": [
-        "cavetto-desktop-host",
-        "Desktop Workspace (Transitional)"
-      ],
-      "code_refs": [
-        "crates/cavetto-desktop-host/src/board.rs::Content"
       ]
     },
     {
@@ -1076,25 +1135,31 @@
     },
     {
       "id": "CMP-FOUNDATION-APPS",
-      "name": "Bundled Shell, Reader, Board and Files",
+      "name": "Bundled Foundation Shell and workspace applications",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-ECO",
       "source_paths": [
         "crates/cavetto-foundation-host/Cargo.toml",
         "crates/cavetto-foundation-host/src/lib.rs",
+        "crates/cavetto-foundation-host/src/providers.rs",
         "crates/cavetto-foundation-host/src/storage.rs",
         "crates/cavetto-scene-mutation/src/surface.rs",
         "platforms/web/cavetto-foundation.js",
         "tools/dev-core.mjs",
         "apps/foundation/app.tsx",
+        "apps/foundation/home.tsx",
+        "apps/foundation/images.tsx",
+        "apps/foundation/books.tsx",
+        "apps/foundation/video.tsx",
         "apps/foundation/feed-reader.tsx",
         "apps/foundation/file-manager.tsx",
         "apps/foundation/shell.tsx",
+        "apps/foundation/shell-deck.tsx",
         "apps/foundation/staging-board.tsx",
         "apps/foundation/welcome.xml"
       ],
-      "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export.",
+      "summary": "SolidJS Shell plus Feed Reader, Staging Board, File Manager, Home, Images, Books and Video orchestrated by Foundation Host with Three-Space persistence and explicit exports.",
       "aliases": [
         "cavetto-foundation-host",
         "Bundled Apps"
@@ -1825,7 +1890,7 @@
         "Application Ecosystem",
         "Three-Space Storage",
         "Generation",
-        "Desktop Workspace",
+        "Foundation Workspace",
         "应用生态",
         "三空间存储",
         "代次"
@@ -7353,23 +7418,22 @@
         "apps/foundation/src/feed.rs::Article",
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
         "crates/cavetto-foundation-host/src/storage.rs::read_feed",
-        "apps/foundation/app.tsx#start",
-        "crates/cavetto-desktop-host/src/board.rs::Content"
+        "apps/foundation/app.tsx#start"
       ]
     },
     {
       "id": "FTR-ECO-002",
-      "title": "Desktop workspace and six bundled applications",
+      "title": "Foundation workspace with bundled applications",
       "domain": "DOM-ECO",
       "capability": "Provider-owned Surface & Composition",
-      "summary": "Open independent applications, pin the board, exchange articles, excerpts, files and subtitles, and recover saved activity across layout and process changes.",
+      "summary": "Open eight bundled SolidJS applications, exchange articles and files, persist Home, Images, Books and Video state across Three Spaces, and recover cleanly after layout or process changes.",
       "complexity": "complex",
       "status": {
         "decision": "proposed",
         "development": "implemented",
         "verification": "partial"
       },
-      "spec_path": "docs/product/features/FTR-ECO-002-desktop-workspace.md",
+      "spec_path": "docs/product/features/FTR-ECO-002-foundation-workspace.md",
       "phase_refs": [
         "Phase E"
       ],
@@ -7386,7 +7450,7 @@
         ]
       },
       "implemented_by": [
-        "CMP-DESKTOP-WORKSPACE",
+        "CMP-FOUNDATION-APPS",
         "CMP-CAVETTO-CORE",
         "CMP-CAVETTO-INSTALL",
         "CMP-CAPABILITY-GATEWAY"
@@ -7396,24 +7460,20 @@
         "CTR-PLATFORM-NATIVE-API"
       ],
       "verified_by": [
-        "crates/cavetto-core/tests/packages.rs",
-        "apps/desktop/tests/files.py",
-        "apps/desktop/tests/home.py",
-        "apps/desktop/tests/inspect_desktop.py",
-        "apps/desktop/tests/libraries.py",
-        "apps/desktop/tests/video.py",
-        "apps/desktop/tests/workspace.py",
-        "apps/foundation/tests/reading_desk.rs::export_survives_shell_switch_and_restart_without_overwriting_user_files",
-        "apps/foundation/tests/reading_desk.rs::stale_cancelled_and_escaping_choices_cannot_export"
+        "crates/cavetto-foundation-host/src/permissions.rs",
+        "crates/cavetto-foundation-host/src/providers.rs",
+        "tools/e2e/run-foundation-cli.py"
       ],
       "evidence": [
-        "Local GPUI on Linux with Xvfb and Mesa. The workspace, Home, inspection, Files, libraries and video test scripts verify application workflows using isolated fixtures."
+        "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
+        "tools/e2e/run-foundation-cli.py drives the bundled SolidJS applications through SpiderMonkey and the Web bridge."
       ],
-      "platforms": "Linux with GPUI, Xvfb, Mesa and trusted Rust bindings. Playback needs mpv. Physical outputs and other platforms require separate verification.",
+      "platforms": "Cross-platform Foundation Host with SolidJS TSX applications, Core, Capability Gateway and SpiderMonkey. Real hardware playback and device-specific checks remain separate.",
       "aliases": [
-        "Desktop Workspace",
-        "Bundled Apps",
-        "桌面工作区"
+        "Foundation Workspace",
+        "Foundation workspace",
+        "Foundation 应用工作区",
+        "Bundled Apps"
       ],
       "couplings": [
         "DOM-CAP",
@@ -7422,7 +7482,6 @@
       ],
       "code_refs": [
         "crates/cavetto-core/src/package.rs::Feature",
-        "crates/cavetto-desktop-host/src/board.rs::Content",
         "apps/foundation/src/lib.rs::Workspace",
         "apps/foundation/src/feed.rs::Article",
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
@@ -7558,8 +7617,7 @@
         "apps/foundation/src/lib.rs::Workspace",
         "apps/foundation/src/feed.rs::Article",
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
-        "apps/foundation/app.tsx#start",
-        "crates/cavetto-desktop-host/src/board.rs::Content"
+        "apps/foundation/app.tsx#start"
       ]
     },
     {
@@ -9195,21 +9253,22 @@
     },
     {
       "id": "CON-FOUNDATION-SLICE",
-      "name": "Foundation 基础应用与桌面工作区 (Reading Desk / Desktop)",
+      "name": "Foundation 基础应用与工作区 (Reading Desk / Foundation Workspace)",
       "aliases": [
         "Reading Desk",
         "Foundation",
-        "Desktop Workspace",
+        "Foundation Workspace",
+        "Foundation workspace",
         "Reader",
         "Board",
         "Files"
       ],
       "match_terms": [
         "Reading desk",
-        "Desktop workspace",
+        "Foundation workspace",
         "Foundation"
       ],
-      "summary": "Foundation 三应用协作（Reader/Board/Files）的蜘蛛猴垂直切片，及待退役的 cavetto-desktop-host 过渡工作区。",
+      "summary": "Foundation 三应用协作（Reader/Board/Files）与八应用 SolidJS 工作区（Shell/Home/Images/Books/Video 等）及 L2 Host Provider；过渡性 Rust/GPUI 桌面宿主已退役删除。",
       "canonical_doc": "docs/product/features/FTR-ECO-003-article-save.md",
       "domain": "DOM-ECO",
       "features": [
@@ -9223,7 +9282,12 @@
       "components": [
         "CMP-FOUNDATION",
         "CMP-FOUNDATION-APPS",
-        "CMP-DESKTOP-WORKSPACE"
+        "CMP-HOST-FILES",
+        "CMP-HOST-BOOKS",
+        "CMP-HOST-IMAGES",
+        "CMP-HOST-VIDEO",
+        "CMP-HOST-FEEDS",
+        "CMP-HOST-HOME"
       ],
       "code_refs": [
         "apps/foundation/src/lib.rs::Workspace",
@@ -9231,11 +9295,20 @@
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
         "crates/cavetto-foundation-host/src/storage.rs::read_feed",
         "apps/foundation/app.tsx#start",
-        "crates/cavetto-desktop-host/src/board.rs::Content"
+        "crates/cavetto-host-files/src/lib.rs::SubtitleRequest",
+        "crates/cavetto-host-files/src/dav.rs::Dav",
+        "crates/cavetto-host-books/src/lib.rs::Excerpt",
+        "crates/cavetto-host-images/src/lib.rs::Edits",
+        "crates/cavetto-host-video/src/player.rs::Player",
+        "crates/cavetto-host-feeds/src/lib.rs::BusinessState",
+        "crates/cavetto-host-home/src/lib.rs::Layout",
+        "crates/cavetto-foundation-host/src/providers.rs::HomeState"
       ],
       "verified_by": [
         "apps/foundation/tests/reading_desk.rs::export_survives_shell_switch_and_restart_without_overwriting_user_files",
-        "apps/foundation/tests/reading_desk.rs::stale_cancelled_and_escaping_choices_cannot_export"
+        "apps/foundation/tests/reading_desk.rs::stale_cancelled_and_escaping_choices_cannot_export",
+        "crates/cavetto-foundation-host/src/providers.rs",
+        "crates/cavetto-foundation-host/src/permissions.rs"
       ],
       "couplings": [
         "CON-CORE-IDENTITY",
@@ -12099,7 +12172,6 @@
       ],
       "components": [
         "CMP-CAVETTO-SPIDERMONKEY",
-        "CMP-DESKTOP-WORKSPACE",
         "CMP-HOST-RENDERER",
         "CMP-MOTION-ENGINE",
         "CMP-PLATFORM-NATIVE",
@@ -12219,7 +12291,6 @@
       "contracts": [],
       "components": [
         "CMP-CI-TOOLS",
-        "CMP-DESKTOP-WORKSPACE",
         "CMP-PLATFORM-NATIVE",
         "CMP-UIK-COMPONENTS"
       ],
@@ -12845,7 +12916,6 @@
       "contracts": [],
       "components": [
         "CMP-CI-TOOLS",
-        "CMP-DESKTOP-WORKSPACE",
         "CMP-PLATFORM-NATIVE"
       ],
       "paths": [

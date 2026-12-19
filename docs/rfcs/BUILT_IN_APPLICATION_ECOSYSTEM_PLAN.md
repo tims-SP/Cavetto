@@ -7,18 +7,21 @@ The broader architecture remains a proposal. The [Rust Reading desk](../product/
 
 ## Implementation guide
 
-[Desktop](../product/features/FTR-ECO-002-desktop-workspace.md)（[`crates/cavetto-desktop-host`](../../crates/cavetto-desktop-host/README.md)）目前以**明确过渡形态**在 Linux GPUI 窗口中运行内置 Rust 原生视图（含尚未迁入 TSX 端的照片、视频与电子书模块）；**后续上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再以 Rust 直连 GPUI 扩展新的上层应用界面。The Host maintains private application directories separately from the user-selected library. The sidebar, tabs and pinned Board are bundled layouts. The following table maps implemented entry points to their current limits. Section 5 describes the wider product goals.
+[Foundation workspace](../product/features/FTR-ECO-002-foundation-workspace.md)（[`crates/cavetto-foundation-host`](../../crates/cavetto-foundation-host/README.md)）承载全部上层应用：SolidJS/TSX 经 SpiderMonkey + Scene/Host 渲染，L2/Host crates 提供存储、WebDAV、图片/元数据、电子书解析、视频会话、Feed 与 Home 状态能力。过渡性 Rust/GPUI 桌面宿主与 `apps/desktop/tests` 已删除，上层不再新增 Rust/GPUI 视图。
 
 | Application | Current entry point and behavior | Limit to keep visible |
 |---|---|---|
-| Feed Reader | [Feeds](../../crates/cavetto-desktop-host/FEEDS.md) imports RSS, Atom and JSON Feed from the library or public HTTPS and caches reading state | A summary can be shorter than the full article |
-| Staging Board | [Board](../../crates/cavetto-desktop-host/src/board.rs) handles text, local file references, optional visible clipboard capture and explicit text export or merge | Portable text files do not confer access to local files on another device |
-| File Manager | [Files](../../crates/cavetto-desktop-host/FILES.md) supports local file operations and a configured WebDAV collection | WebDAV credentials come from the desktop process environment. Other remote providers remain future work |
-| Image Library | [Images](../../crates/cavetto-desktop-host/LIBRARIES.md) organizes local files, previews edits and exports a new PNG | Export covers the first frame and omits original metadata |
-| Video Player | [Video](../../crates/cavetto-desktop-host/VIDEO.md) controls mpv, local playlists, playback progress and subtitles | Playback uses a separate window. Cast requires additional software and compatible hardware |
-| E-book Reader | [Books](../../crates/cavetto-desktop-host/LIBRARIES.md) reads local text, Markdown, HTML and unencrypted text EPUB publications | This path omits publisher scripts, DRM and fixed layouts |
+| Feed Reader | [Feed host](../../crates/cavetto-host-feeds/src/lib.rs) + [TSX](../../apps/foundation/feed-reader.tsx) imports RSS, Atom and JSON Feed from the library or public HTTPS and caches reading state | A summary can be shorter than the full article |
+| Staging Board | [TSX](../../apps/foundation/staging-board.tsx) + Foundation Host reference board for collected articles | Portable text files do not confer access to local files on another device |
+| File Manager | [File host](../../crates/cavetto-host-files/src/lib.rs) + [TSX](../../apps/foundation/file-manager.tsx) handles local exports and conflicts | Remote WebDAV accounts remain optional platform adapters |
+| Image Library | [Image host](../../crates/cavetto-host-images/src/lib.rs) + [TSX](../../apps/foundation/images.tsx) organizes library images, edits and exports PNG | Export is create-only and omits original metadata |
+| Video Player | [Video host](../../crates/cavetto-host-video/src/lib.rs) + [TSX](../../apps/foundation/video.tsx) validates playlist, playback position and subtitles | Real mpv/hardware playback is a platform verification item |
+| E-book Reader | [Books host](../../crates/cavetto-host-books/src/lib.rs) + [TSX](../../apps/foundation/books.tsx) parses text/Markdown/HTML/EPUB and manages bookmarks/excerpts | Publisher scripts, DRM and fixed layouts are omitted |
+| Home | [Home host](../../crates/cavetto-host-home/src/lib.rs) + [TSX](../../apps/foundation/home.tsx) manages layout placements, previous-layout recovery and reset | Add/reorder/resize/hide/remove only over built-in News/Files providers |
 
-The [Reading desk example](../product/features/FTR-ECO-001-reading-desk.md) is a separate three-app workflow with local RSS and local file output. It tests the shared [Core](../../crates/cavetto-core/README.md) and independent Scene roots. Desktop modules, optional remote services and hardware each require their own verification.
+> **存储边界（强制）**：表中应用的业务状态统一由 Provider 在 App Sandbox `business/` 持久化，可再生缓存使用 `cache/`，小型设置走 `storage.app`，用户文件留在 `Cavetto Home`，开发证据走独立 `cavetto-evidence-store`。应用 UI、桌面过渡实现和 Web 适配器不得新建平行数据库/缓存接口或把私有业务状态写入用户 Home；详见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](../ARCHITECTURE_CLEANUP_PLAN.zh-CN.md) §4.5。
+
+The [Reading desk example](../product/features/FTR-ECO-001-reading-desk.md) remains a minimal three-app Rust workflow with local RSS and file output. Optional remote services and hardware require their own platform verification.
 
 For the [SpiderMonkey workflow](../product/features/FTR-ECO-003-article-save.md), run `npm run dev` after installing dependencies. The bundled Reader imports local RSS or Atom. Files owns the destination picker, write, cancellation and verified receipt. The [Dev CLI workflow](../../tools/e2e/run-foundation-cli.py) exercises the shared window on a selected target.
 

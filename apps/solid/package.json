@@ -5,7 +5,17 @@
     "layer": "app",
     "owner_domain": "DOM-FRM",
     "component": "CMP-SOLID-ADAPTER",
-    "role": "Solid 2 通用渲染器示例应用"
+    "role": "Solid 2 通用渲染器示例应用",
+    "specs": [
+      "docs/specs/scene-and-host.md"
+    ],
+    "contracts": [
+      "CTR-HOST-CONTRACT-0.1",
+      "CTR-SPIDERMONKEY-RUNTIME"
+    ],
+    "concepts": [
+      "CON-SOLID-RENDERER"
+    ]
   },
   "version": "0.1.0",
   "type": "module"

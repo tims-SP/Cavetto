@@ -1,0 +1,7 @@
+Node.js Best Practices
+https://github.com/goldbergyoni/nodebestpractices
+https://github.com/goldbergyoni/nodebestpractices/blob/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/README.md
+Revision: dc3d60c29d5483d9ea99cf261bbd6203516a2ba7
+License: CC BY-SA 4.0
+英文正文及 sections 文本章节；不含翻译及二进制素材。
+上游原文件按字节保留。

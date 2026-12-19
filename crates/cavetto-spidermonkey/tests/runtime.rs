@@ -507,3 +507,15 @@ fn sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness() -> Result
     Ok(())
 }
 
+#[test]
+fn engine_initialization_does_not_consume_the_turn_budget() -> Result<(), String> {
+    let root = tempfile::tempdir().unwrap();
+    let core = Runtime::new(root.path().into(), Duration::from_millis(250))?;
+    assert_eq!(core.eval_isolated("1 + 2".into())?, "3");
+    assert!(core
+        .eval_isolated("while (true) {}".into())
+        .unwrap_err()
+        .contains("budget"));
+    Ok(())
+}
+

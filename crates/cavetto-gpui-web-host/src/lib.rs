@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-WASI-WORKER, CTR-SPIDERMONKEY-RUNTIME)
 //! Browser WASM host runtime (`gpui_web` single-threaded Stable Rust + `cavetto-gpui-host-renderer`).
 //! Compiles to `cdylib` (`wasm32-unknown-unknown`) for Chrome WebGL2/WebGPU `<canvas>` rendering,
 //! bidirectional real Pointer/Keyboard dispatch, GPUI prepaint bounds capture, and GCP 0.1 telemetry.

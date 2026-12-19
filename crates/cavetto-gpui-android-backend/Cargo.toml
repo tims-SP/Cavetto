@@ -10,10 +10,13 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-MOBILE"
 role = "Zed GPUI v1.30.2 的 Android 平台后端适配"
 
+specs = ["docs/specs/gpui-backend.md"]
+contracts = ["CTR-MATRIX-SPEC-V1", "CTR-UI-BACKEND-ARCH"]
+concepts = ["CON-ANDROID-GPUI"]
 [lib]
 doctest = false
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
 anyhow = "1.0.86"
 futures = "0.3"
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
@@ -23,8 +26,6 @@ parking_lot = "0.12.1"
 raw-window-handle = "0.6"
 serde_json = "1"
 uuid = { version = "1.1", features = ["v5"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu" }
 ndk = "0.9"

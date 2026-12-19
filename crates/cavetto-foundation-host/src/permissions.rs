@@ -25,8 +25,9 @@ fn provider(name: &str) -> Bundle {
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
             if (message.type === "state") {
-                if (role !== "file-manager" && ["task", "receipt", "picker", "files"]
-                        .some(field => field in message.value))
+                if (role !== "file-manager" && (["task", "picker", "files"]
+                        .some(field => field in message.value) ||
+                        (["reader", "board", "shell"].includes(role) && "receipt" in message.value)))
                     throw Error("Files state leaked to " + role);
                 return "null";
             }
@@ -125,6 +126,12 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     );
     assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
+    assert!(!root.join("board.json").exists());
+    assert!(app
+        .core
+        .data_dir(&app.subjects[BOARD])?
+        .join("board.json")
+        .is_file());
     send(&mut app, &mut core, SHELL, json!({"action":"reader"}))?;
     send(&mut app, &mut core, SHELL, json!({"action":"files"}))?;
     assert_eq!(
@@ -190,6 +197,11 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
         assert!(storage::files(&root).unwrap().is_empty());
         assert!(!root.join("last-save.json").exists());
+        assert!(!app
+            .core
+            .data_dir(&app.subjects[FILES])?
+            .join("last-save.json")
+            .exists());
         previous = Some(id);
     }
     send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
@@ -385,3 +397,177 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     Ok(())
 }
 
+
+#[test]
+fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let root = dir.path().join("library");
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+        .save(root.join("sample.png"))
+        .map_err(|e| e.to_string())?;
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255]))
+        .save(root.join("sample2.png"))
+        .map_err(|e| e.to_string())?;
+    fs::write(root.join("notes.txt"), "First passage.\n\nSecond passage.\n")
+        .map_err(|e| e.to_string())?;
+    fs::write(root.join("notes2.txt"), "Another book.\n").map_err(|e| e.to_string())?;
+    fs::write(root.join("clip.mp4"), b"not-a-real-video").map_err(|e| e.to_string())?;
+    fs::write(root.join("clip2.mp4"), b"second clip").map_err(|e| e.to_string())?;
+
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources {
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: articles.clone(),
+    };
+    let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut core, sources(), root.clone())?;
+
+    assert_eq!(
+        send(&mut app, &mut core, SHELL, json!({"action":"home_add","provider":"news"}))
+            .unwrap_err(),
+        "operation denied for this provider or task state"
+    );
+    assert_eq!(
+        send(&mut app, &mut core, READER, json!({"action":"images_import","path":"sample.png"}))
+            .unwrap_err(),
+        "operation denied for this provider or task state"
+    );
+    let home_before = app.home.payload()["placements"].clone();
+    let home_count = home_before.as_array().map(Vec::len).unwrap_or(0);
+
+    send(&mut app, &mut core, SHELL, json!({"action":"home"}))?;
+    assert_eq!(
+        send(&mut app, &mut core, HOME, json!({"action":"images_import","path":"sample.png"}))
+            .unwrap_err(),
+        "operation denied for this provider or task state"
+    );
+    send(&mut app, &mut core, HOME, json!({"action":"home_add","provider":"news"}))?;
+    send(&mut app, &mut core, HOME, json!({"action":"home_add","provider":"files"}))?;
+    let home = app.home.payload();
+    assert_eq!(home["placements"].as_array().map(Vec::len), Some(home_count + 2));
+    let new_id = home["placements"][home_count + 1]["id"].as_u64().ok_or("home placement missing")?;
+    send(&mut app, &mut core, HOME, json!({"action":"home_edit","edit":"earlier","id":new_id}))?;
+    send(&mut app, &mut core, HOME, json!({"action":"home_edit","edit":"hide","id":new_id}))?;
+    assert_eq!(app.home.payload()["placements"][home_count]["hidden"], true);
+    send(&mut app, &mut core, HOME, json!({"action":"home_add","provider":"unknown"}))
+        .expect_err("unknown provider rejected");
+
+    send(&mut app, &mut core, SHELL, json!({"action":"images"}))?;
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_import","path":"sample.png"}))?;
+    let image_payload = app.images.payload(&root);
+    let image_id = image_payload["selected"].as_str().ok_or("image not selected")?.to_string();
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":image_id,"edit":"rotate"}))?;
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":image_id,"edit":"favorite"}))?;
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":image_id,"tag":"trip"}))?;
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_export","id":image_id}))?;
+    let home_root = app.core.home_root().to_path_buf();
+    let exported = home_root.join(format!("Documents/images/image-{image_id}.png"));
+    assert!(exported.is_file());
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_export","id":image_id}))?;
+    assert_eq!(app.images.payload(&root)["receipt"]["status"], "conflict");
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_import","path":"sample2.png"}))?;
+    let second_image = app.images.payload(&root)["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] != image_id))
+        .and_then(|item| item["id"].as_str())
+        .ok_or("second image missing")?
+        .to_string();
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_select","id":second_image}))?;
+    assert_eq!(app.images.payload(&root)["selected"], second_image.as_str());
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":second_image,"edit":"bogus"}))
+        .expect_err("invalid image edit rejected");
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":second_image,"tag":"x".repeat(33)}))
+        .expect_err("overlong image tag rejected");
+    send(&mut app, &mut core, IMAGES, json!({"action":"images_remove","id":second_image}))?;
+    assert_eq!(app.images.payload(&root)["items"].as_array().map(Vec::len), Some(1));
+    let cache_dir = app.core.app_cache_dir("images").map_err(|e| e.to_string())?;
+    assert!(fs::read_dir(&cache_dir).unwrap().next().is_some());
+
+    send(&mut app, &mut core, SHELL, json!({"action":"books"}))?;
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_import","path":"notes.txt"}))?;
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_page","delta":1}))?;
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_bookmark"}))?;
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_excerpt"}))?;
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":0}))?;
+    let book_business = app.core.data_dir(&app.subjects[BOOKS]).map_err(|e| e.to_string())?;
+    let book_payload = app.books.payload(&root, &book_business);
+    let book_file = book_payload["receipt"]["file"].as_str().ok_or("book export missing")?.to_string();
+    assert_eq!(book_payload["receipt"]["status"], "saved");
+    assert!(home_root.join(&book_file).is_file());
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":0}))?;
+    assert_eq!(
+        app.books.payload(&root, &book_business)["receipt"]["status"],
+        "conflict"
+    );
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":99}))
+        .expect_err("missing excerpt rejected");
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_import","path":"notes2.txt"}))?;
+    let second_book = app.books.payload(&root, &book_business)["shelf"]
+        .as_array()
+        .and_then(|shelf| shelf.iter().find(|book| book["id"] != app.books.payload(&root, &book_business)["current"]))
+        .and_then(|book| book["id"].as_str())
+        .ok_or("second book missing")?
+        .to_string();
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_select","id":second_book}))?;
+    send(&mut app, &mut core, BOOKS, json!({"action":"books_remove","id":second_book}))?;
+    assert_eq!(app.books.payload(&root, &book_business)["shelf"].as_array().map(Vec::len), Some(1));
+
+    send(&mut app, &mut core, SHELL, json!({"action":"video"}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_import","path":"notes2.txt"}))
+        .expect_err("unsupported video extension rejected");
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_import","path":"clip.mp4"}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_import","path":"clip2.mp4"}))?;
+    let first_video = app.videos.payload(&root)["current"].as_str().ok_or("video not selected")?.to_string();
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_select","id":first_video}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_next"}))?;
+    let second_video = app.videos.payload(&root)["current"].as_str().ok_or("next video missing")?.to_string();
+    assert_ne!(first_video, second_video);
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_play"}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_pause"}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_previous"}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_seek","position":12.5}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_seek","position":-1}))
+        .expect_err("negative seek rejected");
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_subtitle","text":"1\n00:00:01,000 --> 00:00:02,000\nHello\n"}))?;
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_remove","id":second_video}))?;
+    assert_eq!(app.videos.payload(&root)["subtitle_loaded"], true);
+    assert_eq!(app.videos.payload(&root)["playlist"].as_array().map(Vec::len), Some(1));
+
+    let cleaned = app.cleanup_storage("app_caches", Some("images"))?;
+    assert!(cleaned["reclaimed_files"].as_u64().unwrap_or(0) >= 1);
+    assert!(fs::read_dir(&cache_dir).unwrap().next().is_none());
+
+    let image_business = app.core.data_dir(&app.subjects[IMAGES]).map_err(|e| e.to_string())?;
+    let image_file = image_business.join("images").join(format!("{image_id}.bin"));
+    assert!(image_file.is_file());
+    app.close(&mut core);
+
+    let mut restored = Workspace::start(&mut core, sources(), root.clone())?;
+    assert_eq!(restored.home.payload()["placements"].as_array().map(Vec::len), Some(home_count + 2));
+    let restored_images = restored.images.payload(&root);
+    assert_eq!(restored_images["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(restored_images["items"][0]["favorite"], true);
+    assert_eq!(restored_images["items"][0]["tags"], json!(["trip"]));
+    let restored_business = restored.core.data_dir(&restored.subjects[IMAGES]).map_err(|e| e.to_string())?;
+    assert_eq!(restored_business, image_business);
+    let restored_books_business = restored.core.data_dir(&restored.subjects[BOOKS]).map_err(|e| e.to_string())?;
+    assert_eq!(restored.books.payload(&root, &restored_books_business)["excerpts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(restored.videos.payload(&root)["position"], 12.5);
+    assert!(exported.is_file());
+    send(&mut restored, &mut core, SHELL, json!({"action":"home"}))?;
+    send(&mut restored, &mut core, HOME, json!({"action":"home_reset"}))?;
+    assert_eq!(restored.home.payload()["placements"].as_array().map(Vec::len), Some(home_count));
+    let retained = restored.uninstall_app("images", "retain")?;
+    assert_eq!(retained["sandbox_retained"], true);
+    assert!(image_file.is_file());
+    restored.close(&mut core);
+
+    let mut deleted = Workspace::start(&mut core, sources(), root)?;
+    let deleted_receipt = deleted.uninstall_app("images", "delete")?;
+    assert_eq!(deleted_receipt["sandbox_retained"], false);
+    assert!(!image_file.exists());
+    deleted.close(&mut core);
+    Ok(())
+}

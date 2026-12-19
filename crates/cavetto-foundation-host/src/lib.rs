@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md, docs/product/features/FTR-ECO-003-article-save.md (CON-FOUNDATION-SLICE, CON-CORE-IDENTITY, CTR-APP-ECOSYSTEM-ARCH)
 //! Unified Foundation Host orchestrating multi-app isolation, inter-app Exchange,
 //! Replaceable Shell/Skin Presentation (multi-root surfaces), Package identity, and
 //! Export Tasks directly through `cavetto_core::Core`.
@@ -10,9 +11,11 @@ use cavetto_core::{
     tasks::{SaveError, Status, TaskId},
     Core, Subject,
 };
+mod providers;
 mod storage;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
+use providers::{BooksState, HomeState, ImagesState, VideosState};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -27,7 +30,23 @@ const SHELL: usize = 0;
 const READER: usize = 1;
 const BOARD: usize = 2;
 const FILES: usize = 3;
-const APPS: [&str; 4] = ["shell", "feed-reader", "staging-board", "file-manager"];
+const HOME: usize = 4;
+const IMAGES: usize = 5;
+const BOOKS: usize = 6;
+const VIDEO: usize = 7;
+const APPS: [&str; 8] = [
+    "shell",
+    "feed-reader",
+    "staging-board",
+    "file-manager",
+    "home",
+    "images",
+    "books",
+    "video",
+];
+const SELECTED: [&str; 8] = [
+    "", "reader", "board", "files", "home", "images", "books", "video",
+];
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -64,7 +83,7 @@ impl Sources {
         self
     }
 
-    pub fn from_embedded(packages: [(&[u8], &[u8]); 4], feed: &[u8]) -> Result<Self, String> {
+    pub fn from_embedded(packages: [(&[u8], &[u8]); 8], feed: &[u8]) -> Result<Self, String> {
         let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string());
         let mut bundles = Vec::new();
         for (name, (manifest, source)) in APPS.into_iter().zip(packages) {
@@ -162,6 +181,10 @@ enum Action {
     Reader,
     Board,
     Files,
+    Home,
+    Images,
+    Books,
+    Video,
     SwitchSkin {
         #[serde(default)]
         skin: Option<String>,
@@ -182,6 +205,71 @@ enum Action {
     Documents,
     Archive,
     CleanupCaches,
+    HomeAdd {
+        provider: String,
+    },
+    HomeEdit {
+        edit: String,
+        #[serde(default)]
+        id: Option<u32>,
+    },
+    HomeReset,
+    ImagesImport {
+        path: String,
+    },
+    ImagesSelect {
+        id: String,
+    },
+    ImagesEdit {
+        id: String,
+        edit: String,
+    },
+    ImagesTag {
+        id: String,
+        tag: String,
+    },
+    ImagesExport {
+        id: String,
+    },
+    ImagesRemove {
+        id: String,
+    },
+    BooksImport {
+        path: String,
+    },
+    BooksSelect {
+        id: String,
+    },
+    BooksPage {
+        delta: i32,
+    },
+    BooksBookmark,
+    BooksExcerpt,
+    BooksExport {
+        index: usize,
+    },
+    BooksRemove {
+        id: String,
+    },
+    VideoImport {
+        path: String,
+    },
+    VideoSelect {
+        id: String,
+    },
+    VideoPlay,
+    VideoPause,
+    VideoSeek {
+        position: f64,
+    },
+    VideoNext,
+    VideoPrevious,
+    VideoSubtitle {
+        text: String,
+    },
+    VideoRemove {
+        id: String,
+    },
 }
 
 // A picker is an outstanding offer to one Files generation. No article
@@ -275,26 +363,24 @@ struct LastSave {
     result: Option<Receipt>,
 }
 
-fn write_last_save(root: &Path, entry: &LastSave) -> Result<(), String> {
+fn write_last_save(state_dir: &Path, entry: &LastSave) -> Result<(), String> {
     let bytes = serde_json::to_vec(entry).map_err(|e| e.to_string())?;
-    let path = root.join("last-save.json");
-    let tmp = root.join(format!(".last-save-{}.tmp", std::process::id()));
-    fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })
+    storage::write_private(&state_dir.join("last-save.json"), &bytes).map_err(|e| e.to_string())
 }
 
-fn remove_last_save(root: &Path) {
-    let _ = fs::remove_file(root.join("last-save.json"));
+fn remove_last_save(state_dir: &Path) -> Result<(), String> {
+    match fs::remove_file(state_dir.join("last-save.json")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 pub struct Workspace {
     core: Core,
-    targets: [Target; 4],
-    subjects: [Subject; 4],
-    mounts: [MountId; 4],
+    targets: [Target; 8],
+    subjects: [Subject; 8],
+    mounts: [MountId; 8],
     shell_bundles: BTreeMap<String, Bundle>,
     active_shell_app: String,
     resources: Vec<ResourceRef>,
@@ -308,6 +394,10 @@ pub struct Workspace {
     last_task_rev: u64,
     receipt: Option<Receipt>,
     status: String,
+    home: HomeState,
+    images: ImagesState,
+    books: BooksState,
+    videos: VideosState,
     scene: Scene,
 }
 
@@ -320,18 +410,19 @@ fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result
 }
 
 fn reconcile_startup_receipt(
-    root: &Path,
+    home_root: &Path,
+    files_state_dir: &Path,
     core: &mut Core,
     files_sub: &Subject,
 ) -> Result<(Option<Receipt>, String), String> {
     let mut receipt = None;
     let mut status = "Ready".to_string();
-    let last_save: Option<LastSave> = read_private(&root.join("last-save.json"))?;
+    let last_save: Option<LastSave> = read_private(&files_state_dir.join("last-save.json"))?;
     if let Some(last) = last_save {
         if let Some(saved_receipt) = last.result {
             receipt = Some(saved_receipt);
         } else {
-            let target = root.join(&last.file);
+            let target = home_root.join(&last.file);
             let matched = fs::read(&target)
                 .ok()
                 .filter(|bytes| sha256_hex(bytes) == last.sha256);
@@ -362,14 +453,17 @@ fn reconcile_startup_receipt(
     Ok((receipt, status))
 }
 
-#[expect(clippy::type_complexity, reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch")]
+#[expect(
+    clippy::type_complexity,
+    reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch"
+)]
 fn setup_core_generation(
     core: &mut Core,
     runtime: &mut Runtime,
-    targets: &mut [Target; 4],
+    targets: &mut [Target; 8],
     shell_bundles: &BTreeMap<String, Bundle>,
     articles: &mut [Article],
-) -> Result<([Subject; 4], [MountId; 4], Vec<ResourceRef>, String), String> {
+) -> Result<([Subject; 8], [MountId; 8], Vec<ResourceRef>, String), String> {
     let collect = Feature::new(Operation::Collect, 1);
     let save = Feature::new(Operation::Save, 1);
     let shell_sub = activate_core_app(
@@ -378,7 +472,12 @@ fn setup_core_generation(
         "shell:foundation",
         Vec::new(),
         vec![
-            Dependency::new("staging-board", collect, Requirement::Optional, Phase::OnDemand),
+            Dependency::new(
+                "staging-board",
+                collect,
+                Requirement::Optional,
+                Phase::OnDemand,
+            ),
             Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand),
         ],
         Vec::new(),
@@ -417,10 +516,56 @@ fn setup_core_generation(
         Vec::new(),
         vec!["file.picker".into()],
     )?;
-    let mut subjects = [shell_sub, reader_sub, board_sub, files_sub];
+    let home_sub = activate_core_app(
+        core,
+        "home",
+        "home:foundation",
+        Vec::new(),
+        Vec::new(),
+        vec!["storage.app".into()],
+    )?;
+    let images_sub = activate_core_app(
+        core,
+        "images",
+        "images:foundation",
+        Vec::new(),
+        vec![Dependency::new(
+            "file-manager",
+            save,
+            Requirement::Optional,
+            Phase::OnDemand,
+        )],
+        vec!["storage.app".into(), "file.picker".into()],
+    )?;
+    let books_sub = activate_core_app(
+        core,
+        "books",
+        "books:foundation",
+        Vec::new(),
+        vec![Dependency::new(
+            "file-manager",
+            save,
+            Requirement::Optional,
+            Phase::OnDemand,
+        )],
+        vec!["storage.app".into(), "file.picker".into()],
+    )?;
+    let video_sub = activate_core_app(
+        core,
+        "video",
+        "video:foundation",
+        Vec::new(),
+        Vec::new(),
+        vec!["storage.app".into()],
+    )?;
+    let mut subjects = [
+        shell_sub, reader_sub, board_sub, files_sub, home_sub, images_sub, books_sub, video_sub,
+    ];
 
-    core.exchange().register(&subjects[BOARD], Operation::Collect, 1)?;
-    core.exchange().register(&subjects[FILES], Operation::Save, 1)?;
+    core.exchange()
+        .register(&subjects[BOARD], Operation::Collect, 1)?;
+    core.exchange()
+        .register(&subjects[FILES], Operation::Save, 1)?;
     let board_provider = core.resolve_dependency(&subjects[READER], Operation::Collect, 1)?;
     let files_provider = core.resolve_dependency(&board_provider, Operation::Save, 1)?;
     core.exchange()
@@ -462,7 +607,8 @@ fn setup_core_generation(
                     Vec::new(),
                     Vec::new(),
                 )?;
-                core.presentation().switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
+                core.presentation()
+                    .switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
                 let old_target = std::mem::replace(&mut targets[SHELL], cand_target);
                 let _ = runtime.close(old_target);
                 subjects[SHELL] = cand_sub;
@@ -499,7 +645,23 @@ fn setup_core_generation(
         let sc = runtime.scene(targets[FILES])?.clone();
         core.presentation().mount(&subjects[FILES], sc, true)?
     };
-    let mounts = [home_mount, reader_mount, board_mount, files_mount];
+    let extra_mounts = [HOME, IMAGES, BOOKS, VIDEO]
+        .into_iter()
+        .map(|index| -> Result<MountId, String> {
+            let sc = runtime.scene(targets[index])?.clone();
+            core.presentation().mount(&subjects[index], sc, true)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mounts = [
+        home_mount,
+        reader_mount,
+        board_mount,
+        files_mount,
+        extra_mounts[HOME - HOME],
+        extra_mounts[IMAGES - HOME],
+        extra_mounts[BOOKS - HOME],
+        extra_mounts[VIDEO - HOME],
+    ];
     Ok((subjects, mounts, resources, active_shell_app))
 }
 
@@ -516,10 +678,13 @@ impl Workspace {
     ) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         fs::create_dir_all(&system_root).map_err(|e| e.to_string())?;
-        let board: Vec<String> = read_private(&root.join("board.json"))?;
         let mut core = if root != system_root {
-            let sandbox_root = system_root.parent().unwrap_or(&system_root).join("sandboxes");
-            let spaces = StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
+            let sandbox_root = system_root
+                .parent()
+                .unwrap_or(&system_root)
+                .join("sandboxes");
+            let spaces =
+                StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
             Core::open_spaces(spaces)?
         } else {
             Core::open(&system_root)?
@@ -544,7 +709,7 @@ impl Workspace {
             for bundle in bundles {
                 live.push(runtime.activate(bundle, &[])?);
             }
-            let mut targets: [Target; 4] = live
+            let mut targets: [Target; 8] = live
                 .as_slice()
                 .try_into()
                 .map_err(|_| "missing foundation app")?;
@@ -555,9 +720,16 @@ impl Workspace {
                 &shell_bundles,
                 &mut articles,
             )?;
+            let board: Vec<String> =
+                read_private(&core.data_dir(&subjects[BOARD])?.join("board.json"))?;
+            let files_state_dir = core.data_dir(&subjects[FILES])?;
             let files_provider = core.resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
             let (receipt, status) =
-                reconcile_startup_receipt(&root, &mut core, &files_provider)?;
+                reconcile_startup_receipt(&root, &files_state_dir, &mut core, &files_provider)?;
+            let home = HomeState::load(&core.data_dir(&subjects[HOME])?)?;
+            let images = ImagesState::load(&core.data_dir(&subjects[IMAGES])?)?;
+            let books = BooksState::load(&core.data_dir(&subjects[BOOKS])?)?;
+            let videos = VideosState::load(&core.data_dir(&subjects[VIDEO])?)?;
 
             let mut app = Self {
                 core,
@@ -577,6 +749,10 @@ impl Workspace {
                 last_task_rev: 0,
                 receipt,
                 status,
+                home,
+                images,
+                books,
+                videos,
                 scene: Scene::default(),
             };
             let articles_view: Vec<_> = app.articles.iter().map(reader_article).collect();
@@ -618,11 +794,11 @@ impl Workspace {
             shell_bundles.insert(name, bundle);
         }
 
-        let staged = (|| -> Result<([Target; 4], T), String> {
+        let staged = (|| -> Result<([Target; 8], T), String> {
             for bundle in bundles {
                 live.push(runtime.activate(bundle, &[])?);
             }
-            let cand_targets: [Target; 4] = live
+            let cand_targets: [Target; 8] = live
                 .as_slice()
                 .try_into()
                 .map_err(|_| "missing foundation app")?;
@@ -648,7 +824,7 @@ impl Workspace {
         }
         let old_shell = self.active_shell_app.clone();
         self.core.close(&old_shell);
-        for app in ["feed-reader", "staging-board", "file-manager"] {
+        for app in &APPS[1..] {
             self.core.close(app);
         }
 
@@ -659,12 +835,22 @@ impl Workspace {
             &shell_bundles,
             &mut articles,
         )?;
-        let board: Vec<String> = read_private(&self.root.join("board.json"))?;
+        let board: Vec<String> =
+            read_private(&self.core.data_dir(&subjects[BOARD])?.join("board.json"))?;
+        let files_state_dir = self.core.data_dir(&subjects[FILES])?;
         let files_provider = self
             .core
             .resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
-        let (receipt, status) =
-            reconcile_startup_receipt(&self.root, &mut self.core, &files_provider)?;
+        let (receipt, status) = reconcile_startup_receipt(
+            &self.root,
+            &files_state_dir,
+            &mut self.core,
+            &files_provider,
+        )?;
+        let home = HomeState::load(&self.core.data_dir(&subjects[HOME])?)?;
+        let images = ImagesState::load(&self.core.data_dir(&subjects[IMAGES])?)?;
+        let books = BooksState::load(&self.core.data_dir(&subjects[BOOKS])?)?;
+        let videos = VideosState::load(&self.core.data_dir(&subjects[VIDEO])?)?;
 
         self.targets = cand_targets;
         self.subjects = subjects;
@@ -679,6 +865,10 @@ impl Workspace {
         self.last_task_rev = 0;
         self.receipt = receipt;
         self.status = status;
+        self.home = home;
+        self.images = images;
+        self.books = books;
+        self.videos = videos;
 
         let articles_view: Vec<_> = self.articles.iter().map(reader_article).collect();
         self.update(runtime, READER, json!({"articles":articles_view}))?;
@@ -738,7 +928,10 @@ impl Workspace {
             .presentation()
             .switch_skin(&self.subjects[SHELL], Skin::columns(), |_| Ok(()))?;
         let sc = runtime.scene(self.targets[SHELL])?.clone();
-        self.mounts[SHELL] = self.core.presentation().mount_home(&self.subjects[SHELL], sc)?;
+        self.mounts[SHELL] = self
+            .core
+            .presentation()
+            .mount_home(&self.subjects[SHELL], sc)?;
         self.status = "Recovered default layout".into();
         self.publish(runtime)
     }
@@ -756,6 +949,11 @@ impl Workspace {
         let aux = match self.active {
             READER => BOARD,
             BOARD => FILES,
+            FILES => BOARD,
+            HOME => IMAGES,
+            IMAGES => HOME,
+            BOOKS => FILES,
+            VIDEO => HOME,
             _ => BOARD,
         };
         Some(aux)
@@ -765,9 +963,11 @@ impl Workspace {
         let mut out = vec![("app-surface", self.mounts[self.active], self.active as u16)];
         if let Some(aux) = self.companion() {
             if aux != self.active {
-                let shell_has_aux = self.core.presentation_state().scene(self.mounts[SHELL]).is_ok_and(|s| {
-                    s.find_by_public_id("aux-surface").is_some()
-                });
+                let shell_has_aux = self
+                    .core
+                    .presentation_state()
+                    .scene(self.mounts[SHELL])
+                    .is_ok_and(|s| s.find_by_public_id("aux-surface").is_some());
                 if shell_has_aux {
                     out.push(("aux-surface", self.mounts[aux], aux as u16));
                 }
@@ -804,17 +1004,19 @@ impl Workspace {
                     "storage": storage_report,
                 })))
             }
+            HOME => Ok(Some(self.home.payload())),
+            IMAGES => Ok(Some(self.images.payload(&self.root))),
+            BOOKS => Ok(Some(
+                self.books
+                    .payload(&self.root, &self.core.data_dir(&self.subjects[BOOKS])?),
+            )),
+            VIDEO => Ok(Some(self.videos.payload(&self.root))),
             _ => Ok(None),
         }
     }
 
     pub fn storage_usage(&self) -> Result<Value, String> {
-        let mut report = self.core.storage_usage()?;
-        report.cavetto_home.entries.retain(|entry| {
-            entry.relative_path != "board.json" && entry.relative_path != "last-save.json"
-        });
-        report.cavetto_home.file_count = report.cavetto_home.entries.len() as u64;
-        report.cavetto_home.total_bytes = report.cavetto_home.entries.iter().map(|e| e.bytes).sum();
+        let report = self.core.storage_usage()?;
         serde_json::to_value(report).map_err(|e| e.to_string())
     }
 
@@ -840,11 +1042,7 @@ impl Workspace {
         serde_json::to_value(receipt).map_err(|e| e.to_string())
     }
 
-    pub fn export_home(
-        &self,
-        dest_dir: &str,
-        paths: Option<&[String]>,
-    ) -> Result<Value, String> {
+    pub fn export_home(&self, dest_dir: &str, paths: Option<&[String]>) -> Result<Value, String> {
         let receipt = self.core.export_home(paths, Path::new(dest_dir))?;
         serde_json::to_value(receipt).map_err(|e| e.to_string())
     }
@@ -866,7 +1064,7 @@ impl Workspace {
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
         let current_skin = self.skin();
         let shell_state = json!({
-            "selected": (["", "reader", "board", "files"][self.active]),
+            "selected": SELECTED[self.active],
             "rail": current_skin == Skin::rows(),
             "skin": current_skin.as_str(),
             "status": self.status,
@@ -890,7 +1088,10 @@ impl Workspace {
             self.update(runtime, SHELL, shell_state)?;
         } else if msgs.len() == 1 {
             let (target, payload) = msgs.remove(0);
-            let [content, chrome] = runtime.messages([(target, &payload), (self.shell(), &json!({"type":"state","value":shell_state}))]);
+            let [content, chrome] = runtime.messages([
+                (target, &payload),
+                (self.shell(), &json!({"type":"state","value":shell_state})),
+            ]);
             content?;
             chrome?;
         } else {
@@ -905,7 +1106,7 @@ impl Workspace {
             chrome?;
         }
 
-        for idx in [SHELL, READER, BOARD, FILES] {
+        for idx in [SHELL, READER, BOARD, FILES, HOME, IMAGES, BOOKS, VIDEO] {
             let sc = runtime.scene(self.targets[idx])?.clone();
             self.core
                 .presentation()
@@ -980,7 +1181,8 @@ impl Workspace {
 
     fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
         let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-        storage::write_private(&self.root.join("board.json"), &data).map_err(|e| e.to_string())?;
+        let state_dir = self.core.data_dir(&self.subjects[BOARD])?;
+        storage::write_private(&state_dir.join("board.json"), &data).map_err(|e| e.to_string())?;
         self.board = next;
         Ok(())
     }
@@ -994,7 +1196,8 @@ impl Workspace {
         if current_skin == next_skin {
             return Ok(());
         }
-        let want_app = if next_skin == Skin::deck() && self.shell_bundles.contains_key("shell-deck") {
+        let want_app = if next_skin == Skin::deck() && self.shell_bundles.contains_key("shell-deck")
+        {
             "shell-deck"
         } else {
             "shell"
@@ -1010,7 +1213,7 @@ impl Workspace {
                 let payload = json!({
                     "type": "state",
                     "value": {
-                        "selected": (["", "reader", "board", "files"][self.active]),
+                        "selected": SELECTED[self.active],
                         "rail": next_skin == Skin::rows(),
                         "skin": next_skin.as_str(),
                         "status": self.status,
@@ -1071,7 +1274,10 @@ impl Workspace {
                     Ok(())
                 },
             )?;
-            let next_home = self.core.presentation().mount_home(&shell_sub, home_scene)?;
+            let next_home = self
+                .core
+                .presentation()
+                .mount_home(&shell_sub, home_scene)?;
             self.mounts[SHELL] = next_home;
             let _ = home_mount;
             self.status = format!("Skin · {}", next_skin.as_str());
@@ -1095,14 +1301,19 @@ impl Workspace {
                 };
                 self.switch_skin_with_probe(runtime, target_skin)?;
             }
-            (SHELL, nav @ (Reader | Board | Files)) => {
+            (SHELL, nav @ (Reader | Board | Files | Home | Images | Books | Video)) => {
                 if self.picker.is_some() {
                     self.cancel();
                 }
                 self.active = match nav {
                     Reader => READER,
                     Board => BOARD,
-                    _ => FILES,
+                    Files => FILES,
+                    Home => HOME,
+                    Images => IMAGES,
+                    Books => BOOKS,
+                    Video => VIDEO,
+                    _ => READER,
                 };
             }
             (READER, Collect { id }) => {
@@ -1154,11 +1365,9 @@ impl Workspace {
                     .exchange()
                     .delegate_save(&self.subjects[READER], &lease, &files_provider)
                     .and_then(|()| {
-                        self.core.exchange().request_save(
-                            &board_provider,
-                            &files_provider,
-                            &lease,
-                        )
+                        self.core
+                            .exchange()
+                            .request_save(&board_provider, &files_provider, &lease)
                     });
                 match req {
                     Ok(request) => {
@@ -1246,8 +1455,9 @@ impl Workspace {
                         return Ok(());
                     }
                 };
+                let files_state_dir = self.core.data_dir(&self.subjects[FILES])?;
                 write_last_save(
-                    &self.root,
+                    &files_state_dir,
                     &LastSave {
                         file: rel_file.clone(),
                         sha256: expected_sha,
@@ -1259,6 +1469,139 @@ impl Workspace {
                 self.snapshot = Some(task_to_json(&snap));
                 self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
+            }
+            (HOME, HomeAdd { provider }) => {
+                let dir = self.core.data_dir(&self.subjects[HOME])?;
+                self.home.add(&dir, &provider)?;
+                self.status = format!("Home · {}", self.home.status);
+            }
+            (HOME, HomeEdit { edit, id }) => {
+                let dir = self.core.data_dir(&self.subjects[HOME])?;
+                self.home.edit(&dir, &edit, id)?;
+                self.status = format!("Home · {}", self.home.status);
+            }
+            (HOME, HomeReset) => {
+                let dir = self.core.data_dir(&self.subjects[HOME])?;
+                self.home.reset(&dir)?;
+                self.status = format!("Home · {}", self.home.status);
+            }
+            (IMAGES, ImagesImport { path }) => {
+                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let cache = self.core.app_cache_dir("images")?;
+                let root = self.root.clone();
+                self.images.import(&business, &cache, &root, &path)?;
+                self.status = format!("Images · {}", self.images.status);
+            }
+            (IMAGES, ImagesSelect { id }) => {
+                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                self.images.select(&business, &id)?;
+                self.status = format!("Images · {}", self.images.status);
+            }
+            (IMAGES, ImagesEdit { id, edit }) => {
+                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let cache = self.core.app_cache_dir("images")?;
+                self.images.edit(&business, &cache, &id, &edit)?;
+                self.status = format!("Images · {}", self.images.status);
+            }
+            (IMAGES, ImagesTag { id, tag }) => {
+                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                self.images.tag(&business, &id, &tag)?;
+                self.status = format!("Images · {}", self.images.status);
+            }
+            (IMAGES, ImagesExport { id }) => {
+                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                self.images.export(&self.core, &business, &id)?;
+                self.status = format!("Images · {}", self.images.status);
+            }
+            (IMAGES, ImagesRemove { id }) => {
+                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                self.images.remove(&business, &id)?;
+                self.status = format!("Images · {}", self.images.status);
+            }
+            (BOOKS, BooksImport { path }) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let root = self.root.clone();
+                self.books.import(&business, &root, &path)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (BOOKS, BooksSelect { id }) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                self.books.select(&business, &id)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (BOOKS, BooksPage { delta }) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                self.books.page(&business, delta)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (BOOKS, BooksBookmark) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                self.books.bookmark(&business)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (BOOKS, BooksExcerpt) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                self.books.excerpt(&business)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (BOOKS, BooksExport { index }) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                self.books.export(&self.core, &business, index)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (BOOKS, BooksRemove { id }) => {
+                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                self.books.remove(&business, &id)?;
+                self.status = format!("Books · {}", self.books.status);
+            }
+            (VIDEO, VideoImport { path }) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let root = self.root.clone();
+                self.videos.import(&business, &root, &path)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoSelect { id }) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                self.videos.select(&business, &id)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoPlay) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let root = self.root.clone();
+                self.videos.play(&business, &root)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoPause) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let root = self.root.clone();
+                self.videos.pause(&business, &root)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoSeek { position }) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let root = self.root.clone();
+                self.videos.seek(&business, &root, position)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoNext) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                self.videos.step(&business, 1)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoPrevious) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                self.videos.step(&business, -1)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoSubtitle { text }) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                self.videos.subtitle(&business, &text)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
+            (VIDEO, VideoRemove { id }) => {
+                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                self.videos.remove(&business, &id)?;
+                self.status = format!("Video · {}", self.videos.status);
             }
             (FILES, CleanupCaches) if !self.saving() => {
                 let receipt = self.core.cleanup_storage(CleanupScope::AllCaches)?;
@@ -1285,10 +1628,7 @@ impl Workspace {
             return Ok(false);
         };
         let files_provider = self.save_provider()?;
-        let snap = self
-            .core
-            .tasks()
-            .snapshot(&files_provider, task_id)?;
+        let snap = self.core.tasks().snapshot(&files_provider, task_id)?;
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {
                 return Ok(false);
@@ -1305,22 +1645,27 @@ impl Workspace {
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status).unwrap_or(Receipt::Unknown);
+        let files_state_dir = self.core.data_dir(&self.subjects[FILES])?;
         match &receipt {
-            Receipt::Cancelled => remove_last_save(&self.root),
+            Receipt::Cancelled => remove_last_save(&files_state_dir)?,
             Receipt::Saved { file, sha256, .. } => {
-                let _ = write_last_save(
-                    &self.root,
+                write_last_save(
+                    &files_state_dir,
                     &LastSave {
                         file: file.clone(),
                         sha256: sha256.clone(),
                         result: Some(receipt.clone()),
                     },
-                );
+                )?;
             }
-            Receipt::Conflict { .. } | Receipt::Unknown | Receipt::Failed { .. } | Receipt::Recovered { .. } => {
-                if let Ok(Some(mut existing)) = read_private::<Option<LastSave>>(&self.root.join("last-save.json")) {
+            Receipt::Conflict { .. }
+            | Receipt::Unknown
+            | Receipt::Failed { .. }
+            | Receipt::Recovered { .. } => {
+                let state_file = files_state_dir.join("last-save.json");
+                if let Some(mut existing) = read_private::<Option<LastSave>>(&state_file)? {
                     existing.result = Some(receipt.clone());
-                    let _ = write_last_save(&self.root, &existing);
+                    write_last_save(&files_state_dir, &existing)?;
                 }
             }
         }

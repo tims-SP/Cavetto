@@ -21,6 +21,7 @@ interface TraceProps extends BaseProps { spans?: TraceSpan[] | undefined; }
 interface MessageProps extends BaseProps { author?: unknown; text?: unknown; }
 interface AttachmentProps extends BaseProps { label?: unknown; fileName?: unknown; onPick?: (() => unknown) | undefined; }
 
+/** UI Kit primitive for the `ScrollArea` component. */
 export function ScrollArea(props: ScrollAreaProps) {
   return (
     <scroll id={props.id} height={props.height || 240} width={props.width}>
@@ -29,6 +30,7 @@ export function ScrollArea(props: ScrollAreaProps) {
   );
 }
 
+/** UI Kit primitive for the `Sidebar` component. */
 export function Sidebar(props: SidebarProps) {
   return (
     <column id={props.id} width={props.collapsed ? 56 : props.width || 220} background={themes.dark.card} padding={8} gap={6}>
@@ -37,6 +39,7 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
+/** UI Kit primitive for the `Carousel` component. */
 export function Carousel(props: CarouselProps) {
   const items = () => props.items || [];
   const idx = () => Math.max(0, Math.min(items().length - 1, props.index ?? 0));
@@ -49,6 +52,7 @@ export function Carousel(props: CarouselProps) {
   );
 }
 
+/** UI Kit primitive for the `Resizable` component. */
 export function Resizable(props: ResizableProps) {
   return (
     <row id={props.id} gap={4}>
@@ -59,6 +63,7 @@ export function Resizable(props: ResizableProps) {
   );
 }
 
+/** UI Kit primitive for the `Table` component. */
 export function Table(props: TableProps) {
   const cols = () => props.columns || [];
   const rows = () => props.rows || [];
@@ -82,6 +87,7 @@ export function Table(props: TableProps) {
   );
 }
 
+/** UI Kit primitive for the `DataTable` component. */
 export function DataTable(props: DataTableProps) {
   const cols = () => props.columns || [];
   const rows = () => props.rows || [];
@@ -111,6 +117,7 @@ export function DataTable(props: DataTableProps) {
 
 const WEEK_DAYS = [1, 2, 3, 4, 5, 6, 7];
 
+/** UI Kit primitive for the `Calendar` component. */
 export function Calendar(props: CalendarProps) {
   return (
     <column id={props.id} gap={4} padding={8} borderColor={themes.dark.border} borderWidth={1} radius={6}>
@@ -128,6 +135,7 @@ export function Calendar(props: CalendarProps) {
   );
 }
 
+/** UI Kit primitive for the `DatePicker` component. */
 export function DatePicker(props: DatePickerProps) {
   return (
     <column id={props.id} gap={4}>
@@ -137,6 +145,7 @@ export function DatePicker(props: DatePickerProps) {
   );
 }
 
+/** UI Kit primitive for the `Pagination` component. */
 export function Pagination(props: PaginationProps) {
   const page = () => props.page ?? 1;
   return (
@@ -148,6 +157,7 @@ export function Pagination(props: PaginationProps) {
   );
 }
 
+/** UI Kit primitive for the `Chart` component. */
 export function Chart(props: ChartProps) {
   const values = () => props.values || [24, 52, 38, 76, 61];
   const cmds = createMemo(() =>
@@ -164,6 +174,7 @@ export function Chart(props: ChartProps) {
   return <custom_paint id={props.id} paintCommands={cmds()} />;
 }
 
+/** UI Kit primitive for the `Bubble` component. */
 export function Bubble(props: BubbleProps) {
   return (
     <column id={props.id} padding={10} radius={10} background={themes.dark.card}>
@@ -172,6 +183,7 @@ export function Bubble(props: BubbleProps) {
   );
 }
 
+/** UI Kit primitive for the `CodeBlock` component. */
 export function CodeBlock(props: CodeBlockProps) {
   return (
     <column id={props.id} padding={10} radius={6} background={themes.dark.background} borderColor={themes.dark.border} borderWidth={1}>
@@ -180,6 +192,7 @@ export function CodeBlock(props: CodeBlockProps) {
   );
 }
 
+/** UI Kit primitive for the `Trace` component. */
 export function Trace(props: TraceProps) {
   const spans = () => props.spans || [];
   return (
@@ -196,6 +209,7 @@ export function Trace(props: TraceProps) {
   );
 }
 
+/** UI Kit primitive for the `Message` component. */
 export function Message(props: MessageProps) {
   return (
     <column id={props.id} gap={4} padding={8}>
@@ -205,10 +219,12 @@ export function Message(props: MessageProps) {
   );
 }
 
+/** UI Kit primitive for the `MessageScroller` component. */
 export function MessageScroller(props: ScrollAreaProps) {
   return <scroll id={props.id} height={props.height || 240}>{props.children}</scroll>;
 }
 
+/** UI Kit primitive for the `Attachment` component. */
 export function Attachment(props: AttachmentProps) {
   return (
     <row id={props.id} gap={6} align="center">

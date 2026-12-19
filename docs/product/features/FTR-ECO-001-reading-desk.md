@@ -2,7 +2,7 @@
 
 A reader selects an RSS item, collects a reference on Staging Board and asks File Manager to save the article text. Three provider-owned Scenes share one [GPUI](../../specs/gpui-backend.md) window. The same application logic also runs headlessly. This is a local, trusted Rust composition. Keep the existing JavaScript application host and engine migration separate.
 
-[Desktop](../../../crates/cavetto-desktop-host/src/main.rs) is a separate Linux application. It offers six native GPUI views, a shared library and optional WebDAV support in [File Manager](../../../crates/cavetto-desktop-host/FILES.md). This feature covers only the [Foundation](../../../apps/foundation/src/lib.rs) workflow and its [GPUI example](../../../crates/cavetto-dev-host/examples/core_desktop.rs).
+The [Foundation workspace](FTR-ECO-002-foundation-workspace.md) hosts the full eight-application [SolidJS](../../specs/scene-and-host.md) suite. This feature covers only the minimal [Reading desk](../../../apps/foundation/src/lib.rs) Rust workflow and its [GPUI example](../../../crates/cavetto-dev-host/examples/core_desktop.rs).
 
 ## Run on Linux
 

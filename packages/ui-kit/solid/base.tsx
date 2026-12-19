@@ -24,6 +24,7 @@ interface SpinnerProps extends BaseProps { theme?: string; repeatCount?: number;
 interface TypographyProps extends BaseProps { variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
 interface DirectionProps extends BaseProps { dir?: "row" | "column"; }
 
+/** UI Kit primitive for the `Button` component. */
 export function Button(props: ButtonProps) {
   const recipe = createMemo(() =>
     resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
@@ -50,6 +51,7 @@ export function Button(props: ButtonProps) {
   );
 }
 
+/** UI Kit primitive for the `ButtonGroup` component. */
 export function ButtonGroup(props: BaseProps) {
   return (
     <row id={props.id} role="group" gap={2}>
@@ -58,6 +60,7 @@ export function ButtonGroup(props: BaseProps) {
   );
 }
 
+/** UI Kit primitive for the `Badge` component. */
 export function Badge(props: BadgeProps) {
   const t = createMemo(() => resolveTheme(props.theme));
   const bg = createMemo(() =>
@@ -74,6 +77,7 @@ export function Badge(props: BadgeProps) {
   );
 }
 
+/** UI Kit primitive for the `Card` component. */
 export function Card(props: CardProps) {
   const r = createMemo(() => resolveCardRecipe(props.theme));
   const t = createMemo(() => resolveTheme(props.theme));
@@ -90,6 +94,7 @@ export function Card(props: CardProps) {
   );
 }
 
+/** UI Kit primitive for the `Alert` component. */
 export function Alert(props: AlertProps) {
   const t = createMemo(() => resolveTheme(props.theme));
   const border = () => (props.variant === "destructive" ? t().destructive : t().border);
@@ -103,12 +108,14 @@ export function Alert(props: AlertProps) {
   );
 }
 
+/** UI Kit primitive for the `AspectRatio` component. */
 export function AspectRatio(props: BaseProps & { width?: number; ratio?: number }) {
   const w = () => props.width || 240;
   const h = () => Math.round(w() / (props.ratio || 16 / 9));
   return <panel id={props.id} width={w()} height={h()} clip={true}>{props.children}</panel>;
 }
 
+/** UI Kit primitive for the `Avatar` component. */
 export function Avatar(props: AvatarProps) {
   const t = createMemo(() => resolveTheme(props.theme));
   const sz = () => props.size || 36;
@@ -121,6 +128,7 @@ export function Avatar(props: AvatarProps) {
   );
 }
 
+/** UI Kit primitive for the `Breadcrumb` component. */
 export function Breadcrumb(props: BreadcrumbProps) {
   const items = () => props.items || [];
   return (
@@ -139,6 +147,7 @@ export function Breadcrumb(props: BreadcrumbProps) {
   );
 }
 
+/** UI Kit primitive for the `Empty` component. */
 export function Empty(props: EmptyProps) {
   return (
     <column id={props.id} padding={16} align="center" justify="center" gap={8}>
@@ -151,6 +160,7 @@ export function Empty(props: EmptyProps) {
   );
 }
 
+/** UI Kit primitive for the `Item` component. */
 export function Item(props: ItemProps) {
   return (
     <row id={props.id} padding={8} gap={8} onClick={props.onClick}>
@@ -159,6 +169,7 @@ export function Item(props: ItemProps) {
   );
 }
 
+/** UI Kit primitive for the `Kbd` component. */
 export function Kbd(props: BaseProps) {
   return (
     <panel id={props.id} background={themes.dark.secondary} borderColor={themes.dark.border} borderWidth={1} radius={4} padding={4}>
@@ -167,12 +178,14 @@ export function Kbd(props: BaseProps) {
   );
 }
 
+/** UI Kit primitive for the `Marker` component. */
 export function Marker(props: MarkerProps) {
   return (
     <panel id={props.id} width={8} height={8} radius={9999} background={props.color || themes.dark.accent} />
   );
 }
 
+/** UI Kit primitive for the `Progress` component. */
 export function Progress(props: ProgressProps) {
   const pct = createMemo(() => Math.max(0, Math.min(100, Number(props.value || 0))));
   return (
@@ -182,10 +195,12 @@ export function Progress(props: ProgressProps) {
   );
 }
 
+/** UI Kit primitive for the `Separator` component. */
 export function Separator(props: BaseProps) {
   return <divider id={props.id} role="separator" />;
 }
 
+/** UI Kit primitive for the `Skeleton` component. */
 export function Skeleton(props: SkeletonProps) {
   let panelRef: SceneNode | null = null;
   onSettled(() => {
@@ -218,6 +233,7 @@ export function Skeleton(props: SkeletonProps) {
   );
 }
 
+/** UI Kit primitive for the `Spinner` component. */
 export function Spinner(props: SpinnerProps) {
   const t = createMemo(() => resolveTheme(props.theme));
   let dotRef: SceneNode | null = null;
@@ -256,11 +272,13 @@ export function Spinner(props: SpinnerProps) {
 
 const TYPOGRAPHY_SIZES = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
 
+/** UI Kit primitive for the `Typography` component. */
 export function Typography(props: TypographyProps) {
   const fs = () => TYPOGRAPHY_SIZES[props.variant || "p"] || 14;
   return <label id={props.id} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
 }
 
+/** UI Kit primitive for the `Direction` component. */
 export function Direction(props: DirectionProps) {
   return <panel id={props.id} direction={props.dir || "column"}>{props.children}</panel>;
 }

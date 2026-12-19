@@ -68,6 +68,7 @@ function OverlaySurface(props: OverlaySurfaceProps) {
   );
 }
 
+/** UI Kit primitive for the `Dialog` component. */
 export function Dialog(props: DialogProps) {
   return (
     <column id={props.id ? `${props.id}-root` : undefined}>
@@ -87,10 +88,12 @@ export function Dialog(props: DialogProps) {
   );
 }
 
+/** UI Kit primitive for the `AlertDialog` component. */
 export function AlertDialog(props: DialogProps) {
   return <Dialog {...props} id={props.id || "alert-dialog"} />;
 }
 
+/** UI Kit primitive for the `Popover` component. */
 export function Popover(props: PopoverProps) {
   return (
     <column>
@@ -102,6 +105,7 @@ export function Popover(props: PopoverProps) {
   );
 }
 
+/** UI Kit primitive for the `Tooltip` component. */
 export function Tooltip(props: TooltipProps) {
   return (
     <column>
@@ -113,6 +117,7 @@ export function Tooltip(props: TooltipProps) {
   );
 }
 
+/** UI Kit primitive for the `DropdownMenu` component. */
 export function DropdownMenu(props: DropdownMenuProps) {
   const items = () => props.items || [];
   return (
@@ -134,14 +139,17 @@ export function DropdownMenu(props: DropdownMenuProps) {
   );
 }
 
+/** UI Kit primitive for the `ContextMenu` component. */
 export function ContextMenu(props: DropdownMenuProps) {
   return <DropdownMenu {...props} />;
 }
 
+/** UI Kit primitive for the `HoverCard` component. */
 export function HoverCard(props: PopoverProps) {
   return <Popover {...props} />;
 }
 
+/** UI Kit primitive for the `Sheet` component. */
 export function Sheet(props: OverlayControlProps) {
   return (
     <OverlaySurface id={props.id} scope="sheet" modal={true} open={props.open} onOpenChange={props.onOpenChange}>
@@ -150,6 +158,7 @@ export function Sheet(props: OverlayControlProps) {
   );
 }
 
+/** UI Kit primitive for the `Drawer` component. */
 export function Drawer(props: OverlayControlProps) {
   return (
     <OverlaySurface id={props.id} scope="drawer" modal={true} open={props.open} onOpenChange={props.onOpenChange}>
@@ -158,6 +167,7 @@ export function Drawer(props: OverlayControlProps) {
   );
 }
 
+/** UI Kit primitive for the `Toast` component. */
 export function Toast(props: ToastProps) {
   return (
     <Show when={props.open !== false}>

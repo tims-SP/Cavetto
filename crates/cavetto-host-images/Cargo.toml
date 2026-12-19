@@ -1,0 +1,23 @@
+[package]
+name = "cavetto-host-images"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L2-services"
+owner_domain = "DOM-CAP"
+component = "CMP-HOST-IMAGES"
+role = "受控图片元数据、解码、非破坏编辑与缩略图/预览生成能力 Provider"
+  specs = ["docs/product/features/FTR-ECO-002-foundation-workspace.md", "docs/specs/capability-and-platform.md"]
+  contracts = ["CTR-APP-ECOSYSTEM-ARCH"]
+  concepts = ["CON-FOUNDATION-SLICE"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","webp","bmp"] }
+kamadak-exif = "0.6"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+
+[lints]
+workspace = true

@@ -10,6 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-WEB"
 role = "Web WASM 独立 Release 基准宿主入口"
 
+specs = ["docs/specs/devtools-and-ci-runbook.md"]
+contracts = ["CTR-MATRIX-SPEC-V1", "CTR-BROWSER-BENCH-V1"]
+concepts = ["CON-BENCHMARK-MATRIX"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 

@@ -1,6 +1,6 @@
 # Cavetto Design Tokens (P1)
 
-- **Status:** Accepted P1 specification (authoritative token source replacing temporary [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) Slate/Blue defaults and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) hardcoded colors)
+- **Status:** Accepted P1 specification (authoritative token source implemented in [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts), re-exported via [`tokens.js`](../../packages/ui-kit/tokens.js), replacing old Slate/Blue defaults and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) hardcoded colors)
 - **Visual authority:** [Visual Language (VISUAL_LANGUAGE.md)](./VISUAL_LANGUAGE.md)
 
 ## 1. Semantic Theme Tokens
@@ -78,5 +78,5 @@
 
 ## 3. Clean-Break Implementation Mapping
 
-1. [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) is the single JS/TS realization of these tokens and must not retain old Slate/Blue hex constants.
+1. [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts) (re-exported by [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js)) is the single JS/TS realization of these tokens and must not retain old Slate/Blue hex constants.
 2. [`crates/cavetto-gpui-host-renderer/src/renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) fallback defaults (viewport background, button, input, divider, overlay border/bg, modal backdrop) align directly to the Dark Theme Architectural Graphite tokens above.

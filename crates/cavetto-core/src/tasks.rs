@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-003-article-save.md (CON-PROVIDER-TASK, FTR-ECO-003)
 //! File Manager's local save operation. Each invocation means create a new file
 //! with no overwrite. Repeat saves to a name that still exists report Conflict.
 //! Only the accepted snapshot and terminal receipt are journaled. A reconnect

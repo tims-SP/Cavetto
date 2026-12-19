@@ -1,3 +1,4 @@
+// Spec: docs/specs/scene-and-host.md, docs/specs/devtools-and-ci-runbook.md (CON-SCENE-MUTATION, CON-BENCHMARK-MATRIX, CTR-HOST-CONTRACT-0.1, CTR-GCP-0.1)
 // Shared non-DOM scene graph. Each framework uses the same host protocol.
 // The mutations can be emitted to JSI without serializing JS callback closures.
 let nextId=1, listenerSeq=1, generation=1, ops=[], root=null;

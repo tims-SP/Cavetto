@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-PRESENTATION-MOUNT, CTR-APP-ECOSYSTEM-ARCH)
 //! Trusted Host side of Surface composition. The Host supplies consent, resolves
 //! the eligible shell and hit-tests with its actual layout. Never expose this
 //! object, another root's Scene, or a synthetic input route to an application.

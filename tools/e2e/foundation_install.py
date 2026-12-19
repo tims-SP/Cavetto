@@ -43,7 +43,7 @@ class Installation:
         output = self.root / f"{tag}.cavetto"
         dist = self.root / tag
         dist.mkdir()
-        for app in ("shell", "feed-reader", "staging-board", "file-manager"):
+        for app in ("shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"):
             for ext in (".js", ".js.manifest.json"):
                 shutil.copyfile(Path("dist", app + ext), dist / (app + ext))
         # A real signed source change, visible via GPUI and Dev CLI.

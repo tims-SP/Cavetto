@@ -59,7 +59,7 @@ Gate:
 
 Depends on existing planned Host features:
 - [FTR-SCN-002](../product/features/FTR-SCN-002-cavetto-gpui-host-renderer.md): real GPUI Host Renderer;
-- [FTR-INP-001](../product/feature-catalog.md#ftr-inp-001): real GPUI-to-Hermes event bridge;
+- [FTR-INP-001](../product/feature-catalog.md#ftr-inp-001): real GPUI-to-[SpiderMonkey](../specs/runtime-and-core.md) event bridge;
 - [FTR-SCN-003](../product/feature-catalog.md#ftr-scn-003) where actual bounds/anchor geometry is required.
 
 Deliver:

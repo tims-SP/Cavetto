@@ -4,7 +4,7 @@ This is an independent research feature on the actual Cavetto Core (SpiderMonkey
 
 ## Execution handoff (Linux-first)
 
-The confirmed next-stage plan is [Linux-first Node.js API compatibility / six-target alignment](../../docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md). Begin A01–A08, then R8.2 through R13 with Linux acceptance before the consolidated six-target gate. The A01/A02 full builtin-module inventory and status ledger is [docs/NODE_API_LEDGER.md](../../docs/NODE_API_LEDGER.md), generated from Node.js v24.24.0 by `tools/node-compat/generate-api-ledger.cjs`; export-name presence is never treated as behavior compatibility. This is a planned execution change only; the existing workflow and runtime are not changed by this document.
+The confirmed next-stage plan is [Linux-first Node.js API compatibility / six-target alignment](../../docs/specs/node-compat.md). Begin A01–A08, then R8.2 through R13 with Linux acceptance before the consolidated six-target gate. The A01/A02 full builtin-module inventory and status ledger is [docs/specs/node-api-ledger.md](../../docs/specs/node-api-ledger.md), generated from Node.js v24.24.0 by `tools/node-compat/generate-api-ledger.cjs`; export-name presence is never treated as behavior compatibility. This is a planned execution change only; the existing workflow and runtime are not changed by this document.
 
 ## Stage A acceptance (A03/A06/A08)
 

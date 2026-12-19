@@ -86,6 +86,7 @@ interface NavigationMenuProps {
   onNavigate?: ((href?: string) => void) | undefined;
 }
 
+/** UI Kit primitive for the `Collapsible` component. */
 export function Collapsible(props: CollapsibleProps) {
   const [internalOpen, setInternalOpen] = createSignal(false);
   const isOpen = (): boolean => props.open ?? internalOpen();
@@ -102,6 +103,7 @@ export function Collapsible(props: CollapsibleProps) {
   );
 }
 
+/** UI Kit primitive for the `Accordion` component. */
 export function Accordion(props: AccordionProps) {
   const items = () => props.items || [];
   const [openKey, setOpenKey] = createSignal(props.defaultValue || null);
@@ -122,6 +124,7 @@ export function Accordion(props: AccordionProps) {
   );
 }
 
+/** UI Kit primitive for the `Tabs` component. */
 export function Tabs(props: TabsProps) {
   const items = () => props.items || [];
   const active = () => props.value ?? items()[0]?.value;
@@ -146,6 +149,7 @@ export function Tabs(props: TabsProps) {
   );
 }
 
+/** UI Kit primitive for the `Select` component. */
 export function Select(props: SelectProps) {
   const [open, setOpen] = createSignal(false);
   const options = () => props.options || [];
@@ -172,6 +176,7 @@ export function Select(props: SelectProps) {
   );
 }
 
+/** UI Kit primitive for the `Combobox` component. */
 export function Combobox(props: SelectProps) {
   const [query, setQuery] = createSignal("");
   const filtered = createMemo(() => {
@@ -186,6 +191,7 @@ export function Combobox(props: SelectProps) {
   );
 }
 
+/** UI Kit primitive for the `Command` component. */
 export function Command(props: CommandProps) {
   const [search, setSearch] = createSignal("");
   const items = createMemo(() => {
@@ -206,6 +212,7 @@ export function Command(props: CommandProps) {
   );
 }
 
+/** UI Kit primitive for the `Menubar` component. */
 export function Menubar(props: MenubarProps) {
   const menus = () => props.menus || [];
   return (
@@ -217,6 +224,7 @@ export function Menubar(props: MenubarProps) {
   );
 }
 
+/** UI Kit primitive for the `NavigationMenu` component. */
 export function NavigationMenu(props: NavigationMenuProps) {
   const items = () => props.items || [];
   return (

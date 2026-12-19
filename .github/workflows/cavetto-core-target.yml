@@ -230,22 +230,8 @@ jobs:
           FONTCONFIG_FILE="$fonts" cargo test --locked -p cavetto-dev-host --test responsiveness \
             input_and_scroll_during_real_js_stalls -- --ignored --nocapture --test-threads=1 | grep 'IR01/02 JS interval' | tee target/reports/overlap.txt
           test "$(wc -l < target/reports/overlap.txt)" -eq 2
-          sudo apt-get install -y --no-install-recommends mpv ffmpeg
-          cargo build --locked -p cavetto-desktop
-          cargo test --locked -p cavetto-desktop
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          for flow in workspace home inspect_desktop files libraries video; do
-            args=()
-            if [[ "$flow" == workspace ]]; then args+=(--capture target/reports/workspace.png); fi
-            echo "Starting $flow" | tee -a target/reports/workspace.txt
-            timeout --kill-after=10s 300s python -B "apps/desktop/tests/$flow.py" target/debug/cavetto-desktop "${args[@]}"
-            echo "Passed $flow" | tee -a target/reports/workspace.txt
-          done
       - name: Package the accepted development build
-        run: |
-          options=()
-          if [[ "$TARGET_NAME" == linux ]]; then options+=(--with-workspace); fi
-          python tools/package_core.py "$TARGET_NAME" "${options[@]}"
+        run: python tools/package_core.py "$TARGET_NAME"
       - uses: actions/upload-artifact@v4
         with:
           name: development-${{ inputs.target }}-${{ github.sha }}
