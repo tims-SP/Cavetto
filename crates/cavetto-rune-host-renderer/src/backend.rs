@@ -178,6 +178,9 @@ impl UiBackendHost for RuneUiBackend {
             ..state
         };
         let mut options = AppSpec::without_init(spec.title, size, view);
+        // Preserve explicitly requested compact viewports. Rune's default
+        // 420-point minimum otherwise silently widens the 320-point layout.
+        options.min_size = Some((size.0.min(320.), size.1.min(400.)));
         options.setup = Some(RuneView::setup);
         options.poll = Some(|view, _, tx| {
             let dispatched = inject::flush(view, tx);
