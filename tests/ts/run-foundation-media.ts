@@ -95,6 +95,11 @@ async function verifyReading() {
   await reader.click("article-clear");
   await reader.load({ articles: entries.toReversed(), trackProgress: true });
   await reader.click("collect", { action: "collect", id: "5" });
+  await reader.load({ articles: entries.toReversed(), trackProgress: true, collectBlocked: true });
+  reader.rendered("Article sharing is off. Review access in Apps.");
+  await reader.click("collect");
+  await reader.load({ articles: entries.toReversed(), trackProgress: true, collectBlocked: false });
+  await reader.click("collect", { action: "collect", id: "5" });
   await reader.click("article-page-prev", { action: "read_progress", id: "5", page: 0 });
   reader.clean();
 
@@ -103,6 +108,11 @@ async function verifyReading() {
   await board.search("board-search", "  mountains  ", 1);
   board.rendered("Matches · 1");
   await board.click("board-pick-5");
+  await board.click("save-as", { action: "save_as", id: "5" });
+  await board.load({ items: entries, saveBlocked: true });
+  board.rendered("Save access is off. Review connections in Apps.");
+  await board.click("save-as");
+  await board.load({ items: entries, saveBlocked: false });
   await board.click("save-as", { action: "save_as", id: "5" });
   await board.search("board-search", "Title", 2);
   await board.click("board-remove", { action: "remove", id: "5" });

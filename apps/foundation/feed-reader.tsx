@@ -12,6 +12,7 @@ interface Article {
 
 interface FeedState {
   articles: Article[];
+  collectBlocked?: boolean;
   trackProgress?: boolean;
   progress?: { id: string; page: number } | null;
 }
@@ -87,8 +88,12 @@ start<FeedState>({ articles: [] }, (state, request) => {
           <column width={396} flexGrow={4} flexShrink={1} minWidth={0} gap={16} padding={6}>
             <row justify="between" align="center" flexWrap={true} gap={8}>
               <ReadingSize id="article" size={size()} onChange={setSize} />
-              <Action id="collect" primary onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
+              <Action id="collect" primary disabled={state().collectBlocked === true}
+                onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
             </row>
+            <Show when={state().collectBlocked === true}>
+              <label id="collect-blocked" width="full" color={theme().warn}>Article sharing is off. Review access in Apps.</label>
+            </Show>
             <label id="article-title" width="full" fontSize={26} fontWeight="bold" color={theme().ink}>
               {article()?.title || ""}
             </label>

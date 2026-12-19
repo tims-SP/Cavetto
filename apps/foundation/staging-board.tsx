@@ -10,6 +10,7 @@ interface BoardItem {
 
 interface BoardState {
   items: BoardItem[];
+  saveBlocked?: boolean;
   unavailable?: boolean;
 }
 
@@ -80,9 +81,13 @@ start<BoardState>({ items: [] }, (state, request) => {
               <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
               <panel height={1} width="full" background={theme().line} />
               <row flexWrap={true} gap={8} align="center" justify="between">
-                <Action id="save-as" primary onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
+                <Action id="save-as" primary disabled={state().saveBlocked === true}
+                  onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
+              <Show when={state().saveBlocked === true}>
+                <label id="save-blocked" width="full" color={theme().warn}>Save access is off. Review connections in Apps.</label>
+              </Show>
               <label color={theme().muted} fontSize={13}>Removing a reference keeps all saved copies.</label>
             </column>
           </row>
