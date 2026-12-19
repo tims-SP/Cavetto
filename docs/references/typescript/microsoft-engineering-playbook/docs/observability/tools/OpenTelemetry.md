@@ -10,7 +10,7 @@ The main two Problems OpenTelemetry solves are: First, vendor neutrality for tra
 
 ### Open Telemetry Implementation Patterns
 
-![Automatic and Manual Telemetry](../images/automaticamanual.png)
+![Automatic and Manual Telemetry](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/observability/images/automaticamanual.png)
 
 A detailed explanation of OpenTelemetry concepts is out of the scope of this repo. There is plenty of available information about how the SDK and the automatic instrumentation are configured and how the Exporters, Tracers, Context, and Span's hierarchy work. See the Reference section for valuable OpenTelemetry resources.
 
@@ -22,7 +22,7 @@ However, understanding the core implementation patterns will help you know what 
 
 ### Collector
 
-![Collectors option](../images/collectors.png)
+![Collectors option](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/observability/images/collectors.png)
 
 [The collector](https://opentelemetry.io/docs/collector/) is a separate process that is designed to be a ‘sink’ for telemetry data emitted by many processes, which can then export that data to backend systems. The collector has two different [deployment strategies](https://opentelemetry.io/docs/collector/deployment/) – either running as an agent alongside a service or as a gateway which is a remote application. In general, using both is recommended: the agent would be deployed with your service and run as a separate process or in a sidecar; meanwhile, the collector would be deployed separately, as its own application running in a container or virtual machine. Each agent would forward telemetry data to the collector, which could then export it to a variety of backend systems such as Lightstep, Jaeger, or Prometheus. The agent can be also replaced with the automatic instrumentation if supported. The automatic instrumentation provides the collector capabilities of retrieving, processing and exporting the telemetry.
 
@@ -51,11 +51,11 @@ OpenTelemetry can be used to collect, process and export data into multiple back
 ## Why use OpenTelemetry
 
 The main reason to use OpenTelemetry is that it offers an open-source standard for implementing distributed telemetry (context propagation) over heterogeneous systems. There is no need to reinvent the wheel to implement end-to-end business flow transactions monitoring when using OpenTelemetry.
-![Context Propagation](../images/contextpropagation.png)
+![Context Propagation](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/observability/images/contextpropagation.png)
 
 It enables tracing, metrics, and logging telemetry through a set of single-distribution multi-language libraries and tools that allow for a plug-and-play telemetry architecture that includes the concept of agents and collectors.
 
-![Context Propagation](../images/newarchitecture.png)
+![Context Propagation](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/observability/images/newarchitecture.png)
 
 Moreover, avoiding any proprietary lock down and achieving vendor-agnostic neutrality for tracing, monitoring, and logging APIs AND backends allow maximum portability and extensibility patterns.
 

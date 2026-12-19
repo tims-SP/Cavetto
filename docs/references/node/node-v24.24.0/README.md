@@ -37,7 +37,7 @@ that discourage, exhaust, or otherwise negatively affect other participants.
 ## Support
 
 Looking for help? Check out the
-[instructions for getting support](.github/SUPPORT.md).
+[instructions for getting support](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.github/SUPPORT.md).
 
 ## Release types
 

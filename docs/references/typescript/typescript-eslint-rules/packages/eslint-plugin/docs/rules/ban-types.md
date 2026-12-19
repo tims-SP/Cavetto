@@ -17,8 +17,8 @@ The default options from `ban-types` are now covered by:
 
 `ban-types` itself is removed in typescript-eslint v8.
 
-- See [Announcing typescript-eslint v8 Beta](/blog/announcing-typescript-eslint-v8-beta) for the changes.
-- See [Revamping the `ban-types` rule](/blog/revamping-the-ban-types-rule) for historical context and more details on the new rules.
+- See [Announcing typescript-eslint v8 Beta](https://typescript-eslint.io/blog/announcing-typescript-eslint-v8-beta) for the changes.
+- See [Revamping the `ban-types` rule](https://typescript-eslint.io/blog/revamping-the-ban-types-rule) for historical context and more details on the new rules.
 
 :::
 

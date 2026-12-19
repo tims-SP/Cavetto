@@ -23,7 +23,7 @@ The most successful and enduring designs are based on a deep understanding of ho
 
 
 
-![A symbol of three concentric circles. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/purpose-icon-padding@2x.png)
+[A symbol of three concentric circles. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/purpose-icon-padding@2x.png)
 
 ### Purpose
 
@@ -35,7 +35,7 @@ Design starts with intention. Identify what matters most to the people you’re 
 
 
 
-![A symbol of a person with outstretched arms and legs. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/agency-icon-padding@2x.png)
+[A symbol of a person with outstretched arms and legs. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/agency-icon-padding@2x.png)
 
 ### Agency
 
@@ -49,7 +49,7 @@ An interface exists to help people accomplish their goals. Give them the freedom
 
 
 
-![A symbol of two people facing each other and clasping hands. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/responsibility-icon-padding@2x.png)
+[A symbol of two people facing each other and clasping hands. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/responsibility-icon-padding@2x.png)
 
 ### Responsibility
 
@@ -61,7 +61,7 @@ Your work has an impact on people’s lives. Earn their trust by prioritizing sa
 
 
 
-![A symbol of a house. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/familiarity-icon-padding@2x.png)
+[A symbol of a house. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/familiarity-icon-padding@2x.png)
 
 ### Familiarity
 
@@ -75,7 +75,7 @@ Drawing on concepts people already understand helps them feel immediately at hom
 
 
 
-![A symbol of two perpendicular intersecting lines, each with an arrow pointing outward on both ends. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/flexibility-icon-padding@2x.png)
+[A symbol of two perpendicular intersecting lines, each with an arrow pointing outward on both ends. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/flexibility-icon-padding@2x.png)
 
 ### Flexibility
 
@@ -87,7 +87,7 @@ People use your software in ways as unique as they are. The more your design ack
 
 
 
-![A symbol of a pair of scissors. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/simplicity-icon-padding@2x.png)
+[A symbol of a pair of scissors. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/simplicity-icon-padding@2x.png)
 
 ### Simplicity
 
@@ -101,7 +101,7 @@ A well-designed experience removes the unnecessary, with every element earning i
 
 
 
-![A symbol of a drawing compass. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/craft-icon-padding@2x.png)
+[A symbol of a drawing compass. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/craft-icon-padding@2x.png)
 
 ### Craft
 
@@ -113,7 +113,7 @@ Your design is a reflection of how much you care. It shows your dedication to de
 
 
 
-![A symbol of a heart. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](images/com.apple.HIG/delight-icon-padding@2x.png)
+[A symbol of a heart. The symbol is tinted green to subtly reflect the green in the original six-color Apple logo.](https://developer.apple.com/tutorials/images/com.apple.HIG/delight-icon-padding@2x.png)
 
 ### Delight
 
@@ -191,7 +191,7 @@ People remember how a product makes them feel. Think about the emotions that are
 
 #### Videos
 
-  <doc://com.apple.documentation/videos/play/wwdc2026/250>
+  <https://developer.apple.com/videos/play/wwdc2026/250>
 
 ## Change log
 

@@ -10,7 +10,7 @@ To get started, check out the [Base UI documentation](https://base-ui.com/react
 
 ## Contributing
 
-Read our [contributing guide](/CONTRIBUTING.md) to learn about our development process, how to propose bug fixes and improvements, and how to build and test your changes.
+Read our [contributing guide](https://github.com/mui/base-ui/blob/ba82e89ac0892ce47e982d5c74aca63da62794f2/CONTRIBUTING.md) to learn about our development process, how to propose bug fixes and improvements, and how to build and test your changes.
 
 ## Releases
 
@@ -34,4 +34,4 @@ To see the latest updates, check out the [releases](https://base-ui.com/react/ov
 
 ## License
 
-This project is licensed under the terms of the [MIT license](/LICENSE).
+This project is licensed under the terms of the [MIT license](https://github.com/mui/base-ui/blob/ba82e89ac0892ce47e982d5c74aca63da62794f2/LICENSE).

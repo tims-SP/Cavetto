@@ -22,7 +22,7 @@ result. Marking a computation `async` does not move it off the main thread.
 
 In a single-threaded web build, background futures also run on the browser's
 main thread. Split long computations into short polls to let input and drawing
-progress. [Executors and tasks](crate::_documentation::concepts::executors)
+progress. [Executors and tasks](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Aexecutors)
 explains scheduling and how a threaded web build differs.
 
 ## Compute in the background and update the entity
@@ -242,7 +242,7 @@ app.update(|cx| assert_eq!(status.read(cx).message, "timed out"));
 Use [`Context::spawn_in`] when a task needs to return to a particular window,
 such as to change its title. Pass that window when spawning; the task receives
 an [`AsyncWindowContext`] instead of the [`AsyncApp`] supplied by
-[`Context::spawn`]. Its [`update`](AsyncWindowContext::update) method provides
+[`Context::spawn`]. Its [`update`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.AsyncWindowContext.html#method.update) method provides
 `&mut Window` and `&mut App` while the closure runs, and returns an error if the
 window has closed.
 
@@ -361,16 +361,16 @@ app.update(|cx| assert_eq!(ticker.read(cx).ticks, 3));
 
 Each [`TestApp::update`] flushes queued effects before returning. Run the
 scheduled work, then check the result in a later update. The
-[testing guide](crate::_documentation::guides::testing) covers seeds and
+[testing guide](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/testing.md) covers seeds and
 `#[gpui::test]`, which runs a test with many random task orderings.
 
 ## See also
 
-- [Executors and tasks](crate::_documentation::concepts::executors), for the foreground
+- [Executors and tasks](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Aexecutors), for the foreground
   and background executors.
-- [Contexts](crate::_documentation::concepts::contexts#async-contexts), for `AsyncApp` and
+- [Contexts](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/contexts.md#async-contexts), for `AsyncApp` and
   `AsyncWindowContext`.
-- [Share state between views](crate::_documentation::guides::sharing_state), for updating
+- [Share state between views](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/sharing-state.md), for updating
   entities from tasks.
-- [The tasks example](crate::_documentation::examples::tasks), a stopwatch and a
+- [The tasks example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Atasks), a stopwatch and a
   cancellable prime search.

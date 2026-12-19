@@ -24,4 +24,4 @@ code here
 
 ### Image title
 
-![alt text](../../assets/images/swaggerDoc.png "API error handling")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/swaggerDoc.png "API error handling")

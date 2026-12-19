@@ -36,7 +36,7 @@ const unsafe = new RegExp('/(x+x+)+y/)');
 
 An example of running `eslint-plugin-security` on a Node.js project with the above unsafe code practices:
 
-![nsp check example](../../assets/images/eslint-plugin-security.png)
+![nsp check example](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/eslint-plugin-security.png)
 
 ### What other bloggers say
 

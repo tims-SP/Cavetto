@@ -4,7 +4,7 @@
 
 Radix has adopted the [Contributor Covenant](https://www.contributor-covenant.org/) as its Code of Conduct, and we expect project participants to adhere to it.
 
-Please read [the full text](/CODE_OF_CONDUCT.md) so that you can understand what actions will and will not be tolerated.
+Please read [the full text](https://github.com/radix-ui/primitives/blob/72b4895e768dd6d54ba7e737413b0e48baad43a3/CODE_OF_CONDUCT.md) so that you can understand what actions will and will not be tolerated.
 
 ## Heuristics
 
@@ -62,7 +62,7 @@ git checkout main
 git pull upstream main
 ```
 
-4. Make sure your Node version matches the [.nvmrc](../.nvmrc).
+4. Make sure your Node version matches the [.nvmrc](https://github.com/radix-ui/primitives/blob/72b4895e768dd6d54ba7e737413b0e48baad43a3/.nvmrc).
 
 ```
 node -v

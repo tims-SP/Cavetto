@@ -5,7 +5,7 @@ This document covers the threat models for a sample project which takes video fr
 
 ## Architecture Diagram
 
-![Graphical user interface, application Description automatically generated](./images/arch_diagram.png)
+![Graphical user interface, application Description automatically generated](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/security/images/arch_diagram.png)
 
 ## Assets
 
@@ -22,7 +22,7 @@ This document covers the threat models for a sample project which takes video fr
 
 ## Data Flow Diagram
 
-![Diagram Description automatically generated](images/data_flow.png)
+![Diagram Description automatically generated](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/security/images/data_flow.png)
 
 - Client Browser makes requests to the M1 IoTEdge module. Browser and IoTEdge device are on same network, so browser directly hits the webapp URL.
 - M1 IoTEdge module interacts with other two IoTEdge modules to render live stream from video device and display order scanning results via WebSockets.
@@ -34,7 +34,7 @@ This document covers the threat models for a sample project which takes video fr
 
 ## Threat List
 
-![Diagram Description automatically generated](./images/threat_list.png)
+![Diagram Description automatically generated](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/security/images/threat_list.png)
 
 ## Assumptions
 
@@ -59,7 +59,7 @@ This document covers the threat models for a sample project which takes video fr
 
 ## Threat Model
 
-![A picture containing text, map, indoor Description automatically generated](./images/threat_model.png)
+![A picture containing text, map, indoor Description automatically generated](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/security/images/threat_model.png)
 
 ## Threat Properties
 

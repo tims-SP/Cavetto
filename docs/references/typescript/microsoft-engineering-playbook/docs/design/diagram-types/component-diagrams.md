@@ -48,11 +48,11 @@ Because Component Diagrams focuses on informing the various "touch points" betwe
 
 Below are some basic examples:
 
-![image](./Images/ecommerceSite.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/ecommerceSite.png)
 
-![image](./Images/orderingSystem.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/orderingSystem.png)
 
-![image](./Images/withPersistenceAndSecurity.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/withPersistenceAndSecurity.png)
 
 ## Versioning
 

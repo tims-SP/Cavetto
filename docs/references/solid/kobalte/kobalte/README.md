@@ -16,7 +16,7 @@ A UI toolkit for building accessible web apps and design systems with [SolidJS](
 
 | Name                            |                          Version                           | Description                                                                             |
 | :------------------------------ | :--------------------------------------------------------: | :-------------------------------------------------------------------------------------- |
-| [@kobalte/core](/packages/core) | [![core-npm]](https://www.npmjs.com/package/@kobalte/core) | Unstyled components and primitives for building accessible web apps and design systems. |
+| [@kobalte/core](https://github.com/kobaltedev/kobalte/tree/21fec2ebc40caecc25332797afa0017203f4b7cd/packages/core) | [![core-npm]](https://www.npmjs.com/package/@kobalte/core) | Unstyled components and primitives for building accessible web apps and design systems. |
 
 [core-npm]: https://img.shields.io/npm/v/@kobalte/core
 
@@ -53,7 +53,7 @@ Before contributing please refer to [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 Join the discord! https://discord.com/invite/solidjs.
 
-All contributions are moderated under the [Contributor Covenant Code of Conduct](./CODE_OF_CONDUCT.md).
+All contributions are moderated under the [Contributor Covenant Code of Conduct](https://github.com/kobaltedev/kobalte/blob/21fec2ebc40caecc25332797afa0017203f4b7cd/CODE_OF_CONDUCT.md).
 
 ## Acknowledgment
 

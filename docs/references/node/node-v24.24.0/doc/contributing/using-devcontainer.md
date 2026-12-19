@@ -49,7 +49,7 @@ Launch VS Code and open the cloned Node.js repository.
 * Type `Dev Containers: Reopen in Container` and select it.
 * Select the appropriate Dev Container configuration from the drop down. The base configuration in this
   repository is `Node.js Dev Container` located in
-  [`.devcontainer/base/devcontainer.json`](../../.devcontainer/base/devcontainer.json), which should be
+  [`.devcontainer/base/devcontainer.json`](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.devcontainer/base/devcontainer.json), which should be
   automatically detected by VS Code.
 
 ### 4. Wait for the Container to Build
@@ -96,7 +96,7 @@ When you're done working in the Dev Container, open the command palette again an
 ## Customizing the Dev Container
 
 The default configuration is located in
-[`.devcontainer/base/devcontainer.json`](../../.devcontainer/base/devcontainer.json) which pairs with the
+[`.devcontainer/base/devcontainer.json`](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.devcontainer/base/devcontainer.json) which pairs with the
 official [Node.js Nightly Dev Container image](https://github.com/nodejs/devcontainer).
 This is tracked in version control. You can create a personal configuration by creating a new
 directory in `.devcontainer/` and adding a `devcontainer.json` file there (for example,

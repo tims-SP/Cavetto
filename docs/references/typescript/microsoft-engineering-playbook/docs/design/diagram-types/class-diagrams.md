@@ -42,9 +42,9 @@ One can find many examples online such as at [UML Diagrams](https://www.uml-diag
 
 Below are some basic examples:
 
-![image](./Images/generalization-aggregation-association.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/generalization-aggregation-association.png)
 
-![image](./Images/realization.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/realization.png)
 
 ## Versioning
 

@@ -8,7 +8,7 @@ In the case of Power Platform products, the adoption of a CI/CD process may seem
 
 Environments are spaces where Power Platform Solutions exists. They store, manage and share everything related to the solution like data, apps, chat bots, flows and models. They also serve as containers to separate apps that might have different roles, security requirements or just target audiences. They can be used to create different stages of the solution development process, the expected model of working with environments in a CI/CD process will be as the following image suggests.
 
-![image](../images/environments.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/CI-CD/images/environments.png)
 
 ### Environments Considerations
 

@@ -20,7 +20,7 @@ If you want to automate some checks on your Markdown documents, there are severa
 
 Sample output:
 
-![docs-checks](./images/docs-checks.png)
+![docs-checks](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/documentation/tools/images/docs-checks.png)
 
 ## On Linting Rules
 

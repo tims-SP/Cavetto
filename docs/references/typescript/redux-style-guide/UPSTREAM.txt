@@ -4,4 +4,4 @@ https://github.com/reduxjs/redux/blob/82edd722b27385c2a42713d4ce4b30c8cf512b5b/d
 Revision: 82edd722b27385c2a42713d4ce4b30c8cf512b5b
 License: MIT
 完整风格指南。
-上游原文件按字节保留。
+正文与许可证保留；缺失资源及网站专用链接按上游来源规范化，归档不再保证逐字节一致。

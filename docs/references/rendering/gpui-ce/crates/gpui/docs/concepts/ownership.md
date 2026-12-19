@@ -8,14 +8,14 @@ updates a model that a window is drawing.
 depend on that state. Changing a field therefore does not schedule a redraw.
 Reference cycles keep values alive, and conflicting borrows fail at runtime.
 
-GPUI takes a different approach: **the [`App`](crate::App) owns your state**,
+GPUI takes a different approach: **the [`App`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.App.html) owns your state**,
 and your code holds *handles* to it. The sections that follow show how handles,
 updates, events, and lifetimes fit together.
 
 ## Entities
 
-You give a value to the app with [`new`](crate::AppContext::new). The app stores
-it and hands back an [`Entity<T>`](crate::Entity):
+You give a value to the app with [`new`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.AppContext.html#tymethod.new). The app stores
+it and hands back an [`Entity<T>`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Entity.html):
 
 ```
 # use gpui::{AppContext, Entity, TestApp};
@@ -50,8 +50,8 @@ closure, or an async task without holding a borrow of the stored value.
 
 ## Updating an entity
 
-[`Entity::update`](crate::Entity::update) gives your closure a `&mut T` and a
-[`Context<T>`](crate::Context). That context has the app's services plus the
+[`Entity::update`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Entity.html#method.update) gives your closure a `&mut T` and a
+[`Context<T>`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html). That context has the app's services plus the
 identity of the entity being updated, so the closure can notify its observers or
 emit an event without passing the entity handle separately.
 
@@ -64,13 +64,13 @@ You can update a different entity through the supplied context, provided you do
 not hold another borrow from that context. Copy or clone any needed data before
 starting the next update. Rust's borrow checker still rejects a mutable context
 borrow while a reference obtained from `Entity::read` is in use; see
-[borrowing through a context](crate::_documentation::concepts::contexts#borrowing-through-a-context).
+[borrowing through a context](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/contexts.md#borrowing-through-a-context).
 
 ## Telling GPUI what changed
 
 GPUI does not watch your fields. When an update changes something that other
 parts of the program care about, say so with
-[`Context::notify`](crate::Context::notify):
+[`Context::notify`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.notify):
 
 ```
 # use gpui::{AppContext, TestApp};
@@ -85,8 +85,8 @@ counter.update(cx, |counter, cx| {
 ```
 
 When you have an entity handle rather than its `Context<T>`, call
-[`AppContext::notify`](crate::AppContext::notify) with its
-[`EntityId`](crate::EntityId):
+[`AppContext::notify`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.AppContext.html#tymethod.notify) with its
+[`EntityId`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.EntityId.html):
 
 ```
 # use gpui::{AppContext, TestApp};
@@ -102,7 +102,7 @@ Both forms schedule two effects that run after the current update:
 * Every window that read `counter` while rendering its last frame is marked for
   redraw. GPUI tracks those reads for you, so a view that displays the count is
   re-rendered and one that does not is left alone.
-* Every observer registered with [`Context::observe`](crate::Context::observe)
+* Every observer registered with [`Context::observe`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.observe)
   is called.
 
 GPUI queues these effects until the outermost update finishes, in queue order.
@@ -111,7 +111,7 @@ so the effects run after the handler returns. Three notifications in one update
 cost the same as one, and observers never run while the notifying entity is
 still leased.
 
-[`TestApp`](crate::TestApp) makes this visible, because each call to its
+[`TestApp`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.TestApp.html) makes this visible, because each call to its
 `update` is one turn of the event loop:
 
 ```
@@ -155,9 +155,9 @@ app.update(|cx| assert_eq!(doubler.read(cx).doubled, 42));
 ## Events
 
 Notifying says "I changed; look at me again". Sometimes you want to say what
-happened instead. Implement [`EventEmitter`](crate::EventEmitter) for each event
-type an entity can emit, emit with [`Context::emit`](crate::Context::emit), and
-listen with [`Context::subscribe`](crate::Context::subscribe):
+happened instead. Implement [`EventEmitter`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.EventEmitter.html) for each event
+type an entity can emit, emit with [`Context::emit`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.emit), and
+listen with [`Context::subscribe`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.subscribe):
 
 ```
 # use gpui::{AppContext, Context, EventEmitter, TestApp};
@@ -207,7 +207,7 @@ current update finishes.
 
 ## Subscriptions
 
-`observe` and `subscribe` return a [`Subscription`](crate::Subscription). The
+`observe` and `subscribe` return a [`Subscription`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Subscription.html). The
 callback stays registered for as long as you keep the subscription. Drop it to
 stop listening:
 
@@ -228,7 +228,7 @@ struct Panel {
 Store the handle for as long as you want to listen. Dropping the handle cancels
 the subscription, even if the observed entity is still alive. In this example,
 the `Panel` owns the handle, so dropping the panel drops the handle. Call
-[`detach`](crate::Subscription::detach) to keep the registration without its
+[`detach`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Subscription.html#method.detach) to keep the registration without its
 cancellation handle.
 
 For entity `observe` and `subscribe` callbacks, releasing the observed entity
@@ -246,11 +246,11 @@ An entity lives as long as any strong handle to it exists, including handles
 kept in [global entity storage](#global-entities). When the last `Entity<T>` is
 dropped, GPUI releases the value at the end of the current update, after running
 any callbacks registered with
-[`Context::on_release`](crate::Context::on_release).
+[`Context::on_release`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.on_release).
 
 That makes cycles a leak, as with `Rc`: if a parent view holds its child and the
 child holds its parent, neither is ever released. Use a
-[`WeakEntity<T>`](crate::WeakEntity) for back-references and for long-lived
+[`WeakEntity<T>`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.WeakEntity.html) for back-references and for long-lived
 callbacks. A weak handle does not keep the value alive, and reaching the value
 through it returns a `Result` because the value may be gone:
 
@@ -273,14 +273,14 @@ assert!(weak.update(cx, |counter, _cx| counter.count += 1).is_err());
 ```
 
 GPUI's own callback helpers lean on this. The closure that
-[`Context::listener`](crate::Context::listener) builds for an event handler
+[`Context::listener`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.listener) builds for an event handler
 holds a weak handle to your view, so a button never keeps its view alive.
-[`Context::spawn`](crate::Context::spawn) passes your async code a weak handle
+[`Context::spawn`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html#method.spawn) passes your async code a weak handle
 for the same reason.
 
 ## Views are entities too
 
-A *view* is an entity whose type implements [`Render`](crate::Render). Create it
+A *view* is an entity whose type implements [`Render`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Render.html). Create it
 with `cx.new`, keep its `Entity` handle for as long as it should live, and
 update and notify it like any other entity. A window holds its root view, and a
 view shows another view by passing a handle as a child:
@@ -309,11 +309,11 @@ impl Render for Workspace {
 When `Sidebar` notifies, its window is redrawn. By default a redraw renders the
 window's whole tree again, starting from the root view, because building
 elements is cheap. A view that is expensive to render can opt out: embed it with
-[`Entity::cached`](crate::Entity::cached) and GPUI reuses its previous output
+[`Entity::cached`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Entity.html#method.cached) and GPUI reuses its previous output
 until the view is notified, or its bounds, content mask, text style, text
 direction or Unicode bidirectional text mode changes. If the cached view reads
 another entity, observe that entity and notify the cached view when its value
-changes. [The frame](crate::_documentation::concepts::the_frame) explains the
+changes. [The frame](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Athe_frame) explains the
 rendering side of this in detail.
 
 ## Globals
@@ -324,7 +324,7 @@ type, or global entity storage that retains ordinary entities.
 ### One global value per type
 
 Some state belongs to the whole application: settings, a theme, a connection
-pool. Implement [`Global`](crate::Global) for the type and store one value of it
+pool. Implement [`Global`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Global.html) for the type and store one value of it
 in the app:
 
 ```
@@ -342,17 +342,17 @@ assert!(cx.global::<Theme>().dark);
 # });
 ```
 
-[`App::observe_global`](crate::App::observe_global) lets entities react when a
+[`App::observe_global`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.App.html#method.observe_global) lets entities react when a
 global is updated. A `Global` slot holds one value of each type. Use an entity
 when you need entity events, weak handles, or multiple instances of one type.
 
 ### Global entities
 
-[`AppContext::insert_global_entity`](crate::AppContext::insert_global_entity)
+[`AppContext::insert_global_entity`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.AppContext.html#tymethod.insert_global_entity)
 stores a strong handle in the app. This keeps the entity alive regardless of
 what the caller does with its handle, without requiring the entity to implement
 `Global`.
-[`AppContext::global_entities`](crate::AppContext::global_entities) iterates
+[`AppContext::global_entities`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.AppContext.html#tymethod.global_entities) iterates
 over all stored entities of a type; several instances of that type can coexist.
 
 ```
@@ -380,7 +380,7 @@ app.update(|cx| {
 app.update(|_cx| assert!(weak.upgrade().is_none()));
 ```
 
-[`AppContext::remove_global_entity`](crate::AppContext::remove_global_entity)
+[`AppContext::remove_global_entity`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.AppContext.html#tymethod.remove_global_entity)
 drops the app's retained handle. Other strong handles still keep the entity
 alive; otherwise, GPUI releases it at the end of the update. Entities left in
 global storage are released when the app is dropped.
@@ -397,5 +397,5 @@ global storage are released when the app is dropped.
 * Strong handles keep entities alive. Use `WeakEntity` to break cycles.
 * A view is an entity that implements `Render`.
 
-Next, [contexts](crate::_documentation::concepts::contexts) explains the
+Next, [contexts](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/contexts.md) explains the
 different context types you'll meet and when you have each one.

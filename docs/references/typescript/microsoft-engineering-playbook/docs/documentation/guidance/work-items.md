@@ -4,11 +4,11 @@ While many teams can work with a flat list of items, sometimes it helps to group
 
 **Agile** process backlog work item hierarchy:
 
-![agile-artifacts](./images/agile-artifacts.png)
+![agile-artifacts](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/documentation/guidance/images/agile-artifacts.png)
 
 **Scrum** process backlog work item hierarchy:
 
-![scrum-artifacts](./images/scrum-artifacts.png)
+![scrum-artifacts](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/documentation/guidance/images/scrum-artifacts.png)
 
 Bugs can be set at the same level as User Stories / Product Backlog Items or Tasks.
 

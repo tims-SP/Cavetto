@@ -2,7 +2,7 @@
 
 Use [`TestApp`] to test views, entities and asynchronous work without opening a real
 window. It provides a headless app and a deterministic scheduler. Use the
-[`gpui::test`](macro@crate::test) macro with [`TestAppContext`] when a test needs an
+[`gpui::test`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=test) macro with [`TestAppContext`] when a test needs an
 async function, several app instances or randomized scheduling.
 
 ## Enable the test support
@@ -250,11 +250,11 @@ assert!(finished.get());
 [`TestApp::spawn`] runs a future on the foreground executor, with an [`AsyncApp`]
 handle. [`TestApp::background_spawn`] runs one on the background executor. Both
 return a [`Task`], which you must await, store or detach, as in a real app.
-See [async work](crate::_documentation::guides::async_work) for the rules.
+See [async work](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/async-work.md) for the rules.
 
 ## Use the test macro
 
-[`gpui::test`](macro@crate::test) replaces `#[test]` for tests that need GPUI. It creates a
+[`gpui::test`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=test) replaces `#[test]` for tests that need GPUI. It creates a
 [`TestAppContext`], a test [`App`] with extra helpers, and passes it to your function.
 The function may be `async`:
 
@@ -406,10 +406,10 @@ repeatable run or set it when reproducing a failure.
 
 ## See also
 
-- The [keyboard guide](crate::_documentation::guides::keyboard) and the
-  [input dispatch concept](crate::_documentation::concepts::input_dispatch)
+- The [keyboard guide](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aguides%3A%3Akeyboard) and the
+  [input dispatch concept](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Ainput_dispatch)
   explain the keystrokes and actions you simulate here.
-- [Async work](crate::_documentation::guides::async_work) describes how tasks
+- [Async work](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/async-work.md) describes how tasks
   are owned and cancelled.
-- The [tutorial's testing chapter](crate::_documentation::tutorial::ch8_testing)
+- The [tutorial's testing chapter](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Atutorial%3A%3Ach8_testing)
   builds a small app with tests from start to finish.

@@ -109,7 +109,7 @@ npm create vite@latest
 ```
 This will start a CLI interface that will create multiple types of projects that Vite supports: React, Angular, Svelte, Solid, Vue, or even Vanilla HTML and JavaScript.
 
-![Vite Wizard](./images/vite-wizard.png "Vite Wizard")
+![Vite Wizard](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/UI-UX/images/vite-wizard.png "Vite Wizard")
 
 
 ## React

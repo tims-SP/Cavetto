@@ -182,7 +182,7 @@ The [`@solid-primitives/utils`](https://github.com/solidjs-community/solid-primi
 
 Each package exposes its raw TypeScript source via a custom `@solid-primitives/source` export condition. This lets tests, the playground, and cross-package imports inside the monorepo resolve directly to `.ts` files without a build step, while external consumers always receive the compiled `dist/` output.
 
-See [**EXPORTS.md**](./EXPORTS.md) for a full explanation of how this works and why we use it.
+See [**EXPORTS.md**](https://github.com/solidjs-community/solid-primitives/blob/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea/EXPORTS.md) for a full explanation of how this works and why we use it.
 
 ## Contributing
 

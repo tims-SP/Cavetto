@@ -100,7 +100,7 @@ If a commit touches a file in or below a package's root, it will be considered f
 
 In order to avoid version collisions, generated git tags are namespaced using the given package's name: `<package-name>`-`<version>`.
 
-![monorepo-git-tags](./assets/monorepo-git-tags.png)
+![monorepo-git-tags](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/source-control/assets/monorepo-git-tags.png)
 
 ### semantic-release Configurations
 

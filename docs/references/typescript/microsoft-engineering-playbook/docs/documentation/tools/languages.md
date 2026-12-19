@@ -39,7 +39,7 @@ graph LR
 
 This is an example of how it can be rendered as an image.
 
-![Example mermaid diagram](./images/example-mermaid-diagram.png)
+![Example mermaid diagram](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/documentation/tools/images/example-mermaid-diagram.png)
 
 More information:
 

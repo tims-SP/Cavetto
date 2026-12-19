@@ -68,4 +68,4 @@ A [breakdown of sections](docs/the-first-week-of-an-ise-project.md) according to
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+See [CONTRIBUTING.md](https://github.com/microsoft/code-with-engineering-playbook/blob/0bf3f2ca72e4524238958a0c325bb4170642acad/CONTRIBUTING.md) for contribution guidelines.

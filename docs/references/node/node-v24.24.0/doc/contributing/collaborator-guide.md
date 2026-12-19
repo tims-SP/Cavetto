@@ -70,7 +70,7 @@ issues and pull requests can always be re-opened if necessary.
 
 ### Stale issues and pull requests
 
-The [stale workflow](../../.github/workflows/stale.yml) runs on all open issues
+The [stale workflow](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.github/workflows/stale.yml) runs on all open issues
 and pull requests. It adds the `stale` label after 90 days without activity and
 closes the item after another 30 days without activity. New activity removes
 the `stale` label automatically.

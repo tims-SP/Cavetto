@@ -78,4 +78,4 @@ CMD ["npm", "start"]
 
 From the blog, [Rising Stack](https://blog.risingstack.com/graceful-shutdown-node-js-kubernetes/)
 
-![alt text](../../assets/images/Kubernetes-graceful-shutdown-flowchart.png "The shutdown phases")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/Kubernetes-graceful-shutdown-flowchart.png "The shutdown phases")

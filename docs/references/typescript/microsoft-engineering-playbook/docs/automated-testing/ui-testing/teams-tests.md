@@ -167,7 +167,7 @@ In order to be able to reach appium server which runs on the VM from outside:
 1. Follow the instructions under the [end to end tests on a Windows machine section](#how-to-run-mobile-tests-locally-on-a-windows-machine-using-avd) to install Android Studio and create an Android Virtual Device.
 1. When you launch the emulator, it may show a warning as below and will eventually crash:
 
-    ![failure](./images/warning.png)
+    ![failure](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/ui-testing/images/warning.png)
 
 Solution to fix it:
 1. [Enable Windows Hypervisor Platform](https://devblogs.microsoft.com/visualstudio/hyper-v-android-emulator-support/)
@@ -212,11 +212,11 @@ Inspecting the app is highly valuable when writing new tests, as it enables you 
 If the appium server runs on your local machine at the default portal, then Remote Host and Remote Port can be kept to the default values.
 
 The configuration should look similar to the printscren below:
-![appium-inspector](./images/appium-inspector.png)
+![appium-inspector](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/ui-testing/images/appium-inspector.png)
 
 3. Press on **Start Session**.
 - In the browser, you should see a similar view as below:
-![teams-appium-inspector](./images/teams-appium-inspector.png)
+![teams-appium-inspector](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/ui-testing/images/teams-appium-inspector.png)
 
 - You can do any action on the emulator, and if you press on the "Refresh" button in the browser, the left hand side of the Appium Inspector will reflect your app. In the **App Source** you will be able to see the IDs of the elements, so you can write relevant selectors in your tests.
 

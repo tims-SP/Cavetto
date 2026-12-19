@@ -48,8 +48,8 @@ value. Additive methods are *rare* and say so in their documentation, say,
 [`Styled::filter`] replaces the list wholesale.
 
 This model extends to interaction states.
-[`hover_style`](InteractiveElement::hover_style) and
-[`active_style`](StatefulInteractiveElement::active_style) take a closure that
+[`hover_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=InteractiveElement%3A%3Ahover_style) and
+[`active_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=StatefulInteractiveElement%3A%3Aactive_style) take a closure that
 receives a fresh `StyleRefinement` and returns the overrides to apply while the
 pointer hovers or presses the element:
 
@@ -67,10 +67,10 @@ GPUI evaluates these closures once when building the element and merges the
 stored refinement while the state is active.
 
 Groups let descendants react to an ancestor's interaction state. Assign a name
-to a container with [`group`](InteractiveElement::group), then style any
-descendant with [`group_hover_style`](InteractiveElement::group_hover_style),
-[`group_active_style`](StatefulInteractiveElement::group_active_style), or
-[`group_drag_over_style`](InteractiveElement::group_drag_over_style) using that
+to a container with [`group`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.InteractiveElement.html#method.group), then style any
+descendant with [`group_hover_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=InteractiveElement%3A%3Agroup_hover_style),
+[`group_active_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=StatefulInteractiveElement%3A%3Agroup_active_style), or
+[`group_drag_over_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=InteractiveElement%3A%3Agroup_drag_over_style) using that
 exact name. Descendants do not need to call `group` themselves. Because groups
 are scoped to the subtree under that ancestor rather than the whole window,
 separate subtrees can reuse the same name without interfering, and a nested
@@ -79,7 +79,7 @@ element with the same name shadows the outer ancestor inside its own subtree.
 ## Inheritance and scope
 
 Text properties cascade through the element hierarchy: setting color, font,
-size, weight, line height, or [`rtl`](Styled::rtl) on a container applies to
+size, weight, line height, or [`rtl`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.rtl) on a container applies to
 every descendant that leaves that property unset. Box properties — such as
 padding, margins, dimensions, backgrounds, and borders — apply only to the
 element they are set on.
@@ -100,14 +100,14 @@ parameter type restricts which units make sense there. They all convert into
 | [`px`] | Logical pixels; GPUI multiplies them by the window's scale factor and snaps to the device pixel grid when painting. |
 | [`rems`] | Multiples of the window's root font size, which starts at [`DEFAULT_REM_SIZE`] and changes with [`Window::set_rem_size`]. |
 | [`relative`] | Fraction of the parent's size on that axis (`relative(0.5)` is `50%`). |
-| [`auto`](crate::auto) | Deferred to the layout algorithm. |
+| [`auto`](https://docs.rs/gpui-ce/0.3.0/gpui/fn.auto.html) | Deferred to the layout algorithm. |
 
 Numbered spacing and sizing methods scale by [`DEFAULT_SPACING_UNIT`]
-(`0.25rem` per unit): [`p_4`](Styled::p_4) is `1rem`,
-[`gap_2`](Styled::gap_2) is `0.5rem`, and `0p5` steps such as
-[`p_0p5`](Styled::p_0p5) are half a unit (`0.125rem`). At
+(`0.25rem` per unit): [`p_4`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.p_4) is `1rem`,
+[`gap_2`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.gap_2) is `0.5rem`, and `0p5` steps such as
+[`p_0p5`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.p_0p5) are half a unit (`0.125rem`). At
 [`DEFAULT_REM_SIZE`], each step converts directly to logical pixels; see
-[`Styled#naming-scale`](Styled#naming-scale) for the full scale:
+[`Styled#naming-scale`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html) for the full scale:
 
 ```rust
 use gpui::{DEFAULT_REM_SIZE, DEFAULT_SPACING_UNIT, px, rems};
@@ -131,17 +131,17 @@ A [`div`] defaults to [`Display::Block`], stacking children vertically in block
 flow. Switch layout modes when arranging rows, columns, or two-dimensional
 tracks:
 
-* [`flex`](Styled::flex) arranges children in a row, or in a column with
-  [`flex_col`](Styled::flex_col).
-  * Cross-axis alignment: `items_*`, such as [`items_center`](Styled::items_center).
+* [`flex`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.flex) arranges children in a row, or in a column with
+  [`flex_col`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.flex_col).
+  * Cross-axis alignment: `items_*`, such as [`items_center`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.items_center).
   * Main-axis distribution: `justify_*`, such as
-    [`justify_between`](Styled::justify_between).
-  * Spacing between siblings: `gap_*`, such as [`gap_2`](Styled::gap_2).
-  * Wrapping: [`flex_wrap`](Styled::flex_wrap).
+    [`justify_between`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.justify_between).
+  * Spacing between siblings: `gap_*`, such as [`gap_2`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.gap_2).
+  * Wrapping: [`flex_wrap`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.flex_wrap).
   * Per-child sizing: flex factors, `w_*`, `min_w_*`, and `max_w_*`.
-* [`grid`](Styled::grid) arranges children in rows and columns configured with
-  [`grid_cols`](Styled::grid_cols), [`grid_rows`](Styled::grid_rows), and
-  [`col_span`](Styled::col_span).
+* [`grid`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.grid) arranges children in rows and columns configured with
+  [`grid_cols`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.grid_cols), [`grid_rows`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.grid_rows), and
+  [`col_span`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.col_span).
 
 The individual flex and grid setters document what they do, including the exact
 factor each shorthand writes. Taffy implements the CSS Flexbox and Grid
@@ -152,10 +152,10 @@ sizing or alignment, keeping in mind GPUI's defaults below.
 
 | Behavior | Use |
 | --- | --- |
-| Children flow inline, wrap as a group, and each child sizes to its content | block flow with [`inline`](Styled::inline) children, or `flex` with `flex_wrap` and `flex_none` children |
-| Children share leftover space equally | `flex` with [`flex_1`](Styled::flex_1) on the flexible children |
-| One pane stays fixed while the other fills the rest | `flex` with a fixed `w_*` and [`flex_shrink_0`](Styled::flex_shrink_0) pane plus a `flex_1` pane |
-| Rows and columns align like a table | `grid` with `grid_cols` and [`col_span`](Styled::col_span) |
+| Children flow inline, wrap as a group, and each child sizes to its content | block flow with [`inline`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.inline) children, or `flex` with `flex_wrap` and `flex_none` children |
+| Children share leftover space equally | `flex` with [`flex_1`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.flex_1) on the flexible children |
+| One pane stays fixed while the other fills the rest | `flex` with a fixed `w_*` and [`flex_shrink_0`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.flex_shrink_0) pane plus a `flex_1` pane |
+| Rows and columns align like a table | `grid` with `grid_cols` and [`col_span`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.col_span) |
 
 Two small patterns cover most layouts. A row with a fixed sidebar and a flexible
 main pane:
@@ -191,13 +191,13 @@ div()
 
 Both axes default to `Overflow::Visible`, so children that overflow their
 parent's bounds (that is, they are painted outside the box assigned to the
-parent) remain visible. [`overflow_hidden`](Styled::overflow_hidden) clips at the
+parent) remain visible. [`overflow_hidden`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.overflow_hidden) clips at the
 padding box. Scrolling needs its own container and is covered by the
-[lists and scrolling guide](crate::_documentation::guides::lists_and_scrolling),
+[lists and scrolling guide](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/lists-and-scrolling.md),
 including how a bounded height and an [`ElementId`] keep the scroll offset across
 frames.
 
-[`absolute`](Styled::absolute) removes an element from flow and resolves `top`,
+[`absolute`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.absolute) removes an element from flow and resolves `top`,
 `left`, `right`, and `bottom` against its **direct parent's** box. Unlike CSS,
 where default positioning is `static` and absolute offsets search upward for a
 positioned ancestor, GPUI's default position is [`Position::Relative`], so every
@@ -232,7 +232,7 @@ div()
 # }
 ```
 
-[`min_w_0`](Styled::min_w_0) sets the floor to zero; `overflow_hidden` and
+[`min_w_0`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.min_w_0) sets the floor to zero; `overflow_hidden` and
 scroll overflow lower it as well. If a row still overflows, check for a child
 whose minimum size is larger than the track: a fixed `w_*`, an unbreakable
 string, or a nested flex container with the same problem.
@@ -284,7 +284,7 @@ example does.
 
 ## Writing direction
 
-[`rtl`](Styled::rtl) lays out a container and its descendants right to left for
-scripts such as Arabic and Hebrew; [`ltr`](Styled::ltr) switches a nested
+[`rtl`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.rtl) lays out a container and its descendants right to left for
+scripts such as Arabic and Hebrew; [`ltr`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.ltr) switches a nested
 subtree back. Physical insets (`left`, `right`) keep their physical meaning in
 both directions.

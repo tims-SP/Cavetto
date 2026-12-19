@@ -9,7 +9,7 @@ Source: [Noto Sans 2.015 in Google Fonts](https://github.com/google/fonts/blob/2
 commit `2984c575fdce412ee02b2baaba67672b9a9434d8`.
 The original font's SHA-256 is
 `bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d`.
-[OFL.txt](OFL.txt) contains its license with trailing whitespace removed.
+[OFL.txt](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui_ce_fonts/fonts/noto-sans/OFL.txt) contains its license with trailing whitespace removed.
 
 `WidthFixture-Regular.ttf` and `WidthFixture-Condensed.ttf` are static instances
 at weight 400 and widths 100 and 75. They share the test family `GPUI Width Fixture`

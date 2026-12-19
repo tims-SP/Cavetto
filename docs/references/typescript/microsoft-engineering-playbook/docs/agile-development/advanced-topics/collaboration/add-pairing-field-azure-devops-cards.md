@@ -18,29 +18,29 @@ In order to add a custom field to user stories in Azure DevOps changes must be m
 
     Navigate to the **Organization Settings**, within the Boards / Process tab.
 
-    ![Organization Settings](./images/azure-devops-organization-settings.png)
+    ![Organization Settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-organization-settings.png)
 
 2. Select the **Process** type, click on the icon with three dots **...** and click **Create inherited process**.
 
-    ![Create Inherited Process](./images/azure-devops-create-inherited-process.png)
+    ![Create Inherited Process](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-create-inherited-process.png)
 
 3. Click on the newly created inherited process.
 
     As you can see in the example below, we called it 'Pairing'.
 
-    ![Select Inherited Process](./images/azure-devops-pairing-process.png)
+    ![Select Inherited Process](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-pairing-process.png)
 
 4. Click on the work item type **User Story**.
 
-    ![Modify User Story](./images/azure-devops-user-story-process.png)
+    ![Modify User Story](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-user-story-process.png)
 
 5. Click **New Field**.
 
-    ![Add the new field](./images/azure-devops-new-field.png)
+    ![Add the new field](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-new-field.png)
 
 6. Give it a **Name** and select **Identity** in Type. Click on **Add Field**.
 
-    ![Add the new field](./images/azure-devops-add-field-to-user-story.png)
+    ![Add the new field](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-add-field-to-user-story.png)
 
     This completes the change in Organization settings. The rest of the instructions must be completed under Project Settings.
 
@@ -48,40 +48,40 @@ In order to add a custom field to user stories in Azure DevOps changes must be m
 
 1. Go to the Project that is to be modified, select **Project Settings**.
 
-    ![Change project settings](./images/azure-devops-project-settings.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-project-settings.png)
 
 2. Select **Project configuration**.
 
-    ![Change project settings](./images/azure-devops-project-configuration.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-project-configuration.png)
 
 3. Click on **process customization page**.
 
-    ![Change project settings](./images/azure-devops-process-customization.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-process-customization.png)
 
 4. Click on **Projects** then click on **Change process**.
 
-    ![Change project settings](./images/azure-devops-change-process.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-change-process.png)
 
 5. Change the **target process** to Pairing then click Save.
 
-    ![Change project settings](./images/azure-devops-change-project-process.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-change-project-process.png)
 
 6. Go to **Boards**.
 
-    ![Change project settings](./images/azure-devops-boards.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-boards.png)
 
 7. Click on the Gear icon to open Settings.
 
-    ![Change project settings](./images/azure-devops-board-settings.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-board-settings.png)
 
 8. Add field to card.
 
     Click on the green + icon to add select the Pairing field. Check the box to display fields, even when they are empty. **Save and close**.
 
-    ![Change project settings](./images/azure-devops-add-field-to-card.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-add-field-to-card.png)
 
 9. View the modified the card.
 
     Notice the new Pairing field. The Story can now be assigned an Owner and a Pairing assignee!
 
-    ![Change project settings](./images/azure-devops-pairing-field.png)
+    ![Change project settings](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/azure-devops-pairing-field.png)

@@ -66,9 +66,9 @@ The database seed script creates a new user with some data you can use to get st
 
 This is a pretty simple note-taking app, but it's a good example of how you can build a full stack app with Prisma and Remix. The main functionality is creating users, logging in and out, and creating and deleting notes.
 
-- creating users, and logging in and out [./app/models/user.server.ts](app/models/user.server.ts)
-- user sessions, and verifying them [./app/session.server.ts](app/session.server.ts)
-- creating, and deleting notes [./app/models/note.server.ts](app/models/note.server.ts)
+- creating users, and logging in and out [./app/models/user.server.ts](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/packages/registry/test/fixtures/frameworks/remix-indie-stack/app/models/user.server.ts)
+- user sessions, and verifying them [./app/session.server.ts](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/packages/registry/test/fixtures/frameworks/remix-indie-stack/app/session.server.ts)
+- creating, and deleting notes [./app/models/note.server.ts](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/packages/registry/test/fixtures/frameworks/remix-indie-stack/app/models/note.server.ts)
 
 ## Deployment
 

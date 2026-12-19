@@ -3,7 +3,7 @@
 Several views can read the same [`Entity`] without keeping separate copies of
 its data. Clone the handle when a view should retain the model; borrow it when
 the view only needs an initial read or a subscription. The
-[ownership concept](crate::_documentation::concepts::ownership) explains how
+[ownership concept](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/ownership.md) explains how
 strong and weak handles control the model's lifetime.
 
 ## Share a model through entity handles
@@ -159,7 +159,7 @@ app.update(|cx| {
 
 Events are delivered after the emitting update, like notifications. A model
 can implement `EventEmitter` for several event types, with separate
-subscribers for each. The [events example](crate::_documentation::examples::events)
+subscribers for each. The [events example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Aevents)
 combines a mutating view, a derived view and an event consumer.
 
 ## Keep subscriptions alive
@@ -300,9 +300,9 @@ of state, while weak handles control lifetime.
 
 ## See also
 
-- [Ownership and data flow](crate::_documentation::concepts::ownership), for how entities,
+- [Ownership and data flow](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/ownership.md), for how entities,
   updates and effects work.
-- [Contexts](crate::_documentation::concepts::contexts), for `Context<T>` and `App`.
-- [Run work in the background](crate::_documentation::guides::async_work), for tasks that
+- [Contexts](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/contexts.md), for `Context<T>` and `App`.
+- [Run work in the background](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/async-work.md), for tasks that
   update a model later.
-- [The events example](crate::_documentation::examples::events).
+- [The events example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Aevents).

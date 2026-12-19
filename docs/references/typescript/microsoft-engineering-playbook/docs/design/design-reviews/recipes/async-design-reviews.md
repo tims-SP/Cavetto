@@ -49,7 +49,7 @@ Design documentation must live in a source control repository that supports pull
 5. (OPTIONAL) Design review meeting might be held to give deeper explanation of design to reviewers.
 6. Design is approved/accepted and merged to main branch.
 
-![Async Design Review Workflow](images/async-design-reviews-sequence.png)
+![Async Design Review Workflow](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/design-reviews/recipes/images/async-design-reviews-sequence.png)
 
 ### Tips for Faster Review Cycles
 

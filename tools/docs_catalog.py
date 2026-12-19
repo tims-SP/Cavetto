@@ -853,6 +853,31 @@ def check_retired_engine_naming(catalog: dict) -> None:
         )
 
 
+def _markdown_link_targets(line: str):
+    """Yield inline link destinations, excluding literal Markdown in code spans."""
+    code_spans = tuple(
+        match.span()
+        for match in re.finditer(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", line)
+    )
+    for match in MD_LINK_RE.finditer(line):
+        if any(start <= match.start() < end or start <= match.start(1) < end
+               for start, end in code_spans):
+            continue
+        target = match.group(1).strip()
+        # CommonMark angle-delimited destinations may contain spaces/parentheses.
+        if target.startswith("<"):
+            target = target[1:].split(">", 1)[0]
+        else:
+            target = re.sub(r"""\s+["'][^"']*["']$""", "", target)
+        if target:
+            yield target
+
+
+def _is_external_markdown_target(target: str) -> bool:
+    # zed:// is a documented application deep link; FTP is an external resource.
+    return target.startswith(("#", "http://", "https://", "mailto:", "ftp://", "zed://"))
+
+
 def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
     repo_resolved = repo_root.resolve()
     for md_file in markdown_files:
@@ -868,17 +893,11 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                 continue
             if in_fence:
                 continue
-            for match in MD_LINK_RE.finditer(line):
-                target = match.group(1).strip()
-                if (
-                    not target
-                    or target.startswith("#")
-                    or target.startswith("http://")
-                    or target.startswith("https://")
-                    or target.startswith("mailto:")
-                ):
+            for target in _markdown_link_targets(line):
+                if _is_external_markdown_target(target):
                     continue
                 target_path, sep, symbol = _split_ref(target)
+                target_path = target_path.split("?", 1)[0]
                 if not target_path:
                     continue
                 resolved = (md_file.parent / target_path).resolve()
@@ -976,11 +995,11 @@ def check_inline_concept_citations(repo_root: Path, catalog: dict, markdown_file
                 continue
             if in_fence:
                 continue
-            for m in MD_LINK_RE.finditer(line):
-                target = m.group(1).strip()
-                if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+            for target in _markdown_link_targets(line):
+                if _is_external_markdown_target(target):
                     continue
                 target_path, _, _ = _split_ref(target)
+                target_path = target_path.split("?", 1)[0]
                 if not target_path:
                     continue
                 resolved = (md_file.parent / target_path).resolve()

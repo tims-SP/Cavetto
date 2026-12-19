@@ -31,7 +31,7 @@ It's mostly API compatible with upstream, but that is changing!
       .child("Hello, GPUI")
   ```
 
-  [Layout example](crates/gpui/examples/learn/layout.rs) ​ · ​ [Styling example](crates/gpui/examples/learn/styling.rs)
+  [Layout example](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/examples/learn/layout.rs) ​ · ​ [Styling example](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/examples/learn/styling.rs)
 
 - State and events
 
@@ -47,7 +47,7 @@ It's mostly API compatible with upstream, but that is changing!
       }))
   ```
 
-  [Interaction example](crates/gpui/examples/learn/interactive_elements.rs)
+  [Interaction example](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/examples/learn/interactive_elements.rs)
 
 - Actions and keybinds
 
@@ -77,7 +77,7 @@ It's mostly API compatible with upstream, but that is changing!
       .child(format!("Count: {}", self.count))
   ```
 
-  [Keybind example](crates/gpui/examples/learn/actions_and_keybinds.rs)
+  [Keybind example](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/examples/learn/actions_and_keybinds.rs)
 
 - Virtualized lists
 
@@ -96,7 +96,7 @@ It's mostly API compatible with upstream, but that is changing!
   .h(px(300.0))
   ```
 
-  [List example](crates/gpui/examples/learn/uniform_list.rs)
+  [List example](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/examples/learn/uniform_list.rs)
 
 - Custom drawing
 
@@ -112,7 +112,7 @@ It's mostly API compatible with upstream, but that is changing!
   .size(px(80.0))
   ```
 
-  [Drawing example](crates/gpui/examples/learn/custom_drawing.rs)
+  [Drawing example](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/examples/learn/custom_drawing.rs)
 
 ## FAQ
 

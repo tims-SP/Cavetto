@@ -519,7 +519,7 @@ $ cat compare-pr-5134.csv | sed '1p;/encoding='"'"ascii"'"'/!d' | Rscript benchm
 ...
 ```
 
-![compare tool boxplot](doc_img/compare-boxplot.png)
+![compare tool boxplot](https://raw.githubusercontent.com/nodejs/node/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/doc/contributing/doc_img/compare-boxplot.png)
 
 ### Comparing parameters
 
@@ -717,7 +717,7 @@ chunkLen     encoding      rate confidence.interval
     1024         utf8 2025551.2            81770.69
 ```
 
-![compare tool boxplot](doc_img/scatter-plot.png)
+![compare tool boxplot](https://raw.githubusercontent.com/nodejs/node/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/doc/contributing/doc_img/scatter-plot.png)
 
 ### Running benchmarks on the CI
 

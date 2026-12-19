@@ -139,7 +139,7 @@ added: REPLACEME
 
 For contributing C++ code, you may want to look at the
 [C++ Style Guide](cpp-style-guide.md), as well as the
-[README of `src/`](../../src/README.md) for an overview of Node.js
+[README of `src/`](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/src/README.md) for an overview of Node.js
 C++ internals.
 
 ### Step 4: Commit

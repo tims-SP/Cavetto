@@ -24,7 +24,7 @@ There are two main techniques for integration testing.
 
 Big Bang integration testing is when all components are tested as a single unit. This is best for small system as a system too large may be difficult to localize for potential errors from failed tests. This approach also requires all components in the system under test to be completed which may delay when testing begins.
 
-![Big Bang Integration Testing](./images/bigBang.jpg)
+![Big Bang Integration Testing](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/integration-testing/images/bigBang.jpg)
 
 ### Incremental Testing
 
@@ -34,13 +34,13 @@ Incremental testing is when two or more components that are logically related ar
 
 Top down testing is when higher level components are tested following the control flow of a software system. In the scenario, what is commonly referred to as stubs are used to emulate the behavior of lower level modules not yet complete or merged in the integration test.
 
-![Top Down Integration Testing](./images/topDown.png)
+![Top Down Integration Testing](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/integration-testing/images/topDown.png)
 
 #### Bottom Up
 
 Bottom up testing is when lower level modules are tested together. In the scenario, what is commonly referred to as drivers are used to emulate the behavior of higher level modules not yet complete or included in the integration test.
 
-![Bottom Up Integration Testing](./images/bottomUp.jpg)
+![Bottom Up Integration Testing](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/integration-testing/images/bottomUp.jpg)
 
 A third approach known as the sandwich or hybrid model combines the bottom up and town down approaches to test lower and higher level components at the same time.
 

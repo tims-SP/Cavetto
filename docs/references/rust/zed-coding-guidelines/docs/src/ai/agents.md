@@ -9,9 +9,9 @@ Zed supports three agent paths. Choose the path based on how you want agentic wo
 
 | Agent path                                | Runs in                                             | Uses                                                                                       | Best when                                                                              |
 | ----------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| [Zed Agent](./zed-agent.md)               | [Agent Panel](./agent-panel.md) and Threads Sidebar | Zed-configured LLM providers, native tools, skills, [instructions](./instructions.md), MCP | You want Zed's native agent integration                                                |
-| [External Agents](./external-agents.md)   | Agent Panel and Threads Sidebar                     | ACP agent process and its own auth/config                                                  | You want Claude, Codex, OpenCode, Copilot, Cursor, Pi, or another ACP-integrated agent |
-| [Terminal Threads](./terminal-threads.md) | Threads Sidebar and terminal                        | Native CLI/TUI auth/config                                                                 | You want the tool's command-line experience organized in Zed                           |
+| [Zed Agent](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/zed-agent.md)               | [Agent Panel](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/agent-panel.md) and Threads Sidebar | Zed-configured LLM providers, native tools, skills, [instructions](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/instructions.md), MCP | You want Zed's native agent integration                                                |
+| [External Agents](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/external-agents.md)   | Agent Panel and Threads Sidebar                     | ACP agent process and its own auth/config                                                  | You want Claude, Codex, OpenCode, Copilot, Cursor, Pi, or another ACP-integrated agent |
+| [Terminal Threads](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/terminal-threads.md) | Threads Sidebar and terminal                        | Native CLI/TUI auth/config                                                                 | You want the tool's command-line experience organized in Zed                           |
 
 An agent path is sometimes called a harness. It is the way agentic work is started, displayed, configured, and controlled in Zed.
 
@@ -20,16 +20,16 @@ An agent path is sometimes called a harness. It is the way agentic work is start
 | Question                                  | Start here                          |
 | ----------------------------------------- | ----------------------------------- |
 | Which agent or CLI should run the work?   | This page                           |
-| Which model should power Zed AI features? | [LLM Providers](./llm-providers.md) |
+| Which model should power Zed AI features? | [LLM Providers](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/llm-providers.md) |
 
-The [Zed Agent](./zed-agent.md) uses models configured in Zed. [External Agents](./external-agents.md) and [Terminal Threads](./terminal-threads.md) may use their own model setup.
+The [Zed Agent](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/zed-agent.md) uses models configured in Zed. [External Agents](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/external-agents.md) and [Terminal Threads](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/terminal-threads.md) may use their own model setup.
 
 ## Thread Types {#thread-types}
 
-Threads are the units shown in the [Threads Sidebar](./parallel-agents.md#threads-sidebar). Thread types include:
+Threads are the units shown in the [Threads Sidebar](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/parallel-agents.md#threads-sidebar). Thread types include:
 
-- [Zed Agent](./zed-agent.md) threads
-- [External Agent](./external-agents.md) threads
-- [Terminal Threads](./terminal-threads.md)
+- [Zed Agent](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/zed-agent.md) threads
+- [External Agent](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/external-agents.md) threads
+- [Terminal Threads](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/terminal-threads.md)
 
-Use [Parallel Agents](./parallel-agents.md) to run and manage multiple threads at once.
+Use [Parallel Agents](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/ai/parallel-agents.md) to run and manage multiple threads at once.

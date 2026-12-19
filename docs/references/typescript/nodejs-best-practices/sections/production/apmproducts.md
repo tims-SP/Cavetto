@@ -10,16 +10,16 @@ APM (application performance monitoring) refers to a family of products that aim
 
 ### APM example – a commercial product that visualizes cross-service app performance
 
-![APM example](../../assets/images/apm1.png "APM example")
+![APM example](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/apm1.png "APM example")
 
 <br/><br/>
 
 ### APM example – a commercial product that emphasizes the user experience score
 
-![APM example](../../assets/images/apm2.png "APM example")
+![APM example](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/apm2.png "APM example")
 
 <br/><br/>
 
 ### APM example – a commercial product that highlights slow code paths
 
-![APM example](../../assets/images/apm3.png "APM example")
+![APM example](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/apm3.png "APM example")

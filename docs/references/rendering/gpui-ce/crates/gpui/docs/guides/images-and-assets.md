@@ -175,9 +175,9 @@ WebP passed via `Image::from_bytes` decodes only the first frame.
 
 ## See also
 
-* [Images example](crate::_documentation::examples::images) — object fit modes,
+* [Images example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Aimages) — object fit modes,
   byte sources, and tinted icons (`cargo run --example images`).
-* [Custom drawing](crate::_documentation::guides::custom_drawing) — painting a
+* [Custom drawing](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/custom-drawing.md) — painting a
   [`RenderImage`] manually inside a `canvas`.
-* [Accessibility](crate::_documentation::guides::accessibility) — labeling
+* [Accessibility](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aguides%3A%3Aaccessibility) — labeling
   meaningful images and icons for assistive technologies.

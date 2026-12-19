@@ -4,4 +4,4 @@ https://github.com/microsoft/rushstack-websites/tree/31a9e7c1c9fa32f660e1b51b8aa
 Revision: 31a9e7c1c9fa32f660e1b51b8aac012a6b76d149
 License: CC BY 4.0（文档）；MIT（代码）
 官方站点 docs 文本，含 TSDoc 规范和标签参考。
-上游原文件按字节保留。
+正文与许可证保留；缺失资源及网站专用链接按上游来源规范化，归档不再保证逐字节一致。

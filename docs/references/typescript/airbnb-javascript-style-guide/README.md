@@ -13,8 +13,8 @@ This guide is available in other languages too. See [Translation](#translation)
 Other Style Guides
 
   - [ES5 (Deprecated)](https://github.com/airbnb/javascript/tree/es5-deprecated/es5)
-  - [React](react/)
-  - [CSS-in-JavaScript](css-in-javascript/)
+  - [React](https://github.com/airbnb/javascript/tree/8ed19247bef145e3cc41b24a02dd1fe6d9b5e681/react)
+  - [CSS-in-JavaScript](https://github.com/airbnb/javascript/tree/8ed19247bef145e3cc41b24a02dd1fe6d9b5e681/css-in-javascript)
   - [CSS & Sass](https://github.com/airbnb/css)
   - [Ruby](https://github.com/airbnb/ruby)
 

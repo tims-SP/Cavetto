@@ -25,7 +25,7 @@ These documents may be useful when reviewing YAML files:
 - [Key concepts for new Azure Pipelines](https://learn.microsoft.com/en-us/azure/devops/pipelines/get-started/key-pipelines-concepts?view=azure-devops)
 
 **Key concepts overview**
-![Azure Pipelines key concepts](./images/key-concepts-overview.png)
+![Azure Pipelines key concepts](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/code-reviews/recipes/images/key-concepts-overview.png)
 
 - A trigger tells a Pipeline to run.
 - A pipeline is made up of one or more stages. A pipeline can deploy to one or more environments.
@@ -85,7 +85,7 @@ In addition to the [Code Review Checklist](../process-guidance/reviewer-guidance
 
   Error:
 
-  ![authorization issue due to initialize time](images/authorization_issue_due_to_initialize_time.png)
+  ![authorization issue due to initialize time](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/code-reviews/recipes/images/authorization_issue_due_to_initialize_time.png)
 
   After passing these variables as parameter, it loads values properly.
 

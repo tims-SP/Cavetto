@@ -195,4 +195,4 @@ This package replaces `@solid-primitives/stream` with full Solid.js v2 compatibi
 
 ## Changelog
 
-See [CHANGELOG.md](./CHANGELOG.md)
+See [CHANGELOG.md](https://github.com/solidjs-community/solid-primitives/blob/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea/packages/mediastream/CHANGELOG.md)

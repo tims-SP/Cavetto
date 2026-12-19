@@ -1,4 +1,4 @@
-[![Radix Primitives Logo](primitives.png)](https://radix-ui.com/primitives)
+[![Radix Primitives Logo](https://github.com/radix-ui/primitives/blob/72b4895e768dd6d54ba7e737413b0e48baad43a3/primitives.png)](https://radix-ui.com/primitives)
 
 # Radix Primitives
 

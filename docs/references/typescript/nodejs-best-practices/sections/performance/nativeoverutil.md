@@ -15,7 +15,7 @@ The performance using native methods result in an [overall ~50% gain](https://gi
 ### Example: benchmark comparison - Lodash vs V8 (Native)
 The graph below shows the [mean of the benchmarks for a variety of Lodash methods](https://github.com/Berkmann18/NativeVsUtils/blob/master/nativeVsLodash.ods), this shows that Lodash methods take on average 146.23% more time to complete the same tasks as V8 methods.
 
-![meanDiag](../../assets/images/sampleMeanDiag.png)
+![meanDiag](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/sampleMeanDiag.png)
 
 ### Code Example – Benchmark test on `_.concat`/`Array.concat`
 ```javascript
@@ -35,7 +35,7 @@ concatSuite.add('lodash', () => _.concat(array, 3, 4, 5))
 
 Which returns this:
 
-![output](../../assets/images/concat-benchmark.png)
+![output](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/concat-benchmark.png)
 
 You can find a bigger list of benchmarks [here](https://github.com/Berkmann18/NativeVsUtils/blob/master/index.txt) or alternatively [run this](https://github.com/Berkmann18/NativeVsUtils/blob/master/index.js) which would show the same but with colours.
 
@@ -64,6 +64,6 @@ const _ = require('lodash');
 console.log(_.map([0, 1, 2, 4, 8, 16], x => `d${x}`));
 ```
 Here's what ESLint would output when using the YDNLU plugin.
-![output](../../assets/images/ydnlu.png)
+![output](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/ydnlu.png)
 
 Of course, the example above doesn't seem realistic considering what actual codebases would have but you get the idea.

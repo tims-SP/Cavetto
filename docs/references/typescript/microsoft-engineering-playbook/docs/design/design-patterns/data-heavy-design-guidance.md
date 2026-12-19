@@ -89,5 +89,5 @@ Monitor infrastructure, pipelines and data
 
 The [DataOps for the Modern Data Warehouse repo](https://github.com/Azure-Samples/modern-data-warehouse-dataops) contains both end-to-end and technology specific samples on how to implement DataOps on Azure.
 
-![CI/CD](./images/CI_CD_process.png?raw=true "CI/CD")
+![CI/CD](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/design-patterns/images/CI_CD_process.png?raw=true "CI/CD")
 Image: CI/CD for Data pipelines on Azure - from DataOps for the Modern Data Warehouse repo

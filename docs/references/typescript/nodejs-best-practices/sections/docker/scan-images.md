@@ -27,4 +27,4 @@ $ trivy image [YOUR_IMAGE_NAME]
 
 ### Report Example – Docker scan results (By Anchore)
 
-![Report examples](../../assets/images/anchore-report.png "Docker scan report")
+![Report examples](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/anchore-report.png "Docker scan report")

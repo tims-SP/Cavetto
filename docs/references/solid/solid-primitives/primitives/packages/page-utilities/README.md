@@ -223,4 +223,4 @@ function createPageLeaveBlocker(enabled?: MaybeAccessor<boolean>): void;
 
 ## Changelog
 
-See [CHANGELOG.md](./CHANGELOG.md)
+See [CHANGELOG.md](https://github.com/solidjs-community/solid-primitives/blob/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea/packages/page-utilities/CHANGELOG.md)

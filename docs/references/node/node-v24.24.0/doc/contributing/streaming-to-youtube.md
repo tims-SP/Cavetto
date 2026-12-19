@@ -74,7 +74,7 @@ The description should be a link to the meeting issue.
 
 You can edit title and description on YouTube at a later time if needed.
 
-![YouTube Basic Info example text](./doc_img/youtube-stream-title-description.png)
+![YouTube Basic Info example text](https://raw.githubusercontent.com/nodejs/node/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/doc/contributing/doc_img/youtube-stream-title-description.png)
 
 ### Share the meeting once you've gone live
 
@@ -90,7 +90,7 @@ http://www.youtube.com/c/nodejs-foundation/live
 Adjust the `Technical Steering Committee` part as necessary and remove the
 `.@nodejs` if tweeting from the official twitter account.
 
-![YouTube Share input box](./doc_img/youtube-stream-share.png)
+![YouTube Share input box](https://raw.githubusercontent.com/nodejs/node/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/doc/contributing/doc_img/youtube-stream-share.png)
 
 ## Check stream status
 
@@ -101,11 +101,11 @@ section below.  Since we usually stream with static images for the
 video, there will often be warnings that the video bitrate is low.
 This is a not a problem and should almost always be ignored.
 
-![YouTube Stream Status showing Offline](./doc_img/youtube-stream-status.png)
+![YouTube Stream Status showing Offline](https://raw.githubusercontent.com/nodejs/node/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/doc/contributing/doc_img/youtube-stream-status.png)
 
 ## Check how many people are watching
 
-![YouTube Analytics graph](./doc_img/youtube-stream-analytics.png)
+![YouTube Analytics graph](https://raw.githubusercontent.com/nodejs/node/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/doc/contributing/doc_img/youtube-stream-analytics.png)
 
 ## Moderate the chat and solicit questions
 

@@ -44,8 +44,8 @@ The features on `gpui_platform` are platform-specific, so the list above is a sa
 
 ### Additional Topics
 
-- [Ownership and data flow](_ownership_and_data_flow)
-- [Accessibility](_accessibility)
+- [Ownership and data flow](https://github.com/zed-industries/zed/blob/610ea4b8de1c6e887f03563f067278002f41256e/crates/gpui/src/_ownership_and_data_flow.rs)
+- [Accessibility](https://github.com/zed-industries/zed/blob/610ea4b8de1c6e887f03563f067278002f41256e/crates/gpui/src/_accessibility.rs)
 
 ### Dependencies
 

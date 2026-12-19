@@ -441,4 +441,4 @@ You can treat `on` prop like sources argument of the Solid's `on` helper, and th
 
 ## Changelog
 
-See [CHANGELOG.md](./CHANGELOG.md)
+See [CHANGELOG.md](https://github.com/solidjs-community/solid-primitives/blob/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea/packages/keyed/CHANGELOG.md)

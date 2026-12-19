@@ -14,7 +14,7 @@ themselves live for one frame only.
 ## Scroll a `div` with `ScrollHandle`
 
 Give a [`Div`] a stable [`ElementId`], a bounded height, and
-[`overflow_y_scroll`](StatefulInteractiveElement::overflow_y_scroll), then
+[`overflow_y_scroll`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.StatefulInteractiveElement.html#method.overflow_y_scroll), then
 attach a [`ScrollHandle`] stored on the view:
 
 ```rust
@@ -204,9 +204,9 @@ Three details matter when tuning variable-height lists:
 
 ## See also
 
-* [List example](crate::_documentation::examples::list) — a 10,000-row
+* [List example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Alist) — a 10,000-row
   `uniform_list` with keyboard selection (`cargo run --example list`).
-* [Layout and style](crate::_documentation::concepts::layout_and_style) — how
+* [Layout and style](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/layout-and-style.md) — how
   bounded container heights interact with flex layouts.
-* [Performance](crate::_documentation::guides::performance) — profiling frame
+* [Performance](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aguides%3A%3Aperformance) — profiling frame
   times on large views.

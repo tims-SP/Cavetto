@@ -50,11 +50,11 @@ any system, and many Git conventions are trivial to translate to others.
 Google engineers use a wide variety of editors & IDEs.
 
 *   Eclipse & IntelliJ
-    *   C++: [eclipse-cpp-google-style.xml](./eclipse-cpp-google-style.xml)
+    *   C++: [eclipse-cpp-google-style.xml](https://github.com/google/styleguide/blob/9a3286a5333c7d3b215e02f56e83ba7b977a5e0c/eclipse-cpp-google-style.xml)
     *   Java: <https://github.com/google/google-java-format>
 *   Emacs: [google-c-style.el][emacs]
 *   Vim: <https://github.com/google/vim-codefmt>
-    *   Python: [google_python_style.vim](./google_python_style.vim)
+    *   Python: [google_python_style.vim](https://github.com/google/styleguide/blob/9a3286a5333c7d3b215e02f56e83ba7b977a5e0c/google_python_style.vim)
 
 We used to host the cpplint tool, but we stopped making internal updates public.
 An open source community has forked the project, so users are encouraged to use

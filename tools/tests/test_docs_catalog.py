@@ -197,6 +197,25 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "broken link target"):
                 docs_catalog.check_markdown_links(tmp_root, [bad_md])
 
+    def test_markdown_links_distinguish_external_urls_and_literal_examples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "some file.md").write_text("# Example", encoding="utf-8")
+            (root / "file.md").write_text("# Example", encoding="utf-8")
+            doc = root / "README.md"
+            doc.write_text(
+                "`[example](missing.md)` and [`symbol`](file.md).\n"
+                "[`[util.inspect.custom](depth, opts, inspect)`][util.inspect.custom]\n"
+                '[local](<some file.md> "title") [query](file.md?plain=1)\n'
+                '[external](<https://example.org/a_(b)>) [ftp](ftp://example.org/file)\n'
+                "[settings](zed://settings/agent.skills)\n",
+                encoding="utf-8",
+            )
+            docs_catalog.check_markdown_links(root, [doc])
+            doc.write_text("[`symbol`](missing.md)", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "broken link target"):
+                docs_catalog.check_markdown_links(root, [doc])
+
     def _copy_arch_fixture(self, tmp_root: Path) -> dict:
         import shutil
 
