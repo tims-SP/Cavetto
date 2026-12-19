@@ -821,6 +821,43 @@ pub fn parse_padding(val: &Value) -> Result<[f32; 4], String> {
     Err(format!("invalid padding value: {val}"))
 }
 
+/// A controlled horizontal slider. Values use the same JSON numbers on every host.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SliderProps {
+    /// Inclusive lower endpoint.
+    pub min: f64,
+    /// Inclusive upper endpoint.
+    pub max: f64,
+    /// Increment for one arrow key press.
+    pub step: f64,
+    /// Current application value.
+    pub value: f64,
+}
+
+/// Parse the attributes of a `role="slider"` track.
+///
+/// # Errors
+/// The track cannot accept input if its numeric domain is missing, invalid,
+/// or too fine to advance by one representable step at either endpoint.
+pub fn parse_slider_props(attrs: &Map<String, Value>) -> Result<SliderProps, &'static str> {
+    let number = |key: &str| {
+        attrs.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
+            .ok_or("slider requires finite numeric min, max, step and value")
+    };
+    let (min, max) = (number("min")?, number("max")?);
+    let (step, value) = (number("step")?, number("value")?);
+    if min >= max || !(max - min).is_finite() {
+        return Err("slider requires a finite positive range");
+    }
+    if step <= 0. || min + step <= min || max - step >= max {
+        return Err("slider requires a positive representable step");
+    }
+    if !(min..=max).contains(&value) {
+        return Err("slider value is outside its range");
+    }
+    Ok(SliderProps { min, max, step, value })
+}
+
 pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
     let mut focus = FocusProps::default();
     if let Some(b) = attrs.get("focusable").and_then(Value::as_bool) {
@@ -1120,9 +1157,23 @@ pub fn parse_layout_and_visual(
     let mut visual = VisualProps::default();
     let mut recipe = StyleRecipe::default();
     let mut overlay: Option<OverlaySpec> = None;
+    let slider = attrs.get("role").is_some_and(|role| role == "slider");
+    if slider {
+        if let Err(explanation) = parse_slider_props(attrs) {
+            diagnostics.push(HostDiagnostic {
+                code: DiagnosticCode::InvalidPropertyType,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node_id),
+                public_id: public_id.map(str::to_owned),
+                target: "slider".into(),
+                explanation: explanation.into(),
+            });
+        }
+    }
 
     for (k, v) in attrs {
         match k.as_str() {
+            "min" | "max" | "step" if slider => {}
             "id" | "testId" | "testid" | "role" | "name" | "label" | "placeholder"
             | "description" | "value" | "checked" | "selected" | "disabled" | "readOnly"
             | "expanded" | "busy" | "required" | "invalid" | "inputType" | "src" | "alt"
@@ -1571,6 +1622,37 @@ pub fn parse_layout_and_visual(
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+
+    #[test]
+    fn slider_requires_a_well_defined_numeric_range() {
+        let valid = serde_json::json!({
+            "role": "slider", "min": -1.25, "max": 0.75, "step": 0.05, "value": -0.15
+        });
+        let attrs = valid.as_object().unwrap();
+        let props = parse_slider_props(attrs).unwrap();
+        assert_eq!(props.step, 0.05);
+        let mut diagnostics = Vec::new();
+        let _ = parse_layout_and_visual(7, Some("rate"), attrs, &mut diagnostics);
+        assert!(diagnostics.is_empty());
+        for (key, value) in [
+            ("step", Value::from(0)),
+            ("step", Value::from(-1)),
+            ("step", Value::from(1e-25)),
+            ("min", Value::from("0")),
+            ("max", Value::from(-1.25)),
+            ("value", Value::Null),
+            ("value", Value::from(1)),
+        ] {
+            let mut bad = attrs.clone();
+            bad.insert(key.into(), value);
+            assert!(parse_slider_props(&bad).is_err());
+            diagnostics.clear();
+            let _ = parse_layout_and_visual(7, Some("rate"), &bad, &mut diagnostics);
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].code, DiagnosticCode::InvalidPropertyType);
+            assert_eq!(diagnostics[0].target, "slider");
+        }
+    }
 
     #[test]
     fn autofocus_is_opt_in_and_requires_a_boolean() {

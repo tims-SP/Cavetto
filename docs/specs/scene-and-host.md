@@ -28,6 +28,8 @@
 
 ## 2. 属性、控制流与事件契约
 
+- **数值滑块**使用没有子节点的 `row` 作为轨道，设置 `role="slider"`、`min`、`max`、`step` 和 `value`。四个数值均须为有限 JSON 数字，范围宽度须为正且有限，当前值须在闭区间内，步进须为正且在两个端点可表示。无效配置产生诊断并拒绝操作。轨道的 `change` 监听器接收数值型 `event.value`。按压和拖动只改变本地预览，取消不提交。释放、键盘步进或辅助功能调整完成后，宿主向当前应用提交变化，应用回写新的受控值。名为 `slider` 的角色不赋予应用任何系统权限。参见[属性校验](../../crates/cavetto-scene-mutation/src/contract.rs::parse_slider_props)和[Rune 轨道](../../crates/cavetto-rune-host-renderer/src/input/slider.rs)。
+
 - **类型化属性投影**：布局（flex/direction/gap/padding/align/justify/overflow/clip，逻辑像素显式解析）、视觉（background/color/border/radius/opacity/fontSize/fontWeight/textAlign/lineHeight/fit）、语义（`role/name/label/disabled/hidden/selected/checked/expanded/value`）。详细枚举与坐标模型以 [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) 与 [`element.schema.json`](../../schemas/gcp/0.1/element.schema.json) 为准。
 - **单向受控值流**：状态变更走 `框架 → Mutation 批次 → Scene → Host Renderer`；用户输入走 `Rune 命中测试 → HostEvent → JS 事件回调 → 框架状态 → 新 Mutation 批次`。**禁止把直接篡改 Scene 节点值当作真实用户输入**。
 - **监听目标与冒泡**通过 [`build_dispatch_chain`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::build_dispatch_chain) 构造。`target_node_id` 与 `public_id` 标识当前监听节点。冒泡时可选字段 `origin_node_id` 标识原始节点。原始节点可以没有直接监听器。[事件入口](../../shared/scene.js#dispatchHostEvent) 将原始节点传给 `target`，将监听节点传给 `currentTarget`。目标、祖先和监听器必须仍在同一挂载根的有效路径上。跨 Surface、过期、已禁用、隐藏和解绑的调用均不得触发回调。旧数据省略原始节点时，可沿用同一派发链中已解析的直接目标，缺失时只知道监听节点。

@@ -731,3 +731,105 @@ fn textarea_viewport_keeps_its_bounds_and_routes_focus_wheel_and_readonly_select
     }
     assert_eq!(sink.0.lock().len(), 1);
 }
+
+fn slider(value: f64, step: f64, disabled: bool) -> (Runtime<RuneView>, Arc<Events>) {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "row", ""]),
+                json!(["attr", 4, "id", "gain"]),
+                json!(["attr", 4, "name", "Gain"]),
+                json!(["attr", 4, "role", "slider"]),
+                json!(["attr", 4, "min", -0.3]),
+                json!(["attr", 4, "max", 0.45]),
+                json!(["attr", 4, "value", value]),
+                json!(["attr", 4, "step", step]),
+                json!(["attr", 4, "width", 140]),
+                json!(["attr", 4, "height", 32]),
+                json!(["attr", 4, "align", "center"]),
+                json!(["attr", 4, "disabled", disabled]),
+                json!(["event", 4, "change", true]),
+                json!(["insert", 1, 4, 2]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    (rt, sink)
+}
+
+fn changed_number(sink: &Events, expected: f64) {
+    let mut events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    let event = events.pop().unwrap();
+    assert_eq!(event.target_node_id, 4);
+    assert_eq!(event.public_id.as_deref(), Some("gain"));
+    assert_eq!(event.event_type, "change");
+    assert_eq!(event.value.and_then(|v| v.as_f64()), Some(expected));
+}
+
+#[test]
+fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
+    for (value, command, expected) in [
+        (-0.3, Key::Right, -0.2),
+        (-0.1, Key::Up, 0.),
+        (0.4, Key::Right, 0.45),
+        (0.45, Key::Left, 0.4),
+        (0.1, Key::Home, -0.3),
+        (-0.2, Key::End, 0.45),
+    ] {
+        let (mut rt, sink) = slider(value, 0.1, false);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(4));
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    let (mut rt, sink) = slider(-0.3, 0.1, false);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Left);
+    assert!(sink.0.lock().is_empty());
+}
+
+#[test]
+fn slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app() {
+    for (step, disabled) in [(0.1, true), (0., false)] {
+        let (mut rt, sink) = slider(0., step, disabled);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty());
+    }
+    let (mut rt, sink) = slider(0., 0.1, false);
+    let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+    for (delta, expected) in [(-68., -0.3), (68., 0.45)] {
+        rt.pointer_down(x + delta, y);
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty());
+        assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&expected));
+        rt.pointer_up(x + delta, y);
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+    }
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 68., y);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&0.45));
+    key(&mut rt, Key::Escape);
+    rt.pointer_up(x + 68., y);
+    rt.frame(1. / 60.);
+    assert!(rt.state.inputs.slider_preview.is_empty());
+    assert!(sink.0.lock().is_empty());
+    rt.pointer_down(x + 68., y);
+    rt.pointer_move(x - 68., y);
+    rt.pointer_up(x - 68., y);
+    rt.frame(1. / 60.);
+    changed_number(&sink, -0.3);
+}

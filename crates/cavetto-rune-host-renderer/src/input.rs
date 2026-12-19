@@ -6,6 +6,7 @@
 mod behavior;
 mod fields;
 mod overlay;
+mod slider;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ pub(crate) struct InputState {
     generation: u64,
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
+    slider_preview: BTreeMap<u64, f64>,
     next_binding: u64,
     pub(crate) focused: Option<u64>,
 }
@@ -40,6 +42,7 @@ impl InputState {
         } else if self.scene.same_snapshot(scene) {
             return;
         }
+        self.slider_preview.clear();
         self.sync_fields(scene);
         if let Some(id) = self.focused {
             if scene.node(id).is_none_or(|node| !focusable(node)) {
@@ -61,6 +64,9 @@ fn category(node: &SceneNode) -> NodeCategory {
 }
 
 pub(crate) fn focusable(node: &SceneNode) -> bool {
+    if slider::track(node) {
+        return slider::enabled(node) && parse_focus_props(&node.attrs).focusable != Some(false);
+    }
     !flag(node, "disabled")
         && parse_focus_props(&node.attrs).focusable.unwrap_or_else(|| {
             matches!(
@@ -220,6 +226,9 @@ fn ring_color(node: &SceneNode) -> Color {
 }
 
 pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
+    if slider::track(node) {
+        return focus_target(view, node, slider::control(view, node, el));
+    }
     if category(node) == NodeCategory::Textarea {
         // Rune delegates presses on empty space and padding to the sole editor.
         return el
