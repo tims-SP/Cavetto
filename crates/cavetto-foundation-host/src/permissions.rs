@@ -264,6 +264,61 @@ fn test_skin_bundle(artifact: &str, include_aux: bool) -> Bundle {
 }
 
 #[test]
+fn native_vm_storage_belongs_to_the_installed_sandbox_across_restarts() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("apps/foundation");
+    let system = dir.path().join("system");
+    let spaces = Workspace::native_spaces(home.clone(), system.clone())?;
+    let sources = || Sources {
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap(),
+    };
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    for _ in 0..2 {
+        let mut workspace =
+            Workspace::start_with_spaces(&mut runtime, sources(), spaces.clone())?;
+        assert!(workspace.core.recovery_issues().is_empty());
+        assert!(workspace.receipt.is_none());
+        assert_eq!(workspace.root, home);
+        assert_eq!(workspace.core.spaces(), &spaces);
+        workspace.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+        for role in APPS {
+            let path = workspace.core.app_sandbox_dir(role)?;
+            assert_eq!(path.parent(), Some(spaces.sandbox_root.as_path()));
+            assert!(path.join("storage").is_dir());
+            assert!(path.join("grant-owner").is_file());
+        }
+        workspace.close(&mut runtime);
+        let count_dirs = |path: &Path| {
+            fs::read_dir(path)
+                .unwrap()
+                .map(Result::unwrap)
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .count()
+        };
+        assert_eq!(count_dirs(&system.join("installs")), APPS.len());
+        assert_eq!(count_dirs(&spaces.sandbox_root), APPS.len());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn source_generation_rejects_a_redirected_storage_directory() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(other.path(), app.path().join("storage")).unwrap();
+    let mut runtime = Runtime::new(dir.path().to_owned(), Duration::from_secs(3))?;
+    runtime
+        .activate_in_sandbox(provider("shell"), &[], app.path().to_owned())
+        .expect_err("storage must remain in the trusted sandbox");
+    assert_eq!(other.path().read_dir().unwrap().count(), 0);
+    Ok(())
+}
+
+#[test]
 fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root_broken = dir.path().join("broken");

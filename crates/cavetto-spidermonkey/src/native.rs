@@ -249,6 +249,42 @@ impl Runtime {
     }
 
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
+        let storage = self.app_sandbox_dir(&bundle);
+        self.activate_with_storage(bundle, declarations, storage)
+    }
+
+    /// Start a verified application in the installed sandbox chosen by the
+    /// trusted host via `Core::app_sandbox_dir`. The VM's temporary grants are
+    /// independent of Core's installation lock and durable grant ownership.
+    ///
+    /// # Errors
+    /// Rejects a missing or redirected sandbox, invalid application, or failed
+    /// worker initialization. No application-supplied path is accepted.
+    pub fn activate_in_sandbox(
+        &mut self,
+        bundle: Bundle,
+        declarations: &[&str],
+        sandbox_dir: PathBuf,
+    ) -> Result<Target, String> {
+        if !sandbox_dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err("expected an installed application sandbox".into());
+        }
+        let storage = sandbox_dir.join("storage");
+        match storage.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err("invalid application storage directory".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        self.activate_with_storage(bundle, declarations, storage)
+    }
+
+    fn activate_with_storage(
+        &mut self,
+        bundle: Bundle,
+        declarations: &[&str],
+        storage: PathBuf,
+    ) -> Result<Target, String> {
         let target = Target {
             instance: self.next_instance,
             generation: 1,
@@ -257,7 +293,7 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start(target, bundle, declarations, None)
+        self.start(target, bundle, declarations, Some(storage))
     }
 
     /// Prepare the new generation before replacing the old one. Access is

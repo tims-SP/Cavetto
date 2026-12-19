@@ -525,13 +525,14 @@ pub(super) fn spawn(
             let start = || -> Result<App, String> {
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
-                let mut core = Runtime::new(system_root.clone(), Duration::from_secs(3))?;
+                let spaces = Workspace::native_spaces(root, system_root)?;
+                let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
                         (None, core.activate(bundle, &[])?)
                     }
                     RuntimeBundle::Foundation(sources) => {
-                        let app = Workspace::start_with_system(&mut core, sources, root, system_root)?;
+                        let app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
                         let target = app.shell();
                         (Some(app), target)
                     }
@@ -678,7 +679,7 @@ mod responsiveness {
         let inspector = Arc::new(Mutex::new(None));
         let (tx, _, owner) = spawn(
             bundle(),
-            root.clone(),
+            root.join("apps"),
             shared.clone(),
             wake,
             inspector.clone(),

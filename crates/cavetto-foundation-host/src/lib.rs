@@ -280,29 +280,58 @@ struct Picker {
     request: SaveRequest,
 }
 
-fn activate_core_app(
-    core: &mut Core,
-    app: &str,
-    digest_marker: &str,
-    provides: Vec<Feature>,
-    dependencies: Vec<Dependency>,
-    capabilities: Vec<String>,
-) -> Result<Subject, String> {
-    if let Ok(subject) = core.activate(app, |release| {
-        if release.publisher != "cavetto" {
-            return Err(format!("invalid publisher for {app}"));
-        }
-        Ok(())
-    }) {
-        return Ok(subject);
-    }
+// The trusted host fixes the application role and declarations. Neither a
+// bundle nor its JS may select a sandbox path or grant itself capabilities.
+fn bundled_manifest(app: &str) -> Result<Manifest, String> {
     let mut manifest = Manifest::new(app, "cavetto", 1, 1);
-    manifest.provides = provides;
-    manifest.dependencies = dependencies;
-    manifest.capabilities = capabilities;
-    let payload = format!("{app}:{digest_marker}").into_bytes();
-    let package = manifest.pack(&payload)?;
-    core.import_package(&package, &sha256_hex(&package))?;
+    let collect = Feature::new(Operation::Collect, 1);
+    let save = Feature::new(Operation::Save, 1);
+    let board = || Dependency::new("staging-board", collect, Requirement::Optional, Phase::OnDemand);
+    let files = || Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand);
+    match app {
+        "shell" => manifest.dependencies = vec![board(), files()],
+        "shell-deck" => {}
+        "feed-reader" => manifest.dependencies = vec![board()],
+        "staging-board" => {
+            manifest.provides = vec![collect];
+            manifest.dependencies = vec![files()];
+            manifest.capabilities = vec!["storage.app".into()];
+        }
+        "file-manager" => {
+            manifest.provides = vec![save];
+            manifest.capabilities = vec!["file.picker".into()];
+        }
+        "home" | "video" => manifest.capabilities = vec!["storage.app".into()],
+        "images" | "books" => {
+            manifest.dependencies = vec![files()];
+            manifest.capabilities = vec!["storage.app".into(), "file.picker".into()];
+        }
+        _ => return Err("unknown bundled application".into()),
+    }
+    Ok(manifest)
+}
+
+fn start_vm(
+    core: &mut Core,
+    runtime: &mut Runtime,
+    app: &str,
+    bundle: Bundle,
+) -> Result<Target, String> {
+    // The Store must select the package before the VM opens storage, so an
+    // unowned directory can never be mistaken for an installed application.
+    let sandbox = match core.app_sandbox_dir(app) {
+        Ok(path) => path,
+        Err(_) => {
+            let manifest = bundled_manifest(app)?;
+            let package = manifest.pack(format!("{app}:{app}:foundation").as_bytes())?;
+            core.import_package(&package, &sha256_hex(&package))?;
+            core.app_sandbox_dir(app)?
+        }
+    };
+    runtime.activate_in_sandbox(bundle, &[], sandbox)
+}
+
+fn activate_core_app(core: &mut Core, app: &str) -> Result<Subject, String> {
     core.activate(app, |release| {
         if release.publisher != "cavetto" {
             return Err(format!("invalid publisher for {app}"));
@@ -464,103 +493,12 @@ fn setup_core_generation(
     shell_bundles: &BTreeMap<String, Bundle>,
     articles: &mut [Article],
 ) -> Result<([Subject; 8], [MountId; 8], Vec<ResourceRef>, String), String> {
-    let collect = Feature::new(Operation::Collect, 1);
-    let save = Feature::new(Operation::Save, 1);
-    let shell_sub = activate_core_app(
-        core,
-        "shell",
-        "shell:foundation",
-        Vec::new(),
-        vec![
-            Dependency::new(
-                "staging-board",
-                collect,
-                Requirement::Optional,
-                Phase::OnDemand,
-            ),
-            Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand),
-        ],
-        Vec::new(),
-    )?;
-    let reader_sub = activate_core_app(
-        core,
-        "feed-reader",
-        "feed-reader:foundation",
-        Vec::new(),
-        vec![Dependency::new(
-            "staging-board",
-            collect,
-            Requirement::Optional,
-            Phase::OnDemand,
-        )],
-        Vec::new(),
-    )?;
-    let board_sub = activate_core_app(
-        core,
-        "staging-board",
-        "staging-board:foundation",
-        vec![collect],
-        vec![Dependency::new(
-            "file-manager",
-            save,
-            Requirement::Optional,
-            Phase::OnDemand,
-        )],
-        vec!["storage.app".into()],
-    )?;
-    let files_sub = activate_core_app(
-        core,
-        "file-manager",
-        "file-manager:foundation",
-        vec![save],
-        Vec::new(),
-        vec!["file.picker".into()],
-    )?;
-    let home_sub = activate_core_app(
-        core,
-        "home",
-        "home:foundation",
-        Vec::new(),
-        Vec::new(),
-        vec!["storage.app".into()],
-    )?;
-    let images_sub = activate_core_app(
-        core,
-        "images",
-        "images:foundation",
-        Vec::new(),
-        vec![Dependency::new(
-            "file-manager",
-            save,
-            Requirement::Optional,
-            Phase::OnDemand,
-        )],
-        vec!["storage.app".into(), "file.picker".into()],
-    )?;
-    let books_sub = activate_core_app(
-        core,
-        "books",
-        "books:foundation",
-        Vec::new(),
-        vec![Dependency::new(
-            "file-manager",
-            save,
-            Requirement::Optional,
-            Phase::OnDemand,
-        )],
-        vec!["storage.app".into(), "file.picker".into()],
-    )?;
-    let video_sub = activate_core_app(
-        core,
-        "video",
-        "video:foundation",
-        Vec::new(),
-        Vec::new(),
-        vec!["storage.app".into()],
-    )?;
-    let mut subjects = [
-        shell_sub, reader_sub, board_sub, files_sub, home_sub, images_sub, books_sub, video_sub,
-    ];
+    let mut subjects: [Subject; 8] = APPS
+        .into_iter()
+        .map(|app| activate_core_app(core, app))
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
+        .map_err(|_| "missing foundation subject")?;
 
     core.exchange()
         .register(&subjects[BOARD], Operation::Collect, 1)?;
@@ -590,7 +528,7 @@ fn setup_core_generation(
     if desired_skin == Skin::deck() {
         if let Some(deck_bundle) = shell_bundles.get("shell-deck").cloned() {
             let probe = (|| -> Result<(), String> {
-                let cand_target = runtime.activate(deck_bundle, &[])?;
+                let cand_target = start_vm(core, runtime, "shell-deck", deck_bundle)?;
                 let cand_scene = runtime.scene(cand_target)?.clone();
                 if cand_scene.find_by_public_id("app-surface").is_none()
                     || cand_scene.find_by_public_id("aux-surface").is_none()
@@ -598,17 +536,10 @@ fn setup_core_generation(
                     let _ = runtime.close(cand_target);
                     return Err("shell-deck missing app-surface or aux-surface".into());
                 }
-                core.close("shell");
-                let cand_sub = activate_core_app(
-                    core,
-                    "shell-deck",
-                    "shell-deck:foundation",
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )?;
+                let cand_sub = activate_core_app(core, "shell-deck")?;
                 core.presentation()
                     .switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
+                core.close("shell");
                 let old_target = std::mem::replace(&mut targets[SHELL], cand_target);
                 let _ = runtime.close(old_target);
                 subjects[SHELL] = cand_sub;
@@ -676,20 +607,42 @@ impl Workspace {
         root: PathBuf,
         system_root: PathBuf,
     ) -> Result<Self, String> {
-        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&system_root).map_err(|e| e.to_string())?;
-        let mut core = if root != system_root {
-            let sandbox_root = system_root
-                .parent()
-                .unwrap_or(&system_root)
-                .join("sandboxes");
-            let spaces =
-                StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
-            Core::open_spaces(spaces)?
-        } else {
-            Core::open(&system_root)?
-        };
+        if root == system_root {
+            return Self::start_with_core(runtime, sources, root, Core::open(&system_root)?);
+        }
+        let spaces = Self::native_spaces(root, system_root)?;
+        Self::start_with_spaces(runtime, sources, spaces)
+    }
 
+    /// Resolve the native host's existing user library and its private sibling
+    /// storage spaces once for SpiderMonkey and Core.
+    ///
+    /// # Errors
+    /// The three roots must be writable and disjoint.
+    pub fn native_spaces(root: PathBuf, system_root: PathBuf) -> Result<StorageSpaces, String> {
+        let sandbox_root = system_root.parent().ok_or("missing system parent")?.join("sandboxes");
+        StorageSpaces::from_roots(system_root, sandbox_root, root)
+    }
+
+    /// Open Foundation with the same storage layout used for the VM runtime.
+    ///
+    /// # Errors
+    /// Returns an error if the installation cannot be opened or activated.
+    pub fn start_with_spaces(
+        runtime: &mut Runtime,
+        sources: Sources,
+        spaces: StorageSpaces,
+    ) -> Result<Self, String> {
+        let root = spaces.home_root.clone();
+        Self::start_with_core(runtime, sources, root, Core::open_spaces(spaces)?)
+    }
+
+    fn start_with_core(
+        runtime: &mut Runtime,
+        sources: Sources,
+        root: PathBuf,
+        mut core: Core,
+    ) -> Result<Self, String> {
         let mut live = Vec::new();
         let mut shell_bundles = BTreeMap::new();
         let Sources {
@@ -706,8 +659,8 @@ impl Workspace {
         }
 
         let start = (|| -> Result<Self, String> {
-            for bundle in bundles {
-                live.push(runtime.activate(bundle, &[])?);
+            for (app, bundle) in APPS.into_iter().zip(bundles) {
+                live.push(start_vm(&mut core, runtime, app, bundle)?);
             }
             let mut targets: [Target; 8] = live
                 .as_slice()
@@ -795,8 +748,8 @@ impl Workspace {
         }
 
         let staged = (|| -> Result<([Target; 8], T), String> {
-            for bundle in bundles {
-                live.push(runtime.activate(bundle, &[])?);
+            for (app, bundle) in APPS.into_iter().zip(bundles) {
+                live.push(start_vm(&mut self.core, runtime, app, bundle)?);
             }
             let cand_targets: [Target; 8] = live
                 .as_slice()
@@ -908,16 +861,9 @@ impl Workspace {
         self.core.presentation().recover()?;
         if self.active_shell_app != "shell" {
             if let Some(default_bundle) = self.shell_bundles.get("shell").cloned() {
-                let cand = runtime.activate(default_bundle, &[])?;
+                let cand = start_vm(&mut self.core, runtime, "shell", default_bundle)?;
+                let sub = activate_core_app(&mut self.core, "shell")?;
                 self.core.close(&self.active_shell_app);
-                let sub = activate_core_app(
-                    &mut self.core,
-                    "shell",
-                    "shell:foundation",
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )?;
                 let old = std::mem::replace(&mut self.targets[SHELL], cand);
                 let _ = runtime.close(old);
                 self.subjects[SHELL] = sub;
@@ -1208,7 +1154,7 @@ impl Workspace {
                 .get(want_app)
                 .cloned()
                 .ok_or_else(|| format!("skin bundle '{want_app}' unavailable"))?;
-            let cand_target = runtime.activate(bundle, &[])?;
+            let cand_target = start_vm(&mut self.core, runtime, want_app, bundle)?;
             let cand_probe = (|| -> Result<(Subject, MountId), String> {
                 let payload = json!({
                     "type": "state",
@@ -1227,14 +1173,7 @@ impl Workspace {
                 {
                     return Err(format!("skin '{want_app}' failed surface contract probe"));
                 }
-                let cand_sub = activate_core_app(
-                    &mut self.core,
-                    want_app,
-                    &format!("{want_app}:foundation"),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )?;
+                let cand_sub = activate_core_app(&mut self.core, want_app)?;
                 self.core
                     .presentation()
                     .switch_skin(&cand_sub, next_skin.clone(), |_| Ok(()))?;
