@@ -18,7 +18,7 @@ Red Team Testing borrows its name from the “Red Team” and “Blue Team” pa
 
 Red Team Testing has the same philosophy as any other Test-Driven Development lifecycle: All implementation is separated from the interface, and the interface can be tested with no knowledge of the implementation.
 
-![ptt-diagram](./images/PTTdiagram.PNG)
+![ptt-diagram](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/agile-development/advanced-topics/collaboration/images/PTTdiagram.PNG)
 
 ## Steps
 

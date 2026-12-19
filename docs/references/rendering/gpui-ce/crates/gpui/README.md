@@ -47,8 +47,8 @@ GPUI uses Parley for shaping, wrapping, hit testing, and font fallback on every 
 
 ### Additional Topics
 
-- [Ownership and data flow](_ownership_and_data_flow)
-- [Accessibility](_accessibility)
+- [Ownership and data flow](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_ownership_and_data_flow)
+- [Accessibility](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_accessibility)
 - [Direction and bidirectional text](direction.md)
 
 ### Dependencies

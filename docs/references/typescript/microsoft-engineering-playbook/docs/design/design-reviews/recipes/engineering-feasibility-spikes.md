@@ -51,7 +51,7 @@ A [decision log](../decision-log/README.md) can be used to track outcomes.
 
 The process is depicted in the diagram below.
 
-![Engineering feasibility spike feedback loop](images/engineering-feasibility-spike-feedback-loop.png)
+![Engineering feasibility spike feedback loop](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/design-reviews/recipes/images/engineering-feasibility-spike-feedback-loop.png)
 
 ## Benefits
 

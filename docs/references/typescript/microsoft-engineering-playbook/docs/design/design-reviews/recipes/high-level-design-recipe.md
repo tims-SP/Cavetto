@@ -18,8 +18,8 @@ Design at macroscopic level shows the interactions between systems and services 
 
 ## Examples
 
-![Sequence Diagram](images/high-level-sequence-diagram.png)
+![Sequence Diagram](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/design-reviews/recipes/images/high-level-sequence-diagram.png)
 
-![Call Flow Diagram](images/high-level-box-diagram.png)
+![Call Flow Diagram](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/design-reviews/recipes/images/high-level-box-diagram.png)
 
-![System Diagram](images/high-level-system-diagram.png)
+![System Diagram](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/design-reviews/recipes/images/high-level-system-diagram.png)

@@ -1,3 +1,3 @@
 primitives: https://github.com/solidjs-community/solid-primitives/tree/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea
 
-只归档所列上游文本，原文件按字节保留；示例和说明不会自动应用到 Cavetto。
+只归档所列上游文本，正文保留；缺失资源及网站专用链接按上游来源规范化，归档不再保证逐字节一致；示例和说明不会自动应用到 Cavetto。

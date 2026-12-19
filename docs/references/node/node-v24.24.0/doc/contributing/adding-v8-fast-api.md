@@ -232,7 +232,7 @@ void RegisterExternalReferences(ExternalReferenceRegistry* registry) {
 
 Omitting this step can lead to fatal exceptions if the callback ends up in a
 snapshot (either the built-in snapshot, or a user-land one). Refer to the
-[binding functions documentation](../../src/README.md#registering-binding-functions-used-in-bootstrap)
+[binding functions documentation](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/src/README.md#registering-binding-functions-used-in-bootstrap)
 for more information.
 
 ## Type checking

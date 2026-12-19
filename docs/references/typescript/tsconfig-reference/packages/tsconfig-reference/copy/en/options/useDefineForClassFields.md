@@ -7,4 +7,4 @@ This flag is used as part of migrating to the upcoming standard version of class
 
 This flag switches to the upcoming ECMA runtime behavior.
 
-You can read more about the transition in [the 3.7 release notes](/docs/handbook/release-notes/typescript-3-7.html#the-usedefineforclassfields-flag-and-the-declare-property-modifier).
+You can read more about the transition in [the 3.7 release notes](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-7.html#the-usedefineforclassfields-flag-and-the-declare-property-modifier).

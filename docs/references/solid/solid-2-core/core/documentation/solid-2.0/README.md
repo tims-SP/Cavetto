@@ -6,7 +6,7 @@ The Solid 2.0 RFCs, frozen as the design record at the 2.0.0 release (2026-11-17
 
 **Start here (migration guide):** [MIGRATION.md](MIGRATION.md)
 
-**Quick API reference:** [`CHEATSHEET.md`](../../packages/solid/CHEATSHEET.md) (lives inside `packages/solid/` so it ships with the `solid-js` npm package).
+**Quick API reference:** [`CHEATSHEET.md`](https://github.com/solidjs/solid/blob/59c0ad9c1aba1710dd5a9c5b652a743c94b4cc10/packages/solid/CHEATSHEET.md) (lives inside `packages/solid/` so it ships with the `solid-js` npm package).
 
 The RFCs below are **deep dives** on specific topic areas. Over time, it’s expected that the most important bits will be folded into the main docs; these are intentionally detailed and “proposal-shaped”.
 

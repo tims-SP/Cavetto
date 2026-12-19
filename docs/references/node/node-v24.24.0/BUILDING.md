@@ -287,7 +287,7 @@ may reduce build time. For more information, see the
 The above requires that `python` resolves to a supported version of
 Python. See [Prerequisites](#prerequisites).
 
-After building, setting up [firewall rules](tools/macos-firewall.sh) can avoid
+After building, setting up [firewall rules](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/tools/macos-firewall.sh) can avoid
 popups asking to accept incoming network connections when running tests.
 
 Running the following script on macOS will add the firewall rules for the
@@ -696,7 +696,7 @@ first and then reinstalling them.
 
 ##### Option 2: Automated install with WinGet
 
-[WinGet configuration files](./.configurations)
+[WinGet configuration files](https://github.com/nodejs/node/tree/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.configurations)
 can be used to install all the required prerequisites for Node.js development
 easily. These files will install the following
 [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/) packages:
@@ -711,10 +711,10 @@ The following Desired State Configuration (DSC) files are available:
 
 | Edition      | DSC Configuration                                                                                |
 | ------------ | ------------------------------------------------------------------------------------------------ |
-| Build Tools  | [configuration.vsBuildTools.dsc.yaml](./.configurations/configuration.vsBuildTools.dsc.yaml)     |
-| Community    | [configuration.dsc.yaml](./.configurations/configuration.dsc.yaml)                               |
-| Professional | [configuration.vsProfessional.dsc.yaml](./.configurations/configuration.vsProfessional.dsc.yaml) |
-| Enterprise   | [configuration.vsEnterprise.dsc.yaml](./.configurations/configuration.vsEnterprise.dsc.yaml)     |
+| Build Tools  | [configuration.vsBuildTools.dsc.yaml](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.configurations/configuration.vsBuildTools.dsc.yaml)     |
+| Community    | [configuration.dsc.yaml](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.configurations/configuration.dsc.yaml)                               |
+| Professional | [configuration.vsProfessional.dsc.yaml](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.configurations/configuration.vsProfessional.dsc.yaml) |
+| Enterprise   | [configuration.vsEnterprise.dsc.yaml](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.configurations/configuration.vsEnterprise.dsc.yaml)     |
 
 Use one of the above DSC files with
 [winget configure](https://learn.microsoft.com/en-us/windows/package-manager/winget/configure#configure-subcommands)

@@ -1,6 +1,6 @@
 # C++ style guide
 
-See also the [C++ codebase README](../../src/README.md) for C++ idioms in the
+See also the [C++ codebase README](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/src/README.md) for C++ idioms in the
 Node.js codebase not related to stylistic issues.
 
 ## Table of contents

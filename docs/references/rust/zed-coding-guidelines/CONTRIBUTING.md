@@ -11,7 +11,7 @@ Thank you for helping us make Zed better!
 - **Discuss features with us before you start writing code for them**.
   If there isn't a GitHub issue with staff confirmation that we want it, start a [GitHub discussion](https://github.com/zed-industries/zed/discussions), not a PR or a new issue.
   This especially applies to changes to the Zed Extension API.
-  - Before proposing a larger feature, read the [Zed Feature Process](./docs/src/development/feature-process.md) for the context, integration points, and design decisions to cover.
+  - Before proposing a larger feature, read the [Zed Feature Process](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/feature-process.md) for the context, integration points, and design decisions to cover.
 
 All activity in Zed forums is subject to our [Code of Conduct](https://zed.dev/code-of-conduct).
 
@@ -55,12 +55,12 @@ This policy was adapted from [ripgrep's AI policy](https://github.com/BurntSushi
 
 ## Sending changes
 
-**Build and run Zed locally, then manually test your changes before opening a PR.** Follow the guide for [macOS](./docs/src/development/macos.md), [Linux](./docs/src/development/linux.md), [Windows](./docs/src/development/windows.md), or [FreeBSD](./docs/src/development/freebsd.md).
+**Build and run Zed locally, then manually test your changes before opening a PR.** Follow the guide for [macOS](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/macos.md), [Linux](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/linux.md), [Windows](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/windows.md), or [FreeBSD](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/freebsd.md).
 
 When preparing your PR:
 
-- **Review your own work**, including any AI-assisted code. Follow the [pull request template](./.github/pull_request_template.md?plain=1) for testing details and the self-review checklist.
-- **For visual changes, attach screenshots or a video** and work through the [UI/UX checklist](./docs/src/development/ui-checklist.md). For non-visual improvements and changes, include benchmarks or other artifacts produced when testing.
+- **Review your own work**, including any AI-assisted code. Follow the [pull request template](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/.github/pull_request_template.md?plain=1) for testing details and the self-review checklist.
+- **For visual changes, attach screenshots or a video** and work through the [UI/UX checklist](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/ui-checklist.md). For non-visual improvements and changes, include benchmarks or other artifacts produced when testing.
 - **Keep each PR about one thing**, leaving unrelated features and refactoring for another PR.
 - **Sign the [Contributor License Agreement](https://zed.dev/cla)** so that your contribution can be merged.
 
@@ -72,7 +72,7 @@ When preparing your PR:
 
 ### UI/UX checklist
 
-For UI changes, use the [UI/UX checklist](./docs/src/development/ui-checklist.md) in the development docs.
+For UI changes, use the [UI/UX checklist](https://github.com/zed-industries/zed/blob/ea378e1a69fad0984c8507b5dfa1f3e126348d6c/docs/src/development/ui-checklist.md) in the development docs.
 
 ### Bird's-eye view of Zed
 

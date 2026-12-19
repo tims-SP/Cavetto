@@ -118,12 +118,12 @@ rendering again. Keep persistent state in entities or window-managed element
 state rather than fields of the element values being rebuilt.
 
 A function must return one concrete type. When branches produce different
-element types, use [`into_any_element`](IntoElement::into_any_element) to
+element types, use [`into_any_element`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.IntoElement.html#method.into_any_element) to
 convert them to the type-erased [`AnyElement`].
 
 Because elements are ordinary values, normal Rust tools work for building them.
 Child lists can come from iterators, and
-[`FluentBuilder`](prelude::FluentBuilder) adds `when`, `when_some`, and `map`
+[`FluentBuilder`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=prelude%3A%3AFluentBuilder) adds `when`, `when_some`, and `map`
 for conditional styling without breaking a builder chain:
 
 ```
@@ -172,8 +172,8 @@ IDs can represent entity IDs, integers, strings, UUIDs, focus handles,
 other IDs, or opaque byte IDs; [`ElementId`] lists the variants. An ID only
 needs to be unique within its parent namespace. Two rules follow:
 
-* **Interactive elements need an id.** Calling [`id`](InteractiveElement::id)
-  on a [`Div`] turns it into a [`Stateful<Div>`](Stateful), which unlocks
+* **Interactive elements need an id.** Calling [`id`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.InteractiveElement.html#method.id)
+  on a [`Div`] turns it into a [`Stateful<Div>`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Stateful.html), which unlocks
   clicks, scrolling, drag and drop, and active styles, because all of those keep
   state between frames.
 * **Ids must be stable.** If a row's id changes from one frame to the next, its
@@ -184,16 +184,16 @@ needs to be unique within its parent namespace. Two rules follow:
 
 Implement [`Element`] to define layout and pass your own state between frame
 phases, as in a text editor or a custom layout container. The trait has one
-method per [phase of the frame](crate::_documentation::concepts::the_frame):
+method per [phase of the frame](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Athe_frame):
 
-* [`request_layout`](Element::request_layout) tells GPUI how big the element
+* [`request_layout`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Element.html#method.request_layout) tells GPUI how big the element
   wants to be.
-* [`prepaint`](Element::prepaint) runs once bounds are known. Insert hitboxes
+* [`prepaint`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Element.html#method.prepaint) runs once bounds are known. Insert hitboxes
   and compute anything paint will need.
-* [`paint`](Element::paint) adds primitives to the scene and registers event
+* [`paint`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Element.html#method.paint) adds primitives to the scene and registers event
   listeners.
 
 The associated types carry data from one phase to the next. For one-off custom
 drawing, [`canvas`] is simpler: it gives you prepaint and paint callbacks
-without a new type. The [custom drawing guide](crate::_documentation::guides::custom_drawing)
+without a new type. The [custom drawing guide](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/custom-drawing.md)
 and the `custom_element` example walk through a complete element.

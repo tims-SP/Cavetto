@@ -198,7 +198,7 @@ for more details on how to get started.
 Pull requests need to be merged by collaborators or triagers (normally by applying the `commit-queue`
 label). Once a pull request is author ready and its current CI has passed, a collaborator can add it
 to the queue without waiting for a second approval. The
-[commit queue automation](../../.github/workflows/commit-queue.yml) verifies the requirements and
+[commit queue automation](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.github/workflows/commit-queue.yml) verifies the requirements and
 waits until the pull request has either two approvals and has been open for 48 hours, or one approval
 and has been open for seven days. Triggering the commit queue still requires human judgement and
 depends on volunteers.
@@ -208,7 +208,7 @@ to how you ask for help to get reviews and trigger CI runs.
 ### Q: There's a comment saying that my pull request is landed, but instead I see my pull request closed, what happened?
 
 In this project, pull requests are typically merged by the
-[commit queue](../../.github/workflows/commit-queue.yml) to amend the commit with
+[commit queue](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.github/workflows/commit-queue.yml) to amend the commit with
 necessary metadata, not through the GitHub UI. Sometimes the automation or the collaborator
 performing the merge can update the branches in a way that GitHub recognizes it as a merge
 and shows a purple "merged" status, sometimes it's not the case.

@@ -1,6 +1,6 @@
 # Development setup
 
-Install Git, then install Rust through [rustup](https://rustup.rs). GPUI-CE requires Rust 1.95 or newer, as specified in [Cargo.toml](crates/gpui/Cargo.toml). Add the formatting and linting tools:
+Install Git, then install Rust through [rustup](https://rustup.rs). GPUI-CE requires Rust 1.95 or newer, as specified in [Cargo.toml](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/Cargo.toml). Add the formatting and linting tools:
 
 ```sh
 rustup component add rustfmt clippy
@@ -27,7 +27,7 @@ Adjust the path if you installed Xcode elsewhere. See Apple's [command line tool
 
 ## Linux
 
-On Ubuntu or Debian, install the build tools and the development libraries used by our [Linux CI job](.github/workflows/ci.yml):
+On Ubuntu or Debian, install the build tools and the development libraries used by our [Linux CI job](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/.github/workflows/ci.yml):
 
 ```sh
 sudo apt-get update

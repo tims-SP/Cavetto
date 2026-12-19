@@ -1,42 +1,26 @@
 import json
-import os
 import re
+import sys
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
-SKIP_DIRS = {
-    ".git",
-    ".gpui-mobile",
-    ".ibex-source",
-    ".zed-source",
-    "node_modules",
-    "target",
-    "vendor",
-}
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+import docs_catalog  # noqa: E402
+
 MAX_BYTES = 16384
 MAX_LINES = 160
 
 
 class TestAgentsMd(unittest.TestCase):
     def test_single_root_agents_file_exists(self):
-        found_agents: list[str] = []
-        found_claude: list[str] = []
-        for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            rel_dir = Path(dirpath).relative_to(REPO_ROOT)
-            # Below docs/references/<family>/<upstream>/ these files belong
-            # to vendored manuals, just like other third-party vendor files.
-            if rel_dir.parts[:2] == ("docs", "references") and len(rel_dir.parts) >= 4:
-                dirnames.clear()
-                continue
-            if "AGENTS.md" in filenames:
-                found_agents.append((rel_dir / "AGENTS.md").as_posix())
-            if "CLAUDE.md" in filenames:
-                found_claude.append((rel_dir / "CLAUDE.md").as_posix())
-        self.assertEqual(found_agents, ["AGENTS.md"])
-        self.assertEqual(found_claude, [])
+        instructions = [
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in docs_catalog.collect_repo_markdown_files(REPO_ROOT)
+            if path.name in {"AGENTS.md", "CLAUDE.md"}
+        ]
+        self.assertEqual(instructions, ["AGENTS.md"])
 
     def test_agents_md_stays_concise(self):
         text = AGENTS_MD.read_text(encoding="utf-8")
@@ -63,6 +47,14 @@ class TestAgentsMd(unittest.TestCase):
                 continue
             path_part = target.split("#", 1)[0]
             self.assertTrue((REPO_ROOT / path_part).exists(), f"broken markdown link target: {target}")
+
+    def test_architecture_policy_links_to_current_guide_sections(self):
+        policy = json.loads((REPO_ROOT / "docs/architecture-policy.json").read_text(encoding="utf-8"))
+        headings = set(re.findall(r"^## (.+)$", AGENTS_MD.read_text(encoding="utf-8"), re.MULTILINE))
+        for invariant in policy["invariants"]:
+            source, _, section = invariant["source"].partition("#")
+            self.assertEqual(source, policy["direction_source"])
+            self.assertIn(section, headings, invariant["id"])
 
     def test_macro_architecture_and_entropy_sections_present(self):
         text = AGENTS_MD.read_text(encoding="utf-8")

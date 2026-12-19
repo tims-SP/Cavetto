@@ -18,10 +18,10 @@ For medium sized apps and above, monoliths are really bad - one big software wit
 
 ### Good: Structure your solution by self-contained components
 
-![alt text](../../assets/images/structurebycomponents.PNG "Structuring solution by components")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/structurebycomponents.PNG "Structuring solution by components")
 
  <br/><br/>
 
 ### Bad: Group your files by technical role
 
-![alt text](../../assets/images/structurebyroles.PNG "Structuring solution by technical roles")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/structurebyroles.PNG "Structuring solution by technical roles")

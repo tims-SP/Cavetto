@@ -20,4 +20,4 @@ When planning your tests, consider covering the five typical flow's outputs. Whe
 
 ### Example: The backend testing checklist
 
-![The backend testing checklist](<../../assets/images/The backend testing checklist.png> "The backend testing checklist")
+![The backend testing checklist](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/The%20backend%20testing%20checklist.png "The backend testing checklist")

@@ -13,7 +13,7 @@ CDC tries to overcome the [several painful drawbacks](https://pactflow.io/blog/p
 
 Although testing best practices suggest to write just a few E2E tests compared to the cheaper, faster and more stable integration and unit tests as pictured in the testing pyramid below, experience shows [many teams end up writing too many E2E tests](https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html). A reason for this is that E2E tests give developers the highest confidence to release as they are testing the "real" system.
 
-![E2E Testing Pyramid](./images/testing-pyramid.png)
+![E2E Testing Pyramid](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/cdc-testing/images/testing-pyramid.png)
 
 CDC addresses these issues by testing interactions between components in isolation using mocks that conform to a shared understanding documented in a "contract". Contracts are agreed between consumer and provider, and are regularly verified against a real instance of the provider component. This effectively partitions a larger system into smaller pieces that can be tested individually in isolation of each other, leading to simpler, fast and stable tests that also give confidence to release.
 
@@ -25,7 +25,7 @@ CDC testing was initially developed for testing RESTful API's, but the pattern s
 
 In a [consumer-driven approach](https://martinfowler.com/articles/consumerDrivenContracts.html) the consumer drives changes to contracts between a consumer (the client) and a provider (the server). This may sound counterintuitive, but it helps providers create APIs that fit the real requirements of the consumers rather than trying to guess these in advance. Next we describe the CDC building blocks ordered by their occurrence in the development cycle.
 
-![CDC testing](./images/cdc-testing.png)
+![CDC testing](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/cdc-testing/images/cdc-testing.png)
 
 ### Consumer Tests with Provider Mock
 
@@ -60,7 +60,7 @@ CDC has several benefits that make it an approach worth considering when dealing
 
 Maintenance efforts can be reduced by testing consumer-provider interactions in isolation without the need of a complex integrated environment, specially as the interactions between components grow in number and become more complex.
 
-![CDC VS E2E tests](./images/cdc-vs-e2e.png)
+![CDC VS E2E tests](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/cdc-testing/images/cdc-vs-e2e.png)
 
 Additionally, a close collaboration between consumer and provider teams is strongly encouraged through the CDC development process, which can bring many other benefits. Contracts offer a formal way to document the shared understanding how components interact with each other, and serve as a base for the communication between teams. In a way, the contract repository serves as a live documentation of all consumer-provider interactions of a system.
 

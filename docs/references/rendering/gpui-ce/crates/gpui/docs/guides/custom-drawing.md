@@ -47,7 +47,7 @@ div().p_4().child(meter)
 ```
 
 For a longer example that draws a chart from paths and quads, run the
-[canvas example](crate::_documentation::examples::canvas)
+[canvas example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Acanvas)
 (`cargo run --example canvas`).
 
 ## Paint rectangles with `paint_quad`
@@ -178,7 +178,7 @@ fn paint_thumbnail(path: PathBuf, bounds: Bounds<Pixels>, window: &mut Window, c
 Shape single-line text with [`WindowTextSystem::shape_line`] (or
 multi-line text with [`WindowTextSystem::shape_text`]) and call `paint`. If a
 run carries a background color, call `paint_background` before `paint`. See
-the [text guide](mod@crate::_documentation::guides::text) for run formatting
+the [text guide](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/text.md) for run formatting
 and measurement:
 
 ```rust
@@ -275,14 +275,14 @@ and releasing outside still ends the drag.
 
 When custom drawing also needs custom layout measurement, child elements, an
 [`ElementId`] for retained state, or an accessibility node, implement
-[`Element`] directly instead; see [elements, components and views](crate::_documentation::concepts::elements#custom-elements)
-and the [`custom_element` example](crate::_documentation::examples::custom_element).
+[`Element`] directly instead; see [elements, components and views](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/elements.md#custom-elements)
+and the [`custom_element` example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Acustom_element).
 
 ## See also
 
-* [Canvas example](crate::_documentation::examples::canvas) — a chart built from
+* [Canvas example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Acanvas) — a chart built from
   paths and quads (`cargo run --example canvas`).
-* [Custom element example](crate::_documentation::examples::custom_element) — a
+* [Custom element example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Acustom_element) — a
   slider implementing [`Element`] across layout, prepaint, and paint.
-* [The frame](crate::_documentation::concepts::the_frame) — how layout,
+* [The frame](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Athe_frame) — how layout,
   prepaint, and paint fit into a frame.

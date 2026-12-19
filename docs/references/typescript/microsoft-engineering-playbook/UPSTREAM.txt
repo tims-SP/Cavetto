@@ -4,4 +4,4 @@ https://github.com/microsoft/code-with-engineering-playbook/blob/0bf3f2ca72e4524
 Revision: 0bf3f2ca72e4524238958a0c325bb4170642acad
 License: CC BY 4.0（文档）；MIT（代码）
 英文手册的文本章节；不含图片、幻灯片等二进制素材。
-上游原文件按字节保留。
+正文与许可证保留；缺失资源及网站专用链接按上游来源规范化，归档不再保证逐字节一致。

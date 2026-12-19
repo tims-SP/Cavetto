@@ -3,11 +3,11 @@
 Each window tracks at most one focused element at a time, which determines
 where keystrokes and keyboard actions dispatch.
 
-To make a view focusable, create a [`FocusHandle`](crate::FocusHandle) with
-[`cx.focus_handle()`](crate::App::focus_handle) when constructing the view,
+To make a view focusable, create a [`FocusHandle`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.FocusHandle.html) with
+[`cx.focus_handle()`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.App.html#method.focus_handle) when constructing the view,
 store it on the view, and attach it during `render` with
-[`track_focus`](crate::InteractiveElement::track_focus). Clones of a
-`FocusHandle` share the same underlying [`FocusId`](crate::FocusId), and
+[`track_focus`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.InteractiveElement.html#method.track_focus). Clones of a
+`FocusHandle` share the same underlying [`FocusId`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.FocusId.html), and
 dropping every strong clone releases that focus target.
 
 ```standalone_crate
@@ -34,29 +34,29 @@ assert!(window.update(|search, window, _| search.focus_handle.is_focused(window)
 focused, every enclosing element in the rendered tree lies on the focus path.
 That lets an outer workspace or form handle actions such as `Save` while an
 inner field holds the caret; see
-[input dispatch](crate::_documentation::concepts::input_dispatch). Left-clicking
+[input dispatch](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Ainput_dispatch). Left-clicking
 an element with a tracked handle also moves focus to it unless a handler calls
 `cx.prevent_default()`.
 
 If a component only needs focus styling or local keyboard dispatch without
-exposing a handle to its parent, call [`focusable`](crate::StatefulInteractiveElement::focusable)
+exposing a handle to its parent, call [`focusable`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.StatefulInteractiveElement.html#method.focusable)
 on a stateful element (`div().id("item").focusable()`), and GPUI retains a
 handle in element state across frames. Use [`FocusHandle::downgrade`] when
-holding a [`WeakFocusHandle`](crate::WeakFocusHandle) that must not keep the
+holding a [`WeakFocusHandle`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.WeakFocusHandle.html) that must not keep the
 focus identity alive.
 
 ## Focus and blur from code
 
-[`window.focus(&handle, cx)`](crate::Window::focus) and
-[`handle.focus(window, cx)`](crate::FocusHandle::focus) both select the handle
+[`window.focus(&handle, cx)`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Window.html#method.focus) and
+[`handle.focus(window, cx)`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.FocusHandle.html#method.focus) both select the handle
 immediately, while [`Window::blur`] clears the window's selection. Focus styles
 and the action dispatch path update on the next draw, so calling `window.focus`
 in a constructor makes `is_focused` return `true` immediately even before the
 first frame renders the element. ([`Window::disable_focus`] permanently disables
 focus changes on utility or overlay windows that must never take focus.)
 
-Implement [`Focusable`](crate::Focusable) on a view so parents and [`VisualContext::focus`]
-can focus it without reaching into its fields. Because [`Entity<V>`](crate::Entity)
+Implement [`Focusable`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Focusable.html) on a view so parents and [`VisualContext::focus`]
+can focus it without reaching into its fields. Because [`Entity<V>`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Entity.html)
 implements `Focusable` whenever `V` does, `entity.focus_handle(cx)` reads the
 entity to clone its handle. Call it outside the scope of an `entity.update(...)`
 closure, and use `self.focus_handle` directly inside the view's own methods:
@@ -104,17 +104,17 @@ assert!(!window.update(|search, window, _| search.focus_handle.is_focused(window
 `is_focused` checks the selected ID directly. `contains_focused`,
 `within_focused`, and [`FocusHandle::contains`] consult the dispatch tree from
 the most recently drawn frame, so call them during `render`, in event handlers,
-or after [`TestAppWindow::draw`](crate::TestAppWindow::draw).
+or after [`TestAppWindow::draw`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.TestAppWindow.html#method.draw).
 
 Elements that track a handle can style focus states declaratively:
 
-* [`focus_style`](crate::InteractiveElement::focus_style) applies when the element itself is
+* [`focus_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=InteractiveElement%3A%3Afocus_style) applies when the element itself is
   focused.
-* [`in_focus_style`](crate::InteractiveElement::in_focus_style) applies when the element or
+* [`in_focus_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=InteractiveElement%3A%3Ain_focus_style) applies when the element or
   an ancestor is focused (matching `within_focused`). To highlight a parent
   container when a *child* has focus, branch on `handle.contains_focused(window, cx)`
   in `render`.
-* [`focus_visible_style`](crate::InteractiveElement::focus_visible_style) applies when the
+* [`focus_visible_style`](https://docs.rs/gpui-ce/0.3.0/gpui/?search=InteractiveElement%3A%3Afocus_visible_style) applies when the
   element is focused *and* [`Window::last_input_was_keyboard`] is `true`, hiding
   focus rings after pointer clicks:
 
@@ -136,15 +136,15 @@ div()
 
 ## React to focus changes
 
-Register focus listeners on [`Context`](crate::Context) and store the returned
-[`Subscription`](crate::Subscription)s:
+Register focus listeners on [`Context`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Context.html) and store the returned
+[`Subscription`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Subscription.html)s:
 
 * [`Context::on_focus`] and [`Context::on_blur`] fire when the handle itself
   becomes or stops being the focused leaf (moving focus from a container to one
   of its children blurs the container leaf).
 * [`Context::on_focus_in`] and [`Context::on_focus_out`] fire when focus enters
   or leaves the entire subtree rooted at the handle. `on_focus_out` receives a
-  [`FocusOutEvent`](crate::FocusOutEvent) naming the blurred leaf.
+  [`FocusOutEvent`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.FocusOutEvent.html) naming the blurred leaf.
 * [`Context::on_focus_lost`] fires on the window when focus clears completely,
   giving workspaces a chance to restore a default focus target.
 
@@ -273,9 +273,9 @@ if you want `Tab` to advance focus out of a field instead.
 
 ## See also
 
-* [Handle keyboard shortcuts](crate::_documentation::guides::keyboard) — binding
+* [Handle keyboard shortcuts](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aguides%3A%3Akeyboard) — binding
   keys to actions in a `key_context`.
-* [Accept text input](crate::_documentation::guides::text_input) — focus and
+* [Accept text input](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/text-input.md) — focus and
   `Tab` handling in single-line and multi-line text fields.
-* [Input dispatch](crate::_documentation::concepts::input_dispatch) — how the
+* [Input dispatch](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aconcepts%3A%3Ainput_dispatch) — how the
   rendered focus path drives capture and bubble dispatch.

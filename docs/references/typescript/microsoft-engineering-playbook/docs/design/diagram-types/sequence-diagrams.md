@@ -88,7 +88,7 @@ Place Order Scenario:
 - Depending on the "Member type", each "order item" will be shipped using either a Courier or via Mail
 - If the "Member" user persona selected the option to be informed once all "order items" have been shipped, then the system will send a notification
 
-![image](./Images/placeOrderScenario.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/placeOrderScenario.png)
 
 Facebook User Authentication Scenario:
 
@@ -98,7 +98,7 @@ Facebook User Authentication Scenario:
 - If the "application" was not authorized, then the "application" returns back an error
 - If the "application" was authorized, then the "application" retrieves an "access token" from the "Facebook Authorization Server" and uses it to securely access the "Facebook resource" from the "Facebook Content Server". Once the content is obtained, the "application" sends it to the Web Browser
 
-![image](./Images/facebookUserAuthentication.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/design/diagram-types/Images/facebookUserAuthentication.png)
 
 ## Versioning
 

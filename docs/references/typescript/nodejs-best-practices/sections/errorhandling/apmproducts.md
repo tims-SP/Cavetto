@@ -22,7 +22,7 @@ APM products constitute 3 major segments:
 
 
  ### Example: UpTimeRobot.Com – Website monitoring dashboard
-![alt text](../../assets/images/uptimerobot.jpg "Website monitoring dashboard")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/uptimerobot.jpg "Website monitoring dashboard")
 
  ### Example: AppDynamics.Com – end to end monitoring combined with code instrumentation
-![alt text](../../assets/images/app-dynamics-dashboard.png "end to end monitoring combined with code instrumentation")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/app-dynamics-dashboard.png "end to end monitoring combined with code instrumentation")

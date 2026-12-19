@@ -154,7 +154,7 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 </details>
 
  ### Illustration: The error handling actors and flow
-![alt text](../../assets/images/error-handling-flow.png "Error handling flow")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/error-handling-flow.png "Error handling flow")
 
 
 ### Blog Quote: "Sometimes lower levels can’t do anything useful except propagate the error to their caller"

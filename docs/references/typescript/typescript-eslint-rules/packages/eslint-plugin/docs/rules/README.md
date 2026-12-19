@@ -9,7 +9,7 @@ slug: /
 `@typescript-eslint/eslint-plugin` includes over 100 rules that detect best practice violations, bugs, and/or stylistic issues specifically for TypeScript code. All of our rules are listed below.
 
 :::tip
-Instead of enabling rules one by one, we recommend using one of [our pre-defined configs](/users/configs) to enable a large set of recommended rules.
+Instead of enabling rules one by one, we recommend using one of [our pre-defined configs](https://typescript-eslint.io/users/configs) to enable a large set of recommended rules.
 :::
 
 ## Rules
@@ -24,14 +24,14 @@ import RulesTable from "@site/src/components/RulesTable";
 
 ### Config Group (⚙️)
 
-"Config Group" refers to the [pre-defined config](/users/configs) that includes the rule. Extending from a configuration preset allow for enabling a large set of recommended rules all at once.
+"Config Group" refers to the [pre-defined config](https://typescript-eslint.io/users/configs) that includes the rule. Extending from a configuration preset allow for enabling a large set of recommended rules all at once.
 
 ### Metadata
 
 - `🔧 fixable` refers to whether the rule contains an [ESLint `--fix` auto-fixer](https://eslint.org/docs/latest/use/command-line-interface#--fix).
 - `💡 has suggestions` refers to whether the rule contains an ESLint suggestion fixer.
   - Sometimes, it is not safe to automatically fix the code with an auto-fixer. But in these cases, we often have a good guess of what the correct fix should be, and we can provide it as a suggestion to the developer.
-- `💭 requires type information` refers to whether the rule requires [typed linting](/getting-started/typed-linting).
+- `💭 requires type information` refers to whether the rule requires [typed linting](https://typescript-eslint.io/getting-started/typed-linting).
 - `🧱 extension rule` means that the rule is an extension of an [core ESLint rule](https://eslint.org/docs/latest/rules) (see [Extension Rules](#extension-rules)).
 - `💀 deprecated rule` means that the rule should no longer be used and will be removed from the plugin in a future version.
 
@@ -54,7 +54,7 @@ module.exports = {
 };
 ```
 
-[Search for `🧱 extension rule`s](?=extension#rules) in this page to see all extension rules.
+[Search for `🧱 extension rule`s](https://typescript-eslint.io/rules/?=extension#rules) in this page to see all extension rules.
 
 ## Frozen Rules
 

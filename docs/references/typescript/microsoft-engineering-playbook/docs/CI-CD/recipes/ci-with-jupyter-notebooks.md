@@ -39,7 +39,7 @@ We can add a pipeline with the following steps to the repository to run in `ipyn
 
 1. Go to the *Project Settings* -> *Repositories* -> *Security* -> *User Permissions*
 1. Add the *Build Service* in *Users* the permission to *Contribute*
-    ![Contribute](../images/repository-properties.png)
+    ![Contribute](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/CI-CD/images/repository-properties.png)
 1. Create a new pipeline.
 
 In the newly created pipeline we add:

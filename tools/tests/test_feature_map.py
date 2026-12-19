@@ -175,9 +175,9 @@ class TestFeatureMap(unittest.TestCase):
             index = root / "docs/references/solid/README.md"
             upstream = index.parent / "upstream/original.md"
             upstream.parent.mkdir(parents=True)
-            upstream.write_text("[asset](website-only.png)", encoding="utf-8")
+            upstream.write_text("# Upstream", encoding="utf-8")
             index.write_text("[broken reference](missing.md)", encoding="utf-8")
             files = docs.collect_repo_markdown_files(root)
-            self.assertEqual(files, [index])
+            self.assertCountEqual(files, [index, upstream])
             with self.assertRaisesRegex(ValueError, "broken link target"):
                 docs.check_markdown_links(root, files)

@@ -7,7 +7,7 @@ End-to-end tests (short <abbr title="end-to-end">e2e</abbr>) are split into two 
 
 ## Rendered UI
 
-The composition of all tests happens in [`./main.tsx`](./main.tsx).
+The composition of all tests happens in [`./main.tsx`](https://github.com/mui/base-ui/blob/ba82e89ac0892ce47e982d5c74aca63da62794f2/test/e2e/main.tsx).
 The rendered UI is located inside a separate file in `./fixtures` and written as a React component.
 If you're adding a new test prefer a new component instead of editing existing files since that might unknowingly alter existing tests.
 

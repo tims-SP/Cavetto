@@ -305,7 +305,7 @@ Example:
 
 For JSON-only settings (complex types without UI support), note this and link to instructions:
 
-> Add the following to your settings file ([how to edit](./configuring-zed.md#settings-files)):
+> Add the following to your settings file ([how to edit](https://github.com/zed-industries/zed/blob/610ea4b8de1c6e887f03563f067278002f41256e/docs/src/configuring-zed.md#settings-files)):
 
 ### Settings File Locations
 

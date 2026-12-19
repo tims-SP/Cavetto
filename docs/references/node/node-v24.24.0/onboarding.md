@@ -222,7 +222,7 @@ needs to be pointed out separately during the onboarding.
   so that when the commit lands, the nomination issue url will be
   automatically closed.
 * Run `tools/find-inactive-collaborators.mjs`. If that command outputs your name,
-  amend the commit to include an addition to the [mailmap](.mailmap) file. See
+  amend the commit to include an addition to the [mailmap](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/.mailmap) file. See
   [gitmailmap](https://git-scm.com/docs/gitmailmap) for information on the
   format of the mailmap file.
 * Push the commit to your own fork.

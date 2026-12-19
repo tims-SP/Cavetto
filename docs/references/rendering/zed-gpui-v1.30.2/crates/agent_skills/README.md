@@ -67,7 +67,7 @@ The skill catalog (name + description + location for each visible skill) is part
 To keep that cost paid only when it's actually owed:
 
 - Only the **catalog** lives in the system prompt. A skill's *body* is loaded on demand (via the `skill` tool or a slash command) and goes in a separate message, so editing a `SKILL.md` body never affects the cache.
-- Edits that touch only the body — the most common iteration mode for skill authors — are detected as no-op catalog changes by [`maintain_project_context`](../agent/src/agent.rs) (it compares the freshly-built `ProjectContext` to the current one and only swaps it in if they differ), so the system prompt the model sees is byte-identical and the cache stays warm.
+- Edits that touch only the body — the most common iteration mode for skill authors — are detected as no-op catalog changes by [`maintain_project_context`](https://github.com/zed-industries/zed/blob/610ea4b8de1c6e887f03563f067278002f41256e/crates/agent/src/agent.rs) (it compares the freshly-built `ProjectContext` to the current one and only swaps it in if they differ), so the system prompt the model sees is byte-identical and the cache stays warm.
 - Edits that change `name`, `description`, or move the `SKILL.md` file *do* change the catalog and *do* invalidate the cache. This is unavoidable: the model sees a different catalog now, so the cached system prompt is genuinely stale.
 - Adding or removing a skill likewise invalidates the cache.
 

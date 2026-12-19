@@ -2,7 +2,7 @@
 
 GPUI supports text input at two layers: ready-made editable text elements in
 the `gpui_ce_elements` crate, and a low-level
-[`EntityInputHandler`](gpui::EntityInputHandler) protocol in `gpui` for custom
+[`EntityInputHandler`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.EntityInputHandler.html) protocol in `gpui` for custom
 editors.
 
 ## Ready-made fields in `gpui_ce_elements`
@@ -22,22 +22,22 @@ clipboard, and undo/redo actions work out of the box.
 
 See the `gpui_ce_elements::editable_text` module documentation for full usage
 samples, styling options, state management, and action bindings, and the
-[text input example](crate::_documentation::examples::text_input) for a
+[text input example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Atext_input) for a
 complete runnable form.
 
 ## Implement a custom `EntityInputHandler`
 
 When building an editor that cannot use `gpui_ce_elements::editable_text`,
-implement [`EntityInputHandler`](gpui::EntityInputHandler) on your view and
-register an [`ElementInputHandler`](gpui::ElementInputHandler) with
-[`Window::handle_input`](gpui::Window::handle_input) on every paint frame while
+implement [`EntityInputHandler`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.EntityInputHandler.html) on your view and
+register an [`ElementInputHandler`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.ElementInputHandler.html) with
+[`Window::handle_input`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.Window.html#method.handle_input) on every paint frame while
 focused.
 
-Every offset and range in [`EntityInputHandler`](gpui::EntityInputHandler) is
+Every offset and range in [`EntityInputHandler`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.EntityInputHandler.html) is
 measured in **UTF-16 code units** to match macOS, Windows, and web IME APIs,
 whereas Rust strings slice on **UTF-8 byte offsets**. Convert at the boundary
-with [`utf16_to_utf8_offset`](gpui::utf16_to_utf8_offset) and
-[`utf8_to_utf16_offset`](gpui::utf8_to_utf16_offset). Note two protocol rules:
+with [`utf16_to_utf8_offset`](https://docs.rs/gpui-ce/0.3.0/gpui/fn.utf16_to_utf8_offset.html) and
+[`utf8_to_utf16_offset`](https://docs.rs/gpui-ce/0.3.0/gpui/fn.utf8_to_utf16_offset.html). Note two protocol rules:
 
 * When `range` is `None` in `replace_text_in_range` or
   `replace_and_mark_text_in_range`, replace the current `marked` range if one
@@ -182,14 +182,14 @@ impl Render for RawField {
 ```
 
 In a full custom field, `bounds_for_range` and `character_index_for_point` query
-your [`TextLayout`](gpui::TextLayout) so IME candidate windows anchor to the
+your [`TextLayout`](https://docs.rs/gpui-ce/0.3.0/gpui/struct.TextLayout.html) so IME candidate windows anchor to the
 caret and pointer clicks place the cursor accurately.
 
 ## See also
 
-* [Handle keyboard shortcuts](crate::_documentation::guides::keyboard) — key
+* [Handle keyboard shortcuts](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aguides%3A%3Akeyboard) — key
   contexts, bindings, and action propagation.
-* [Manage focus](crate::_documentation::guides::focus) — `FocusHandle`s and
+* [Manage focus](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/focus.md) — `FocusHandle`s and
   `Tab` traversal across form fields.
-* [Text input example](crate::_documentation::examples::text_input) — a runnable
+* [Text input example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Atext_input) — a runnable
   form combining `text_input` and `text_area`.

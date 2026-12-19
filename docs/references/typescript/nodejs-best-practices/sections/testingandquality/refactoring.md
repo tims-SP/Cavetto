@@ -29,15 +29,15 @@ will always be an issue if the underlying quality of your JavaScript is poor.
 
  ### Example: Complex methods analysis with CodeClimate (commercial)
 
-![alt text](../../assets/images/codeanalysis-climate-complex-methods.PNG "Complex methods analysis")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/codeanalysis-climate-complex-methods.PNG "Complex methods analysis")
 
 ### Example: Code analysis trends and history with CodeClimate (commercial)
 
-![alt text](../../assets/images/codeanalysis-climate-history.PNG "Code analysis history")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/codeanalysis-climate-history.PNG "Code analysis history")
 
 ### Example: Code analysis summary and trends with SonarQube (commercial)
 
-![alt text](../../assets/images/codeanalysis-sonarqube-dashboard.PNG "Code analysis history")
+![alt text](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/codeanalysis-sonarqube-dashboard.PNG "Code analysis history")
 
 
 <br/><br/>

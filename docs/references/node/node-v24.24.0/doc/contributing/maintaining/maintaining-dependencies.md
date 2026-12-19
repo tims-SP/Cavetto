@@ -275,7 +275,7 @@ See [maintaining-icu][] for more information.
 
 The [inspector\_protocol](https://chromium.googlesource.com/deps/inspector_protocol/)
 is Chromium's of code generators and templates for the inspector protocol.
-See [this doc](../../../tools/inspector_protocol/README.md) for more information.
+See [this doc](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/tools/inspector_protocol/README.md) for more information.
 
 ### libuv
 

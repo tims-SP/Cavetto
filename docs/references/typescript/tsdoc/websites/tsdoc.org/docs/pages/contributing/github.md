@@ -16,7 +16,7 @@ Supplementary project folders are:
 
 - [/api-demo](https://github.com/microsoft/tsdoc/tree/main/api-demo): a code sample showing how to use
   the **@microsoft/tsdoc** library
-- [/playground](https://github.com/microsoft/tsdoc/tree/main/playground): the [TSDoc Playground](/play) web application
+- [/playground](https://github.com/microsoft/tsdoc/tree/main/playground): the [TSDoc Playground](https://tsdoc.org/play) web application
 
 The `tsdoc.org` website is hosted in this GitHub repo:
 

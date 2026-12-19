@@ -21,6 +21,40 @@ class TestDocsCatalog(unittest.TestCase):
         exit_code = docs_catalog.main(["--repo-root", str(REPO_ROOT), "--check"])
         self.assertEqual(exit_code, 0)
 
+    def test_upstream_archives_and_project_links_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            upstream = root / "docs/references/ui/UPSTREAM-AGENTS.md"
+            upstream.parent.mkdir(parents=True)
+            upstream.write_text("[example](missing.png)", encoding="utf-8")
+            project = root / "docs/README.md"
+            project.write_text("[upstream](references/ui/UPSTREAM-AGENTS.md)", encoding="utf-8")
+            files = docs_catalog.collect_repo_markdown_files(root)
+            self.assertCountEqual(files, [project, upstream])
+            with self.assertRaisesRegex(ValueError, "missing.png"):
+                docs_catalog.check_markdown_links(root, files)
+            upstream.write_text("# Upstream", encoding="utf-8")
+            docs_catalog.check_markdown_links(root, files)
+            upstream.unlink()
+            with self.assertRaisesRegex(ValueError, "broken link target"):
+                docs_catalog.check_markdown_links(root, [project])
+
+    def test_document_ownership_requires_existing_entry_points(self):
+        cat = self._load_repo_catalog()
+        paths = {
+            "TASK.md": "standalone root document",
+            "apps/foundation/plan.md": "module README",
+            "docs/drafts/note.md": "unknown document directory",
+            "docs/summary.md": "missing direct link",
+            "docs/specs/duplicate.md": "missing direct link",
+            "docs/product/summary.md": "missing direct link",
+            "docs/product/domains/unknown.md": "doc_path",
+            "docs/product/features/FTR-IFC-999.md": "spec_path",
+        }
+        for path, error in paths.items():
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, error):
+                docs_catalog.check_document_ownership(REPO_ROOT, cat, [REPO_ROOT / path])
+
     def test_rejects_duplicate_feature_id(self):
         cat = self._load_repo_catalog()
         dup = copy.deepcopy(cat["features"][0])
@@ -196,6 +230,25 @@ class TestDocsCatalog(unittest.TestCase):
             bad_md.write_text("See [broken](docs/missing-file.md).\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "broken link target"):
                 docs_catalog.check_markdown_links(tmp_root, [bad_md])
+
+    def test_markdown_links_distinguish_external_urls_and_literal_examples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "some file.md").write_text("# Example", encoding="utf-8")
+            (root / "file.md").write_text("# Example", encoding="utf-8")
+            doc = root / "README.md"
+            doc.write_text(
+                "`[example](missing.md)` and [`symbol`](file.md).\n"
+                "[`[util.inspect.custom](depth, opts, inspect)`][util.inspect.custom]\n"
+                '[local](<some file.md> "title") [query](file.md?plain=1)\n'
+                '[external](<https://example.org/a_(b)>) [ftp](ftp://example.org/file)\n'
+                "[settings](zed://settings/agent.skills)\n",
+                encoding="utf-8",
+            )
+            docs_catalog.check_markdown_links(root, [doc])
+            doc.write_text("[`symbol`](missing.md)", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "broken link target"):
+                docs_catalog.check_markdown_links(root, [doc])
 
     def _copy_arch_fixture(self, tmp_root: Path) -> dict:
         import shutil

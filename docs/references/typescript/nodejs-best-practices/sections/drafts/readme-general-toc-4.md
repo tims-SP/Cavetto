@@ -1,12 +1,12 @@
 <!--- # Node.js Best Practices -->
-<!--- ![Node.js Best Practices](../../assets/images/banner-2.jpg) -->
+<!--- ![Node.js Best Practices](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/banner-2.jpg) -->
 <h1 align="center">
   <img src="../../assets/images/banner-4.jpg" alt="Node.js Best Practices" />
 </h1>
 
 <img src="https://img.shields.io/badge/⚙%20Item%20count%20-%2053%20Best%20practices-blue.svg" alt="53 items"/> <img src="https://img.shields.io/badge/%F0%9F%93%85%20Last%20update%20-%206%20days%20ago-green.svg" alt="Last update: 7 days ago"/> <img src="https://img.shields.io/badge/%E2%9C%94%20Updated%20For%20Version%20-%20Node%208.4-brightgreen.svg" alt="Updated for Node v.8.4"/>
 
-<!--- ![Node.js Best Practices](../../assets/images/banner-1.png) -->
+<!--- ![Node.js Best Practices](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/banner-1.png) -->
 
 # Welcome to Node.js Best Practices
 
@@ -23,7 +23,7 @@ Welcome to the biggest compilation of Node.js best practices, based on our check
 <br/><br/>
 # `Project Setup Practices`
 
-## ![](../../assets/images/checkbox-sm.png) 1. Structure your solution by feature ('microservices')
+## ![](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/checkbox-sm.png) 1. Structure your solution by feature ('microservices')
 
 **TL&DR:** The worst large applications pitfal is a huge code base where hundreds of dependencies slow down developers as try to incorporate new features. Partitioning into small units ensures that each unit is kept simple and very easy to maintain. This strategy pushes the complexity to the higher level - designing the cross-component interactions. 
 
@@ -33,7 +33,7 @@ Welcome to the biggest compilation of Node.js best practices, based on our check
 
 <br/><br/>
 
-## ![](../../assets/images/checkbox-sm.png) 2. Layer your app, keep Express within its boundaries
+## ![](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/checkbox-sm.png) 2. Layer your app, keep Express within its boundaries
 
 **TL&DR:** It's very common to see Express API passes the express objects (req, res) to business logic and data layers, sometimes even to every function - this makes your application depedant on and accessible by Express only. What if your code should be reached by testing console or CRON job? instead create your own context object with cross-cutting-concern properties like the user roles and inject into other layers, or use 'thread-level variables' libraries like continuation local storage
 
@@ -43,7 +43,7 @@ Welcome to the biggest compilation of Node.js best practices, based on our check
 
 <br/><br/>
 
-## ![](../../assets/images/checkbox-sm.png) 3. Configure ESLint with node-specific plugins
+## ![](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/checkbox-sm.png) 3. Configure ESLint with node-specific plugins
 
 **TL&DR:** Monitoring is a game of finding out issues before our customers do – obviously this should be assigned unprecedented importance. The market is overwhelmed with offers thus consider starting with defining the basic metrics you must follow (my sug
 
@@ -60,7 +60,7 @@ Welcome to the biggest compilation of Node.js best practices, based on our check
 <br/><br/><br/>
 # `Code Style Practices`
 
-## ![](../../assets/images/checkbox-sm.png) 1. Use async-await
+## ![](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/checkbox-sm.png) 1. Use async-await
 
 **TL&DR:** Monitoring is a game of finding out issues before our customers do – obviously this should be assigned unprecedented importance. The market is overwhelmed with offers thus consider starting with defining the basic metrics you must follow (my sug
 
@@ -70,7 +70,7 @@ Welcome to the biggest compilation of Node.js best practices, based on our check
 
 <br/><br/>
 
-## ![](../../assets/images/checkbox-sm.png) 2. Break into small classes or objects
+## ![](https://raw.githubusercontent.com/goldbergyoni/nodebestpractices/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/assets/images/checkbox-sm.png) 2. Break into small classes or objects
 
 **TL&DR:** Monitoring is a game of finding out issues before our customers do – obviously this should be assigned unprecedented importance. The market is overwhelmed with offers thus consider starting with defining the basic metrics you must follow (my sug
 

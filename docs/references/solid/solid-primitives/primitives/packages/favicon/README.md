@@ -728,10 +728,10 @@ between the two components.
 
 ## Design notes
 
-See [DESIGN.md](./DESIGN.md) for the reasoning behind splitting this into small, focused primitive
+See [DESIGN.md](https://github.com/solidjs-community/solid-primitives/blob/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea/packages/favicon/README.md#L731) (referenced file is missing upstream; link opens the original citation) for the reasoning behind splitting this into small, focused primitive
 pairs (rather than one `createAdvancedFavicon`), the async-reactivity considerations, and the
 canvas/`Image`/`matchMedia` mocking strategy used in tests.
 
 ## Changelog
 
-See [CHANGELOG.md](./CHANGELOG.md)
+See [CHANGELOG.md](https://github.com/solidjs-community/solid-primitives/blob/b48f16a8ec1d824c8c8ccd7c98a88a6832100aea/packages/favicon/CHANGELOG.md)

@@ -38,7 +38,7 @@ This is an example of the four properties you can find which identify the curren
 
 Now we are going to explore an example with 3 microservices that calls to each other in a row.
 
-![image](./microservices.png)
+![image](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/observability/microservices.png)
 
 This image is the summary of what is needed in each microservice to propagate the trace-id from A to C.
 

@@ -26,7 +26,7 @@ Shift right compliments and adds on top of Shift-Left. It refers to running test
 A synthetic monitoring test is a test that uses synthetic data and real testing accounts to inject user behaviors to the system and validates their effect, usually by passively relying on existing monitoring and alerting capabilities.
 Components of synthetic monitoring tests include **Probes**, test code/ accounts which generates data, and **Monitoring tools** placed to validate both the system's behavior under test and the health of the probes themselves.
 
-![E2E Testing Pyramid](./images/syntheticMonitoring.png)
+![E2E Testing Pyramid](https://raw.githubusercontent.com/microsoft/code-with-engineering-playbook/0bf3f2ca72e4524238958a0c325bb4170642acad/docs/automated-testing/synthetic-monitoring-tests/images/syntheticMonitoring.png)
 
 ### Probes
 

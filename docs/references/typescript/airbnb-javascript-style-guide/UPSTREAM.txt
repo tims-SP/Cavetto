@@ -4,4 +4,4 @@ https://github.com/airbnb/javascript/blob/8ed19247bef145e3cc41b24a02dd1fe6d9b5e6
 Revision: 8ed19247bef145e3cc41b24a02dd1fe6d9b5e681
 License: MIT
 完整 JavaScript 指南，不包含另行维护的 React 或 CSS 指南。
-上游原文件按字节保留。
+正文与许可证保留；缺失资源及网站专用链接按上游来源规范化，归档不再保证逐字节一致。

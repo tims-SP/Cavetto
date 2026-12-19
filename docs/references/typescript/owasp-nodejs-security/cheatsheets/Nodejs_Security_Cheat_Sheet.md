@@ -91,7 +91,7 @@ JavaScript is a dynamic language and depending on how the framework parses a URL
 
 #### Perform output escaping
 
-Use output encoding that matches the destination context to prevent cross-site scripting (XSS). [escape-html](https://github.com/component/escape-html#escapehtmlstring) supports ordinary HTML text and quoted ordinary-text attribute values; it does not safely encode JavaScript, CSS, or URL contexts. Follow the [XSS Prevention Cheat Sheet](Cross_Site_Scripting_Prevention_Cheat_Sheet.md#output-encoding) for context-specific controls. When you need to render user-supplied HTML (rather than escape it), use a maintained sanitizer such as [DOMPurify](https://github.com/cure53/DOMPurify) (with `jsdom` for server-side use) or [`sanitize-html`](https://www.npmjs.com/package/sanitize-html). Avoid `node-esapi`, which is no longer actively maintained.
+Use output encoding that matches the destination context to prevent cross-site scripting (XSS). [escape-html](https://github.com/component/escape-html#escapehtmlstring) supports ordinary HTML text and quoted ordinary-text attribute values; it does not safely encode JavaScript, CSS, or URL contexts. Follow the [XSS Prevention Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/b21ad045cb12db58263b577b65c0ea9beb7d6527/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.md#output-encoding) for context-specific controls. When you need to render user-supplied HTML (rather than escape it), use a maintained sanitizer such as [DOMPurify](https://github.com/cure53/DOMPurify) (with `jsdom` for server-side use) or [`sanitize-html`](https://www.npmjs.com/package/sanitize-html). Avoid `node-esapi`, which is no longer actively maintained.
 
 #### Perform application activity logging
 
@@ -101,7 +101,7 @@ Use an actively maintained logging framework, such as [Pino](https://github.com/
 
 Never write sensitive data to application logs, including passwords, API keys, session tokens, authorization headers, or sensitive personal data. When logging HTTP requests or error contexts, explicitly filter, redact, or mask sensitive fields and headers before outputting log records.
 
-For comprehensive guidance on security event taxonomies, data sanitization, log protection, and tamper resistance, see the [Logging Cheat Sheet](Logging_Cheat_Sheet.md).
+For comprehensive guidance on security event taxonomies, data sanitization, log protection, and tamper resistance, see the [Logging Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/b21ad045cb12db58263b577b65c0ea9beb7d6527/cheatsheets/Logging_Cheat_Sheet.md).
 
 #### Monitor the event loop
 
@@ -137,7 +137,7 @@ For broader guidance on rate limiting and quotas across automated traffic, see [
 
 For Node.js applications that rely on cookies or other credentials browsers attach automatically, check for and use framework-provided cross-site request forgery (CSRF) protection mechanisms first. If the framework does not provide built-in CSRF defenses, validate anti-CSRF tokens on all state-changing requests that rely on those credentials using actively maintained middleware. Avoid deprecated legacy packages such as [csurf](https://www.npmjs.com/package/csurf), whose upstream repository is archived. Setting `SameSite` cookie attributes provides defense-in-depth (see [Set cookie flags appropriately](#set-cookie-flags-appropriately)), but must not be treated as the only CSRF mitigation.
 
-For comprehensive prevention strategies and token architecture, see the [Cross-Site Request Forgery Prevention Cheat Sheet](Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.md).
+For comprehensive prevention strategies and token architecture, see the [Cross-Site Request Forgery Prevention Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/b21ad045cb12db58263b577b65c0ea9beb7d6527/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.md).
 
 #### Remove unnecessary routes
 
@@ -297,9 +297,9 @@ When deploying security headers in production, consider the following controls:
 - **Review and customize Content Security Policy (CSP):** The default CSP directives may block external resources, inline scripts, or styles required by the application. Audit and configure directives to match expected application assets.
 - **Review HSTS before deploying Helmet's defaults:** Helmet enables HTTP Strict Transport Security (HSTS) by default with a one-year `max-age` and the `includeSubDomains` directive. Deploy this default only after HTTPS is correctly configured for the application host and all its subdomains. Otherwise, configure or disable `strictTransportSecurity` according to the deployment requirements.
 - **Understand legacy XSS filter handling:** Helmet sets `X-XSS-Protection: 0` by default to disable buggy or deprecated browser XSS auditors that can introduce client-side vulnerabilities. This setting disables the legacy filter rather than providing active protection; protect against XSS using context-appropriate output encoding alongside a robust Content Security Policy.
-- **Set caching headers yourself:** Helmet does not set `Cache-Control`. Send `Cache-Control: no-store` on responses that contain sensitive data (see [Cache-Control](HTTP_Headers_Cheat_Sheet.md#cache-control)).
+- **Set caching headers yourself:** Helmet does not set `Cache-Control`. Send `Cache-Control: no-store` on responses that contain sensitive data (see [Cache-Control](https://github.com/OWASP/CheatSheetSeries/blob/b21ad045cb12db58263b577b65c0ea9beb7d6527/cheatsheets/HTTP_Headers_Cheat_Sheet.md#cache-control)).
 
-For detailed explanations, browser support, and recommended directives for each header, see the [HTTP Security Response Headers Cheat Sheet](HTTP_Headers_Cheat_Sheet.md).
+For detailed explanations, browser support, and recommended directives for each header, see the [HTTP Security Response Headers Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/b21ad045cb12db58263b577b65c0ea9beb7d6527/cheatsheets/HTTP_Headers_Cheat_Sheet.md).
 
 ### Platform Security
 

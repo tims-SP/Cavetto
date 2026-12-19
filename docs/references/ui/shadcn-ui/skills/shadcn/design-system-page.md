@@ -140,7 +140,7 @@ Wide components (Table, NavigationMenu, Menubar, Sidebar, Chart, MessageScroller
 
 ## States Without Interaction
 
-Pin interaction states with a `data-preview` attribute. Override the hover, focus-visible and active variants so each also matches the attribute. Copy [assets/showcase/preview-states.css](./assets/showcase/preview-states.css) into `tailwindCssFile`:
+Pin interaction states with a `data-preview` attribute. Override the hover, focus-visible and active variants so each also matches the attribute. Copy [assets/showcase/preview-states.css](https://github.com/shadcn-ui/ui/blob/b37b8de86abf8da35698ac8a0249118959330ed6/skills/shadcn/assets/showcase/preview-states.css) into `tailwindCssFile`:
 
 ```css
 @custom-variant hover {

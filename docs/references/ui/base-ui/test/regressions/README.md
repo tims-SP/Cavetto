@@ -7,7 +7,7 @@ Visual regression tests are split into two parts:
 
 ## Rendered UI
 
-The composition of all tests happens in [`./main.tsx`](./main.tsx).
+The composition of all tests happens in [`./main.tsx`](https://github.com/mui/base-ui/blob/ba82e89ac0892ce47e982d5c74aca63da62794f2/test/regressions/main.tsx).
 The rendered UI is either:
 
 1. located inside a separate file in `./fixtures` and written as a React component.
@@ -18,7 +18,7 @@ The rendered UI is either:
 
    By default all demos are included.
    We exclude demos if they are redundant or flaky etc.
-   The logic for this exclusion is handled (like the composition) in [`./main.tsx`](./main.tsx)
+   The logic for this exclusion is handled (like the composition) in [`./main.tsx`](https://github.com/mui/base-ui/blob/ba82e89ac0892ce47e982d5c74aca63da62794f2/test/regressions/main.tsx)
 
 If you introduce new behavior, prefer adding a demo to the documentation to solve documentation and testing with one file.
 If you're adding a new test prefer a new component instead of editing existing files since that might unknowingly alter existing tests.
@@ -36,8 +36,8 @@ By default, a devtools-like view is shown that can be disabled by appending `#no
 We're using [`playwright`](https://playwright.dev) to iterate over each fixture and take a screenshot.
 It allows catching regressions like this one:
 
-![before](/test/docs-regressions-before.png)
-![diff](/test/docs-regressions-diff.png)
+![before](https://raw.githubusercontent.com/mui/base-ui/ba82e89ac0892ce47e982d5c74aca63da62794f2/test/docs-regressions-before.png)
+![diff](https://raw.githubusercontent.com/mui/base-ui/ba82e89ac0892ce47e982d5c74aca63da62794f2/test/docs-regressions-diff.png)
 
 Screenshots are saved in `./screenshots/$BROWSER_NAME/`.
 Each test tests only a single fixture.

@@ -1,6 +1,29 @@
 # Cavetto — 文档总索引
 
-> 先读 [AGENTS.md](../AGENTS.md) 获取硬约束与熵控制流程；先读 [ARCHITECTURE_MAP.zh-CN.md](ARCHITECTURE_MAP.zh-CN.md) 获取六层边界与跨子系统耦合矩阵。全链路检索使用 `python3 tools/docs_catalog.py --trace <名字/ID/文件/符号>`。
+从根 [AGENTS.md](../AGENTS.md) 接手任务，按 [架构总览](ARCHITECTURE_MAP.zh-CN.md) §1、§2、§4.6 核对分层和联动关系。下面以文章保存为例，在仓库根定位功能、上游契约和共享组件的其他使用方。
+
+```sh
+python3 tools/docs_catalog.py --trace apps/foundation/file-manager.tsx | python3 -c 'import json, sys; print(json.load(sys.stdin)["matched_entities"])'
+python3 tools/docs_catalog.py --context FTR-ECO-003
+python3 tools/docs_catalog.py --impact FTR-ECO-003
+python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
+```
+
+先查[功能验收](product/features/FTR-ECO-003-article-save.md)，再看实际调用方。只看功能依赖会漏掉同一组件承载的其他行为。需要历史、符号和测试时再看完整 `--trace` 输出。
+
+## 文档写在哪里
+
+先按名称、别名和职责搜索已有页面。一个事实只在负责它的地方维护，其他页面链接过去。任务计划、调试流水、交接和完成总结留在对话或 PR，仓库中只保留可复用的结论。
+
+| 要维护的内容 | 写入位置和边界 |
+|---|---|
+| 项目入口、全局边界、模块用法 | 根 [README](../README.md) 讲运行入口，根 [AGENTS.md](../AGENTS.md) 讲协作。架构只改总览和策略。模块内就近更新 README，不在根目录或源码旁另建方案、进度或总结。 |
+| 产品行为与验收 | 按[产品目录规则](product/README.md)维护。候选进 [Inbox](product/feature-inbox.md)，简单功能只登记目录。领域页和复杂功能页分别登记为 `doc_path`、`spec_path`。状态、依赖、证据索引只写 `catalog.json`。 |
+| 现行技术契约与操作步骤 | 在下表对应规范、Schema 或所属设计契约原位改。全局治理页和 `specs/` 新页从本索引直接链接。更新消费者与测试，删除已失效的现行说明。 |
+| 方案、调研、验证记录 | 分别归入 `rfcs/`、`research/`、`evidence/`。证据标明版本、平台和复现方式。转正后将有效结论并回所属契约，确有保留价值的退役材料进 `archive/`。 |
+| 上游资料 | 按[归档约定](references/README.md)保留上游资料。上游指令文件使用 `UPSTREAM-` 前缀，内部相对链接照常校验。 |
+
+提交前检查新增文件和 `git diff`，运行 `python3 tools/docs_catalog.py --check`。检查能发现路径和登记错误，内容是否重复、其他功能是否退化仍要结合实际改动判断。
 
 ## 1. 全局治理与工程规范
 

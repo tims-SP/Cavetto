@@ -26,7 +26,7 @@ screen readers should announce on its own, use [`text!`] (which derives a stable
 compile-time ID from source location, or takes `text!(id = ..., ...)` inside
 loops) or [`Text::new`]; [`Text::new_inaccessible`] constructs a `Text` element
 without an accessibility node. See the
-[accessibility guide](crate::_documentation::guides::accessibility) for details.
+[accessibility guide](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aguides%3A%3Aaccessibility) for details.
 
 ## Inherit and override text styles
 
@@ -46,14 +46,14 @@ let card = div()
 
 | [`Styled`] method | Controls |
 | --- | --- |
-| [`text_color`](Styled::text_color) | Foreground glyph color |
-| [`text_xs`](Styled::text_xs) .. [`text_3xl`](Styled::text_3xl) | Scaled rem sizes (`text_sm` = `0.875rem`, `text_base` = `1rem`) |
-| [`text_size`](Styled::text_size) | Exact size in [`rems`] or [`px`] |
-| [`font_weight`](Styled::font_weight), [`italic`](Styled::italic), [`not_italic`](Styled::not_italic) | Weight and posture |
-| [`font_family`](Styled::font_family) | Font family name from the font's `name` table |
-| [`line_height`](Styled::line_height) | Line box height, e.g. `relative(1.5)` or `px(22.)` |
-| [`letter_spacing`](Styled::letter_spacing) | Extra tracking in logical pixels |
-| [`text_transform`](Styled::text_transform) | Uppercase, lowercase, or title-case transform |
+| [`text_color`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.text_color) | Foreground glyph color |
+| [`text_xs`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.text_xs) .. [`text_3xl`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.text_3xl) | Scaled rem sizes (`text_sm` = `0.875rem`, `text_base` = `1rem`) |
+| [`text_size`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.text_size) | Exact size in [`rems`] or [`px`] |
+| [`font_weight`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.font_weight), [`italic`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.italic), [`not_italic`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.not_italic) | Weight and posture |
+| [`font_family`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.font_family) | Font family name from the font's `name` table |
+| [`line_height`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.line_height) | Line box height, e.g. `relative(1.5)` or `px(22.)` |
+| [`letter_spacing`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.letter_spacing) | Extra tracking in logical pixels |
+| [`text_transform`](https://docs.rs/gpui-ce/0.3.0/gpui/trait.Styled.html#method.text_transform) | Uppercase, lowercase, or title-case transform |
 
 Scale helpers like `text_sm` store [`rems`], so they respond to
 [`Window::set_rem_size`]; pass `text_size(px(...))` when a label must stay at a
@@ -251,11 +251,11 @@ always hands back logical byte offsets ready for slicing or highlight ranges.
 
 ## See also
 
-* [Text example](crate::_documentation::examples::text) — type scale, weights,
+* [Text example](https://docs.rs/gpui-ce/0.3.0/gpui/?search=_documentation%3A%3Aexamples%3A%3Atext) — type scale, weights,
   decorations, wrapping, and highlighted runs (`cargo run --example text`).
-* [Accept text input](crate::_documentation::guides::text_input) — editable
+* [Accept text input](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/guides/text-input.md) — editable
   fields and UTF-16 platform IME conversion.
-* [Layout and style](crate::_documentation::concepts::layout_and_style) — how
+* [Layout and style](https://github.com/gpui-ce/gpui-ce/blob/7b7813b15e17ecb1ab5a83ba68b87697f5f8d3db/crates/gpui/docs/concepts/layout-and-style.md) — how
   inherited styles and `rems` resolve.
 
 [`text!`]: crate::text

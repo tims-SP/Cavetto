@@ -387,7 +387,7 @@ functions worked correctly with the `beforeExit` event, then it might be named
 
 ### Web platform tests
 
-See [`test/wpt`](../../test/wpt/README.md) for more information.
+See [`test/wpt`](https://github.com/nodejs/node/blob/e7b6cdd8fb6247ca395ced01144e34bc4072bb65/test/wpt/README.md) for more information.
 
 ## C++ unit test
 

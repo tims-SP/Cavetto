@@ -3,7 +3,7 @@ display: "Paths"
 oneline: "Specify a set of entries that re-map imports to additional lookup locations."
 ---
 
-A series of entries which re-map imports to lookup locations relative to the [`baseUrl`](#baseUrl) if set, or to the tsconfig file itself otherwise. There is a larger coverage of `paths` in [the `moduleResolution` reference page](/docs/handbook/modules/reference.html#paths).
+A series of entries which re-map imports to lookup locations relative to the [`baseUrl`](#baseUrl) if set, or to the tsconfig file itself otherwise. There is a larger coverage of `paths` in [the `moduleResolution` reference page](https://www.typescriptlang.org/docs/handbook/modules/reference.html#paths).
 
 `paths` lets you declare how TypeScript should resolve an import in your `require`/`import`s.
 

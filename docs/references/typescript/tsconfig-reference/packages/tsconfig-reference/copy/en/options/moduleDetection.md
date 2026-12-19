@@ -4,7 +4,7 @@ oneline: "Specify what method is used to detect whether a file is a script or a 
 ---
 
 This setting controls how TypeScript determines whether a file is a
-[script or a module](/docs/handbook/modules/theory.html#scripts-and-modules-in-javascript).
+[script or a module](https://www.typescriptlang.org/docs/handbook/modules/theory.html#scripts-and-modules-in-javascript).
 
 There are three choices:
 
