@@ -1,0 +1,303 @@
+// @ts-check
+// Loaded directly from both repository launchers on Node 22 and bundled into cavetto-app.
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const execute = promisify(execFile);
+const WEB_FILES = [
+  "platforms/web/cavetto-foundation.js",
+  "platforms/web/cavetto-spidermonkey-worker.js",
+  "platforms/web/cavetto-spidermonkey.js",
+  "platforms/web/cavetto-wasi.js",
+  "platforms/web/cavetto-web-runtime.html",
+  "platforms/web/cavetto-web-runtime.js",
+  "pkg/cavetto_gpui_web_host.js",
+  "pkg/cavetto_gpui_web_host_bg.wasm",
+  "pkg/cavetto_spidermonkey.wasm",
+];
+
+/** @param {string} root */
+function runtimeDirectory(root) {
+  const dir = path.join(root, ".cavetto");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error("Expected a real directory at " + dir);
+  return dir;
+}
+
+/** @param {number} pid */
+export function alive(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
+/**
+ * Only writers of the same project/profile share a lock. Other profiles and
+ * independent Web/native sessions do not block each other.
+ * @param {string} project
+ * @param {string} name
+ * @param {number} timeout
+ * @returns {Promise<() => void>}
+ */
+export async function projectLock(project, name, timeout) {
+  const file = path.join(runtimeDirectory(project), name + ".lock");
+  const owner = JSON.stringify({ pid: process.pid, token: randomUUID() });
+  const until = Date.now() + timeout;
+  while (true) {
+    try {
+      fs.writeFileSync(file, owner, { flag: "wx", mode: 0o600 });
+      return () => {
+        if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === owner) fs.unlinkSync(file);
+      };
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    }
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (!info.isFile()) throw new Error("Invalid lock file " + file);
+    try {
+      const data = fs.readFileSync(file, "utf8");
+      if (data && !alive(JSON.parse(data).pid)) {
+        fs.unlinkSync(file);
+        continue;
+      }
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+      throw error;
+    }
+    if (Date.now() >= until) throw new Error("Project busy (" + name + ")");
+    await delay(100);
+  }
+}
+
+/** @param {string} project @param {string} id */
+function nativeDataDir(project, id) {
+  const state = process.env.XDG_STATE_HOME || (process.platform === "win32" && process.env.LOCALAPPDATA);
+  const base = state && path.isAbsolute(state) ? state : path.join(os.homedir(), ".local/state");
+  const hash = createHash("sha256").update(project + "\0" + id).digest("hex");
+  return path.join(base, "cavetto-dev", "native", "projects", hash);
+}
+
+/** @param {string} file */
+export function readInfo(file) {
+  const info = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!info) return null;
+  if (!info.isFile() || info.size > 65536) throw new Error("Invalid ready file " + file);
+  const value = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (value?.schema !== "cavetto-runtime-ready/v1" || !Number.isSafeInteger(value.pid)
+    || typeof value.session_id !== "string") throw new Error("Invalid ready descriptor " + file);
+  return value;
+}
+
+/** @param {string} project @param {AbortSignal} signal */
+async function buildProject(project, signal) {
+  // Invoke npm without shell interpolation, including on Windows.
+  const npmCli = process.env.npm_execpath || (process.platform === "win32"
+    ? path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js") : "");
+  const args = ["run", "build", "--", "--profile=debug"];
+  if (npmCli) args.unshift(npmCli);
+  const env = { ...process.env };
+  delete env.CAVETTO_DEV_RUNTIME_TOKEN;
+  delete env.CAVETTO_DEV_RUNTIME_ENDPOINT;
+  const child = spawn(npmCli ? process.execPath : "npm", args, { cwd: project, env, signal, stdio: "inherit" });
+  await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", status => status === 0 ? resolve(undefined) : reject(new Error("Debug build failed")));
+  });
+  const manifest = JSON.parse(fs.readFileSync(path.join(project, "dist/app.debug.js.manifest.json"), "utf8"));
+  if (typeof manifest.artifact_id !== "string" || manifest.build_profile !== "debug"
+    || manifest.framework !== "solid") throw new Error("Expected an SDK debug manifest");
+  return manifest.artifact_id;
+}
+
+/**
+ * @param {string} cli
+ * @param {string} ready
+ * @param {string[]} args
+ * @param {AbortSignal} signal
+ */
+export async function control(cli, ready, args, signal) {
+  // The user token is inherited through the environment. Do not dump the child
+  // process, response body, endpoint credentials or the user's full environment.
+  const { stdout } = await execute(cli, ["--ready-file", ready, ...args], {
+    signal, timeout: 45_000, encoding: "utf8",
+  }).catch(() => { throw new Error("cavetto-dev " + args[0] + " failed"); });
+  const response = JSON.parse(stdout);
+  if (response.ok !== true) throw new Error("cavetto-dev " + args[0] + " was rejected");
+  return response.data;
+}
+
+/** @param {string} cli @param {string} ready @param {AbortSignal} signal */
+export async function acquire(cli, ready, signal) {
+  // Web's local inspector can briefly hold the controller. Do not displace
+  // another developer, or spin on failed commands.
+  const session = (await control(cli, ready, ["status"], signal))?.session;
+  const remaining = Date.parse(session?.lease_expires_at) - Date.now();
+  if (session?.controller_principal?.startsWith("web-hud-") && remaining > 0 && remaining <= 5000) {
+    await delay(remaining + 25, undefined, { signal });
+  }
+  await control(cli, ready, ["acquire", "--ttl-secs", "5"], signal);
+}
+
+/**
+ * Start one foreground development target. Source edits queue behind the current
+ * build. A failed build never sends a reload to the active host.
+ * @param {{
+ *   project: string, binDir: string, web?: boolean, webRoot?: string,
+ *   noWatch?: boolean, tls?: boolean,
+ * }} options
+ * @returns {Promise<void>}
+ */
+export async function launchProject(options) {
+  const { project, binDir, web = false, webRoot = ".", noWatch = false, tls = false } = options;
+  const root = fs.realpathSync(project);
+  const target = web ? "web" : "native";
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  const host = path.resolve(binDir, (web ? "cavetto-web-bridge" : "cavetto-dev-host") + suffix);
+  const cli = path.resolve(binDir, "cavetto-dev" + suffix);
+  for (const binary of [host, cli]) fs.accessSync(binary, fs.constants.X_OK);
+  if (web) for (const file of WEB_FILES) fs.accessSync(path.resolve(webRoot, file), fs.constants.R_OK);
+
+  const ready = path.join(runtimeDirectory(root), target + "-runtime-ready.json");
+  const bundle = path.join(root, "dist/app.debug.js");
+  const unlock = await projectLock(root, target, 0);
+  const abort = new AbortController();
+  /** @type {import("node:fs").FSWatcher[]} */
+  const watchers = [];
+  /** @type {import("node:child_process").ChildProcess | undefined} */
+  let child;
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  /** @type {NodeJS.Timeout | undefined} */
+  let readyTimer;
+  /** @type {string | undefined} */
+  let session;
+  let pending = false;
+  let running = false;
+  const stop = () => {
+    abort.abort();
+    if (child && child.exitCode === null && child.signalCode === null) child.kill();
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  try {
+    const previous = readInfo(ready);
+    if (previous && alive(previous.pid)) throw new Error("Already running: " + ready);
+    if (previous) fs.unlinkSync(ready);
+    if (!noWatch) {
+      const change = () => {
+        pending = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => void reload(), 175);
+      };
+      watchers.push(fs.watch(path.join(root, "src"), { recursive: true }, change));
+      watchers.push(fs.watch(root, (_, file) => {
+        if (!file || file === "cavetto.json" || file === "tsconfig.json") change();
+      }));
+    }
+    const identity = await buildProject(root, abort.signal);
+    const args = [
+      "--framework", "solid", "--listen", "127.0.0.1:0", "--ready-file", ready,
+      ...(web
+        ? ["--project", root, "--web-root", path.resolve(webRoot), "--web-listen", "127.0.0.1:0"]
+        : ["--bundle", bundle, "--profile", "debug", "--data-dir", nativeDataDir(root, identity)]),
+      ...(tls ? ["--tls"] : []),
+    ];
+
+    async function reload() {
+      if (running || !pending || !session || abort.signal.aborted) return;
+      running = true;
+      try {
+        while (pending && !abort.signal.aborted) {
+          pending = false;
+          let nextId;
+          try {
+            nextId = JSON.parse(fs.readFileSync(path.join(root, "cavetto.json"), "utf8"))?.id;
+          } catch {
+            throw new Error("Cannot read cavetto.json. Check the file and save again.");
+          }
+          if (nextId !== identity) throw new Error("Application id changed. Restart development to switch storage.");
+          const next = await buildProject(root, abort.signal);
+          if (pending) continue;
+          if (identity !== next) throw new Error("Application id changed. Restart development to switch storage.");
+          if (readInfo(ready)?.session_id !== session) throw new Error("Development target changed");
+          await acquire(cli, ready, abort.signal);
+          await control(cli, ready, ["app", "reload"], abort.signal);
+          console.log("Reloaded " + target + " application");
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) console.error(error instanceof Error ? error.message : "Reload failed");
+      } finally {
+        running = false;
+        if (pending && !abort.signal.aborted) void reload();
+      }
+    }
+
+    if (abort.signal.aborted) return;
+    console.log("Starting", host, ...args);
+    const proc = spawn(host, args, { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+    child = proc;
+    const lines = createInterface({ input: proc.stdout });
+    const prefix = web ? "CAVETTO_WEB_BRIDGE_READY:" : "CAVETTO_DEV_HOST_READY:";
+    await new Promise((resolve, reject) => {
+      readyTimer = setTimeout(() => {
+        stop();
+        reject(new Error("Host did not publish its ready descriptor within 60 seconds"));
+      }, 60_000);
+      lines.on("line", line => {
+        if (!line.startsWith(prefix)) {
+          console.log(line);
+          return;
+        }
+        try {
+          const info = JSON.parse(line.slice(prefix.length));
+          const record = readInfo(ready);
+          if (!record || record.pid !== proc.pid || record.session_id !== info.session_id
+            || (web && info.engine !== "spidermonkey-worker")) throw new Error("Unexpected development target");
+          session = record.session_id;
+          clearTimeout(readyTimer);
+          console.log(line);
+          if (web) console.log("Web Preview", info.web_url);
+          console.log("Ready file", ready);
+          console.log(JSON.stringify(cli), "--ready-file", JSON.stringify(ready), "app status");
+          void reload();
+        } catch (error) {
+          stop();
+          reject(error);
+        }
+      });
+      proc.once("error", reject);
+      proc.once("close", (status, signal) => {
+        if (abort.signal.aborted || (status === 0 && session)) resolve(undefined);
+        else reject(new Error("Host exited (" + (signal || status) + ")"));
+      });
+    });
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError")) throw error;
+  } finally {
+    clearTimeout(readyTimer);
+    clearTimeout(timer);
+    for (const watcher of watchers) watcher.close();
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    stop();
+    try {
+      if (session) {
+        const descriptor = readInfo(ready);
+        if (descriptor?.pid === child?.pid && descriptor?.session_id === session) fs.unlinkSync(ready);
+      }
+    } finally {
+      unlock();
+    }
+  }
+}
