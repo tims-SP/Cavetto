@@ -92,6 +92,46 @@ fn failed_refresh_requires_a_new_read_before_any_actions() -> Result<()> {
 }
 
 #[test]
+fn partial_inventory_never_claims_the_user_has_no_apps() -> Result<()> {
+    let root = profile();
+    let installations = Core::open_apps(&root)?
+        .spaces()
+        .system_root
+        .join("installs");
+    let damaged = installations.join(cavetto_install::sha256(b"org.example.lost"));
+    fs::create_dir(&damaged)?;
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    assert_eq!(manager.unavailable, 1);
+    let (scene, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+    let labels: Vec<_> = scene
+        .nodes()
+        .values()
+        .filter_map(|node| node.attrs.get("label")?.as_str())
+        .collect();
+    assert!(labels.contains(&"Unavailable installations: 1"));
+    assert!(!labels.contains(&"No installed apps"));
+    assert!(!actions
+        .values()
+        .any(|action| matches!(action, Action::Details(_) | Action::Open(_))));
+
+    let note = save(&root, "keep");
+    manager.act(Action::Library)?;
+    assert_eq!(manager.unavailable, 1);
+    assert_eq!(manager.library.len(), 1);
+    assert_eq!(manager.library[0].status.id, APP);
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Request(Change::Availability))?;
+    manager.act(Action::Confirm)?;
+    assert!(!manager.library[0].status.enabled);
+    assert_eq!(fs::read_to_string(note)?, "keep");
+    fs::remove_dir(damaged)?;
+    manager.act(Action::Library)?;
+    assert_eq!(manager.unavailable, 0);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn a_failed_replacement_cannot_reuse_the_old_selection() -> Result<()> {
     let root = profile();
     let key = root.join("key.pub");

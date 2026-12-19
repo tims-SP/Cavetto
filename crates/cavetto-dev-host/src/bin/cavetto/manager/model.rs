@@ -4,7 +4,7 @@ use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, InstallationFile};
 use cavetto_core::{
     app::{self, AppInfo},
-    install::{InstallReview, InstallStatus},
+    install::{AppRepair, InstallReview, InstallStatus},
     storage::{CleanupScope, UninstallLevel},
     Core,
 };
@@ -25,14 +25,16 @@ impl Entry {
         Self { status, info }
     }
 
-    pub fn list(root: &Path) -> Result<Vec<Self>> {
+    pub fn list(root: &Path) -> Result<(Vec<Self>, usize)> {
         let core = Core::open_apps(root)?;
-        Ok(core
-            .installations()?
+        let inventory = core.installation_inventory()?;
+        let entries = inventory
+            .entries
             .into_iter()
             .filter(|row| row.installed || row.sandbox_retained)
             .map(|row| Self::inspect(&core, row))
-            .collect())
+            .collect();
+        Ok((entries, inventory.unavailable))
     }
 
     fn selection(&self, core: &Core) -> Result<InstallReview> {
@@ -132,16 +134,20 @@ pub(super) struct Pending {
     reviewed: InstallReview,
 }
 
-pub(super) struct Review {
-    pub app: AppInfo,
-    pub previous: Option<InstallReview>,
+pub(super) enum Review {
+    Select {
+        app: AppInfo,
+        previous: Option<InstallReview>,
+    },
+    Repair(AppRepair),
 }
 
 impl Review {
-    pub fn is_update(&self) -> bool {
-        self.previous
-            .as_ref()
-            .is_some_and(|previous| previous.status().installed)
+    pub fn app(&self) -> &AppInfo {
+        match self {
+            Self::Select { app, .. } => app,
+            Self::Repair(repair) => repair.app(),
+        }
     }
 }
 
@@ -241,7 +247,16 @@ impl Draft {
         let (file, key) = self.inputs()?;
         let app = app::verify(file, key).context("Package or public key verification failed.")?;
         let core = Core::open_apps(root)?;
-        let previous = core.review_installation(&app.id)?;
+        let previous = match core.review_installation(&app.id) {
+            Ok(previous) => previous,
+            Err(_) => {
+                let repair = core.review_app_repair(file, key).context(
+                    "Cannot verify this installation. Only its original signed package and public key can repair a missing or damaged app file.",
+                )?;
+                self.review = Some(Review::Repair(repair));
+                return Ok(());
+            }
+        };
         if let Some(selection) = &previous {
             let status = selection.status();
             ensure!(
@@ -266,7 +281,7 @@ impl Draft {
                 }
             }
         }
-        self.review = Some(Review { app, previous });
+        self.review = Some(Review::Select { app, previous });
         Ok(())
     }
 
@@ -277,16 +292,23 @@ impl Draft {
             .context("Verify the package before installing.")?;
         let (file, key) = self.inputs()?;
         let mut core = Core::open_apps(root)?;
+        let (app, previous) = match review {
+            Review::Repair(repair) => {
+                core.repair_app(repair, file, key)?;
+                return Ok("App repaired. Version, settings and private data were kept.");
+            }
+            Review::Select { app, previous } => (app, previous),
+        };
         ensure!(
-            core.review_installation(&review.app.id)? == review.previous,
+            core.review_installation(&app.id)? == previous,
             "The installation changed. Verify the package again."
         );
         let installed = core.import_app(file, key)?;
         ensure!(
-            installed == review.app,
+            installed == app,
             "The selected release no longer matches the review."
         );
-        Ok(if review.is_update() {
+        Ok(if previous.is_some_and(|entry| entry.status().installed) {
             "Update installed. Open the app to confirm the new release."
         } else {
             "Installed. Open the app to confirm its first launch."

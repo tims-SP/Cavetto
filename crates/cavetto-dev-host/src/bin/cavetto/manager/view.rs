@@ -1,7 +1,7 @@
 //! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
-    model::{Change, Draft, Entry},
+    model::{Change, Draft, Entry, Review},
     Action, FileDialog, InstallationFile, Manager, Page,
 };
 use cavetto_core::{app::AppInfo, storage::UninstallLevel};
@@ -140,13 +140,27 @@ impl Tree {
     fn library(&mut self, parent: u64, manager: &Manager) {
         let row = self.row(parent);
         if FileDialog::can_select_for_installation() {
-            self.button(row, "Install or update", Action::Add, Tone::Primary);
+            let label = if manager.unavailable == 0 {
+                "Install or update"
+            } else {
+                "Install, update or repair"
+            };
+            self.button(row, label, Action::Add, Tone::Primary);
         }
         self.button(row, "Refresh", Action::Library, Tone::Normal);
         if !FileDialog::can_select_for_installation() {
             self.text(parent, "A system file chooser is unavailable. Open Cavetto with --install and --publisher-key to review a package.", 14, DIM);
         }
-        if manager.library.is_empty() {
+        if manager.unavailable > 0 {
+            let card = self.card(parent);
+            self.text(
+                card,
+                &format!("Unavailable installations: {}", manager.unavailable),
+                18,
+                ALERT,
+            );
+            self.text(card, "Refresh to try again. To repair a missing or damaged app file, select the original signed package and its publisher’s public key. If the installation record is damaged, restore from a trusted backup.", 15, INK);
+        } else if manager.library.is_empty() {
             let card = self.card(parent);
             self.text(card, "No installed apps", 18, INK);
             self.text(card, "To add an app, get its signed package from the publisher and verify the public key through a separate, trusted source.", 15, DIM);
@@ -201,8 +215,12 @@ impl Tree {
                 14,
                 SUCCESS,
             );
-            self.identity(card, &review.app);
-            if let Some(previous) = &review.previous {
+            self.identity(card, review.app());
+            if let Review::Select {
+                previous: Some(previous),
+                ..
+            } = review
+            {
                 let previous = previous.status();
                 if let Some(version) = previous.version {
                     self.text(
@@ -219,14 +237,19 @@ impl Tree {
                         DIM,
                     );
                 }
+            } else if matches!(review, Review::Repair(_)) {
+                self.text(card, "Restore the exact installed file. This keeps the selected version, settings and private data.", 14, INK);
             }
             self.text(parent, "Check the full fingerprint against a source you trust before continuing. A valid signature alone cannot identify a publisher.", 15, INK);
             let row = self.row(parent);
             self.button(row, "Cancel", Action::Library, Tone::Normal);
-            let label = if review.is_update() {
-                "Trust and update"
-            } else {
-                "Trust and install"
+            let label = match review {
+                Review::Repair(_) => "Repair app",
+                Review::Select {
+                    previous: Some(entry),
+                    ..
+                } if entry.status().installed => "Trust and update",
+                Review::Select { .. } => "Trust and install",
             };
             self.button(row, label, Action::Approve, Tone::Primary);
             return;
@@ -383,6 +406,7 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
     );
     let title = match manager.page {
         Page::Library | Page::Unavailable => "Manage apps",
+        Page::Review(_) if manager.unavailable > 0 => "Install, update or repair",
         Page::Review(_) => "Install or update",
         Page::Details { .. } => "App settings",
     };

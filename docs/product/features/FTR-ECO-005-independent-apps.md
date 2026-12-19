@@ -20,6 +20,8 @@ On Linux, the [desktop trial](../../../crates/cavetto-dev-host/src/bin/cavetto/t
 
 A stable window owns a lease for its own VM. A second window for a different ID can start while the first runs. Refuse changes that would revoke, replace or delete a live VM's resources. A profile-wide transaction may block other writers during a trial or update. Indicate when retrying after closing an application is necessary.
 
+If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
+
 ## Acceptance
 
 Follow the [publisher and registry instructions](../../../crates/cavetto-dev-cli/README.md#本机受控分发服务) using distinct publisher, registry and user directories. Exercise a fresh SDK project with [the Linux distribution runner](../../../tools/e2e/run-registry.py). Record the actual package digests, visible state, user input and responses at each transition.

@@ -54,6 +54,7 @@ enum Page {
 struct Manager {
     root: PathBuf,
     library: Vec<Entry>,
+    unavailable: usize,
     page: Page,
     dialog: Option<FileDialog>,
     children: BTreeMap<String, Child>,
@@ -63,7 +64,7 @@ struct Manager {
 
 impl Manager {
     fn new(root: PathBuf, package: Option<&Path>, key: Option<&Path>) -> Result<Self> {
-        let library = Entry::list(&root)?;
+        let (library, unavailable) = Entry::list(&root)?;
         let page = match package {
             Some(path) => Page::Review(Draft::from_paths(path, key)?),
             None => Page::Library,
@@ -71,6 +72,7 @@ impl Manager {
         Ok(Self {
             root,
             library,
+            unavailable,
             page,
             dialog: None,
             children: BTreeMap::new(),
@@ -84,7 +86,8 @@ impl Manager {
         // successful refresh after an I/O error or conflicting writer.
         self.page = Page::Unavailable;
         self.library.clear();
-        self.library = Entry::list(&self.root)?;
+        self.unavailable = 0;
+        (self.library, self.unavailable) = Entry::list(&self.root)?;
         self.page = Page::Library;
         Ok(())
     }
