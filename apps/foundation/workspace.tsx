@@ -4,7 +4,7 @@ import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
 import { WorkspaceSection } from "./workspace-sections.tsx";
-import { sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
+import { Box, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
   deck: boolean;
@@ -18,7 +18,8 @@ function Navigation(props: PaneProps) {
       <For each={sections}>
         {item => (
           <button id={"nav-" + item.id} role="tab" name={item.label} theme={theme().name} selected={current() === item.id}
-            padding={6} radius={9} background={current() === item.id ? theme().tint : theme().paper}
+            padding={6} minHeight={40} maxWidth={104} flexGrow={1} flexShrink={1} radius={15}
+            background={current() === item.id ? theme().tint : theme().paper}
             stateRecipes={interaction()}
             onClick={() => props.request("workspace", { section: item.id })}>
             <label fontSize={13} fontWeight={current() === item.id ? "bold" : "semibold"}
@@ -52,12 +53,51 @@ function AppSwitcher(props: ShellProps) {
   );
 }
 
+function SessionSummary(props: PaneProps) {
+  const session = () => props.state.workspace;
+  const providers = () => session()?.apps ?? [];
+  const counts = () => {
+    const apps = providers();
+    const running = apps.filter(app => app.running).length;
+    const shown = apps.filter(app => app.visible).length;
+    return running + " running" + (apps.every(app => app.visible !== undefined) ? " · " + shown + " in layout" : "");
+  };
+  return (
+    <Box title="Current session">
+      <label id="home-runtime" color={theme().ink} width="full" fontSize={14}>
+        {[session()?.platform, session()?.engine].filter(Boolean).join(" · ")}
+      </label>
+      <Show when={providers().length}>
+        <row align="center" justify="between" flexWrap={true} gap={8}>
+          <label color={theme().muted} fontSize={14}>Built-in apps</label>
+          <label id="home-running" color={theme().ink} fontSize={14}>{counts()}</label>
+        </row>
+      </Show>
+      <row align="center" justify="between" flexWrap={true} gap={8}>
+        <label color={theme().muted} fontSize={14}>Developer control</label>
+        <label id="home-control-state" color={theme().ink} fontSize={14}>
+          {session()?.controlAvailable ? "Available" : "Unavailable"}
+        </label>
+      </row>
+      <row gap={8} flexWrap={true}>
+        <Action id="home-apps" compact onClick={() => props.request("workspace", { section: "apps" })}>
+          View apps
+        </Action>
+        <Action id="home-control" compact onClick={() => props.request("workspace", { section: "control" })}>
+          Inspect runtime
+        </Action>
+      </row>
+    </Box>
+  );
+}
+
 function Canvas(props: ShellProps) {
   const home = () => props.state.selected === "home";
   const split = () => home() || props.deck || props.state.skin === "deck";
   const rail = () => props.state.rail && !props.deck && !home();
   return (
     <panel id="shell-layout" direction={rail() ? "row" : "column"} minWidth={0} minHeight={0}
+      align={home() ? "center" : "stretch"}
       flex={1} gap={rail() ? 4 : 8}>
       <Show when={!home() && !props.deck}>
         <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
@@ -65,21 +105,27 @@ function Canvas(props: ShellProps) {
       {/* A rail moves the main axis from vertical to horizontal. Zero the
           main-axis basis only, keeping the actual drawing area stretched. */}
       <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
-        width={rail() ? 0 : undefined} height={rail() ? undefined : 0}
-        align="stretch" flexWrap={split()} overflow={split() ? "scroll" : undefined}>
-        {/* Each pane must scroll independently. A long article must not push
-            the second Surface below the fold when the two panes wrap. */}
-        <column minWidth={split() ? 254 : 0} minHeight={home() ? 246 : split() ? 162 : 0}
+        width={home() ? "full" : rail() ? 0 : undefined} height={rail() ? undefined : 0}
+        maxWidth={home() ? 1190 : undefined}
+        align={home() ? "start" : "stretch"} flexWrap={split()} overflow={split() ? "scroll" : undefined}>
+        {/* Home forms one continuous canvas, including a wrapped Board.
+            Split applications retain independent scroll positions. */}
+        <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
           width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
-          <column id="app-surface" flex={1} height={0} minHeight={0} minWidth={0}
+          <column id="app-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
+            minHeight={0} minWidth={0}
             background={theme().surface} borderColor={theme().line} borderWidth={1}
-            radius={14} padding={rail() ? 4 : 14} overflow="scroll" />
+            radius={14} padding={rail() ? 4 : 14} overflow={home() ? undefined : "scroll"} />
         </column>
         <Show when={split()}>
-          <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1}>
-            <column id="aux-surface" flex={1} height={0} minHeight={0} minWidth={0}
+          <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
+            <column id="aux-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
+              minHeight={0} minWidth={0}
               background={theme().surface} borderColor={theme().line} borderWidth={1}
-              radius={14} padding={14} overflow="scroll" />
+              radius={14} padding={14} overflow={home() ? undefined : "scroll"} />
+            <Show when={home() && props.state.workspace}>
+              <SessionSummary state={props.state} request={props.request} />
+            </Show>
           </column>
         </Show>
       </row>

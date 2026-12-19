@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Action, applications, Heading, interaction, start, theme } from "./app.tsx";
+import { AppMark, BrandMark } from "./workspace-marks.tsx";
 
 interface Placement {
   id: number;
@@ -16,12 +17,17 @@ interface HomeState {
   status?: string;
   notice?: string;
   primary?: boolean;
+  recent?: readonly string[];
+  skin?: string;
   unavailable?: readonly string[];
   disabled?: readonly string[];
   failed?: readonly string[];
 }
 
 const MAX_WIDGETS = 20;
+// Keep the dock balanced at three columns on desktop. A row may wrap
+// independently below that minimum, including in narrower embedded surfaces.
+const launcherRows = [applications.slice(0, 3), applications.slice(3)];
 
 function target(item: Placement) {
   if (item.contract !== 1) return undefined;
@@ -61,6 +67,19 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
     if (state().failed?.includes(app)) return "Needs attention";
     return "";
   };
+  const recent = createMemo(() => {
+    if (!primary()) return [];
+    const ids = [...new Set(state().recent ?? [])].slice(0, 3);
+    return ids.flatMap(id => applications.filter(app => app.id === id && !availability(id)));
+  });
+  const layout = () => {
+    switch (state().skin) {
+      case "rows": return "Sidebar";
+      case "columns": return "Tabs";
+      case "deck": return "Split deck";
+      default: return "";
+    }
+  };
   const toggle = () => {
     setPendingReset(false);
     setEditing(!editing());
@@ -68,24 +87,44 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
   return (
     <column id="home" minWidth={0} width="full" gap={16} flexShrink={0}>
       <row align="center" justify="between" gap={8} flexWrap={true}>
-        <Heading>{primary() ? "Cavetto" : "Home"}</Heading>
+        <row align="center" gap={8}>
+          <BrandMark />
+          <Heading>{primary() ? "Cavetto" : "Home"}</Heading>
+        </row>
         <Action id="home-edit" quiet compact onClick={toggle}>{editing() ? "Done" : "Edit canvas"}</Action>
       </row>
       <Show when={primary()}>
-        <row id="home-launchers" flexWrap={true} gap={8} minWidth={0}>
-          <For each={applications}>
+        <column id="home-launchers" gap={8} minWidth={0}>
+          <For each={launcherRows}>
+            {group => (
+              <row minWidth={0} width="full" gap={8} flexWrap={true}>
+                <For each={group}>
+                  {app => (
+                    <button id={"nav-" + app.id} role="button" minWidth={82} flex={1} minHeight={86}
+                      padding={9} radius={13} background={theme().group}
+                      name={app.label} description={availability(app.id)} theme={theme().name}
+                      stateRecipes={interaction()} onClick={() => open(app.id)}>
+                      <column gap={9} minWidth={0} align="center">
+                        <AppMark name={app.id} />
+                        <label color={theme().ink} fontSize={15} fontWeight="semibold">{app.label}</label>
+                        <Show when={availability(app.id)}>
+                          <label color={theme().warn} fontSize={12}>{availability(app.id)}</label>
+                        </Show>
+                      </column>
+                    </button>
+                  )}
+                </For>
+              </row>
+            )}
+          </For>
+        </column>
+      </Show>
+      <Show when={recent().length && !editing()}>
+        <row id="home-recent" gap={8} align="center" flexWrap={true}>
+          <label color={theme().muted} fontSize={13}>Recently opened</label>
+          <For each={recent()}>
             {app => (
-              <button id={"nav-" + app.id} role="button" width={112} minWidth={82} flexGrow={1}
-                flexShrink={1} padding={12} radius={10} background={theme().group}
-                name={app.label} description={availability(app.id)} theme={theme().name} stateRecipes={interaction()}
-                onClick={() => open(app.id)}>
-                <column gap={4} minWidth={0}>
-                  <label color={theme().ink} fontSize={15} fontWeight="semibold">{app.label}</label>
-                  <Show when={availability(app.id)}>
-                    <label color={theme().warn} fontSize={12}>{availability(app.id)}</label>
-                  </Show>
-                </column>
-              </button>
+              <Action id={"home-recent-" + app.id} compact onClick={() => open(app.id)}>{app.label}</Action>
             )}
           </For>
         </row>
@@ -137,7 +176,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
       </Show>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading level={2}>Canvas</Heading>
-        <label id="home-count" color={theme().muted} fontSize={13}>{visible().length + " visible · " + count() + " total"}</label>
+        <label id="home-count" color={theme().muted} fontSize={13}>
+          {visible().length + " of " + count() + " visible" + (layout() ? " · " + layout() : "")}
+        </label>
       </row>
       <row flexWrap={true} minWidth={0} gap={10}>
         <For each={visible()} fallback={

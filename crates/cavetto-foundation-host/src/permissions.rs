@@ -1631,6 +1631,54 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
 }
 
 #[test]
+fn home_recent_is_bounded_and_only_names_same_session_live_explicit_launches() -> Result<(), String>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    // The initially mounted auxiliary Board is not an explicit visit.
+    assert_eq!(app.home_state()["recent"], json!([]));
+    for role in [READER, FILES, BOARD, READER, IMAGES] {
+        app.open_app(role)?;
+        assert!(app.home_state().get("recent").is_none());
+    }
+    app.open_app(HOME)?;
+    assert_eq!(
+        app.home_state()["recent"],
+        json!(["images", "reader", "board"])
+    );
+    app.open_section(workspace::Section::Apps)?;
+    assert!(app.home_state().get("recent").is_none());
+    app.open_app(HOME)?;
+    app.uninstall_app(&mut runtime, "images", "retain")?;
+    assert_eq!(app.home_state()["recent"], json!(["reader", "board"]));
+    app.restore_optional(&mut runtime, "images", Restore::Install)?;
+    app.open_app(HOME)?;
+    assert_eq!(app.home_state()["recent"], json!(["reader", "board"]));
+    app.reload_with(&mut runtime, dashboard_sources(), |_, _| Ok(()))?;
+    assert_eq!(app.home_state()["recent"], json!([]));
+    app.open_launcher("reader")?;
+    app.open_app(HOME)?;
+    assert_eq!(app.home_state()["recent"], json!(["reader"]));
+    app.close(&mut runtime);
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert_eq!(app.home_state()["recent"], json!([]));
+    app.open_app(BOOKS)?;
+    app.open_app(HOME)?;
+    assert_eq!(app.home_state()["recent"], json!(["books"]));
+    // Even before the mounted worker is retired, its revoked installation
+    // must disappear both from the launch history and from navigation.
+    app.core
+        .revoke_package("books", cavetto_core::install::DataPolicy::Retain)?;
+    assert_eq!(app.home_state()["recent"], json!([]));
+    app.open_app(BOOKS)?;
+    assert!(app.apps_visible());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn dashboard_persists_only_valid_appearance_and_resets_the_section_on_restart() -> Result<(), String>
 {
     let dir = tempfile::tempdir().unwrap();

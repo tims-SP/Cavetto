@@ -193,6 +193,14 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
     enter(section);
   };
   enter("home");
+  assert.ok(created("home-runtime") && contains("linux · JavaScript"));
+  assert.ok(contains("3 running") && contains("Unavailable"));
+  act("home-apps", { action: "workspace", section: "apps" });
+  act("home-control", { action: "workspace", section: "control" });
+  enter("home", { controlAvailable: true, apps: workspace.apps.map((item, index) =>
+    ({ ...item, running: index !== 2, visible: index === 0 })) });
+  assert.ok(contains("2 running · 1 in layout") && contains("Available"));
+  enter("home");
   act("nav-reader", null); // The Home provider owns this launcher.
   act("workspace-find", null);
   assert.ok(created("workspace-search") && created("find-input"));
@@ -215,6 +223,8 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(created("apps-launch-0") && created("apps-launch-1") && contains("Development"));
   assert.ok(contains("Bundled") && contains("Version 7"));
   assert.ok(!created("apps-launch-2") && !created("apps-launch-3"));
+  act("home-apps", null);
+  act("home-control", null);
   act("apps-launch-2", null);
   act("apps-launch-3", null);
   act("apps-launch-4", null);
@@ -329,6 +339,41 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.deepEqual(warnings, [], bundle);
 }
 
+function verifyBrand() {
+  const { update, operations, created } = provider("home");
+  for (const id of ["reader", "board", "files", "images", "books", "video"]) {
+    assert.ok(created("home-mark-" + id));
+  }
+  const key = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "home-brand")?.[1];
+  assert.ok(key);
+  for (const variant of ["reverse", "monochrome"] as const) {
+    const source = readFileSync("assets/brand/cavetto/logo/cavetto-symbol-" + variant + ".svg", "utf8");
+    const reference = Array.from(source.matchAll(/<path d="([^"]+)" fill="(#[0-9A-F]+)"/g));
+    assert.equal(reference.length, 2);
+    if (variant === "monochrome") update({ theme: "light", primary: true, placements: [] });
+    const marks: unknown = operations.find(op => op[0] === "attr" && op[1] === key && op[2] === "paintCommands")?.[3];
+    assert.ok(Array.isArray(marks));
+    assert.equal(marks.length, reference.length);
+    for (const [index, draw] of marks.entries()) {
+      assert.ok(draw.kind === "path" && draw.fill === true && draw.color.a === 1);
+      const color = [draw.color.r, draw.color.g, draw.color.b].map(c =>
+        Math.round(c * 255).toString(16).padStart(2, "0")).join("");
+      assert.equal("#" + color.toUpperCase(), reference[index]?.[2]);
+      const shape = draw.ops.map((op: Record<string, number | string>) => {
+        const coords = (...keys: string[]) => keys.map(k => Math.round(Number(op[k]) * 10)).join(" ");
+        switch (op.op) {
+          case "move_to": return "M" + coords("x", "y");
+          case "line_to": return "L" + coords("x", "y");
+          case "cubic_to": return "C" + coords("cp1x", "cp1y", "cp2x", "cp2y", "x", "y");
+          case "close": return "Z";
+          default: throw new Error("Unexpected brand path command");
+        }
+      });
+      assert.equal(shape.join(" "), reference[index]?.[1]);
+    }
+  }
+}
+
 function verifyHome() {
   const { update, act, warnings, created } = provider("home");
   const entry = { id: 6, provider: "News", contract: 1, size: "Wide", hidden: false };
@@ -339,7 +384,12 @@ function verifyHome() {
     act("nav-" + app, { action: "open_workspace_app", app });
   }
   act("home-open-6", { action: "open_workspace_app", app: "reader" });
+  update({ primary: true, placements, recent: ["board", "images", "unknown"], disabled: ["images"] });
+  assert.ok(created("home-recent-board"));
+  assert.ok(!created("home-recent-images") && !created("home-recent-unknown"));
+  act("home-recent-board", { action: "open_workspace_app", app: "board" });
   act("home-edit", null);
+  act("home-recent-board", null);
   act("home-earlier", null);
   act("home-later", { action: "home_edit", edit: "later", id: 6 });
   act("home-next", null);
@@ -382,6 +432,7 @@ function verifyFiles() {
 
 verifyWorkspace("shell");
 verifyWorkspace("shell-deck");
+verifyBrand();
 verifyHome();
 verifyFiles();
 verifyReader();

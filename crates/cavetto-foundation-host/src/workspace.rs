@@ -115,6 +115,9 @@ pub(super) struct Dashboard {
     prefs: Preferences,
     prefs_error: bool,
     context: DesktopContext,
+    // Primary, explicit navigation only. Bind entries to their live worker
+    // so a reinstall or reload cannot inherit the previous session history.
+    recent: Vec<(usize, Target)>,
     pub(super) pending: Option<DesktopRequest>,
 }
 
@@ -341,7 +344,11 @@ impl Workspace {
     }
 
     pub(super) fn open_app(&mut self, next: usize) -> Result<(), String> {
-        if !self.apps.contains_key(&next) {
+        if !self
+            .apps
+            .get(&next)
+            .is_some_and(|app| app.subject.is_live())
+        {
             self.status = format!("{} is unavailable", APPS[next]);
             // A previously selected release without the Apps section must
             // keep its current provider mounted and usable.
@@ -356,6 +363,12 @@ impl Workspace {
         }
         if self.picker.is_some() {
             self.cancel();
+        }
+        if next != HOME && next != SHELL {
+            let recent = &mut self.dashboard.recent;
+            recent.retain(|&(index, _)| index != next);
+            recent.insert(0, (next, self.apps[&next].target));
+            recent.truncate(3);
         }
         self.active = next;
         self.dashboard.reset_navigation();
@@ -487,10 +500,18 @@ impl Workspace {
             .core
             .presentation_state()
             .scene(self.apps[&SHELL].mount);
-        value["primary"] = json!(
-            self.active == HOME
-                && current_shell.is_ok_and(|scene| scene.find_by_public_id("nav-apps").is_some())
-        );
+        let primary = self.active == HOME
+            && self.dashboard.section == Section::Home
+            && current_shell.is_ok_and(|scene| scene.find_by_public_id("nav-apps").is_some());
+        value["primary"] = json!(primary);
+        if primary {
+            let recent = self.dashboard.recent.iter().filter_map(|&(index, target)| {
+                let app = self.apps.get(&index)?;
+                (app.target == target && app.subject.is_live()).then(|| SELECTED[index])
+            });
+            value["recent"] = json!(recent.collect::<Vec<_>>());
+            value["skin"] = json!(self.skin().as_str());
+        }
         value
     }
 }
