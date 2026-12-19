@@ -94,6 +94,56 @@ class CoreTargetChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sequence"):
             check_inputs(flow, "linux", "compact")
 
+    def test_signed_desktop_requires_explicit_local_consent_after_reinstall(self):
+        start = ("nav-apps nav-activity nav-control nav-settings theme-light theme-dark nav-home nav-reader "
+                 "nav-board nav-reader article-next article-prev article-next article-prev collect "
+                 "skin-deck nav-reader article-next article-prev skin-deck nav-board "
+                 "skin-switch nav-reader nav-board save-as save-cancel save-as save-documents skin-switch "
+                 "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
+                 "nav-files nav-files nav-board save-as save-documents nav-board nav-files ").split()
+        frames = ("00-home 00-apps 00-activity 00-control 00-settings-light motion-turn motion-reverse "
+                  "01-reader 02-board 02-deck 03-sidebar 04-picker task-waiting task-cancelled 05-saved "
+                  "06-updated 07-rolled-back 08-recovered 09-access-denied").split()
+        denied = ["Not allowed", "Not allowed"]
+        access = dict(updated=denied, rolled_back=denied, reinstalled=denied,
+                      rpc_denied="HOST_ACTION_FAILED", native_presses=[], restored=None)
+        flow = {"captures": dict.fromkeys(frames), "cache_cleanup": "cli", "provider_access": access}
+        for platform, sequence in (("windows", "nav-board save-as save-archive nav-board nav-apps "
+                                               "nav-apps nav-apps nav-board nav-files"),
+                                   ("macos", "nav-board save-as save-archive nav-board nav-apps "
+                                             "nav-apps nav-apps nav-board nav-files"),
+                                   ("linux", "nav-board nav-apps nav-apps nav-apps nav-board save-as save-archive")):
+            name = "signed-" + platform
+            steps = start + sequence.split() + ["nav-board", "board-remove"]
+            flow["actions"] = [[key, i] for i, key in enumerate(steps)]
+            if platform != "linux":
+                check_inputs(flow, platform, name)
+                with self.assertRaisesRegex(ValueError, "grant claim"):
+                    check_inputs(dict(flow, provider_access=dict(access, restored=denied)), platform, name)
+                continue
+            with self.assertRaisesRegex(ValueError, "missing native"):
+                check_inputs(flow, platform, name)
+            presses = [
+                dict(id=f"provider-{link}-{action}", point=[154, 250], before=i + 1, committed=i + 2,
+                     observed=f"provider-{link}-{result}")
+                for i, (link, action, result) in enumerate([
+                    ("collect", "allow", "confirm"), ("collect", "confirm", "revoke"),
+                    ("save", "allow", "confirm"), ("save", "confirm", "revoke"),
+                ])]
+            access.update(native_presses=presses, restored=["Allowed", "Allowed"])
+            with self.assertRaisesRegex(ValueError, "screenshots"):
+                check_inputs(flow, platform, name)
+            flow["captures"]["10-access-restored"] = None
+            check_inputs(flow, platform, name)
+            for change in (dict(updated=access["restored"]), dict(rolled_back=None),
+                           dict(reinstalled=[]), dict(rpc_denied="OK"), dict(restored=denied),
+                           dict(native_presses=presses[::-1]),
+                           *(dict(native_presses=[dict(presses[0], **bad), *presses[1:]])
+                             for bad in (dict(point=[-1, 2]), dict(before=2), dict(committed=4),
+                                         dict(observed="provider-collect-revoke")))):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    check_inputs(dict(flow, provider_access=dict(access, **change)), platform, name)
+
     def test_reader_progress_requires_measured_reversal(self):
         samples = [{"delta_ms": ms, "resolved": value, "bounds": round(value)}
                    for ms, value in ((90, 26.95), (45, 22.81), (135, 16))]

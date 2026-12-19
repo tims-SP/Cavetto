@@ -18,11 +18,11 @@ from PIL import Image, ImageStat
 if __package__:
     from .e2e.foundation_motion import check_navigation, check_reader_progress
     from .e2e.foundation_pixels import reader_pixels
-    from .verify_core_evidence import require, verify_backend, verify_lifecycle
+    from .verify_core_evidence import require, verify_backend, verify_lifecycle, verify_provider_access
 else:
     from e2e.foundation_motion import check_navigation, check_reader_progress
     from e2e.foundation_pixels import reader_pixels
-    from verify_core_evidence import require, verify_backend, verify_lifecycle
+    from verify_core_evidence import require, verify_backend, verify_lifecycle, verify_provider_access
 
 
 MOBILE = {"android-emulator": "android", "ios-simulator": "ios"}
@@ -89,8 +89,23 @@ def check_inputs(flow, target, name):
             steps.append("nav-files")
         steps.extend(["nav-board", "save-as", "save-documents", "nav-board"])
         if signed:
-            steps.extend(["nav-files", "nav-board"])
-        steps.extend(["nav-board", "save-as", "save-archive"])
+            steps.append("nav-files")
+            if desktop:
+                verify_provider_access(flow, target)
+                frames.add("09-access-denied")
+                if target == "linux":
+                    frames.add("10-access-restored")
+                else:
+                    # Save while the v1 consent is valid. Only Linux automates local approval.
+                    steps.extend(["nav-board", "save-as", "save-archive"])
+            steps.append("nav-board")
+            if desktop:
+                steps.extend(["nav-apps"] * 3)
+        steps.append("nav-board")
+        if signed and desktop and target != "linux":
+            steps.append("nav-files")
+        else:
+            steps.extend(["save-as", "save-archive"])
         if desktop:
             cleanup = flow.get("cache_cleanup")
             require(cleanup in ("ui", "cli"), f"{name}: missing cache cleanup route")

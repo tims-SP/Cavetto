@@ -37,3 +37,34 @@ def verify_backend(record, target):
     require(record.get("backend") == "rune", "unexpected runtime backend")
     expected = "web-wasi-worker" if target == "web" else "native-window"
     require(record.get("executionMode") == expected, f"expected {expected} execution")
+
+
+def verify_provider_access(report, target):
+    """A fresh signature or rollback never silently restores desktop user consent."""
+    access = report.get("provider_access")
+    require(isinstance(access, dict), "missing provider access")
+    denied = ["Not allowed", "Not allowed"]
+    require(all(access.get(phase) == denied for phase in ("updated", "rolled_back", "reinstalled")),
+            "stale provider grant")
+    require(access.get("rpc_denied") == "HOST_ACTION_FAILED", "missing remote grant denial")
+    presses = access.get("native_presses")
+    if target in ("windows", "macos"):
+        require(presses == [] and "restored" in access and access["restored"] is None,
+                "unexpected automated grant claim")
+        return
+    require(target == "linux" and isinstance(presses, list) and len(presses) == 4
+            and access.get("restored") == ["Allowed", "Allowed"], "missing native desktop grants")
+    previous = 0
+    expected = [(f"provider-{link}-{source}", f"provider-{link}-{result}")
+                for link in ("collect", "save")
+                for source, result in (("allow", "confirm"), ("confirm", "revoke"))]
+    for action, (source, result) in zip(presses, expected, strict=True):
+        require(action.get("id") == source and action.get("observed") == result,
+                f"unexpected provider access control {source}")
+        point = action.get("point")
+        require(isinstance(point, list) and len(point) == 2 and all(type(x) is int and x >= 0 for x in point),
+                "missing physical input point")
+        before, committed = action.get("before"), action.get("committed")
+        require(type(before) is int and type(committed) is int and before > 0
+                and previous <= before < committed, "stale provider access frame")
+        previous = committed
