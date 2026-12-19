@@ -16,7 +16,6 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from PIL import Image, ImageStat
 
 from benchmark_evidence import BROWSER_SCHEMA, record_identity, source_identity
 
@@ -24,13 +23,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rune_web_assets import BENCH, copy_rune_assets
 
 FRAMEWORKS = ("solid",)
-
-
-def find_free_display() -> str:
-    for n in range(130, 195):
-        if not Path(f"/tmp/.X{n}-lock").exists():
-            return f":{n}"
-    return ":195"
 
 
 def build_web_packages(pkg_root: Path) -> dict[str, Path]:
@@ -110,6 +102,8 @@ def browser_report(cell: dict, pkg_dir: Path, chrome_bin: str) -> dict:
 
 
 def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_dir: Path) -> dict:
+    if os.geteuid() == 0:
+        raise RuntimeError("Run the browser benchmark as a normal user with the Chrome sandbox enabled")
     nonce = secrets.token_urlsafe(24)
     received: dict[str, object] = {}
     event = threading.Event()
@@ -146,77 +140,63 @@ def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_
                 self.send_response(404)
                 self.end_headers()
 
+    from benchmark_display import private_display, screenshot
+
     handler = functools.partial(BenchHandler, directory=str(pkg_dir))
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    port = httpd.server_address[1]
-    srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    srv_thread.start()
-
-    display = find_free_display()
-    xvfb = subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    env = dict(os.environ, DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1")
-    env.pop("WAYLAND_DISPLAY", None)
-    env.pop("WAYLAND_SOCKET", None)
-    with tempfile.TemporaryDirectory(prefix=f"cavetto-bench-web-{fw}-", ignore_cleanup_errors=True) as td:
-        user_data = Path(td) / "profile"
-        chrome = subprocess.Popen(
-            [
-                chrome_bin,
-                *(["--no-sandbox"] if os.geteuid() == 0 else []),
-                "--ozone-platform=x11",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-dev-shm-usage",
-                f"--user-data-dir={user_data}",
-                "--window-position=0,0",
-                "--window-size=1280,800",
-                f"--app=http://127.0.0.1:{port}/index.html?fw={fw}#{nonce}",
-            ],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
-            assert event.wait(timeout=120.0), f"Timed out waiting for Web bench report ({fw})"
-            payload = received["payload"]
-            if not isinstance(payload, dict) or "error" in payload:
-                raise RuntimeError(f"Browser benchmark failed: {payload}")
-            if (payload.get("schema") != "cavetto-perf-package/v2" or payload.get("backend") != "rune"
-                    or payload.get("execution_mode") != "web-native-js"
-                    or payload.get("bundle_bytes") != (pkg_dir / f"bench-{fw}.prod.js").stat().st_size):
-                raise ValueError("Unexpected browser benchmark identity or workload size")
-
-            png_stats = None
-            if shutil.which("import"):
-                time.sleep(0.25)
-                png_path = shot_dir / f"web-{fw}.png"
-                subprocess.check_call(["import", "-window", "root", str(png_path)], env=env)
-                im = Image.open(png_path).convert("RGB")
-                max_stddev = round(max(ImageStat.Stat(im).stddev), 2)
-                assert max_stddev > 1.0, f"Rune benchmark screenshot blank for {fw}: stddev={max_stddev}"
-                png_stats = {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev}
-
-            payload["artifact_bytes"] = package_total_bytes(pkg_dir)
-            payload["os_smoke"] = {"screenshot": png_stats}
-            assert payload.get("t4_gpu_present_latency_ms") is None
-            return payload
-        finally:
-            chrome.terminate()
+    with private_display() as env, tempfile.TemporaryDirectory(prefix="cavetto-bench-web-",
+                                                               ignore_cleanup_errors=True) as td:
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as httpd:
+            port = httpd.server_address[1]
+            srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            srv_thread.start()
             try:
-                chrome.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                chrome.kill()
-            xvfb.terminate()
-            try:
-                xvfb.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                xvfb.kill()
-            httpd.shutdown()
-            httpd.server_close()
+                user_data = Path(td) / "profile"
+                chrome = subprocess.Popen(
+                    [
+                        chrome_bin,
+                        "--ozone-platform=x11",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--disable-dev-shm-usage",
+                        f"--user-data-dir={user_data}",
+                        "--window-position=0,0",
+                        "--window-size=1280,800",
+                        f"--app=http://127.0.0.1:{port}/index.html?fw={fw}#{nonce}",
+                    ],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                try:
+                    deadline = time.monotonic() + 120
+                    while not event.wait(timeout=.25):
+                        if chrome.poll() is not None:
+                            raise RuntimeError(f"Chrome exited early with {chrome.returncode}")
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"Timed out waiting for Web bench report ({fw})")
+                    payload = received["payload"]
+                    if not isinstance(payload, dict) or "error" in payload:
+                        raise RuntimeError(f"Browser benchmark failed: {payload}")
+                    if (payload.get("schema") != "cavetto-perf-package/v2" or payload.get("backend") != "rune"
+                            or payload.get("execution_mode") != "web-native-js"
+                            or payload.get("bundle_bytes") != (pkg_dir / f"bench-{fw}.prod.js").stat().st_size):
+                        raise ValueError("Unexpected browser benchmark identity or workload size")
+
+                    png_stats = screenshot(env, chrome.pid, shot_dir / f"web-{fw}.png", browser=True)
+                    payload["artifact_bytes"] = package_total_bytes(pkg_dir)
+                    payload["os_smoke"] = {"screenshot": png_stats}
+                    assert payload.get("t4_gpu_present_latency_ms") is None
+                    return payload
+                finally:
+                    chrome.terminate()
+                    try:
+                        chrome.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        chrome.kill()
+                        chrome.wait()
+            finally:
+                httpd.shutdown()
+                srv_thread.join(timeout=5)
 
 
 def main() -> int:

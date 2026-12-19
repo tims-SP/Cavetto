@@ -11,18 +11,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from PIL import Image, ImageStat
 
 from benchmark_evidence import record_identity, source_identity
 
 FRAMEWORKS = ("solid",)
-
-
-def find_free_display() -> str:
-    for n in range(110, 195):
-        if not Path(f"/tmp/.X{n}-lock").exists():
-            return f":{n}"
-    return ":199"
 
 
 def host_platform_and_arch() -> tuple[str, str]:
@@ -64,59 +56,40 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
 
 
 def run_linux_xvfb(bin_path: Path, fw: str, out_json: Path, screenshot_dir: Path) -> dict:
-    display = find_free_display()
-    xvfb = subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    env = os.environ.copy()
-    env["DISPLAY"] = display
-    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    env.pop("WAYLAND_DISPLAY", None)
-    env.pop("WAYLAND_SOCKET", None)
-    proc = None
-    log = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
-    try:
-        time.sleep(0.4)
+    from benchmark_display import private_display, screenshot
+
+    with private_display() as env, tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         proc = subprocess.Popen(
-            [str(bin_path), "--out", str(out_json), "--hold-ms", "1500"],
+            [str(bin_path), "--out", str(out_json), "--hold-ms", "4000"],
             env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
             text=True,
         )
-        png_stats = None
-        screenshot_path = screenshot_dir / f"linux-{fw}.png"
-        deadline = time.time() + 90.0
-        while not out_json.is_file() and time.time() < deadline:
-            if proc.poll() is not None:
-                break
-            time.sleep(0.2)
-        if out_json.is_file() and shutil.which("import"):
-            time.sleep(0.25)
-            subprocess.check_call(["import", "-window", "root", str(screenshot_path)], env=env)
-            im = Image.open(screenshot_path).convert("RGB")
-            max_stddev = round(max(ImageStat.Stat(im).stddev), 2)
-            assert max_stddev > 1.0, f"Linux bench screenshot blank for {fw}: stddev={max_stddev}"
-            png_stats = {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev}
-        proc.wait(timeout=30)
-        if proc.returncode != 0:
-            log.seek(0)
-            raise RuntimeError(f"{bin_path} exited {proc.returncode}:\n{log.read()[-3000:]}")
-        payload = json.loads(out_json.read_text(encoding="utf-8"))
-        payload["os_smoke"] = {"screenshot": png_stats}
-        return payload
-    finally:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        log.close()
-        xvfb.terminate()
         try:
-            xvfb.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            xvfb.kill()
+            deadline = time.monotonic() + 120
+            while not out_json.is_file() and proc.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"No benchmark output from {bin_path}")
+                time.sleep(.1)
+            stats = None
+            if out_json.is_file() and proc.poll() is None:
+                stats = screenshot(env, proc.pid, screenshot_dir / f"linux-{fw}.png")
+            proc.wait(timeout=30)
+            if proc.returncode or not out_json.is_file():
+                log.seek(0)
+                raise RuntimeError(f"{bin_path} exited {proc.returncode}:\n{log.read()[-3000:]}")
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            if "error" in payload:
+                raise RuntimeError(f"Desktop benchmark failed: {payload['error']}")
+            if stats is None:
+                raise RuntimeError("Native benchmark closed without a verified client image")
+            payload["os_smoke"] = {"screenshot": stats}
+            return payload
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 def run_native_desktop(bin_path: Path, fw: str, out_json: Path) -> dict:

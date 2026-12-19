@@ -17,6 +17,8 @@ on:
       - 'Cargo.*'
       - 'platforms/web/bench-index.html'
       - 'tools/bench/**'
+      - 'tools/e2e/project_x11.py'
+      - 'tools/rune_web_assets.py'
       - 'tools/build_bench.mjs'
       - 'tools/collect_perf_baseline.py'
       - 'tools/tests/test_collect_perf_baseline.py'
@@ -42,6 +44,8 @@ on:
       - 'renderers/**'
       - 'shared/**'
       - 'tools/bench/**'
+      - 'tools/e2e/project_x11.py'
+      - 'tools/rune_web_assets.py'
       - 'tools/matrix_spec.json'
       - 'tools/prepare_android_ndk.py'
       - 'tools/build_bench.mjs'
@@ -72,7 +76,9 @@ jobs:
   linux-and-web-perf:
     name: perf-linux-xvfb-and-web-chrome (2 pkgs)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Include both cold Rune release builds. Per-workload deadlines are
+    # enforced by the runners and do not include compilation.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,6 +107,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth \
+            x11-utils xfwm4 xdotool dbus-daemon libglib2.0-bin \
             imagemagick python3-pil curl
       - name: Build & run Linux Release and Web WASM/JS packages
         run: |
