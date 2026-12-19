@@ -34,6 +34,14 @@ fn bundled_release_validates_roles_and_uses_the_embedded_welcome_feed() {
 // deliberately reuses local button 2. A click forwards its value as a request,
 // so both legitimate and disallowed requests cross the normal drain boundary.
 fn provider(name: &str) -> Bundle {
+    provider_with_buttons(name, &[])
+}
+
+fn provider_with_buttons(name: &str, buttons: &[&str]) -> Bundle {
+    versioned_provider(name, buttons, None)
+}
+
+fn versioned_provider(name: &str, buttons: &[&str], version: Option<u64>) -> Bundle {
     let script = r#"
         const role = "ROLE";
         if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
@@ -46,6 +54,12 @@ fn provider(name: &str) -> Bundle {
         if (role === "shell") batch.push(
             ["create", 3, "element", "column", ""],
             ["attr", 3, "id", "app-surface"], ["insert", 1, 3, null]);
+        BUTTONS.forEach((id, offset) => {
+            const node = 4 + offset;
+            batch.push(["create", node, "element", "button", ""],
+                ["attr", node, "id", id], ["event", node, "click", true],
+                ["insert", 1, node, null]);
+        });
         cavettoEmit(JSON.stringify(batch));
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
@@ -63,10 +77,12 @@ fn provider(name: &str) -> Bundle {
             return JSON.stringify(value);
         };
     "#
-    .replace("ROLE", name);
+    .replace("ROLE", name)
+    .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
         "artifact_id": format!("{name}:release"),
         "artifact_digest": format!("{:x}", Sha256::digest(script.as_bytes())),
+        "version": version,
     });
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
 }
@@ -1375,5 +1391,296 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     assert!(Position::load(&private, &articles).is_none());
     assert_eq!(fs::read(&index).unwrap(), b"{");
     workspace.close(&mut runtime);
+    Ok(())
+}
+
+fn dashboard_sources() -> Sources {
+    let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+    bundles[FILES] = versioned_provider("file-manager", &[], Some(7));
+    bundles[SHELL] = provider_with_buttons(
+        "shell",
+        &[
+            "nav-apps",
+            "nav-home",
+            "nav-settings",
+            "aux-surface",
+            "apps-manage",
+            "apps-launch-0",
+            "apps-launch-1",
+            "apps-launch-2",
+            "theme-light",
+        ],
+    );
+    bundles[HOME] = provider_with_buttons("home", &["nav-reader", "nav-files", "nav-board"]);
+    Sources {
+        bundles,
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+            .unwrap(),
+    }
+}
+
+fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
+    let scene = app.scene();
+    let node = scene.find_by_public_id(id).expect("control mounted");
+    serde_json::from_value(json!({
+        "event_id": 1, "event_type": "click", "target_node_id": node,
+        "window_id": "test", "scene_revision": scene.revision(), "phase": "target",
+        "value": request, "pointer_capture": false, "sequence": 1, "timestamp_monotonic_ns": 0
+    }))
+    .unwrap()
+}
+
+#[test]
+fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        dashboard_sources(),
+        dir.path().join("library"),
+    )?;
+    assert_eq!(app.active, HOME);
+    assert_eq!(app.active_bindings().len(), 2);
+    let projection = app.workspace_state(&runtime);
+    assert_eq!(projection["apps"][FILES]["version"], 7);
+    assert_eq!(projection["apps"][READER]["version"], 0);
+    assert_eq!(projection["apps"][READER]["bundled"], true);
+    let selected: Vec<_> = [
+        "org.example.notes",
+        "org.example.paused",
+        "org.example.unknown",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, id)| InstalledSummary {
+        id: (*id).to_owned(),
+        label: "Notes".into(),
+        version: 1,
+        enabled: index != 1,
+        publisher: (index != 2).then(|| "a".repeat(64)),
+    })
+    .collect();
+    let mut context = DesktopContext {
+        platform: "linux".into(),
+        manager_available: true,
+        control_available: false,
+        provider_access_available: false,
+        installed: selected,
+    };
+    assert!(!app.apps_visible());
+    app.report_desktop_error(&mut runtime, "Could not open this app.")?;
+    assert_eq!(app.status, "Could not open this app.");
+    assert!(app.report_desktop_error(&mut runtime, "invalid\nnotice").is_err());
+    app.set_desktop_context(&mut runtime, context.clone())?;
+    let manage = json!({"action":"manage_apps"});
+    let launch =
+        |index: usize| json!({"action":"launch_installed","id":context.installed[index].id});
+    // A trusted element ID alone is insufficient outside the Apps page.
+    let event = gesture(&app, "apps-manage", manage.clone());
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    let event = gesture(&app, "nav-reader", launch(0));
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(
+        &app,
+        "nav-reader",
+        json!({"action":"open_workspace_app","app":"reader"}),
+    );
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.active, READER);
+    let event = gesture(
+        &app,
+        "nav-apps",
+        json!({"action":"workspace","section":"apps"}),
+    );
+    app.dispatch(&mut runtime, &[event])?;
+    assert!(app.active_bindings().is_empty());
+    assert!(app.scene().find_by_public_id("feed-reader").is_none());
+    for (control, request) in [
+        ("apps-launch-1", launch(0)), // ID substitution
+        ("apps-launch-1", launch(1)), // disabled
+        ("apps-launch-2", launch(2)), // no pin
+        ("apps-launch-0", manage.clone()),
+        ("nav-apps", launch(0)),
+        (
+            "apps-launch-0",
+            json!({"action":"launch_installed","id":"org.example.forged"}),
+        ),
+    ] {
+        let event = gesture(&app, control, request);
+        assert!(app.dispatch(&mut runtime, &[event]).is_err());
+        assert!(app.take_desktop_request().is_none());
+    }
+    let event = gesture(&app, "apps-launch-0", launch(0));
+    assert!(app.apps_visible());
+    let mut delegated = event.clone();
+    delegated.phase = cavetto_scene_mutation::contract::EventPhase::Bubble;
+    assert!(app.dispatch(&mut runtime, &[delegated]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    app.dispatch(&mut runtime, std::slice::from_ref(&event))?;
+    assert_eq!(
+        app.take_desktop_request(),
+        Some(DesktopRequest::Launch {
+            id: context.installed[0].id.clone()
+        })
+    );
+    assert!(app.take_desktop_request().is_none());
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(&app, "apps-manage", manage.clone());
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.take_desktop_request(), Some(DesktopRequest::ManageApps));
+    let event = gesture(&app, "apps-launch-0", launch(0));
+    app.dispatch(&mut runtime, &[event])?;
+    context.manager_available = false;
+    context.installed[0].version = 2;
+    app.set_desktop_context(&mut runtime, context.clone())?;
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(&app, "apps-manage", manage);
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    let revision = app.scene.revision();
+    let mut duplicate = context.clone();
+    duplicate.installed.push(duplicate.installed[0].clone());
+    assert!(app.set_desktop_context(&mut runtime, duplicate).is_err());
+    context.installed[0].publisher = Some("A".repeat(64));
+    assert!(app.set_desktop_context(&mut runtime, context).is_err());
+    assert_eq!(app.scene.revision(), revision);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn dashboard_persists_only_valid_appearance_and_resets_the_section_on_restart() -> Result<(), String>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let settings = json!({"action":"workspace","section":"settings"});
+    let light = json!({"action":"appearance","theme":"light"});
+    let event = gesture(&app, "theme-light", light.clone());
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    send(&mut app, &mut runtime, SHELL, settings.clone())?;
+    let event = gesture(&app, "theme-light", light.clone());
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.dashboard.theme(), workspace::Theme::Light);
+    let pref = app
+        .core
+        .spaces()
+        .system_root
+        .join("presentation/workspace.json");
+    app.close(&mut runtime);
+    let app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    assert_eq!(app.dashboard.theme(), workspace::Theme::Light);
+    assert_eq!(app.dashboard.section, workspace::Section::Home);
+    app.close(&mut runtime);
+    fs::write(&pref, "{bad").unwrap();
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert_eq!(app.dashboard.theme(), workspace::Theme::Dark);
+    assert_eq!(app.workspace_state(&runtime)["prefsError"], true);
+    send(&mut app, &mut runtime, SHELL, settings)?;
+    let event = gesture(&app, "theme-light", light);
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(fs::read(&pref).unwrap(), b"{bad");
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn dismissing_a_section_and_retiring_a_provider_only_release_their_input_roots(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        dashboard_sources(),
+        dir.path().join("library"),
+    )?;
+    let home = app.apps[&HOME].mount;
+    let board = app.apps[&BOARD].mount;
+    let presentation = app.core.presentation();
+    presentation.focus(home, 2)?;
+    presentation.focus(board, 2)?;
+    presentation.capture(board, presentation.scene(board)?.revision(), 2)?;
+    let images = app.apps[&IMAGES].target;
+    let image_mount = app.apps[&IMAGES].mount;
+    assert!(app.core.presentation().unmount(image_mount));
+    assert!(app.needs_poll());
+    assert!(app.poll(&mut runtime)?);
+    assert!(!app.needs_poll());
+    assert!(runtime.scene(images).is_err());
+    assert_eq!(app.core.presentation().focused(), Some((board, 2)));
+    assert_eq!(app.core.presentation().captured(), Some((board, 2)));
+    assert!(app.scene().find_by_public_id("staging-board").is_some());
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"workspace","section":"activity"}),
+    )?;
+    assert_eq!(app.core.presentation().focused(), None);
+    assert_eq!(app.core.presentation().captured(), None);
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"workspace","section":"home"}),
+    )?;
+    assert_eq!(app.core.presentation().focused(), None);
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"retry_bundled","app":"images"}),
+    )?;
+    assert_eq!(app.active, IMAGES);
+    assert_ne!(app.apps[&IMAGES].mount, image_mount);
+    let new_images = app.apps[&IMAGES].target;
+    app.core
+        .set_app_enabled(APPS[IMAGES], false)
+        .map_err(|e| e.to_string())?;
+    assert!(app.poll(&mut runtime)?);
+    assert!(runtime.scene(new_images).is_err());
+    assert_ne!(app.active, IMAGES);
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
+    assert!(app
+        .core
+        .install_status(APPS[IMAGES])
+        .unwrap()
+        .is_some_and(|status| !status.enabled));
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn a_new_shell_cannot_replace_live_workers_with_an_incomplete_home() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        dashboard_sources(),
+        dir.path().join("library"),
+    )?;
+    let shell = app.shell();
+    let before = app.scene().revision();
+    let mut candidate = dashboard_sources();
+    candidate.bundles[HOME] = provider("home");
+    let err = app
+        .reload_with(&mut runtime, candidate, |_, _| Ok(()))
+        .unwrap_err();
+    assert!(err.contains("launchers"));
+    assert_eq!(app.shell(), shell);
+    assert_eq!(app.scene().revision(), before);
+    let event = gesture(
+        &app,
+        "nav-files",
+        json!({"action":"open_workspace_app","app":"files"}),
+    );
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.active, FILES);
+    app.close(&mut runtime);
     Ok(())
 }

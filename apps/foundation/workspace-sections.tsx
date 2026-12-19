@@ -22,6 +22,7 @@ interface Installed {
 interface Mounted {
   name: string;
   version: number;
+  bundled?: boolean;
   generation?: string;
   running: boolean;
   visible?: boolean;
@@ -139,7 +140,8 @@ function InstalledApps(props: PaneProps) {
 
 function providerVersion(app: Mounted | undefined) {
   if (!app) return "Unavailable";
-  return app.version ? "Version " + app.version : "Development";
+  if (app.version) return "Version " + app.version;
+  return app.bundled ? "Bundled" : "Development";
 }
 
 function Apps(props: PaneProps) {

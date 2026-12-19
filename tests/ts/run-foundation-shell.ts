@@ -161,7 +161,11 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const unverified = { ...a, id: "org.example.unverified", publisher: null };
   const workspace = {
     platform: "linux", theme: "dark", managerAvailable: true, controlAvailable: false,
-    installed: [a, b, paused, unverified], apps: [{ name: "reader", version: 0, running: true }],
+    installed: [a, b, paused, unverified], apps: [
+      { name: "reader", version: 0, running: true },
+      { name: "board", version: 0, running: true, bundled: true },
+      { name: "files", version: 7, running: true },
+    ],
     tasks: [{ id: "b7651ef9", phase: "saved", bytes: 1234 }], revision: 1, engine: "JavaScript",
   };
   const enter = (section: string, extra = {}) =>
@@ -175,6 +179,7 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("nav-reader", null); // The Home provider owns this launcher.
   navigate("apps");
   assert.ok(created("apps-launch-0") && created("apps-launch-1") && contains("Development"));
+  assert.ok(contains("Bundled") && contains("Version 7"));
   assert.ok(!created("apps-launch-2") && !created("apps-launch-3"));
   act("apps-launch-2", null);
   act("apps-launch-3", null);

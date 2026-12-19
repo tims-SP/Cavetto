@@ -7,7 +7,7 @@ use super::{
     reading::{reader_state, Position},
     start_vm, Article, BooksState, Bundle, Core, ImagesState, MountId, Operation, ResourceRef,
     Runtime, Skin, Sources, Subject, Target, UninstallLevel, VideosState, Workspace, APPS, BOARD,
-    BOOKS, FILES, IMAGES, READER, SHELL, VIDEO,
+    BOOKS, FILES, HOME, IMAGES, READER, SELECTED, SHELL, VIDEO,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -50,6 +50,7 @@ pub(super) struct Staged {
     pub(super) bundles: BTreeMap<String, Bundle>,
     pub(super) articles: Vec<Article>,
     pub(super) media: MediaState,
+    pub(super) initial: usize,
     shell: &'static str,
     skin: Skin,
 }
@@ -80,6 +81,7 @@ impl Staged {
             articles,
             shell: "shell",
             media: MediaState::default(),
+            initial: READER,
             skin,
         };
         let prepared = (|| {
@@ -112,16 +114,18 @@ impl Staged {
                 &reader_state(&candidate.articles, None),
             )?;
             let shell = candidate.targets[&SHELL];
+            candidate.initial =
+                super::workspace::initial_app(runtime, shell, candidate.targets[&HOME])?;
             runtime.message(
                 shell,
                 &json!({"type":"state","value":{
-                    "selected":"reader","rail":candidate.skin == Skin::rows(),
+                    "selected": SELECTED[candidate.initial],"rail":candidate.skin == Skin::rows(),
                     "skin":candidate.skin.as_str(),"status":"Ready",
                 }}),
             )?;
             let scene = runtime.scene(shell)?;
             if scene.find_by_public_id("app-surface").is_none()
-                || (candidate.skin == Skin::deck()
+                || ((candidate.skin == Skin::deck() || candidate.initial == HOME)
                     && scene.find_by_public_id("aux-surface").is_none())
             {
                 return Err("invalid workspace shell surface contract".to_owned());
@@ -247,6 +251,40 @@ pub(super) fn close_targets(
 }
 
 impl Workspace {
+    /// External disable, revocation or retirement must not invalidate unrelated
+    /// input roots, lose media data or let the old worker keep running.
+    pub(super) fn detached_optional(&self) -> Option<usize> {
+        [IMAGES, BOOKS, VIDEO].into_iter().find(|index| {
+            self.apps.get(index).is_some_and(|app| {
+                !app.subject.is_live() || self.core.presentation_state().scene(app.mount).is_err()
+            })
+        })
+    }
+
+    pub(super) fn release_optional(
+        &mut self,
+        runtime: &mut Runtime,
+        index: usize,
+    ) -> Result<(), String> {
+        match index {
+            IMAGES => self.media.images = ImagesState::default(),
+            BOOKS => self.media.books = BooksState::default(),
+            VIDEO => self.media.videos = VideosState::default(),
+            _ => return Err("not an optional application".into()),
+        }
+        let retired = self
+            .apps
+            .remove(&index)
+            .ok_or("missing retired application")?;
+        if retired.subject.is_live() {
+            self.core.close(retired.subject.app());
+        }
+        if self.active == index {
+            self.active = READER;
+        }
+        runtime.close(retired.target)
+    }
+
     /// Only the trusted shell can explicitly restore an optional bundled
     /// provider. Never convert a disabled release into a new installation.
     pub(super) fn restore_optional(
@@ -312,6 +350,7 @@ impl Workspace {
                     self.cancel();
                 }
                 self.active = index;
+                self.dashboard.reset_navigation();
                 self.status = match mode {
                     Restore::Enable => format!("Enabled {app}"),
                     Restore::Install => format!("Installed {app}"),

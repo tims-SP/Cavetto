@@ -1,21 +1,35 @@
-# cavetto-foundation / @cavetto/app-foundation
+# Foundation 工作台与内置应用
 
-> 架构定位：`app` · `DOM-ECO` · `CMP-FOUNDATION-APPS` · **Reading desk 三个信任 Rust 应用及 Foundation JSX 源码目录**
+这里是 [CMP-FOUNDATION-APPS](../../docs/product/features/FTR-ECO-002-foundation-workspace.md) 的应用层。八个 Solid 应用分别运行，Host 负责挂载 Surface 并确认其身份。Rust 包 `cavetto-foundation` 保留 Reading desk 的组合测试，使用 Feed Reader、Staging Board 和 File Manager 三个受信应用。正式界面源码在本目录的 TSX 文件中。
 
-本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
+## 使用工作台
 
-## 职责
-- 该目录同时包含：Rust 端 Reading desk 信任应用组合（Feed Reader、Staging Board、File Manager 与两种布局）以及 JSX 端内置基础应用（Shell、阅读器、看板、文件管理 `@cavetto/app-foundation`），由 Foundation Host 编排。
-- **角色定位**：基础 App 在权限模型上与任何普通/第三方 App **完全平权**；“基础 App”仅代表其在默认产品设计中承担更多开箱即用的基础工作流与生态提供方职责（`Surface` / `Component` / `Feature`）。
+- **Home** 可以启动 Reader、Board、Files、Images、Books 和 Video。选择 **Edit canvas** 可添加、调整大小、排序、隐藏或移除组件。重置布局需要二次确认。Board 以独立 Surface 显示收藏，首页布局文件只保存位置和呈现选项。
+- **Apps** 显示内置应用和当前宿主提供的安装清单。可选内置应用被停用、卸载或加载失败时，分别提供启用、重新安装或重试入口。附加应用的查找按名称或应用 ID 匹配。**Identity** 展示经宿主确认的发布者公钥指纹。桌面安装管理器需要宿主支持。
+- **Activity** 显示宿主提供的近期保存任务。进入 **Files** 查看最近回执，任务仍可取消时可在此取消。
+- **Control** 显示本次会话的引擎、场景版本和运行中的应用。控制服务可用性由宿主报告，页面不暴露令牌。
+- **Settings** 可选择深色或浅色，切换标签页、侧栏和分屏布局，或进入 **Files** 查看空间使用量。移动端使用底部导航。实际控件能力取决于宿主和视窗。
 
-## 非职责与边界
-- 基础 App 不享有任何特殊的 Core 私有权限或免授权特权，统一经 Capability Gateway 与 `AppGateway` 受控访问能力与资源。
-- Rust 与 JSX 两层不得互相引入非法依赖；不直接访问 `gpui*`/`mozjs`；业务数据通过 Core/Host 契约流转。
-- 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
+在 Reader 中选择文章并点 **Add to board**。打开 Board，选 **Save as…**，再在 Files 选择 **Documents** 或 **Archive**。确认保存后可展开 **Show receipt** 查看文件名和 SHA-256。相同名称不会覆盖现有文件。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
 
-## 内部组成
-- Rust：`src/`、`Cargo.toml`（包名 `cavetto-foundation`）；TSX：`app.tsx`、`shell.tsx`、`shell-deck.tsx`、`feed-reader.tsx`、`staging-board.tsx`、`file-manager.tsx`、`package.json`。
+支持系统文件选择器的环境可在 **Files** 选择 **Import a file…**，将单个受支持的图片、文本类图书或视频复制到 Cavetto Home 的 `Imports/`。上限为 32 MiB，Linux 本地字幕文件上限为 512 KiB。拒绝隐藏名、空文件和已有目标。**Open folder** 仅在宿主支持打开 Cavetto Home 时出现。
 
-## 测试与验证入口
-- Rust：`cargo test -p cavetto-foundation`（需工具链）；JS：`npm run typecheck` / `npm run test:ts`（仓库根）。
-- 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。
+## 实现与权限
+
+`shell.tsx` 和 `shell-deck.tsx` 共用 `workspace.tsx` 与 `workspace-sections.tsx`。共享外观与控件位于 `app.tsx`。Provider 分别位于 `home.tsx`、`feed-reader.tsx`、`staging-board.tsx`、`file-manager.tsx`、`images.tsx`、`books.tsx` 和 `video.tsx`。
+
+应用通过公开的 Scene、SDK 和 UI Kit 交互，系统能力由 Core 和 Capability Gateway 检查。前端不能选择任意文件系统目录、安装应用、审批权限或直接调用渲染引擎。参见[宿主说明](../../crates/cavetto-foundation-host/README.md)与[架构规则](../../docs/architecture-policy.json)。
+
+## 从仓库根目录验证
+
+安装根工作区的 Node 依赖后，执行以下命令。JS 回归读取 `dist`，源码变化后需要重新构建。
+
+```sh
+npm run typecheck
+node tools/build.mjs --all --profile=debug
+node tools/run-ts.mjs tests/ts/run-foundation-shell.ts
+node tools/run-ts.mjs tests/ts/run-foundation-media.ts
+cargo test --locked -p cavetto-foundation
+```
+
+这些命令验证组件行为和 Rust 组合。窗口、平台输入和签名安装需要单独验收。当前状态以[产品目录](../../docs/product/feature-catalog.md)为准。

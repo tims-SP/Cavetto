@@ -17,6 +17,7 @@ mod providers;
 mod reading;
 mod save;
 mod storage;
+mod workspace;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
@@ -32,6 +33,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use storage::{Article, Folder, Receipt};
+pub use workspace::{DesktopContext, DesktopRequest, InstalledSummary};
 
 const SHELL: usize = 0;
 const READER: usize = 1;
@@ -202,6 +204,19 @@ enum Action {
     Images,
     Books,
     Video,
+    Workspace {
+        section: workspace::Section,
+    },
+    Appearance {
+        theme: workspace::Theme,
+    },
+    OpenWorkspaceApp {
+        app: String,
+    },
+    ManageApps {},
+    LaunchInstalled {
+        id: String,
+    },
     InstallBundled {
         app: String,
     },
@@ -488,6 +503,7 @@ pub struct Workspace {
     articles: Vec<Article>,
     board: BoardState,
     active: usize,
+    dashboard: workspace::Dashboard,
     picker: Option<Picker>,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
@@ -578,6 +594,8 @@ impl Workspace {
             let (apps, resources) = staged.mount(&mut core, runtime)?;
             let state = ProviderState::load(&mut core, &root, &apps)?;
             let mut app = Self {
+                dashboard: workspace::Dashboard::load(&core),
+                active: staged.initial,
                 core,
                 apps,
                 bundled_sources: std::mem::take(&mut staged.bundles),
@@ -585,7 +603,6 @@ impl Workspace {
                 root,
                 articles: std::mem::take(&mut staged.articles),
                 board: state.board,
-                active: READER,
                 picker: None,
                 library: library::Library::default(),
                 active_task: None,
@@ -597,6 +614,9 @@ impl Workspace {
                 media: std::mem::take(&mut staged.media),
                 scene: Scene::default(),
             };
+            if app.dashboard.theme() != workspace::Theme::Dark {
+                app.refresh_reader_appearance(runtime)?;
+            }
             app.publish(runtime)?;
             Ok(app)
         })();
@@ -660,13 +680,17 @@ impl Workspace {
         self.resources = resources;
         self.articles = staged.articles;
         self.board = state.board;
-        self.active = READER;
+        self.active = staged.initial;
+        self.dashboard.reset_navigation();
         self.snapshot = None;
         self.last_task_rev = 0;
         self.receipt = state.receipt;
         self.status = state.status;
         self.home = state.home;
         self.media = staged.media;
+        if self.dashboard.theme() != workspace::Theme::Dark {
+            self.refresh_reader_appearance(runtime)?;
+        }
         self.publish(runtime)?;
         Ok(staged_out)
     }
@@ -689,6 +713,7 @@ impl Workspace {
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
         self.saving() || self.media.videos.has_player() || self.library.request.is_some()
+            || self.detached_optional().is_some()
     }
 
     fn stop_playback(&mut self) -> Result<(), String> {
@@ -741,6 +766,18 @@ impl Workspace {
     }
 
     fn companion(&self) -> Option<usize> {
+        if self.dashboard.section != workspace::Section::Home {
+            return None;
+        }
+        if self.active == HOME
+            && self
+                .core
+                .presentation_state()
+                .scene(self.apps[&SHELL].mount)
+                .is_ok_and(|scene| scene.find_by_public_id("nav-apps").is_some())
+        {
+            return Some(BOARD);
+        }
         if self.skin() != Skin::deck() {
             return None;
         }
@@ -758,6 +795,9 @@ impl Workspace {
     }
 
     fn active_bindings(&self) -> Vec<(&'static str, MountId, u16)> {
+        if self.dashboard.section != workspace::Section::Home {
+            return Vec::new();
+        }
         let mut out = vec![(
             "app-surface",
             self.apps[&self.active].mount,
@@ -830,7 +870,7 @@ impl Workspace {
                     "storageError": storage_error,
                 })))
             }
-            HOME => Ok(Some(self.home.payload())),
+            HOME => Ok(Some(self.home_state())),
             IMAGES => Ok(Some(self.media.images.payload(&self.root))),
             BOOKS => Ok(Some(self.media.books.payload(
                 &self.root,
@@ -907,20 +947,7 @@ impl Workspace {
         // A failed store operation can also retire a generation. Never
         // synchronize a released mount or dispatch into the old sandbox.
         if let Some(idx) = mounted.filter(|idx| !self.apps[idx].subject.is_live()) {
-            let retired = self
-                .apps
-                .remove(&idx)
-                .ok_or("missing retired application")?;
-            runtime.close(retired.target)?;
-            match idx {
-                IMAGES => self.media.images = ImagesState::default(),
-                BOOKS => self.media.books = BooksState::default(),
-                VIDEO => self.media.videos = VideosState::default(),
-                _ => {}
-            }
-            if self.active == idx {
-                self.active = READER;
-            }
+            self.release_optional(runtime, idx)?;
         }
         if role.is_some_and(|idx| !self.apps.contains_key(&idx)) {
             self.status = if result.is_ok() {
@@ -934,6 +961,11 @@ impl Workspace {
     }
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+        self.dashboard.clear_request();
+        while let Some(idx) = self.detached_optional() {
+            self.release_optional(runtime, idx)?;
+            self.status = format!("{} is no longer available", APPS[idx]);
+        }
         if self.library.request.is_some()
             && !self
                 .active_bindings()
@@ -957,6 +989,7 @@ impl Workspace {
             }
         }
         let shell_state = json!({
+            "workspace": self.workspace_state(runtime),
             "unavailable": unavailable,
             "disabled": disabled,
             "failed": failed,
@@ -967,7 +1000,10 @@ impl Workspace {
         });
 
         let aux = self.companion();
-        let mut sync_apps = vec![self.active];
+        let mut sync_apps = Vec::new();
+        if self.dashboard.section == workspace::Section::Home {
+            sync_apps.push(self.active);
+        }
         if let Some(aux_idx) = aux {
             if aux_idx != self.active {
                 sync_apps.push(aux_idx);
@@ -976,7 +1012,13 @@ impl Workspace {
 
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
-            if let Some(payload) = self.provider_payload(idx)? {
+            if let Some(mut payload) = self.provider_payload(idx)? {
+                payload["theme"] = json!(self.dashboard.theme());
+                if idx == HOME {
+                    payload["unavailable"] = json!(unavailable);
+                    payload["disabled"] = json!(disabled);
+                    payload["failed"] = json!(failed);
+                }
                 msgs.push((
                     self.apps[&idx].target,
                     json!({"type":"state","value":payload}),
@@ -1021,7 +1063,7 @@ impl Workspace {
         self.scene =
             self.core
                 .presentation()
-                .compose(self.apps[&SHELL].mount, &bindings, next_rev)?;
+                .compose_active(self.apps[&SHELL].mount, &bindings, next_rev)?;
         Ok(())
     }
 
@@ -1036,6 +1078,7 @@ impl Workspace {
     }
 
     pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
+        self.dashboard.clear_request();
         let Some(first) = events.first() else {
             return Ok(());
         };
@@ -1074,6 +1117,13 @@ impl Workspace {
         if !request.is_null() {
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             self.check_library_gesture(owner, first, &action)?;
+            if let Some(request) = self.desktop_request(owner, first, &action)? {
+                // Advance the revision before delivery. A duplicate event must
+                // not be able to mint another request on this same snapshot.
+                self.publish(runtime)?;
+                self.dashboard.pending = Some(request);
+                return Ok(());
+            }
             let feedback = action.user_error(owner, self);
             if let Err(error) = self.apply(runtime, owner, action) {
                 if let Some(message) = feedback {
@@ -1132,6 +1182,13 @@ impl Workspace {
                 });
                 runtime.message(cand_target, &payload)?;
                 let cand_scene = runtime.scene(cand_target)?.clone();
+                let current = runtime.scene(self.shell())?;
+                if current.find_by_public_id("nav-apps").is_some()
+                    && workspace::initial_app(runtime, cand_target, self.apps[&HOME].target)?
+                        != HOME
+                {
+                    return Err("incompatible workspace skin".into());
+                }
                 if cand_scene.find_by_public_id("app-surface").is_none()
                     || (next_skin == Skin::deck()
                         && cand_scene.find_by_public_id("aux-surface").is_none())
@@ -1180,7 +1237,10 @@ impl Workspace {
                     if candidate_skin.as_str() == "bad" {
                         return Err("skin probe rejected".into());
                     }
-                    if home_scene.find_by_public_id("app-surface").is_none() {
+                    if home_scene.find_by_public_id("app-surface").is_none()
+                        && !(self.dashboard.section != workspace::Section::Home
+                            && home_scene.find_by_public_id("nav-apps").is_some())
+                    {
                         return Err("shell missing app-surface".into());
                     }
                     Ok(())
@@ -1202,6 +1262,9 @@ impl Workspace {
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         match (owner, action) {
+            (SHELL, Workspace { section }) => self.open_section(section)?,
+            (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
+            (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,
             (SHELL, SwitchSkin { skin }) => {
                 let target_skin = match skin {
                     Some(raw) => Skin::new(raw)?,
@@ -1225,9 +1288,6 @@ impl Workspace {
                 self.restore_optional(runtime, &app, Restore::Retry)?
             }
             (SHELL, nav @ (Reader | Board | Files | Home | Images | Books | Video)) => {
-                if self.picker.is_some() {
-                    self.cancel();
-                }
                 let next = match nav {
                     Reader => READER,
                     Board => BOARD,
@@ -1238,14 +1298,7 @@ impl Workspace {
                     Video => VIDEO,
                     _ => READER,
                 };
-                if self.apps.contains_key(&next) {
-                    if next != VIDEO {
-                        self.stop_playback()?;
-                    }
-                    self.active = next;
-                } else {
-                    self.status = format!("{} is unavailable", APPS[next]);
-                }
+                self.open_app(next)?;
             }
             (READER, ReadProgress { id, page }) => {
                 let progress = Position { id, page };
@@ -1593,7 +1646,7 @@ impl Workspace {
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
         let library = self.poll_library();
-        if self.poll_save()? || changed || library {
+        if self.poll_save()? || changed || library || self.detached_optional().is_some() {
             self.publish(runtime)?;
             return Ok(true);
         }

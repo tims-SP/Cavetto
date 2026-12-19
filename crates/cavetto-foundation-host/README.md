@@ -1,19 +1,30 @@
 # cavetto-foundation-host
 
-> 架构定位：`L6` · `DOM-ECO` · `CMP-FOUNDATION-APPS` · **多应用隔离、跨应用 Exchange 与可替换 Shell/Skin 组装宿主**
+此包是 [CMP-FOUNDATION-APPS](../../docs/product/features/FTR-ECO-002-foundation-workspace.md) 的 L6 组装宿主。它经 `cavetto_core::Core` 连接八个独立应用的身份、三空间存储、应用间交换、任务、Shell 和 Surface。用户界面位于 [apps/foundation](../../apps/foundation/README.md)，渲染器和 JS 引擎实现由各自的宿主层提供。
 
-本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
+## 运行和权限边界
 
-## 职责
-- 统一 Foundation Host：经 `cavetto_core::Core` 编排多应用隔离、跨应用 Exchange、可替换 Shell/Skin 多根 Surface 呈现、包身份与导出任务；目录名与包名已统一为 `cavetto-foundation-host`。
+- `Workspace::native_spaces` 解析桌面配置。向 `Runtime::new_with_spaces` 与 `Workspace::start_with_spaces` 传入同一组根目录。Cavetto Home、系统状态和应用沙箱必须相互独立。
+- `generation.rs` 在切换前准备 Worker 和入口。新 Shell 需要 Home 的启动项和 Board 的附加槽。已经选中的旧签名应用包可沿用原 Reader 入口。不可读取的可选应用索引被隔离，用户停用或卸载的应用不会在启动时自动导入。
+- `workspace.rs` 投影当前平台、应用和任务摘要。在 Apps、Activity、Control、Settings 中只路由 Shell 输入。返回 Home 时重建应用挂载列表。离开 Surface 会取消未确认的文件选择，并撤销隐藏根的焦点和捕获。后台保存任务由 Files 继续处理。
+- `Workspace::set_desktop_context` 接受宿主提供的应用名称、ID、版本、启用状态及可选发布者指纹。每次变更都会使未消费的请求失效。宿主应在一次真实本地用户输入后同步调用 `take_desktop_request`，检查最新安装记录、签名和发布者身份，再交给受信管理界面处理。JS 不能授权启动、安装、移除应用或传入本地路径。
+- `library.rs` 绑定 Files 点击和原生选择器。文件导入或打开目录必须由 Core 再次校验。应用切换、撤权和同名文件均不能绕过检查。
+- `reading.rs` 处理文章进度和看板索引。损坏的集合在重试读取前保持只读。`save.rs` 和 `storage.rs` 处理写入锁、进度、回读校验和恢复。保存未得到确认时查看 Files 中的实际结果，再决定是否重试。
+- `providers.rs` 与 `providers/` 维护 Home 布局及图片、图书、视频的私有状态。布局恢复不能授予读取其他应用数据的权限。
 
-## 非职责与边界
-- 不实现业务应用 UI（JSX 应用位于 apps/foundation 的 `@cavetto/app-foundation`）；不直接依赖 `gpui*`/`mozjs`。
-- 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
+## 从仓库根目录验证
 
-## 内部组成
-- `src/`：Foundation Host 组装与编排；`examples/`：宿主示例。
+先安装 Rust、Node 和平台构建依赖及工作区 Node 依赖，再执行以下命令。
 
-## 测试与验证入口
-- `cargo test -p cavetto-foundation-host`（需 Rust 工具链与 `.zed-source`）。
-- 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。
+```sh
+cargo test --locked -p cavetto-foundation-host
+cargo test --locked -p cavetto-core --lib presentation::
+node tools/build.mjs --all --profile=release
+cargo run --locked -p cavetto-foundation-host --example library -- dist
+```
+
+最后一条命令在临时隔离配置中加载真实 Release 脚本，使用无窗 Host 事件检查工作台、失效输入、保存、回读和新进程重启。它不测量原生窗口、物理输入或 GPU 呈现。窗口流程单独通过 `python3 tools/e2e/run-foundation-cli.py --help` 查看参数。签名发布、Web 和移动端各有独立的验证范围。
+
+## 关联契约
+
+参见[运行时与 Core](../../docs/specs/runtime-and-core.md)、[文章保存](../../docs/product/features/FTR-ECO-003-article-save.md)及[架构图](../../docs/ARCHITECTURE_MAP.zh-CN.md)。项目分层和允许的依赖方向由[架构策略](../../docs/architecture-policy.json)约束。

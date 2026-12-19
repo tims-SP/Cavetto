@@ -1,0 +1,407 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
+//! Shell projection and one-shot requests. Package handles, storage paths, task
+//! receipts and installation authority remain in their owning host or provider.
+use super::{
+    storage, Action, Core, HostEvent, Runtime, Status, Target, Workspace, APPS, FILES, HOME,
+    READER, SELECTED, SHELL, VIDEO,
+};
+use cavetto_core::app::{validate_declarations, validate_release};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{collections::BTreeSet, path::PathBuf};
+
+const PREF_LIMIT: u64 = 1024;
+const DENIED: &str = "operation denied for this provider or task state";
+
+/// Public, verified installation data supplied by the trusted desktop host.
+/// No key material, installation paths, grants or runtime handles cross into JS.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct InstalledSummary {
+    pub id: String,
+    pub label: String,
+    pub version: u64,
+    pub enabled: bool,
+    /// Lowercase SHA-256 of the publisher key pinned by Core, if available.
+    pub publisher: Option<String>,
+}
+
+/// Capabilities and installed applications visible in this workspace.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DesktopContext {
+    pub platform: String,
+    pub control_available: bool,
+    pub manager_available: bool,
+    /// Set by a trusted host capable of distinguishing OS input from RPCs.
+    pub provider_access_available: bool,
+    pub installed: Vec<InstalledSummary>,
+}
+
+impl DesktopContext {
+    fn validate(&self) -> Result<(), String> {
+        if self.platform.len() > 64 || self.platform.chars().any(char::is_control) {
+            return Err("invalid platform label".into());
+        }
+        let mut seen = BTreeSet::new();
+        for entry in &self.installed {
+            validate_release(&entry.id, entry.version).map_err(|e| e.to_string())?;
+            validate_declarations(&entry.label, &[]).map_err(|e| e.to_string())?;
+            if !seen.insert(&entry.id) {
+                return Err("duplicate installed application".into());
+            }
+            if entry.publisher.as_ref().is_some_and(|pin| {
+                pin.len() != 64
+                    || !pin
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }) {
+                return Err("invalid publisher fingerprint".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A request from a matching click, never an authorization to execute a package.
+/// The receiver must check the current catalog and publisher again before launch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DesktopRequest {
+    ManageApps,
+    Launch { id: String },
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Section {
+    #[default]
+    Home,
+    Apps,
+    Activity,
+    Control,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Preferences {
+    theme: Theme,
+}
+
+#[derive(Default)]
+pub(super) struct Dashboard {
+    pub(super) section: Section,
+    prefs: Preferences,
+    prefs_error: bool,
+    context: DesktopContext,
+    pub(super) pending: Option<DesktopRequest>,
+}
+
+fn preference_path(core: &Core) -> PathBuf {
+    core.spaces()
+        .system_root
+        .join("presentation/workspace.json")
+}
+
+fn read_preferences(core: &Core) -> Result<Preferences, String> {
+    storage::read_index(&preference_path(core), PREF_LIMIT)
+        .map_err(|e| e.to_string())?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+impl Dashboard {
+    pub(super) fn load(core: &Core) -> Self {
+        match read_preferences(core) {
+            Ok(prefs) => Self {
+                prefs,
+                ..Self::default()
+            },
+            Err(_) => Self {
+                prefs_error: true,
+                ..Self::default()
+            },
+        }
+    }
+
+    pub(super) fn reset_navigation(&mut self) {
+        self.section = Section::Home;
+        self.pending = None;
+    }
+
+    pub(super) fn theme(&self) -> Theme {
+        self.prefs.theme
+    }
+
+    pub(super) fn clear_request(&mut self) {
+        self.pending = None;
+    }
+}
+
+/// A previously selected package may still start on Reader. A new Shell
+/// requires a complete Home and must fail staging before replacing live workers.
+pub(super) fn initial_app(runtime: &Runtime, shell: Target, home: Target) -> Result<usize, String> {
+    let shell = runtime.scene(shell)?;
+    if shell.find_by_public_id("nav-apps").is_none() {
+        return Ok(READER);
+    }
+    let home = runtime.scene(home)?;
+    if !["nav-reader", "nav-files", "nav-board"].iter().all(|id| {
+        home.find_by_public_id(id)
+            .is_some_and(|node| home.has_listener(node, "click"))
+    }) {
+        return Err("Home is missing the workspace launchers".into());
+    }
+    Ok(HOME)
+}
+
+impl Workspace {
+    /// The installed catalog is only projected while this section is visible.
+    pub fn apps_visible(&self) -> bool {
+        self.dashboard.section == Section::Apps
+    }
+
+    /// Publish a short user message already classified by the trusted host.
+    /// Never pass diagnostic text, local paths or credentials.
+    ///
+    /// # Errors
+    /// A malformed message or a failed scene publication is rejected.
+    pub fn report_desktop_error(
+        &mut self,
+        runtime: &mut Runtime,
+        message: &str,
+    ) -> Result<(), String> {
+        if message.trim().is_empty() || message.len() > 512 || message.chars().any(char::is_control)
+        {
+            return Err("invalid workspace notice".into());
+        }
+        self.status = message.to_owned();
+        self.publish(runtime)
+    }
+
+    /// Replace the trusted catalog and capability projection. A replacement
+    /// invalidates unconsumed gestures, even when an application ID is reused.
+    ///
+    /// # Errors
+    /// Rejects malformed or duplicate identities and publication failures.
+    pub fn set_desktop_context(
+        &mut self,
+        runtime: &mut Runtime,
+        context: DesktopContext,
+    ) -> Result<(), String> {
+        if self.dashboard.context == context {
+            return Ok(());
+        }
+        self.dashboard.clear_request();
+        context.validate()?;
+        let previous = std::mem::replace(&mut self.dashboard.context, context);
+        if let Err(error) = self.publish(runtime) {
+            self.dashboard.context = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Consume the request synchronously after dispatch, at most once.
+    pub fn take_desktop_request(&mut self) -> Option<DesktopRequest> {
+        self.dashboard.pending.take()
+    }
+
+    pub(super) fn desktop_request(
+        &self,
+        owner: usize,
+        event: &HostEvent,
+        action: &Action,
+    ) -> Result<Option<DesktopRequest>, String> {
+        let context = &self.dashboard.context;
+        let (button, request) = match action {
+            Action::ManageApps {} if context.manager_available => {
+                ("apps-manage".into(), DesktopRequest::ManageApps)
+            }
+            Action::LaunchInstalled { id } => {
+                let index = context
+                    .installed
+                    .iter()
+                    .position(|entry| &entry.id == id && entry.enabled && entry.publisher.is_some())
+                    .ok_or(DENIED)?;
+                (
+                    format!("apps-launch-{index}"),
+                    DesktopRequest::Launch { id: id.clone() },
+                )
+            }
+            Action::ManageApps {} => return Err(DENIED.into()),
+            _ => return Ok(None),
+        };
+        let actual = self.scene.node(event.target_node_id).ok_or(DENIED)?;
+        if owner != SHELL
+            || self.dashboard.section != Section::Apps
+            || event.event_type != "click"
+            || event.phase != cavetto_scene_mutation::contract::EventPhase::Target
+            || self.scene.find_by_public_id(&button) != Some(event.target_node_id)
+            || actual.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
+            || actual.attrs.get("id").and_then(Value::as_str) != Some(button.as_str())
+        {
+            return Err(DENIED.into());
+        }
+        Ok(Some(request))
+    }
+
+    pub(super) fn open_section(&mut self, section: Section) -> Result<(), String> {
+        if section == Section::Home {
+            return self.open_app(HOME);
+        }
+        self.stop_playback()?;
+        if self.picker.is_some() {
+            self.cancel();
+        }
+        self.dashboard.section = section;
+        Ok(())
+    }
+
+    pub(super) fn open_app(&mut self, next: usize) -> Result<(), String> {
+        if !self.apps.contains_key(&next) {
+            self.status = format!("{} is unavailable", APPS[next]);
+            return self.open_section(Section::Apps);
+        }
+        if next != VIDEO {
+            self.stop_playback()?;
+        }
+        if self.picker.is_some() {
+            self.cancel();
+        }
+        self.active = next;
+        self.dashboard.reset_navigation();
+        Ok(())
+    }
+
+    pub(super) fn open_launcher(&mut self, app: &str) -> Result<(), String> {
+        if self.active != HOME || self.dashboard.section != Section::Home {
+            return Err(DENIED.into());
+        }
+        let index = SELECTED
+            .iter()
+            .position(|&name| name == app)
+            .filter(|&role| role != SHELL && role != HOME)
+            .ok_or(DENIED)?;
+        self.open_app(index)
+    }
+
+    pub(super) fn set_appearance(
+        &mut self,
+        runtime: &mut Runtime,
+        theme: Theme,
+    ) -> Result<(), String> {
+        if self.dashboard.section != Section::Settings {
+            return Err(DENIED.into());
+        }
+        let prefs = Preferences { theme };
+        // Refuse to overwrite a damaged or externally changed preference.
+        let current = read_preferences(&self.core);
+        if !current.is_ok_and(|current| current.theme == self.dashboard.theme())
+            || storage::write_private(
+                &preference_path(&self.core),
+                &serde_json::to_vec(&prefs).map_err(|e| e.to_string())?,
+            )
+            .is_err()
+        {
+            self.dashboard.prefs_error = true;
+            self.status = "Appearance could not be saved. Check the profile directory.".into();
+            return Ok(());
+        }
+        self.dashboard.prefs = prefs;
+        self.dashboard.prefs_error = false;
+        self.status = "Appearance saved".into();
+        self.refresh_reader_appearance(runtime)
+    }
+
+    pub(super) fn refresh_reader_appearance(&self, runtime: &mut Runtime) -> Result<(), String> {
+        let reader = &self.apps[&READER];
+        let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles);
+        let mut state = super::reading::reader_state(&self.articles, progress);
+        state["value"]["theme"] = json!(self.dashboard.theme());
+        runtime.message(reader.target, &state).map(|_| ())
+    }
+
+    pub(super) fn workspace_state(&mut self, runtime: &Runtime) -> Value {
+        let active = self.dashboard.section == Section::Home;
+        let companion = self.companion();
+        let apps: Vec<_> = self.apps.iter().map(|(&index, app)| {
+            // Core's bundled role version describes the inter-provider
+            // contract. Show the running VM's release, including after a
+            // signed upgrade, rather than that independent protocol number.
+            let source = runtime.subject(app.target).ok();
+            let release = source.filter(|s| s.app().ends_with(":release"));
+            json!({
+                "name": if index == SHELL { app.subject.app() } else { SELECTED[index] },
+                "version": release.map_or(0, |s| s.version()),
+                "bundled": release.is_some_and(|s| s.version() == 0),
+                "generation": source.map(|s| s.generation().chars().take(8).collect::<String>()),
+                "running": app.subject.is_live() && source.is_some(),
+                "visible": index == SHELL || (active && (index == self.active || companion == Some(index))),
+            })
+        }).collect();
+        let tasks = if self.dashboard.section == Section::Activity {
+            self.core
+                .tasks()
+                .history(&self.apps[&FILES].subject)
+                .ok()
+                .map(|history| {
+                    history
+                        .into_iter()
+                        .take(50)
+                        .map(|snapshot| {
+                            let phase = match &snapshot.status {
+                                Status::Succeeded(_) => "saved",
+                                Status::Cancelled => "cancelled",
+                                Status::Failed(_) => "failed",
+                                _ => super::task_phase_name(&snapshot),
+                            };
+                            let id: String = snapshot.id.as_str().chars().take(8).collect();
+                            json!({"id":id, "phase":phase, "bytes":snapshot.total})
+                        })
+                        .collect::<Vec<_>>()
+                })
+        } else {
+            Some(Vec::new())
+        };
+        let context = &self.dashboard.context;
+        let installed = if self.apps_visible() {
+            context.installed.as_slice()
+        } else {
+            &[]
+        };
+        json!({
+            "section": self.dashboard.section,
+            "platform": if context.platform.is_empty() { std::env::consts::OS } else { &context.platform },
+            "managerAvailable": context.manager_available,
+            "controlAvailable": context.control_available,
+            "installed": installed,
+            "revision": self.scene.revision().saturating_add(1),
+            "apps": apps,
+            "tasks": tasks,
+            "theme": self.dashboard.theme(),
+            "prefsError": self.dashboard.prefs_error,
+            "engine": runtime.engine_version(),
+        })
+    }
+
+    pub(super) fn home_state(&self) -> Value {
+        let mut value = self.home.payload();
+        let current_shell = self
+            .core
+            .presentation_state()
+            .scene(self.apps[&SHELL].mount);
+        value["primary"] = json!(
+            self.active == HOME
+                && current_shell.is_ok_and(|scene| scene.find_by_public_id("nav-apps").is_some())
+        );
+        value
+    }
+}
