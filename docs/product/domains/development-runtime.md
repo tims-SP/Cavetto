@@ -1,16 +1,14 @@
 # DOM-DEV — Development Runtime
 
-> **Engine transition:** [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) Debugger API and a trusted Debugger Realm are the selected target implementation; see [Runtime design](../../specs/runtime-and-core.md) and [migration SM5](../../specs/runtime-and-core.md). Existing DevTools contracts remain authoritative; Hermes-specific descriptions/evidence below apply to the current backend only. Actual target eval, live intervention and development authorization remain intact.
-
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-DEV`)
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the shared [Dev Runtime](../../specs/dev-runtime-control-plane.md): Live Sessions, identities and leases, object/framework/application inspection, Hermes debugging, authorized target JavaScript execution and live mutation, typed and dynamic interventions, Artifact updates, Recording/Replay, diagnostics and Coverage. Test Runs attach to the same Runtime. [Motion](../../specs/motion.md) execution belongs to Cavetto Runtime.
+Each host owns one [CavettoRuntime](../../specs/dev-runtime-control-plane.md) for the lifetime of the application. It manages session identity, lease checks, inspection, input, [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) debugging, updates, tests, recording and replay. The CLI, MCP and Test SDK connect to this runtime. Disconnecting them leaves the application running.
 
 ## 2. Explicit Non-Goals
 
-- Does not expose development execution to ordinary production or unauthorized clients. Authorized target JavaScript and live state edits are product capabilities; raw native pointers, unrelated OS resources and other applications are not implied.
+- Does not expose target execution to unauthorized clients. Authorized target JavaScript and live state edits are product capabilities; raw native pointers, unrelated OS resources and other applications are not implied.
 - Does **not** promise writable Hermes locals or arbitrary live function replacement; those require exact pinned-engine feasibility proof.
 - Does not require third-party tools to substitute for in-scope Dev-CLI capabilities. Independent tools and justified optional integrations are allowed.
 - Does **not** claim active local-variable visibility for a VM/HBC build or target whose debugger capability has not been verified.

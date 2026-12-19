@@ -1,0 +1,22 @@
+[package]
+name = "cavetto-control"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L1-primitives"
+owner_domain = "DOM-IFC"
+component = "CMP-CLI-MCP-SDK"
+role = "共享控制请求、租约角色、目标发现与调用接口"
+specs = ["docs/specs/dev-runtime-control-plane.md"]
+contracts = ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2"]
+concepts = ["CON-DEV-RUNTIME", "CON-SESSION-LEASE"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

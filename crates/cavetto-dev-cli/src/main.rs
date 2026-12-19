@@ -4,6 +4,10 @@
 mod release;
 
 use base64::Engine as _;
+use cavetto_control::{
+    allow_loopback_certificate, default_ready_dir, discover_ready_targets, load_ready_file,
+    mcp_url, rpc_url, RuntimeReadyDescriptor, RuntimeRequest,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
@@ -12,26 +16,6 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ReadyTarget {
-    schema: String,
-    rpc_endpoint: String,
-    #[serde(default)]
-    preview_url: Option<String>,
-    runtime_process_instance_id: String,
-    session_id: String,
-    target_environment_id: String,
-    app_id: String,
-    generation_id: String,
-    #[serde(default)]
-    engine: Option<String>,
-    framework: String,
-    build_profile: String,
-    tls: bool,
-    pid: u32,
-    written_at_utc: String,
-}
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
@@ -48,8 +32,9 @@ struct Cli {
     format: Format,
     #[arg(long, env = "CAVETTO_DEV_RUNTIME_ENDPOINT")]
     endpoint: Option<String>,
-    #[arg(long)]
+    #[arg(long, conflicts_with = "target")]
     ready_file: Option<PathBuf>,
+    /// Select a running host by PID, session, app, engine or Web Preview URL.
     #[arg(long)]
     target: Option<String>,
     #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
@@ -484,15 +469,6 @@ struct CachedLease {
     lease_epoch: u64,
 }
 
-fn ready_registry_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir).join("cavetto").join("targets");
-        }
-    }
-    std::env::temp_dir().join("cavetto-targets")
-}
-
 fn lease_cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
         if !dir.is_empty() {
@@ -550,72 +526,36 @@ fn save_cached_lease_in(
     }
 }
 
-fn is_pid_alive(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        Path::new(&format!("/proc/{pid}")).exists()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        pid > 0
-    }
-}
-
-fn load_ready_file(path: &Path) -> Option<ReadyTarget> {
-    let raw = fs::read_to_string(path).ok()?;
-    let desc: ReadyTarget = serde_json::from_str(&raw).ok()?;
-    if is_pid_alive(desc.pid) {
-        Some(desc)
-    } else {
-        None
-    }
-}
-
-fn discover_live_targets(prune: bool) -> Vec<ReadyTarget> {
-    let dir = ready_registry_dir();
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Some(desc) = load_ready_file(&p) {
-            out.push(desc);
-        } else if prune {
-            let _ = fs::remove_file(&p);
-        }
-    }
-    out.sort_by(|a, b| b.written_at_utc.cmp(&a.written_at_utc));
-    out
-}
-
 fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
-    if let Some(ref ep) = cli.endpoint {
-        return Ok(ep.clone());
-    }
     if let Some(ref rf) = cli.ready_file {
         let t = load_ready_file(rf)
             .ok_or_else(|| format!("ready file '{}' missing, invalid, or process exited", rf.display()))?;
         return Ok(t.rpc_endpoint);
     }
-    let local_ready = PathBuf::from(".cavetto/runtime-ready.json");
-    if cli.target.is_none() && local_ready.is_file() {
+    // An explicit selector wins over an inherited CAVETTO_DEV_RUNTIME_ENDPOINT.
+    if cli.target.is_none() {
+        if let Some(ref ep) = cli.endpoint {
+            return Ok(ep.clone());
+        }
+        let local_ready = PathBuf::from(".cavetto/runtime-ready.json");
         if let Some(t) = load_ready_file(&local_ready) {
             return Ok(t.rpc_endpoint);
         }
     }
-    let live = discover_live_targets(false);
+    let live = discover_ready_targets(&default_ready_dir(), false);
     if let Some(ref sel) = cli.target {
-        let matches: Vec<&ReadyTarget> = live
+        // Browser backend options and fragments do not identify another host.
+        let preview = sel.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+        let matches: Vec<&RuntimeReadyDescriptor> = live
             .iter()
             .filter(|t| {
                 t.pid.to_string() == *sel
                     || t.session_id == *sel
                     || t.session_id.starts_with(sel)
-                    || t.engine.as_ref() == Some(sel)
+                    || t.engine == *sel
+                    || t.preview_url.as_deref().is_some_and(|url| {
+                        url.trim_end_matches('/') == preview
+                    })
                     || t.target_environment_id == *sel
                     || t.app_id.contains(sel)
             })
@@ -635,7 +575,7 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
         n => {
             let desc: Vec<String> = live
                 .iter()
-                .map(|t| format!("pid={} session={} app={} engine={} endpoint={}", t.pid, t.session_id, t.app_id, t.engine.as_deref().unwrap_or("unknown"), t.rpc_endpoint))
+                .map(|t| format!("pid={} session={} app={} engine={} endpoint={}", t.pid, t.session_id, t.app_id, t.engine, t.rpc_endpoint))
                 .collect();
             Err(format!(
                 "multiple live Preview Targets found ({n}); pass --target <pid|session> or --endpoint:\n  {}",
@@ -665,18 +605,18 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         _ => 15,
     };
     let client = reqwest::blocking::Client::builder()
-        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_certs(allow_loopback_certificate(endpoint))
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .map_err(|e| e.to_string())?;
-    let body = json!({
-        "request_id": format!("cli-{}", uuid::Uuid::new_v4()),
-        "principal_id": cli.principal,
-        "lease_epoch": effective_epoch,
-        "method": method,
-        "params": params
-    });
-    let url = format!("{}/runtime/v1/rpc", endpoint.trim_end_matches('/'));
+    let body = RuntimeRequest {
+        request_id: format!("cli-{}", uuid::Uuid::new_v4()),
+        principal_id: cli.principal.clone(),
+        lease_epoch: effective_epoch,
+        method: method.to_owned(),
+        params,
+    };
+    let url = rpc_url(endpoint);
     let resp = client
         .post(url)
         .header("Authorization", format!("Bearer {}", cli.token))
@@ -824,8 +764,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
         Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
-            let live = discover_live_targets(*prune);
-            Ok(json!({ "ok": true, "targets": live }))
+            let live = discover_ready_targets(&default_ready_dir(), *prune);
+            let targets: Vec<_> = live.iter().map(RuntimeReadyDescriptor::connection_info).collect();
+            Ok(json!({ "ok": true, "targets": targets }))
         }
         Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
@@ -1758,26 +1699,27 @@ fn run(cli: &Cli) -> Result<Value, String> {
         },
         Cmd::McpStdio => {
             let endpoint = resolve_endpoint(cli)?;
+            let url = mcp_url(&endpoint);
+            let client = reqwest::blocking::Client::builder()
+                .danger_accept_invalid_certs(allow_loopback_certificate(&endpoint))
+                .build()
+                .map_err(|e| e.to_string())?;
             let stdin = io::stdin();
             let mut stdout = io::stdout();
             for line in stdin.lock().lines() {
-                let l = line.map_err(|e| e.to_string()).unwrap();
+                let l = line.map_err(|e| e.to_string())?;
                 if l.trim().is_empty() {
                     continue;
                 }
                 let req: Value = serde_json::from_str(&l).unwrap_or(json!({}));
-                let client = reqwest::blocking::Client::builder()
-                    .danger_accept_invalid_certs(true)
-                    .build()
-                    .unwrap();
-                let url = format!("{}/mcp", endpoint.trim_end_matches('/'));
                 match client
-                    .post(url)
+                    .post(&url)
                     .header("Authorization", format!("Bearer {}", cli.token))
                     .json(&req)
                     .send()
                     .and_then(|r| r.text())
                 {
+                    Ok(txt) if txt.is_empty() => continue,
                     Ok(txt) => {
                         let _ = writeln!(stdout, "{txt}");
                         let _ = stdout.flush();
@@ -1793,7 +1735,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         Cmd::Doctor => {
             let zed = PathBuf::from(".zed-source/Cargo.toml").exists();
             let xvfb = std::env::var("DISPLAY").ok();
-            let live = discover_live_targets(false);
+            let live = discover_ready_targets(&default_ready_dir(), false);
             let resolved = resolve_endpoint(cli).ok();
             let status = resolved.as_ref().map(|ep| {
                 rpc_at(cli, ep, "session.status", json!({}))
@@ -1803,6 +1745,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "zed_v1_30_2_staged": zed,
                 "display": xvfb,
                 "resolved_endpoint": resolved,
+                "session_id": status["sessionId"],
+                "preview_url": status["data"]["app"]["preview_url"],
                 "target": status["data"]["target"],
                 "browser_connected": status["data"]["telemetry"]["browser_connected"],
                 "connection_error": status["error"],

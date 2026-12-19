@@ -17,7 +17,7 @@ NODE = 'docs/evidence/node-api-ledger.json'
 CLI = 'crates/cavetto-dev-cli/src/main.rs'
 INSTALL = 'crates/cavetto-install/src/foundation/mod.rs'
 RELEASE = 'crates/cavetto-dev-cli/src/release.rs'
-RPC = 'crates/cavetto-dev-runtime/src/lib.rs'
+RPC = 'crates/cavetto-runtime/src/lib.rs'
 HOST = 'crates/cavetto-foundation-host/src/lib.rs'
 PROVIDERS = 'crates/cavetto-foundation-host/src/providers.rs'
 RUST_SDK = 'crates/cavetto-test-sdk/src/lib.rs'
@@ -258,7 +258,7 @@ def validate_navigation(catalog: dict, root: Path) -> None:
 
 
 def mcp_manifest(root: Path) -> list[tuple[str, str, bool]]:
-    """Mirror the Rust descriptions and the explicit Controller gate, not effective permissions."""
+    """Read Rust tool descriptions and minimum roles for the empty-parameter preview."""
     # Fail explicitly if the Rust manifest stops being a literal array of pairs.
     source = (root / MCP).read_text(encoding='utf-8')
     block = re.search(r'fn mcp_tools_manifest\b.*?let tools\s*=\s*\[(.*?)\];', source, re.S)
@@ -269,11 +269,18 @@ def mcp_manifest(root: Path) -> list[tuple[str, str, bool]]:
     names = [name for name, _ in pairs]
     if not names or len(names) != len(set(names)):
         raise ValueError(f'{MCP}: empty or duplicate MCP names')
-    gate = re.search(r'let requires_controller\s*=\s*matches!\(\s*tool_name\s*,(.*?)\);', source, re.S)
-    if not gate or not re.fullmatch(r'[\s|]*"[\w.]+"(?:\s*\|\s*"[\w.]+")*\s*,?\s*', gate[1]):
-        raise ValueError(f'{MCP}: cannot read the Controller gate')
-    restricted = set(re.findall(r'"([\w.]+)"', gate[1]))
-    return [(name, json.loads(desc), name in restricted) for name, desc in pairs]
+    runtime = (root / RPC).read_text(encoding='utf-8')
+    # The preview sends {}. LeaseRole::requested defaults to Controller for that request.
+    gate = re.search(
+        r'fn minimum_role\([^)]*\)\s*->\s*LeaseRole\s*\{\s*'
+        r'match request\.method\.as_str\(\)\s*\{\s*'
+        r'"session\.lease\.acquire"\s*=>\s*LeaseRole::requested\([^,]+,\s*'
+        r'("[\w.]+"(?:\s*\|\s*"[\w.]+")*)\s*=>\s*LeaseRole::Observer,\s*'
+        r'_\s*=>\s*LeaseRole::Controller,\s*\}\s*\}', runtime)
+    if not gate:
+        raise ValueError(f'{RPC}: cannot read minimum_role')
+    observers = set(re.findall(r'"([\w.]+)"', gate[1]))
+    return [(name, json.loads(desc), name not in observers) for name, desc in pairs]
 
 
 def sync_prototype_manifest(root: Path, *, write: bool) -> None:

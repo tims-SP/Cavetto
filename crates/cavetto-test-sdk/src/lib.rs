@@ -1,15 +1,15 @@
 //! Spec: docs/specs/evidence-replay-and-testing.md, docs/specs/dev-runtime-control-plane.md (CON-TEST-CONTROL, CON-DEV-RUNTIME, CTR-TEST-RUN-0.1, CTR-DEBUG-FIRST-TEST-0.1)
 //! D7: Rust Core Test SDK client communicating over the versioned
-//! `/runtime/v1/rpc` protocol endpoint or in-process `DevRuntimeCore`.
+//! `/runtime/v1/rpc` protocol endpoint or in-process `CavettoRuntime`.
 
-use cavetto_dev_runtime::{DevRuntimeCore, RuntimeRequest};
+use cavetto_control::{allow_loopback_certificate, rpc_url, ControlTarget, RuntimeRequest};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
 pub enum SdkTransport {
-    InProcess(Arc<DevRuntimeCore>),
+    InProcess(Arc<dyn ControlTarget>),
     Http {
         client: Client,
         endpoint_url: String,
@@ -24,7 +24,7 @@ pub struct CavettoTestClient {
 }
 
 impl CavettoTestClient {
-    pub fn in_process(runtime: Arc<DevRuntimeCore>, principal_id: impl Into<String>) -> Self {
+    pub fn in_process(runtime: Arc<dyn ControlTarget>, principal_id: impl Into<String>) -> Self {
         Self {
             transport: SdkTransport::InProcess(runtime),
             principal_id: principal_id.into(),
@@ -37,14 +37,15 @@ impl CavettoTestClient {
         bearer_token: impl Into<String>,
         principal_id: impl Into<String>,
     ) -> Result<Self, String> {
+        let endpoint_url = endpoint_url.into();
         let client = Client::builder()
-            .danger_accept_invalid_certs(true)
+            .danger_accept_invalid_certs(allow_loopback_certificate(&endpoint_url))
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Self {
             transport: SdkTransport::Http {
                 client,
-                endpoint_url: endpoint_url.into(),
+                endpoint_url,
                 bearer_token: bearer_token.into(),
             },
             principal_id: principal_id.into(),
@@ -67,7 +68,7 @@ impl CavettoTestClient {
                 endpoint_url,
                 bearer_token,
             } => {
-                let url = format!("{}/runtime/v1/rpc", endpoint_url.trim_end_matches('/'));
+                let url = rpc_url(endpoint_url);
                 let resp = client
                     .post(url)
                     .header("Authorization", format!("Bearer {bearer_token}"))

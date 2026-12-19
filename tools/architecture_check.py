@@ -1228,9 +1228,14 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
 def render_architecture_model_block(arch: dict, catalog: dict | None = None) -> str:
     policy = arch["policy"]
     layers = policy["layers"]
+
+    def display_layer(unit: dict) -> str:
+        layer = unit["layer"]
+        return layer.partition("-")[0] if layer.startswith(("L5-", "L6-")) else layer
+
     units = sorted(
         arch["units"],
-        key=lambda u: (layers[u["layer"]]["order"], u["layer"], u["dir"]),
+        key=lambda u: (layers[u["layer"]]["order"], u["dir"]),
     )
     unit_exceptions = arch["unit_exceptions"]
     lines: list[str] = [ARCH_BEGIN_MARKER, ""]
@@ -1252,7 +1257,7 @@ def render_architecture_model_block(arch: dict, catalog: dict | None = None) -> 
             for comp in dom_comps:
                 mapped = units_by_component.get(comp["id"], [])
                 if mapped:
-                    cell = "、".join(f"`{u['name']}` ({u['layer']})" for u in mapped)
+                    cell = "、".join(f"`{u['name']}` ({display_layer(u)})" for u in mapped)
                 else:
                     cell = "—（文档/契约型 Component）"
                 lines.append(f"| `{dom['id']}` {dom['name']} | `{comp['id']}` {comp['name']} | {cell} |")
@@ -1281,7 +1286,7 @@ def render_architecture_model_block(arch: dict, catalog: dict | None = None) -> 
             status_str = "合规"
         kind_label = "Rust" if u["kind"] == "rust" else "JS/TS"
         lines.append(
-            f"| `{u['layer']}` | {kind_label} | [`{u['dir']}`](../{u['dir']}) | `{u['name']}` | "
+            f"| `{display_layer(u)}` | {kind_label} | [`{u['dir']}`](../{u['dir']}) | `{u['name']}` | "
             f"`{u['owner_domain']}` | `{u['component']}` | {specs_str} | {deps_str} | {status_str} |"
         )
 

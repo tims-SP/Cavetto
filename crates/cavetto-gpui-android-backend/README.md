@@ -15,5 +15,5 @@
 - `src/`：Android 平台后端与窗口/渲染适配；位于固定 Zed GPUI v1.30.2 补丁集边界内。
 
 ## 测试与验证入口
-- `cargo check -p cavetto-gpui-android-backend --target aarch64-linux-android`（需 Android Rust 工具链与 `.zed-source`）；真机/AVD 验收见六端测试环境。
+- `cargo check -p cavetto-gpui-android-backend --target aarch64-linux-android`（需 Android Rust 工具链与 `.zed-source`）。
 - 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。

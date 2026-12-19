@@ -248,7 +248,68 @@ struct CachedObservation {
     flat: BTreeMap<String, FlatNodeSignature>,
 }
 
-pub struct DevRuntimeCore {
+// Only observational calls are available without a control credential. New
+// operations default to requiring control, including batches and async jobs.
+fn minimum_role(request: &RuntimeRequest) -> LeaseRole {
+    match request.method.as_str() {
+        "session.lease.acquire" => LeaseRole::requested(&request.params).unwrap_or(LeaseRole::Owner),
+        "session.status" | "debug.status" | "app.status" | "session.capabilities"
+        | "ui.observe" | "ui.query" | "ui.diff" | "ui.wait" | "ui.capture_frame"
+        | "ui.inspect_node" | "ui.hit_test_inspect" | "capture.render" | "capture.annotated"
+        | "evidence.artifact.read" | "inspect.catalog" | "inspect.read" | "inspect.expand"
+        | "inspect.history" | "debug.targets.list" | "debug.stack" | "debug.scopes"
+        | "debug.variables" | "debug.snapshot" | "dev.hook.list" | "source.lookup"
+        | "trace.query" | "motion.list" | "motion.inspect" | "motion.snapshot"
+        | "motion.graph" | "motion.trace" | "motion.evaluate" | "capability.list"
+        | "platform.providers" | "platform.environment" | "platform.matrix"
+        | "state.list" | "state.read" | "fixture.list" | "mock.list"
+        | "intervention.list" | "intervention.inspect" | "test.list" | "test.inspect"
+        | "app.update.status" | "app.update.receipts" | "runtime.budgets.get"
+        | "job.status" | "job.list" | "job.wait" | "record.list" | "record.inspect"
+        | "replay.inspect" | "replay.diff" | "coverage.report" | "coverage.gaps"
+        | "coverage.explain" | "render.stats" | "diagnostics.query" | "perf.snapshot"
+        | "perf.diff" | "flight.status" | "flight.dump" | "storage.usage" => LeaseRole::Observer,
+        _ => LeaseRole::Controller,
+    }
+}
+
+/// Long-lived services of one Cavetto instance, allocated before the host
+/// publishes its first scene. Only platform backend selection belongs to the host.
+pub struct RuntimeServices {
+    evidence: Arc<dyn EvidenceStoreBackend>,
+    permissions: Arc<DynamicPermissionEngine>,
+    network: Arc<NetworkGateway>,
+    capability_backend: Arc<dyn CapabilityBackend>,
+    pub inspector: Arc<InspectorRegistry>,
+}
+
+impl RuntimeServices {
+    pub fn open(
+        data_dir: &Path,
+        grants_path: Option<std::path::PathBuf>,
+        backend: impl FnOnce(
+            std::path::PathBuf, Arc<DynamicPermissionEngine>,
+        ) -> Result<Arc<dyn CapabilityBackend>, String>,
+    ) -> Result<Self, String> {
+        std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        let evidence = Arc::new(cavetto_evidence_store::SqliteEvidenceStore::open(
+            data_dir.join("evidence.sqlite"), data_dir.join("artifacts"),
+        ).map_err(|e| format!("open evidence: {e}"))?);
+        let grants = grants_path.unwrap_or_else(|| data_dir.join("grants.json"));
+        let permissions = Arc::new(DynamicPermissionEngine::new(Some(grants), Some(evidence.clone()))
+            .map_err(|e| format!("open permissions: {e}"))?);
+        let network = Arc::new(NetworkGateway::new(permissions.clone(), Some(evidence.clone()))
+            .map_err(|e| format!("open network gateway: {e}"))?);
+        let capability_backend = backend(data_dir.join("app_storage"), permissions.clone())?;
+        Ok(Self {
+            evidence, permissions, network, capability_backend,
+            inspector: Arc::new(InspectorRegistry::new()),
+        })
+    }
+}
+
+/// One live application session. CLI, MCP and the host never own separate runtimes.
+pub struct CavettoRuntime {
     session: Mutex<SessionState>,
     evidence: Arc<dyn EvidenceStoreBackend>,
     pub permissions: Arc<DynamicPermissionEngine>,
@@ -266,14 +327,40 @@ pub struct DevRuntimeCore {
     pub jobs: Arc<JobManager>,
     pub cursors: Arc<CursorManager>,
     pub diagnostics: Arc<DiagnosticsAndPerfEngine>,
-    self_weak: std::sync::Weak<DevRuntimeCore>,
+    self_weak: std::sync::Weak<CavettoRuntime>,
     host: Arc<dyn HostDriver>,
     code_change: Mutex<()>,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
 }
 
-impl DevRuntimeCore {
+impl cavetto_control::ControlTarget for CavettoRuntime {
+    fn handle_request(&self, request: RuntimeRequest) -> Value {
+        CavettoRuntime::handle_request(self, request)
+    }
+
+    fn handle_authenticated(
+        &self,
+        principal: &cavetto_control::ControlPrincipal,
+        mut request: RuntimeRequest,
+    ) -> Result<Value, Value> {
+        if minimum_role(&request) > principal.max_role {
+            let message = "role exceeds token limit";
+            if request.request_id.is_empty() {
+                request.request_id = format!("op-{}", Uuid::new_v4());
+            }
+            return Err(build_operation_result(
+                &request.request_id, Some(&self.session.lock().session_id), false,
+                "failed", message, json!({}), vec![],
+                Some(json!({"code": "PERMISSION_DENIED", "message": message, "retryable": false})),
+            ));
+        }
+        request.principal_id.clone_from(&principal.principal_id);
+        Ok(self.handle_request(request))
+    }
+}
+
+impl CavettoRuntime {
     pub fn new(
         session: SessionState,
         evidence: Arc<dyn EvidenceStoreBackend>,
@@ -282,9 +369,20 @@ impl DevRuntimeCore {
         capability_backend: Arc<dyn CapabilityBackend>,
         host: Arc<dyn HostDriver>,
     ) -> Arc<Self> {
+        Self::bind(session, RuntimeServices {
+            evidence, permissions, network, capability_backend,
+            inspector: Arc::new(InspectorRegistry::new()),
+        }, host)
+    }
+
+    pub fn bind(
+        session: SessionState,
+        services: RuntimeServices,
+        host: Arc<dyn HostDriver>,
+    ) -> Arc<Self> {
+        let RuntimeServices { evidence, permissions, network, capability_backend, inspector } = services;
         let test_control = Arc::new(TestControlEngine::new(Arc::clone(&evidence)));
         let debugger = Arc::new(DebugPauseController::new(Arc::clone(&evidence)));
-        let inspector = Arc::new(InspectorRegistry::new());
         let intervention = Arc::new(InterventionEngine::new(Arc::clone(&evidence)));
         let test_run = Arc::new(TestRunEngine::new(Arc::clone(&evidence)));
         let update_manager = Arc::new(UpdateManager::new(
@@ -478,19 +576,10 @@ impl DevRuntimeCore {
                 ))
             }
             "session.lease.acquire" => {
+                let role = LeaseRole::requested(p).ok_or_else(|| {
+                    ("INVALID_ARGUMENT", "invalid lease role".to_owned(), false)
+                })?;
                 let role_str = p.get("role").and_then(Value::as_str).unwrap_or("controller");
-                let role = match role_str {
-                    "observer" => LeaseRole::Observer,
-                    "controller" => LeaseRole::Controller,
-                    "owner" => LeaseRole::Owner,
-                    other => {
-                        return Err((
-                            "INVALID_ARGUMENT",
-                            format!("invalid role '{other}'"),
-                            false,
-                        ))
-                    }
-                };
                 let ttl = p.get("ttlSecs").and_then(Value::as_i64).unwrap_or(600);
                 let mut s = self.session.lock();
                 let epoch = s
@@ -5772,11 +5861,11 @@ mod tests {
         }
     }
 
-    fn make_runtime(supports_debug: bool) -> (TempDir, Arc<DevRuntimeCore>) {
+    fn make_runtime(supports_debug: bool) -> (TempDir, Arc<CavettoRuntime>) {
         make_runtime_with_host(Arc::new(MockHost::new(supports_debug)))
     }
 
-    fn make_runtime_with_host(host: Arc<dyn HostDriver>) -> (TempDir, Arc<DevRuntimeCore>) {
+    fn make_runtime_with_host(host: Arc<dyn HostDriver>) -> (TempDir, Arc<CavettoRuntime>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(
             SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts"))
@@ -5786,7 +5875,7 @@ mod tests {
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let cap_be = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug");
-        let rt = DevRuntimeCore::new(sess, store, perms, net, cap_be, host);
+        let rt = CavettoRuntime::new(sess, store, perms, net, cap_be, host);
         (dir, rt)
     }
 
@@ -6866,7 +6955,7 @@ mod tests {
         let perms_min = Arc::new(DynamicPermissionEngine::new(None, Some(store_min.clone())).unwrap());
         let net_min = Arc::new(NetworkGateway::new(perms_min.clone(), Some(store_min.clone())).unwrap());
         let cap_min = Arc::new(LinuxHostBackend::new(dir_min.path().join("app"), perms_min.clone()).unwrap());
-        let rt_min = DevRuntimeCore::new(
+        let rt_min = CavettoRuntime::new(
             SessionState::new("cavetto", "linux-x64", "min", "solid", "debug"),
             store_min, perms_min, net_min, cap_min, Arc::new(MinimalNoopHost { web: false }),
         );
@@ -6902,7 +6991,7 @@ mod tests {
             let perms_web = Arc::new(DynamicPermissionEngine::new(None, Some(store_web.clone())).unwrap());
             let net_web = Arc::new(NetworkGateway::new(perms_web.clone(), Some(store_web.clone())).unwrap());
             let cap_web = Arc::new(LinuxHostBackend::new(dir_web.path().join("app"), perms_web.clone()).unwrap());
-            let rt_web = DevRuntimeCore::new(
+            let rt_web = CavettoRuntime::new(
                 SessionState::new("cavetto", if web { "web" } else { "linux-x64" }, "min-web", "solid", "debug"),
                 store_web, perms_web, net_web, cap_web, Arc::new(MinimalNoopHost { web }),
             );
@@ -7251,7 +7340,7 @@ mod tests {
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "app-s3", "solid", "debug");
-        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+        let rt = CavettoRuntime::new(sess, store, perms, net, caps, host.clone());
 
         let obs1 = rt.handle_request(RuntimeRequest {
             request_id: "s3-obs1".into(),
@@ -7462,7 +7551,7 @@ mod tests {
             fail_reload: Mutex::new(false),
             edited_secret: Mutex::new(json!("orig-secret-123")),
         });
-        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+        let rt = CavettoRuntime::new(sess, store, perms, net, caps, host.clone());
 
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s4-l".into(),
@@ -7809,7 +7898,7 @@ mod tests {
             inner: MockHost::new(true),
             png: StdMutex::new(expected_png.clone()),
         });
-        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+        let rt = CavettoRuntime::new(sess, store, perms, net, caps, host.clone());
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s5-lease".into(),
             principal_id: "s5-agent".into(),
@@ -7957,7 +8046,7 @@ mod tests {
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "app-s6", "solid", "debug");
         let host = Arc::new(MockHost::new(true));
-        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+        let rt = CavettoRuntime::new(sess, store, perms, net, caps, host.clone());
 
         // 1. Observer denied on dev.eval
         let denied = rt.handle_request(RuntimeRequest {
@@ -8130,7 +8219,7 @@ mod tests {
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "app-s7", "solid", "debug");
         let host = Arc::new(MockHost::new(true));
-        let rt = DevRuntimeCore::new(sess, store.clone(), perms, net, caps, host);
+        let rt = CavettoRuntime::new(sess, store.clone(), perms, net, caps, host);
 
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s7-lease".into(),
@@ -8341,7 +8430,7 @@ mod tests {
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "app-s8", "solid", "debug");
         let host = Arc::new(MockHost::new(true));
-        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host);
+        let rt = CavettoRuntime::new(sess, store, perms, net, caps, host);
 
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s8-lease".into(),
@@ -8499,7 +8588,7 @@ mod tests {
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "app-s9", "solid", "debug");
         let host = Arc::new(MockHost::new(true));
-        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host);
+        let rt = CavettoRuntime::new(sess, store, perms, net, caps, host);
 
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s9-lease".into(),

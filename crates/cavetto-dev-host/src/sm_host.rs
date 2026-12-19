@@ -3,7 +3,7 @@ use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
 };
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
-use cavetto_dev_runtime::InspectorRegistry;
+use cavetto_runtime::InspectorRegistry;
 use cavetto_foundation::{Sources, Workspace};
 use cavetto_scene_mutation::{
     contract::{EventPhase, HostEvent},

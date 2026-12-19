@@ -16,7 +16,7 @@
 ## 1. 统一能力准入 + Host-First 原生语义
 
 - **默认拒绝与状态机**：所有应用面对的平台与硬件能力统一注册于 Rust `Capability Registry` 并受 [`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState) 约束（`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`）。JS/TS 应用代码绝不可伪造、写入或自批准授权表。
-- **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在生产后端伪造占位数据。
+- **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在后端伪造占位数据。
 - **OS 许可与 Cavetto 授权分离**：应用级 `granted` 仅代表 Cavetto 允许调用后端；macOS TCC、Android 运行时权限、iOS Entitlements、浏览器 CORS/CSP/Permissions Policy 仍由宿主 OS/浏览器独立裁决。不可把 OS 有限授权/单次授权压平成布尔值。
 - **四维共享状态模型**：每个领域能力提供方独立报告 `Support`、`Availability`、`Authorization` 与 `Observation`，并携带来源与新鲜度。
 - **生命周期绑定**：进程、[代次](runtime-and-core.md)与 `AppLifecyclePhase` 联动；退到后台或代次销毁时立即停掉硬件采集与订阅、释放独占文件锁与句柄；OS 撤销权限时即时同步吊销缓存授权并记录审计事件。

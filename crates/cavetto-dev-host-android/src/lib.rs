@@ -1,12 +1,12 @@
 //! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/gpui-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-GPUI, CTR-DEV-RUNTIME-DESIGN, CTR-REMOTE-DEBUG)
 //! `cavetto-dev-host-android`: Official Zed `v1.30.2` (`crates/cavetto-gpui-android-backend` + `gpui_wgpu`)
-//! including `cavetto-gpui-host-renderer`, `DevRuntimeCore` and `SqliteEvidenceStore` (`MobileSandboxSqlite`)
+//! including `cavetto-gpui-host-renderer`, `CavettoRuntime` and `SqliteEvidenceStore` (`MobileSandboxSqlite`)
 //! Android runtime host.
 
 #[cfg(target_os = "android")]
 mod android_entry {
     use android_activity::AndroidApp;
-    use cavetto_dev_host::{start_dev_host, BundleSource};
+    use cavetto_dev_host::{start_host, BundleSource};
     use cavetto_gpui_host_renderer::GpuiUiBackend;
     use cavetto_scene_mutation::ui_backend::UiWindowSpec;
     use std::ffi::CString;
@@ -87,9 +87,6 @@ mod android_entry {
             .unwrap_or(false);
 
         let data_dir = files_dir.join(format!("cavetto-dev-data-{framework}"));
-        let listen = "127.0.0.1:8787".to_string();
-        let token = "local-dev-token".to_string();
-
         log_info(&format!(
             "CAVETTO_ANDROID_DEV_BOOT:framework={framework}:tls={use_tls}:data_dir={}",
             data_dir.display()
@@ -97,41 +94,46 @@ mod android_entry {
 
         cavetto_gpui_android_backend::set_android_app(app);
 
-        let init = match start_dev_host(
+        let init = match start_host(
             BundleSource::EmbeddedFramework {
                 framework: framework.clone(),
             },
             framework.clone(),
             "debug".into(),
-            listen.clone(),
-            use_tls,
-            data_dir,
-            token,
-            None,
+            &data_dir,
             Arc::new(GpuiUiBackend::new()),
         ) {
             Ok(init) => init,
             Err(error) => {
                 log_info(&format!(
-                    "CAVETTO_ANDROID_DEV_ERROR:start_dev_host: {error}"
+                    "CAVETTO_ANDROID_DEV_ERROR:start_host: {error}"
                 ));
                 return;
             }
         };
 
-        let scheme = if use_tls { "https" } else { "http" };
-        log_info(&format!(
-            "CAVETTO_DEV_HOST_READY:{}",
-            serde_json::json!({
-                "endpoint": format!("{scheme}://{listen}"),
-                "framework": framework,
-                "os": "android",
-                "arch": std::env::consts::ARCH,
-                "gpui_backend": init.ui_backend.identity().backend_label,
-            })
-        ));
-
-        let _lifetime = init.lifetime;
+        #[cfg(feature = "control-server")]
+        let _control = {
+            let options = cavetto_dev_host::control::ControlOptions {
+                listen: Some("127.0.0.1:8787".into()),
+                tls: use_tls,
+                ..Default::default()
+            };
+            match options.attach(&init, &data_dir) {
+                Ok(server) => {
+                    if let Some(server) = &server {
+                        let mut ready = server.ready.clone();
+                        ready["gpui_backend"] = init.ui_backend.identity().backend_label.into();
+                        log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
+                    }
+                    server
+                }
+                Err(error) => {
+                    log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
+                    return;
+                }
+            }
+        };
         if let Err(error) = init.ui_backend.run_window(
             UiWindowSpec {
                 title: "cavetto-dev-host-android".to_string(),

@@ -1,14 +1,14 @@
 # cavetto-test-sdk
 
-> 架构定位：`L5-devtools` · `DOM-IFC` · `CMP-CLI-MCP-SDK` · **Rust 测试 SDK（/runtime/v1/rpc 与进程内控制）**
+> 架构定位：`L5` · `DOM-IFC` · `CMP-CLI-MCP-SDK` · **Rust 测试 SDK（/runtime/v1/rpc 与进程内控制）**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 
 ## 职责
-- D7 Rust Core 测试客户端：经版本化 `/runtime/v1/rpc` 端点或进程内 `DevRuntimeCore` 驱动测试场景，封装会话、检查、干预与证据断言。
+- D7 Rust Core 测试客户端：经版本化 `/runtime/v1/rpc` 端点或进程内 `CavettoRuntime` 驱动测试场景，封装会话、检查、干预与证据断言。
 
 ## 非职责与边界
-- 不实现运行时核心或调试器；不进入生产组装；不是 JS/TS 的 `@cavetto/test-sdk`（两者同名但语言与消费边界不同）。
+- 不实现运行时核心或调试器；不是 JS/TS 的 `@cavetto/test-sdk`（两者同名但语言与消费边界不同）。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

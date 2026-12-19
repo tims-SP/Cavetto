@@ -4,7 +4,7 @@
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-gpui-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-dev-runtime`（L5 检查/时钟控制/评估）。
+- **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-gpui-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-runtime`（L5 检查/时钟控制/评估）。
 - **必须联检的邻居**：
   - 改属性通道或渲染变换 → 必须联检 [Scene & Host](scene-and-host.md) 与 [GPUI 后端规范](gpui-backend.md)（确保物理像素/合成与命中测试同帧对齐）。
   - 改时钟/采样/快照格式 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（虚拟时钟确定性与 [`MotionTrace`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)/[`PresentationSnapshot`](../../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 关联）。
@@ -48,4 +48,4 @@
 ## 4. DevTools 动效观测与评估
 
 - **虚拟时钟（[`ClockMode`](../../crates/cavetto-motion/src/clock.rs::ClockMode)）**：测试/回放可显式切换确定性虚拟步进时钟，固定帧与 `PresentationSnapshot` 对齐后再截帧比对，不得靠随机 sleep 测动画。
-- **可观测面**：通过 [`DevRuntimeCore`](../../crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new) 与 `cavetto-dev motion` 暴露 `MotionGraphView`、轨道生命周期事件（`MotionTrace`）与实时属性覆盖，但所有干预必须留痕且不绕过 Host 呈现边界。
+- **可观测面**：通过 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new) 与 `cavetto-dev motion` 暴露 `MotionGraphView`、轨道生命周期事件（`MotionTrace`）与实时属性覆盖，但所有干预必须留痕且不绕过 Host 呈现边界。

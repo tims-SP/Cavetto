@@ -110,7 +110,7 @@ jobs:
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: |
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
-          cargo test --locked -p cavetto-capability-gateway -p cavetto-gpui-host-renderer --lib
+          cargo test --locked -p cavetto-runtime -p cavetto-control -p cavetto-capability-gateway -p cavetto-gpui-host-renderer --lib
           cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation-host --example library
           cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness --bin cavetto-web-bridge

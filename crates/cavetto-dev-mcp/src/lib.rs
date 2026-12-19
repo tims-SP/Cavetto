@@ -1,11 +1,10 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CON-SCOPE-DEBUGGER, CTR-REMOTE-DEBUG, CTR-DEV-RUNTIME-DESIGN)
 //! P7 (local stdio MCP) & RD3 (remote Streamable HTTP over HTTPS) adapter
-//! over the single Rust DevRuntimeCore. No separate debugger or control engine.
+//! over the single Rust CavettoRuntime. No separate debugger or control engine.
 
-use cavetto_dev_runtime::{DevRuntimeCore, LeaseRole, RuntimeRequest};
+use cavetto_control::{ControlTarget, LeaseRole, RuntimeRequest, MCP_PATH, RPC_PATH};
 use rustls::ServerConfig;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
@@ -15,11 +14,7 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TokenPrincipal {
-    pub principal_id: String,
-    pub max_role: LeaseRole,
-}
+pub use cavetto_control::ControlPrincipal as TokenPrincipal;
 
 #[derive(Debug, Clone)]
 pub struct RemoteEndpointConfig {
@@ -223,8 +218,12 @@ pub fn mcp_tools_manifest() -> Value {
     json!({ "tools": defs })
 }
 
+fn is_initialized_notification(request: &Value) -> bool {
+    request.get("id").is_none() && request["method"] == "notifications/initialized"
+}
+
 pub fn handle_mcp_jsonrpc(
-    runtime: &DevRuntimeCore,
+    runtime: &dyn ControlTarget,
     principal: &TokenPrincipal,
     req_json: &Value,
 ) -> Value {
@@ -243,6 +242,7 @@ pub fn handle_mcp_jsonrpc(
                 "authenticatedPrincipal": principal
             }
         }),
+        "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -251,109 +251,6 @@ pub fn handle_mcp_jsonrpc(
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let requires_controller = matches!(
-                tool_name,
-                "host.input"
-                    | "framework.invoke"
-                    | "ui.trajectory"
-                    | "app.reload"
-                    | "app.update.validate"
-                    | "app.update.reload"
-                    | "app.update.module"
-                    | "app.update.eval_bench"
-                    | "debug.pause"
-                    | "debug.continue"
-                    | "debug.step_over"
-                    | "debug.step_into"
-                    | "debug.step_out"
-                    | "debug.breakpoints.set"
-                    | "debug.set_variable"
-                    | "debug.eval_frame"
-                    | "state.register_provider"
-                    | "state.edit"
-                    | "state.dispatch"
-                    | "fixture.apply"
-                    | "fixture.remove"
-                    | "mock.install"
-                    | "mock.remove"
-                    | "intervention.revoke"
-                    | "intervention.rollback"
-                    | "test.start"
-                    | "test.attempt"
-                    | "test.step_begin"
-                    | "test.step_end"
-                    | "test.finish"
-                    | "test.pause"
-                    | "test.resume"
-                    | "test.abort"
-                    | "test_control.fixture.load"
-                    | "test_control.override.install"
-                    | "test_control.route.navigate"
-                    | "test_control.clock.set_mode"
-                    | "test_control.clock.reset"
-                    | "test_control.clock.advance"
-                    | "test_control.clock.step_frame"
-                    | "motion.report"
-                    | "motion.compare"
-                    | "motion.replay"
-                    | "scenario.run"
-                    | "capability.grant"
-                    | "capability.revoke"
-                    | "record.start"
-                    | "record.stop"
-                    | "record.ingest"
-                    | "replay.open"
-                    | "replay.seek"
-                    | "replay.step"
-                    | "replay.fork"
-                    | "replay.close"
-                    | "coverage.record"
-                    | "storage.cleanup"
-                    | "storage.export"
-                    | "storage.uninstall"
-            );
-            if requires_controller && principal.max_role < LeaseRole::Controller {
-                return json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "isError": true,
-                        "content": [{
-                            "type": "text",
-                            "text": serde_json::to_string(&json!({
-                                "schemaVersion": "0.2",
-                                "ok": false,
-                                "status": "failed",
-                                "error": {
-                                    "code": "PERMISSION_DENIED",
-                                    "message": format!("principal '{}' with max role {:?} cannot invoke mutating tool '{}'", principal.principal_id, principal.max_role, tool_name)
-                                }
-                            })).unwrap()
-                        }]
-                    }
-                });
-            }
-            if tool_name == "session.lease.acquire" {
-                let req_role = args.get("role").and_then(Value::as_str).unwrap_or("controller");
-                let r = match req_role {
-                    "owner" => LeaseRole::Owner,
-                    "controller" => LeaseRole::Controller,
-                    _ => LeaseRole::Observer,
-                };
-                if r > principal.max_role {
-                    return json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "isError": true,
-                            "content": [{
-                                "type": "text",
-                                "text": format!("cannot elevate remote role {:?} above token limit {:?}", r, principal.max_role)
-                            }]
-                        }
-                    });
-                }
-            }
             let rt_req = RuntimeRequest {
                 request_id: format!("mcp-{}", Uuid::new_v4()),
                 principal_id: principal.principal_id.clone(),
@@ -361,7 +258,7 @@ pub fn handle_mcp_jsonrpc(
                 method: tool_name.to_string(),
                 params: args,
             };
-            let op_res = runtime.handle_request(rt_req);
+            let op_res = runtime.handle_authenticated(principal, rt_req).unwrap_or_else(|denied| denied);
             let is_err = !op_res.get("ok").and_then(Value::as_bool).unwrap_or(false);
             json!({
                 "jsonrpc": "2.0",
@@ -371,7 +268,7 @@ pub fn handle_mcp_jsonrpc(
                     "structuredContent": op_res,
                     "content": [{
                         "type": "text",
-                        "text": serde_json::to_string(&op_res).unwrap()
+                        "text": op_res.to_string()
                     }]
                 }
             })
@@ -386,7 +283,7 @@ pub fn handle_mcp_jsonrpc(
 
 /// Runs synchronous P7 local MCP `stdio` transport loop.
 pub fn run_stdio_mcp(
-    runtime: Arc<DevRuntimeCore>,
+    runtime: Arc<dyn ControlTarget>,
     stdin: impl BufRead,
     mut stdout: impl Write,
 ) -> Result<(), String> {
@@ -410,7 +307,10 @@ pub fn run_stdio_mcp(
                 continue;
             }
         };
-        let resp = handle_mcp_jsonrpc(&runtime, &local_principal, &req);
+        if is_initialized_notification(&req) {
+            continue;
+        }
+        let resp = handle_mcp_jsonrpc(runtime.as_ref(), &local_principal, &req);
         writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap())
             .map_err(|w| w.to_string())?;
         stdout.flush().map_err(|w| w.to_string())?;
@@ -444,7 +344,7 @@ pub struct RunningServer {
 
 /// Starts loopback plain-HTTP internal Runtime server (local CLI/SDK only) OR HTTPS RD3 MCP server.
 pub async fn spawn_http_server(
-    runtime: Arc<DevRuntimeCore>,
+    runtime: Arc<dyn ControlTarget>,
     config: Arc<RemoteEndpointConfig>,
     bind_addr: &str,
     tls: Option<(Vec<u8>, Arc<ServerConfig>)>,
@@ -483,7 +383,7 @@ pub async fn spawn_http_server(
 
 async fn serve_one_http<S>(
     mut stream: S,
-    runtime: Arc<DevRuntimeCore>,
+    runtime: Arc<dyn ControlTarget>,
     config: &RemoteEndpointConfig,
 ) -> Result<(), String>
 where
@@ -582,39 +482,33 @@ where
         }
     };
 
-    if method == "POST" && path == "/mcp" {
+    if method == "POST" && path == MCP_PATH {
+        if is_initialized_notification(&parsed_body) {
+            write_http(&mut stream, 202, Value::Null).await;
+            return Ok(());
+        }
         // Synchronous Host calls (including ui.wait) can depend on browser
         // telemetry delivered by this very same Tokio reactor.
         let principal = principal.clone();
         let resp = tokio::task::spawn_blocking(move || {
-            handle_mcp_jsonrpc(&runtime, &principal, &parsed_body)
+            handle_mcp_jsonrpc(runtime.as_ref(), &principal, &parsed_body)
         }).await.map_err(|e| e.to_string())?;
         write_http(&mut stream, 200, resp).await;
-    } else if method == "POST" && path == "/runtime/v1/rpc" {
-        let mut rt_req: RuntimeRequest = match serde_json::from_value(parsed_body) {
+    } else if method == "POST" && path == RPC_PATH {
+        let rt_req: RuntimeRequest = match serde_json::from_value(parsed_body) {
             Ok(r) => r,
             Err(e) => {
                 write_http(&mut stream, 400, json!({"error": format!("bad RuntimeRequest: {e}")})).await;
                 return Ok(());
             }
         };
-        // Enforce authenticated principal identity
-        rt_req.principal_id = principal.principal_id.clone();
-        if rt_req.method == "session.lease.acquire" {
-            let role_s = rt_req.params.get("role").and_then(Value::as_str).unwrap_or("observer");
-            let requested = match role_s {
-                "owner" => LeaseRole::Owner,
-                "controller" => LeaseRole::Controller,
-                _ => LeaseRole::Observer,
-            };
-            if requested > principal.max_role {
-                write_http(&mut stream, 403, json!({"ok": false, "error": "role exceeds token limit"})).await;
-                return Ok(());
-            }
-        }
-        let resp = tokio::task::spawn_blocking(move || runtime.handle_request(rt_req))
+        let principal = principal.clone();
+        let outcome = tokio::task::spawn_blocking(move || runtime.handle_authenticated(&principal, rt_req))
             .await.map_err(|e| e.to_string())?;
-        write_http(&mut stream, 200, resp).await;
+        match outcome {
+            Ok(result) => write_http(&mut stream, 200, result).await,
+            Err(denied) => write_http(&mut stream, 403, denied).await,
+        }
     } else {
         write_http(&mut stream, 404, json!({"error": "not found"})).await;
     }
@@ -625,9 +519,10 @@ async fn write_http<S>(stream: &mut S, status: u16, body: Value)
 where
     S: AsyncWrite + Unpin,
 {
-    let text = serde_json::to_string(&body).unwrap();
+    let text = if status == 202 { String::new() } else { body.to_string() };
     let reason = match status {
         200 => "OK",
+        202 => "Accepted",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -647,7 +542,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cavetto_dev_runtime::{DebugTargetDescriptor, HostDriver, SessionState};
+    use cavetto_runtime::{DebugTargetDescriptor, CavettoRuntime, HostDriver, SessionState};
     use cavetto_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;
     use cavetto_scene_mutation::{contract::BoundsRect, Scene};
@@ -689,9 +584,9 @@ mod tests {
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("unsupported".into()) }
         fn dispatch_host_input(
             &self,
-            req: &cavetto_dev_runtime::protocol::HostInputRequest,
-        ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
-            Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+            req: &cavetto_runtime::protocol::HostInputRequest,
+        ) -> Result<cavetto_runtime::protocol::HostInputOutcome, String> {
+            Ok(cavetto_runtime::protocol::HostInputOutcome {
                 route: "host_input".into(),
                 requested_target: req.target_id.clone(),
                 resolved_point: req.point.or(Some([10.0, 10.0])),
@@ -714,8 +609,8 @@ mod tests {
             target_id: &str,
             _action: &str,
             _value: Option<&Value>,
-        ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
-            Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+        ) -> Result<cavetto_runtime::protocol::HostInputOutcome, String> {
+            Ok(cavetto_runtime::protocol::HostInputOutcome {
                 route: "framework_invoke".into(),
                 requested_target: Some(target_id.to_string()),
                 resolved_point: None,
@@ -738,7 +633,7 @@ mod tests {
             DebugTargetDescriptor {
                 session_id: "s".into(), generation_id: "g".into(), process_instance_id: "p".into(),
                 framework: "solid".into(),
-                engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                engine: cavetto_runtime::EngineIdentity::SpiderMonkey {
                     engine_version: "test".into(),
                     execution_mode: "headless".into(),
                 },
@@ -749,17 +644,17 @@ mod tests {
         fn step_or_continue_debugger(&self, _: &str) -> Result<(), String> { Ok(()) }
     }
 
-    fn make_rt() -> (TempDir, Arc<DevRuntimeCore>) {
+    fn make_rt() -> (TempDir, Arc<CavettoRuntime>) {
         with_host(DummyHost::default())
     }
 
-    fn with_host(host: DummyHost) -> (TempDir, Arc<DevRuntimeCore>) {
+    fn with_host(host: DummyHost) -> (TempDir, Arc<CavettoRuntime>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
         let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let cap = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
-        let rt = DevRuntimeCore::new(
+        let rt = CavettoRuntime::new(
             SessionState::new("lab", "linux", "demo", "solid", "debug"),
             store, perms, net, cap, Arc::new(host),
         );
@@ -771,6 +666,7 @@ mod tests {
         let (_dir, rt) = make_rt();
         let input = concat!(
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, "\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, "\n",
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, "\n",
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui.observe","arguments":{}}}"#, "\n"
         );
@@ -809,6 +705,55 @@ mod tests {
             let result = if path == "mcp" { &data["result"]["structuredContent"] } else { &data };
             assert_eq!(result["ok"], true, "{data}");
         }
+    }
+
+    #[tokio::test]
+    async fn rpc_and_mcp_share_one_identity_and_lease_boundary() {
+        let (_dir, rt) = make_rt();
+        let config = RemoteEndpointConfig::loopback_dev("owner".into(), "read".into());
+        let server = spawn_http_server(rt.clone(), Arc::new(config), "127.0.0.1:0", None)
+            .await
+            .unwrap();
+        let target = rt.session_snapshot().ready_descriptor(
+            rt.engine_name(), format!("http://{}", server.addr), false,
+        );
+        let client = reqwest::Client::new();
+        let rpc = |token: &str, method: &str, params: Value| {
+            client.post(target.rpc_url()).bearer_auth(token).json(&json!({
+                "request_id": "rpc-test", "principal_id": "forged", "method": method, "params": params,
+            })).send()
+        };
+        let mcp = |method: &str, params: Value| {
+            client.post(target.mcp_url()).bearer_auth("read").json(&json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": method, "arguments": params},
+            })).send()
+        };
+
+        for (method, args) in [
+            ("session.lease.acquire", json!({})),
+            ("session.lease.acquire", json!({"role":"owner"})),
+            ("host.input", json!({"action":"click"})),
+            ("operation.batch", json!({})),
+        ] {
+            let denied = rpc("read", method, args.clone()).await.unwrap();
+            assert_eq!(denied.status(), 403);
+            let result = denied.json::<Value>().await.unwrap();
+            let response = mcp(method, args).await.unwrap().json::<Value>().await.unwrap();
+            assert_eq!(response["result"]["isError"], true);
+            assert_eq!(result["error"]["code"], "PERMISSION_DENIED");
+            assert_eq!(response["result"]["structuredContent"]["error"], result["error"]);
+        }
+        assert!(rt.session_snapshot().controller_principal.is_none());
+        let granted = rpc("owner", "session.lease.acquire", json!({}))
+            .await.unwrap().json::<Value>().await.unwrap();
+        assert_eq!(granted["data"]["role"], "controller");
+        assert_eq!(granted["data"]["principal_id"], "local-dev");
+        let status = mcp("session.status", json!({})).await.unwrap().json::<Value>().await.unwrap();
+        let session = &status["result"]["structuredContent"]["data"]["session"];
+        assert_eq!(session["session_id"], target.session_id);
+        assert_eq!(session["lease_epoch"], granted["data"]["lease_epoch"]);
+        assert_eq!(session["controller_principal"], "local-dev");
     }
 
     #[tokio::test]

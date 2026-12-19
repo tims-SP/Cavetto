@@ -317,7 +317,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "cavetto-dev-runtime"
+name = "cavetto-runtime"
 version = "0.1.0"
 dependencies = [
  "chrono",

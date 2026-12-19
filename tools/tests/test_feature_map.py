@@ -81,10 +81,14 @@ class TestFeatureMap(unittest.TestCase):
         fm.sync_prototype_manifest(ROOT, write=False)
         tools = fm.mcp_manifest(ROOT)
         self.assertEqual({name for name, _, _ in tools}, set(fm.registries(ROOT)["FTR-IFC-003"][2]))
-        self.assertTrue(next(gate for name, _, gate in tools if name == "app.reload"))
+        restricted = {name for name, _, gate in tools if gate}
+        self.assertIn("app.reload", restricted)
+        self.assertIn("golden.update", restricted)
+        self.assertIn("session.lease.acquire", restricted)
+        self.assertNotIn("session.status", restricted)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for relative in [fm.PROTOTYPE, fm.MCP]:
+            for relative in [fm.PROTOTYPE, fm.MCP, fm.RPC]:
                 (root / relative).parent.mkdir(parents=True)
                 (root / relative).write_bytes((ROOT / relative).read_bytes())
             file = root / fm.PROTOTYPE
@@ -94,6 +98,9 @@ class TestFeatureMap(unittest.TestCase):
                 fm.sync_prototype_manifest(root, write=False)
             fm.sync_prototype_manifest(root, write=True)
             self.assertEqual(file.read_text(encoding="utf-8"), original)
+            (root / fm.RPC).write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "cannot read minimum_role"):
+                fm.mcp_manifest(root)
 
     def test_player_owns_subtitle_selection(self):
         folder = ROOT / "docs/design-system/prototypes"

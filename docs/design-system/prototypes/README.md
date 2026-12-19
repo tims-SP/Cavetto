@@ -61,7 +61,7 @@
 | 连接与调用日志 | 在本次演示和导入文件之间切换、暂停列表更新、搜索、按结果筛选、打开详情 | 暂停更新后测试连接，继续更新时应看到新增记录。清空只影响选定来源，清空前需确认。 |
 | 导入与导出 | 读取 JSON 数组或逐行 JSON，导出当前筛选结果 | 只导出可见记录，不带请求正文、令牌或原始参数。导入格式出错时保留上一次结果。 |
 
-原型提供真实的本地文件解析与查询。连接测试、角色判断和日志中的演示数据均在页面内生成，不监听真实服务、不执行工具。工具注册、目标可用性与调用权限各有独立条件。真实执行由 [MCP 适配器](../../../crates/cavetto-dev-mcp/src/lib.rs)和 [Dev Runtime](../../../crates/cavetto-dev-runtime/src/lib.rs)负责。
+原型提供真实的本地文件解析与查询。连接测试、角色判断和日志中的演示数据均在页面内生成，不监听真实服务、不执行工具。工具注册、目标可用性与调用权限各有独立条件。真实执行由 [MCP 适配器](../../../crates/cavetto-dev-mcp/src/lib.rs)和 [CavettoRuntime](../../../crates/cavetto-runtime/src/lib.rs)负责。
 
 ### 导入示例
 
@@ -75,7 +75,7 @@
 
 `time` 支持时分秒或 ISO 日期时间，`duration` 单位为毫秒。方法只保留已注册名称和已知协议事件，未知方法统一显示为「未识别的方法」。只带请求的 JSON-RPC 记录不能证明调用成功。缺失或无法判断的状态会标记为警告。
 
-工具清单来自 [Rust 注册表](../../../crates/cavetto-dev-mcp/src/lib.rs)的 `mcp_tools_manifest` 与 `handle_mcp_jsonrpc` 中的 Controller 判断。[生成器](../../../tools/feature_map.py)与[现行目录](../../FEATURE_MAP.zh-CN.md#registry-ftr-ifc-003)共用解析结果。[目录命令](../../../tools/docs_catalog.py) `python3 tools/docs_catalog.py --generate` 会同步 HTML 内的工具数组，`--check` 会阻止过期清单。查归属可用 `python3 tools/docs_catalog.py --trace "MCP 日志"`。
+工具清单来自 [Rust 注册表](../../../crates/cavetto-dev-mcp/src/lib.rs)的 `mcp_tools_manifest`。角色判断来自[运行时](../../../crates/cavetto-runtime/src/lib.rs)的 `minimum_role`。原型传入空参数，`session.lease.acquire` 按默认 Controller 展示，实际请求取决于指定的角色。[生成器](../../../tools/feature_map.py)与[现行目录](../../FEATURE_MAP.zh-CN.md#registry-ftr-ifc-003)共用解析结果。[目录命令](../../../tools/docs_catalog.py) `python3 tools/docs_catalog.py --generate` 会同步 HTML 内的工具数组，`--check` 会阻止过期清单。查归属可用 `python3 tools/docs_catalog.py --trace "MCP 日志"`。
 
 <a id="workspace"></a>
 ## 工作区操作清单
@@ -131,7 +131,7 @@
 
 Server 管理服务、端口和远程模拟租约。运行时查看代次和设备信息。界面检查读取当前 DOM 尺寸。追踪导出只含本次原型操作。录制与回放可记录导航与操作类型、逐步查看、导入和导出。故障测试预览指定应用的超时、锁冲突和网络错误。真实录制证据按[回放与测试规范](../../specs/evidence-replay-and-testing.md)验收。
 
-「平台与调试」展示与[运行时分发](../../../crates/cavetto-dev-runtime/src/lib.rs)对应的本地样例。关闭 Server 禁用执行。原生示例暂停后才能查看作用域和变量。
+「平台与调试」展示与[运行时分发](../../../crates/cavetto-runtime/src/lib.rs)对应的本地样例。关闭 Server 禁用执行。原生示例暂停后才能查看作用域和变量。
 
 | 组别 | 方法 |
 | --- | --- |

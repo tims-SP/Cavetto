@@ -130,7 +130,7 @@
 ## 10. 检查与迁移
 
 - 类型检查复用现有构建/测试链：`tsc --noEmit` 覆盖 `.ts`/`.tsx`/`.d.ts`，必要的 JS 通过 `@ts-check` 或 `checkJs` 纳入；现有 `tools/run-ts.mjs` 的 esbuild 执行链保留用于运行测试。
-- 依赖与 import 关系按 G03 检查实际 package 和模块导入；优先使用现有工具（包括 `docs_catalog.py` 的单元检查），确有循环、跨域或生产依赖开发工具等无法表达的缺口时再引入 `dependency-cruiser`。
+- 依赖与 import 关系按 G03 检查实际 package 和模块导入；优先使用现有工具（包括 `docs_catalog.py` 的单元检查），确有循环或跨域等无法表达的缺口时再引入 `dependency-cruiser`。
 - 迁移分类：
   1. **自有源码：** `apps/settings-redux`、`apps/settings-solid`、`apps/solid`、`apps/uikit-showcase`、`renderers/`、`shared/`、`packages/ui-kit` 等逐步迁到 TS/TSX；
   2. **必要 JS：** 工具脚本、平台胶水和兼容入口，补 JSDoc/`.d.ts` 并接受检查；

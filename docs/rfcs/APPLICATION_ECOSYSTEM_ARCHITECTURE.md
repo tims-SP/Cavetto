@@ -10,7 +10,7 @@ The broader architecture remains a proposal. The [Rust Reading desk](../product/
 
 ## Current implementation boundary
 
-[Core](../../crates/cavetto-core/README.md) runs trusted Rust applications inside one process. It pins publisher and release identities, resolves declared operation versions, scopes execution and grants to live generations, and coordinates leases, presentation and local save tasks. [Foundation Host](../../crates/cavetto-foundation-host/src/lib.rs) is the production composition root: it mounts eight bundled SolidJS applications (Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video) through SpiderMonkey and Scene/Host, with L2 host crates supplying storage, media, feed and layout capabilities. Upper-layer UI is authored only in SolidJS (TSX); the retired transitional Rust/GPUI desktop host has been removed.
+[Core](../../crates/cavetto-core/README.md) runs trusted Rust applications inside one process. It pins publisher and release identities, resolves declared operation versions, scopes execution and grants to live generations, and coordinates leases, presentation and local save tasks. [Foundation Host](../../crates/cavetto-foundation-host/src/lib.rs) mounts eight bundled SolidJS applications (Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video) through SpiderMonkey and Scene/Host, with L2 host crates supplying storage, media, feed and layout capabilities. Upper-layer UI is authored only in SolidJS (TSX); the retired transitional Rust/GPUI desktop host has been removed.
 
 The [browser adapter](../../platforms/web/cavetto-foundation.js) mirrors the Action/state contract over OPFS/IndexedDB. [Signed Foundation releases](../product/features/FTR-ECO-004-signed-install.md) update the bundled assets together on desktop and Web. Remaining product limits—real hardware playback, optional WebDAV accounts, `storage.sync`, multi-backend graphics and MCU targets—are tracked separately rather than claimed by headless tests.
 
@@ -816,9 +816,9 @@ This design adds application-level contracts; it does not replace existing Runti
 | Dynamic Permission Engine | May provide reusable low-level policy machinery; application Feature authorization remains a distinct domain |
 | Network Gateway | Used by providers for actual HTTP/HTTPS egress; not used as A-to-B transport |
 | Resource Manager | Application-level entity/resource access and lifecycle; not the Development Runtime evidence artifact store |
-| Development Runtime | Debugs and tests the runtime; it is not a production Automation Runtime |
+| Development Runtime | Debugs and tests the runtime |
 | Persistent Evidence Store | Stores development/test evidence; it is not application business data or the application's Resource Manager |
-| Automation Runtime | Executes user production workflows; it remains separate from Scenario replay/Test Control |
+| Automation Runtime | Executes user workflows |
 
 ### 14.1 Shared Scene is not the data exchange protocol
 
@@ -828,7 +828,7 @@ The UI may display a Model projection or Resource preview, but the data contract
 
 ### 14.2 Reuse mechanisms without merging responsibilities
 
-Runtime internals may reuse typed bridge queues, scheduling, tracing, cancellation, resource-lifetime helpers, and permission primitives. Reuse does not justify merging Application Feature Registry with Host Capability Registry, production Task management with Development Runtime operations, or application Resources with evidence Artifacts.
+Runtime internals may reuse typed bridge queues, scheduling, tracing, cancellation, resource-lifetime helpers, and permission primitives. Reuse does not justify merging Application Feature Registry with Host Capability Registry, application Task management with Development Runtime operations, or application Resources with evidence Artifacts.
 
 ## 15. End-to-end scenarios
 
@@ -948,8 +948,6 @@ The earlier five-party scenario with File Manager, Notes, Image Library, Video P
 - AI-generated Composition Blueprint;
 - ephemeral and saved compositions;
 - Personal App/Mini App profiles.
-
-Production Automation must remain distinct from the Development Runtime Scenario Engine.
 
 ## 17. Decisions and unresolved items
 

@@ -1,19 +1,16 @@
-//! `cavetto-web-bridge`: Hosts the real `gpui_web` WASM + Chrome E2E HTTP/Bridge server
-//! alongside `DevRuntimeCore`, `SqliteEvidenceStore`, `DynamicPermissionEngine`,
-//! `NetworkGateway`, and `/runtime/v1/rpc` + `/mcp` (`cavetto-dev` CLI & MCP compatible).
+//! `cavetto-web-bridge`: Web Preview host for CavettoRuntime.
+//! Serving the browser and attaching RPC/MCP are independent.
 
 use clap::Parser;
-use cavetto_dev_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
-use cavetto_dev_runtime::{
-    write_ready_descriptor, DevRuntimeCore, DebugTargetDescriptor, HostDriver, OperationStage,
-    OperationTracker, RuntimeReadyDescriptor, SessionState, StageStatus,
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
+use cavetto_runtime::{
+    CavettoRuntime, DebugTargetDescriptor, HostDriver, OperationStage,
+    OperationTracker, SessionState, StageStatus,
 };
-use cavetto_capability_gateway::{
-    DynamicPermissionEngine, NetworkGateway, TargetProfileHostBackend,
-};
-use cavetto_evidence_store::{OriginActor, OriginChannel, SqliteEvidenceStore};
+use cavetto_capability_gateway::TargetProfileHostBackend;
+use cavetto_runtime::RuntimeServices;
+use cavetto_evidence_store::{OriginActor, OriginChannel};
 use cavetto_gpui_host_renderer::{FrameCaptureBackend, NativeFrameCapture};
-use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
@@ -30,7 +27,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 #[derive(Parser, Clone)]
-#[command(name = "cavetto-web-bridge", about = "Cavetto Web Preview <-> DevRuntimeCore Bridge")]
+#[command(name = "cavetto-web-bridge", about = "Cavetto Web Preview <-> CavettoRuntime Bridge")]
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
@@ -47,16 +44,11 @@ struct Args {
     web_root: PathBuf,
     #[arg(long, default_value = "127.0.0.1:0")]
     web_listen: String,
-    #[arg(long, default_value = "127.0.0.1:0")]
-    listen: String,
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    #[arg(long)]
-    ready_file: Option<PathBuf>,
-    #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
-    token: String,
-    #[arg(long, default_value_t = false)]
-    tls: bool,
+    #[cfg(feature = "control-server")]
+    #[command(flatten)]
+    control: cavetto_dev_host::control::ControlOptions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,7 +103,7 @@ struct SharedWebState {
 }
 
 impl SharedWebState {
-    fn observe_modules(&mut self, registry: &cavetto_dev_runtime::InspectorRegistry, updates: &Value) {
+    fn observe_modules(&mut self, registry: &cavetto_runtime::InspectorRegistry, updates: &Value) {
         let Some(entries) = updates.as_object() else { return };
         if let Some(staged) = self.reload.as_mut().and_then(|r| r.modules.as_mut()) {
             staged.extend(entries.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -123,7 +115,7 @@ impl SharedWebState {
         }
     }
 
-    fn finish_reload(&mut self, registry: &cavetto_dev_runtime::InspectorRegistry, res: &BridgeCmdResult) {
+    fn finish_reload(&mut self, registry: &cavetto_runtime::InspectorRegistry, res: &BridgeCmdResult) {
         if !self.reload.as_ref().is_some_and(|r| r.command == res.cmd_id) {
             return;
         }
@@ -245,7 +237,7 @@ impl HostDriver for WebProxyHostDriver {
         Some(format!("web-frame-{}", self.shared.0.lock().frame_seq))
     }
 
-    fn coherent_observation(&self) -> cavetto_dev_runtime::CoherentHostSnapshot {
+    fn coherent_observation(&self) -> cavetto_runtime::CoherentHostSnapshot {
         let g = self.shared.0.lock();
         let logical_scene = g.scene.clone();
         let logical_rev = logical_scene.revision();
@@ -271,7 +263,7 @@ impl HostDriver for WebProxyHostDriver {
         };
         let bounds_consistent =
             has_painted && rendered_rev == logical_rev && (logical_rev == 0 || !bounds.is_empty());
-        cavetto_dev_runtime::CoherentHostSnapshot {
+        cavetto_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,
             bounds,
@@ -615,7 +607,7 @@ impl HostDriver for WebProxyHostDriver {
             framework: self.framework.clone(),
             // The browser reports the running WASI engine. The native
             // bridge cannot infer its version before the Worker boots.
-            engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+            engine: cavetto_runtime::EngineIdentity::SpiderMonkey {
                 engine_version: state.browser_reports["spiderMonkeyProof"]["engine"]
                     .as_str().unwrap_or_default().into(),
                 execution_mode: "web-wasi-worker".into(),
@@ -760,8 +752,8 @@ impl HostDriver for WebProxyHostDriver {
         Ok(())
     }
 
-    fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
-        cavetto_dev_runtime::LiveHostCapabilities {
+    fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
+        cavetto_runtime::LiveHostCapabilities {
             interactive: true,
             eval: true,
             source_reload: true,
@@ -804,7 +796,7 @@ impl HostDriver for WebProxyHostDriver {
         &self,
         manifest: &Value,
         artifact_bytes: Option<&[u8]>,
-    ) -> Result<Box<dyn cavetto_dev_runtime::recording::ReplayTargetSession>, String> {
+    ) -> Result<Box<dyn cavetto_runtime::recording::ReplayTargetSession>, String> {
         Ok(Box::new(
             cavetto_dev_host::replay_target::SpiderMonkeyReplayTarget::new(
                 manifest,
@@ -992,7 +984,7 @@ async fn handle_web_conn(
     installed: Option<Arc<cavetto_install::foundation::Session>>,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
     cmd_notify: Arc<Notify>,
-    rt_core: Arc<DevRuntimeCore>,
+    rt_core: Arc<CavettoRuntime>,
 ) {
     let Some((method, raw_path, body)) = read_http_request(&mut stream).await else {
         return;
@@ -1508,6 +1500,7 @@ async fn handle_web_conn(
     send_response(&mut stream, "404 Not Found", "text/plain", b"not found", coop_coep, "").await;
 }
 
+#[cfg(feature = "control-server")]
 async fn handle_echo_conn(mut stream: TcpStream) {
     let Some((method, raw_path, _body)) = read_http_request(&mut stream).await else {
         return;
@@ -1548,30 +1541,14 @@ async fn main() {
     let data_dir = args.data_dir.clone().unwrap_or_else(|| {
         std::env::temp_dir().join(format!("cavetto-web-bridge-{}", std::process::id()))
     });
-    fs::create_dir_all(&data_dir).expect("create web bridge data dir");
-
-    let store = Arc::new(
-        SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
-            .expect("open SqliteEvidenceStore"),
-    );
-    let grants_path = data_dir.join("grants.json");
-    let grants_path = installed.as_ref().map(|s|s.grants_path()).unwrap_or(grants_path);
-    let perms = Arc::new(
-        DynamicPermissionEngine::new(Some(grants_path), Some(store.clone()))
-            .expect("init DynamicPermissionEngine"),
-    );
-    let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).expect("init NetworkGateway"));
-    let cap: Arc<dyn cavetto_capability_gateway::CapabilityBackend> = Arc::new(
-        TargetProfileHostBackend::for_target("web", data_dir.join("app_storage"), perms.clone())
-            .expect("init web TargetProfileHostBackend"),
-    );
+    let grants = installed.as_ref().map(|s| s.grants_path());
+    let services = RuntimeServices::open(&data_dir, grants, |storage, permissions| {
+        Ok(Arc::new(TargetProfileHostBackend::for_target("web", storage, permissions)?))
+    }).expect("open Cavetto runtime services");
 
     let web_listener = TcpListener::bind(&args.web_listen).await.expect("bind web server");
     let web_addr = web_listener.local_addr().unwrap();
     let web_url = format!("http://{}/", web_addr);
-
-    let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
-    let echo_addr = echo_listener.local_addr().unwrap();
 
     let build_profile = {
         let path = args.bundle.to_string_lossy();
@@ -1580,7 +1557,7 @@ async fn main() {
         else { "web-wasi-release" }
     };
     let session = SessionState::new(
-        "cavetto-web-preview",
+        "cavetto",
         "web-wasm32",
         args.bundle.to_string_lossy(),
         args.framework.clone(),
@@ -1601,92 +1578,54 @@ async fn main() {
         process_id,
     });
 
-    let rt_core = DevRuntimeCore::new(
-        session, store, perms, net, cap, driver,
-    );
-
-    let cfg = Arc::new(RemoteEndpointConfig::loopback_dev(args.token.clone(), "observer-token".into()));
-    let cert_path = data_dir.join("rd3-cert.pem");
-    let tls = if args.tls {
-        let (pem, srv_cfg) = build_loopback_tls_config().expect("build RD3 TLS");
-        let _ = fs::write(&cert_path, &pem);
-        Some((pem, srv_cfg))
-    } else {
-        None
-    };
-    let rpc_srv = spawn_http_server(rt_core.clone(), cfg, &args.listen, tls)
-        .await
-        .expect("bind RPC/MCP server");
-
-    let coop_coep = true;
-    let scheme = if args.tls { "https" } else { "http" };
-    let rpc_endpoint = format!("{scheme}://{}", rpc_srv.addr);
-
-    let ready_desc = RuntimeReadyDescriptor::from_session(
-        &rt_core.session_snapshot(),
-        rt_core.engine_name(),
-        &rpc_endpoint,
-        Some(web_url.clone()),
-        args.tls,
-    );
-    let _ = write_ready_descriptor(&ready_desc, args.ready_file.as_deref());
-
-    println!(
-        "CAVETTO_WEB_BRIDGE_READY:{}",
-        json!({
-            "rpc_endpoint": rpc_endpoint,
-            "web_url": web_url,
-            "session_id": session_id,
-            "generation_id": ready_desc.generation_id,
-            "echo_url": format!("http://{}/echo/ok", echo_addr),
-            "echo_origin": format!("127.0.0.1:{}", echo_addr.port()),
-            "echo_redirect_url": format!("http://{}/echo/redirect-private", echo_addr),
-            "coop_coep": coop_coep,
-            "engine": WORKER_ENGINE,
-            "pid": std::process::id(),
-        })
-    );
+    let rt_core = CavettoRuntime::bind(session, services, driver);
+    let mut ready = json!({
+        "session_id": session_id,
+        "preview_url": web_url,
+        "generation_id": rt_core.session_snapshot().generation_id,
+        "pid": std::process::id(),
+    });
+    #[cfg(feature = "control-server")]
+    if args.control.enabled() {
+        (ready, _) = args.control.bind(rt_core.clone(), &data_dir, "127.0.0.1:0")
+            .await.expect("attach Web Preview control server");
+        let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
+        let echo_addr = echo_listener.local_addr().unwrap();
+        ready["echo_url"] = format!("http://{echo_addr}/echo/ok").into();
+        ready["echo_origin"] = format!("127.0.0.1:{}", echo_addr.port()).into();
+        ready["echo_redirect_url"] = format!("http://{echo_addr}/echo/redirect-private").into();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = echo_listener.accept().await {
+                tokio::spawn(handle_echo_conn(stream));
+            }
+        });
+    }
+    ready["web_url"] = web_url.into();
+    ready["coop_coep"] = true.into();
+    ready["engine"] = WORKER_ENGINE.into();
+    println!("CAVETTO_WEB_BRIDGE_READY:{ready}");
 
     let feed = args.feed.as_deref().map(cavetto_foundation::web_feed)
         .transpose().expect("load the requested local RSS or Atom file").map(Arc::new);
-    let web_root = args.web_root.clone();
-    let bundle_path = args.bundle.clone();
-    let shared_web = shared.clone();
-    let notify_web = cmd_notify.clone();
-    let rt_web = rt_core.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Ok((stream, _)) = web_listener.accept().await {
-                let wr = web_root.clone();
-                let bp = bundle_path.clone();
-                let sh = shared_web.clone();
-                let cn = notify_web.clone();
-                let rt = rt_web.clone();
-                tokio::spawn(handle_web_conn(
-                    stream,
-                    wr,
-                    bp,
-                    feed.clone(),
-                    installed.clone(),
-                    sh,
-                    cn,
-                    rt,
-                ));
-            }
-        }
-    });
-
     loop {
-        if let Ok((stream, _)) = echo_listener.accept().await {
-            tokio::spawn(handle_echo_conn(stream));
-        }
+        let (stream, _) = web_listener.accept().await.expect("accept preview connection");
+        tokio::spawn(handle_web_conn(
+            stream,
+            args.web_root.clone(),
+            args.bundle.clone(),
+            feed.clone(),
+            installed.clone(),
+            shared.clone(),
+            cmd_notify.clone(),
+            rt_core.clone(),
+        ));
     }
 }
 
 #[test]
 fn inspector_boot_updates_commit_only_with_the_matching_reload() {
     let mut state = SharedWebState::default();
-    let registry = cavetto_dev_runtime::InspectorRegistry::new();
+    let registry = cavetto_runtime::InspectorRegistry::new();
     state.observe_modules(&registry, &json!({"original":0}));
     for ok in [false, true] {
         state.reload = Some(Reload { command: "reload".into(), modules: Some(BTreeMap::new()) });

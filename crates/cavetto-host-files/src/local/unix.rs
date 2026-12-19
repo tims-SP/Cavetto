@@ -1,5 +1,5 @@
 //! Unix local-library implementation backed by directory descriptors.
-use super::{name, parts, Entry, Listing, Progress, Revision, PREVIEW};
+use super::{name, parts, Entry, Listing, Progress, Revision};
 use rustix::fs::{self, AtFlags, Dir, Mode, OFlags, RenameFlags, ResolveFlags};
 use std::fs::{File, Metadata};
 use std::io::{Error, Read, Result, Write};
