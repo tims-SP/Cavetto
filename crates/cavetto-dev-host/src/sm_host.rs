@@ -1,4 +1,6 @@
-//! Connect the regular GPUI and Dev Runtime control paths to an actual Runtime instance.
+//! Connect the regular Rune and Dev Runtime control paths to an actual Runtime instance.
+mod desktop;
+use desktop::Desktop;
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
 };
@@ -183,10 +185,17 @@ impl WorkspacePoll {
     }
 }
 
+#[derive(Default)]
+pub(super) struct HostServices {
+    pub input_observer: Option<cavetto_runtime::HostInputObserver>,
+    pub source: Option<BundleSource>,
+}
+
 struct App {
     core: Runtime,
     target: Target,
     workspace: Option<Workspace>,
+    desktop: Desktop,
     poll: WorkspacePoll,
     input_observer: Option<cavetto_runtime::HostInputObserver>,
     data_root: PathBuf,
@@ -233,6 +242,37 @@ impl App {
     }
 
     fn next_command(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
+        loop {
+            let Some(workspace) = self.workspace.as_mut() else { return rx.recv().ok() };
+            let revision = workspace.scene().revision();
+            let pending = workspace.needs_poll();
+            let wait = self.desktop.tick(workspace, &mut self.core);
+            if workspace.scene().revision() != revision {
+                if let Err(error) = self.publish(None) {
+                    self.record_publish_error(error);
+                }
+            }
+            let wait = match wait {
+                Ok(wait) => wait,
+                Err(error) => {
+                    self.record_publish_error(format!("application catalog: {error}"));
+                    Some(Duration::from_secs(2))
+                }
+            };
+            if pending {
+                return self.poll_workspace(rx);
+            }
+            self.poll = WorkspacePoll::default();
+            let Some(wait) = wait else { return rx.recv().ok() };
+            match rx.recv_timeout(wait) {
+                Ok(command) => return Some(command),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn poll_workspace(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
         while let Some(workspace) = self.workspace.as_mut().filter(|w| w.needs_poll()) {
             let saving = workspace.saving();
             let painted = !saving && {
@@ -364,6 +404,14 @@ impl App {
 
     fn handle(&mut self, command: JsCmd) {
         match command {
+            JsCmd::ControlAttached(attached) => {
+                if let Some(workspace) = &mut self.workspace {
+                    let result = self.desktop.control(attached, workspace, &mut self.core);
+                    if let Err(error) = result.and_then(|()| self.publish(None)) {
+                        self.record_publish_error(error);
+                    }
+                }
+            }
             JsCmd::NativeEdit { generation, origin, mut events } => {
                 if generation != self.generation
                     || !self.scene().is_ok_and(|scene| scene.accept_local_edit(&origin, &mut events))
@@ -388,7 +436,10 @@ impl App {
                     let result = match &mut self.workspace {
                         Some(workspace) => {
                             let before = workspace.scene().revision();
-                            let result = workspace.dispatch(&mut self.core, &events);
+                            let trusted = native && reply.is_none()
+                                && events.first().is_some_and(|e| e.event_type == "click")
+                                && crate::desktop::matches_visible_click(&self.shared.0.lock(), workspace.scene(), generation, &events);
+                            let result = self.desktop.dispatch(workspace, &mut self.core, &events, trusted);
                             changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
                             self.bind_target(target).and(result)
@@ -639,7 +690,7 @@ pub(super) fn spawn(
     wake: async_channel::Sender<()>,
     inspector: Inspector,
     debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
-    input_observer: Option<cavetto_runtime::HostInputObserver>,
+    services: HostServices,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = js_queue::channel();
     let (ready, startup) = mpsc::sync_channel(1);
@@ -649,6 +700,8 @@ pub(super) fn spawn(
             let start = || -> Result<App, String> {
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
+                let desktop = Desktop::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
+                drop(services.source);
                 let spaces = Workspace::native_spaces(root, system_root)?;
                 let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
                 let (workspace, target) = match bundle {
@@ -661,7 +714,8 @@ pub(super) fn spawn(
                         (None, target)
                     }
                     RuntimeBundle::Foundation(sources) => {
-                        let app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
+                        let mut app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
+                        desktop.project(&mut app, &mut core)?;
                         let target = app.shell();
                         (Some(app), target)
                     }
@@ -673,8 +727,9 @@ pub(super) fn spawn(
                     core,
                     target,
                     workspace,
+                    desktop,
                     poll: WorkspacePoll::default(),
-                    input_observer,
+                    input_observer: services.input_observer,
                     data_root,
                     generation: 1,
                     shared,
@@ -879,7 +934,7 @@ mod responsiveness {
             wake,
             inspector.clone(),
             None,
-            None,
+            super::HostServices::default(),
         )
         .unwrap();
         let timeout = Duration::from_secs(3);

@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 pub mod control;
 #[cfg(feature = "bundled-desktop")]
 mod bundled;
+pub mod desktop;
 mod js_queue;
 pub use js_queue::JsQueue;
 
@@ -165,6 +166,8 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
 }
 
 pub enum JsCmd {
+    /// Reflect a real control transport attachment in the desktop dashboard.
+    ControlAttached(bool),
     /// Complete text values from the platform input method, never RPC or replay.
     NativeEdit {
         generation: u64,
@@ -352,11 +355,21 @@ impl HostDriver for LiveBridge {
         } else {
             logical_rev
         };
-        let bounds = if has_painted {
+        let mut bounds = if has_painted {
             g.painted_bounds.clone()
         } else {
             g.bounds_by_node.clone()
         };
+        if has_painted && rendered_scene.same_snapshot(&logical_scene) {
+            // A collapsed track has measurable geometry but cannot be hit.
+            // Only include real zero-size layout, never a default for a
+            // missing or fully clipped positive-area control.
+            for (id, rect) in &g.local_bounds_by_node {
+                if rect.width == 0. || rect.height == 0. {
+                    bounds.entry(*id).or_insert_with(|| rect.clone());
+                }
+            }
+        }
         let focused_node = if has_painted {
             g.painted_focused
         } else {
@@ -365,7 +378,7 @@ impl HostDriver for LiveBridge {
         let bounds_consistent =
             has_painted && g.painted_generation == g.generation
                 && rendered_scene.same_snapshot(&logical_scene)
-                && (logical_rev == 0 || !bounds.is_empty());
+                && (logical_rev == 0 || !g.painted_bounds.is_empty());
         cavetto_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,
@@ -472,7 +485,8 @@ impl HostDriver for LiveBridge {
         let seq = g.host_input_seq;
         let rev_after = g.scene.revision();
         let frame_after = g.frame_seq;
-        let focus_after = dispatch.focus_node_id.or(g.focused_node);
+        // None is an explicit loss of focus. Never restore an older frame's focus here.
+        let focus_after = dispatch.focus_node_id;
         let monotonic_ns = g
             .started_at
             .map(|s| s.elapsed().as_nanos() as u64)
@@ -1264,7 +1278,10 @@ pub fn start_host(
         wake_tx,
         inspector_holder,
         Some(sm_debug_ctrl.clone()),
-        Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
+        sm_host::HostServices {
+            input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
+            source: Some(bundle_source.clone()),
+        },
     )?;
 
     let driver = Arc::new(LiveBridge {

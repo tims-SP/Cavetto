@@ -1,14 +1,17 @@
 //! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md.
 //! Packaged desktop entry point. It never attaches a control transport.
 
+#[path = "cavetto/manager/mod.rs"]
+mod manager;
+
 use anyhow::{bail, Context, Result};
 use cavetto_core::{
     app::{default_data_dir, InstalledApp},
     Core,
 };
 use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, SharedHostState};
-use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_install::Lease;
+use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use clap::Parser;
 use std::{
@@ -35,6 +38,22 @@ struct Args {
     #[arg(long, value_name = "ID", conflicts_with = "feed")]
     app: Option<String>,
 
+    /// Open the trusted application manager for this profile.
+    #[arg(long, conflicts_with_all = ["app", "feed", "check", "install"])]
+    apps: bool,
+
+    /// Review a local signed app package. Installation requires a window confirmation.
+    #[arg(long, value_name = "PACKAGE", conflicts_with_all = ["app", "feed", "check"])]
+    install: Option<PathBuf>,
+
+    /// Preselect an independently obtained public key for review.
+    #[arg(long, value_name = "PUBLIC_KEY", requires = "install")]
+    publisher_key: Option<PathBuf>,
+
+    /// Pin the archive that was displayed when opening the app from a host window.
+    #[arg(long, requires = "app", hide = true)]
+    expect_digest: Option<String>,
+
     /// Keep this profile separate from the default Cavetto user data.
     #[arg(long, value_name = "DIRECTORY")]
     data_dir: Option<PathBuf>,
@@ -44,7 +63,7 @@ struct Args {
     check: bool,
 }
 
-fn open_profile(root: &Path) -> Result<Lease> {
+fn ensure_profile(root: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -58,6 +77,11 @@ fn open_profile(root: &Path) -> Result<Lease> {
     if !root.symlink_metadata()?.is_dir() {
         bail!("Cavetto requires a profile directory, not a symbolic link");
     }
+    Ok(())
+}
+
+fn open_profile(root: &Path) -> Result<Lease> {
+    ensure_profile(root)?;
     Lease::acquire(&root.join("desktop.lock")).context(
         "Cannot open this profile. Close other Cavetto windows using it and check write access",
     )
@@ -75,9 +99,22 @@ fn run(args: Args) -> Result<()> {
     if !args.check && env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
         bail!("A running Wayland or X11 session is required");
     }
+    if args.apps || args.install.is_some() {
+        return manager::show(
+            profile_dir(args.data_dir)?,
+            args.install.as_deref(),
+            args.publisher_key.as_deref(),
+        );
+    }
     if let Some(id) = args.app {
         let root = profile_dir(args.data_dir)?;
         let mut core = Core::open_apps(&root)?;
+        if let Some(digest) = args.expect_digest {
+            // Check before marking a launch trial under this same lease.
+            if core.trusted_app_info(&id)?.digest != digest {
+                bail!("The installed app changed. Refresh the app list before opening it.");
+            }
+        }
         if args.check {
             let info = core.trusted_app_info(&id)?;
             println!("{} version {} verified", info.id, info.version);
@@ -291,6 +328,30 @@ mod tests {
         ] {
             assert!(Args::try_parse_from(["cavetto", argument]).is_err());
         }
+    }
+
+    #[test]
+    fn review_is_interactive_and_separate_from_activation() {
+        for argv in [
+            vec!["--publisher-key=key"],
+            vec!["--install=package", "--check"],
+            vec!["--install=package", "--app=org.example.notes"],
+            vec!["--apps", "--feed=feed.xml"],
+            vec!["--apps", "--check"],
+            vec!["--expect-digest=unbound"],
+        ] {
+            assert!(Args::try_parse_from(std::iter::once("cavetto").chain(argv)).is_err());
+        }
+        let args = Args::try_parse_from([
+            "cavetto",
+            "--install",
+            "my app.cavetto",
+            "--publisher-key",
+            "publisher.pub",
+        ])
+        .unwrap();
+        assert!(!args.check);
+        assert!(args.app.is_none());
     }
 
     #[test]

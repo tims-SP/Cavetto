@@ -106,6 +106,7 @@ impl ControlOptions {
         ready["arch"] = std::env::consts::ARCH.into();
         ready["scope_debug"] = scope_debug_supported().into();
         ready["ui_backend"] = host.ui_backend.identity().backend_id.into();
+        host.js_tx.send(crate::JsCmd::ControlAttached(true))?;
         let line = format!("CAVETTO_DEV_HOST_READY:{ready}");
         println!("{line}");
         if let Err(error) = std::io::Write::flush(&mut std::io::stdout()) {
@@ -113,6 +114,7 @@ impl ControlOptions {
         }
         eprintln!("{line}");
         Ok(Some(ControlServer {
+            queue: host.js_tx.clone(),
             executor: Some(executor),
             _publication: published,
             ready,
@@ -123,6 +125,7 @@ impl ControlOptions {
 /// Dropping the attachment stops accepting calls without stopping the application.
 #[must_use]
 pub struct ControlServer {
+    queue: crate::JsQueue,
     executor: Option<tokio::runtime::Runtime>,
     _publication: ControlPublication,
     pub ready: Value,
@@ -130,6 +133,7 @@ pub struct ControlServer {
 
 impl Drop for ControlServer {
     fn drop(&mut self) {
+        let _ = self.queue.send(crate::JsCmd::ControlAttached(false));
         if let Some(executor) = self.executor.take() {
             executor.shutdown_timeout(Duration::from_secs(2));
         }

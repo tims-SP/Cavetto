@@ -1,0 +1,411 @@
+//! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
+//! this Scene. Package-supplied values are text, never actions or styles.
+use super::{
+    model::{Change, Draft, Entry},
+    Action, FileDialog, InstallationFile, Manager, Page,
+};
+use cavetto_core::{app::AppInfo, storage::UninstallLevel};
+use cavetto_scene_mutation::Scene;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+const INK: &str = "#FAFAFA";
+const DIM: &str = "#B8B8C1";
+const MUTED: &str = "#A1A1AA";
+const ALERT: &str = "#FFA4A4";
+const SUCCESS: &str = "#64E2B5";
+
+enum Tone {
+    Normal,
+    Primary,
+    Danger,
+}
+
+struct Tree {
+    batch: Vec<Value>,
+    next: u64,
+    actions: BTreeMap<u64, Action>,
+}
+
+impl Tree {
+    fn element(&mut self, parent: u64, tag: &str, attrs: Value) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.batch.push(json!(["create", id, "element", tag, ""]));
+        if let Value::Object(attrs) = attrs {
+            for (key, value) in attrs {
+                self.batch.push(json!(["attr", id, key, value]));
+            }
+        }
+        self.batch.push(json!(["insert", parent, id, null]));
+        id
+    }
+
+    fn text(&mut self, parent: u64, value: &str, size: u32, color: &str) {
+        self.element(
+            parent,
+            "label",
+            json!({
+                "label": value, "color":color, "fontSize":size,
+                "fontWeight": if size>=17 { "semibold" } else { "normal" },
+                "width":"full", "flexShrink":0,
+            }),
+        );
+    }
+
+    fn row(&mut self, parent: u64) -> u64 {
+        self.element(
+            parent,
+            "row",
+            json!({
+                "width":"full", "flexWrap":true, "align":"center", "gap":8, "flexShrink":0,
+            }),
+        )
+    }
+
+    fn card(&mut self, parent: u64) -> u64 {
+        self.element(
+            parent,
+            "column",
+            json!({
+                "width":"full","padding":16,"gap":10,"flexShrink":0,
+                "background":"#151517","borderColor":"#303034","borderWidth":1,"radius":14,
+            }),
+        )
+    }
+
+    fn button(&mut self, parent: u64, label: &str, action: Action, tone: Tone) {
+        let (bg, text, hover, pressed) = match tone {
+            Tone::Normal => ("#29292D", INK, "#3A3A40", "#46464E"),
+            Tone::Primary => (INK, "#0B0B0D", "#DEDEE3", "#C4C4CC"),
+            Tone::Danger => ("#5F2027", "#FFF4F4", "#81252D", "#9A303A"),
+        };
+        let control = self.element(
+            parent,
+            "button",
+            json!({
+                "label":label,"name":label,"height":38,"minWidth":76,"padding":[0,14],
+                "flexShrink":0,"background":bg,"color":text,"fontSize":14,"radius":9,
+                "stateRecipes":{"hover":{"background":hover},"pressed":{"background":pressed}}
+            }),
+        );
+        self.batch.push(json!(["event", control, "click", true]));
+        self.actions.insert(control, action);
+    }
+
+    fn identity(&mut self, parent: u64, info: &AppInfo) {
+        self.text(parent, &info.name, 20, INK);
+        self.text(
+            parent,
+            &format!("{}   ·   Version {}", info.id, info.version),
+            14,
+            DIM,
+        );
+        self.text(parent, "Publisher key fingerprint   ·   SHA-256", 13, MUTED);
+        // Group hex pairs to allow wrapping on narrow windows without
+        // truncating or abbreviating either end of the pinned key.
+        let fingerprint = info
+            .publisher
+            .as_bytes()
+            .chunks(8)
+            .map(String::from_utf8_lossy)
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.text(parent, &fingerprint, 15, INK);
+        let requested = if info.capabilities.is_empty() {
+            "No additional capabilities requested.".to_owned()
+        } else {
+            format!(
+                "Requested capabilities  ·  {}",
+                info.capabilities.join(", ")
+            )
+        };
+        self.text(parent, &requested, 14, DIM);
+        self.text(
+            parent,
+            "Installing an app does not grant access to these capabilities.",
+            13,
+            MUTED,
+        );
+    }
+
+    fn library(&mut self, parent: u64, manager: &Manager) {
+        let row = self.row(parent);
+        if FileDialog::can_select_for_installation() {
+            self.button(row, "Install or update", Action::Add, Tone::Primary);
+        }
+        self.button(row, "Refresh", Action::Library, Tone::Normal);
+        if !FileDialog::can_select_for_installation() {
+            self.text(parent, "A system file chooser is unavailable. Open Cavetto with --install and --publisher-key to review a package.", 14, DIM);
+        }
+        if manager.library.is_empty() {
+            let card = self.card(parent);
+            self.text(card, "No installed apps", 18, INK);
+            self.text(card, "To add an app, get its signed package from the publisher and verify the public key through a separate, trusted source.", 15, DIM);
+        }
+        for (index, entry) in manager.library.iter().enumerate() {
+            let card = self.card(parent);
+            let status = &entry.status;
+            let name = entry.info.as_ref().map_or(status.id.as_str(), |a| &a.name);
+            self.text(card, name, 18, INK);
+            let running = manager.children.contains_key(&status.id);
+            let state = if !status.installed {
+                "Uninstalled · private data kept"
+            } else if entry.info.is_none() {
+                "Verification failed"
+            } else if running {
+                "Open"
+            } else if !status.enabled {
+                "Disabled"
+            } else if status.needs_confirmation {
+                "Awaiting first launch"
+            } else {
+                "Enabled"
+            };
+            let version = status
+                .version
+                .map(|v| format!("   ·   v{v}"))
+                .unwrap_or_default();
+            self.text(
+                card,
+                &format!("{}{version}   ·   {state}", status.id),
+                14,
+                if status.installed && entry.info.is_none() {
+                    ALERT
+                } else {
+                    DIM
+                },
+            );
+            let row = self.row(card);
+            if status.enabled && entry.info.is_some() && !running {
+                self.button(row, "Open", Action::Open(index), Tone::Primary);
+            }
+            self.button(row, "Manage", Action::Details(index), Tone::Normal);
+        }
+    }
+
+    fn package(&mut self, parent: u64, draft: &Draft) {
+        if let Some(review) = draft.review() {
+            let card = self.card(parent);
+            self.text(
+                card,
+                "Signature verified with the selected key",
+                14,
+                SUCCESS,
+            );
+            self.identity(card, &review.app);
+            if let Some(previous) = &review.previous {
+                if let Some(version) = previous.version {
+                    self.text(
+                        card,
+                        &format!("This replaces version {version}. Private app data is kept."),
+                        14,
+                        DIM,
+                    );
+                } else if previous.sandbox_retained {
+                    self.text(
+                        card,
+                        "The reinstalled app will have access to its retained private data.",
+                        14,
+                        DIM,
+                    );
+                }
+            }
+            self.text(parent, "Check the full fingerprint against a source you trust before continuing. A valid signature alone cannot identify a publisher.", 15, INK);
+            let row = self.row(parent);
+            self.button(row, "Cancel", Action::Library, Tone::Normal);
+            let label = if review.is_update() {
+                "Trust and update"
+            } else {
+                "Trust and install"
+            };
+            self.button(row, label, Action::Approve, Tone::Primary);
+            return;
+        }
+        let card = self.card(parent);
+        self.text(card, "Signed package", 18, INK);
+        self.text(
+            card,
+            if draft.has_package() {
+                "Package selected."
+            } else {
+                "Choose the signed app file you received from the publisher."
+            },
+            14,
+            DIM,
+        );
+        if FileDialog::can_select_for_installation() {
+            let row = self.row(card);
+            self.button(
+                row,
+                "Choose package",
+                Action::Select(InstallationFile::Package),
+                Tone::Normal,
+            );
+        }
+        let card = self.card(parent);
+        self.text(card, "Publisher’s public key", 18, INK);
+        self.text(
+            card,
+            if draft.has_key() {
+                "Public key selected."
+            } else {
+                "Obtain the public key independently. Never select a private signing key."
+            },
+            14,
+            DIM,
+        );
+        if FileDialog::can_select_for_installation() {
+            let row = self.row(card);
+            self.button(
+                row,
+                "Choose public key",
+                Action::Select(InstallationFile::PublisherKey),
+                Tone::Normal,
+            );
+        }
+        let row = self.row(parent);
+        self.button(row, "Cancel", Action::Library, Tone::Normal);
+        if draft.has_package() && draft.has_key() {
+            self.button(row, "Verify package", Action::Verify, Tone::Primary);
+        }
+    }
+
+    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>) {
+        let status = &entry.status;
+        let card = self.card(parent);
+        if let Some(info) = &entry.info {
+            self.identity(card, info);
+        } else {
+            self.text(card, &status.id, 18, INK);
+            if status.installed {
+                self.text(
+                    card,
+                    "The selected package could not be verified. It cannot be launched.",
+                    14,
+                    ALERT,
+                );
+            } else {
+                self.text(card, "Uninstalled. Private app data was kept.", 14, DIM);
+            }
+        }
+        if let Some(change) = pending {
+            self.text(parent, change.label(status), 18, INK);
+            let message = match change {
+                Change::Availability if status.enabled => "The app will be unavailable until re-enabled. No files will be deleted.".into(),
+                Change::Availability => "The app can be opened again. No permissions will be granted.".into(),
+                Change::Rollback => format!("Restore version {} and keep the app’s private data. The current release will no longer be selected.", status.previous.unwrap_or_default()),
+                Change::Remove(UninstallLevel::RetainAppData) => "Revoke access and uninstall the app. Its private data will be available after reinstalling from the same publisher.".into(),
+                _ => "This permanently deletes private app data. You cannot undo it. Files exported to Cavetto Home will be kept.".into(),
+            };
+            self.text(
+                parent,
+                &message,
+                15,
+                if change.destructive() { ALERT } else { DIM },
+            );
+            let row = self.row(parent);
+            self.button(row, "Cancel", Action::Cancel, Tone::Normal);
+            self.button(
+                row,
+                change.label(status),
+                Action::Confirm,
+                if change.destructive() {
+                    Tone::Danger
+                } else {
+                    Tone::Primary
+                },
+            );
+            return;
+        }
+        let row = self.row(parent);
+        self.button(row, "Back", Action::Library, Tone::Primary);
+        if status.installed {
+            if entry.info.is_some() {
+                self.button(
+                    row,
+                    Change::Availability.label(status),
+                    Action::Request(Change::Availability),
+                    Tone::Normal,
+                );
+            }
+            if status.previous.is_some() {
+                self.button(
+                    row,
+                    "Restore previous version",
+                    Action::Request(Change::Rollback),
+                    Tone::Normal,
+                );
+            }
+            let row = self.row(parent);
+            for level in [UninstallLevel::RetainAppData, UninstallLevel::DeleteAppData] {
+                let change = Change::Remove(level);
+                self.button(
+                    row,
+                    change.label(status),
+                    Action::Request(change),
+                    if change.destructive() {
+                        Tone::Danger
+                    } else {
+                        Tone::Normal
+                    },
+                );
+            }
+        } else if status.sandbox_retained {
+            self.button(
+                row,
+                "Delete retained data",
+                Action::Request(Change::Purge),
+                Tone::Danger,
+            );
+        }
+    }
+}
+
+pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>), String> {
+    let mut tree = Tree {
+        batch: vec![json!(["create", 1, "fragment", "", ""])],
+        next: 2,
+        actions: BTreeMap::new(),
+    };
+    let root = tree.element(
+        1,
+        "scroll",
+        json!({
+            "width":"full", "height":"full", "background":"#0B0B0D", "color":INK,
+            "padding":24, "gap":16,
+        }),
+    );
+    let title = match manager.page {
+        Page::Library => "Manage apps",
+        Page::Review(_) => "Install or update",
+        Page::Details { .. } => "App settings",
+    };
+    tree.text(root, title, 26, INK);
+    if !manager.notice.is_empty() {
+        tree.text(
+            root,
+            &manager.notice,
+            15,
+            if manager.error { ALERT } else { SUCCESS },
+        );
+    }
+    if manager.dialog.is_some() {
+        tree.text(root, "Choose a file in the system dialog.", 15, DIM);
+        let row = tree.row(root);
+        tree.button(row, "Cancel", Action::Cancel, Tone::Normal);
+    } else {
+        match &manager.page {
+            Page::Library => tree.library(root, manager),
+            Page::Review(draft) => tree.package(root, draft),
+            Page::Details { index, pending } => tree.details(
+                root,
+                manager.library.get(*index).ok_or("missing selection")?,
+                *pending,
+            ),
+        }
+    }
+    let mut scene = Scene::default();
+    scene.apply_batch(&tree.batch)?;
+    Ok((scene, tree.actions))
+}

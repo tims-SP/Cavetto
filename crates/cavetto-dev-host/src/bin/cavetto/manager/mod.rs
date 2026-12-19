@@ -1,0 +1,326 @@
+//! Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md.
+//! Native installation authority. A separate window and process isolate the
+//! confirmation buttons from application JS, RPC and developer hot reload.
+mod model;
+mod view;
+
+use super::DESKTOP_ID;
+use anyhow::{bail, ensure, Context, Result};
+use cavetto_capability_gateway::{FileDialog, FileDialogResult, InstallationFile};
+use cavetto_dev_host::desktop::{launch_app, matches_visible_click};
+use cavetto_install::Lease;
+use cavetto_rune_host_renderer::RuneUiBackend;
+use cavetto_scene_mutation::{
+    contract::HostEvent,
+    ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
+    Scene,
+};
+use model::{Change, Draft, Entry};
+use parking_lot::{Condvar, Mutex};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Child,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy)]
+enum Action {
+    Library,
+    Add,
+    Select(InstallationFile),
+    Verify,
+    Approve,
+    Details(usize),
+    Open(usize),
+    Request(Change),
+    Confirm,
+    Cancel,
+}
+
+enum Page {
+    Library,
+    Review(Draft),
+    Details {
+        index: usize,
+        pending: Option<Change>,
+    },
+}
+
+struct Manager {
+    root: PathBuf,
+    library: Vec<Entry>,
+    page: Page,
+    dialog: Option<FileDialog>,
+    children: BTreeMap<String, Child>,
+    notice: String,
+    error: bool,
+}
+
+impl Manager {
+    fn new(root: PathBuf, package: Option<&Path>, key: Option<&Path>) -> Result<Self> {
+        let library = Entry::list(&root)?;
+        let page = match package {
+            Some(path) => Page::Review(Draft::from_paths(path, key)?),
+            None => Page::Library,
+        };
+        Ok(Self {
+            root,
+            library,
+            page,
+            dialog: None,
+            children: BTreeMap::new(),
+            notice: String::new(),
+            error: false,
+        })
+    }
+
+    fn reload(&mut self) -> Result<()> {
+        self.page = Page::Library;
+        self.library = Entry::list(&self.root)?;
+        Ok(())
+    }
+
+    fn act(&mut self, action: Action) -> Result<()> {
+        self.notice.clear();
+        self.error = false;
+        if self.dialog.is_some() {
+            ensure!(
+                matches!(action, Action::Cancel),
+                "Finish the current file selection."
+            );
+            self.dialog = None;
+            return Ok(());
+        }
+        match (action, &mut self.page) {
+            (Action::Library, _) => self.reload()?,
+            (Action::Add, Page::Library) => self.page = Page::Review(Draft::default()),
+            (Action::Select(kind), Page::Review(_)) => {
+                self.dialog =
+                    Some(FileDialog::select_for_installation(kind).map_err(anyhow::Error::msg)?);
+            }
+            (Action::Verify, Page::Review(draft)) => draft.verify(&self.root)?,
+            (Action::Approve, Page::Review(draft)) => {
+                self.notice = draft.commit(&self.root)?.into();
+                self.reload()?;
+            }
+            (Action::Details(index), Page::Library) if index < self.library.len() => {
+                self.page = Page::Details {
+                    index,
+                    pending: None,
+                };
+            }
+            (Action::Open(index), Page::Library) => {
+                let entry = self
+                    .library
+                    .get(index)
+                    .context("Refresh the list before opening this app.")?;
+                let app = entry
+                    .info
+                    .as_ref()
+                    .context("Cannot verify the installed app.")?;
+                ensure!(
+                    entry.status.enabled && !self.children.contains_key(&app.id),
+                    "The app is disabled or already open."
+                );
+                let child = launch_app(&self.root, &app.id, &app.digest)?;
+                self.children.insert(app.id.clone(), child);
+                self.notice = "Opening in a separate window…".into();
+            }
+            (Action::Request(change), Page::Details { pending, .. }) if pending.is_none() => {
+                *pending = Some(change);
+            }
+            (Action::Cancel, Page::Details { pending, .. }) => *pending = None,
+            (Action::Confirm, Page::Details { index, pending }) => {
+                let change = pending
+                    .take()
+                    .context("Review the action before confirming.")?;
+                let entry = self
+                    .library
+                    .get(*index)
+                    .context("Refresh the list before changing this app.")?;
+                self.notice = entry.apply(&self.root, change)?.into();
+                self.reload()?;
+            }
+            _ => bail!("This action has expired. Refresh the application list."),
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<bool> {
+        if let Some(dialog) = self.dialog.as_mut() {
+            let kind = dialog.installation_kind().context("Invalid selection.")?;
+            let result = dialog.poll_for_installation();
+            if matches!(result, Ok(None)) {
+                return Ok(false);
+            }
+            self.dialog = None;
+            match (result.map_err(anyhow::Error::msg)?, &mut self.page) {
+                (Some(FileDialogResult::Selected(path)), Page::Review(draft)) => {
+                    draft.select(kind, &path)?;
+                }
+                (Some(FileDialogResult::Cancelled), _) => {}
+                _ => bail!("The file selector did not return a file."),
+            }
+            return Ok(true);
+        }
+        let count = self.children.len();
+        let mut failed = false;
+        self.children.retain(|_, child| match child.try_wait() {
+            Ok(None) => true,
+            result => {
+                failed |= !matches!(result, Ok(Some(status)) if status.success());
+                false
+            }
+        });
+        if self.children.len() == count {
+            return Ok(false);
+        }
+        // Never replace the selected record behind a confirmation.
+        if matches!(self.page, Page::Library) {
+            self.reload()?;
+            self.error = failed;
+            self.notice = if failed {
+                "Could not start the app, or it closed unexpectedly. Check the selected version."
+            } else {
+                "App closed."
+            }
+            .into();
+        }
+        Ok(true)
+    }
+
+    fn fault(&mut self, error: &anyhow::Error) {
+        self.error = true;
+        // Never put untrusted strings or full local paths in window titles.
+        self.notice = format!("{error}")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(230)
+            .collect();
+    }
+}
+
+type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
+struct Gesture {
+    generation: u64,
+    scene: Scene,
+    events: Vec<HostEvent>,
+}
+struct Sink(mpsc::SyncSender<Gesture>);
+
+impl UiEventSink for Sink {
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        if events
+            .first()
+            .is_some_and(|event| event.event_type == "click")
+        {
+            self.0
+                .try_send(Gesture {
+                    generation,
+                    scene: origin.clone(),
+                    events,
+                })
+                .map_err(|_| "The application manager is busy or closed.")?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_events(
+        &self,
+        _: u64,
+        _: Vec<HostEvent>,
+        _: Option<mpsc::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        Err("Only trusted window input can control the application manager.".into())
+    }
+}
+
+fn serve(
+    mut manager: Manager,
+    shared: Shared,
+    rx: mpsc::Receiver<Gesture>,
+    wake: async_channel::Sender<()>,
+) -> Result<()> {
+    let mut generation = 0u64;
+    loop {
+        let (scene, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+        generation = generation.checked_add(1).context("Too many updates.")?;
+        publish_ui_host_state(&shared, &scene, generation, |_| {});
+        let _ = wake.try_send(());
+        loop {
+            let message = if manager.dialog.is_some() || !manager.children.is_empty() {
+                let wait = if manager.dialog.is_some() { 50 } else { 500 };
+                match rx.recv_timeout(Duration::from_millis(wait)) {
+                    Ok(input) => Some(input),
+                    Err(mpsc::RecvTimeoutError::Timeout) => match manager.poll() {
+                        Ok(false) => continue,
+                        Ok(true) => break,
+                        Err(error) => {
+                            manager.fault(&error);
+                            break;
+                        }
+                    },
+                    Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                }
+            } else {
+                rx.recv().ok()
+            };
+            let Some(input) = message else { return Ok(()) };
+            if input.generation != generation
+                || !input.scene.same_snapshot(&scene)
+                || !matches_visible_click(&shared.0.lock(), &scene, generation, &input.events)
+            {
+                continue;
+            }
+            let Some(action) = actions.get(&input.events[0].target_node_id) else {
+                continue;
+            };
+            if let Err(error) = manager.act(*action) {
+                manager.fault(&error);
+            }
+            break;
+        }
+    }
+}
+
+pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) -> Result<()> {
+    super::ensure_profile(&root)?;
+    let _lease = Lease::acquire(&root.join("app-manager.lock"))
+        .context("Close the other application manager for this profile.")?;
+    let manager = Manager::new(root, package, key)?;
+    let host = UiHostState {
+        started_at: Some(Instant::now()),
+        ..Default::default()
+    };
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let (wake, channel) = async_channel::bounded(1);
+    let (sink, input) = mpsc::sync_channel(8);
+    let worker = std::thread::Builder::new()
+        .name("app-manager".into())
+        .spawn({
+            let shared = shared.clone();
+            move || serve(manager, shared, input, wake)
+        })?;
+    let result = RuneUiBackend::for_application(DESKTOP_ID).run_window(
+        UiWindowSpec {
+            title: "Manage apps — Cavetto".into(),
+            width_px: 820.,
+            height_px: 680.,
+            status_bar_dark: true,
+        },
+        shared,
+        Arc::new(Sink(sink)),
+        channel,
+    );
+    worker
+        .join()
+        .map_err(|_| anyhow::anyhow!("Application manager stopped unexpectedly."))??;
+    result.map_err(anyhow::Error::msg)
+}
