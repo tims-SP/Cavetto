@@ -30,7 +30,7 @@ export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
 npm run dev
 ~~~
 
-在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。保留 pkg 中的 cavetto_rune_web_host.js、cavetto_rune_web_host_bg.wasm、cavetto_spidermonkey.wasm、Inter-Regular.ttf、Inter-Medium.ttf、Inter-SemiBold.ttf、Inter-LICENSE.txt 以及该版本 wasm-bindgen 引用的完整 snippets 目录。启动器预检宿主和固定资源路径。若浏览器提示缺少动态模块，请重新解压同一版本的完整工具包。
+在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。保留 pkg 中的 cavetto_rune_web_host.js、cavetto_rune_web_host_bg.wasm、cavetto_spidermonkey.wasm、Inter-Regular.ttf、Inter-Medium.ttf、Inter-SemiBold.ttf、Inter-LICENSE.txt 以及该版本 wasm-bindgen 引用的完整 snippets 目录。启动器预检宿主、WASM 文件头、字体和绑定模块引用的本地脚本。若提示资源缺失或版本不一致，请重新解压同一版本的完整工具包。
 
 ~~~sh
 npm run dev -- --web
