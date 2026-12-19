@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise native GPUI clipping, X11 input and concurrent animated roots on an isolated Xvfb."""
+"""Exercise native Rune clipping, X11 input and concurrent animated roots on an isolated Xvfb."""
 import argparse
 import csv
 from datetime import datetime, timezone
@@ -15,11 +15,11 @@ ROOT = Path(__file__).resolve().parents[2]
 MODES = ("plain", "effects", "overlay")
 CASES = [(count, mode) for count in (1, 4) for mode in MODES]
 SOURCES = (
-    "tools/patch_zed_compositor.py",
     "tools/bench/run_surface_effects.py",
-    "crates/cavetto-gpui-host-renderer/src/renderer.rs",
-    "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-    "crates/cavetto-gpui-host-renderer/examples/surface_effects.rs",
+    "crates/cavetto-rune-host-renderer/src/renderer.rs",
+    "crates/cavetto-rune-host-renderer/src/harness/benchmark.rs",
+    "crates/cavetto-rune-host-renderer/src/lib.rs",
+    "crates/cavetto-rune-host-renderer/examples/surface_effects.rs",
 )
 
 
@@ -33,7 +33,8 @@ def digest(path):
 
 
 def wait_for(host, path):
-    deadline = time.monotonic() + 15
+    # Software Vulkan may build shaders before a window has a frame.
+    deadline = time.monotonic() + (120 if path.suffix == ".ready" else 15)
     while not path.exists():
         require(host.poll() is None and time.monotonic() < deadline, f"missing {path.suffix}")
         time.sleep(.01)
@@ -42,7 +43,7 @@ def wait_for(host, path):
 def focus_window(host):
     window, = subprocess.check_output(
         ["xdotool", "search", "--sync", "--all", "--onlyvisible", "--pid", str(host.pid),
-         "--name", "^Cavetto Surface Effects$"], text=True, timeout=15
+         "--name", "^Cavetto Surface Effects$"], text=True, timeout=120
     ).splitlines()
     subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=10)
     return window
@@ -80,7 +81,11 @@ def sample_window(host, output):
 
 def validate_probe(mode, points, events):
     expected = []
-    require(len(points) == 64, "incomplete readback")
+    roles = {"blue", "clipped", "old", "edge", "overlay", "red", "seam", "control"}
+    expected_probes = {(root, shifted, role) for root in range(4) for shifted in (False, True) for role in roles}
+    actual = {(p["root"], p["shifted"], p["role"]) for p in points}
+    require(mode in MODES and len(points) == 64 and actual == expected_probes, "incomplete readback")
+    controls = {(p["root"], p["shifted"]): p["rgb"][0] for p in points if p["role"] == "control"}
     for p in points:
         role = p["role"]
         r, g, b = p["rgb"]
@@ -93,8 +98,16 @@ def validate_probe(mode, points, events):
             ok = abs(r - intensity) <= 5 and max(g, b) <= 5
         elif role == "seam" and mode != "plain":
             ok = min(r, b) > 25 and abs(r + b - 128) <= 5 and g <= 5
-        elif role == "overlay" and mode == "overlay":
-            ok = r >= 6 and abs(r + b - 128) <= 5 and g <= 5
+        elif role in ("control", "overlay") and mode != "plain":
+            # Both probes sit 10 px from the seam. With sigma=6 the control
+            # still carries red. The backdrop must produce a second, larger
+            # spread, independently on every root before and after the edit.
+            ref = controls[p["root"], p["shifted"]]
+            if role == "overlay" and mode == "overlay":
+                ok = 6 <= r - ref <= 20
+            else:
+                ok = 2 <= r <= 10 and abs(r - ref) <= 2
+            ok = ok and abs(r + b - 128) <= 5 and g <= 5
         else:
             ok = abs(b - intensity) <= 5 and max(r, g) <= 5
         require(ok, f"{mode} pixel mismatch {p}")
@@ -102,7 +115,7 @@ def validate_probe(mode, points, events):
             expected.append((p["shifted"], p["root"], 4, "click", p["x"], p["y"]))
     routed = [(e["shifted"], e["root"], e["node"], e["kind"], *map(round, e["point"]))
               for e in events]
-    require(routed == expected, f"{mode} hit mismatch, expected {expected}, got {routed}")
+    require(len(routed) == 22 and routed == expected, f"{mode} hit mismatch, expected {expected}, got {routed}")
 
 
 def run(binary, count, mode, frames, focus=True):
@@ -113,10 +126,10 @@ def run(binary, count, mode, frames, focus=True):
                 if frames and focus:
                     focus_window(host)
                 points = sample_window(host, output) if not frames else None
-                deadline = time.monotonic() + 60
+                deadline = time.monotonic() + (120 if frames else 60)
                 hwm = 0
                 while host.poll() is None:
-                    require(time.monotonic() < deadline, "timed out waiting for GPUI")
+                    require(time.monotonic() < deadline, "timed out waiting for Rune")
                     try:
                         status = Path(f"/proc/{host.pid}/status").read_text()
                     except (FileNotFoundError, ProcessLookupError):
@@ -130,7 +143,7 @@ def run(binary, count, mode, frames, focus=True):
                 if host.poll() is None:
                     host.kill()
         data = json.loads(output.read_text())
-    require(data["backend"] == 1, "expected WGPU telemetry")
+    require(data["backend"] == "rune", "expected native Rune draw evidence")
     if frames:
         require(hwm > 0 and len(data["frames"]) == frames, "incomplete sample")
         return data["frames"], hwm
@@ -142,22 +155,20 @@ def validate_frames(rows, count, mode):
     widths = list(zip(*(row["meter_widths"] for row in rows), strict=True))
     require(len(widths) == count and len(set(widths)) == count, "lost or mirrored root motion")
     require(all(len(set(series)) >= 8 for series in widths), "starved motion")
-    for before, after in zip(rows, rows[1:]):
-        dt = after["telemetry_frame"] - before["telemetry_frame"]
-        layers = count * (2 if mode == "overlay" else 1)
-        require(dt > 0 and after["frame_encode_ms"] > 0, "missing WGPU sample")
-        require(after["layers"] - before["layers"] == dt * layers, "unexpected layers")
-        passes = after["blur_passes"] - before["blur_passes"]
-        backdrops = after["backdrops"] - before["backdrops"]
-        if mode == "plain":
-            require(passes == 0 and backdrops == 0, "unexpected effects")
-        else:
-            require(passes >= 2 * dt * layers and backdrops >= dt * layers, "missing effects")
+    previous = 0
+    for row in rows:
+        require(row["frame_seq"] > previous and row["paint_interval_us"] > 0, "missing Rune draw")
+        require(row["through_paint_us"] >= row["tree_us"] >= 0, "invalid draw timing")
+        # Rune elements() reports inherited content blur. Every card and
+        # its blue child have effective blur. Backdrop is local to the sheet.
+        require(row["content_blur_nodes"] == (0 if mode == "plain" else 2 * count), "content blur mismatch")
+        require(row["backdrop_blur_nodes"] == (count if mode == "overlay" else 0), "backdrop blur mismatch")
+        previous = row["frame_seq"]
 
 
 def summary(rows):
     result = {}
-    for key in ("paint_interval_us", "through_paint_us", "frame_encode_ms", "pool_bytes"):
+    for key in ("paint_interval_us", "through_paint_us", "tree_us"):
         values = sorted(row[key] for row in rows)
         result[key] = {f"p{q}": values[round((len(values) - 1) * q / 100)] for q in (50, 95, 100)}
     result["samples"] = len(rows)
@@ -167,17 +178,20 @@ def summary(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/examples/surface_effects")
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/bench-release/examples/surface_effects")
     parser.add_argument("--display", required=True, help="Record windowing environment and driver")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, default=ROOT / "benchmarks/results/rune-surface-effects")
     parser.add_argument("--background", action="store_true", help="Leave timing windows unfocused")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--frames", type=int, default=50)
     parser.add_argument("--warmup", type=int, default=10)
     args = parser.parse_args()
+    if args.out.exists() and any(args.out.iterdir()):
+        parser.error("Use a new empty evidence directory")
     require(args.rounds >= 1 and args.frames >= 15 and args.warmup >= 2, "invalid sample count")
     args.out.mkdir(exist_ok=True, parents=True)
     report = {
+        "schema": "cavetto-surface-effects/v2",
         "utc": datetime.now(timezone.utc).isoformat(),
         "base": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "display": args.display, "system": platform.platform(),
@@ -185,7 +199,7 @@ def main():
         if Path("/sys/fs/cgroup/cpu.max").exists() else None,
         "profile": args.binary.parent.parent.name, "binary_sha256": digest(args.binary),
         "sources": {name: digest(ROOT / name) for name in SOURCES},
-        "focused": not args.background, "backend": 1, "t4_gpu_present_latency_ms": None,
+        "focused": not args.background, "backend": "rune", "t4_gpu_present_latency_ms": None,
         "rounds": args.rounds, "warmup": args.warmup, "frames": args.frames, "cases": {},
     }
     probes = {mode: run(args.binary, 4, mode, 0) for mode in MODES}
@@ -206,6 +220,8 @@ def main():
         writer = csv.DictWriter(out, fieldnames=all_rows[0].keys(), lineterminator="\n")
         writer.writeheader()
         writer.writerows(all_rows)
+    report["frames_sha256"] = digest(args.out / "frames.csv")
+    report["probes_sha256"] = digest(args.out / "probes.json")
     (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["cases"], indent=2))
 

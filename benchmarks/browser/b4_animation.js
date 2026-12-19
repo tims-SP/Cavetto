@@ -78,6 +78,10 @@ function setupScene(nodeCount = 64) {
   }
   heroA = animNodes[0];
   heroB = animNodes[Math.max(1, nodeCount - 2)];
+  if (heroA && heroB) {
+    setAttr(heroA, "sharedId", "b4-shared");
+    setAttr(heroB, "sharedId", "b4-shared");
+  }
   flush();
 }
 

@@ -94,6 +94,9 @@ pub fn run_window(
     initial: Scene,
     mut next: impl FnMut(Draw<'_>) -> Result<Option<Scene>, String> + 'static,
 ) -> Result<(), String> {
+    // Rune's normal desktop quit uses _exit(0), which would hide a workload
+    // failure stored below as well as skip the benchmark's resource teardown.
+    rune::orderly_exit();
     let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
     publish_ui_host_state(&shared, &initial, GENERATION, |_| {});
     let events = Arc::new(Events::default());
