@@ -721,6 +721,37 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: pkg/loose\.js"):
                 docs_catalog.validate_architecture_policy(root, catalog)
 
+    def test_unreachable_wasm_bindgen_module_requires_a_pinned_imported_sibling(self):
+        import hashlib
+        from unittest.mock import patch
+        from tools import architecture_check as arch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sibling = Path("snippets/rune-0123456789abcdef/src/platform/web/bridge.js")
+            worker = sibling.with_name("wasm_worker.js")
+            (root / worker.parent).mkdir(parents=True)
+            (root / sibling).write_bytes(b"export {}")
+            data = b"export const foo = 1"
+            (root / worker).write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            key = "rune/src/platform/web/wasm_worker.js"
+            self.assertIn(key, arch.RUNE_UNUSED_MODULES)
+            revision = arch.RUNE_UNUSED_REVISION
+            matches = arch.generated_module
+            with patch.dict(arch.RUNE_UNUSED_MODULES, {key: digest}):
+                self.assertTrue(matches(root, worker, {sibling}, revision))
+                self.assertFalse(matches(root, worker, set(), revision))
+                self.assertFalse(matches(root, worker, {sibling}, "0" * 40))
+                self.assertFalse(matches(root, worker, {Path("snippets/rune-fedcba9876543210/bridge.js")}, revision))
+                for forged in ("rune-malformed", "rune-extra-0123456789abcdef", "rune-image-0123456789abcdef"):
+                    path = Path("snippets", forged, *worker.parts[2:])
+                    (root / path.parent).mkdir(parents=True)
+                    (root / path).write_bytes(data)
+                    self.assertFalse(matches(root, path, {path.with_name("bridge.js")}, revision))
+                (root / worker).write_bytes(data + b"; alert(1)")
+                self.assertFalse(matches(root, worker, {sibling}, revision))
+
     def test_arch_policy_rejects_js_public_entry_bypass(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)

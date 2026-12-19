@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import fnmatch
+import hashlib
 import json
 import re
 import tomllib
@@ -558,8 +559,37 @@ def _owning_unit(rel_file: str, units_by_dir: dict[str, dict]) -> dict | None:
     return best
 
 
+# wasm-bindgen also emits modules for Rust features removed by dead-code
+# elimination. These are the exact bytes in the corresponding upstream crates.
+# Unreachable files are never added to the package's import graph.
+RUNE_UNUSED_REVISION = "dbc123fea7ed079d32b496bfdcfea5623bf8735a"
+RUNE_UNUSED_MODULES = {
+    "rune/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "rune-image/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "rune-image/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "rune-text-fonts/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+}
+
+
+def generated_module(root: Path, relative: Path, imported: set[Path], revision: str) -> bool:
+    """Admit linked modules and verified siblings of this exact binding only."""
+    if relative in imported:
+        return True
+    if (revision != RUNE_UNUSED_REVISION or len(relative.parts) < 3 or relative.parts[0] != "snippets"
+            or not any(path.parts[:2] == relative.parts[:2] for path in imported)):
+        return False
+    crate, separator, suffix = relative.parts[1].rpartition("-")
+    if not separator or not re.fullmatch("[0-9a-f]{16}", suffix):
+        return False
+    digest = RUNE_UNUSED_MODULES.get("/".join((crate, *relative.parts[2:])))
+    if not digest or any((root / path).is_symlink() for path in (*relative.parents, relative)):
+        return False
+    path = root / relative
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
 def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir: dict[str, dict],
-                        policy: dict) -> None:
+                        policy: dict, revision: str) -> None:
     js_by_dir = {u["dir"]: u for u in js_units}
     js_by_pkg = {u["name"]: u for u in js_units}
     js_by_dir_sorted = dict(sorted(js_by_dir.items(), key=lambda kv: -len(kv[0])))
@@ -592,7 +622,8 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
                 if rel.startswith("pkg/snippets/"):
                     if generated_snippets is None:
                         generated_snippets = snippets(repo_root / "pkg")
-                    if path.relative_to(repo_root / "pkg") in generated_snippets:
+                    if generated_module(repo_root / "pkg", path.relative_to(repo_root / "pkg"),
+                                        generated_snippets, revision):
                         continue
                 if any(rel == e["prefix"] or (e["prefix"].endswith("/") and rel.startswith(e["prefix"])) for e in exempt):
                     # Allowed non-unit JS: if the file belongs to another (Rust) unit
@@ -1023,7 +1054,7 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
     if undeclared_js:
         raise ValueError(f"JS/TS package.json present but not declared in js_unit_dirs: {undeclared_js}")
 
-    _collect_js_imports(repo_root, js_units, units_by_dir, policy)
+    _collect_js_imports(repo_root, js_units, units_by_dir, policy, revision)
 
     # Resolve Rust edges and feature sets per (profile, mode)
     _resolve_active_edges(rust_units_by_pkg, "default")
