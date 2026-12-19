@@ -254,6 +254,7 @@ impl Workspace {
             || self.dashboard.section != Section::Apps
             || event.event_type != "click"
             || event.phase != cavetto_scene_mutation::contract::EventPhase::Target
+            || event.origin_node_id.is_some()
             || self.scene.find_by_public_id(&button) != Some(event.target_node_id)
             || actual.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
             || actual.attrs.get("id").and_then(Value::as_str) != Some(button.as_str())

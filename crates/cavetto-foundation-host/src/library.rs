@@ -71,7 +71,12 @@ impl Workspace {
             .node(first.target_node_id)
             .and_then(|node| node.attrs.get("id"))
             .and_then(serde_json::Value::as_str);
-        if owner != FILES || first.event_type != "click" || actual != Some(expected) {
+        if owner != FILES
+            || first.event_type != "click"
+            || first.phase != cavetto_scene_mutation::contract::EventPhase::Target
+            || first.origin_node_id.is_some()
+            || actual != Some(expected)
+        {
             return Err("operation denied for this provider or task state".into());
         }
         Ok(())

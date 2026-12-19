@@ -18,6 +18,7 @@ fn click(app: &Workspace, id: &str) -> Result<HostEvent, String> {
         event_id: scene.revision(),
         event_type: "click".into(),
         target_node_id: node,
+        origin_node_id: None,
         public_id: Some(id.into()),
         window_id: "headless".into(),
         scene_revision: scene.revision(),

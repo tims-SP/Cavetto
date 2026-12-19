@@ -1128,15 +1128,13 @@ impl Workspace {
         let revision = runtime.scene(target)?.revision();
         let mut local = events.to_vec();
         for event in &mut local {
-            if event.scene_revision != expected_rev
-                || (event.target_node_id >> 32) as usize != owner
-                || !self
-                    .scene
-                    .has_listener(event.target_node_id, &event.event_type)
+            if (event.target_node_id >> 32) as usize != owner
+                || !self.scene.accepts_host_event(event)
             {
                 return Err("stale or mixed surface input".into());
             }
             event.target_node_id &= u64::from(u32::MAX);
+            event.origin_node_id = event.origin_node_id.map(|id| id & u64::from(u32::MAX));
             event.scene_revision = revision;
         }
         runtime.dispatch(target, &local)?;

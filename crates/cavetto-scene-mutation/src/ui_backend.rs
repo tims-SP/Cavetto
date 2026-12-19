@@ -337,6 +337,9 @@ pub fn build_dispatch_chain(
     let mut is_target = true;
 
     while let Some(nid) = cursor {
+        if !scene.same_surface(target_node_id, nid) {
+            break;
+        }
         if let Some(node) = scene.node(nid) {
             if node.listeners.get(event_type).is_some_and(|r| r.enabled) {
                 *event_seq += 1;
@@ -345,6 +348,7 @@ pub fn build_dispatch_chain(
                     event_id: *event_seq,
                     event_type: event_type.to_string(),
                     target_node_id: nid,
+                    origin_node_id: (!is_target).then_some(target_node_id),
                     public_id: pub_id,
                     window_id: window_id.to_string(),
                     scene_revision: scene.revision(),

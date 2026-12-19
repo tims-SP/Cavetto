@@ -1532,6 +1532,10 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     }
     let event = gesture(&app, "apps-launch-0", launch(0));
     assert!(app.apps_visible());
+    let mut forged = event.clone();
+    forged.origin_node_id = Some(gesture(&app, "apps-manage", manage.clone()).target_node_id);
+    assert!(app.dispatch(&mut runtime, &[forged]).is_err());
+    assert!(app.take_desktop_request().is_none());
     let mut delegated = event.clone();
     delegated.phase = cavetto_scene_mutation::contract::EventPhase::Bubble;
     assert!(app.dispatch(&mut runtime, &[delegated]).is_err());

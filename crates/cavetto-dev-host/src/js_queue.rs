@@ -210,6 +210,7 @@ mod tests {
                 event_id: epoch,
                 event_type: "drag".into(),
                 target_node_id: target,
+                origin_node_id: None,
                 public_id: None,
                 window_id: "main".into(),
                 scene_revision: 3,

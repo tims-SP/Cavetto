@@ -821,6 +821,54 @@ impl Scene {
             .is_some_and(|reg| reg.enabled)
     }
 
+    /// Only composition assigns the high bits of a node id to an owner.
+    /// A standalone application's ids do not carry that convention.
+    fn same_surface(&self, first: u64, second: u64) -> bool {
+        self.mounted_motion().is_empty() || first >> 32 == second >> 32
+    }
+
+    /// Is a *logical* input target attached and enabled, with the listener
+    /// on its active path? A layout or hit test is a separate requirement.
+    pub fn input_path(&self, target: u64, listener: u64) -> bool {
+        if !self.same_surface(target, listener) {
+            return false;
+        }
+        let mut cursor = Some(target);
+        let mut found = false;
+        while let Some(id) = cursor {
+            let Some(node) = self.node(id) else { return false };
+            if ["hidden", "disabled"].iter().any(|name| {
+                node.attrs.get(*name).is_some_and(|v| v == true || v == "true")
+            }) || node.attrs.get("display").is_some_and(|v| v == "none")
+                || node.attrs.get("open").is_some_and(|v| v == false)
+            {
+                return false;
+            }
+            found |= id == listener;
+            if self.root_id() == Some(id) {
+                return found;
+            }
+            cursor = node.parent;
+        }
+        false
+    }
+
+    /// Validate at the final owner before serializing a host callback.
+    /// Older packets without origin metadata retain their listener semantics.
+    pub fn accepts_host_event(&self, event: &contract::HostEvent) -> bool {
+        event.scene_revision == self.revision()
+            && self.has_listener(event.target_node_id, &event.event_type)
+            && event.public_id.as_ref().is_none_or(|public_id| {
+                self.node(event.target_node_id)
+                    .and_then(|node| contract::extract_public_id(&node.attrs))
+                    .as_ref() == Some(public_id)
+            })
+            && event.origin_node_id.is_none_or(|origin| {
+                event.phase == contract::EventPhase::Bubble && origin != event.target_node_id
+            })
+            && self.input_path(event.origin_node_id.unwrap_or(event.target_node_id), event.target_node_id)
+    }
+
     pub fn text_content(&self, id: u64) -> String {
         let Some(node) = self.data.nodes.get(&id) else {
             return String::new();

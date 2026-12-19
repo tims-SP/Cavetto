@@ -30,7 +30,10 @@
 
 - **类型化属性投影**：布局（flex/direction/gap/padding/align/justify/overflow/clip，逻辑像素显式解析）、视觉（background/color/border/radius/opacity/fontSize/fontWeight/textAlign/lineHeight/fit）、语义（`role/name/label/disabled/hidden/selected/checked/expanded/value`）。详细枚举与坐标模型以 [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) 与 [`element.schema.json`](../../schemas/gcp/0.1/element.schema.json) 为准。
 - **单向受控值流**：状态变更走 `框架 → Mutation 批次 → Scene → Host Renderer`；用户输入走 `Rune 命中测试 → HostEvent → JS 事件回调 → 框架状态 → 新 Mutation 批次`。**禁止把直接篡改 Scene 节点值当作真实用户输入**。
-- **文本事件序号**由宿主分配。调试接口对输入目标调用 [`next_input_epoch`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::next_input_epoch)，在当前值上递增。冒泡祖先和非文本事件不附加该序号。
+- **监听目标与冒泡**通过 [`build_dispatch_chain`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::build_dispatch_chain) 构造。`target_node_id` 与 `public_id` 标识当前监听节点。冒泡时可选字段 `origin_node_id` 标识原始节点。原始节点可以没有直接监听器。[事件入口](../../shared/scene.js#dispatchHostEvent) 将原始节点传给 `target`，将监听节点传给 `currentTarget`。目标、祖先和监听器必须仍在同一挂载根的有效路径上。跨 Surface、过期、已禁用、隐藏和解绑的调用均不得触发回调。旧数据省略原始节点时，可沿用同一派发链中已解析的直接目标，缺失时只知道监听节点。
+- **授权边界**由宿主验证。冒泡来源仅用于事件委托。受控桌面操作和文件选择要求宿主在当前工作区核对直接目标、事件类型和实际按钮。冒泡、应用消息或调试器提供的字符串均不能替代用户授权。
+- **逻辑调用**经桌面和 Web 共用的 [`resolve`](../../crates/cavetto-dev-host/src/framework_events.rs::resolve) 查找唯一目标并构造 `framework.invoke` 派发链。缺少有效监听器时返回明确错误。此路径不验证屏幕命中，不能充当真实窗口输入的验收证据。
+- **文本事件序号**由宿主分配。调试接口仅对文本目标用 [`next_input_epoch`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::next_input_epoch) 递增序号。真实编辑队列可在完整链上携带源字段的序号，以便复核排队期间的绑定。只有直接输入目标能向自身的受控值回写确认。
 - **监听器与闭包边界**：JS 侧持有回调闭包，Rust 不序列化或持有 JS 函数指针。反桥通过明确定义的 JS 入口按 `node_id` + `generation` 派发，派发前校验监听器是否仍有效。
 
 ---

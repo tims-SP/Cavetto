@@ -314,6 +314,7 @@ fn make_bench_event(case_name: &str, seq: u64, rev: u64) -> HostEvent {
         event_id: 960_000 + seq,
         event_type: "__cavetto_bench_step".to_string(),
         target_node_id: 0,
+        origin_node_id: None,
         public_id: None,
         window_id: "main".to_string(),
         scene_revision: rev,

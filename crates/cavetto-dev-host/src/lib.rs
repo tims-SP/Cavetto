@@ -8,7 +8,7 @@ use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, RuntimeServices, SessionState,
 };
 use cavetto_capability_gateway::default_host_backend;
-use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
+use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 pub use cavetto_scene_mutation::ui_backend::{
     publish_ui_host_state as publish, usable_reader, usable_workspace, UiBackendHost,
     UiDispatchResult as HostDispatchResult, UiEventSink, UiHostState as SharedHostState,
@@ -28,6 +28,7 @@ pub mod control;
 #[cfg(feature = "bundled-desktop")]
 mod bundled;
 pub mod desktop;
+pub mod framework_events;
 mod js_queue;
 pub use js_queue::JsQueue;
 
@@ -528,74 +529,18 @@ impl HostDriver for LiveBridge {
             (g.scene.clone(), g.generation, g.frame_seq, g.scene.revision(), seq, mono)
         };
 
-        let mut matches: Vec<u64> = scene
-            .nodes()
-            .iter()
-            .filter_map(|(&id, node)| {
-                let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
-                if pub_id.as_deref() == Some(target_id) {
-                    Some(id)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if matches.is_empty() {
-            return Err(format!("NODE_NOT_FOUND: id='{target_id}'"));
-        }
-        if matches.len() > 1 {
-            return Err(format!(
-                "AMBIGUOUS_LOCATOR: {} nodes match public id '{target_id}'",
-                matches.len()
-            ));
-        }
-        let nid = matches.remove(0);
-
-        let ev_type = match action {
-            "click" => "click",
-            "input" | "type" => "input",
-            "toggle" | "change" => "change",
-            "dismiss" => "dismiss",
-            other => return Err(format!("INVALID_ARGUMENT: unsupported framework.invoke action '{other}'")),
-        };
-
-        let mut chain = Vec::new();
-        let mut cursor = Some(nid);
-        let mut is_target = true;
-        while let Some(cur) = cursor {
-            if let Some(node) = scene.node(cur) {
-                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || is_target {
-                    chain.push(HostEvent {
-                        event_id: seq,
-                        event_type: ev_type.to_string(),
-                        target_node_id: cur,
-                        public_id: cavetto_scene_mutation::contract::extract_public_id(&node.attrs),
-                        window_id: "main".to_string(),
-                        scene_revision: rev_before,
-                        frame_id: Some(format!("frame-{frame_before}")),
-                        phase: if is_target { EventPhase::Target } else { EventPhase::Bubble },
-                        point: None,
-                        key: None,
-                        modifiers: None,
-                        text: value.and_then(|v| v.as_str().map(str::to_string)),
-                        value: value.cloned(),
-                        checked: value.and_then(|v| v.as_bool()),
-                        input_epoch: (is_target && ev_type == "input")
-                            .then(|| cavetto_scene_mutation::ui_backend::next_input_epoch(&scene, cur))
-                            .transpose()?,
-                        scroll_delta: None,
-                        scroll_offset: None,
-                        pointer_capture: false,
-                        sequence: seq,
-                        timestamp_monotonic_ns: monotonic_ns,
-                    });
-                }
-                cursor = node.parent;
-            } else {
-                cursor = None;
-            }
-            is_target = false;
-        }
+        let (nid, chain) = framework_events::resolve(
+            &scene,
+            target_id,
+            action,
+            value,
+            framework_events::Stamp {
+                window: "main",
+                frame: frame_before,
+                sequence: seq,
+                monotonic_ns,
+            },
+        )?;
 
         let (reply_tx, reply_rx) = mpsc::channel();
         self.js_tx

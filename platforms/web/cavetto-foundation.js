@@ -1769,10 +1769,14 @@ export async function foundation(boot, open, wake, validate, request) {
       throw Error("Inactive surface");
     }
     const local = events.map(event => {
-      if (event.scene_revision !== revision || Math.floor(event.target_node_id / NAMESPACE) !== owner) {
+      const origin = event.origin_node_id;
+      if (event.scene_revision !== revision || !Number.isSafeInteger(event.target_node_id) ||
+          Math.floor(event.target_node_id / NAMESPACE) !== owner ||
+          (origin != null && (!Number.isSafeInteger(origin) || Math.floor(origin / NAMESPACE) !== owner))) {
         throw Error("Stale or mixed surface input");
       }
-      return {...event, target_node_id:event.target_node_id % NAMESPACE, scene_revision:vms[owner].revision};
+      return {...event, target_node_id:event.target_node_id % NAMESPACE,
+        origin_node_id:origin == null ? undefined : origin % NAMESPACE, scene_revision:vms[owner].revision};
     });
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
@@ -1780,6 +1784,13 @@ export async function foundation(boot, open, wake, validate, request) {
     if (owner === 0 && action?.action === "switch_skin") {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
       return publish(layout);
+    }
+    if (action?.action === "import_files") {
+      const first = events[0];
+      if (owner !== 3 || first.phase !== "target" || first.origin_node_id != null ||
+          first.event_type !== "click" || first.public_id !== "files-import") {
+        throw Error("File selection requires the Import button");
+      }
     }
     if (action) await apply(owner, action);
     return publish();

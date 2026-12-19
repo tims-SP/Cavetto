@@ -754,7 +754,12 @@ pub struct GcpElement {
 pub struct HostEvent {
     pub event_id: u64,
     pub event_type: String,
+    /// Registered listener. For a bubbling event this may be an ancestor.
     pub target_node_id: u64,
+    /// Original node inside the same mounted root. Metadata for JS delegation
+    /// only. Never use this field to grant host authority or user activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_node_id: Option<u64>,
     pub public_id: Option<String>,
     pub window_id: String,
     pub scene_revision: u64,

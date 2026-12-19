@@ -63,6 +63,7 @@ fn click(id: u64, revision: u64) -> HostEvent {
         event_id: 1,
         event_type: "click".into(),
         target_node_id: id,
+        origin_node_id: None,
         public_id: Some("theme-toggle-btn".into()),
         window_id: "headless".into(),
         scene_revision: revision,

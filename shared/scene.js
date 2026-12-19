@@ -368,41 +368,71 @@ function acceptInput(node,ev){
   setAttr(node,"inputEpoch",epoch);
   return true;
 }
+// Numeric ids identify listener registrations. A bubble can originate on a
+// descendant without a handler of its own. Recheck the live path because a
+// preceding callback may have detached a node or removed a registration.
+function activePath(target,current){
+  let found=false;
+  for(let node=target;node;node=node.parent){
+    const attrs=node.attrs;
+    if(attrs?.disabled===true||attrs?.disabled==="true"||
+       attrs?.hidden===true||attrs?.hidden==="true"||attrs?.display==="none"||attrs?.open===false)return false;
+    if(node===current)found=true;
+    if(node===root)return found;
+  }
+  return false;
+}
 export function dispatchHostEvent(payload){
   const list=Array.isArray(payload)?payload:[payload];
-  let stopped=false;
+  let stopped=false,lastTarget=null,lastType="",invoked=false;
   for(const ev of list){
-    if(stopped||!ev)break;
+    if(!ev)continue;
     const evType=ev.eventType??ev.event_type??ev.type??"click";
     if(evType==="__cavetto_matched_init"&&typeof globalThis.__cavettoMatchedInit==="function"){
       globalThis.__cavettoMatchedInit();
+      invoked=true;
       continue;
     }
     if(evType==="__cavetto_matched_step"&&typeof globalThis.__cavettoMatchedStep==="function"){
       globalThis.__cavettoMatchedStep(ev.sequence??ev.value??1);
+      invoked=true;
       continue;
     }
     if(evType==="__cavetto_bench_step"&&typeof globalThis.__cavettoBenchStep==="function"){
       globalThis.__cavettoBenchStep(ev.text??"",ev.sequence??0);
+      invoked=true;
       continue;
     }
     const targetId=ev.targetNodeId??ev.target_node_id;
     const publicId=ev.publicId??ev.public_id;
     const node=targetId!=null?findByNumericId(targetId):(publicId?findById(root,publicId):null);
     if(!node)continue;
+    const origin=ev.originNodeId??ev.origin_node_id;
+    if(origin!=null&&(ev.phase!=="bubble"||origin===node.id))continue;
+    const legacyBubble=origin==null&&ev.phase==="bubble"&&lastType===evType&&lastTarget;
+    const target=origin==null?(legacyBubble||node):findByNumericId(origin);
+    if(ev.phase!=="bubble"||lastTarget!==target||lastType!==evType)stopped=false;
+    lastTarget=target;
+    lastType=evType;
+    if(stopped||!activePath(target,node))continue;
+    if(publicId!=null&&publicId!==(node.attrs?.id||node.attrs?.testId||node.attrs?.testid))continue;
     const handlers=node.listeners?.[evType];
     if(!handlers||handlers.size===0)continue;
-    if(evType==="input"&&!acceptInput(node,ev))continue;
+    if(evType==="input"&&!acceptInput(node,ev)){stopped=true;continue;}
     const eventObj={
       ...ev,
       type:evType,
-      target:node,
+      target,
       currentTarget:node,
       stopPropagation(){stopped=true;},
     };
-    for(const cb of [...handlers])cb(eventObj);
+    for(const cb of [...handlers]){
+      if(!handlers.has(cb))continue;
+      cb(eventObj);
+      invoked=true;
+    }
   }
-  return true;
+  return invoked;
 }
 globalThis.__cavettoDispatchEvent=dispatchHostEvent;
 export function dispatchEvent(id,type="click"){

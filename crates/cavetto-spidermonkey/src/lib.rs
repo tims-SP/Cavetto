@@ -151,9 +151,7 @@ impl Bundle {
 
 fn encode_events(scene: &Scene, events: &[HostEvent]) -> Result<String, String> {
     for ev in events {
-        if ev.scene_revision != scene.revision()
-            || !scene.has_listener(ev.target_node_id, &ev.event_type)
-        {
+        if !scene.accepts_host_event(ev) {
             return Err(format!(
                 "stale scene or missing listener for {} on node {} (input {}, committed {})",
                 ev.event_type,

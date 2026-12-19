@@ -64,6 +64,46 @@ for(const kind of ["input","textarea"]){
   flush();
 }
 
+// A delegate receives the logical target and its own currentTarget. New
+// physical actions in the same delivery are independent of stopPropagation.
+{
+  const parent=makeNode("element","column"),child=makeNode("element","button"),other=makeNode("element","label");
+  attach(root,parent);attach(parent,child);attach(root,other);
+  const seen=[];
+  const delegate=event=>seen.push([event.type,event.target,event.currentTarget]);
+  for(const name of ["click","keydown"]){
+    setListener(parent,name,delegate);
+    const event={event_type:name,target_node_id:parent.id,origin_node_id:child.id,phase:"bubble"};
+    assert.equal(dispatchHostEvent(event),true);
+    assert.deepEqual(seen.shift(),[name,child,parent]);
+    assert.equal(dispatchHostEvent({...event,origin_node_id:other.id}),false);
+    setAttr(parent,"open",false);
+    assert.equal(dispatchHostEvent(event),false);
+    setAttr(parent,"open",true);
+    dispatchHostEvent({...event,origin_node_id:99999});
+    dispatchHostEvent({...event,phase:"target"});
+    setAttr(child,"disabled",true);
+    dispatchHostEvent(event);
+    setAttr(child,"disabled",false);
+    setAttr(parent,"hidden",true);
+    dispatchHostEvent(event);
+    setAttr(parent,"hidden",false);
+    assert.equal(seen.length,0);
+  }
+  setListener(child,"click",event=>event.stopPropagation());
+  const direct={target_node_id:child.id,event_type:"click",phase:"target"};
+  const bubble={target_node_id:parent.id,event_type:"click",phase:"bubble",origin_node_id:child.id};
+  dispatchHostEvent([direct,bubble,{target_node_id:parent.id,event_type:"click",phase:"target"}]);
+  assert.deepEqual(seen.shift(),["click",parent,parent]);
+  dispatchHostEvent([direct,{...bubble,origin_node_id:undefined}]);
+  assert.equal(seen.length,0);
+  setListener(child,"keydown",()=>detach(child));
+  dispatchHostEvent([{...direct,event_type:"keydown"},{...bubble,event_type:"keydown"}]);
+  assert.equal(seen.length,0);
+  assert.equal(dispatchHostEvent({target_node_id:other.id,event_type:"click"}),false);
+  detach(parent);detach(other);flush();
+}
+
 // Foundation Web bridge must route every new provider action and expose eight app slots.
 const foundationBridge = fs.readFileSync("platforms/web/cavetto-foundation.js", "utf8");
 if (!foundationBridge.includes('const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];')) {

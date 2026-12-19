@@ -63,6 +63,9 @@ impl Scene {
         let mut cursor = Some(id);
         let mut route = events.iter();
         while let Some(node_id) = cursor {
+            if !self.same_surface(id, node_id) {
+                break;
+            }
             let (Some(before), Some(now)) = (origin.node(node_id), self.node(node_id)) else {
                 return false;
             };
@@ -87,6 +90,7 @@ impl Scene {
                 if !self.same_input_binding(origin, node_id)
                     || event.scene_revision != origin.revision()
                     || event.target_node_id != node_id
+                    || event.origin_node_id.is_some_and(|origin| origin != id || id == node_id)
                     || event.public_id != public
                     || event.event_type != "input"
                     || event.phase != expected_phase

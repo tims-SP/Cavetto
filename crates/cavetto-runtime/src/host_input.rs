@@ -121,6 +121,7 @@ mod tests {
             event_id: 72,
             event_type: "input".into(),
             target_node_id: 12,
+            origin_node_id: None,
             public_id: Some("field".into()),
             window_id: "main".into(),
             scene_revision: 10,
