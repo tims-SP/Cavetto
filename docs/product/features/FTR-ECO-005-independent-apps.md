@@ -1,0 +1,31 @@
+# FTR-ECO-005 — Publish and operate an independently signed application
+
+A developer builds one Solid application outside the Cavetto checkout. A Linux user obtains the signed file and an independently authenticated publisher key. Unlike a [coordinated release](FTR-ECO-004-signed-install.md) of [Foundation applications](../../../apps/foundation/app.tsx), this package has one application identity, its own private storage and a separate update history. The operator can host a controlled loopback registry without holding the publisher's private key.
+
+## Identity and storage
+
+- Bind the lower-case reverse-domain ID, positive integer version, display name, entry point, source digest, build profile and requested capabilities to the exact signed release. Debug builds, unknown grants and mismatched identities must fail before code runs. Only a release with no requests or private application storage is eligible here.
+- The name is a label. Show the ID, full public key fingerprint, capabilities and version separately before a user commits an installation. Obtain the public key independently. Downloading both files from an unverified source cannot authenticate the publisher.
+- The registry verifies against its configured pin on admission. A receiving client verifies the exact downloaded bytes against its own pin. A package, catalog response or developer workspace cannot grant itself trust. A different publisher cannot take over the same ID by uninstalling it.
+- Runtime, developer and registry roots have different owners. No application may use its manifest to name a filesystem path, borrow another application's grants or change the registry. The private application sandbox survives upgrades. A new installation does not inherit runtime permission grants.
+- Retain and delete are separate uninstall choices. Explain what is kept and require an explicit destructive choice. Never remove Cavetto Home. A failed cleanup stays visible for retry. Disabling an app must prevent launch without discarding its state.
+
+## Publication and launch
+
+Keep signing keys and operator credentials outside the SDK project, served data, packaged app and logs. Use separate read and publish credentials. Only configured publisher and ID pairs can enter the controlled registry. Publishing identical content twice must not create a second revision. Changing the bytes of an existing release must fail.
+
+Installation verifies and selects a candidate. Opening the application rechecks the locally pinned package offline. A trial cannot commit persistent changes before confirmation. Confirm only a painted application with visible content. Recover the preceding working version after an interrupted or failed trial. Preserve the highest selected version across rollback and uninstall, including a trial that failed. Reinstallation of the same signed bytes follows the [Core trust and recovery rules](../../../crates/cavetto-core/README.md#signed-sdk-applications).
+
+A stable window owns a lease for its own VM. A second window for a different ID can start while the first runs. Refuse changes that would revoke, replace or delete a live VM's resources. A profile-wide transaction may block other writers during a trial or update. Indicate when retrying after closing an application is necessary.
+
+## Acceptance
+
+Follow the [publisher and registry instructions](../../../crates/cavetto-dev-cli/README.md#本机受控分发服务) using distinct publisher, registry and user directories. Exercise a fresh SDK project with [the Linux distribution runner](../../../tools/e2e/run-registry.py). Record the actual package digests, visible state, user input and responses at each transition.
+
+1. Publish, discover, download and install. Close the service and launch offline. Save a note, close and reopen it.
+2. Ensure a different ID cannot read the first note. Reject a second launch of the same ID and mutation of an active installation.
+3. Disable, re-enable, then try a faulty signed update. Verify the old version and note after recovery. Update successfully, roll back, and reject an ordinary downgrade.
+4. Retain data across removal and reinstall. Remove application data explicitly and verify an empty state after reinstall. Verify the other application's data and any Home files are unchanged.
+5. Repeat the user operations from the graphical entry. Check cancellation, stale confirmation, damaged downloads, wrong keys, authentication failures and interrupted writes. A CLI-only path cannot establish graphical usability.
+
+A controlled registry does not establish production hosting, external publisher vetting, review, revocation distribution, platform store approval or public availability.

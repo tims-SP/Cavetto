@@ -6877,7 +6877,8 @@
           "FTR-DEV-005",
           "FTR-DEV-007",
           "FTR-INP-001",
-          "FTR-PLT-004"
+          "FTR-PLT-004",
+          "FTR-ECO-005"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -7667,7 +7668,9 @@
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": []
+        "related_to": [
+          "FTR-ECO-005"
+        ]
       },
       "implemented_by": [
         "CMP-CAVETTO-INSTALL",
@@ -7721,6 +7724,77 @@
         "crates/cavetto-core/src/install.rs::DataPolicy::Retain",
         "crates/cavetto-install/src/lib.rs::InstallError",
         "crates/cavetto-install/src/foundation/registry.rs::Registry::open"
+      ]
+    },
+    {
+      "id": "FTR-ECO-005",
+      "title": "Publish and operate an independently signed application",
+      "domain": "DOM-ECO",
+      "capability": "Application Identity & Dependencies",
+      "summary": "Build, sign, distribute and run one SDK app with a separately pinned publisher and recoverable user data.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "in_progress",
+        "verification": "partial"
+      },
+      "spec_path": "docs/product/features/FTR-ECO-005-independent-apps.md",
+      "phase_refs": [
+        "C1",
+        "C4",
+        "K02",
+        "K10",
+        "K11"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-FRM-010"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-ECO-004"
+        ]
+      },
+      "implemented_by": [
+        "CMP-CAVETTO-INSTALL",
+        "CMP-CAVETTO-CORE",
+        "CMP-CLI-MCP-SDK",
+        "CMP-HOST-RENDERER"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "verified_by": [
+        "crates/cavetto-core/tests/signed_apps.rs",
+        "crates/cavetto-dev-cli/tests/registry.rs",
+        "crates/cavetto-dev-cli/tests/package.rs",
+        "tools/e2e/run-registry.py"
+      ],
+      "evidence": [],
+      "platforms": "Linux desktop and local loopback registry. No public store or mobile loading claim.",
+      "aliases": [
+        "Independent package",
+        "cavetto-dev package",
+        "cavetto-dev registry",
+        "应用发布与分发",
+        "独立签名包",
+        "发布者公钥"
+      ],
+      "couplings": [
+        "DOM-CAP",
+        "DOM-DEV",
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "code_refs": [
+        "crates/cavetto-core/src/app.rs::AppInfo",
+        "crates/cavetto-core/src/app.rs::Core::import_app",
+        "crates/cavetto-core/src/app.rs::Core::begin_trusted_app",
+        "crates/cavetto-core/src/app.rs::Core::confirm_app",
+        "crates/cavetto-dev-cli/src/package.rs::Command",
+        "crates/cavetto-dev-cli/src/registry.rs::Command",
+        "crates/cavetto-dev-host/src/bin/cavetto.rs::launch_trial"
       ]
     }
   ],
@@ -7896,7 +7970,8 @@
       "domain": "DOM-ECO",
       "features": [
         "FTR-ECO-004",
-        "FTR-ECO-001"
+        "FTR-ECO-001",
+        "FTR-ECO-005"
       ],
       "contracts": [
         "CTR-APP-ECOSYSTEM-ARCH"
@@ -16898,14 +16973,15 @@
         "platforms": "Linux",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "真实 Release、桌面图标、按用户安装、隔离数据、默认无控制端口",
         "acceptance": "离开仓库安装启动，鼠标完成保存、退出重启、升级卸载并保留用户文件",
         "evidence": [
-          "ee86433 · 发行入口与校验路径已写入，同一 GPUI Host 编入 8 个基础应用与 Deck，待独立构建及安装验收。"
+          "ee86433 · 发行入口与校验路径已写入，同一 GPUI Host 编入 8 个基础应用与 Deck，待独立构建及安装验收。",
+          "2c626e8 · 10 项安装器测试通过。Debug ELF c7ee29db16d2 独立安装至带空格、中文和 % 的 HOME。经 GIO 启动，X11 实际保存 193 字节文章，重启及卸载后文件 SHA-256 仍为 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。"
         ],
-        "limits": "主线 package_core.py 仅分发 debug",
-        "next": "实现打包、安装回滚和真实 GUI 验收"
+        "limits": "Xvfb + Mesa，Debug 嵌入发行 JS。Debian 仅解包试跑，Rust Release 和系统包升级待验。",
+        "next": "制作新安装包并重复验证窗口、数据、升级和卸载"
       },
       {
         "id": "M1-STARTUP",
@@ -16926,6 +17002,24 @@
         "next": "核对原生 watchdog 和激活时间线，分别复测受控忙循环和真实 GUI"
       },
       {
+        "id": "M1-DISPLAY",
+        "title": "无效显示服务的启动恢复",
+        "source": "Goal §6 M1,11 F · X11 故障注入",
+        "feature": "FTR-PLT-001",
+        "value": "给出可处理的启动提示并在有备选显示时启动",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "用 GPUI 公共连接接口获取错误，避免 panic 和无窗口假成功",
+        "acceptance": "无效 X11 和 Wayland 可诊断退出，单个显示失败仍能尝试另一个，验证正常窗口、缺驱动与窗口退出",
+        "evidence": [
+          "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。"
+        ],
+        "limits": "新图及有效 Wayland 待验",
+        "next": "验收新版本和断开后的行为"
+      },
+      {
         "id": "M1-DECK",
         "title": "切换外观导致原生工作区冻结",
         "source": "Goal §6 M1,8 · #58 #136",
@@ -16940,10 +17034,11 @@
         "evidence": [
           "d3570cc · 选择 Split deck 后 shell-deck 无匹配，继续点击 Reader 无变化，重启后才出现 Deck。",
           "89b1ed7 更新 Shell 目标。原包运行新增 Desktop E2E 首败为 stale or closed application target。",
-          "Linux 开发包 --signed --task --motion，双栏→标准→Picker→保存流程实测成功。"
+          "Linux 开发包 --signed --task --motion，双栏→标准→Picker→保存流程实测成功。",
+          "c7ee29db16d2 鼠标双栏切换与返回生效，Reader 选中下划线错位，根挂载运动状态需要隔离。"
         ],
         "limits": "移动端另验",
-        "next": "发行包复跑双 Shell 切换、重启及回退捕获"
+        "next": "复验选择状态、运动和 Web 输入遮挡"
       },
       {
         "id": "M1-SPACES",
@@ -16973,14 +17068,15 @@
         "platforms": "Linux, Web Preview, 共享 Runtime",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "按控制者租约验证和整体解析范围、路径与卸载级别",
         "acceptance": "错误作用域、应用和路径均阻止 Host 调用；有效的旧契约保留",
         "evidence": [
-          "原 storage.cleanup 对错误的 scope 类型使用 all_caches，storage.export 忽略非文本路径。"
+          "原 storage.cleanup 对错误的 scope 类型使用 all_caches，storage.export 忽略非文本路径。",
+          "877a107 · Runtime 26 项通过，拒绝错误类型、未知字段和不完整的清理、卸载与导出参数。"
         ],
         "limits": "Web 禁止直接导出到宿主目录",
-        "next": "回归 Runtime、CLI 与真实 Host"
+        "next": "核对 CLI 参数、矩阵联验和误操作不会发出请求"
       },
       {
         "id": "M1-SAVE",
@@ -17029,14 +17125,15 @@
         "platforms": "Linux, Windows, macOS, Android, iOS",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "仅由真实安全后端持久化，不可用则明确拒绝",
         "acceptance": "无安全后端环境中无明文或虚假可用状态，隔离与撤权有回归",
         "evidence": [
-          "1d2c807 · 禁止不支持后端回退明文。旧明文不能当成可信密钥。"
+          "1d2c807 · 禁止不支持后端回退明文。旧明文不能当成可信密钥。",
+          "1d2c807、f8ff73a、b83aa91 · Linux 桌面显式启用 Secret Service，隔离 D-Bus 的真实密钥环读写和删除已验，禁止明文回退。"
         ],
         "limits": "各平台后端单独验收",
-        "next": "验证按授权接入真实 Linux Secret Service，独立总线测试拒绝与撤权"
+        "next": "验证 Core 卸载与真实服务的清理和重试"
       },
       {
         "id": "M1-INPUT",
@@ -17047,14 +17144,15 @@
         "platforms": "Linux",
         "priority": "P0",
         "dependencies": [],
-        "status": "验收失败",
+        "status": "部分完成",
         "requirement": "焦点、Tab、剪贴板、选区、滚动、缩放、IME 与高 DPI",
         "acceptance": "原生键盘鼠标、CJK 输入和小窗口下的状态、几何、重绘一致",
         "evidence": [
-          "外部 org.example.notes 在 Linux 原生窗口按 48 ms 间隔输入 lease renewal 1942，实际只保存 lernw 92。原生重载及重启恢复了该错误文本。Scene 监听器连续性与代次回归测试通过，需重编 Host 实测。"
+          "外部 org.example.notes 在 Linux 原生窗口按 48 ms 间隔输入 lease renewal 1942，实际只保存 lernw 92。原生重载及重启恢复了该错误文本。Scene 监听器连续性与代次回归测试通过，需重编 Host 实测。",
+          "20:37 Host 0c34f606b3fd + CLI 06775f2e41db + SDK 658b52dadd50。X11 Xvfb / Fcitx5 XIM 拼音提交取消、选区、剪切粘贴、复合 Emoji、48ms 和 3ms 连续按键、Tab 保存，重载、重启与 1.5 倍重排通过。"
         ],
-        "limits": "需真实输入法和高 DPI 环境",
-        "next": "复测快速输入、删除、文本选区、组合输入、程序回显与过期事件"
+        "limits": "虚拟显示与软件渲染。多行顶部半行裁切待改，物理高 DPI 和 Wayland 输入法另验。",
+        "next": "验证多行滚动、整行显示、选区和真实安装窗口"
       },
       {
         "id": "M1-CI",
@@ -17084,14 +17182,15 @@
         "platforms": "Linux, Web Preview",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "就绪文件隔离，只清理本会话；开发特权只在受信回环连接启用",
         "acceptance": "同时启动、关闭、重复打开，另一端可继续观察和操作，未授权调用被拒绝",
         "evidence": [
-          "bb896a0 · 两端 ready 文件已分离。检查开发凭据、并发会话与关闭时归属。"
+          "bb896a0 · 两端 ready 文件已分离。检查开发凭据、并发会话与关闭时归属。",
+          "20:37 开发 Host、CLI 和 Web Bridge 联编，临时凭据下原生 matrix 和 Web SIGINT/SIGTERM 清理分别通过。连接记录不包含令牌。"
         ],
         "limits": "远程入口另需安全契约",
-        "next": "收紧原生控制入口，双端并发及认证测试"
+        "next": "复核凭据脱敏、权限降级、失效目标与并发发布"
       },
       {
         "id": "M2-WORKER",
@@ -17124,12 +17223,32 @@
           "M3-SDK",
           "M2-SESSIONS"
         ],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "相同构建产物、真实映射、热重载错误保留旧代次，明确能力差异",
         "acceptance": "同项目两端改 UI 和业务、错误恢复、日志观测、保存重启",
-        "evidence": [],
+        "evidence": [
+          "独立 SDK 工程在新 Linux Host 通过编译失败保留、修改重载、保存数据恢复和 TSX 重新定位。"
+        ],
         "limits": "WASI 暂停栈不可用",
-        "next": "以独立安装 SDK 的工程验证"
+        "next": "同源 Web 浏览器与 Linux 切换，核对失败和重载后的源定位"
+      },
+      {
+        "id": "M2-MAPS",
+        "title": "调试映射文件来源与代次",
+        "source": "Goal §6 M2,10,11 F · #58",
+        "feature": "FTR-DEV-010",
+        "value": "调试定位准确且远程工具不能读取宿主路径",
+        "platforms": "Linux, Web Preview, 共享 Runtime",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "限制映射大小、权限与版本，映射缺口不误定位，失败保留旧版本",
+        "acceptance": "CLI 有权加载项目侧文本，RPC 路径、无权限或错误代次均失败，调试仍能定位新界面",
+        "evidence": [
+          "原 debug.sourcemap.load 会按远程传入路径从宿主读任意文件，旧映射可覆盖当前项目。"
+        ],
+        "limits": "真实项目及跨端调试待验",
+        "next": "校验解析器、RPC 和真实宿主调用"
       },
       {
         "id": "M3-SDK",
@@ -17144,10 +17263,11 @@
         "requirement": "同一 Solid 编译器、公开导出、声明、内容摘要、source map",
         "acceptance": "空目录安装打包 SDK，初始化、类型检查、构建，失败不覆盖项目",
         "evidence": [
-          "4428865 · 仓库外空目录 npm 安装压缩包，创建 org.example.notes，生成 debug 和 release，实际 Linux 窗口点击，调试和重载。"
+          "4428865 · 仓库外空目录 npm 安装压缩包，创建 org.example.notes，生成 debug 和 release，实际 Linux 窗口点击，调试和重载。",
+          "SDK 658b52dadd50 在独立 X11 工程中验证输入与保存，重载后调试回到 src/main.tsx。"
         ],
         "limits": "发布到外部 npm 未授权",
-        "next": "重新打包公开 SDK 和开发工具，按文档独立测试"
+        "next": "开发工具打包，验证外部干净目录内使用"
       },
       {
         "id": "M3-TOOLS",
@@ -17244,7 +17364,7 @@
         "id": "M5-SIGN",
         "title": "独立签名包和安装信任",
         "source": "Goal §6 M5,11 C · #58",
-        "feature": "FTR-ECO-004",
+        "feature": "FTR-ECO-005",
         "value": "安全安装和更新第三方应用",
         "platforms": "Linux",
         "priority": "P1",
@@ -17253,46 +17373,51 @@
         "requirement": "复用 Core/Install 的 Ed25519、身份、试运行和回退",
         "acceptance": "篡改、错误发布者、降级、断电恢复和分级卸载均有测试",
         "evidence": [
-          "835fd14、f4e8bad · Core 与 CLI 实现应用签名、固定发布者和试用快照，待集成 Host。"
+          "835fd14、f4e8bad · Core 与 CLI 实现应用签名、固定发布者和试用快照，待集成 Host。",
+          "17e7717、a27437f · Core 引入单应用 VM 租约。旧 Debug 发行入口 c7ee29db16d2 通过 X11 窗口确认首帧与拒绝试用期写入，升级恢复已保存内容。"
         ],
-        "limits": "现有协调更新只覆盖 Foundation",
-        "next": "实测已安装字节在新窗口首次绘制确认，崩溃与数据保留"
+        "limits": "需用新 VM 租约和正式安装入口验证。",
+        "next": "在新图实测双 VM 同时运行、关闭、回退及损坏恢复"
       },
       {
         "id": "M5-DIST",
         "title": "受控上传、发布与下载",
         "source": "Goal §6 M5,11 C · #162",
-        "feature": "FTR-ECO-004",
+        "feature": "FTR-ECO-005",
         "value": "无须共享源码即可在另一账户获取应用",
         "platforms": "Linux",
         "priority": "P1",
         "dependencies": [
           "M5-SIGN"
         ],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "本地服务验证发布者、权限、大小、元数据和不可变版本，客户端独立复验",
         "acceptance": "新用户发现、下载、安装、更新、失败恢复与卸载成功，拒绝错误凭据",
-        "evidence": [],
+        "evidence": [
+          "88a4a46 · 隔离回环客户端、服务端，用户在 Xvfb 操作 c7ee29db16d2。v1 输入保存，v2 失败后恢复，v3 安装、保存、回退，拒绝降级，卸载保留及删除分别验收。"
+        ],
         "limits": "受控测试，不使用生产密钥",
-        "next": "验证本地回环服务、分离令牌和第二用户安装"
+        "next": "重跑多应用 Linux 发行安装、异常中断和下载恢复"
       },
       {
         "id": "M5-MANAGER",
         "title": "普通用户的应用管理",
         "source": "Goal §6 M4/M5,11 A/C · #171",
-        "feature": "FTR-ECO-004",
+        "feature": "FTR-ECO-005",
         "value": "从图形入口安装并打开已验证应用",
         "platforms": "Linux",
         "priority": "P1",
         "dependencies": [
           "M5-SIGN"
         ],
-        "status": "待开发",
+        "status": "开发中",
         "requirement": "显示可信来源、权限与版本，安装、运行、更新、回退、停用及分级卸载",
         "acceptance": "独立用户无需编辑文件或内部数据库，失败时数据保留且原因可见",
-        "evidence": [],
+        "evidence": [
+          "a27437f · 已打开的文件句柄支持有界读取及签名复查。"
+        ],
         "limits": "受控测试源与正式发布授权分开",
-        "next": "接入可信的 Host 交互入口"
+        "next": "系统选择文件、权限与指纹确认，复用 Core 进行安装和管理"
       },
       {
         "id": "M6-E2E",
@@ -17311,7 +17436,8 @@
           "M4-APPS",
           "M5-DIST",
           "M1-SCOPE",
-          "M5-MANAGER"
+          "M5-MANAGER",
+          "M2-MAPS"
         ],
         "status": "待验证",
         "requirement": "按公开文档从空项目开发到受控分发和使用",
@@ -17335,7 +17461,8 @@
           "M1-CI",
           "M4-MEDIA",
           "M4-UX",
-          "M1-STARTUP"
+          "M1-STARTUP",
+          "M1-DISPLAY"
         ],
         "status": "待验证",
         "requirement": "干净 Release、性能、日志、负载、异常、维护与文档",
