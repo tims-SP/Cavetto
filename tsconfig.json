@@ -32,6 +32,7 @@
     "packages/*/src/**/*.ts",
     "packages/*/*.d.ts",
     "tests/ts/**/*.ts",
+    "tools/cavetto-app.ts",
     "apps/solid/**/*.tsx",
     "apps/settings-solid/**/*.tsx",
     "apps/settings-redux/**/*.tsx",

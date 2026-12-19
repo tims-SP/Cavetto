@@ -1,0 +1,120 @@
+# @cavetto/sdk
+
+将 Solid 2、Cavetto UI Kit 和应用编译器装入一个 npm 包。从外部目录开发应用只需要 Node.js 22.12 以上、npm 和可信来源的 SDK 压缩包。首次安装依赖需要 npm 镜像或已有缓存。启动原生窗口、Web Preview 和连接调试器还需要对应平台的 Cavetto 开发工具。
+
+## 从空目录开始
+
+把 SDK 压缩包放在当前目录，在 Linux 终端运行以下命令。请把示例 ID 换成自己的反域名标识。初始化只创建新目录，已有同名目录会得到错误。
+
+~~~sh
+sdk="$PWD/cavetto-sdk-0.1.0.tgz"
+npm exec --yes --package="$sdk" -- cavetto-app init notes \
+  --sdk="$sdk" --id=org.example.notes --name="我的笔记"
+cd notes
+npm install
+npm run typecheck
+npm run build -- --profile=debug
+npm run build
+~~~
+
+保留 SDK 包及其相对位置，提交生成的应用源码和 package-lock.json。后续在相同目录结构下运行 npm ci 即可复原依赖。开发工具和应用项目可放在仓库之外。
+
+编辑 src/main.tsx 即可更改笔记功能。模板通过公开的 Input、Button、Card 和 Label 组件显示文本、保存状态和读写错误。选择 Save 后等待 Saved，再关闭并在相同项目、相同宿主和相同应用 ID 下重启。Restored 表示恢复了上一次保存的本地数据。拒绝访问或不支持存储时会给出错误码。未保存的内存状态会在重载或退出时丢失。
+
+## 连接本地开发工具
+
+解压配套开发工具，设置 CAVETTO_DEV_HOME 为包含 bin 目录的绝对路径。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+
+~~~sh
+export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
+npm run dev
+~~~
+
+在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。宿主或资源缺失时会直接报告所缺路径。
+
+~~~sh
+npm run dev -- --web
+~~~
+
+每个目标有独立的就绪文件。终端给出就绪信息后，可以从同一项目目录另开终端执行以下命令。Web 使用 .cavetto/web-runtime-ready.json。如开发服务设置了 CAVETTO_DEV_RUNTIME_TOKEN，CLI 也需要从受信环境继承它。不要把令牌写入项目文件。
+
+~~~sh
+cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
+ready=.cavetto/native-runtime-ready.json
+"$cli" --ready-file "$ready" app status
+"$cli" --ready-file "$ready" debug targets
+"$cli" --ready-file "$ready" observe
+~~~
+
+保存 src 目录中的代码、cavetto.json 或 tsconfig.json 会触发调试构建并请求宿主重载。编译失败时，修复终端提示的错误并再次保存。更改应用 ID 需要先退出宿主，再重新启动。可加 --no-watch 关闭监听。Ctrl+C 结束当前开发会话。原生开发状态按项目真实路径和应用 ID 隔离，默认保存在 ~/.local/state/cavetto-dev/native/projects 下，设置 XDG_STATE_HOME 可以更改状态根目录。Web 与原生使用独立的数据空间。
+
+## 应用契约
+
+cavetto.json 只接受以下四个字段。
+
+~~~json
+{
+  "id": "org.example.notes",
+  "name": "我的笔记",
+  "version": 1,
+  "permissions": ["storage.app"]
+}
+~~~
+
+- id 最多 128 个 ASCII 字符，至少两段，以点分隔。每段首尾为小写字母或数字，中间还可以使用连字符。
+- name 为 1 到 80 个 Unicode 字符，不接受纯空白和控制字符。
+- version 是正的 JavaScript 安全整数。发行新版本时递增。
+- permissions 目前接受 [] 和 ["storage.app"]。声明权限后仍由宿主对每次操作授权。
+
+SDK 的公开入口包括以下接口。
+
+| 导入 | 用途 |
+| --- | --- |
+| @cavetto/sdk | mount、storage、JsonValue、StorageResult |
+| @cavetto/sdk/ui | 与内置应用同源的 81 个 Solid UI Kit 组件及其属性类型 |
+| @cavetto/sdk/tokens | 主题、尺寸和组件样式 |
+| solid-js | createSignal、createMemo 等响应式接口 |
+
+mount(view) 在当前应用代次内挂载一次。应用使用编译器生成的 JSX 类型和渲染入口，无需引入 DOM 或访问宿主内部对象。下面的写法可替换 src/main.tsx，用来确认交互与响应式刷新。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount } from "@cavetto/sdk";
+import { Button, Label } from "@cavetto/sdk/ui";
+
+function Counter() {
+  const [count, setCount] = createSignal(0);
+  return (
+    <column padding={16} gap={8}>
+      <Label>{count()}</Label>
+      <Button id="increment" label="增加" onClick={() => setCount(value => value + 1)} />
+    </column>
+  );
+}
+mount(Counter);
+~~~
+
+storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有 ok 为 true 时才读取 value。get 对缺失键返回 null，应用应校验读到的数据类型。set 接受 JSON 值，仅在应用激活后可写。键长度为 1 至 256 个 UTF-8 字节，包含键名和结构的请求上限为 64 KiB。不要用应用存储保存生产凭据。
+
+| 失败码 | 处理建议 |
+| --- | --- |
+| UNSUPPORTED_CAPABILITY | 当前宿主没有该能力，向用户提示缺少存储支持 |
+| INVALID_ARGUMENT | 检查键、JSON 值和请求大小 |
+| DENIED | 检查应用权限与宿主授权，保留未保存内容 |
+| STORAGE_ERROR | 宿主调用或响应异常，向用户反馈失败并保留输入 |
+
+## 产物边界
+
+- 调试构建写入 dist/app.debug.js、同名 .map 与 .manifest.json。源码映射包含源码，供本地调试使用。
+- 默认发布构建执行类型检查，生成 dist/app.js 与 dist/app.js.manifest.json。清单带应用 ID、版本、名称、声明权限、内容摘要和模块信息。此时尚未签名。后续发布工具只应接收发布文件和对应清单。
+- SDK 压缩包是开发依赖。应用分发包需另行通过发布工具签名并由安装端验证。切勿对外分享调试包、整个项目目录或 .cavetto 下的运行信息。
+
+## 从 Cavetto 仓库生成 SDK
+
+仅维护者需要以下步骤。在已检出的仓库根目录执行，将生成 cavetto-sdk-0.1.0.tgz。npm run test:app-sdk 会在临时目录重新打包、安装、编译并检查生成应用的 Scene 事件与模拟存储。真实原生窗口、浏览器和安装验证需要单独执行。
+
+~~~sh
+npm ci
+npm pack --workspace=@cavetto/sdk
+npm run test:app-sdk
+~~~

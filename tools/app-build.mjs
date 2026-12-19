@@ -85,11 +85,11 @@ async function publish(file, data) {
  * @param {{
  *   entry: string, output: string, artifactId: string, framework: string, profile: string,
  *   app?: { name: string, version: number, permissions: readonly string[] },
- *   acceptedModules?: readonly string[]
+ *   acceptedModules?: readonly string[], configBytes?: Uint8Array
  * }} options
  * @returns {Promise<void>}
  */
-export async function buildApplication({ entry, output, artifactId, framework, profile, app, acceptedModules = [] }) {
+export async function buildApplication({ entry, output, artifactId, framework, profile, app, acceptedModules = [], configBytes }) {
   const release = profile === "release";
   const digests = new Map();
   const result = await build({
@@ -113,7 +113,18 @@ export async function buildApplication({ entry, output, artifactId, framework, p
   if (!bundle || (!release && !map)) throw new Error("Incomplete build for " + entry);
   if (result.outputFiles.length !== (release ? 1 : 2)) throw new Error("Only single-file bundles are supported");
   const artifactDigest = digest(bundle.contents);
+  if (configBytes) {
+    const configFile = path.resolve("cavetto.json");
+    const expected = digest(configBytes);
+    if (digest(await fs.readFile(configFile)) !== expected
+      || (digests.has(configFile) && digests.get(configFile) !== expected)) {
+      throw new Error("cavetto.json changed during the build. Please rebuild.");
+    }
+  }
   const modules = Object.keys(result.metafile.inputs).map(moduleId => {
+    if (app && (path.isAbsolute(moduleId) || moduleId.includes("\\") || moduleId.split("/").includes(".."))) {
+      throw new Error("Application modules must be installed or located inside the project: " + moduleId);
+    }
     const sourceDigest = digests.get(path.resolve(moduleId));
     if (!sourceDigest) throw new Error("Missing input digest for " + moduleId);
     return {

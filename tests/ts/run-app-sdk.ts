@@ -1,0 +1,232 @@
+/**
+ * Exercise the actual npm archive and public CLI in a fresh external project.
+ * node:vm below checks Scene mutations with a host stub. Linux and Web have
+ * separate input, rendering, persistence and installation acceptance suites.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+
+const root = process.cwd();
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto sdk "));
+const project = path.join(scratch, "notes");
+const main = path.join(project, "src/main.tsx");
+const config = path.join(project, "cavetto.json");
+const debug = path.join(project, "dist/app.debug.js");
+const release = path.join(project, "dist/app.js");
+
+function npm(cwd: string, args: string[], failure?: RegExp): void {
+  const npmCli = process.env.npm_execpath;
+  assert(npmCli, "Run via npm run test:app-sdk");
+  const result = spawnSync(process.execPath, [npmCli, ...args], {
+    cwd, encoding: "utf8", timeout: 300_000,
+    env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false", npm_config_prefer_offline: "true" },
+  });
+  if (result.error) throw result.error;
+  const log = result.stdout + result.stderr;
+  if (failure) {
+    assert.notEqual(result.status, 0, "Unexpected success: npm " + args.join(" "));
+    assert.match(log, failure);
+  } else {
+    assert.equal(result.status, 0, log);
+  }
+}
+
+function digest(file: string): string {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+function checkBundle(bundle: string): void {
+  const isDebug = bundle === debug;
+  const manifest = JSON.parse(fs.readFileSync(bundle + ".manifest.json", "utf8"));
+  assert.equal(manifest.artifact_id, "org.example.notes");
+  assert.equal(manifest.name, "我的笔记");
+  assert.equal(manifest.version, 1);
+  assert.deepEqual(manifest.capabilities, ["storage.app"]);
+  assert.equal(manifest.framework, "solid");
+  assert.equal(manifest.artifact_format, "source_js");
+  assert.equal(manifest.build_profile, isDebug ? "debug" : "release");
+  assert.equal(manifest.artifact_digest, digest(bundle));
+  assert.equal(manifest.code_revision, "rev-" + digest(bundle).slice(0, 12));
+  assert(!("installation" in manifest));
+  const sources = new Set();
+  for (const mod of manifest.modules) {
+    const source = mod.module_id;
+    assert.equal(typeof source, "string");
+    assert(!path.isAbsolute(source) && !source.startsWith("../"), source);
+    assert.equal(mod.digest, digest(path.join(project, source)), source);
+    assert.equal(mod.hmr_accepted, false);
+    assert(!sources.has(source));
+    sources.add(source);
+  }
+  assert(sources.has("src/main.tsx"));
+  const text = fs.readFileSync(bundle, "utf8");
+  if (isDebug) {
+    assert.equal(manifest.sourcemap_file, "app.debug.js.map");
+    assert.equal(manifest.sourcemap_digest, digest(bundle + ".map"));
+    const marker = "//# sourceMappingURL=data:application/json;base64,";
+    const position = text.lastIndexOf(marker);
+    assert.notEqual(position, -1);
+    const map = fs.readFileSync(bundle + ".map");
+    assert.deepEqual(Buffer.from(text.slice(position + marker.length), "base64"), map);
+    const { sources, sourcesContent } = JSON.parse(map.toString("utf8"));
+    assert.equal(sourcesContent[sources.indexOf("../src/main.tsx")], fs.readFileSync(main, "utf8"));
+  } else {
+    assert.equal(manifest.sourcemap_file, null);
+    assert.equal(manifest.sourcemap_digest, null);
+    assert(!fs.existsSync(bundle + ".map"));
+    assert(!text.includes("sourceMappingURL="));
+  }
+}
+
+type StorageCall = (capability: string, action: string, payload: string) => unknown;
+
+async function run(bundle: string, call?: StorageCall, expected = "note-input") {
+  const ops: unknown[][] = [];
+  const host = vm.createContext({
+    console, queueMicrotask, setTimeout, clearTimeout, performance,
+    __cavettoCapabilityCall: call,
+    cavettoEmit(raw: string) { ops.push(...JSON.parse(raw)); },
+  });
+  vm.runInContext(fs.readFileSync(bundle, "utf8"), host, { filename: bundle, timeout: 10_000 });
+  async function settle() {
+    await Promise.resolve();
+    await host.__cavettoTick();
+  }
+  await settle();
+  assert(ops.some(op => op[0] === "attr" && op[2] === "id" && op[3] === expected));
+  if (bundle === debug) {
+    assert(Object.keys(host.__cavettoDevOwnership.instances).length > 0);
+  } else {
+    assert.equal(host.__cavettoDevOwnership, undefined);
+    assert.equal(host.__cavettoReadDevOwnership, undefined);
+  }
+  return {
+    hasText(text: string) {
+      return ops.some(op => op[0] === "text" && op[2] === text
+        || op[0] === "create" && op[2] === "text" && op[4] === text);
+    },
+    hasValue(value: string) {
+      return ops.some(op => op[0] === "attr" && op[2] === "value" && op[3] === value);
+    },
+    async input(value: string) {
+      ops.length = 0;
+      host.__cavettoDispatchEvent({ publicId: "note-input", eventType: "input", value });
+      await settle();
+    },
+    async click(publicId = "save-note") {
+      ops.length = 0;
+      host.__cavettoDispatchEvent({ publicId, eventType: "click" });
+      await settle();
+    },
+  };
+}
+
+async function checkScene(bundle: string): Promise<void> {
+  let saved: unknown = null;
+  let revoked = false;
+  const storage: StorageCall = (capability, action, raw) => {
+    assert.equal(capability, "storage.app");
+    const { key, value } = JSON.parse(raw);
+    assert.equal(key, "note");
+    if (revoked) return { status: "denied" };
+    if (action === "get") return { key, value: saved };
+    assert.equal(action, "set");
+    saved = value;
+    return { key, ok: true };
+  };
+  const app = await run(bundle, storage);
+  assert(app.hasText("我的笔记") && app.hasText("No saved note"));
+  const note = "Library · 复习 😀";
+  await app.input(note);
+  assert(app.hasText("Unsaved changes") && app.hasValue(note));
+  await app.click();
+  assert.equal(saved, note);
+  assert(app.hasText("Saved"));
+
+  const restart = await run(bundle, storage);
+  assert(restart.hasValue(note) && restart.hasText("Restored"));
+  revoked = true;
+  await restart.input("Different");
+  await restart.click();
+  assert(restart.hasText("Not saved · DENIED"));
+  assert.equal(saved, note);
+  const unsupported = await run(bundle);
+  assert(unsupported.hasText("Storage unavailable · UNSUPPORTED_CAPABILITY"));
+  const mismatch = await run(bundle, () => ({ key: "wrong", value: note }));
+  assert(mismatch.hasText("Storage unavailable · STORAGE_ERROR"));
+  const denied = await run(bundle, storage);
+  assert(denied.hasText("Storage unavailable · DENIED"));
+  revoked = false;
+  await restart.input("界".repeat(22_000));
+  await restart.click();
+  assert(restart.hasText("Not saved · INVALID_ARGUMENT"));
+  assert.equal(saved, note);
+}
+
+try {
+  const location = path.relative(root, scratch);
+  assert(path.isAbsolute(location) || location.startsWith(".." + path.sep), "Use a temporary directory outside the repository");
+  npm(root, ["pack", "--workspace=@cavetto/sdk", "--pack-destination=" + scratch]);
+  const archives = fs.readdirSync(scratch).filter(name => name.endsWith(".tgz"));
+  assert.equal(archives.length, 1);
+  const sdk = path.join(scratch, archives[0] ?? "");
+  const init = ["init", "notes", "--id=org.example.notes", "--name=我的笔记", "--sdk=" + sdk];
+  npm(scratch, ["exec", "--yes", "--package=" + sdk, "--", "cavetto-app", ...init]);
+  npm(project, ["install"]);
+  assert(!fs.lstatSync(path.join(project, "node_modules/@cavetto/sdk")).isSymbolicLink());
+  const source = fs.readFileSync(main, "utf8");
+  const readme = fs.readFileSync(path.join(project, "node_modules/@cavetto/sdk/README.md"), "utf8");
+  const example = readme.match(/~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
+  assert(example, "Published SDK must include the public TSX example");
+  npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
+  assert.equal(fs.readFileSync(main, "utf8"), source);
+
+  const buildDebug = ["run", "build", "--", "--profile=debug"];
+  npm(project, buildDebug);
+  checkBundle(debug);
+  await checkScene(debug);
+  const original = digest(debug);
+  fs.writeFileSync(main, source.replace('label="Save"', 'label="Keep"'));
+  npm(project, buildDebug);
+  checkBundle(debug);
+  assert.notEqual(digest(debug), original, "same-size edit did not affect the bundle");
+  const working = digest(debug);
+  const sidecar = digest(debug + ".manifest.json");
+  fs.writeFileSync(main, source.replace('label="Save"', 'size="wrong-size"'));
+  npm(project, buildDebug, /TS2322/);
+  assert.equal(digest(debug), working);
+  assert.equal(digest(debug + ".manifest.json"), sidecar);
+
+  fs.writeFileSync(main, source);
+  const valid = JSON.parse(fs.readFileSync(config, "utf8"));
+  for (const invalid of [
+    { id: "org..notes" }, { id: "org.-notes" }, { name: "\n" }, { version: 0 },
+    { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker"] }, { installation: {} },
+  ]) {
+    fs.writeFileSync(config, JSON.stringify({ ...valid, ...invalid }));
+    npm(project, ["run", "build"], /cavetto-app: (Expected|cavetto.json)/);
+    assert(!fs.existsSync(release));
+  }
+  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: [] }));
+  fs.writeFileSync(main, example);
+  npm(project, buildDebug);
+  assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, []);
+  const counter = await run(debug, undefined, "increment");
+  assert(counter.hasText("0"));
+  await counter.click("increment");
+  assert(counter.hasText("1"));
+
+  fs.writeFileSync(main, source);
+  fs.writeFileSync(config, JSON.stringify(valid));
+  npm(project, ["run", "build"]);
+  checkBundle(release);
+  await checkScene(release);
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub");
+} finally {
+  fs.rmSync(scratch, { recursive: true, force: true });
+}
