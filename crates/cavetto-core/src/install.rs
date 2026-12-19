@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Weak;
 use uuid::Uuid;
 
+mod catalog;
+pub use catalog::AppCatalog;
 mod launch;
 pub(crate) use launch::AppLease;
 

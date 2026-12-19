@@ -274,6 +274,26 @@ impl InstalledApp {
     }
 }
 
+// All desktop readers, including the lock-free discovery path, validate the
+// same profile chain. This check never creates a missing directory.
+pub(crate) fn profile_spaces(root: &Path) -> io::Result<StorageSpaces> {
+    crate::install::private_dir(root)?;
+    let base = root.join("installed-apps");
+    crate::install::private_dir(&base)?;
+    let spaces = StorageSpaces::unified(&base);
+    for path in [
+        &spaces.system_root,
+        &spaces.sandbox_root,
+        &spaces.home_root,
+        &spaces.system_cache_dir(),
+        &spaces.system_root.join("tasks"),
+        &spaces.system_root.join("presentation"),
+    ] {
+        crate::install::private_dir(path)?;
+    }
+    Ok(spaces)
+}
+
 impl Core {
     /// Open the signed application profile under `root/installed-apps`. The
     /// development VM and Foundation release use independent data roots.
@@ -283,21 +303,7 @@ impl Core {
     /// # Errors
     /// Fails if the host profile is redirected, unavailable or already leased.
     pub fn open_apps(root: &Path) -> Result<Self> {
-        crate::install::private_dir(root)?;
-        let base = root.join("installed-apps");
-        crate::install::private_dir(&base)?;
-        let spaces = StorageSpaces::unified(&base);
-        for path in [
-            &spaces.system_root,
-            &spaces.sandbox_root,
-            &spaces.home_root,
-            &spaces.system_cache_dir(),
-            &spaces.system_root.join("tasks"),
-            &spaces.system_root.join("presentation"),
-        ] {
-            crate::install::private_dir(path)?;
-        }
-        Self::open_spaces(spaces).map_err(AppError::Store)
+        Self::open_spaces(profile_spaces(root)?).map_err(AppError::Store)
     }
 
     /// Install or update verified bytes using Core's existing selection,

@@ -3,6 +3,7 @@
 use cavetto_core::{
     app::{self, InstalledApp},
     execution::{Execution, SourceGeneration},
+    install::AppCatalog,
     package::Manifest,
     storage::{CleanupScope, UninstallLevel},
     Core,
@@ -199,6 +200,120 @@ fn every_signed_byte_and_the_independent_publisher_pin_are_required() {
         .unwrap();
     assert!(core.import_package(&generic, &sha256(&generic)).is_err());
     assert_eq!(core.install_status(ID).unwrap().unwrap().version, Some(1));
+}
+
+#[test]
+fn discovering_apps_does_not_create_a_profile_or_interrupt_a_writer() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("clean");
+    let scan = |previous: &AppCatalog| AppCatalog::scan(&path, previous).unwrap();
+    let empty = scan(&AppCatalog::default());
+    assert!(!empty.incomplete());
+    assert!(empty.entries().next().is_none());
+    assert!(!path.exists());
+
+    let p = Publisher::new();
+    let mut core = Core::open_apps(&path).unwrap();
+    let first = core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let trial = core.begin_trusted_app(ID).unwrap();
+    let selected = core.review_installation(ID).unwrap();
+    let index = scan(&empty);
+    assert_eq!(index.enabled_digest(ID), Some(first.digest.as_str()));
+    assert!(selected == core.review_installation(ID).unwrap());
+    core.confirm_app(&trial).unwrap();
+    drop(trial);
+    core.set_app_enabled(ID, false).unwrap();
+    let disabled = scan(&index);
+    assert_eq!(disabled.entries().collect::<Vec<_>>(), [(&first, false)]);
+    assert_eq!(disabled.enabled_digest(ID), None);
+    core.set_app_enabled(ID, true).unwrap();
+    let update = core.import_app(&p.package(ID, 2), &p.public).unwrap();
+    let updated = scan(&disabled);
+    assert_eq!(updated.enabled_digest(ID), Some(update.digest.as_str()));
+    core.rollback(ID).unwrap();
+    let restored = scan(&updated);
+    assert_eq!(restored.enabled_digest(ID), Some(first.digest.as_str()));
+    core.uninstall_tiered(ID, UninstallLevel::RetainAppData)
+        .unwrap();
+    let retired = scan(&restored);
+    assert!(!retired.incomplete());
+    assert!(retired.entries().next().is_none());
+}
+
+#[test]
+fn catalog_omits_only_the_damaged_app_and_notices_a_same_version_repair() {
+    let root = tempdir().unwrap();
+    let p = Publisher::new();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let release = p.package(ID, 1);
+    let notes = core.import_app(&release, &p.public).unwrap();
+    let mail = core.import_app(&p.package(OTHER, 1), &p.public).unwrap();
+    let dir = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()));
+    let path = dir.join("release-1.bin");
+    let scan = |previous: &AppCatalog| AppCatalog::scan(root.path(), previous).unwrap();
+    let healthy = scan(&AppCatalog::default());
+    assert!(!healthy.incomplete());
+    assert_eq!(
+        healthy.entries().collect::<Vec<_>>(),
+        [(&mail, true), (&notes, true)]
+    );
+
+    // Fault injection replaces only the bytes, leaving the public record,
+    // archive size, version and pinned digest unchanged.
+    let mut damaged = release.clone();
+    damaged[0] ^= 1;
+    let stage = dir.join("damaged");
+    fs::write(&stage, damaged).unwrap();
+    fs::rename(&stage, &path).unwrap();
+    let partial = scan(&healthy);
+    assert!(partial.incomplete());
+    assert_eq!(partial.enabled_digest(ID), None);
+    assert_eq!(partial.entries().collect::<Vec<_>>(), [(&mail, true)]);
+    assert!(core.trusted_app_info(ID).is_err());
+    fs::write(&path, release).unwrap();
+    let fixed = scan(&partial);
+    assert!(!fixed.incomplete());
+    assert_eq!(fixed.enabled_digest(ID), Some(notes.digest.as_str()));
+    fs::write(dir.join("record.json"), b"{}").unwrap();
+    let partial = scan(&fixed);
+    assert!(partial.incomplete());
+    assert_eq!(partial.entries().collect::<Vec<_>>(), [(&mail, true)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_refuses_redirected_profiles_and_archive_aliases() {
+    use std::os::unix::fs::symlink;
+    let root = tempdir().unwrap();
+    let p = Publisher::new();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let bytes = p.package(ID, 1);
+    core.import_app(&bytes, &p.public).unwrap();
+    let read = |path: &std::path::Path| AppCatalog::scan(path, &AppCatalog::default());
+    let other = tempdir().unwrap();
+    symlink(
+        root.path().join("installed-apps"),
+        other.path().join("installed-apps"),
+    )
+    .unwrap();
+    assert!(read(other.path()).is_err());
+    let archive = core
+        .spaces()
+        .system_root
+        .join("installs")
+        .join(sha256(ID.as_bytes()))
+        .join("release-1.bin");
+    let outside = other.path().join("foreign");
+    fs::rename(&archive, &outside).unwrap();
+    symlink(&outside, &archive).unwrap();
+    let refused = read(root.path()).unwrap();
+    assert!(refused.incomplete());
+    assert!(refused.entries().next().is_none());
+    assert_eq!(fs::read(outside).unwrap(), bytes);
 }
 
 #[test]
