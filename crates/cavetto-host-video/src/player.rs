@@ -5,6 +5,7 @@ use crate::err;
 #[cfg(unix)]
 use serde_json::json;
 use serde_json::Value;
+use std::fs::File;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -92,7 +93,22 @@ impl Player {
 
     #[cfg(unix)]
     pub fn launch(path: &Path, start: f64) -> Result<Self, String> {
+        Self::launch_file(File::open(path).map_err(err)?, start)
+    }
+
+    #[cfg(not(unix))]
+    pub fn launch_file(_: File, _: f64) -> Result<Self, String> {
+        Err("Playback requires a host with Unix descriptor support and mpv.".into())
+    }
+
+    /// The caller validates the opened media. Pass that descriptor to the
+    /// decoder so it cannot reopen a changed path or discover sidecar files.
+    #[cfg(unix)]
+    pub fn launch_file(file: File, start: f64) -> Result<Self, String> {
         use std::{os::fd::OwnedFd, os::unix::net::UnixStream};
+        if !file.metadata().map_err(err)?.is_file() || !start.is_finite() || start < 0.0 {
+            return Err("Expected a regular video file and a valid playback position".into());
+        }
         let (ipc, peer) = UnixStream::pair().map_err(err)?;
         let mut output = ipc.try_clone().map_err(err)?;
         let mut command = crate::child_command("mpv");
@@ -105,7 +121,7 @@ impl Player {
             "--ytdl=no",
             "--terminal=no",
             "--input-terminal=no",
-            "--input-ipc-client=fd://0",
+            "--input-ipc-client=fd://1",
             "--autofit=70%x70%",
             "--title=Cavetto Video",
         ]);
@@ -114,9 +130,9 @@ impl Player {
         let child = command
             .arg(format!("--start={start:.3}"))
             .arg("--")
-            .arg(path)
-            .stdin(Stdio::from(OwnedFd::from(peer)))
-            .stdout(Stdio::null())
+            .arg("fd://0")
+            .stdin(Stdio::from(file))
+            .stdout(Stdio::from(OwnedFd::from(peer)))
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Could not start mpv · {e}"))?;

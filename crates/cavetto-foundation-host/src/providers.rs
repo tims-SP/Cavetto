@@ -817,6 +817,8 @@ impl BooksState {
 
 // ---------- Video ----------
 
+mod playback;
+
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 struct VideoRecord {
@@ -826,14 +828,18 @@ struct VideoRecord {
     title: String,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct VideosState {
     playlist: Vec<VideoRecord>,
     current: Option<String>,
     positions: BTreeMap<String, f64>,
+    #[serde(skip)]
+    session: Option<playback::Playback>,
+    #[serde(skip)]
     playing: bool,
     subtitles: BTreeMap<String, String>,
+    #[serde(skip)]
     pub status: String,
     receipt: Option<Value>,
 }
@@ -845,6 +851,28 @@ impl VideosState {
 
     fn save(&self, dir: &Path) -> Result<(), String> {
         write_state(dir, "videos.json", self)
+    }
+
+    // Keep the live player attached until the new index is durable. Failed
+    // operations leave both the visible state and the old session intact.
+    fn draft(&self) -> Self {
+        Self {
+            playlist: self.playlist.clone(),
+            current: self.current.clone(),
+            positions: self.positions.clone(),
+            subtitles: self.subtitles.clone(),
+            ..Self::default()
+        }
+    }
+
+    fn commit(&mut self, business: &Path, mut next: Self) -> Result<(), String> {
+        next.save(business)?;
+        if next.current == self.current {
+            next.session = self.session.take();
+            next.playing = self.playing;
+        }
+        *self = next;
+        Ok(())
     }
 
     fn record(&self, id: &str) -> Result<VideoRecord, String> {
@@ -874,44 +902,26 @@ impl VideosState {
             return Ok(());
         }
         let title = rel.rsplit('/').next().unwrap_or(rel).to_owned();
-        self.playlist.push(VideoRecord {
+        let mut next = self.draft();
+        next.playlist.push(VideoRecord {
             id: id.clone(),
             name: rel.to_owned(),
             path: rel.to_owned(),
             title,
         });
-        self.current = Some(id.clone());
-        self.positions.insert(id, 0.0);
-        self.playing = false;
-        self.receipt = None;
-        self.status = "Video added".into();
-        self.save(business)
+        next.current = Some(id.clone());
+        next.positions.insert(id, 0.0);
+        next.status = "Video added".into();
+        self.commit(business, next)
     }
 
     pub fn select(&mut self, business: &Path, id: &str) -> Result<(), String> {
         self.record(id)?;
-        self.current = Some(id.to_owned());
-        self.positions.entry(id.to_owned()).or_insert(0.0);
-        self.playing = false;
-        self.status = "Video selected".into();
-        self.save(business)
-    }
-
-    pub fn play(&mut self, business: &Path, root: &Path) -> Result<(), String> {
-        self.checked_current(root)?;
-        self.playing = true;
-        self.status = "Playing".into();
-        self.save(business)
-    }
-
-    pub fn pause(&mut self, business: &Path, root: &Path) -> Result<(), String> {
-        let record = self.checked_current(root)?;
-        self.playing = false;
-        if let Some(position) = self.positions.get_mut(&record.id) {
-            *position = position.max(0.0);
-        }
-        self.status = "Paused".into();
-        self.save(business)
+        let mut next = self.draft();
+        next.current = Some(id.to_owned());
+        next.positions.entry(id.to_owned()).or_insert(0.0);
+        next.status = "Video selected".into();
+        self.commit(business, next)
     }
 
     pub fn seek(&mut self, business: &Path, root: &Path, position: f64) -> Result<(), String> {
@@ -919,9 +929,18 @@ impl VideosState {
             return Err("seek position must be a finite non-negative number".into());
         }
         let record = self.checked_current(root)?;
-        self.positions.insert(record.id, position);
-        self.status = format!("Seek {position:.1}s");
-        self.save(business)
+        let previous = self.positions.get(&record.id).copied().unwrap_or(0.0);
+        let mut next = self.draft();
+        next.positions.insert(record.id.clone(), position);
+        next.status = format!("Seek {position:.1}s");
+        self.commit(business, next)?;
+        if let Err(error) = self.send_seek(position) {
+            self.stop();
+            self.positions.insert(record.id, previous);
+            self.save(business)?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn step(&mut self, business: &Path, delta: i32) -> Result<(), String> {
@@ -934,11 +953,7 @@ impl VideosState {
         let next =
             (index as i64 + i64::from(delta)).rem_euclid(self.playlist.len() as i64) as usize;
         let next_id = self.playlist[next].id.clone();
-        self.current = Some(next_id.clone());
-        self.positions.entry(next_id).or_insert(0.0);
-        self.playing = false;
-        self.status = "Video selected".into();
-        self.save(business)
+        self.select(business, &next_id)
     }
 
     pub fn subtitle(&mut self, business: &Path, text: &str) -> Result<(), String> {
@@ -947,9 +962,12 @@ impl VideosState {
         if parsed.len() > cavetto_host_video::CAPTION_LIMIT as usize {
             return Err("subtitle exceeds 512 KiB".into());
         }
-        self.subtitles.insert(id, parsed);
-        self.status = "Subtitles loaded".into();
-        self.save(business)
+        let mut next = self.draft();
+        next.subtitles.insert(id, parsed);
+        next.status = "Subtitles loaded".into();
+        self.commit(business, next)?;
+        self.captions_changed();
+        Ok(())
     }
 
     pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
@@ -958,15 +976,15 @@ impl VideosState {
             .iter()
             .position(|item| item.id == id)
             .ok_or("video unavailable")?;
-        self.playlist.remove(index);
-        self.positions.remove(id);
-        self.subtitles.remove(id);
-        if self.current.as_deref() == Some(id) {
-            self.current = self.playlist.first().map(|item| item.id.clone());
-            self.playing = false;
+        let mut next = self.draft();
+        next.playlist.remove(index);
+        next.positions.remove(id);
+        next.subtitles.remove(id);
+        if next.current.as_deref() == Some(id) {
+            next.current = next.playlist.first().map(|item| item.id.clone());
         }
-        self.status = "Video removed".into();
-        self.save(business)
+        next.status = "Video removed".into();
+        self.commit(business, next)
     }
 
     pub fn payload(&self, root: &Path) -> Value {
@@ -985,6 +1003,8 @@ impl VideosState {
         json!({
             "playlist":playlist,
             "available":available,
+            "playback":if cfg!(all(unix, not(any(target_os = "android", target_os = "ios")))) { "local" } else { "unsupported" },
+            "subtitle_files":scan_library(root, &["srt", "vtt"], cavetto_host_video::CAPTION_LIMIT),
             "current":id,
             "position":position,
             "playing":self.playing,
@@ -1268,6 +1288,47 @@ mod tests {
     }
 
     #[test]
+    fn failed_playlist_writes_preserve_the_current_selection_and_position() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let business = temp.path().join("business");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&business).unwrap();
+        for name in ["a.mp4", "b.mp4", "c.mp4"] {
+            fs::write(home.join(name), b"playlist reference only").unwrap();
+        }
+        fs::write(
+            home.join("clip.srt"),
+            "1\n00:00:01,000 --> 00:00:03,000\nLocal caption\n",
+        )
+        .unwrap();
+        let mut video = VideosState::default();
+        video.import(&business, &home, "a.mp4").unwrap();
+        video.import(&business, &home, "b.mp4").unwrap();
+        video.seek(&business, &home, 9.0).unwrap();
+        let before = video.payload(&home);
+        let current = video.current.clone().unwrap();
+        let blocked = temp.path().join("blocked");
+        fs::create_dir_all(blocked.join("videos.json")).unwrap();
+        assert!(video.import(&blocked, &home, "c.mp4").is_err());
+        assert!(video.step(&blocked, 1).is_err());
+        assert!(video.remove(&blocked, &current).is_err());
+        assert!(video.seek(&blocked, &home, 13.0).is_err());
+        assert!(video.subtitle_file(&blocked, &home, "clip.srt").is_err());
+        assert_eq!(video.payload(&home), before);
+        assert!(video
+            .subtitle_file(&business, &home, "../clip.srt")
+            .is_err());
+        assert!(video.subtitle_file(&business, &home, "a.mp4").is_err());
+        video.subtitle_file(&business, &home, "clip.srt").unwrap();
+        let restored = VideosState::load(&business).unwrap();
+        assert_eq!(restored.payload(&home)["position"], 9.0);
+        assert_eq!(restored.payload(&home)["subtitle_loaded"], true);
+        assert!(!restored.has_player());
+        assert!(home.join("b.mp4").is_file());
+    }
+
+    #[test]
     fn video_state_machine_validates_media_and_subtitles() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("root");
@@ -1277,8 +1338,10 @@ mod tests {
         fs::create_dir_all(&business).unwrap();
         let mut state = VideosState::default();
         state.import(&business, &root, "clip.mp4").unwrap();
-        state.play(&business, &root).unwrap();
-        assert!(state.payload(&root)["playing"] == true);
+        // A playlist reference alone cannot prove that the decoder started.
+        assert!(state.play(&business, &root).is_err());
+        assert!(!state.has_player());
+        assert_eq!(state.payload(&root)["playing"], false);
         state.seek(&business, &root, 12.5).unwrap();
         assert!(state.seek(&business, &root, f64::NAN).is_err());
         state.pause(&business, &root).unwrap();
