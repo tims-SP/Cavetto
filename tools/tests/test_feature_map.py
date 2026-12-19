@@ -77,6 +77,20 @@ class TestFeatureMap(unittest.TestCase):
             self.assertIn(f"'{name}'", html)
             self.assertIn(f"`{name}`", guide)
 
+    def test_player_owns_subtitle_selection(self):
+        folder = ROOT / "docs/design-system/prototypes"
+        html = (folder / "cavetto-core-gui.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count('data-tool="choose-subtitle" aria-expanded="false"'), 1)
+        sources = html.split("function toggleSubtitlePicker()", 1)[1].split("function player()", 1)[0]
+        for entry in ("picker('subtitle',", "row('subtitle:'"):
+            self.assertEqual(html.count(entry), 1)
+            self.assertIn(entry, sources)
+        files = html.split("function files()", 1)[1].split("const videos=", 1)[0]
+        remote = html.split("case 'remote':", 1)[1].split("case 'scan':", 1)[0]
+        for section in (files, remote):
+            self.assertNotIn("subtitle", section.lower())
+        self.assertIn("design-system/prototypes/README.md#single-action", self.content)
+
     def test_registry_layers_and_examples_are_distinct(self):
         registry = fm.registries(ROOT)
         rpc = registry["FTR-IFC-001"][2]

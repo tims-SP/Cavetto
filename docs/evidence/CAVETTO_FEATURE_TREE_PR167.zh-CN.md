@@ -2,6 +2,8 @@
 
 本文记录 [PR #167](https://github.com/tims-SP/Cavetto/pull/167) 在 [提交 `5c4a8fb`](https://github.com/tims-SP/Cavetto/tree/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15) 时的完整项目范围。该次提交新增了 [Cavetto Core 交互原型](https://github.com/tims-SP/Cavetto/blob/5c4a8fb5e7c07e86afa0e1eadd02e4c3cdd2ec15/docs/design-system/prototypes/cavetto-core-gui.html)。第 17 节按原型页面列出控件，其余章节还覆盖已有应用、底层服务、开发工具和工程流程。
 
+> **当前字幕入口**　[视频播放 → 选择字幕](../design-system/prototypes/README.md#single-action)。第 3、5 节中的文件管理器或 WebDAV 向播放器发送字幕的描述仅保留作历史记录，不能据此增加反向入口。
+
 | 查阅范围 | 快照规模 | 如何理解 |
 | --- | ---: | --- |
 | 正式产品目录 | 11 个领域、75 条记录 | 包含 9 条已弃用的历史记录，逐项状态见第 19 节 |

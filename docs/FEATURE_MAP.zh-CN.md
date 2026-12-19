@@ -39,9 +39,9 @@
 以下为可复用的服务能力。具体界面入口见[工作区操作](#workspace)，硬件、网络和外部依赖需单独验证。
 
 - 主页与订阅　[布局备份、恢复和导出](../crates/cavetto-host-home/src/lib.rs) · [RSS、Atom、JSON Feed、OPML 预览与导入导出、刷新和缓存清理](../crates/cavetto-host-feeds/src/lib.rs)
-- 文件　[本地目录、读写、复制、移动、共享和删除](../crates/cavetto-host-files/src/local/) · [WebDAV 列表、预览、建目录、复制、移动、删除、上传、下载和字幕读取](../crates/cavetto-host-files/src/dav.rs)
+- 文件　[本地目录、读写、复制、移动、共享和删除](../crates/cavetto-host-files/src/local/) · [WebDAV 列表、预览、建目录、复制、移动、删除、上传和下载](../crates/cavetto-host-files/src/dav.rs)
 - 图书与图片　[文本、Markdown、HTML、EPUB、章节与书摘](../crates/cavetto-host-books/src/lib.rs) · [元数据、缩略图、预览、图片编辑与 PNG 导出](../crates/cavetto-host-images/src/lib.rs)
-- 视频　[mpv 播放适配与轨道信息](../crates/cavetto-host-video/src/player.rs) · [远程媒体与字幕下载、字幕校验、设备发现和投屏](../crates/cavetto-host-video/src/remote.rs)
+- 视频　[mpv 播放适配与轨道信息](../crates/cavetto-host-video/src/player.rs) · [远程媒体与字幕下载、字幕校验、设备发现和投屏](../crates/cavetto-host-video/src/remote.rs) · [按版本读取 WebDAV 字幕文件](../crates/cavetto-host-files/src/dav.rs) · [原型唯一入口「视频播放 → 选择字幕」与单一操作审查](design-system/prototypes/README.md#single-action)
 
 [FTR-ECO-004](#ftr-eco-004) 的[签名安装清单](../crates/cavetto-install/src/foundation/mod.rs)包含 8 个应用角色。双面板皮肤与 Shell 共用挂载契约。
 

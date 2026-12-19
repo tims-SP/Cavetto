@@ -150,7 +150,7 @@
     .toolbox p {font-size:12px; color:var(--muted); overflow-wrap:anywhere}
     .toolbox .tool-grid {display:grid; grid-template-columns:minmax(0,1.65fr) minmax(268px,1fr); gap:16px; align-items:start}
     .toolbox .panel {padding:18px; background:var(--surface); border:1px solid var(--line); border-radius:18px; overflow-wrap:anywhere}
-    .toolbox .panel > * + * {margin-top:14px}
+    .toolbox .panel > * + *,#video-subtitles > * + * {margin-top:14px}
     .toolbox button,.tool-open {display:inline-flex; align-items:center; justify-content:center; gap:7px; font-size:12px; font-weight:550; padding:8px 13px; border-radius:999px; border:1px solid var(--line); background:var(--raised); color:var(--ink); transition:background .15s}
     .toolbox button:hover,.tool-open:hover {background:var(--hover)}
     .toolbox button.primary,.toolbox button[aria-pressed=true],.tool-open {background:var(--cta-bg);color:var(--cta-ink)}
@@ -926,49 +926,92 @@
 
       const videos=['山谷 · 晨光','暮色 · 群山'].map((name,i)=>({name,cover:photos[i].src,time:0}));
       let current=0,discovered=false,receiver='',casting=null;
-      const remoteSamples=['https://media.example.org/daybreak.mp4','https://media.example.org/daybreak.vtt'];
+      const remoteVideo='https://media.example.org/daybreak.mp4';
       const screens=['客厅电视','书房显示器'];
       const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+      function subtitlePanel(v) {
+        return `<h2>字幕</h2>
+          <p>${v.track?escape(v.subtitle)+' · '+v.cues+' 条时间轴':'支持 SRT 或 WebVTT，最大 512 KiB。'}</p>
+          <div class="group-line">
+            <button type="button" data-tv-item data-tool="choose-subtitle" aria-expanded="false" aria-controls="subtitle-sources" class="primary">${v.track?'更换字幕':'选择字幕'}</button>
+            ${v.track?button('unload','移除字幕')+button('save-sub','导出 WebVTT'):''}
+          </div>
+          <div id="subtitle-sources" hidden></div>`;
+      }
+      function toggleSubtitlePicker() {
+        const sources=document.getElementById('subtitle-sources');
+        sources.hidden=!sources.hidden;
+        document.querySelector('[data-tool="choose-subtitle"]').setAttribute('aria-expanded',String(!sources.hidden));
+        if(sources.hidden){sources.replaceChildren();return;}
+        const subs=library.filter(x=>!x.folder&&/\.(srt|vtt)$/i.test(x.name));
+        sources.innerHTML=`${picker('subtitle','本地文件','.vtt,.srt')}
+          <div class="separator"><p>WebDAV 模拟库</p>
+          ${subs.map(x=>row('subtitle:'+x.id,'doc',x.name,x.parent?library.find(d=>d.id===x.parent)?.name:'共享库',false)).join('')||'<p>没有可用的字幕文件</p>'}</div>`;
+      }
       function player(){
         const v=videos[current];
-        const subs=library.filter(x=>!x.folder&&/\.(srt|vtt)$/i.test(x.name));
         return `<div class="tool-grid"><div class="panel">
           <div class="preview-box">${v.src?
-              `<video id="local-movie" src="${v.src}" controls playsinline preload="metadata">${v.track?`<track default kind="subtitles" label="字幕" srclang="zh" src="${v.track}">`:''}</video>`:
+              `<video id="local-movie" src="${v.src}" controls playsinline preload="metadata"></video>`:
               `<img src="${v.cover}" alt="样片封面"><div class="art-caption">${v.title||escape(v.name)} · 样片封面</div>`}</div>
           <div class="group-line">${button('video_previous','上一条')}${button('video_next','下一条')}${picker('movie','添加本地视频','video/mp4,video/webm')}</div>
           <div><h2>播放列表</h2>${videos.map((x,i)=>row('video:'+i,'video',x.name,x.src?'本地视频 · '+clock(x.time):'示例 · 仅展示切换',i===current)).join('')}</div>
         </div><div class="panel">
-          <h2>字幕</h2><p>${v.track?escape(v.subtitle)+' · '+v.cues+' 条时间轴':'可选用 SRT 或 WebVTT 字幕，最大 512 KiB。'}</p>
-          <div class="group-line">${picker('subtitle','加载本地字幕','.vtt,.srt')}${v.track?button('unload','移除字幕'):''}</div>
-          <p>从 WebDAV 模拟库下载并加载字幕</p>
-          ${subs.map(x=>row('subtitle:'+x.id,'doc',x.name,'加载到当前视频',x.name===v.subtitle)).join('')||'<p>模拟库中没有字幕文件</p>'}
-          ${v.track?button('save-sub','下载 WebVTT'):''}
-          <div class="separator"><h2>远程媒体 · 模拟源</h2>
-            <p>使用公开 HTTPS 样例演示下载流程。视频加入列表，字幕附加到当前项。</p></div>
-          <div>${remoteSamples.map((url,i)=>row('remote:'+i,i?'doc':'video',i?'下载远程字幕':'添加远程视频',url,false)).join('')}</div>
+          <section id="video-subtitles">${subtitlePanel(v)}</section>
+          <div class="separator"><h2>远程视频 · 模拟源</h2></div>
+          ${row('remote','video','添加远程视频',remoteVideo,false)}
           <div class="separator"><h2>投屏 · 模拟设备</h2><p>仅演示发现与连接流程，不发送本地视频。</p></div>
           ${button('scan',discovered?'重新发现设备':'发现设备')}
           ${discovered?screens.map((name,i)=>row('receiver:'+i,'display',name,'示例接收端',name===receiver)).join(''):''}
           ${receiver?`<div class="group-line">${button('cast',casting===null?'开始投屏':'停止投屏','primary')}<p>${casting===null?'已选择 '+receiver:escape(videos[casting].name)+' → '+receiver+'（模拟）'}</p></div>`:''}
         </div></div>`;
       }
+      // Keep the playing video mounted when its text track changes.
+      function bindTrack(el,track) {
+        el.querySelector('track')?.remove();
+        if(!track)return;
+        const node=document.createElement('track');
+        Object.assign(node,{kind:'subtitles',label:'字幕',srclang:'zh',default:true,src:track});
+        el.append(node);
+        node.track.mode='showing';
+      }
+      function setSubtitle(v,blob=null,name='',cues=0) {
+        const old=v.track;
+        const track=blob?URL.createObjectURL(blob):null;
+        Object.assign(v,{track,subtitle:name,cues,blob});
+        const el=document.getElementById('local-movie');
+        if(el)bindTrack(el,track);
+        if(old)URL.revokeObjectURL(old);
+        const panel=document.getElementById('video-subtitles');
+        panel.innerHTML=subtitlePanel(v);
+        const trigger=panel.querySelector('[data-tool="choose-subtitle"]');
+        trigger.focus({preventScroll:true});
+        if(state.device==='tv'){
+          state.tvFocusIndex=[...frame.querySelectorAll('[data-tv-item]')].indexOf(trigger);
+          trigger.dataset.tvFocus='true';
+        }
+        tell(track?'已为 '+v.name+' 加载字幕':'已移除字幕');
+      }
       async function subtitle(file) {
-        const v=videos[current];
+        const v=videos[current],input=document.getElementById('pick-subtitle');
+        if(!input)return;
         if(file.size>524288) throw Error('字幕文件超过 512 KiB。');
-        const raw=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).replace(/\r\n?/g,'\n');
+        const read=input.pendingRead=file.arrayBuffer();
+        const data=await read;
+        if(!input.isConnected||input.pendingRead!==read||v!==videos[current])return;
+        delete input.pendingRead;
+        const raw=new TextDecoder('utf-8',{fatal:true}).decode(data).replace(/\r\n?/g,'\n');
         if(!/\.(vtt|srt)$/i.test(file.name))throw Error('请选择 SRT 或 WebVTT 文件。');
         const body=raw.replace(/^WEBVTT[^\n]*\n+/,'').replace(/(\d\d:\d\d),(\d{3})/g,'$1.$2');
         const cues=body.match(/^(?:\d+:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d+:)?\d{2}:\d{2}\.\d{3}/gm);
-        if(!cues)throw Error('字幕时间轴无效，已保留原字幕。');
+        if(!cues)throw Error(v.track?'字幕时间轴无效，已保留原字幕。':'字幕时间轴无效。');
         const blob=new Blob(['WEBVTT\n\n',body],{type:'text/vtt'});
-        if(v.track)URL.revokeObjectURL(v.track);
-        Object.assign(v,{track:URL.createObjectURL(blob),subtitle:file.name,cues:cues.length,blob});
-        update('字幕已加载到 '+v.name);
+        setSubtitle(v,blob,file.name,cues.length);
       }
       function bindMovie(){
         const el=document.getElementById('local-movie'),v=videos[current];
         if(!el)return;
+        bindTrack(el,v.track);
         el.onloadedmetadata=()=>{if(v.time)el.currentTime=v.time;};
         el.ontimeupdate=()=>{if(el.isConnected)v.time=el.currentTime;};
         el.onerror=()=>tell('浏览器无法解码此文件，请更换 MP4 或 WebM 视频。');
@@ -1089,16 +1132,16 @@
           case 'video_previous':switchVideo(current-1);break;
           case 'video_next':switchVideo(current+1);break;
           case 'remote':{
-            if(i===1){await subtitle(new File([sampleSub],'daybreak.vtt'));break;}
-            let index=videos.findIndex(v=>v.remote===remoteSamples[0]);
-            if(index<0)index=videos.push({name:'daybreak.mp4',cover:photos[2].src,remote:remoteSamples[0],time:0})-1;
+            let index=videos.findIndex(v=>v.remote===remoteVideo);
+            if(index<0)index=videos.push({name:'daybreak.mp4',cover:photos[2].src,remote:remoteVideo,time:0})-1;
             switchVideo(index);break;
           }
           case 'scan':discovered=true;receiver='';casting=null;update('发现 2 台模拟设备');break;
           case 'receiver':receiver=screens[i];casting=null;update();break;
           case 'cast':casting=casting===null?current:null;update();break;
+          case 'choose-subtitle':toggleSubtitlePicker();break;
           case 'subtitle':await subtitle(library.find(x=>x.id===i).file);break;
-          case 'unload':URL.revokeObjectURL(videos[current].track);videos[current].track=null;update();break;
+          case 'unload':setSubtitle(videos[current]);break;
           case 'save-sub':download(videos[current].blob,'Cavetto.vtt');break;
           case 'rpc':inspect(arg);break;
           case 'pause':paused=!paused;result=null;update();break;
@@ -1113,7 +1156,12 @@
       });
       frame.addEventListener('input',e=>{if(e.target.id==='light-level')changeLight(Number(e.target.value));});
       frame.addEventListener('change',e=>{
-        if(e.target.dataset.file)onFile(e.target).catch(error=>update(error.message));
+        const input=e.target;
+        if(input.dataset.file)onFile(input).catch(error=>{
+          if(!input.isConnected)return;
+          if(input.dataset.file==='subtitle')tell(error.message);
+          else update(error.message);
+        });
       });
       frame.addEventListener('submit',e=>{
         if(e.target.id!=='mkdir')return;
@@ -1121,7 +1169,7 @@
         try{createFolder(e.target.elements.namedItem('name').value.trim());}catch(error){tell(error.message);}
       });
       function commands(){
-        const keywords={images:'缩略图 预览 亮度 调亮 调暗 隐藏 恢复 导出 PNG',video:'上一条 下一条 播放列表 字幕下载 投屏 发现设备',files:'建目录 复制 移动 删除 上传 下载 预览',reader:'OPML 导入 导出'};
+        const keywords={images:'缩略图 预览 亮度 调亮 调暗 隐藏 恢复 导出 PNG',video:'上一条 下一条 播放列表 选择字幕 投屏 发现设备',files:'建目录 复制 移动 删除 上传 下载 预览',reader:'OPML 导入 导出'};
         return [
           ...Object.entries(labels).map(([key,name])=>({label:name+' · '+keywords[key],group:'应用',run:()=>open(key)})),
           ...Object.entries(methods).map(([key,name])=>({label:name+' · '+key,group:'诊断',run:()=>inspect(key)}))
@@ -2600,6 +2648,8 @@
         if (state.commandOpen) { state.commandOpen = false; render(); return; }
         if (state.hostDialog) { state.hostDialog = null; render(); return; }
         if (state.surfaceOpen) { state.surfaceOpen = false; render(); return; }
+        const chooser=document.querySelector('[data-tool="choose-subtitle"][aria-expanded="true"]');
+        if (chooser) { chooser.click(); chooser.focus(); return; }
         if (state.page === 'settings' && state.settingsCat) { state.settingsCat = null; render(); return; }
         if (state.page === 'apps' && state.workspace) { navigate('apps',{appsTab:'installed'}); return; }
         if (state.page === 'apps' && state.selectedAppId) { state.selectedAppId = null; render(); return; }
