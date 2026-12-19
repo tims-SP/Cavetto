@@ -44,6 +44,7 @@ ready=.cavetto/native-runtime-ready.json
 "$cli" --ready-file "$ready" app status
 "$cli" --ready-file "$ready" debug targets
 "$cli" --ready-file "$ready" observe
+"$cli" --ready-file "$ready" source --id note-input
 ~~~
 
 保存 src 目录中的代码、cavetto.json 或 tsconfig.json 会触发调试构建并请求宿主重载。编译失败时，修复终端提示的错误并再次保存。更改应用 ID 需要先退出宿主，再重新启动。可加 --no-watch 关闭监听。Ctrl+C 结束当前开发会话。原生开发状态按项目真实路径和应用 ID 隔离，默认保存在 ~/.local/state/cavetto-dev/native/projects 下，设置 XDG_STATE_HOME 可以更改状态根目录。Web 与原生使用独立的数据空间。

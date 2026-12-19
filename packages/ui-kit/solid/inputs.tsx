@@ -78,11 +78,15 @@ export function Textarea(props: TextInputProps) {
       id={props.id}
       testId={props.testId}
       role="textbox"
+      name={props.name || props.placeholder}
       value={props.value ?? ""}
       placeholder={props.placeholder ?? ""}
       disabled={!!props.disabled}
+      readOnly={!!props.readOnly}
+      invalid={!!props.invalid}
       height={props.height || 80}
       onInput={(ev: { value?: string; text?: string }) => props.onInput?.(ev.value ?? ev.text ?? "")}
+      onChange={(ev: { value?: string; text?: string }) => props.onChange?.(ev.value ?? ev.text ?? "")}
     />
   );
 }

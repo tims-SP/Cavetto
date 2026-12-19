@@ -42,11 +42,18 @@ function _devOwnershipRoot(): DevOwnership {
 function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } | null {
   if (typeof stackStr !== "string") return null;
   const lines = stackStr.split("\n");
+  // new Error() is created inside createComponentDev. In bundled code both
+  // this helper and its caller share one URL. Skip the first location in both
+  // V8 ("at …") and SpiderMonkey ("…@…") stack formats.
+  let inRenderer = true;
   for (const line of lines) {
     const m = line.match(/:(\d+):(\d+)\)?\s*$/);
-    if (m && !line.includes("renderers/solid.") && !line.includes("_parseTopStackLoc")) {
-      return { line: Number(m[1]), column: Math.max(0, Number(m[2]) - 1) };
+    if (!m) continue;
+    if (inRenderer) {
+      inRenderer = false;
+      continue;
     }
+    return { line: Number(m[1]), column: Math.max(0, Number(m[2]) - 1) };
   }
   return null;
 }

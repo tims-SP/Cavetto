@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { SourceMap } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
@@ -98,9 +99,18 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
     await host.__cavettoTick();
   }
   await settle();
-  assert(ops.some(op => op[0] === "attr" && op[2] === "id" && op[3] === expected));
+  const target = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === expected)?.[1];
+  assert.equal(typeof target, "number");
+  let epoch = 0;
   if (bundle === debug) {
-    assert(Object.keys(host.__cavettoDevOwnership.instances).length > 0);
+    const own = host.__cavettoDevOwnership;
+    const owner = own.instances[own.nodeToInstance[Number(target)]];
+    const map = new SourceMap(JSON.parse(fs.readFileSync(bundle + ".map", "utf8")));
+    const entry = map.findEntry(owner.generated_line - 1, owner.generated_column);
+    assert("originalSource" in entry);
+    assert.equal(entry.originalSource, "../src/main.tsx");
+    const line = fs.readFileSync(main, "utf8").split("\n")[entry.originalLine];
+    assert(line?.includes(expected), "component should resolve to the corresponding JSX element, got " + line);
   } else {
     assert.equal(host.__cavettoDevOwnership, undefined);
     assert.equal(host.__cavettoReadDevOwnership, undefined);
@@ -115,8 +125,12 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
     },
     async input(value: string) {
       ops.length = 0;
-      host.__cavettoDispatchEvent({ publicId: "note-input", eventType: "input", value });
+      host.__cavettoDispatchEvent({
+        target_node_id: target, public_id: "note-input", event_type: "input",
+        input_epoch: ++epoch, value, text: value, phase: "target",
+      });
       await settle();
+      assert(ops.some(op => op[0] === "attr" && op[1] === target && op[2] === "inputEpoch" && op[3] === epoch));
     },
     async click(publicId = "save-note") {
       ops.length = 0;

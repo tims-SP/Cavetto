@@ -350,6 +350,24 @@ export function findById(node,id){
   if(node.attrs?.id===id)return node;
   for(let c=node._first;c;c=c._next){const x=findById(c,id);if(x)return x;}return null;
 }
+// Acknowledge a native edit in the same batch as the controlled value. A
+// delayed JS turn can otherwise replace a more recent local edit. Epochs belong
+// to one mounted field and must never propagate to its ancestors or a new field
+// which happens to reuse a public ID.
+function acceptInput(node,ev){
+  const epoch=ev.inputEpoch??ev.input_epoch;
+  if(epoch==null||epoch===0||ev.phase==="bubble"||ev.phase==="capture")return true;
+  if(node.name!=="input"&&node.name!=="textarea")return true;
+  if(!Number.isSafeInteger(epoch)||epoch<1||epoch<=(node.attrs.inputEpoch??0))return false;
+  if(typeof (ev.value??ev.text)!=="string")return false;
+  const publicId=ev.publicId??ev.public_id;
+  if(publicId!=null&&publicId!==(node.attrs.id||node.attrs.testId||node.attrs.testid))return false;
+  let owner=node;
+  while(owner.parent)owner=owner.parent;
+  if(!root||owner!==root)return false;
+  setAttr(node,"inputEpoch",epoch);
+  return true;
+}
 export function dispatchHostEvent(payload){
   const list=Array.isArray(payload)?payload:[payload];
   let stopped=false;
@@ -368,10 +386,13 @@ export function dispatchHostEvent(payload){
       globalThis.__cavettoBenchStep(ev.text??"",ev.sequence??0);
       continue;
     }
-    const node=findByNumericId(ev.targetNodeId??ev.target_node_id)??(ev.publicId?findById(root,ev.publicId):null);
+    const targetId=ev.targetNodeId??ev.target_node_id;
+    const publicId=ev.publicId??ev.public_id;
+    const node=targetId!=null?findByNumericId(targetId):(publicId?findById(root,publicId):null);
     if(!node)continue;
     const handlers=node.listeners?.[evType];
     if(!handlers||handlers.size===0)continue;
+    if(evType==="input"&&!acceptInput(node,ev))continue;
     const eventObj={
       ...ev,
       type:evType,

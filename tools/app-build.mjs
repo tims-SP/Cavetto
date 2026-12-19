@@ -18,6 +18,33 @@ function workspaceRenderer(file) {
   return relative.startsWith(".") ? relative : "./" + relative;
 }
 
+// Solid universal preserves the source position of the JSX tag, but creates
+// a synthetic createComponent callee. The stack points at that callee. Carry
+// the tag's position over to it so nested components resolve to their own line.
+function componentLocations(renderer) {
+  return {
+    name: "cavetto-component-locations",
+    post(file) {
+      const imports = new Set();
+      for (const item of file.ast.program.body) {
+        if (item.type !== "ImportDeclaration" || item.source.value !== renderer) continue;
+        for (const spec of item.specifiers) {
+          if (spec.imported?.name === "createComponent") imports.add(spec.local.name);
+        }
+      }
+      if (!imports.size) return;
+      file.path.traverse({
+        CallExpression({ node }) {
+          if (node.callee.loc || !imports.has(node.callee.name)) return;
+          let tag = node.arguments[0];
+          while (tag?.type === "MemberExpression") tag = tag.object;
+          if (tag?.loc) node.callee.loc = tag.loc;
+        },
+      });
+    },
+  };
+}
+
 /**
  * Compile workspace, packaged UI Kit and third-party JSX using the same Solid transform.
  * Resolve the plugins from the compiler, including when npm nests the dependencies.
@@ -33,6 +60,7 @@ export function solidPlugin(release, renderer, digests) {
       builder.onLoad({ filter: /\.[jt]sx$/ }, async ({ path: file }) => {
         const source = await fs.readFile(file);
         digests?.set(file, digest(source));
+        const rendererModule = renderer ?? workspaceRenderer(file);
         const compiled = await babel.transformAsync(source.toString("utf8"), {
           filename: file,
           sourceFileName: path.basename(file),
@@ -45,10 +73,11 @@ export function solidPlugin(release, renderer, digests) {
             }],
             [fileURLToPath(import.meta.resolve("@solidjs/babel-plugin")), {
               generate: "universal",
-              moduleName: renderer ?? workspaceRenderer(file),
+              moduleName: rendererModule,
               dev: !release,
               builtIns: ["For", "Show", "Switch", "Match", "Repeat"],
             }],
+            ...(release ? [] : [componentLocations(rendererModule)]),
           ],
         });
         if (!compiled?.code) throw new Error("No JSX output for " + file);

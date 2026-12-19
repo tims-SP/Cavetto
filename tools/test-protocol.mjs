@@ -1,7 +1,8 @@
 import vm from "node:vm";
 import fs from "node:fs";
+import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
-  setListener,dispatchEvent,flush,findById,emitMotion,emitSharedTransition} from "../shared/scene.js";
+  setListener,dispatchEvent,dispatchHostEvent,flush,findById,emitMotion,emitSharedTransition} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
 emitMotion(n,{trackId:"probe-fade",channel:"opacity",from:0,to:1,spring:"snappy"});
@@ -33,6 +34,35 @@ try{dispatchEvent("probe");}catch(_){missingFailed=true;}
 if(!missingFailed)throw Error("Detached target dispatch should throw");
 const extra=flush();
 if(!extra.some(x=>x[0]==="remove"&&x[1]===root.id&&x[2]===n.id))throw Error("Remove op missing");
+
+// A native edit must be acknowledged only by the original, mounted input.
+for(const kind of ["input","textarea"]){
+  const field=makeNode("element",kind);
+  attach(root,field);
+  setAttr(field,"id","note");
+  setAttr(field,"value","");
+  let count=0;
+  setListener(field,"input",ev=>{count++;setAttr(field,"value",ev.value);});
+  flush();
+  const edit={event_type:"input",target_node_id:field.id,public_id:"note",phase:"target",value:"甲",input_epoch:1};
+  dispatchHostEvent(edit);
+  assert.deepEqual(flush(),[["attr",field.id,"inputEpoch",1],["attr",field.id,"value","甲"]]);
+  dispatchHostEvent({...edit,value:"甲乙",input_epoch:2});
+  assert.deepEqual(flush(),[["attr",field.id,"inputEpoch",2],["attr",field.id,"value","甲乙"]]);
+  dispatchHostEvent(edit);
+  dispatchHostEvent({...edit,input_epoch:2});
+  dispatchHostEvent({...edit,input_epoch:3,public_id:"wrong"});
+  dispatchHostEvent({...edit,input_epoch:3,target_node_id:field.id+999,publicId:"note"});
+  dispatchHostEvent({...edit,input_epoch:3.5});
+  assert.equal(count,2);
+  assert.deepEqual(flush(),[]);
+  dispatchHostEvent({eventType:"input",publicId:"note",value:"legacy"});
+  assert.deepEqual(flush(),[["attr",field.id,"value","legacy"]]);
+  detach(field);
+  dispatchHostEvent({...edit,input_epoch:4});
+  assert.equal(count,3);
+  flush();
+}
 
 // Foundation Web bridge must route every new provider action and expose eight app slots.
 const foundationBridge = fs.readFileSync("platforms/web/cavetto-foundation.js", "utf8");
