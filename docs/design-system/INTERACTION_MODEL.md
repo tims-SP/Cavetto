@@ -1,38 +1,75 @@
 # Cavetto Interaction Model & Minimal Focus Contract (P2)
 
-- **Status:** Accepted P2 baseline (minimal focus & keyboard model active; full 4-way D-pad & TV remote traversal reserved for future post-P9 TV unfreezing)
-- **Design authority:** [Design Philosophy §6](./PHILOSOPHY.md#6-unified-identity-adaptive-presentation)
-- **Host implementation boundary:** [`crates/cavetto-scene-mutation/src/contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) and [`crates/cavetto-gpui-host-renderer/src/`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs)
+以[设计原则 §6](./PHILOSOPHY.md#6-unified-identity-adaptive-presentation)为准。[#169](https://github.com/tims-SP/Cavetto/issues/169) 的组件行为和平台差异沿用本页。下文的“必须”是 Cavetto 的验收要求，“惯例”用于选择默认行为，“可选”表示可按设备能力增强。实现与验证范围见最后两节。
 
 ## 1. Core Focus & Keyboard Semantics
 
-All interactive Cavetto controls (`Button`, `Input`, `Textarea`, `Checkbox`, `Switch`, and any node declaring `focusable: true`) participate in one unified Host focus model backed by persistent `NodeHostEntry::focus_handle`:
-
-1. **Focusable declaration:**
-   - Interactive controls default to `focusable: true` unless `disabled: true` or `focusable: false`.
-   - Non-interactive containers default to `focusable: false` unless explicitly marked `focusable: true`.
-   - `tabIndex` (optional integer): negative (`-1`) excludes from `Tab` sequence while permitting programmatic focus; `0` or positive orders traversal within the active `FocusScope`.
-2. **Focus scopes (`FocusScope`):**
-   - Root viewport establishes the base focus scope.
-   - Modal `OverlayScope` (`modal: true`, `open: true`) establishes a trapped focus scope:
-     - On open, Host captures the previously focused node ID (`restore_focus_node`) and moves focus into the overlay (first focusable descendant or overlay container).
-     - `Tab` / `Shift+Tab` wraps strictly within the active modal `FocusScope`.
-     - Pressing `Escape` dispatches `"dismiss"` when `dismiss_on_escape` is enabled.
-     - On close/removal, Host restores focus to `restore_focus_node` if that node still exists and is focusable.
-3. **Keyboard activation:**
-   - `Enter` / `Space` on focused `Button`, `Checkbox`, or `Switch` activates `"click"` / `"change"` through the normal Host event chain.
+- Button、Checkbox、Switch、Input 和 Textarea 默认可聚焦。普通容器按需显式声明 focusable。disabled 阻止聚焦、激活和编辑，readOnly 允许选区、复制和焦点。loading 按钮同时暴露 busy 和 disabled。
+- Tab 正向、Shift+Tab 逆向遍历当前作用域。负 tabIndex 排除顺序访问，保留显式定位。默认以界面顺序为准。避免正 tabIndex 打乱阅读次序。键盘焦点可见，选中项、悬停项和焦点可以不同。
+- 模态层打开时记住触发点。初始焦点优先放在唯一的、已启用且设置 autoFocus 的后代，通常选择取消或首个可编辑控件。未指定时由宿主选取可聚焦项。普通页面上的 autoFocus 不应抢焦点。
+- Tab 在最上层模态范围内循环。背景不能收到激活事件。Esc 和外部点击分别按 dismissOnEscape 和 dismissOnOutside 发出 dismiss，由应用更新 open。禁止两种退出方式时，必须提供可达的关闭控件。
+- 关闭后若原触发点仍可用，应恢复到触发点。菜单可用 anchorRef 指定返回目标。目标已移除时应选取下一逻辑步骤，不能恢复到其他应用或代次的同名节点。
+- 按钮 Enter 激活，Space 按下后松开激活。失焦或取消未完成的按压不能提交。Checkbox、Switch 一次激活仅发一次变更，值由应用确认。
 
 ## 2. Reserved Extensible Attributes (Directional / TV Pre-Allocation)
 
-Per the post-P9 TV freeze boundary ([TV Platform Support Plan](../rfcs/TV_PLATFORM_SUPPORT_PLAN.md)), [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) parses and validates the following attributes now without activating D-pad geometric traversal yet:
+[Scene 契约](../../crates/cavetto-scene-mutation/src/contract.rs)用 FocusProps 解析 focusable、autoFocus / auto_focus、tabIndex / tab_index、focusScope / focus_scope 和 restoreFocus / restore_focus。自动焦点只接受布尔值。通用 focusScope 的解析不等于每个容器都建立独立模态范围。
 
-- `focusable`: `bool`
-- `tabIndex` / `tab_index`: `i32`
-- `focusScope` / `focus_scope`: `bool`
-- Reserved directional hint slots (parsed into `FocusProps`, no-op until TV unfreezes): `focusUp`, `focusDown`, `focusLeft`, `focusRight` (public ID strings).
+按[电视平台计划](../rfcs/TV_PLATFORM_SUPPORT_PLAN.md)保留 focusUp、focusDown、focusLeft、focusRight 四个公开 ID。菜单内部方向键使用现有的组件导航，电视遥控器几何寻焦仍未启用。
 
 ## 3. Platform & Accessibility Boundary
 
-- Respect OS-owned text entry / IME (`InputHostState` anti-bounce epoch guard).
-- Visual focus rings (`ring` token `#829D89` dark / `#4E6B56` light) are rendered directly by the Host Renderer from `focus_handle.is_focused(window)` so focus state matches actual [GPUI](../specs/gpui-backend.md) focus.
-- Visual focus remains distinct from platform screen-reader accessibility focus until full native AT-SPI / VoiceOver / TalkBack integration is completed.
+[UI Kit](../../packages/ui-kit/solid/) 提交角色、名称、描述、受控值、禁用状态和回调。[Scene](../../crates/cavetto-scene-mutation/src/contract.rs) 负责解析事件和弹层策略。[Rune 输入适配](../../crates/cavetto-rune-host-renderer/src/input.rs)将其交给真实控件。每个动作只对当前代次、应用和控件有效。存储、文件、网络等请求仍须经过能力网关。失败时保留用户草稿，显示可理解的原因与恢复途径。
+
+键盘焦点环默认使用深色主题 #829D89 或浅色主题 #4E6B56。不能只用颜色表达开关、错误或选择。可见标题和可访问名称应匹配，图标按钮须给出用途。不要用悬停提示替代名称。输入法、系统剪贴板和辅助技术各有独立边界。键盘焦点和辅助技术焦点须分别测量。仅有角色、焦点环或自动化树不能证明读屏器可用。
+
+## 4. Component Behavior Specification
+
+| 组件 | 必须可观察的行为 | 惯例和可选增强 | 依据 |
+| --- | --- | --- | --- |
+| Button / Link | 指针按下进入按压态，移出取消候选激活，释放命中才提交一次。取消、失焦、禁用和加载中不能误提交。链接应使用导航语义和 Enter，不能把 Space 滚动改成链接激活。 | 鼠标可显示悬停与合适光标，链接宜用手形。长任务提供文字进度。触觉、波纹按设备选择。 | [按钮](https://www.w3.org/WAI/ARIA/apg/patterns/button/)、[指针取消](https://www.w3.org/WAI/WCAG22/Understanding/pointer-cancellation.html)、[React Aria press](https://react-aria.adobe.com/usePress)、[Carbon](https://www.carbondesignsystem.com/building-blocks/core/components/button/guidelines) |
+| Checkbox / Switch | 整个标签可操作。一次切换提交一次 checked。键盘和指针结果一致。焦点移动不改变值。 | 标记形状或旋钮位置表达状态，减弱动画时仍可辨认。 | [APG 键盘模型](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/)、[Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons) |
+| Drawer / Sheet | 提供可点击的开关和关闭路径。模态时阻止背景交互。不能抢系统返回手势。若支持拖拽，取消时回到原位，反向拖拽不应误提交。 | 平台允许时才启用边缘跟随。按距离与释放速度决定吸附，减弱动画时直接给出终态。 | [Android 抽屉](https://developer.android.com/develop/ui/compose/components/drawer)、[手势导航](https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav) |
+| Scroll View | 内容和手势方向一致，嵌套到边界后仅把剩余位移交给允许滚动的祖先。滚动中不误点子控件。重进列表应恢复有效位置，尺寸变化后位置不得越界。 | 保留触控板细粒度增量。滚动条显隐、惯性、越界反馈优先服从平台偏好。 | [Apple 滚动视图](https://developer.apple.com/design/human-interface-guidelines/scroll-views) |
+| Dropdown / Menu | 菜单触发后把焦点放到可用项。上下键、Home/End、字符定位只移动焦点。Enter 或 Space 选择，Esc 取消。关闭回到触发点。边缘定位保证目标可达。 | 上下文菜单按设备支持次键、键盘菜单键或长按，同时保留显式入口。不可触发禁用项。 | [菜单按钮](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/)、[菜单导航](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) |
+| Dialog | 遵守第 1 节。嵌套时先退出最上层。危险操作须显式确认，取消、外部点击或输入法选词都不能确认。 | 初始焦点宜选最安全的操作。AlertDialog 默认拒绝外部点击关闭。 | [模态对话框](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) |
+| Text Input | 光标、选区和应用收到的值一致。组合文字无需提交，确认后再发 input。撤销、剪贴板和延迟回显不得丢字。单行 Enter 提交 change，多行 Enter 插入换行。 | 桌面双击选词，触摸设备长按与选择手柄按平台提供。复制、粘贴、撤销使用平台快捷键。 | [Apple 键盘](https://developer.apple.com/design/human-interface-guidelines/keyboards)、[GNOME 键盘](https://developer.gnome.org/hig/guidelines/keyboard.html) |
+| Navigation | 历史、选中目的地和页面一致。优先关闭顶层弹层，再处理返回。取消返回手势不得改变历史或丢失草稿。 | 支持系统返回、前进和侧滑的设备可提供交互式过渡。避免以唯一手势隐藏功能。 | [Android 返回手势](https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav)、[Apple 手势](https://developer.apple.com/design/human-interface-guidelines/gestures) |
+
+按压、滑动和失焦共享同一条取消路径。控件从空闲进入候选按压后，滚动或系统手势一旦取得控制，就撤销按压并忽略后到的释放。业务提交后若进入等待态，先锁定重复提交入口，再开始异步工作。成功更新结果，失败展示原因，两种路径都要恢复用户可操作状态。隐藏或禁用控件时不得遗留组合文字或待激活状态。
+
+编辑器以应用、代次和绑定区分控件。对同一绑定，inputEpoch 早于本地编辑序号时保留本地值。相同值回显须保留选区、撤销和组合状态。应用显式确认的不同值可替换编辑内容。卸载后旧回调不得修改新挂载的控件。
+
+## 5. Platform Interaction Guidelines
+
+按当前输入能力适配，不按系统名推断触摸、悬停或键盘。尺寸单位不能直接换算为截图像素。Web 的可访问性要求、平台的推荐尺寸与可选的视觉效果应分别记录。
+
+| 平台 | 目标与参考 | 本次验收边界 |
+| --- | --- | --- |
+| Linux | 遵循 [GNOME HIG](https://developer.gnome.org/hig/guidelines/keyboard.html) 的双向 Tab、可见焦点、方向键和 Ctrl 快捷键惯例。完整测试中文输入、剪贴板、高 DPI。 | Rune Runtime 组件测试可在 Linux 运行。X11、Wayland、输入法服务和 AT-SPI 需分项记录。 |
+| Windows | 遵循 [Windows 键盘交互](https://learn.microsoft.com/en-us/windows/apps/develop/input/keyboard-interactions)的 Tab 组和组内方向键。键盘、鼠标和触屏可以并存。 | 触屏、触控板、IME、高对比度及 Narrator 待实机验证。 |
+| macOS | 遵循 [Apple 键盘](https://developer.apple.com/design/human-interface-guidelines/keyboards)与[滚动](https://developer.apple.com/design/human-interface-guidelines/scroll-views)惯例。编辑优先 Command，服从系统键盘导航选项。 | 组合键、触控板、输入法及 VoiceOver 待实机验证。 |
+| Android | [Android 无障碍指南](https://developer.android.com/guide/topics/ui/accessibility/apps)建议触摸目标至少 48 × 48 dp。为系统返回留出边缘，提供显式抽屉开关。水波纹可选。 | 触摸、硬键盘、预测返回、软键盘及 TalkBack 待实机验证。 |
+| iOS | [Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons)建议触摸区域至少 44 × 44 pt，按压给予可见反馈。保留系统侧滑与选择行为。 | 选择手柄、侧滑、外接键盘及 VoiceOver 待实机验证。 |
+| Web | 对照 [WCAG 2.2 的 2.5.8](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html) 检查至少 24 × 24 CSS px 或适用例外，按 APG 验证可操作角色。浏览器剪贴板权限失败要显式反馈。 | Web Preview 需用真实浏览器验证。桌面离屏测试不覆盖浏览器事件、权限、辅助技术或 Web 产品交付。 |
+
+## 6. Interaction Test Cases
+
+在仓库根目录运行下列检查。各层证据独立，记录当前提交、工具包摘要、目标、输入设备、窗口尺寸与缩放、事件、前后状态及渲染结果。只保存合成测试数据，移除凭据和私人文本。
+
+1. 运行下列单元与组件测试。它们使用真实 Rune 运行时和记录事件的接收器。覆盖按压移出、Space 取消、回车、菜单跳项和字符定位、弹层两种退出策略、焦点循环、组合确认、只读和延迟回显。
+2. 运行 SDK 测试。它将 npm 包安装到空目录，编译[公开草稿示例](../../packages/cavetto-sdk/README.md)，在 JS 测试环境检查受控值、菜单变更、危险操作取消和明确确认。此处存储是测试替身。
+3. 用同一份示例在两个宿主各做一遍 README 中的人工步骤。再测试拖出按钮释放、只读选择复制、取消组合输入、调整窗口后键盘定位。观察事件、焦点、可见结果和实际业务状态。模态层下方的操作计数必须保持不变。
+4. 原生端按 SDK 指南运行 [Linux 独立应用验收](../../tools/e2e/run-native-project.py)。对照 CLI 读到的值、重启后的存储和截图。X11 的合成输入须标明 XTEST，不能登记为物理键盘。
+5. 已构建宿主和展示应用后运行 [UI Kit CLI 套件](../../tools/e2e/run-uikit-cli-suite.py)。使用 [Xvfb 验收](../../tools/e2e/run-xvfb-e2e.py)检查事件轨迹和回放。比较目标、事件序列和结果状态，单独验证真实输入产生的结果。
+
+~~~sh
+cargo test --locked -p cavetto-scene-mutation --lib
+cargo test --locked -p cavetto-rune-host-renderer --lib
+npm run test:app-sdk
+python3 tools/e2e/run-uikit-cli-suite.py \
+  --cli-bin target/debug/cavetto-dev \
+  --native-host target/debug/cavetto-dev-host --expect-engine spidermonkey
+~~~
+
+**待补证据**包括系统级返回和取消、抽屉拖动吸附、滚动位置跨会话恢复、边缘浮层定位、键盘与触摸上下文菜单、链接导航、触摸选区、减弱动态效果及原生读屏器。当前 Drawer 和 Sheet 复用模态范围。ContextMenu 复用 DropdownMenu。两类复用都只覆盖基础控件语义。完整手势和跨端导航须在对应平台补齐并验证。
