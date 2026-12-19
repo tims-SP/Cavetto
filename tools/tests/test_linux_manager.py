@@ -1,0 +1,276 @@
+"""Guard the Linux GUI test's acceptance criteria independently of a running desktop."""
+
+import importlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
+
+DRIVERS = Path(__file__).resolve().parents[1] / "e2e"
+with patch.object(sys, "path", [str(DRIVERS), *sys.path]):
+    import manager_repair as recovery
+    import manager_x11 as x11
+    manager = importlib.import_module("run-linux-manager")
+
+
+class ManagerScreenTest(unittest.TestCase):
+    def test_missing_portal_has_setup_guidance(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(AssertionError, "xdg-desktop-portal-gtk.*--portal-prefix"):
+                x11.portal_services(Path(root))
+
+    def test_short_version_is_rechecked_on_a_single_frame(self):
+        with tempfile.TemporaryDirectory() as root:
+            window = Mock()
+            image = Image.new("RGB", (960, 680), "#222225")
+            window.screenshot.side_effect = image.save
+            screen = x11.Screen(Path(root) / "frame.png", {}, Mock())
+            lines = ["Notebook release 71\nWrite a note\nNo saved note", "Notebook release 1"]
+            with patch.object(x11, "ocr", side_effect=lines) as recognize:
+                screen.read(window, "v1", note=True, conditions=("release 1", "Write a note", "No saved note"))
+            window.screenshot.assert_called_once()
+            self.assertEqual(recognize.call_args.args[2], 7)
+
+    def test_card_selection_resists_missing_and_ambiguous_rows(self):
+        screen = x11.Screen(None, {}, None)
+        screen.image = Image.new("RGB", (820, 680))
+        screen.controls = {"open": (74, 355)}
+        screen.positions = {"open": [(74, 230), (74, 355)]}
+        window = Mock()
+        with patch.object(x11, "text_point", return_value=(130, 154)) as title:
+            screen.click(window, "Open", under="Field Journal")
+            window.click.assert_called_once_with(74, 230)
+            window.reset_mock()
+            for location in ((130, 20), None):
+                title.return_value = location
+                with self.assertRaises(AssertionError):
+                    screen.click(window, "Open", under="Field Journal")
+            title.return_value = (130, 154)
+            screen.positions["open"].append((180, 230))
+            with self.assertRaises(AssertionError):
+                screen.click(window, "Open", under="Field Journal")
+            window.click.assert_not_called()
+
+    def test_light_action_is_found_when_page_ocr_omits_the_label(self):
+        with tempfile.TemporaryDirectory() as root:
+            window = Mock()
+            image = Image.new("RGB", (960, 170), "#0b0b0d")
+            draw = ImageDraw.Draw(image)
+            draw.rounded_rectangle((813, 61, 937, 88), radius=7, fill="#fafafa")
+            draw.text((823, 68), "Manage packages", fill="black")
+            window.screenshot.side_effect = image.save
+            saved = Mock()
+            screen = x11.Screen(Path(root) / "frame.png", {}, saved)
+            with patch.object(x11, "ocr", side_effect=["", "Manage packages"]):
+                point = screen.read(window, "manage", locate="Manage packages")
+            self.assertEqual(point, (875, 75))
+            saved.assert_called_once_with("manage", screen.path)
+
+    def test_version_and_receipt_are_whole_words(self):
+        self.assertTrue(x11.has_phrase("Notebook release1.", "release 1"))
+        self.assertFalse(x11.has_phrase("Notebook release 10", "release 1"))
+        self.assertFalse(x11.has_phrase("Unsaved locally", "saved locally"))
+        self.assertFalse(x11.has_phrase("maple syrups", "maple syrup"))
+
+    def test_digest_requires_every_digit_on_one_line(self):
+        line = Image.new("L", (160, 12))
+        expected = "0123456789abcdef" * 4
+        with patch.object(x11, "ocr", return_value="") as recognize:
+            grouped = " ".join(expected[i:i + 8] for i in range(0, 64, 8))
+            self.assertTrue(x11.matches_digest(line, expected, {}, text=grouped))
+            recognize.assert_not_called()
+            # A one-digit error must never be accepted, wherever it occurs.
+            for index in range(64):
+                wrong = expected[:index] + ("0" if expected[index] != "0" else "1") + expected[index + 1:]
+                recognize.return_value = wrong
+                self.assertFalse(x11.matches_digest(line, expected, {}, text=wrong), index)
+            for value in (expected[:63], expected + "0", expected[:32] + "\n" + expected[32:], ""):
+                recognize.return_value = value
+                self.assertFalse(x11.matches_digest(line, expected, {}, text=value))
+            with self.assertRaises(AssertionError):
+                x11.matches_digest(line, expected[:-1], {}, text=expected[:-1])
+
+    def test_non_hex_ocr_glyphs_only(self):
+        line = Image.new("L", (160, 12))
+        digest = "6ab5af53" * 8
+        with patch.object(x11, "ocr", return_value="GabSafS3" * 8):
+            self.assertTrue(x11.matches_digest(line, digest, {}))
+            self.assertFalse(x11.matches_digest(line, digest.replace("b", "8"), {}))
+        with patch.object(x11, "ocr", side_effect=["", "", digest]) as retries:
+            self.assertTrue(x11.matches_digest(line, digest, {}))
+            self.assertEqual(retries.call_count, 3)
+        with patch.object(x11, "ocr", side_effect=["", "", "", digest]) as retries:
+            self.assertTrue(x11.matches_digest(line, digest, {}))
+            self.assertEqual(retries.call_count, 4)
+
+    def test_compact_digest_uses_only_the_visible_field_and_complete_groups(self):
+        image = Image.new("L", (320, 568))
+        expected = "0123456789abcdef" * 4
+        wrapped = f"{expected[:24]}\n{expected[24:48]}\n{expected[48:]}"
+        with patch.object(x11, "ocr", return_value=wrapped) as recognize:
+            x11.fingerprint(image, "", expected, {})
+            self.assertEqual(recognize.call_args.args[2], 6)
+            for invalid in (wrapped[:-1], wrapped[1:], wrapped[:-1] + "0", expected,
+                            f"{expected[:25]}\n{expected[25:]}"):
+                recognize.return_value = invalid
+                with self.subTest(text=invalid), self.assertRaises(AssertionError):
+                    x11.fingerprint(image, expected, expected, {})
+
+    def test_controls_follow_window_layout_and_ignore_card_borders(self):
+        for top in (40, 122):
+            image = Image.new("RGB", (520, 260), "#0b0b0d")
+            draw = ImageDraw.Draw(image)
+            draw.rounded_rectangle((10, 15, 509, 245), radius=8, fill="#151517", outline="#303034")
+            for left, color in ((52, "#fafafa"), (208, "#29292d"), (323, "#5f2027")):
+                draw.rounded_rectangle((left, top, left + 98, top + 37), radius=9, fill=color)
+                draw.text((left + 16, top + 12), "Action", fill="black" if left == 52 else "white")
+            draw.rounded_rectangle((100, top + 46, 150, top + 73), radius=7, fill="#29292d")
+            detected = x11.manager_buttons(image)
+            self.assertEqual(len(detected), 3)
+            for left, bounds in zip((52, 208, 323), detected):
+                self.assertEqual(bounds, (left, top, left + 99, top + 38))
+            compact = x11.manager_buttons(image, min_width=42, height_range=(25, 34))
+            self.assertEqual(compact, [(100, top + 46, 151, top + 74)])
+            # A rounded compact action can have an extra pixel at the
+            # center of each edge while its first long run is inset.
+            for edge in (top + 45, top + 74):
+                draw.line((118, edge, 132, edge), fill="#29292d")
+            extended = x11.manager_buttons(image, min_width=42, height_range=(25, 34))
+            self.assertEqual(extended, [(100, top + 45, 151, top + 75)])
+
+
+class InstallationStateTest(unittest.TestCase):
+    def test_ambiguous_test_archive_is_never_damaged(self):
+        with tempfile.TemporaryDirectory() as root:
+            files = Path(root).resolve()
+            base = files / "profile" / "installed-apps" / "system" / "installs"
+            matches = [base / app / "release-1.bin" for app in ("first", "other")]
+            for path in matches:
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"same test package")
+            original = manager.sha256(matches[0])
+            driver = SimpleNamespace(files=files, record=Mock())
+            for oversized in (True, False):
+                with self.subTest(oversized=oversized), self.assertRaises(AssertionError):
+                    recovery.inject_fault(driver, original, files, oversized=oversized)
+                self.assertTrue(all(manager.sha256(p) == original for p in matches))
+            driver.record.assert_not_called()
+
+    def test_sparse_fault_extends_only_the_selected_package_and_records_its_digest(self):
+        with tempfile.TemporaryDirectory() as root:
+            files = Path(root).resolve()
+            base = files / "profile" / "installed-apps" / "system" / "installs"
+            path = base / "first" / "release-1.bin"
+            other = base / "other" / "release-1.bin"
+            for item in (path, other):
+                item.parent.mkdir(parents=True)
+                item.write_bytes(item.parent.name.encode())
+            original = manager.sha256(path)
+            driver = SimpleNamespace(files=files, record=Mock())
+            selected, (size, digest) = recovery.inject_fault(driver, original, files, oversized=True)
+            self.assertEqual(selected, path)
+            self.assertEqual(size, (32 << 20) + 65)
+            self.assertLess(path.stat().st_blocks * 512, size)
+            with path.open("rb") as source:
+                self.assertEqual(source.read(6), b"first\0")
+                source.seek(size - 1)
+                self.assertEqual(source.read(), b"\0")
+            self.assertEqual(other.read_bytes(), b"other")
+            self.assertFalse((files / "fault.bin").exists())
+            self.assertNotEqual(digest, original)
+            driver.record.assert_called_once_with("damaged", id=recovery.PRIMARY, enabled=False,
+                                                  fault="sparse-zero-extension", bytes=size,
+                                                  sha256=digest, original_sha256=original)
+
+    def test_registry_transfer_copies_only_the_requested_verified_downloads(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            reader = folder / "reader"
+            reader.mkdir()
+            (reader / "registry.token").write_bytes(b"private")
+            (reader / "trusted.pub").write_bytes(b"key")
+            publisher = manager.sha256(reader / "trusted.pub")
+            receipts = {}
+            for version in (1, 2, 3):
+                path = reader / f"copy-{version}.cavetto"
+                path.write_bytes(bytes([version]))
+                receipts[version] = dict(id="org.example.notes", version=version, publisher=publisher,
+                                         digest=manager.sha256(path))
+            distribution = SimpleNamespace(reader=reader, receipts=receipts)
+            files = folder / "recipient"
+            files.mkdir()
+            manager.stage_downloads(distribution, files, (1, 3))
+            self.assertEqual({p.name for p in files.iterdir()}, {"publisher.pub", "Journal 1.cavetto",
+                                                                "Journal 3.cavetto"})
+            self.assertEqual(manager.sha256(files / "publisher.pub"), publisher)
+            for version in (1, 3):
+                self.assertEqual(manager.sha256(files / f"Journal {version}.cavetto"), receipts[version]["digest"])
+            valid = receipts[3]
+            for field, value in (("id", "other"), ("publisher", "other"), ("version", 2)):
+                receipts[3] = {**valid, field: value}
+                with self.subTest(field=field), self.assertRaises(AssertionError):
+                    manager.stage_downloads(distribution, files, (1, 3))
+            receipts[3] = valid
+            (reader / "copy-3.cavetto").write_bytes(b"replaced")
+            with self.assertRaisesRegex(AssertionError, "differs from its receipt"):
+                manager.stage_downloads(distribution, files, (1, 3))
+
+    def test_repair_rejects_false_evidence_for_the_same_version_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            original = dict(id="app", name="Journal", version=1, publisher="one",
+                            capabilities=["storage.app"], digest="original")
+            driver = SimpleNamespace(files=Path(root), versions={1: original}, keys="publisher", fetch=Mock())
+            path = driver.files / "Changed.cavetto"
+            path.write_bytes(b"different signed build")
+            different = dict(original, digest=recovery.sha256(path))
+            driver.fetch.return_value = different
+            self.assertEqual(recovery.alternate(driver), (path, different))
+            for field, value in (("id", "other"), ("name", "Another"), ("version", 2),
+                                 ("publisher", "other"), ("capabilities", []),
+                                 ("digest", "original"), ("digest", "incorrect")):
+                driver.fetch.return_value = {**different, field: value}
+                with self.subTest(field=field, value=value), self.assertRaises(AssertionError):
+                    recovery.alternate(driver)
+            driver.versions[1] = different
+            driver.fetch.return_value = different
+            with self.assertRaises(AssertionError):
+                recovery.alternate(driver)
+
+    def test_command_failure_never_publishes_process_arguments(self):
+        failure = subprocess.CalledProcessError(2, ["tool", "--secret", "/private/key.pk8"])
+        with tempfile.TemporaryDirectory() as root, patch.object(manager, "Publisher", side_effect=failure):
+            out = Path(root)
+            args = SimpleNamespace(out=out, desktop=Path(__file__), repair=False)
+            with self.assertRaises(SystemExit) as error:
+                manager.run(args)
+            summary = (out / "summary.json").read_text()
+            self.assertEqual(json.loads(summary)["events"],
+                             [{"event": "failure", "phase": "sdk", "kind": "CalledProcessError"}])
+            for value in ("--secret", "/private", "key.pk8", root):
+                self.assertNotIn(value, summary + str(error.exception))
+
+    def test_trial_identity_and_version_are_checked_independently(self):
+        check = object.__new__(manager.Manager)
+        check.versions = {1: {"digest": "one"}, 2: {"digest": "two"}}
+        check.profile, check.publisher, check.highest = Path("profile"), "trusted", 2
+        check.record = Mock()
+        record = dict(id="org.example.notes", publisher="trusted", digest="one", version=1,
+                      installed=True, enabled=True, sandbox_retained=False, previous=None,
+                      highest=2, needs_confirmation=False)
+        check.fetch = Mock(return_value={"applications": [record]})
+        check.state(1)
+        check.fetch.assert_called_once_with("list", "--data-dir", check.profile)
+        for key, value in (("version", 2), ("publisher", "wrong"), ("digest", "two"), ("highest", 1),
+                           ("needs_confirmation", True), ("enabled", False), ("previous", 2)):
+            check.fetch.return_value = {"applications": [{**record, key: value}]}
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                check.state(1)
+        check.fetch.return_value = {"applications": []}
+        with self.assertRaises(AssertionError):
+            check.state(None, retained=True)

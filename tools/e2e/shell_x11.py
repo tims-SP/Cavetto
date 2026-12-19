@@ -10,13 +10,18 @@ from project_sdk import require, sha256, until
 from project_x11 import ocr
 
 
-def corrupt_archive(files, digest):
-    """Keep signed metadata intact and invalidate only a disposable SDK test archive."""
+def installed_archive(files, digest):
+    """Locate exactly one regular, unshared file under this disposable profile."""
     base = files / "profile" / "installed-apps" / "system" / "installs"
     matches = [p for p in base.glob("*/release-1.bin")
                if p.resolve() == p and p.is_file() and p.stat().st_nlink == 1 and sha256(p) == digest]
     require(len(matches) == 1, "Expected exactly one matching test release")
-    path = matches[0]
+    return matches[0]
+
+
+def corrupt_archive(files, digest):
+    """Keep signed metadata intact and invalidate only a disposable SDK test archive."""
+    path = installed_archive(files, digest)
     original = path.read_bytes()
     require(bool(original), "Cannot use an empty test release")
     altered = original[:-1] + bytes([original[-1] ^ 1])

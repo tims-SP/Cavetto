@@ -23,7 +23,7 @@ class Publisher(NotesProject):
                                  capture_output=True, timeout=600)
         require(not process.returncode, f"{command[0]} {command[1]} failed during SDK setup")
 
-    def sign(self, consumer, *, app_id="org.example.notes", label="Field Journal"):
+    def sign(self, consumer, *, app_id="org.example.notes", label="Field Journal", alternate=False):
         """Build two real SDK releases and hand only public artifacts to the consumer."""
         publisher = self.temp / "publisher"
         publisher.mkdir(mode=0o700)
@@ -40,17 +40,20 @@ class Publisher(NotesProject):
         config = json.loads(metadata.read_text())
         source = self.source.read_text()
         require("Save a short note on this device." in source, "Check the current notes template")
-        for version in (1, 2):
+        releases = [(v, f"Journal {v}.cavetto", f"Notebook release {v}") for v in (1, 2)]
+        if alternate:
+            # Same signed identity, key and version. Only the release content differs.
+            releases.append((1, "Changed.cavetto", "Different edition of notebook release 1"))
+        for version, name, subtitle in releases:
             config.update(id=app_id, name=label, version=version)
             metadata.write_text(json.dumps(config) + "\n")
-            self.source.write_text(source.replace("Save a short note on this device.", f"Notebook release {version}")
+            self.source.write_text(source.replace("Save a short note on this device.", subtitle)
                                    .replace('"Saved"', '"Saved locally"'))
             self.run(["npm", "run", "typecheck"])
             self.run(["npm", "run", "build"])
-            name = f"Journal {version}.cavetto"
             info = package(self.cli, publisher, self.env, "pack", "--dist", self.root / "dist",
                            "--secret", key, "--out", publisher / name)
             require(info["id"] == app_id and info["version"] == version and info["publisher"] == sha256(public),
                     "Signed release identity mismatch")
             shutil.copyfile(publisher / name, consumer / name)
-            self.record("signed", version=version, sha256=sha256(consumer / name))
+            self.record("signed", version=version, file=name, sha256=sha256(consumer / name))

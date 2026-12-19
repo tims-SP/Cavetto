@@ -65,6 +65,36 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 
 ---
 
+### Linux 原生签名应用管理（`FTR-ECO-005`）
+
+准备包含工作台的 Linux `cavetto` 可执行文件、带 `bin/cavetto-dev` 的开发套件和可独立安装的 SDK npm 包。把三个路径分别赋给 `CAVETTO_DESKTOP`、`CAVETTO_DEV_HOME` 和 `SDK_TARBALL`。安装开发套件要求的 Node.js、npm、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick 的 `import`、D-Bus、`gdbus`、xdg-desktop-portal、xdg-desktop-portal-gtk、Tesseract 和英语识别数据。需可读取本用户的 Linux `/proc` 进程元数据。
+
+```sh
+python3 tools/e2e/run-linux-manager.py \
+  --desktop "$CAVETTO_DESKTOP" --dev-home "$CAVETTO_DEV_HOME" \
+  --sdk "$SDK_TARBALL" --out target/reports/linux-manager
+```
+
+输出使用新目录。缓存已齐时可加 `--offline`。独立解包的 Portal 通过 `--portal-prefix` 指定包含 `libexec` 和 `share` 的安装前缀。不要传入生产密钥或现有用户目录。
+
+[验收脚本](../../tools/e2e/run-linux-manager.py) 使用[公开 SDK 脚手架](../../tools/e2e/project_sdk.py)创建应用，在[临时发布目录](../../tools/e2e/manager_publisher.py)构建两个版本并分别准备签名包、独立公钥和错误公钥。签名私钥随发布目录清理。[桌面驱动](../../tools/e2e/manager_x11.py) 使用[独立 X11 会话](../../tools/e2e/project_x11.py)、真实 GTK 文件选择器和 XTEST 输入。从工作台 Apps 进入管理器，检查取消、错误公钥、签名和完整指纹，在 320×568 窄窗核对换行后的全部 64 位指纹并滚动到确认按钮。随后验证首次启动、编辑、更新后恢复、回退、禁用与启用、卸载保留、重新安装、删除后空白重装和清理。此流程的 CLI 仅对用户侧安装记录做只读核对。
+
+单独运行[受损签名包恢复](../../tools/e2e/manager_repair.py)时使用新的输出目录。
+
+```sh
+python3 tools/e2e/run-linux-manager.py --repair \
+  --desktop "$CAVETTO_DESKTOP" --dev-home "$CAVETTO_DEV_HOME" \
+  --sdk "$SDK_TARBALL" --out target/reports/linux-manager-repair
+```
+
+此场景通过公开 CLI 安装两家临时发布者的应用，分别启动、输入、保存并退出。确认首次运行成功后停用其中一个应用，只损坏隔离目录内与签名摘要匹配的唯一应用包。保留安装记录、权限和应用数据。用 `cavetto --apps` 窗口验证另一应用可继续打开，拒绝用新版本或同一发布者的同版本不同内容修复。选择原签名包和独立公钥，复核指纹再确认。核对恢复文件逐字节一致且仍处于停用状态，再从图形界面启用，分别读回两份笔记。`samples/` 保留测试公钥、签名样本、故障文件及恢复副本。故障文件仅用于复核，不用于安装。
+
+复验超长包时使用 `--repair --oversized` 和另一新目录。临时目录所在的 Linux 文件系统须支持稀疏文件。此模式将测试包零扩展到 33,554,497 字节，比 32 MiB 载荷加 64 字节签名多一个字节。只记录扩展方式、长度及前后 SHA-256，不复制大文件。每次拒绝替代包后及确认原包修复前，都核对故障文件的长度和 SHA-256 保持不变。
+
+保留 `summary.json` 和客户区截图，核对各阶段、构建摘要和最终退出。文字识别不确定时应查看失败阶段的原图，不能把无法确认的指纹计为通过。此流程使用虚拟显示器和临时签名，在报告中分别标明宿主实际构建配置、套件来源以及是否从正式安装环境运行。远端分发、物理屏幕和发行签名仍需各自的验收记录。
+
+同一项目的双端开发、受控发布、下载后另一个用户通过图形界面安装和两次宿主重启，见[独立应用完整验收](../product/features/FTR-ECO-005-independent-apps.md#acceptance)。
+
 ## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
 
 - 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进交付制品。

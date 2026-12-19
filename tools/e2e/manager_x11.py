@@ -1,6 +1,7 @@
 """Drive the release application with XTEST and a real GTK portal, without a control server."""
 from contextlib import ExitStack, contextmanager, suppress
 import io
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,6 +11,29 @@ from PIL import Image, ImageOps
 
 from project_sdk import require, until
 from project_x11 import X11, desktop, ocr
+
+
+PORTAL_HINT = ("Install xdg-desktop-portal and xdg-desktop-portal-gtk with their runtime "
+               "dependencies or pass --portal-prefix pointing at the prefix with libexec and share.")
+
+
+def portal_services(prefix):
+    """Check the actual portal executables and the GTK backend before starting the SDK."""
+    require((prefix / "share/xdg-desktop-portal/portals/gtk.portal").is_file(),
+            "GTK portal registration is missing. " + PORTAL_HINT)
+    require(shutil.which("gdbus"), "Install gdbus (libglib2.0-bin) to check the FileChooser portal")
+    services = []
+    for service, bus in (
+        ("xdg-permission-store", "org.freedesktop.impl.portal.PermissionStore"),
+        ("xdg-desktop-portal-gtk", "org.freedesktop.impl.portal.desktop.gtk"),
+        ("xdg-desktop-portal", "org.freedesktop.portal.Desktop"),
+    ):
+        roots = [prefix / directory / service for directory in ("libexec", "lib/xdg-desktop-portal", "lib")]
+        executable = next((p for p in roots if p.is_file() and os.access(p, os.X_OK)), None)
+        executable = executable or shutil.which(service)
+        require(executable, f"Missing {service}. " + PORTAL_HINT)
+        services.append((service, executable, bus))
+    return services
 
 
 @contextmanager
@@ -32,6 +56,7 @@ def running(arguments, cwd, env):
 @contextmanager
 def portal_desktop(root, environment, prefix):
     """Start the portal in the same isolated bus, display and HOME as the app."""
+    providers = portal_services(prefix)
     env = dict(environment, XDG_DATA_DIRS=f"{prefix}/share:/usr/share",
                XDG_DESKTOP_PORTAL_DIR=str(prefix / "share/xdg-desktop-portal/portals"),
                XDG_CONFIG_DIRS="/etc/xdg", GTK_USE_PORTAL="0", GTK_MODULES="",
@@ -42,22 +67,17 @@ def portal_desktop(root, environment, prefix):
         settings = Path(env["XDG_CONFIG_HOME"]) / "xdg-desktop-portal"
         settings.mkdir(parents=True, exist_ok=True)
         (settings / "portals.conf").write_text("[preferred]\ndefault=gtk\n")
-        for service, bus in (
-            ("xdg-permission-store", "org.freedesktop.impl.portal.PermissionStore"),
-            ("xdg-desktop-portal-gtk", "org.freedesktop.impl.portal.desktop.gtk"),
-            ("xdg-desktop-portal", "org.freedesktop.portal.Desktop"),
-        ):
-            roots = [prefix / directory / service for directory in ("libexec", "lib/xdg-desktop-portal", "lib")]
-            executable = next((p for p in roots if p.is_file()), None) or shutil.which(service)
-            require(executable, f"Install {service} or supply --portal-prefix")
+        for service, executable, bus in providers:
             process = services.enter_context(running([executable], root, env))
-            subprocess.run(["gdbus", "wait", "--session", "--timeout", "40", bus], check=True,
-                           env=env, timeout=45, capture_output=True)
-            require(process.poll() is None, f"Failed to start {service}")
+            result = subprocess.run(["gdbus", "wait", "--session", "--timeout", "40", bus],
+                                    env=env, timeout=45, capture_output=True)
+            require(result.returncode == 0 and process.poll() is None,
+                    f"Failed to start {service} in the X11 session. " + PORTAL_HINT)
         methods = subprocess.check_output(
             ["gdbus", "introspect", "--session", "--dest", "org.freedesktop.portal.Desktop",
              "--object-path", "/org/freedesktop/portal/desktop"], env=env, timeout=15, text=True)
-        require("interface org.freedesktop.portal.FileChooser" in methods, "No system FileChooser")
+        require("interface org.freedesktop.portal.FileChooser" in methods,
+                "No system FileChooser on the isolated bus. " + PORTAL_HINT)
         yield env
 
 
@@ -111,9 +131,15 @@ def app_child(owner, executable):
 def choose(window, title, path):
     """Only type a test path after the expected GTK chooser owns focus. No chooser screenshots."""
     def active_picker():
-        wid = window.command("getactivewindow")
-        if wid != window.wid and window.command("getwindowname", wid).startswith(title):
-            return wid
+        # xfwm4 can briefly have no active client while mapping a dialog.
+        with suppress(subprocess.CalledProcessError):
+            wid = window.command("getactivewindow")
+            if wid != window.wid and window.command("getwindowname", wid).startswith(title):
+                return wid
+
+    def returned():
+        with suppress(subprocess.CalledProcessError):
+            return window.command("getactivewindow") == window.wid
 
     wid = until(active_picker, title, timeout=40)
     if path is None:
@@ -138,7 +164,7 @@ def choose(window, title, path):
         until(entered, "selected test filename in GTK", timeout=45)
         require(window.command("getactivewindow") == wid, "File chooser lost focus")
         window.command("key", "Return")
-    until(lambda: window.command("getactivewindow") == window.wid, "File chooser returned", timeout=45)
+    until(returned, "File chooser returned", timeout=45)
 
 
 def manager_buttons(image, *, min_width=72, height_range=(35, 40)):
@@ -172,12 +198,15 @@ def manager_buttons(image, *, min_width=72, height_range=(35, 40)):
             while right < width and raw[inset + right] == shade:
                 right += 1
             # A scan along a rounded corner can make a regular control
-            # look compact. The center must end at the same top and bottom.
+            # look compact. Measure the whole bar at its center.
             center = (left + right) // 2
             if right - left < min_width:
                 continue
-            if ((top > 0 and gray.getpixel((center, top - 1)) == shade)
-                    or (bottom < height and gray.getpixel((center, bottom)) == shade)):
+            while top > 0 and gray.getpixel((center, top - 1)) == shade:
+                top -= 1
+            while bottom < height and gray.getpixel((center, bottom)) == shade:
+                bottom += 1
+            if not height_range[0] <= bottom - top <= height_range[1]:
                 continue
             found.append((left, top, right, bottom))
     return sorted(found, key=lambda b: (b[1], b[0]))
@@ -186,6 +215,11 @@ def manager_buttons(image, *, min_width=72, height_range=(35, 40)):
 def words(text):
     # OCR can join a version number to its label on a 1x surface.
     return " ".join(re.findall(r"[a-z]+|[0-9]+", text.lower()))
+
+
+def has_phrase(text, expected):
+    phrase = words(expected)
+    return bool(phrase) and f" {phrase} " in f" {words(text)} "
 
 
 def button_text(image, bounds):
@@ -202,7 +236,6 @@ def note_card(image):
     if card.getpixel((4, 4)) < 128:
         card = ImageOps.invert(card)
     return ImageOps.autocontrast(card).resize((card.width * 3, card.height * 3), Image.Resampling.LANCZOS)
-
 
 
 def text_point(image, label, env):
@@ -223,33 +256,42 @@ def text_point(image, label, env):
                 return (x + right + w) // 2, y + h // 2
 
 
-def matches_digest(row, expected, env, *, text=""):
-    """Read a full SHA-256 from one captured dark-theme line. Never accept a partial match."""
+def matches_digest(row, expected, env, *, text="", wrapped=False):
+    """Read a full SHA-256 from a captured field. Never accept a partial match."""
     require(re.fullmatch("[0-9a-f]{64}", expected), "Expected a full lowercase SHA-256")
 
     def matches(reading):
         # Rune's small 1x text can turn 6 into G and 5 into S in OCR.
         # Only normalize non-hex glyphs. A wrong hex digit fails the check.
         aliases = str.maketrans("ilo|gs", "110165")
-        return any("".join(line.lower().split()).translate(aliases) == expected
-                   for line in reading.splitlines())
+        lines = ["".join(line.lower().split()).translate(aliases) for line in reading.splitlines()
+                 if line.strip()]
+        if wrapped:
+            # At 320 px each row contains whole groups of eight hex digits.
+            return (len(lines) >= 2 and all(len(line) % 8 == 0 for line in lines)
+                    and "".join(lines) == expected)
+        return expected in lines
 
     if matches(text):
         return True
     line = ImageOps.autocontrast(ImageOps.invert(row.convert("L")))
-    for scale in (3, 2, 4):
-        enlarged = line.resize((line.width * scale, line.height * scale), Image.Resampling.LANCZOS)
-        result = ocr(enlarged, env, 7, options=("-c", "tessedit_char_whitelist=0123456789abcdefILOilo|GS"))
+    # Binarizing before enlargement can separate narrow neighboring digits.
+    binary = line.point(lambda value: 255 if value > 141 else 0)
+    for source, scale in ((line, 3), (line, 2), (line, 4), (binary, 2), (binary, 3)):
+        enlarged = source.resize((line.width * scale, line.height * scale), Image.Resampling.LANCZOS)
+        result = ocr(enlarged, env, 6 if wrapped else 7,
+                     options=("-c", "tessedit_char_whitelist=0123456789abcdefILOilo|GS"))
         if matches(result):
             return True
     return False
 
 
 def fingerprint(image, text, expected, env):
-    # At 1x the fingerprint occupies one line. Keep edges and nearby
-    # headings out of the retry image if full-screen text was inconclusive.
-    row = image.crop((32, 198, image.width - 32, 229))
-    require(matches_digest(row, expected, env, text=text),
+    # Only use the isolated field when matching multiple rows. Keep
+    # headings and descriptions out of the cropped field at 1x scale.
+    narrow = image.size == (320, 568)
+    row = image.crop((32, 218, 288, 281) if narrow else (32, 198, image.width - 32, 229))
+    require(matches_digest(row, expected, env, text="" if narrow else text, wrapped=narrow),
             "The complete displayed publisher fingerprint could not be verified")
 
 
@@ -258,7 +300,7 @@ class Screen:
         self.path, self.env, self.save = path, env, save
         self.labels = {}
 
-    def read(self, window, name, *, conditions=(), buttons=(), missing=(), locate=None, note=False):
+    def read(self, window, name, *, conditions=(), buttons=(), missing=(), locate=None, note=False, size=None):
         last = None
 
         def frame():
@@ -267,17 +309,28 @@ class Screen:
             window.screenshot(self.path)
             with Image.open(self.path) as source:
                 image = source.convert("RGB")
+            if size is not None and image.size != size:
+                return None
             pixels = image.tobytes()
             if pixels == last:
                 return None
             last = pixels
             if locate:
                 point = text_point(image, locate, self.env)
+                # The primary action can be dark text on a light surface
+                # against the dark Apps page. Whole-page OCR may omit it.
+                if not point:
+                    for bounds in manager_buttons(image, min_width=40, height_range=(25, 40)):
+                        if words(ocr(button_text(image, bounds), self.env, 7)) == words(locate):
+                            left, top, right, bottom = bounds
+                            point = (left + right) // 2, (top + bottom) // 2
+                            break
                 if not point:
                     return None
                 self.save(name, self.path)
                 return point
             controls = {}
+            positions = {}
             if buttons or missing:
                 for bounds in manager_buttons(image):
                     cut = button_text(image, bounds)
@@ -285,22 +338,29 @@ class Screen:
                     if key not in self.labels:
                         self.labels[key] = words(ocr(cut, self.env, 7))
                     left, top, right, bottom = bounds
-                    controls[self.labels[key]] = ((left + right) // 2, (top + bottom) // 2)
+                    label = self.labels[key]
+                    point = ((left + right) // 2, (top + bottom) // 2)
+                    controls[label] = point
+                    positions.setdefault(label, []).append(point)
                 if not all(words(b) in controls for b in buttons) or any(words(b) in controls for b in missing):
                     return None
             readings = []
             if conditions:
                 variants = [(image, 6), (image, 11)]
                 if note:
-                    variants.insert(0, (note_card(image), 6))
+                    # A short release number can merge with the edge of the
+                    # full card. Re-read its actual line from the same frame.
+                    subtitle = image.crop((25, 65, 260, 85)).resize((705, 60))
+                    variants[:0] = [(note_card(image), 6), (subtitle, 7)]
                 for pixels, mode in variants:
                     readings.append(ocr(pixels, self.env, mode))
-                    if all(any(words(term) in words(text) for text in readings) for term in conditions):
+                    if all(any(has_phrase(text, term) for text in readings) for term in conditions):
                         break
                 else:
                     return None
             self.save(name, self.path)
             self.image, self.text, self.controls = image, "\n".join(readings), controls
+            self.positions = positions
             return True
         try:
             return until(frame, name, timeout=120)
@@ -309,5 +369,15 @@ class Screen:
                 self.save(name + "-timeout", self.path)
             raise
 
-    def click(self, window, label):
-        window.click(*self.controls[words(label)])
+    def click(self, window, label, *, under=None):
+        point = self.controls[words(label)]
+        if under:
+            # A multi-application library has one Manage row per card.
+            # Refuse ambiguity rather than defaulting to the final row.
+            title = text_point(self.image, under, self.env)
+            require(title, "Expected a visible application title")
+            candidates = [p for p in self.positions[words(label)] if 0 < p[1] - title[1] <= 110]
+            require(len(candidates) == 1, "No unique action in the selected application card")
+            point = candidates[0]
+        window.click(*point)
+        return point
