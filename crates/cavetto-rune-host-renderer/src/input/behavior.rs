@@ -27,12 +27,16 @@ impl UiEventSink for Events {
 }
 
 fn runtime() -> (Runtime<RuneView>, Arc<Events>) {
+    runtime_with_entry("input")
+}
+
+fn runtime_with_entry(kind: &str) -> (Runtime<RuneView>, Arc<Events>) {
     let sink = Arc::new(Events::default());
     let mut scene = Scene::default();
     scene
         .apply_batch(&[
             json!(["create", 1, "fragment", "", ""]),
-            json!(["create", 2, "element", "input", ""]),
+            json!(["create", 2, "element", kind, ""]),
             json!(["attr", 2, "id", "entry"]),
             json!(["attr", 2, "name", "Title"]),
             json!(["attr", 2, "width", 216]),
@@ -533,4 +537,35 @@ fn drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_type, "dismiss");
     assert_eq!(events[0].target_node_id, 4);
+}
+
+#[test]
+fn textarea_paste_normalizes_mixed_endings_and_preserves_undo() {
+    let (mut rt, sink) = runtime_with_entry("textarea");
+    rt.set_key_platform(rune::KeyPlatform::Linux);
+    key(&mut rt, Key::Tab);
+    rt.paste("first\r\n第二行\rthird\r\r\nlast");
+    rt.frame(1. / 60.);
+    let expected = "first\n第二行\nthird\n\nlast";
+    for (shift, text) in [(false, ""), (true, expected)] {
+        rt.key(KeyEvent {
+            key: Key::Text("z".into()),
+            mods: Mods {
+                shift,
+                ..Mods::CTRL
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, text);
+    }
+    crate::input::type_text(&mut rt.state, 2, "\rend").unwrap();
+    let events = sink.0.lock();
+    let values: Vec<_> = events
+        .iter()
+        .map(|ev| ev.text.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        values,
+        [expected, "", expected, &format!("{expected}\nend")]
+    );
 }

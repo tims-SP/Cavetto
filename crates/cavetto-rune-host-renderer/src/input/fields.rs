@@ -140,6 +140,12 @@ impl Binding {
             return;
         }
         if !submit {
+            // Rune already folds pasted CRLF. Normalize any remaining bare CR
+            // before emitting the controlled value, without resetting history,
+            // caret or IME state. A CR followed by a folded CRLF is two lines.
+            if node.name == "textarea" && field.edit.text.contains('\r') {
+                field.edit.amend_text(field.edit.text.replace('\r', "\n"));
+            }
             field.epoch = field.epoch.saturating_add(1);
             field.pending = true;
         }
