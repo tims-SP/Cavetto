@@ -9,7 +9,7 @@ mod overlay;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fields::{field, type_text};
+pub(crate) use fields::{field, type_text, validate_type};
 pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};

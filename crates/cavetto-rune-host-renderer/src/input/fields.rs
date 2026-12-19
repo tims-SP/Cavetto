@@ -162,36 +162,50 @@ impl Binding {
     }
 }
 
-/// Insert one bounded automation operation through the same Rune editor and
-/// value notification as native input. Focus belongs to the outer Rune route,
-/// which can reject attempts to type through a modal or into a hidden field.
-pub(crate) fn type_text(view: &mut RuneView, id: u64, text: &str) -> Result<(), String> {
+/// Validate before changing focus and again when the focus event arrives.
+pub(crate) fn validate_type(view: &RuneView, id: u64, text: &str) -> Result<(), &'static str> {
     const MAX_OPERATION_BYTES: usize = 64 * 1024;
     if !(1..=MAX_OPERATION_BYTES).contains(&text.len()) {
-        return Err("INVALID_ARGUMENT: type requires 1..=65536 UTF-8 bytes".into());
+        return Err("INVALID_ARGUMENT: type requires 1..=65536 UTF-8 bytes");
     }
     let node = view
         .scene
         .node(id)
         .ok_or("NODE_NOT_FOUND: input target is gone")?;
-    if !enabled(node) || read_only(node) || view.inputs.focused != Some(id) {
-        return Err("NODE_NOT_ACTIONABLE: expected a focused, writable input".into());
+    if !enabled(node) || read_only(node) {
+        return Err("NODE_NOT_ACTIONABLE: expected a writable input");
     }
     if node.name == "input"
         && text
             .chars()
             .all(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
     {
-        return Err("INVALID_ARGUMENT: a single-line input cannot contain line breaks".into());
+        return Err("INVALID_ARGUMENT: a single-line input cannot contain line breaks");
+    }
+    let field = view
+        .inputs
+        .fields
+        .get(&id)
+        .ok_or("NODE_NOT_ACTIONABLE: expected a text field")?;
+    if field.edit.preedit().is_some() {
+        return Err("NODE_NOT_ACTIONABLE: finish the active input method composition first");
+    }
+    Ok(())
+}
+
+/// Insert one bounded automation operation through the same Rune editor and
+/// value notification as native input. Focus belongs to the outer Rune route,
+/// which can reject attempts to type through a modal or into a hidden field.
+pub(crate) fn type_text(view: &mut RuneView, id: u64, text: &str) -> Result<(), String> {
+    validate_type(view, id, text)?;
+    if view.inputs.focused != Some(id) {
+        return Err("NODE_NOT_ACTIONABLE: expected a focused, writable input".into());
     }
     let field = view
         .inputs
         .fields
         .get_mut(&id)
         .ok_or("NODE_NOT_ACTIONABLE: expected a text field")?;
-    if field.edit.preedit().is_some() {
-        return Err("NODE_NOT_ACTIONABLE: finish the active input method composition first".into());
-    }
     // TextEdit.paste applies the same plain-text line-break policy and undo
     // grouping as a native paste. It never reads or replaces the OS clipboard.
     field.edit.paste(text);
