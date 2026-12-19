@@ -50,6 +50,7 @@ class Prototype(unittest.TestCase):
 
     def test_mcp_single_owner_and_log_lifecycle(self):
         page = self.page
+        self.click("go:control")
         self.click("go:mcp")
         self.assertEqual(page.locator('[data-op="mcpToggle"]').count(), 1)
         self.assertLess(page.locator(".logrow").first.bounding_box()["y"], 830)
@@ -98,6 +99,7 @@ class Prototype(unittest.TestCase):
         self.click("go:settings")
         self.click("category:services")
         self.assertEqual(page.locator("[data-op=mcpToggle]").count(), 0)
+        self.click("go:control")
         self.click("go:mcp")
         self.click("ping")
         expect(page.locator(".logrow").first).to_contain_text("失败")
@@ -125,6 +127,7 @@ class Prototype(unittest.TestCase):
         self.tool("articlePage")
         self.tool("collect")
         expect(page.locator("h1")).to_have_text("订阅阅读")
+        self.click("go:apps")
         self.click("go:board")
         self.click("save:0")
         self.click("store:0:Documents")
@@ -132,6 +135,7 @@ class Prototype(unittest.TestCase):
         self.click("go:activity")
         self.click("stop")
         expect(page.locator("main")).to_contain_text("已取消")
+        self.click("go:apps")
         self.click("go:video")
         for action in ("scan", "receiver:0", "cast", "scan", "receiver:1", "remote"):
             self.tool(action)
@@ -141,6 +145,7 @@ class Prototype(unittest.TestCase):
         self.tool("choose-subtitle")
         self.tool("subtitle:2")
         expect(page.locator("#video-subtitles")).to_contain_text("晨光.vtt")
+        self.click("go:apps")
         self.click("go:files")
         self.tool("entry:2")
         self.assertEqual(page.locator("[data-tool*=subtitle]").count(), 0)
@@ -164,12 +169,43 @@ class Prototype(unittest.TestCase):
             page.set_viewport_size({"width": width, "height": 820})
             for key in ("home", "apps", "activity", "reader", "books", "board", "files",
                         "images", "video", "control", "mcp", "settings"):
-                if width == 390:
-                    page.locator(".toolbar [data-op=sidebar]").click()
+                section = key
+                if key in ("reader", "books", "board", "files", "images", "video"):
+                    section = "apps"
+                    self.click("go:apps")
+                if key == "mcp":
+                    section = "control"
                 self.click("go:" + key)
                 expect(page.locator("main h1")).to_be_visible()
+                expect(page.locator("nav [aria-current=page]")).to_have_attribute("data-op", "go:" + section)
                 self.assertTrue(page.locator("#canvas-scroll").evaluate(
                     "el=>el.scrollWidth<=el.clientWidth+1"), (key, width))
+
+    def test_centered_top_navigation_and_history(self):
+        page = self.page
+        tabs = page.locator("header nav button")
+        expect(tabs).to_have_text(["Home", "Apps", "Activity", "Control", "Settings"])
+        expect(page.locator("aside")).to_have_count(0)
+        for width in (1440, 1024, 768, 390, 320):
+            page.set_viewport_size({"width": width, "height": 820})
+            boxes = tabs.evaluate_all("items => items.map(t => t.getBoundingClientRect().toJSON())")
+            self.assertLess(abs((boxes[0]["left"] + boxes[-1]["right"]) / 2 - width / 2), 2)
+            self.assertTrue(all(0 <= b["left"] < b["right"] <= width for b in boxes))
+            self.assertEqual(len({b["top"] for b in boxes}), 1)
+            self.assertLessEqual(boxes[0]["bottom"], page.locator("main").bounding_box()["y"])
+        self.click("go:control")
+        self.click("go:mcp")
+        self.click("back")
+        expect(page.locator("h1")).to_have_text("开发控制台")
+        self.click("forward")
+        expect(page.locator("h1")).to_have_text("MCP")
+        page.keyboard.press("Control+1")
+        expect(page.locator("#modules")).to_be_visible()
+        self.click("go:apps")
+        self.click("appsTab:skins")
+        self.click("go:home")
+        page.keyboard.press("Control+2")
+        expect(page.locator('[data-op="appsTab:installed"]')).to_have_attribute("aria-pressed", "true")
 
     def test_feed_collect_and_save_readback(self):
         page = self.page
@@ -182,6 +218,7 @@ class Prototype(unittest.TestCase):
             self.upload("#pick-feed", "test.xml", xml)
             expect(page.locator(".prose")).to_have_text("First")
         self.tool("collect")
+        self.click("go:apps")
         self.click("go:board")
         expect(page.locator("main")).to_contain_text("Sample")
         self.click("save:1")
