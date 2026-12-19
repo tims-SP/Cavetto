@@ -29,9 +29,11 @@ interface FileState {
   backend?: string;
   picker?: string;
   files: string[];
+  listError?: string;
   task?: FileTask;
   receipt?: SaveReceipt;
   storage?: StorageInfo;
+  storageError?: string;
 }
 
 function detail(result?: SaveReceipt) {
@@ -96,8 +98,13 @@ start<FileState>({ files: [] }, (state, request) => (
         <Action id="save-stop" onClick={() => request("stop", { id: state().task?.id })}>Cancel save</Action>
       </Show>
     </Show>
-    <label id="file-list" color="#354C47">{state().files.join("\n") || "No saved files yet."}</label>
+    <label id="file-list" color={state().listError ? "#923B22" : "#354C47"}>
+      {state().listError || state().files.join("\n") || "No saved files yet."}
+    </label>
     <label id="file-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{detail(state().receipt)}</label>
+    <Show when={state().storageError}>
+      <label id="storage-error" color="#923B22">{state().storageError}</label>
+    </Show>
     <Show when={state().storage}>
       <column id="storage-spaces-panel" gap={4}>
         <label id="storage-spaces-summary" value={JSON.stringify(state().storage)} color="#46655F">

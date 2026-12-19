@@ -20,6 +20,7 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 const LIMIT: u64 = 2 << 20;
+pub const ARTICLE_LIMIT: usize = 256 * 1024;
 
 pub fn read_feed(path: &Path) -> Result<Vec<Article>, String> {
     let mut xml = String::new();
@@ -35,12 +36,12 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
     }
     let channel = cavetto_host_feeds::parse_foundation("feed.xml", xml.as_bytes())?;
     let mut out = Vec::new();
-    for story in channel.stories.into_iter().take(64) {
+    if channel.stories.len() > 64 {
+        return Err("feed exceeds 64 articles".into());
+    }
+    for story in channel.stories {
         let title = story.title;
         let body = story.text.trim().to_owned();
-        if body.len() > 256 * 1024 {
-            return Err("article exceeds 256 KiB".into());
-        }
         let link = story.link.trim();
         let link = (!link.is_empty()).then(|| link.to_owned());
         let bytes = match &link {
@@ -48,6 +49,9 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
             None => format!("{title}\n\n{body}\n"),
         }
         .into_bytes();
+        if bytes.len() > ARTICLE_LIMIT {
+            return Err("article export exceeds 256 KiB".into());
+        }
         let id = digest(&bytes);
         if out.iter().any(|existing: &Article| existing.id == id) {
             return Err(format!("duplicate article digest {id}"));
@@ -127,13 +131,29 @@ pub enum Receipt {
 pub fn files(root: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
     for folder in [Folder::Documents, Folder::Archive] {
-        for entry in fs::read_dir(folder.directory(root)?)? {
+        let dir = root.join(folder.name());
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if entry.file_type()?.is_file()
-                && name.starts_with("article-")
-                && name.ends_with(".txt")
-            {
+            let valid_name = name
+                .strip_prefix("article-")
+                .and_then(|value| value.strip_suffix(".txt"))
+                .is_some_and(|id| {
+                    id.len() == 16
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                });
+            if valid_name && entry.file_type()?.is_file() {
+                if result.len() >= 4096 {
+                    return Err(io::Error::other("too many saved articles"));
+                }
                 result.push(format!("{}/{name}", folder.name()));
             }
         }
@@ -158,6 +178,35 @@ mod tests {
         assert!(read_feed(&path).is_err());
         fs::write(&path, "<feed/>").unwrap();
         assert!(read_feed(&path).is_err());
+    }
+
+    #[test]
+    fn feed_limits_include_export_headers_and_do_not_silently_truncate_items() {
+        let rss = |n, body: &str| {
+            let mut xml = String::from("<rss><channel>");
+            for i in 0..n {
+                xml.push_str(&format!(
+                    "<item><guid>{i}</guid><title>T{i}</title><description>{body}</description></item>"
+                ));
+            }
+            xml.push_str("</channel></rss>");
+            xml
+        };
+        assert_eq!(parse_feed(&rss(64, "body")).unwrap().len(), 64);
+        assert!(parse_feed(&rss(65, "body")).is_err());
+        let body = "a".repeat(ARTICLE_LIMIT - "T0\n\n\n".len());
+        assert_eq!(
+            parse_feed(&rss(1, &body)).unwrap()[0].bytes.len(),
+            ARTICLE_LIMIT
+        );
+        assert!(parse_feed(&rss(1, &(body + "a"))).is_err());
+    }
+
+    #[test]
+    fn browsing_an_empty_library_does_not_create_export_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(files(dir.path()).unwrap().is_empty());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]

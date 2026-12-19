@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -51,6 +51,42 @@ pub enum SaveError {
     Io,
     /// Reconcile with the destination before retrying.
     UnknownOutcome,
+}
+
+/// A trusted provider's recovery journal, owned by the worker for the entire
+/// operation. Core alone decides whether publication and verification succeed.
+pub trait SaveJournal: Send + 'static {
+    /// Acquire the writer lease and persist intent before any destination I/O.
+    /// A cancelled waiter returns `Ok(false)` without replacing another record.
+    ///
+    /// # Errors
+    /// A timeout, denied lease, or failed intent write prevents publication.
+    fn begin(&mut self, cancelled: &dyn Fn() -> bool) -> Result<bool, SaveError>;
+
+    /// Persist the terminal storage outcome while still holding the lease.
+    ///
+    /// # Errors
+    /// A failed receipt write leaves the outcome unconfirmed on restart.
+    fn finish(&mut self, status: &Status) -> Result<(), SaveError>;
+}
+
+/// Reopen a regular file and independently verify the bytes at its final path.
+/// The trusted provider is responsible for validating its parent directory.
+///
+/// # Errors
+/// Rejects links, oversized files, I/O errors, and digest or size mismatches.
+pub fn verify_saved_file(path: &Path, expected_sha256: &str) -> io::Result<u64> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
+        return Err(io::Error::other("invalid save target"));
+    }
+    let file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let bytes = io::copy(&mut file.take(MAX_BYTES as u64 + 1), &mut hash)?;
+    if bytes != metadata.len() || format!("{:x}", hash.finalize()) != expected_sha256 {
+        return Err(io::Error::other("saved content failed verification"));
+    }
+    Ok(bytes)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -198,31 +234,48 @@ impl Job {
         self.changed.notify_all();
     }
 
-    fn write(&self, dir: &Path, name: &str, content: &[u8]) -> Result<Status, SaveError> {
-        if self.record.lock().unwrap().snapshot.status == Status::CancellationRequested {
+    fn cancelled(&self) -> bool {
+        self.record.lock().unwrap().snapshot.status == Status::CancellationRequested
+    }
+
+    fn run(
+        &self,
+        dir: &Path,
+        name: &str,
+        content: &[u8],
+        mut journal: Option<&mut dyn SaveJournal>,
+    ) -> Result<Status, SaveError> {
+        if self.cancelled() {
             return Ok(Status::Cancelled);
         }
-        if let Some(lock_path) = dir.parent().map(|p| p.join(".save.lock")).filter(|p| p.exists()) {
-            let lease = File::options()
-                .read(true)
-                .write(true)
-                .open(&lock_path)
-                .map_err(|_| SaveError::Io)?;
-            let deadline = std::time::Instant::now() + Duration::from_secs(90);
-            loop {
-                if self.record.lock().unwrap().snapshot.status == Status::CancellationRequested {
-                    return Ok(Status::Cancelled);
-                }
-                match lease.try_lock() {
-                    Ok(()) => break,
-                    Err(fs::TryLockError::WouldBlock)
-                        if std::time::Instant::now() < deadline =>
-                    {
-                        thread::sleep(Duration::from_millis(25));
-                    }
-                    Err(_) => return Err(SaveError::Io),
-                }
+        if let Some(writer) = journal.as_mut() {
+            if !writer.begin(&|| self.cancelled())? {
+                return if self.cancelled() {
+                    Ok(Status::Cancelled)
+                } else {
+                    Err(SaveError::Io)
+                };
             }
+        }
+        let status = self
+            .write(dir, name, content)
+            .unwrap_or_else(Status::Failed);
+        if let Some(writer) = journal {
+            writer
+                .finish(&status)
+                .map_err(|_| SaveError::UnknownOutcome)?;
+        }
+        Ok(status)
+    }
+
+    fn write(&self, dir: &Path, name: &str, content: &[u8]) -> Result<Status, SaveError> {
+        if self.cancelled() {
+            return Ok(Status::Cancelled);
+        }
+        // A provider may have waited for another writer. Do not follow a
+        // redirected destination after it has been authorized.
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err(SaveError::Io);
         }
         let mut file = NamedTempFile::new_in(dir).map_err(|_| SaveError::Io)?;
         let mut hash = Sha256::new();
@@ -236,12 +289,13 @@ impl Job {
             }
         }
         file.as_file().sync_all().map_err(|_| SaveError::Io)?;
-        if self.record.lock().unwrap().snapshot.status == Status::CancellationRequested {
+        if self.cancelled() {
             return Ok(Status::Cancelled);
         }
         // The atomic create is the last cancellation boundary. Existing files
         // and symlinks are never replaced, even under concurrent saves.
-        file.persist_noclobber(dir.join(name)).map_err(|error| {
+        let path = dir.join(name);
+        file.persist_noclobber(&path).map_err(|error| {
             if error.error.kind() == io::ErrorKind::AlreadyExists {
                 SaveError::Conflict
             } else {
@@ -249,10 +303,15 @@ impl Job {
             }
         })?;
         sync_directory(dir).map_err(|_| SaveError::UnknownOutcome)?;
+        let sha256 = format!("{:x}", hash.finalize());
+        let verified = verify_saved_file(&path, &sha256).map_err(|_| SaveError::UnknownOutcome)?;
+        if verified != bytes {
+            return Err(SaveError::UnknownOutcome);
+        }
         Ok(Status::Succeeded(SaveReceipt {
             name: name.into(),
-            bytes,
-            sha256: format!("{:x}", hash.finalize()),
+            bytes: verified,
+            sha256,
         }))
     }
 }
@@ -454,12 +513,33 @@ impl Tasks {
         name: &str,
         content: Vec<u8>,
     ) -> Result<TaskId, String> {
+        self.save_with_journal(caller, provider, directory, name, content, None)
+    }
+
+    /// Submit an already authorized create-only save with an optional private
+    /// recovery journal. The writer runs on the bounded save worker.
+    ///
+    /// # Errors
+    /// Rejects an invalid destination or failed task admission. Later provider
+    /// and filesystem errors are observable via the returned task ID.
+    pub fn save_with_journal(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        directory: &Path,
+        name: &str,
+        content: Vec<u8>,
+        mut journal: Option<Box<dyn SaveJournal>>,
+    ) -> Result<TaskId, String> {
         if !valid_name(name) || !directory.is_dir() {
             return Err("invalid save destination".into());
         }
         let dir = directory
             .canonicalize()
             .map_err(|_| "invalid save destination")?;
+        if journal.is_some() && dir != directory {
+            return Err("save destination changed after approval".into());
+        }
         let (id, job) = self.admit(caller, provider, content.len())?;
         let content = content.into_boxed_slice();
         let root = self.root.clone();
@@ -469,7 +549,7 @@ impl Tasks {
             .name("file-save".into())
             .spawn(move || {
                 let status = task
-                    .write(&dir, &name, &content)
+                    .run(&dir, &name, &content, journal.as_deref_mut())
                     .unwrap_or_else(Status::Failed);
                 task.complete(&root, status);
             }) {
@@ -599,6 +679,77 @@ mod tests {
     use tempfile::tempdir;
 
     const WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn readback_requires_the_expected_regular_file_and_digest() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("test.txt");
+        let expected = format!("{:x}", Sha256::digest(b"data"));
+        assert!(verify_saved_file(&path, &expected).is_err());
+        fs::write(&path, b"data").unwrap();
+        assert_eq!(verify_saved_file(&path, &expected).unwrap(), 4);
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("alias");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(verify_saved_file(&link, &expected).is_err());
+        }
+        fs::write(&path, b"edit").unwrap();
+        assert!(verify_saved_file(&path, &expected).is_err());
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_BYTES as u64 + 1)
+            .unwrap();
+        assert!(verify_saved_file(&path, &expected).is_err());
+        assert!(verify_saved_file(dir.path(), &expected).is_err());
+    }
+
+    #[test]
+    fn journal_failure_before_writing_and_after_commit_have_distinct_results() {
+        struct Fault {
+            fail_before_write: bool,
+        }
+
+        impl SaveJournal for Fault {
+            fn begin(&mut self, _: &dyn Fn() -> bool) -> Result<bool, SaveError> {
+                if self.fail_before_write {
+                    Err(SaveError::Io)
+                } else {
+                    Ok(true)
+                }
+            }
+
+            fn finish(&mut self, status: &Status) -> Result<(), SaveError> {
+                assert!(matches!(status, Status::Succeeded(_)));
+                Err(SaveError::Io)
+            }
+        }
+
+        let journal = tempdir().unwrap();
+        let dest = tempdir().unwrap();
+        let path = dest.path().canonicalize().unwrap();
+        let caller = Subject::test("board");
+        let provider = Subject::test("files");
+        let mut tasks = Tasks::open(journal.path()).unwrap();
+        for (before, expected) in [(true, SaveError::Io), (false, SaveError::UnknownOutcome)] {
+            let id = tasks
+                .save_with_journal(
+                    &caller,
+                    &provider,
+                    &path,
+                    "test.txt",
+                    b"data".to_vec(),
+                    Some(Box::new(Fault {
+                        fail_before_write: before,
+                    })),
+                )
+                .unwrap();
+            let terminal = tasks.watch(&provider, &id).unwrap().wait(WAIT).unwrap();
+            assert_eq!(terminal.status, Status::Failed(expected));
+            assert_eq!(path.join("test.txt").exists(), !before);
+        }
+        assert_eq!(fs::read(path.join("test.txt")).unwrap(), b"data");
+    }
 
     #[test]
     fn slow_watch_and_disconnect_do_not_block_save_and_terminal_receipt_reopens() {

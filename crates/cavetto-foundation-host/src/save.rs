@@ -1,0 +1,410 @@
+//! Files owns the library lock and recovery record. Core owns authorization,
+//! task lifetime, create-only publication, and independent verification.
+use super::{
+    sha256_hex,
+    storage::{self, Folder, Receipt, ARTICLE_LIMIT},
+};
+use cavetto_core::{
+    tasks::{verify_saved_file, SaveError, SaveJournal, Status, TaskId},
+    Core, Subject,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+const LAST_SAVE: &str = "last-save.json";
+const MAX_RECORD_BYTES: u64 = 16 * 1024;
+const LOCK_TIMEOUT: Duration = Duration::from_secs(90);
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
+#[derive(Serialize, Deserialize)]
+struct LastSave {
+    file: String,
+    sha256: String,
+    // Older records have the byte count only in the terminal receipt.
+    #[serde(default)]
+    bytes: Option<usize>,
+    result: Option<Receipt>,
+}
+
+struct LibraryWriter {
+    home: PathBuf,
+    state_dir: PathBuf,
+    record: LastSave,
+    lease: Option<File>,
+}
+
+impl LibraryWriter {
+    fn persist(&self) -> io::Result<()> {
+        let bytes = serde_json::to_vec(&self.record)?;
+        storage::write_private(&self.state_dir.join(LAST_SAVE), &bytes)
+    }
+
+    fn acquire(&self, cancelled: &dyn Fn() -> bool) -> io::Result<Option<File>> {
+        let lock = self.home.join(".save.lock");
+        match lock.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(io::Error::other("invalid save lock")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let lease = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock)?;
+        let deadline = Instant::now() + LOCK_TIMEOUT;
+        while !cancelled() {
+            match lease.try_lock() {
+                Ok(()) => return Ok(Some(lease)),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::sleep(LOCK_RETRY);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl SaveJournal for LibraryWriter {
+    fn begin(&mut self, cancelled: &dyn Fn() -> bool) -> Result<bool, SaveError> {
+        self.lease = self.acquire(cancelled).map_err(|_| SaveError::Io)?;
+        if self.lease.is_none() || cancelled() {
+            return Ok(false);
+        }
+        self.persist().map_err(|_| SaveError::Io)?;
+        Ok(true)
+    }
+
+    fn finish(&mut self, status: &Status) -> Result<(), SaveError> {
+        self.record.result = Some(receipt_from_status(&self.record.file, status));
+        self.persist().map_err(|_| SaveError::UnknownOutcome)
+    }
+}
+
+pub(super) fn queue_save(
+    core: &mut Core,
+    caller: &Subject,
+    provider: &Subject,
+    home: &Path,
+    folder: Folder,
+    data: Vec<u8>,
+) -> Result<(TaskId, String), &'static str> {
+    if data.is_empty() || data.len() > ARTICLE_LIMIT {
+        return Err("Invalid article size");
+    }
+    let sha256 = sha256_hex(&data);
+    let name = format!("article-{}.txt", &sha256[..16]);
+    let file = format!("{}/{name}", folder.name());
+    let home = home.canonicalize().map_err(|_| "Library unavailable")?;
+    let dir = folder
+        .directory(&home)
+        .map_err(|_| "Destination unavailable")?;
+    let approved = core
+        .authorize_save(caller, provider, &dir, &name)
+        .map_err(|_| "Save access expired or denied")?;
+    if approved != dir {
+        return Err("Destination changed");
+    }
+    let state_dir = core
+        .data_dir(provider)
+        .map_err(|_| "Files storage unavailable")?;
+    let writer = LibraryWriter {
+        home,
+        state_dir,
+        record: LastSave {
+            file: file.clone(),
+            sha256,
+            bytes: Some(data.len()),
+            result: None,
+        },
+        lease: None,
+    };
+    let id = core
+        .tasks()
+        .save_with_journal(
+            caller,
+            provider,
+            &approved,
+            &name,
+            data,
+            Some(Box::new(writer)),
+        )
+        .map_err(|_| "Could not start save")?;
+    Ok((id, file))
+}
+
+pub(super) fn receipt_from_status(file: &str, status: &Status) -> Receipt {
+    match status {
+        Status::Succeeded(saved) => Receipt::Saved {
+            file: file.to_owned(),
+            sha256: saved.sha256.clone(),
+            bytes: saved.bytes as usize,
+        },
+        Status::Failed(SaveError::Conflict) => Receipt::Conflict {
+            file: file.to_owned(),
+        },
+        Status::Failed(SaveError::Io) => Receipt::Failed {
+            reason: "I/O failure".into(),
+        },
+        Status::Cancelled => Receipt::Cancelled,
+        _ => Receipt::Unknown,
+    }
+}
+
+fn read_record(state_dir: &Path) -> io::Result<Option<LastSave>> {
+    let path = state_dir.join(LAST_SAVE);
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
+        return Err(io::Error::other("invalid save record"));
+    }
+    let input = File::open(path)?.take(MAX_RECORD_BYTES + 1);
+    Ok(Some(serde_json::from_reader(input)?))
+}
+
+fn reconcile(home: &Path, record: LastSave) -> Receipt {
+    let LastSave {
+        file,
+        sha256,
+        bytes,
+        result,
+    } = record;
+    if sha256.len() != 64
+        || !sha256
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        || bytes.is_some_and(|n| n == 0 || n > ARTICLE_LIMIT)
+    {
+        return Receipt::Unknown;
+    }
+    let name = format!("article-{}.txt", &sha256[..16]);
+    let Some(folder) = [Folder::Documents, Folder::Archive]
+        .into_iter()
+        .find(|folder| file == format!("{}/{name}", folder.name()))
+    else {
+        return Receipt::Unknown;
+    };
+    // Never turn an unchecked persisted path into a filesystem operation.
+    let saved_bytes = match result {
+        Some(Receipt::Conflict { file: path }) if path == file => {
+            return Receipt::Conflict { file }
+        }
+        Some(Receipt::Cancelled) => return Receipt::Cancelled,
+        Some(Receipt::Failed { .. }) => {
+            return receipt_from_status(&file, &Status::Failed(SaveError::Io))
+        }
+        Some(Receipt::Saved {
+            file: path,
+            sha256: digest,
+            bytes: n,
+        }) if path == file && digest == sha256 => Some(n),
+        None => None,
+        _ => return Receipt::Unknown,
+    };
+    let dir = home.join(folder.name());
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Receipt::Unknown;
+    }
+    let target = dir.join(name);
+    if !target
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= ARTICLE_LIMIT as u64)
+    {
+        return Receipt::Unknown;
+    }
+    let Ok(actual) = verify_saved_file(&target, &sha256) else {
+        return Receipt::Unknown;
+    };
+    let actual = actual as usize;
+    if actual == 0 || bytes.is_some_and(|n| n != actual) || saved_bytes.is_some_and(|n| n != actual)
+    {
+        return Receipt::Unknown;
+    }
+    if saved_bytes.is_some() {
+        Receipt::Saved {
+            file,
+            sha256,
+            bytes: actual,
+        }
+    } else {
+        Receipt::Recovered {
+            file,
+            sha256,
+            bytes: actual,
+        }
+    }
+}
+
+pub(super) fn reconcile_startup_receipt(
+    home: &Path,
+    files_state_dir: &Path,
+    core: &mut Core,
+    provider: &Subject,
+) -> Result<(Option<Receipt>, String), String> {
+    let receipt = match read_record(files_state_dir) {
+        Ok(Some(record)) => Some(reconcile(home, record)),
+        Err(_) => Some(Receipt::Unknown),
+        Ok(None) => {
+            // Only the provider journal knows which library folder was
+            // confirmed. Task history contains basenames, never a destination.
+            let tasks = core.tasks();
+            let history = tasks.history(provider)?;
+            if !tasks.recovery_issues().is_empty()
+                || history
+                    .iter()
+                    .any(|entry| !matches!(entry.status, Status::Cancelled))
+            {
+                Some(Receipt::Unknown)
+            } else {
+                None
+            }
+        }
+    };
+    let status = match receipt {
+        Some(Receipt::Unknown) => "Save result unknown. Check Files.",
+        Some(Receipt::Recovered { .. }) => "Recovered file. Check Files.",
+        _ => "Ready",
+    };
+    Ok((receipt, status.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cavetto_core::tasks::SaveReceipt;
+
+    const ARTICLE: &[u8] = b"Article\n\nContents\n";
+
+    fn writer(home: &Path, state_dir: &Path) -> LibraryWriter {
+        let sha256 = sha256_hex(ARTICLE);
+        LibraryWriter {
+            home: home.to_owned(),
+            state_dir: state_dir.to_owned(),
+            record: LastSave {
+                file: format!("Archive/article-{}.txt", &sha256[..16]),
+                sha256,
+                bytes: Some(ARTICLE.len()),
+                result: None,
+            },
+            lease: None,
+        }
+    }
+
+    #[test]
+    fn writer_holds_the_library_lease_through_both_journal_writes() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let mut writer = writer(home.path(), state.path());
+        assert!(writer.begin(&|| false).unwrap());
+        let competing = File::options()
+            .read(true)
+            .write(true)
+            .open(home.path().join(".save.lock"))
+            .unwrap();
+        assert!(matches!(
+            competing.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        let pending = read_record(state.path()).unwrap().unwrap();
+        assert!(pending.result.is_none());
+        let file = home.path().join(&pending.file);
+        assert!(!file.exists());
+        fs::create_dir(file.parent().unwrap()).unwrap();
+        fs::write(&file, ARTICLE).unwrap();
+        assert!(matches!(
+            reconcile(home.path(), pending),
+            Receipt::Recovered { .. }
+        ));
+        writer
+            .finish(&Status::Succeeded(SaveReceipt {
+                name: file.file_name().unwrap().to_str().unwrap().to_owned(),
+                sha256: sha256_hex(ARTICLE),
+                bytes: ARTICLE.len() as u64,
+            }))
+            .unwrap();
+        assert!(matches!(
+            competing.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(writer);
+        competing.try_lock().unwrap();
+        let restore = || reconcile(home.path(), read_record(state.path()).unwrap().unwrap());
+        assert!(matches!(restore(), Receipt::Saved { .. }));
+        let mut changed = ARTICLE.to_owned();
+        changed[0] = b'B';
+        fs::write(&file, &changed).unwrap();
+        assert!(matches!(restore(), Receipt::Unknown));
+        assert_eq!(fs::read(&file).unwrap(), changed);
+        fs::remove_file(&file).unwrap();
+        assert!(matches!(restore(), Receipt::Unknown));
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn recovery_rejects_malformed_or_mismatched_records_without_mutating_the_library() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let prepare = || writer(home.path(), state.path()).record;
+        let file = home.path().join(prepare().file);
+        fs::create_dir(file.parent().unwrap()).unwrap();
+        fs::write(&file, ARTICLE).unwrap();
+        let mut bad = prepare();
+        bad.file = file.to_string_lossy().into_owned();
+        assert!(matches!(reconcile(home.path(), bad), Receipt::Unknown));
+        let mut bad = prepare();
+        bad.bytes = Some(1);
+        assert!(matches!(reconcile(home.path(), bad), Receipt::Unknown));
+        let mut bad = prepare();
+        bad.result = Some(Receipt::Saved {
+            file: bad.file.clone(),
+            bytes: ARTICLE.len(),
+            sha256: "x".repeat(64),
+        });
+        assert!(matches!(reconcile(home.path(), bad), Receipt::Unknown));
+        let mut legacy = prepare();
+        legacy.bytes = None;
+        assert!(matches!(
+            reconcile(home.path(), legacy),
+            Receipt::Recovered { .. }
+        ));
+        for bytes in [b"{".to_vec(), vec![0; MAX_RECORD_BYTES as usize + 1]] {
+            fs::write(state.path().join(LAST_SAVE), &bytes).unwrap();
+            assert!(read_record(state.path()).is_err());
+            assert_eq!(fs::read(state.path().join(LAST_SAVE)).unwrap(), bytes);
+        }
+        assert_eq!(fs::read(file).unwrap(), ARTICLE);
+        assert!(!home.path().join("Documents").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn redirected_destination_or_writer_lock_cannot_confirm_content() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let mut writer = writer(home.path(), state.path());
+        let name = Path::new(&writer.record.file).file_name().unwrap();
+        let external = elsewhere.path().join(name);
+        fs::write(&external, ARTICLE).unwrap();
+        std::os::unix::fs::symlink(&external, home.path().join(".save.lock")).unwrap();
+        assert_eq!(writer.begin(&|| false), Err(SaveError::Io));
+        assert!(!state.path().join(LAST_SAVE).exists());
+        std::os::unix::fs::symlink(elsewhere.path(), home.path().join("Archive")).unwrap();
+        assert!(matches!(
+            reconcile(home.path(), writer.record),
+            Receipt::Unknown
+        ));
+        assert_eq!(fs::read(external).unwrap(), ARTICLE);
+    }
+}

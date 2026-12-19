@@ -8,14 +8,16 @@ use cavetto_core::{
     package::{Dependency, Feature, Manifest, Phase, Requirement},
     presentation::{MountId, Skin},
     storage::{CleanupScope, StorageSpaces, UninstallLevel},
-    tasks::{SaveError, Status, TaskId},
+    tasks::{Status, TaskId},
     Core, Subject,
 };
 mod providers;
+mod save;
 mod storage;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use providers::{BooksState, HomeState, ImagesState, VideosState};
+use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -302,7 +304,14 @@ fn bundled_manifest(app: &str) -> Result<Manifest, String> {
     let mut manifest = Manifest::new(app, "cavetto", 1, 1);
     let collect = Feature::new(Operation::Collect, 1);
     let save = Feature::new(Operation::Save, 1);
-    let board = || Dependency::new("staging-board", collect, Requirement::Optional, Phase::OnDemand);
+    let board = || {
+        Dependency::new(
+            "staging-board",
+            collect,
+            Requirement::Optional,
+            Phase::OnDemand,
+        )
+    };
     let files = || Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand);
     match app {
         "shell" => manifest.dependencies = vec![board(), files()],
@@ -381,46 +390,6 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
     })
 }
 
-fn receipt_from_status(rel_file: &str, status: &Status) -> Option<Receipt> {
-    let folder = rel_file.split('/').next().unwrap_or("Documents");
-    match status {
-        Status::Succeeded(saved) => Some(Receipt::Saved {
-            file: format!("{folder}/{}", saved.name),
-            sha256: saved.sha256.clone(),
-            bytes: saved.bytes as usize,
-        }),
-        Status::Failed(SaveError::Conflict) => Some(Receipt::Conflict {
-            file: rel_file.to_string(),
-        }),
-        Status::Failed(SaveError::UnknownOutcome) => Some(Receipt::Unknown),
-        Status::Failed(SaveError::Io) => Some(Receipt::Failed {
-            reason: "I/O failure".into(),
-        }),
-        Status::Cancelled => Some(Receipt::Cancelled),
-        _ => None,
-    }
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LastSave {
-    file: String,
-    sha256: String,
-    result: Option<Receipt>,
-}
-
-fn write_last_save(state_dir: &Path, entry: &LastSave) -> Result<(), String> {
-    let bytes = serde_json::to_vec(entry).map_err(|e| e.to_string())?;
-    storage::write_private(&state_dir.join("last-save.json"), &bytes).map_err(|e| e.to_string())
-}
-
-fn remove_last_save(state_dir: &Path) -> Result<(), String> {
-    match fs::remove_file(state_dir.join("last-save.json")) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
 pub struct Workspace {
     core: Core,
     targets: [Target; 8],
@@ -452,50 +421,6 @@ fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(e.to_string()),
     }
-}
-
-fn reconcile_startup_receipt(
-    home_root: &Path,
-    files_state_dir: &Path,
-    core: &mut Core,
-    files_sub: &Subject,
-) -> Result<(Option<Receipt>, String), String> {
-    let mut receipt = None;
-    let mut status = "Ready".to_string();
-    let last_save: Option<LastSave> = read_private(&files_state_dir.join("last-save.json"))?;
-    if let Some(last) = last_save {
-        if let Some(saved_receipt) = last.result {
-            receipt = Some(saved_receipt);
-        } else {
-            let target = home_root.join(&last.file);
-            let matched = fs::read(&target)
-                .ok()
-                .filter(|bytes| sha256_hex(bytes) == last.sha256);
-            if let Some(bytes) = matched {
-                receipt = Some(Receipt::Recovered {
-                    file: last.file,
-                    sha256: last.sha256,
-                    bytes: bytes.len(),
-                });
-            } else {
-                receipt = Some(Receipt::Unknown);
-                status = "Save result unknown. Check Files.".into();
-            }
-        }
-    } else if !core.recovery_issues().is_empty() {
-        receipt = Some(Receipt::Unknown);
-        status = "Save result unknown. Check Files.".into();
-    } else if let Ok(history) = core.tasks().history(files_sub) {
-        if let Some(last) = history.last() {
-            if let Some(restored) = receipt_from_status("Documents/", &last.status) {
-                if matches!(restored, Receipt::Unknown) {
-                    status = "Save result unknown. Check Files.".into();
-                }
-                receipt = Some(restored);
-            }
-        }
-    }
-    Ok((receipt, status))
 }
 
 #[expect(
@@ -636,7 +561,10 @@ impl Workspace {
     /// # Errors
     /// The three roots must be writable and disjoint.
     pub fn native_spaces(root: PathBuf, system_root: PathBuf) -> Result<StorageSpaces, String> {
-        let sandbox_root = system_root.parent().ok_or("missing system parent")?.join("sandboxes");
+        let sandbox_root = system_root
+            .parent()
+            .ok_or("missing system parent")?
+            .join("sandboxes");
         StorageSpaces::from_roots(system_root, sandbox_root, root)
     }
 
@@ -956,14 +884,43 @@ impl Workspace {
                 Ok(Some(json!({"items":items})))
             }
             FILES => {
-                let files = storage::files(&self.root).map_err(|e| e.to_string())?;
-                let storage_report = self.storage_usage().ok();
+                let (files, list_error) = match storage::files(&self.root) {
+                    Ok(files) => (files, None),
+                    Err(_) => (
+                        Vec::new(),
+                        Some("Cannot list saved articles. Check folder access."),
+                    ),
+                };
+                // Only the trusted Host can inspect complete paths, package IDs
+                // and the contents of other applications' storage.
+                let (storage_report, storage_error) = match self.core.storage_usage() {
+                    Ok(usage) => {
+                        let sandboxes: Vec<_> = usage
+                            .app_sandboxes
+                            .iter()
+                            .map(|sandbox| json!({"total_bytes":sandbox.total_bytes}))
+                            .collect();
+                        let summary = json!({
+                            "system":{"total_bytes":usage.system.total_bytes},
+                            "app_sandboxes":sandboxes,
+                            "cavetto_home":{
+                                "total_bytes":usage.cavetto_home.total_bytes,
+                                "file_count":usage.cavetto_home.file_count,
+                            },
+                            "host_directory_sync_supported":usage.host_directory_sync_supported,
+                        });
+                        (Some(summary), None)
+                    }
+                    Err(_) => (None, Some("Storage details unavailable.")),
+                };
                 Ok(Some(json!({
                     "files": files,
+                    "listError": list_error,
                     "picker": self.picker.as_ref().map(|p| &self.articles[p.article].title),
                     "receipt": self.receipt,
                     "task": self.snapshot,
                     "storage": storage_report,
+                    "storageError": storage_error,
                 })))
             }
             HOME => Ok(Some(self.home.payload())),
@@ -1383,43 +1340,25 @@ impl Workspace {
                 } else {
                     Folder::Archive
                 };
-                let dir = match folder.directory(&self.root) {
-                    Ok(dir) => dir,
-                    Err(error) => {
-                        self.receipt = Some(Receipt::Failed {
-                            reason: error.to_string(),
-                        });
-                        self.status = "Save failed".into();
-                        return Ok(());
-                    }
-                };
-                let file_name = format!("article-{}.txt", &sha256_hex(&data)[..16]);
-                let expected_sha = sha256_hex(&data);
-                let rel_file = format!("{}/{file_name}", folder.name());
                 let board_sub = self.collect_provider()?;
-                let files_sub = self.save_provider()?;
-                let task_id = match self
-                    .core
-                    .tasks()
-                    .save(&board_sub, &files_sub, &dir, &file_name, data)
-                {
-                    Ok(id) => id,
+                let (task_id, rel_file) = match queue_save(
+                    &mut self.core,
+                    &board_sub,
+                    &files_provider,
+                    &self.root,
+                    folder,
+                    data,
+                ) {
+                    Ok(job) => job,
                     Err(reason) => {
-                        self.receipt = Some(Receipt::Failed { reason });
-                        self.status = "Save failed".into();
+                        self.receipt = Some(Receipt::Failed {
+                            reason: reason.into(),
+                        });
+                        self.status = reason.into();
                         return Ok(());
                     }
                 };
-                let files_state_dir = self.core.data_dir(&self.subjects[FILES])?;
-                write_last_save(
-                    &files_state_dir,
-                    &LastSave {
-                        file: rel_file.clone(),
-                        sha256: expected_sha,
-                        result: None,
-                    },
-                )?;
-                let snap = self.core.tasks().snapshot(&files_sub, &task_id)?;
+                let snap = self.core.tasks().snapshot(&files_provider, &task_id)?;
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
                 self.active_task = Some((task_id, rel_file));
@@ -1599,31 +1538,7 @@ impl Workspace {
         let (_, rel_file) = self.active_task.take().unwrap();
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
-        let receipt = receipt_from_status(&rel_file, &snap.status).unwrap_or(Receipt::Unknown);
-        let files_state_dir = self.core.data_dir(&self.subjects[FILES])?;
-        match &receipt {
-            Receipt::Cancelled => remove_last_save(&files_state_dir)?,
-            Receipt::Saved { file, sha256, .. } => {
-                write_last_save(
-                    &files_state_dir,
-                    &LastSave {
-                        file: file.clone(),
-                        sha256: sha256.clone(),
-                        result: Some(receipt.clone()),
-                    },
-                )?;
-            }
-            Receipt::Conflict { .. }
-            | Receipt::Unknown
-            | Receipt::Failed { .. }
-            | Receipt::Recovered { .. } => {
-                let state_file = files_state_dir.join("last-save.json");
-                if let Some(mut existing) = read_private::<Option<LastSave>>(&state_file)? {
-                    existing.result = Some(receipt.clone());
-                    write_last_save(&files_state_dir, &existing)?;
-                }
-            }
-        }
+        let receipt = receipt_from_status(&rel_file, &snap.status);
         self.status = match &receipt {
             Receipt::Saved { file, .. } => format!("Saved · {file}"),
             Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),

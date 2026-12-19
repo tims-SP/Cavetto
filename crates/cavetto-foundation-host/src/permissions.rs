@@ -19,7 +19,8 @@ fn bundled_release_validates_roles_and_uses_the_embedded_welcome_feed() {
             .collect::<Vec<_>>()
     };
     let release = Sources::bundled_release(packages(), vec![], None).unwrap();
-    let welcome = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap();
+    let welcome =
+        storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap();
     assert_eq!(release.articles[0].id, welcome[0].id);
     let mut swapped = packages();
     swapped.swap(BOARD, FILES);
@@ -229,6 +230,30 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
             .exists());
         previous = Some(id);
     }
+    drop(guard);
+    // A valid Exchange delegation cannot override the provider's OS policy.
+    send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
+    send(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    let files_sub = app.subjects[FILES].clone();
+    let before = app.core.tasks().history(&files_sub)?;
+    app.core
+        .gateway(&files_sub)?
+        .set_os_denied(files_sub.generation(), "file.picker", true)?;
+    send(&mut app, &mut core, FILES, json!({"action":"documents"}))?;
+    assert_eq!(app.status, "Save access expired or denied");
+    assert!(matches!(app.receipt, Some(Receipt::Failed { .. })));
+    assert!(!app.saving() && app.picker.is_none());
+    assert_eq!(app.core.tasks().history(&files_sub)?, before);
+    assert!(storage::files(&root).unwrap().is_empty());
+    app.core
+        .gateway(&files_sub)?
+        .set_os_denied(files_sub.generation(), "file.picker", false)?;
+
     send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
     send(
         &mut app,
@@ -237,7 +262,6 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         json!({"action":"save_as","id":article}),
     )?;
     let board_sub = app.subjects[BOARD].clone();
-    let files_sub = app.subjects[FILES].clone();
     app.core
         .exchange()
         .revoke(&board_sub, &files_sub, Operation::Save, 1);
@@ -250,6 +274,110 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(core.scene(target).is_err());
         assert!(core.message(target, &json!({"type":"drain"})).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn cancelled_waiter_preserves_the_last_receipt_and_reload_verifies_it() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("apps/foundation");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    let sources = || Sources {
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+            .unwrap(),
+    };
+    let story = sources().articles.remove(0);
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources(), spaces.clone())?;
+    let wait = |app: &mut Workspace, runtime: &mut Runtime| -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.saving() {
+            assert!(Instant::now() < deadline, "save did not finish");
+            app.poll(runtime)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    };
+    send(
+        &mut app,
+        &mut runtime,
+        READER,
+        json!({"action":"collect","id":story.id}),
+    )?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":story.id}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"archive"}))?;
+    wait(&mut app, &mut runtime)?;
+    let file = match &app.receipt {
+        Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) => {
+            assert_eq!(sha256, &story.id);
+            assert_eq!(*bytes, story.bytes.len());
+            assert!(file.starts_with("Archive/"));
+            home.join(file)
+        }
+        other => panic!("expected verified save, got {other:?}"),
+    };
+    assert_eq!(fs::read(&file).unwrap(), story.bytes);
+    let state = app
+        .core
+        .data_dir(&app.subjects[FILES])?
+        .join("last-save.json");
+    let original = fs::read(&state).unwrap();
+    let lease = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(home.join(".save.lock"))
+        .unwrap();
+    lease.lock().unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":story.id}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"documents"}))?;
+    assert!(app.saving());
+    assert!(app
+        .reload_with(&mut runtime, sources(), |_, _| Ok(()))
+        .is_err());
+    assert_eq!(fs::read(&state).unwrap(), original);
+    let id = app.snapshot.as_ref().unwrap()["id"].clone();
+    send(
+        &mut app,
+        &mut runtime,
+        FILES,
+        json!({"action":"stop","id":id}),
+    )?;
+    wait(&mut app, &mut runtime)?;
+    assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
+    assert_eq!(fs::read(&state).unwrap(), original);
+    drop(lease);
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources(), spaces)?;
+    assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
+    fs::write(&file, b"edited outside the application").unwrap();
+    app.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&file).unwrap(), b"edited outside the application");
+    assert_eq!(fs::read(&state).unwrap(), original);
+    fs::write(&state, b"{").unwrap();
+    app.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&state).unwrap(), b"{");
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    app.close(&mut runtime);
     Ok(())
 }
 

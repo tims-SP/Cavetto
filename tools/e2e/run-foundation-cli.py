@@ -558,17 +558,21 @@ def verify(args, env, root, browser=None, *, driver=None):
         preserved = contents if device else b"existing user content"
         if not device:
             edit_existing(file, preserved)
-            if install:
-                assert cli("app", "reload")["new_generation"] == "gen-3"
-                click("nav-files")
-                assert until(receipt)["status"] == "unknown"
-                assert read_file(file) == preserved
+            # In unsigned runs leave the confirmed result intact. A stale
+            # success receipt must not be trusted after an external edit.
+            assert cli("app", "reload")["new_generation"] == ("gen-3" if install else "gen-2")
+            click("nav-files")
+            assert until(receipt)["status"] == "unknown"
+            assert read_file(file) == preserved
+            if not install:
+                capture("05-changed")
         click("nav-board")
         click("save-as")
         click("save-documents")
         assert until(receipt)["status"] == "conflict"
         assert read_file(file) == preserved
-        assert cli("app", "reload")["new_generation"] == ("gen-4" if install else "gen-2")
+        expected = "gen-4" if install else ("gen-2" if device else "gen-3")
+        assert cli("app", "reload")["new_generation"] == expected
         assert node("skin-switch")["name"] == ("Top tabs v1" if install else "Top tabs")
         click("nav-board")
         assert node("board-title")["name"] == title
