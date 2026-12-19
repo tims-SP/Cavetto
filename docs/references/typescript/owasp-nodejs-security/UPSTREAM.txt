@@ -1,0 +1,7 @@
+OWASP Node.js Security
+https://cheatsheetseries.owasp.org/cheatsheets/Nodejs_Security_Cheat_Sheet.html
+https://github.com/OWASP/CheatSheetSeries/blob/b21ad045cb12db58263b577b65c0ea9beb7d6527/cheatsheets/Nodejs_Security_Cheat_Sheet.md
+Revision: b21ad045cb12db58263b577b65c0ea9beb7d6527
+License: CC BY-SA 4.0
+完整 Node.js 安全速查文档。
+上游原文件按字节保留。

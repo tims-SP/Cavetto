@@ -1,0 +1,86 @@
+---
+title: Changelog v0.12.x
+sidebarTitle: v0.12.x
+---
+
+# {frontmatter.sidebarTitle}
+
+## v0.12.6 (March 16, 2024)
+
+**New features**
+
+- NumberField: `allowedInput` defaults to locale and format characters. ([#372](https://github.com/kobaltedev/kobalte/pull/372))
+
+## v0.12.5 (March 14, 2024)
+
+**Bug fixes**
+
+- NumberField: value stuck on NaN ([#364](https://github.com/kobaltedev/kobalte/pull/370))
+- NumberField: locale decimal value ([#369](https://github.com/kobaltedev/kobalte/pull/369))
+
+## v0.12.4 (March 9, 2024)
+
+**New features**
+
+- NumberField: add `rawValue` prop ([#364](https://github.com/kobaltedev/kobalte/pull/364))
+
+**Bug fixes**
+
+- NumberField: fix SSR ([#364](https://github.com/kobaltedev/kobalte/pull/364))
+
+## v0.12.3 (March 5, 2024)
+
+**New features**
+
+- Update to Solid Start `0.6.1` ([#354](https://github.com/kobaltedev/kobalte/pull/354))
+- [New `NumberField` component](/docs/core/components/number-field) ([#354](https://github.com/kobaltedev/kobalte/pull/354))
+
+## v0.12.2 (February 29, 2024)
+
+**New features**
+
+- Update to Solid `1.8.15` and Solid Start `0.5.10` ([#300](https://github.com/kobaltedev/kobalte/pull/300)) ([#337](https://github.com/kobaltedev/kobalte/pull/337))
+- Use `solid-prevent-scroll` for scroll lock ([#345](https://github.com/kobaltedev/kobalte/pull/345))
+- Allow configurable combobox and select components close after selection ([#339](https://github.com/kobaltedev/kobalte/pull/339))
+
+**Bug fixes**
+
+- Slider: fix onChangeEnd getting called twice ([#324](https://github.com/kobaltedev/kobalte/pull/324))
+- Slider: focus the correct thumb `onSlideEnd` ([#331](https://github.com/kobaltedev/kobalte/pull/331))
+- Slider: fix `getClosestValueIndex` ambiguity ([#331](https://github.com/kobaltedev/kobalte/pull/331))
+- Slider: fix `Home/End/PageDown/PageUp` keys ([#331](https://github.com/kobaltedev/kobalte/pull/331))
+- Skeleton: update exports from index.tsx ([#331](https://github.com/kobaltedev/kobalte/pull/331))
+- ContextMenu: add context.setAnchorRect call on pointer down ([#338](https://github.com/kobaltedev/kobalte/pull/338))
+- DropdownMenu: scroll into view when triggered by keyboard ([#337](https://github.com/kobaltedev/kobalte/pull/337))
+- Menubar: expand hightlighted trigger ([#337](https://github.com/kobaltedev/kobalte/pull/337))
+- Menubar: dont auto open when closed from trigger ([#337](https://github.com/kobaltedev/kobalte/pull/337))
+- Modal: correctly unlock scroll when disposed in different order ([#337](https://github.com/kobaltedev/kobalte/pull/337))
+- Combobox: pass virtualized to listbox ([#341](https://github.com/kobaltedev/kobalte/pull/341))
+
+## v0.12.1 (January 18, 2024)
+
+**Bug fixes**
+
+- Rerelease [`Menubar`](/docs/core/components/menubar), removed by mistake in `0.12.0`.
+
+## v0.12.0 (January 14, 2024)
+
+**Breaking changes**
+
+- [#299](https://github.com/kobaltedev/kobalte/pull/299)
+- `"@internationalized/message"` is no longer required in `ssr.noExternal` for [SSR with vite/SolidStart](/docs/core/overview/ssr).
+- `Breadcrumbs.Root` exposes a new [`translations` prop for localization](/docs/core/components/breadcrumbs#breadcrumbsroot).
+- `Combobox.Root` exposes a new [`translations` prop for localization](/docs/core/components/combobox#comboboxroot).
+- `Dialog.Root` exposes a new [`translations` prop for localization](/docs/core/components/dialog#dialogroot).
+- `Popover.Root` exposes a new [`translations` prop for localization](/docs/core/components/popover#popoverroot).
+- `Toast.Region` exposes a new [`translations` prop for localization](/docs/core/components/toast#toastregion).
+- `Toast.Root` exposes a new [`translations` prop for localization](/docs/core/components/toast#toastroot).
+
+**New features**
+
+- [#301](https://github.com/kobaltedev/kobalte/pull/301)
+
+**Bug fixes**
+
+- [#292](https://github.com/kobaltedev/kobalte/pull/292)
+- [#295](https://github.com/kobaltedev/kobalte/pull/295)

@@ -1,0 +1,9 @@
+VS Code Coding Guidelines
+https://github.com/microsoft/vscode/wiki/Coding-Guidelines
+https://github.com/microsoft/vscode/blob/5c6958af0a7f476e35087488e2eb2f1e61f4c89f/.github/instructions/coding-guidelines.instructions.md
+Revision: 5c6958af0a7f476e35087488e2eb2f1e61f4c89f
+License: MIT
+归档 VS Code 主仓库的同主题官方工程指南；Wiki 原页只链接，未见明确转载许可证。
+上游原文件按字节保留。
+
+Wiki 原页（未归档）：https://github.com/microsoft/vscode-wiki/blob/316021d4f51f7cb08cd9bfb8fb63dd2fd65365df/Coding-Guidelines.md

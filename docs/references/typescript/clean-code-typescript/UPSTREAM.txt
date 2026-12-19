@@ -1,0 +1,7 @@
+Clean Code TypeScript
+https://github.com/labs42io/clean-code-typescript
+https://github.com/labs42io/clean-code-typescript/blob/05a25e8fb8f4cdca4e6cfbddd60323c6ddc5aa54/README.md
+Revision: 05a25e8fb8f4cdca4e6cfbddd60323c6ddc5aa54
+License: MIT
+完整原文，作为设计参考。
+上游原文件按字节保留。

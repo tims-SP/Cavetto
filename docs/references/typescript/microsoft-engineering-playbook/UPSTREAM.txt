@@ -1,0 +1,7 @@
+Microsoft Engineering Playbook
+https://microsoft.github.io/code-with-engineering-playbook/
+https://github.com/microsoft/code-with-engineering-playbook/blob/0bf3f2ca72e4524238958a0c325bb4170642acad/README.md
+Revision: 0bf3f2ca72e4524238958a0c325bb4170642acad
+License: CC BY 4.0（文档）；MIT（代码）
+英文手册的文本章节；不含图片、幻灯片等二进制素材。
+上游原文件按字节保留。

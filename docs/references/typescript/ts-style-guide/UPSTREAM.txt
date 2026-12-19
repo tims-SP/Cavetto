@@ -1,0 +1,9 @@
+TS Style Guide
+https://ts.dev/style/
+https://github.com/ts-dev-inc/ts.dev/blob/9a5127bac35da997cfe9a6cbd49571dab18b5a5f/style.md
+Revision: 9a5127bac35da997cfe9a6cbd49571dab18b5a5f
+License: 衍生站点声明 Apache-2.0；Google 原作 CC BY 3.0
+保留衍生项目的原始声明并额外保留 Google 的上游许可证；不将原作标注为 Apache。
+上游原文件按字节保留。
+
+Google 原作：Google TypeScript Style Guide，Google，https://google.github.io/styleguide/tsguide.html （CC BY 3.0，https://creativecommons.org/licenses/by/3.0/）。ts.dev 为社区衍生版，此包未修改归档原文。
