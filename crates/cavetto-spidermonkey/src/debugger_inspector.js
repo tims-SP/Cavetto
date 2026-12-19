@@ -1,9 +1,19 @@
 // Trusted Inspector Realm debugger controller for SpiderMonkey SM5.
 // Executes solely in the isolated inspector global; never exposed to target scripts.
 (() => {
-  const dbg = new Debugger(application);
+  // A devtools-capable binary also starts applications without an attached
+  // controller. Do not enable debugger hooks or suspend on a stray debugger
+  // statement in those VMs. The inspector and target remain separate Realms.
+  const dbg = new Debugger();
+  let attached = false;
+  function attach() {
+    if (!attached) {
+      dbg.addDebuggee(application);
+      attached = true;
+    }
+  }
+
   const desiredBreakpoints = new Map(); // file -> Set<number>
-  const installedScripts = new WeakSet();
   let inPauseLoop = false;
   let activeStepCleanup = null;
 
@@ -57,11 +67,12 @@
         }
       }
     }
-    installedScripts.add(script);
   }
 
   function syncBreakpoints(bps) {
     if (!Array.isArray(bps)) return;
+    if (!bps.length && !desiredBreakpoints.size) return;
+    attach();
     desiredBreakpoints.clear();
     for (const [file, line] of bps) {
       if (!desiredBreakpoints.has(file)) desiredBreakpoints.set(file, new Set());
@@ -73,7 +84,7 @@
   }
 
   dbg.onNewScript = script => {
-    installForScript(script);
+    if (desiredBreakpoints.size) installForScript(script);
   };
 
   dbg.onDebuggerStatement = frame => {
@@ -361,6 +372,8 @@
   }
 
   globalThis.__cavettoDebugSync = (bpsJson, pauseNow) => {
+    if (!attached && !pauseNow && bpsJson === "[]") return;
+    if (pauseNow) attach();
     try {
       syncBreakpoints(JSON.parse(bpsJson));
     } catch (_) {}
@@ -375,6 +388,7 @@
   };
 
   globalThis.__cavettoDebugInterrupt = () => {
+    attach();
     const f = dbg.getNewestFrame();
     if (f) {
       pause(f, "interrupt");

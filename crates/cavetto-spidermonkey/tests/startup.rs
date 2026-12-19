@@ -111,3 +111,15 @@ fn cache_metrics_are_per_activation_and_corruption_falls_back_once() {
     assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
     runtime.close(target).unwrap();
 }
+
+#[cfg(feature = "devtools")]
+#[test]
+fn debugger_is_passive_until_the_host_requests_debugging() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
+    let source = format!("debugger; {READY}");
+    let target = runtime.activate(bundle(&source), &[]).unwrap();
+    assert!(!runtime.debug_control(target).unwrap().is_paused());
+    assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    runtime.close(target).unwrap();
+}

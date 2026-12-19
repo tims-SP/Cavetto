@@ -30,6 +30,7 @@
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）
 
 - 当前 Web/[WASI Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) **不提供** paused VM 栈帧与作用域变量调试。对 `debug.snapshot`、`debug.set_variable`、`debug.eval_frame`、`debug.breakpoints.set` 必须 **fail-closed** 返回 [`UNSUPPORTED_CAPABILITY`](dev-runtime-control-plane.md)，不得伪造快照或静默成功。
+- 开发构建的 Inspector 在收到暂停或断点请求时才附着到目标，未请求调试时应用中的 `debugger` 语句不会自行挂起窗口。首次执行仍受原生启动时限约束。
 - 原生 `cavetto-dev-host` 提供完整暂停调试（断点、单步、帧求值、变量读写）；两条路径差异必须在协议层显式可见。
 
 ### 1.2 迁移与验收门禁（SM0–SM7）
