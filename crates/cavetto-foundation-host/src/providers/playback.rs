@@ -15,6 +15,7 @@ pub(super) struct Playback {
     player: Player,
     started: Instant,
     next_sample: Instant,
+    next_position: Instant,
     last_checkpoint: Instant,
     captions_pending: bool,
 }
@@ -87,6 +88,7 @@ impl VideosState {
                 player,
                 started: now,
                 next_sample: now,
+                next_position: now,
                 last_checkpoint: now,
                 captions_pending: self.subtitles.contains_key(id),
             });
@@ -142,7 +144,9 @@ impl VideosState {
     }
 
     /// Sample the player's IPC state without waiting for a decoder response.
-    /// Persist at most once per five seconds during continuous playback.
+    /// Publish playback position at most once per second. Each publish
+    /// changes the composed Surface revision, including for pending clicks.
+    /// Pause and completion take effect on the next sample without waiting.
     pub fn poll(&mut self, business: &Path) -> Result<bool, String> {
         let Some(session) = &mut self.session else {
             return Ok(false);
@@ -154,7 +158,8 @@ impl VideosState {
         session.next_sample = now + Duration::from_millis(250);
         let state = session.player.status();
         let id = self.current.as_ref().ok_or("no active video")?;
-        let timeout = !state.loaded && session.started.elapsed() > Duration::from_secs(15);
+        let position = state.checkpoint_position();
+        let timeout = position.is_none() && session.started.elapsed() > Duration::from_secs(45);
         if state.done.is_some() || timeout || state.error.is_some() {
             let status = match state.done.as_deref() {
                 Some("eof") => {
@@ -184,13 +189,19 @@ impl VideosState {
             }
             session.captions_pending = false;
         }
+        // mpv can report pause=false while video output is still starting.
+        // Wait for a real playback position before claiming it is running.
+        let (Some(position), Some(paused)) = (position, state.prop("pause").as_bool()) else {
+            return Ok(false);
+        };
         let was_playing = self.playing;
-        self.playing = state.prop("pause").as_bool() == Some(false);
+        self.playing = !paused;
         let mut changed = self.playing != was_playing || self.status == "Opening video…";
         if changed {
             self.status = if self.playing { "Playing" } else { "Paused" }.into();
         }
-        if let Some(position) = state.checkpoint_position() {
+        if changed || paused || now >= session.next_position {
+            session.next_position = now + Duration::from_secs(1);
             let current = self.positions.entry(id.clone()).or_default();
             if (*current - position).abs() >= 0.1 {
                 *current = position;
