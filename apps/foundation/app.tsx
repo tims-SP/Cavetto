@@ -4,8 +4,34 @@ import { render, flush as solidFlush } from "../../renderers/solid.js";
 import { resetScene, flush } from "../../shared/scene.js";
 
 type PendingAction = Record<string, unknown> | null;
-type ReceiveMessage = { type: string; value?: unknown };
+type ReceiveMessage = { type: string; value?: unknown; theme?: unknown };
 type RenderResult = ReturnType<Parameters<typeof render>[0]>;
+
+export type Theme = "dark" | "light";
+
+const palettes = {
+  dark: {
+    ink: "#FAFAFA", muted: "#A1A1AA", soft: "#96969E", paper: "#09090B",
+    surface: "#111113", group: "#202023", line: "#2C2C30", tint: "#28282C",
+    hover: "#343438", bad: "#FF8585", good: "#55D8AA", warn: "#F8BE60",
+  },
+  light: {
+    ink: "#18181B", muted: "#63636B", soft: "#74747E", paper: "#FFFFFF",
+    surface: "#FFFFFF", group: "#F4F4F5", line: "#E2E2E6", tint: "#EEEEF0",
+    hover: "#E4E4E7", bad: "#B91C1C", good: "#087657", warn: "#99550B",
+  },
+};
+
+// Every provider owns a separate realm. A theme change must repaint existing
+// controls without recreating a reader, losing a draft or changing the request.
+const [currentTheme, setCurrentTheme] = createSignal<Theme>("dark");
+export function theme() {
+  return palettes[currentTheme()];
+}
+
+function applyTheme(value: unknown) {
+  if (value === "dark" || value === "light") setCurrentTheme(value);
+}
 
 declare global {
   var __cavettoReceive: ((message: ReceiveMessage) => string) | undefined;
@@ -25,7 +51,13 @@ export function start<T>(
     pending = { action, ...data };
   };
   globalThis.__cavettoReceive = (message: ReceiveMessage) => {
+    if (message.type === "appearance") {
+      applyTheme(message.theme);
+      return "null";
+    }
     if (message.type === "state") {
+      const next = message.value as { theme?: unknown; workspace?: { theme?: unknown } } | undefined;
+      applyTheme(next?.workspace?.theme ?? next?.theme);
       setState(message.value as Exclude<T, Function>);
       return "null";
     }
@@ -42,20 +74,39 @@ export function start<T>(
   flush();
 }
 
-export function Heading(props: { children?: unknown }) {
-  return <label fontSize={21} fontWeight="bold" color="#193C35">{props.children}</label>;
+export function Heading(props: { id?: string; level?: 1 | 2 | 3; children?: unknown }) {
+  return (
+    <label id={props.id} role="heading" color={theme().ink} fontWeight="bold"
+      fontSize={props.level === 3 ? 15 : props.level === 2 ? 18 : 23}>
+      {props.children}
+    </label>
+  );
 }
 
 export function Action(props: {
   id?: string;
   onClick?: () => void;
   primary?: boolean;
+  quiet?: boolean;
+  compact?: boolean;
+  disabled?: boolean;
+  danger?: boolean;
   children?: unknown;
 }) {
+  const disabled = () => !!props.disabled || !props.onClick;
+  const foreground = () => disabled() ? theme().soft
+    : props.danger ? theme().bad : props.primary ? theme().paper : theme().ink;
+  const background = () => disabled() ? theme().group
+    : props.primary ? theme().ink : props.quiet ? theme().surface : theme().tint;
   return (
-    <button id={props.id} onClick={props.onClick} padding={9} radius={7}
-      background={props.primary ? "#145E52" : "#E2EDE8"} color={props.primary ? "#FFFFFF" : "#153F37"}>
-      <label color={props.primary ? "#FFFFFF" : "#153F37"} fontSize={14}>{props.children}</label>
+    <button id={props.id} role="button" disabled={disabled()}
+      onClick={disabled() ? undefined : props.onClick}
+      background={background()} color={foreground()} radius={8} padding={props.compact ? 6 : 9}
+      stateRecipes={disabled() ? undefined : {
+        hover: props.primary ? { opacity: 0.9 } : { background: theme().hover },
+        pressed: { opacity: 0.76 },
+      }}>
+      <label color={foreground()} fontSize={props.compact ? 13 : 14}>{props.children}</label>
     </button>
   );
 }
