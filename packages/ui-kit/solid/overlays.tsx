@@ -218,7 +218,7 @@ export function Sheet(props: OverlayControlProps) {
       open={props.open} onOpenChange={props.onOpenChange}
       dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
     >
-      <column gap={8} width={320}>{props.children}</column>
+      <column gap={8} width={320} maxWidth="full">{props.children}</column>
     </OverlaySurface>
   );
 }
@@ -231,7 +231,7 @@ export function Drawer(props: OverlayControlProps) {
       open={props.open} onOpenChange={props.onOpenChange}
       dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
     >
-      <column gap={8} width={320}>{props.children}</column>
+      <column gap={8} width={320} maxWidth="full">{props.children}</column>
     </OverlaySurface>
   );
 }

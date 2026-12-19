@@ -11,7 +11,6 @@ from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 import tempfile
@@ -132,7 +131,7 @@ class NativeNotes(NotesProject):
                         execution_mode=target["execution_mode"], engine=target["engine_version"],
                         launch_to_capture_s=round(time.monotonic() - start, 2), bundle_sha256=sha256(self.bundle))
             for control in controls:
-                self.check_map(control)
+                self.check_map(control, reverse=True)
             yield
             self.window.close()
             require(process.wait(timeout=30) == 0, "abnormal exit after Alt+F4")
@@ -170,6 +169,8 @@ class NativeNotes(NotesProject):
             item = self.query(public_id)
             if item:
                 seen = item.get("value")
+            if type(expected) in (int, float) and type(seen) not in (int, float):
+                return False  # JSON booleans must not satisfy a numeric slider assertion.
             return seen == expected
 
         try:
@@ -302,38 +303,29 @@ class NativeNotes(NotesProject):
             self.status("Saved")
         self.record("scrolled", first_line="first", last_line="third", saved_value_unchanged=True)
 
+    def target_size(self, *controls):
+        for control in controls:
+            bounds = self.node(control)["bounds"]
+            require(min(bounds["width"], bounds["height"]) >= 24,
+                    control + " target smaller than 24 logical units")
+
     def draft_editor(self):
-        """Use the interactive example from the installed SDK, with OS input only."""
-        readme = (self.root / "node_modules/@cavetto/sdk/README.md").read_text()
-        examples = [code for code in re.findall(r"~~~tsx\n(.*?)\n~~~", readme, re.S)
-                    if 'id="draft"' in code]
-        require(len(examples) == 1, "expected one SDK draft interaction example")
-        self.source.write_text(examples[0] + "\n")
-
-        def state(control, name, expected):
-            until(lambda: (self.query(control) or {}).get("states", {}).get(name) is expected,
-                  f"{control} {name} = {expected}")
-
-        def target_size(*controls):
-            for control in controls:
-                bounds = self.node(control)["bounds"]
-                require(min(bounds["width"], bounds["height"]) >= 24, control + " target smaller than 24 logical units")
-
+        self.example("draft")
         with self.start("draft", scale=1, watch=False, controls=("draft", "clear")):
-            target_size("lock", "actions", "clear")
-            state("clear", "enabled", False)
+            self.target_size("lock", "actions", "clear")
+            self.expect_state("clear", "enabled", False)
             self.click("draft")
             self.focus("draft")
             self.window.type("field notes", delay=14)
             self.value("field notes", "draft")
-            state("actions", "enabled", True)
+            self.expect_state("actions", "enabled", True)
             self.window.key("Tab")
             self.focus("lock")
             self.window.key("space")
-            state("lock", "checked", True)
-            state("draft", "readOnly", True)
-            state("actions", "enabled", False)
-            state("clear", "enabled", False)
+            self.expect_state("lock", "checked", True)
+            self.expect_state("draft", "readOnly", True)
+            self.expect_state("actions", "enabled", False)
+            self.expect_state("clear", "enabled", False)
             self.window.key("shift+Tab")
             self.focus("draft")
             self.window.key("ctrl+a")
@@ -344,12 +336,12 @@ class NativeNotes(NotesProject):
             self.window.key("Tab")
             self.focus("lock")
             self.window.key("space")
-            state("draft", "readOnly", False)
+            self.expect_state("draft", "readOnly", False)
             self.window.key("Tab")
             self.focus("actions")
             self.window.key("Return")
             self.focus("trim")
-            target_size("trim", "upper")
+            self.target_size("trim", "upper")
             self.window.key("Down")
             self.focus("upper")
             self.value("field notes", "draft")
@@ -361,7 +353,7 @@ class NativeNotes(NotesProject):
             self.focus("clear")
             self.window.key("Return")
             self.focus("cancel")
-            target_size("cancel", "delete")
+            self.target_size("cancel", "delete")
             self.window.screenshot(self.output / "confirmation.png")
             self.window.key("Tab")
             self.focus("delete")
@@ -377,10 +369,106 @@ class NativeNotes(NotesProject):
             self.focus("cancel")
             self.click("delete")
             self.value("", "draft")
-            state("clear", "enabled", False)
+            self.expect_state("clear", "enabled", False)
             self.window.screenshot(self.output / "cleared.png")
             self.record("draft-controls", readonly_copy=True, menu_keyboard=True,
                         modal_focus_cycle=True, outside_ignored=True, explicit_confirmation=True)
+
+    def preferences(self):
+        self.example("layout")
+        with self.start("preferences", scale=1, watch=False, controls=("layout", "picker", "zoom", "section")):
+            w = self.window
+            self.target_size("layout-page", "picker-trigger", "zoom", "zoom-dec", "zoom-inc")
+            self.expect_state("layout-page", "checked", True)
+            self.expect_state("layout-book", "enabled", False)
+            w.key("Tab")
+            self.focus("layout-page")
+            w.key("Up")
+            self.focus("layout-line")
+            self.expect_state("layout-line", "checked", True)
+            w.key("Tab")
+            self.focus("picker-trigger")
+            for confirm in (False, True):
+                w.key("Return")
+                self.focus("picker-option-line")
+                self.expect_state("picker-trigger", "expanded", True)
+                w.key("Down")
+                self.focus("picker-option-page")
+                self.expect_state("layout-line", "checked", True)
+                if not confirm:
+                    w.screenshot(self.output / "listbox.png")
+                w.key("Return" if confirm else "Escape")
+                self.focus("picker-trigger")
+                self.expect_state("picker-trigger", "expanded", False)
+                self.expect_state("layout-page", "checked", confirm)
+            self.record("shared-selection", keyboard=True, skipped_disabled=True, escape_preserved=True)
+            w.key("Tab")
+            self.focus("zoom-dec")
+            w.key("Tab")
+            self.focus("zoom")
+            self.value(1, "zoom")
+            initial = self.node("preview")["bounds"]["height"]
+            for key, expected in (("Right", 1.1), ("Home", 0.8), ("End", 1.55), ("Left", 1.5)):
+                w.key(key)
+                self.value(expected, "zoom")
+            self.click("zoom-inc")
+            self.value(1.55, "zoom")
+            self.expect_state("zoom-inc", "enabled", False)
+            require(self.node("preview")["bounds"]["height"] > initial, "slider did not resize the preview")
+            x, y, width, height = self.bounds("zoom")
+            left, right, middle = x + 4, x + width - 4, y + height / 2
+            w.click(left, middle)
+            self.value(0.8, "zoom")
+            self.expect_state("zoom-dec", "enabled", False)
+            self.focus("zoom")
+            w.screenshot(self.output / "minimum.png")
+            box = (round(x), round(y + 3), round(x + width), round(y + height - 3))
+
+            def track(image):
+                with Image.open(self.output / image) as capture:
+                    return capture.convert("RGB").crop(box)
+
+            original = track("minimum.png")
+            w.command("mousemove", "--window", w.wid, round(left), round(middle), "mousedown", "1",
+                      "mousemove", "--window", w.wid, round(right), round(middle))
+
+            def preview_changed():
+                w.screenshot(self.output / "dragging.png")
+                return ImageChops.difference(original, track("dragging.png")).getbbox()
+
+            def preview_restored():
+                w.screenshot(self.output / "cancelled.png")
+                return ImageChops.difference(original, track("cancelled.png")).getbbox() is None
+
+            try:
+                until(preview_changed, "visible slider drag", timeout=20)
+                self.value(0.8, "zoom")
+                # xdotool --clearmodifiers also releases pressed mouse buttons.
+                # Escape has to reach the window while button 1 is still down.
+                w.active()
+                w.command("key", "Escape")
+                until(preview_restored, "cancelled drag restored its initial position", timeout=20)
+            finally:
+                w.command("mouseup", "1")
+            self.value(0.8, "zoom")
+            w.drag(left, middle, right, middle)
+            self.value(1.55, "zoom")
+            self.expect_state("zoom-inc", "enabled", False)
+            w.screenshot(self.output / "maximum.png")
+            require(ImageChops.difference(original, track("maximum.png")).getbbox(), "slider did not move")
+            w.key("Tab")
+            self.focus("section-preview")
+            w.key("Right")
+            self.focus("section-notes")
+            self.expect_state("section-notes", "selected", True)
+            w.screenshot(self.output / "notes-tab.png")
+            w.key("Left")
+            self.focus("section-preview")
+            self.expect_state("section-preview", "selected", True)
+            require(self.node("preview")["bounds"]["height"] > initial,
+                    "remounted preview lost the selected font size")
+            self.record("preferences", decimal_steps=True, min_max=True, preview_resized=True,
+                        drag_preview=True, escape_cancelled=True, drag_committed=True, tabs=True, remounted=True)
 
     def scenario(self):
         with self.start("opening", scale=1, watch=True):
@@ -399,7 +487,7 @@ class NativeNotes(NotesProject):
                                    .replace("<Input id=", "<Textarea id="))
             self.status("Restored v2")
             self.value(saved)
-            self.check_map("note-input")
+            self.check_map("note-input", reverse=True)
             self.click("note-input")
             self.focus("note-input")
             self.window.key("ctrl+a")
@@ -438,6 +526,7 @@ class NativeNotes(NotesProject):
             self.window.screenshot(self.output / "resized.png")
             self.record("high-dpi", scale=1.5, saved=True, restored_multiline=True)
         self.draft_editor()
+        self.preferences()
         self.record("passed")
 
 

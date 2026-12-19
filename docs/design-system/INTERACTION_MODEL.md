@@ -27,7 +27,7 @@
 
 | 组件 | 必须可观察的行为 | 惯例和可选增强 | 依据 |
 | --- | --- | --- | --- |
-| Radio Group / Tabs | Tab 只进入组中一个选项，优先已选项。方向键移动焦点并选择，跳过禁用项，下一次 Tab 离开组。点击已选项不重复提交。 | 自动激活适用于可以立即显示的内容。加载远程数据的应用应把耗时操作放到另一个明确入口。 | [单选组](https://www.w3.org/WAI/ARIA/apg/patterns/radio/)、[选项卡](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) |
+| Radio Group / Tabs | Tab 只进入组中一个选项，优先已选项。方向键移动焦点并选择，跳过禁用项，下一次 Tab 离开组。点击已选项不重复提交。切换回来时保留缓存面板的值，恢复监听器，隐藏面板不接收输入。 | 自动激活适用于可以立即显示的内容。加载远程数据的应用应把耗时操作放到另一个明确入口。 | [单选组](https://www.w3.org/WAI/ARIA/apg/patterns/radio/)、[选项卡](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) |
 | Select | 打开列表时定位当前选项。上下键移动焦点，确认前不修改选中值。Enter 提交，Esc 取消并返回触发器。无可选项时触发器停用。 | 选中状态除颜色外还需提供文字或图形标记。 | [选项列表](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) |
 | Slider | 左、下键减小，右、上键增大。Home 和 End 到达两端。拖动时预览，释放后提交一次数值。Esc 取消拖动，禁用状态不提交。 | 按最小值和步长对齐。尾段不足一步时保留最大值，按减小键返回最后一个刻度。提供可点击的增减按钮和可读数值。 | [滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider/)、[数值契约](../specs/scene-and-host.md) |
 | Button / Link | 指针按下进入按压态，移出取消候选激活，释放命中才提交一次。取消、失焦、禁用和加载中不能误提交。链接应使用导航语义和 Enter，不能把 Space 滚动改成链接激活。 | 鼠标可显示悬停与合适光标，链接宜用手形。长任务提供文字进度。触觉、波纹按设备选择。 | [按钮](https://www.w3.org/WAI/ARIA/apg/patterns/button/)、[指针取消](https://www.w3.org/WAI/WCAG22/Understanding/pointer-cancellation.html)、[React Aria press](https://react-aria.adobe.com/usePress)、[Carbon](https://www.carbondesignsystem.com/building-blocks/core/components/button/guidelines) |
@@ -61,15 +61,21 @@
 在仓库根目录运行下列检查。各层证据独立，记录当前提交、工具包摘要、目标、输入设备、窗口尺寸与缩放、事件、前后状态及渲染结果。只保存合成测试数据，移除凭据和私人文本。
 
 1. 运行下列单元与组件测试。它们使用真实 Rune 运行时和记录事件的接收器。覆盖按压移出、Space 取消、回车、菜单跳项和字符定位、越过祖先裁剪的边缘上翻、弹层两种退出策略、焦点循环、组合确认、只读和延迟回显。Linux、Windows 和 macOS 的键盘策略在同一个 Runtime 中分别验证选择、复制、撤销和重做。抽屉用预测式返回事件检查取消，再单独验证提交后的 Esc 路径。两类测试均属组件级，未调用其他操作系统。
-2. 运行 SDK 测试。它将 npm 包安装到空目录，编译[公开草稿示例](../../packages/cavetto-sdk/README.md)，在 JS 测试环境检查受控值、菜单变更、危险操作取消和明确确认。此处存储是测试替身。
+2. 运行 SDK 测试。它将 npm 包安装到空目录，编译[公开草稿和阅读偏好示例](../../packages/cavetto-sdk/README.md)，在 JS 测试环境检查受控值、菜单变更、危险操作取消、明确确认和选项卡回切。此处存储是测试替身。
 3. 用同一份示例在两个宿主各做一遍 README 中的人工步骤。再测试拖出按钮释放、只读选择复制、取消组合输入、调整窗口后键盘定位。观察事件、焦点、可见结果和实际业务状态。模态层下方的操作计数必须保持不变。
 4. 原生端按 SDK 指南运行 [Linux 独立应用验收](../../tools/e2e/run-native-project.py)。对照 CLI 读到的值、重启后的存储和截图。X11 的合成输入须标明 XTEST，不能登记为物理键盘。
-5. 已构建宿主和展示应用后运行 [UI Kit CLI 套件](../../tools/e2e/run-uikit-cli-suite.py)。使用 [Xvfb 验收](../../tools/e2e/run-xvfb-e2e.py)检查事件轨迹和回放。比较目标、事件序列和结果状态，单独验证真实输入产生的结果。
+5. [浏览器检查](../../tools/e2e/run-web-project.py)使用安装包内的同一份阅读偏好示例。两端都应从单选组和下拉列表共享同一选中值，检查字号倍率的 0.1 步进、1.55 上限、拖动中取消与松手提交。切到注释再切回，确认正文按所选字号重现，并检查源码双向定位。下面的浏览器命令需已安装 Playwright Python 包和 Chromium，使用独立的证据输出目录。
+6. 已构建宿主和展示应用后运行 [UI Kit CLI 套件](../../tools/e2e/run-uikit-cli-suite.py)。使用 [Xvfb 验收](../../tools/e2e/run-xvfb-e2e.py)检查事件轨迹和回放。比较目标、事件序列和结果状态，单独验证真实输入产生的结果。
 
 ~~~sh
 cargo test --locked -p cavetto-scene-mutation --lib
 cargo test --locked -p cavetto-rune-host-renderer --lib
+npm pack --workspace=@cavetto/sdk
 npm run test:app-sdk
+node tools/test-protocol.mjs
+python3 tools/e2e/run-web-project.py --preferences \
+  --sdk "$PWD/cavetto-sdk-0.1.0.tgz" --dev-home "$CAVETTO_DEV_HOME" \
+  --executable "$(command -v chromium)" --out "$(mktemp -d)/web-preferences"
 python3 tools/e2e/run-uikit-cli-suite.py \
   --cli-bin target/debug/cavetto-dev \
   --native-host target/debug/cavetto-dev-host --expect-engine spidermonkey
