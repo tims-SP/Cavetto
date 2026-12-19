@@ -11,6 +11,7 @@ pub mod recording;
 pub mod scenario;
 pub mod session;
 pub mod sourcemap;
+mod storage_args;
 pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
@@ -4806,11 +4807,7 @@ impl CavettoRuntime {
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let scope = p
-                    .get("scope")
-                    .and_then(Value::as_str)
-                    .unwrap_or("all_caches");
-                let app = p.get("app").and_then(Value::as_str);
+                let storage_args::Cleanup { scope, app } = storage_args::cleanup(p)?;
                 let data = self
                     .host
                     .storage_cleanup(scope, app)
@@ -4823,20 +4820,7 @@ impl CavettoRuntime {
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let dest_dir = p
-                    .get("destDir")
-                    .or_else(|| p.get("dest_dir"))
-                    .and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing destDir parameter".into(), false))?;
-                let paths: Option<Vec<String>> = p
-                    .get("paths")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    });
+                let storage_args::Export { dest_dir, paths } = storage_args::export(p)?;
                 let data = self
                     .host
                     .storage_export_home(dest_dir, paths.as_deref())
@@ -4849,14 +4833,7 @@ impl CavettoRuntime {
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let app = p
-                    .get("app")
-                    .and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing app parameter".into(), false))?;
-                let level = p
-                    .get("level")
-                    .and_then(Value::as_str)
-                    .unwrap_or("retain");
+                let storage_args::Uninstall { app, level } = storage_args::uninstall(p)?;
                 let data = self
                     .host
                     .storage_uninstall(app, level)
@@ -8698,6 +8675,41 @@ mod tests {
         assert_eq!(rows.iter().filter(|row| row["active"] == true).count(), 1);
         assert!(rows.iter().filter(|row| row["active"] == false)
             .all(|row| row["l4Eval"].is_null() && row["windowCapture"].is_null()));
+    }
+
+    #[test]
+    fn storage_rpc_never_widens_malformed_selections() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "storage-agent".into(),
+            lease_epoch,
+            method: method.into(),
+            params,
+        });
+        let lease = call("session.lease.acquire", json!({"role":"controller"}), None);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (method, params) in [
+            ("storage.cleanup", json!([])),
+            ("storage.cleanup", json!({"scope":false})),
+            ("storage.cleanup", json!({"scope":null})),
+            ("storage.cleanup", json!({"scpoe":"apps"})),
+            ("storage.cleanup", json!({"scope":"apps","app":42})),
+            ("storage.cleanup", json!({"scope":"system","app":"other"})),
+            ("storage.cleanup", json!({"scope":"retained"})),
+            ("storage.cleanup", json!({"app":"one"})),
+            ("storage.export", json!({"destDir":"out", "paths":"a.txt"})),
+            ("storage.export", json!({"destDir":"out", "paths":["a.txt", 1]})),
+            ("storage.export", json!({"destDir":"out", "dest_dir":"out-2"})),
+            ("storage.export", json!({"destDir":"out", "path":["one"]})),
+            ("storage.uninstall", json!({"app":"  "})),
+            ("storage.uninstall", json!({"app":"x", "level":false})),
+            ("storage.uninstall", json!({"app":"x", "level":"unknown"})),
+        ] {
+            let response = call(method, params.clone(), Some(epoch));
+            assert_eq!(response["error"]["code"], "INVALID_ARGUMENT", "{method}: {params}");
+            assert!(response["error"]["message"].as_str().is_some_and(|s| !s.contains("UNSUPPORTED_CAPABILITY")));
+        }
     }
 
     #[test]
