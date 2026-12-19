@@ -194,6 +194,23 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   };
   enter("home");
   act("nav-reader", null); // The Home provider owns this launcher.
+  act("workspace-find", null);
+  assert.ok(created("workspace-search") && created("find-input"));
+  assert.ok(created("find-reader") && created("find-files") && created("find-control"));
+  assert.ok(!created("find-images"), "Only live app destinations belong in search");
+  input("find-input", "launch_installed", 1);
+  assert.ok(created("find-empty"));
+  act("find-reader", null);
+  input("find-input", "  READER ", 2);
+  act("find-reader", { action: "reader" });
+  act("find-reader", null);
+  act("workspace-find", null);
+  assert.ok(created("find-apps") && created("find-reader"), "A new search must start empty");
+  act("find-close", null);
+  act("find-apps", null);
+  act("workspace-find", null);
+  input("find-input", "ctiv", 1);
+  act("find-activity", { action: "workspace", section: "activity" });
   navigate("apps");
   assert.ok(created("apps-launch-0") && created("apps-launch-1") && contains("Development"));
   assert.ok(contains("Bundled") && contains("Version 7"));

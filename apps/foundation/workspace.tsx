@@ -2,6 +2,7 @@
 import { For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
+import { WorkspaceFind } from "./workspace-find.tsx";
 import { WorkspaceSection } from "./workspace-sections.tsx";
 import { sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
@@ -102,6 +103,7 @@ function Footer(props: ShellProps) {
           {props.state.status || "Ready"}
         </label>
       </column>
+      <WorkspaceFind state={props.state} request={props.request} />
       <Action id="skin-switch" quiet compact onClick={() => props.deck
         ? props.request("switch_skin", { skin: "columns" })
         : props.request("switch_skin")}>
