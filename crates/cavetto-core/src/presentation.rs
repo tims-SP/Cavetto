@@ -131,8 +131,23 @@ pub struct Presentation {
     focus: Vec<(MountId, u64)>,
     capture: Option<(MountId, u64)>,
     shell: Option<Subject>,
+    recovery_shell: Option<Subject>,
     selection: Option<Selection>,
     settings: Option<PathBuf>,
+}
+
+impl crate::Core {
+    /// The trusted Host designates a verified, running generation as its
+    /// fallback. Never derive this choice from an application request or a
+    /// saved preference. Registration conveys no provider grants.
+    pub fn register_recovery_shell(&mut self, shell: &Subject) -> Result<(), String> {
+        self.gateway(shell)?;
+        if self.presentation.recovery_shell.is_some() {
+            return Err("recovery shell already registered".into());
+        }
+        self.presentation.recovery_shell = Some(shell.clone());
+        Ok(())
+    }
 }
 
 impl Presentation {
@@ -249,10 +264,28 @@ impl Presentation {
 
     /// Home chrome has a shorter lifetime than independent provider content.
     pub fn mount_home(&mut self, shell: &Subject, scene: Scene) -> Result<MountId, String> {
-        if self.shell() != Some(shell) {
+        if self.shell() != Some(shell) || self.selection.is_none() {
             return Err("not the active shell".into());
         }
         self.insert(shell, scene, true)
+    }
+
+    /// After startup or recovery, mount the verified default without writing
+    /// a user preference. Do not replace a selected shell, even if it is offline.
+    pub fn mount_recovery_home(
+        &mut self,
+        shell: &Subject,
+        scene: Scene,
+    ) -> Result<MountId, String> {
+        if self.shell.is_some()
+            || self.selection.is_some()
+            || self.recovery_shell.as_ref() != Some(shell)
+        {
+            return Err("recovery home is unavailable for this shell".into());
+        }
+        let id = self.insert(shell, scene, true)?;
+        self.shell = Some(shell.clone());
+        Ok(id)
     }
 
     fn insert(&mut self, owner: &Subject, scene: Scene, home: bool) -> Result<MountId, String> {
@@ -450,6 +483,9 @@ impl Presentation {
     }
 
     pub fn retire(&mut self, provider: &Subject) {
+        if self.recovery_shell.as_ref() == Some(provider) {
+            self.recovery_shell = None;
+        }
         self.roots.retain(|_, root| &root.owner != provider);
         if self.shell.as_ref() == Some(provider) {
             self.detach_shell();

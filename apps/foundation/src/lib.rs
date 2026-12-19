@@ -151,6 +151,11 @@ impl Workspace {
                 }
             }
         }
+        // Only the Columns implementation verified in start() can supply
+        // this workspace's default chrome. Never trust a saved app name.
+        if let Ok(shell) = core.subject(COLUMNS) {
+            core.register_recovery_shell(&shell)?;
+        }
 
         let reader = core.subject(FEED)?;
         core.gateway(&reader)?
