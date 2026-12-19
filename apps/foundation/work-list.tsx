@@ -56,8 +56,8 @@ export function WorkList<T>(props: ListProps<T>) {
     props.onPick(item, index);
   }
   return (
-    <column id={props.id + "-list"} minWidth={0} gap={7}>
-      <Input id={props.id + "-search"} name={props.placeholder}
+    <column id={props.id + "-list"} minWidth={0} width="full" gap={7}>
+      <Input id={props.id + "-search"} name={props.placeholder} theme={theme().name}
         placeholder={props.placeholder} value={query()} onInput={search} />
       <Show when={query()}>
         <row justify="between" align="center" flexWrap={true} gap={6}>
@@ -70,13 +70,13 @@ export function WorkList<T>(props: ListProps<T>) {
       <For each={rows()}>
         {(index: number) => (
           <Show when={index === selected()} fallback={
-            <Action id={props.id + "-pick-" + index} quiet onClick={() => choose(index)}>
+            <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={() => choose(index)}>
               {label(index)}
             </Action>
           }>
-            <row align="center" minWidth={0} background={theme().surface} radius={9} gap={8} padding={9}>
+            <row align="center" minWidth={0} width="full" background={theme().surface} radius={9} gap={8} padding={9}>
               <panel width={3} height={20} radius={2} flexShrink={0} background={theme().ink} />
-              <label id={props.id + "-selected"} flex={1} minWidth={0} fontSize={14}
+              <label id={props.id + "-selected"} flex={1} flexShrink={1} minWidth={0} fontSize={14}
                 fontWeight="semibold" color={theme().ink}>{label(index)}</label>
             </row>
           </Show>

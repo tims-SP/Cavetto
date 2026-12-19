@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import vm from "node:vm";
+import { themes } from "../../packages/ui-kit/tokens.js";
 
 interface AppContext {
   __cavettoReceive?: (message: { type: string; value?: unknown; theme?: string }) => string;
@@ -72,6 +73,11 @@ async function verifyReading() {
   await reader.load({ articles: [], trackProgress: true });
   await reader.click("collect");
   await reader.load({ articles: entries, trackProgress: true });
+  await reader.click("article-pick-1");
+  await reader.click("article-titles");
+  reader.rendered("Search article titles");
+  reader.rendered(themes.dark.foreground);
+  reader.rendered(themes.dark.input);
   await reader.click("article-later");
   reader.rendered("远山 / Mountains");
   await reader.click("article-earlier");
@@ -85,14 +91,22 @@ async function verifyReading() {
   await reader.click("collect", { action: "collect", id: "0" });
   await reader.click("article-pick-5", { action: "read_progress", id: "5", page: 0 });
   reader.rendered("Body 5");
+  await reader.click("article-page-prev");
   await reader.click("article-page", { action: "read_progress", id: "5", page: 1 });
+  await reader.click("article-page");
   await reader.click("article-larger");
   reader.rendered("20 px");
   await reader.appearance("light");
   reader.rendered("#18181B");
+  reader.rendered(themes.light.foreground);
+  reader.rendered(themes.light.input);
   await reader.appearance("dark");
   reader.rendered("#FAFAFA");
+  reader.rendered(themes.dark.foreground);
+  reader.rendered(themes.dark.input);
   await reader.click("article-clear");
+  await reader.click("article-titles");
+  await reader.click("article-pick-4");
   await reader.load({ articles: entries.toReversed(), trackProgress: true });
   await reader.click("collect", { action: "collect", id: "5" });
   await reader.load({ articles: entries.toReversed(), trackProgress: true, collectBlocked: true });
@@ -105,6 +119,8 @@ async function verifyReading() {
 
   const board = open("staging-board");
   await board.load({ items: entries });
+  await board.click("board-titles");
+  board.rendered("Search collected titles");
   await board.search("board-search", "  mountains  ", 1);
   board.rendered("Matches · 1");
   await board.click("board-pick-5");

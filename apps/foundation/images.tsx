@@ -101,7 +101,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
         </label>
       }>
         <row id="image-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
-          <column width={388} flexGrow={4} flexShrink={1} minWidth={0} gap={12}>
+          <column width={388} flexGrow={4} flexShrink={1} minWidth={236} gap={12}>
             <row width="full" minWidth={0} justify="between" align="center" flexWrap={true} gap={8}>
               <label id="image-name" fontWeight="semibold" fontSize={19} color={theme().ink}>{item()?.name}</label>
               <Action id="image-export" primary onClick={() => request("images_export", { id: item()?.id })}>Export PNG</Action>
@@ -127,7 +127,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               <label id="image-labels" fontSize={14} color={theme().muted}>{item()?.labels}</label>
             </Show>
           </column>
-          <column width={280} flexGrow={1} flexShrink={1} minWidth={0} gap={12}
+          <column width={280} flexGrow={1} flexShrink={1} minWidth={214} gap={12}
             padding={14} radius={12} background={theme().group}>
             <Heading level={3}>Adjustments</Heading>
             <row flexWrap={true} align="center" gap={6} justify="between">

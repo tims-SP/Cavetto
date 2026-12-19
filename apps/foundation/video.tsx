@@ -75,7 +75,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       <panel height={1} width="full" background={theme().line} />
       <row id="video-desk" gap={18} minWidth={0} align="start" flexWrap={true}>
         <Show when={current()}>
-          <column width={392} flexGrow={4} flexShrink={1} minWidth={0} gap={14}>
+          <column width={392} flexGrow={4} flexShrink={1} minWidth={236} gap={14}>
             <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
               {"Current · " + current()?.name}
             </label>
@@ -148,7 +148,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
         <Show when={candidate()} fallback={
           <label id="video-empty" color={theme().muted}>No videos in the playlist.</label>
         }>
-          <column width={270} flexGrow={1} flexShrink={1} minWidth={0} radius={12}
+          <column width={270} flexGrow={1} flexShrink={1} minWidth={214} radius={12}
             padding={14} gap={12} background={theme().group}>
             <Heading level={3}>Playlist</Heading>
             <Show when={playlist.count() > 1}>

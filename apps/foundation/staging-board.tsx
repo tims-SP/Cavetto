@@ -15,6 +15,7 @@ interface BoardState {
 }
 
 start<BoardState>({ items: [] }, (state, request) => {
+  const [titles, setTitles] = createSignal(false);
   const [selection, setSelection] = createSignal<{ first: string; id: string }>();
   const position = () => {
     const { items } = state();
@@ -60,20 +61,25 @@ start<BoardState>({ items: [] }, (state, request) => {
         }>
           <row width="full" minWidth={0} gap={18} align="start" flexWrap={true}>
             <Show when={state().items.length > 1}>
-              <column width={252} flexGrow={1} flexShrink={1} minWidth={0} radius={12}
-                padding={12} gap={12} background={theme().group}>
-                <WorkList id="board" items={state().items} selected={item()}
-                  title={(entry: BoardItem) => entry.title} placeholder="Search collected titles" onPick={choose} />
+              <column width={260} flexGrow={1} flexShrink={1} minWidth={236} radius={12}
+                padding={8} gap={10} background={theme().group}>
                 <row flexWrap={true} gap={6} align="center" justify="between">
                   <Action id="board-prev" compact onClick={() => move(-1)}>Previous</Action>
                   <label id="board-position" color={theme().muted} fontSize={13}>
                     {position() + 1 + " / " + state().items.length}
                   </label>
                   <Action id="board-next" compact onClick={() => move(1)}>Next</Action>
+                  <Action id="board-titles" compact quiet onClick={() => setTitles(!titles())}>
+                    {titles() ? "Close" : "Titles"}
+                  </Action>
                 </row>
+                <Show when={titles()}>
+                  <WorkList id="board" items={state().items} selected={item()}
+                    title={(entry: BoardItem) => entry.title} placeholder="Search collected titles" onPick={choose} />
+                </Show>
               </column>
             </Show>
-            <column width={368} flexGrow={3} flexShrink={1} minWidth={0} gap={15} padding={6}>
+            <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={15} padding={6}>
               <label color={theme().muted} fontSize={13} fontWeight="medium">Article reference</label>
               <label id="board-title" width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
                 {item()?.title}

@@ -19,6 +19,7 @@ interface FeedState {
 
 start<FeedState>({ articles: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
+  const [titles, setTitles] = createSignal(false);
   const [cursor, setCursor] = createSignal<{ id: string; page: number }>();
   const index = () => Math.max(0, state().articles.findIndex(entry => entry.id === cursor()?.id));
   const page = () => {
@@ -46,13 +47,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
     const n = state().articles.length;
     if (n > 1) select((index() + delta + n) % n, 0);
   };
-  const turn = (delta: number) => {
-    const n = pages().length;
-    if (n > 1) select(index(), (page() + delta + n) % n);
-  };
   const fraction = () => state().articles.length ? (index() + 1) / state().articles.length : 0;
   return (
-    <column id="reader" gap={16} minWidth={0} width="full" flexShrink={0}>
+    <column id="reader" gap={12} minWidth={0} width="full" flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Feed reader</Heading>
         <Show when={resume()}>
@@ -64,17 +61,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
       <Show when={article()} fallback={
         <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
       }>
-        <row id="reading-desk" minWidth={0} width="full" gap={18} flexWrap={true} align="start">
+        <row id="reading-desk" minWidth={0} width="full" gap={12} flexWrap={true} align="start">
           <Show when={state().articles.length > 1}>
-            <column minWidth={0} width={246} flexGrow={1} flexShrink={1} radius={12}
-              padding={12} gap={12} background={theme().group}>
-              <Heading level={3}>Articles</Heading>
-              <WorkList id="article" items={state().articles} selected={article()}
-                title={(entry: Article) => entry.title} placeholder="Search article titles"
-                onPick={(_, target) => select(target, 0)} />
+            <column minWidth={236} width={260} flexGrow={1} flexShrink={1} radius={12}
+              padding={8} gap={10} background={theme().group}>
               <row flexWrap={true} align="center" justify="between" gap={6}>
                 <Action id="article-prev" compact onClick={() => move(-1)}>Previous</Action>
-                <column align="center" width={50} gap={4}>
+                <column align="center" gap={4}>
                   <label color={theme().muted} fontSize={13}>{index() + 1 + " / " + state().articles.length}</label>
                   <panel width={32} height={2} radius={1} background={theme().line} align="start">
                     <Animated id="reader-progress" prop="width" height={2} radius={1} background={theme().ink}
@@ -82,32 +75,41 @@ start<FeedState>({ articles: [] }, (state, request) => {
                   </panel>
                 </column>
                 <Action id="article-next" compact onClick={() => move(1)}>Next</Action>
+                <Action id="article-titles" compact quiet onClick={() => setTitles(!titles())}>
+                  {titles() ? "Close" : "Titles"}
+                </Action>
               </row>
+              <Show when={titles()}>
+                <WorkList id="article" items={state().articles} selected={article()}
+                  title={(entry: Article) => entry.title} placeholder="Search article titles"
+                  onPick={(_, target) => select(target, 0)} />
+              </Show>
             </column>
           </Show>
-          <column width={396} flexGrow={4} flexShrink={1} minWidth={0} gap={16} padding={6}>
+          <column width={396} flexGrow={4} flexShrink={1} minWidth={236} gap={12}>
             <row justify="between" align="center" flexWrap={true} gap={8}>
               <ReadingSize id="article" size={size()} onChange={setSize} />
-              <Action id="collect" primary disabled={state().collectBlocked === true}
+              <Action id="collect" primary compact disabled={state().collectBlocked === true}
                 onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
             </row>
             <Show when={state().collectBlocked === true}>
               <label id="collect-blocked" width="full" color={theme().warn}>Article sharing is off. Review access in Apps.</label>
             </Show>
-            <label id="article-title" width="full" fontSize={26} fontWeight="bold" color={theme().ink}>
-              {article()?.title || ""}
-            </label>
-            <label id="article-body" width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
-            <panel width="full" height={1} background={theme().line} />
             <row flexWrap={true} align="center" gap={8}>
               <Show when={pages().length > 1}
                 fallback={<label id="article-page" color={theme().muted}>Page 1 / 1</label>}>
-                <Action id="article-page-prev" onClick={() => turn(-1)}>Back a page</Action>
-                <Action id="article-page" onClick={() => turn(1)}>
+                <Action id="article-page-prev" compact disabled={page() === 0}
+                  onClick={() => select(index(), page() - 1)}>Back a page</Action>
+                <Action id="article-page" compact disabled={page() + 1 >= pages().length}
+                  onClick={() => select(index(), page() + 1)}>
                   {"Next page · " + (page() + 1) + " / " + pages().length}
                 </Action>
               </Show>
             </row>
+            <label id="article-title" width="full" fontSize={26} fontWeight="bold" color={theme().ink}>
+              {article()?.title || ""}
+            </label>
+            <label id="article-body" width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
           </column>
         </row>
       </Show>

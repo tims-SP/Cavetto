@@ -105,7 +105,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       <panel height={1} width="full" background={theme().line} />
       <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
         <Show when={book()}>
-          <column width={258} flexGrow={1} flexShrink={1} minWidth={0} gap={12}
+          <column width={258} flexGrow={1} flexShrink={1} minWidth={214} gap={12}
             padding={12} radius={12} background={theme().group}>
             <Heading level={3}>Bookshelf</Heading>
             <Show when={shelf.count() > 1}>
@@ -128,7 +128,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
           </column>
         </Show>
-        <column width={390} flexGrow={4} flexShrink={1} minWidth={0} gap={16} padding={6}>
+        <column width={390} flexGrow={4} flexShrink={1} minWidth={236} gap={16} padding={6}>
           <Show when={state().current} fallback={
             <label id="book-empty" color={theme().muted}>Open a book to start reading.</label>
           }>

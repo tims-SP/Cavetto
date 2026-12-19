@@ -19,7 +19,7 @@ export function MediaImport(props: ImportProps) {
     : "Open Files to add " + props.id + "s to your library.";
   return (
     <row align="center" minWidth={0} flexWrap={true} gap={8}>
-      <column width={204} flexGrow={1} flexShrink={1} minWidth={0} gap={3}>
+      <column width={204} flexGrow={1} flexShrink={1} minWidth={160} gap={3}>
         <Show when={props.candidates.item()}>
           <label fontSize={12} color={theme().muted}>From Home</label>
         </Show>
