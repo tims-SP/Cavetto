@@ -963,8 +963,10 @@ dependencies = [
 name = "cavetto-control"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

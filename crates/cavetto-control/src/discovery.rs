@@ -221,6 +221,31 @@ fn forget_key(path: &Path, desc: &RuntimeReadyDescriptor) {
     }
 }
 
+// Linux and macOS support advisory locks on a directory. Serialize the
+// ownership check with publication, without leaving a sidecar at the
+// operator's chosen ready path. Avoid blocking across two distinct folders.
+#[cfg(unix)]
+fn publication_locks(paths: &[PathBuf]) -> io::Result<Vec<fs::File>> {
+    use std::os::unix::fs::MetadataExt;
+    let mut directories = std::collections::BTreeMap::new();
+    for path in paths {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        ensure_directory(parent)?;
+        let dir = fs::File::open(parent)?;
+        let meta = dir.metadata()?;
+        directories.insert((meta.dev(), meta.ino()), dir);
+    }
+    let mut held = Vec::with_capacity(directories.len());
+    for dir in directories.into_values() {
+        dir.try_lock()?;
+        held.push(dir);
+    }
+    Ok(held)
+}
+
 /// Keep this registration alive for the duration of the control server.
 #[must_use]
 pub struct ControlPublication {
@@ -284,6 +309,8 @@ impl ControlPublication {
                 paths.push(path.to_path_buf());
             }
         }
+        #[cfg(unix)]
+        let _locks = publication_locks(&paths)?;
         for path in &paths {
             if path.try_exists()? {
                 let old = descriptor(path).ok_or_else(|| {
@@ -305,7 +332,11 @@ impl ControlPublication {
             return Err(io::Error::other("discovery metadata too large"));
         }
         if let Some(token) = token {
-            if !is_local_endpoint(&desc.rpc_endpoint) || token.is_empty() {
+            if !is_local_endpoint(&desc.rpc_endpoint)
+                || token.is_empty()
+                || token.len() > 1024
+                || !token.bytes().all(|b| b.is_ascii_graphic())
+            {
                 return Err(io::Error::other(
                     "private discovery credentials require a loopback target",
                 ));

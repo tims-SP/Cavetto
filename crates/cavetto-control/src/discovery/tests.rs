@@ -153,3 +153,24 @@ fn failing_to_publish_the_launchers_record_retires_the_private_registration() ->
         Ok(())
     })
 }
+
+#[cfg(unix)]
+#[test]
+fn competing_publishers_cannot_steal_a_ready_path_during_selection() -> io::Result<()> {
+    isolated(|dir, desc| {
+        let path = dir.join("chosen.json");
+        let held = publication_locks(std::slice::from_ref(&path))?;
+        let registry = dir.join("registry");
+        let publish =
+            || ControlPublication::publish_in(&registry, &desc, Some(&path), Some("token".into()));
+        assert!(publish().is_err());
+        assert!(!path.exists());
+        assert!(!credential_path(&registry, desc.pid).exists());
+        drop(held);
+        let published = publish()?;
+        assert!(load_ready_file(&path).is_some());
+        drop(published);
+        assert!(!path.exists());
+        Ok(())
+    })
+}
