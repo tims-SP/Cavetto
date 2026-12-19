@@ -3,13 +3,12 @@
 
 #[path = "cavetto/manager/mod.rs"]
 mod manager;
+#[path = "cavetto/trial.rs"]
+mod trial;
 
 use anyhow::{bail, Context, Result};
-use cavetto_core::{
-    app::{default_data_dir, InstalledApp},
-    Core,
-};
-use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, SharedHostState};
+use cavetto_core::{app::default_data_dir, Core};
+use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
@@ -18,11 +17,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::{Duration, Instant},
+    sync::Arc,
 };
 
 const DESKTOP_ID: &str = "io.github.tims_sp.Cavetto";
@@ -139,7 +134,7 @@ fn run(args: Args) -> Result<()> {
         .context("Could not open the installed application")?;
         let title = format!("{} — Cavetto", app.info.name);
         if let Some(core) = trial {
-            return launch_trial(init, title, core, app);
+            return trial::launch(init, title, core, app);
         }
         let result = show(init, title);
         drop(app);
@@ -170,78 +165,6 @@ fn run(args: Args) -> Result<()> {
     .map_err(anyhow::Error::msg)
     .context("Could not open your Cavetto workspace")?;
     show(init, "Cavetto".into())
-}
-
-// Accept only committed geometry from the paint callback. A JS boot, logical
-// revision or a blank root is insufficient to select a replacement release.
-fn has_app_frame(state: &SharedHostState) -> bool {
-    if !state.has_frame(0, state.generation, state.scene.revision()) {
-        return false;
-    }
-    state.painted_scene.as_ref().is_some_and(|scene| {
-        scene.nodes().values().any(|node| {
-            let visible_content = !node.listeners.is_empty()
-                || !node.data.trim().is_empty()
-                || ["label", "text", "src", "value"].iter().any(|key| {
-                    node.attrs
-                        .get(*key)
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|v| !v.trim().is_empty())
-                });
-            visible_content
-                && state.painted_bounds.get(&node.id).is_some_and(|bounds| {
-                    [bounds.x, bounds.y, bounds.width, bounds.height]
-                        .into_iter()
-                        .all(f32::is_finite)
-                        && bounds.width > 0.0
-                        && bounds.height > 0.0
-                        && bounds.x + bounds.width > 0.0
-                        && bounds.y + bounds.height > 0.0
-                })
-        })
-    })
-}
-
-// Keep the process and installation leases until the VM stops. Leave the
-// signed trial unconfirmed on an incomplete first frame or early window close.
-fn launch_trial(
-    init: HostRuntimeInit,
-    title: String,
-    mut core: Core,
-    app: Arc<InstalledApp>,
-) -> Result<()> {
-    let shared = init.shared.clone();
-    let closed = AtomicBool::new(false);
-    std::thread::scope(|scope| -> Result<()> {
-        let held = app.clone();
-        let shared = &shared;
-        let closed = &closed;
-        let observer = scope.spawn(move || -> Result<()> {
-            let (lock, frames) = &**shared;
-            let deadline = Instant::now() + Duration::from_secs(30);
-            let mut state = lock.lock();
-            while !has_app_frame(&state) {
-                if closed.load(Ordering::Acquire) || Instant::now() >= deadline {
-                    bail!("No usable frame. The application update could not be confirmed");
-                }
-                frames.wait_until(&mut state, deadline);
-            }
-            drop(state);
-            core.confirm_app(&held)
-                .context("Could not confirm the new application version")
-        });
-        let result = show(init, title);
-        {
-            let _state = shared.0.lock();
-            closed.store(true, Ordering::Release);
-            shared.1.notify_all();
-        }
-        let confirmation = observer
-            .join()
-            .map_err(|_| anyhow::anyhow!("Application confirmation worker stopped"))?;
-        drop(app);
-        result.and(confirmation)
-    })
 }
 
 fn show(init: HostRuntimeInit, title: String) -> Result<()> {
@@ -315,7 +238,6 @@ mod tests {
             Args::try_parse_from(["cavetto", "--app=org.example.notes", "--feed=other.xml"])
                 .is_err()
         );
-        assert!(!has_app_frame(&SharedHostState::default()));
     }
 
     #[test]

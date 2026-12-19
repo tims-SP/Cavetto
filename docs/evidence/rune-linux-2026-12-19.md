@@ -87,3 +87,9 @@ python3 tools/e2e/run-registry.py --dev-home "$kit" --desktop "$desktop" \
 - 主动回退后 v1 读到 v3 保存的新值。卸载时保留数据，拒绝普通降级安装，重新安装 v3 后[读回新值](rune-linux-2026-12-19/registry/retained.png)。明确删除数据后重装，[存储为空](rune-linux-2026-12-19/registry/fresh.png)。最后再次卸载。
 
 本轮未运行后加的空白窗口超时用例。上述入口是调试构建的正式启动路径。发行包、断网续传、系统安装和真实外部分发的验收各自独立。
+
+## 未画出有效界面的版本
+
+23:04 前使用相同命令重新执行整套分发测试。这轮使用桌面二进制 `8d25bddf5b3632b3fea0365c42129e53b6d4aae4258742baedd3211777821473`、CLI 3a4c0a26 和 SDK afbc0f4a。完整标识在[本轮记录](rune-linux-2026-12-19/registry-trial/summary.json)。11 次正常关窗和 4 次预期启动失败均已核对进程退出和诊断。19 个非空画面和 1 个空白窗口与回执逐一比对摘要。
+
+保持 Notes v3 打开，另一项 Journal v4 保存独立数据。安装同一发布者签发的 Journal v5。它只挂载带点击监听器的空列。测试通过进程号找到[真实可见的 X11 窗口](rune-linux-2026-12-19/registry-trial/blank-trial.png)，没有发送关窗命令。从启动进程到读到错误共 30.859 秒，包含启动与清理时间，退出码为 1，错误为 `No usable frame`。再读状态时最高版本仍为 5，当前已恢复 v4，[笔记仍在](rune-linux-2026-12-19/registry-trial/parallel-journal-recovered.png)。删除 Journal 后，[Notes 窗口仍保有原文](rune-linux-2026-12-19/registry-trial/parallel-isolated.png)。

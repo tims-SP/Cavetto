@@ -16,6 +16,8 @@ Keep signing keys and operator credentials outside the SDK project, served data,
 
 Installation verifies and selects a candidate. Opening the application rechecks the locally pinned package offline. A trial cannot commit persistent changes before confirmation. Confirm only a painted application with visible content. Recover the preceding working version after an interrupted or failed trial. Preserve the highest selected version across rollback and uninstall, including a trial that failed. Reinstallation of the same signed bytes follows the [Core trust and recovery rules](../../../crates/cavetto-core/README.md#signed-sdk-applications).
 
+On Linux, the [desktop trial](../../../crates/cavetto-dev-host/src/bin/cavetto/trial.rs::launch) starts a 30 second timer when the VM is ready to open a window. The drawn generation and snapshot must match the running application. Include visible text, a labeled button, an image, an editor or a toggle in the initial view. A listener on an empty panel cannot confirm a release. If the deadline passes without a usable frame or the confirmation cannot be persisted, the host asks the window to close and reports the failure. Closing before the first usable frame also leaves the trial unconfirmed. Opening the profile again performs recovery. This check cannot certify that every control works.
+
 A stable window owns a lease for its own VM. A second window for a different ID can start while the first runs. Refuse changes that would revoke, replace or delete a live VM's resources. A profile-wide transaction may block other writers during a trial or update. Indicate when retrying after closing an application is necessary.
 
 ## Acceptance

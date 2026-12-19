@@ -18,9 +18,12 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
+
+from PIL import Image, ImageOps
 
 from project_sdk import NotesProject, require, sha256, until
-from project_x11 import desktop, X11
+from project_x11 import desktop, ocr, X11
 
 
 APP = "org.example.notes"
@@ -100,7 +103,7 @@ class Distribution:
         return self.cli(actor, "registry", operation, "--url", self.url,
                         "--token-file", "registry.token", *args, reject=reject)
 
-    def build(self, version, *, app_id=APP, fail=False):
+    def build(self, version, *, app_id=APP, fail=False, blank=False):
         metadata = self.project.root / "cavetto.json"
         config = json.loads(metadata.read_text())
         config["id"] = app_id
@@ -110,6 +113,13 @@ class Distribution:
         metadata.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         source = self.original.replace("Save a short note on this device.", f"Notebook release {version}")
         source = source.replace('"Saved"', '"Saved locally"')
+        require(source.count("mount(Notes);") == 1, "unexpected SDK entry point")
+        if blank:
+            # A clickable panel has geometry and a listener. Neither one
+            # makes an otherwise empty release usable by the reader.
+            source = source.replace("mount(Notes);", """
+mount(() => <column id="empty" width={240} height={160} onClick={() => {}} />);
+""")
         if fail:
             # The SDK allows staged reads but denies writes until activation.
             # Assert both sides of the boundary before failing this real launch.
@@ -164,18 +174,38 @@ throw new Error("Trial aborted after denied staged write");
     def command(self, app_id):
         return [self.desktop, "--app", app_id, "--data-dir", self.user]
 
-    def expect_error(self, marker):
+    def expect_error(self, marker, *, app_id=APP, blank=False):
         # Use a terminal exactly as an interactive user would. This keeps the
         # expected diagnostic on stderr instead of opening a modal dialog.
         master, terminal = pty.openpty()
         try:
-            process = subprocess.run(self.command(APP), cwd=self.reader, env=self.env, stderr=terminal,
-                                     stdout=subprocess.DEVNULL, timeout=45)
+            start = time.monotonic()
+            process = subprocess.Popen(self.command(app_id), cwd=self.reader, env=self.env,
+                                       stderr=terminal, stdout=subprocess.DEVNULL)
+            try:
+                if blank:
+                    window = X11(self.env, process.pid)
+                    window.active()
+                    # X11.screenshot deliberately rejects a flat surface.
+                    # Here the unfixed host would keep it open indefinitely.
+                    path = self.project.output / "blank-trial.png"
+                    subprocess.run(["import", "-window", window.wid, path], env=self.env,
+                                   timeout=20, check=True)
+                process.wait(timeout=45)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
             require(process.returncode == 1, "expected a rejected desktop launch")
             os.set_blocking(master, False)
             text = os.read(master, 65536).decode(errors="replace")
             require(marker in text, f"expected {marker!r}, got {text[-300:]}")
-            self.project.record("launch-rejected", reason=marker)
+            if blank:
+                elapsed = time.monotonic() - start
+                require(elapsed >= 30, "blank launch skipped its trial deadline")
+                self.project.record("trial-timeout", app_id=app_id, elapsed_s=round(elapsed, 3),
+                                    screenshot_sha256=sha256(path))
+            self.project.record("launch-rejected", app_id=app_id, reason=marker)
         finally:
             os.close(terminal)
             os.close(master)
@@ -185,16 +215,19 @@ throw new Error("Trial aborted after denied staged write");
 
         def check():
             window.screenshot(path)
-            # The focused textbox border may split OCR's sparse-text region.
-            # Both modes inspect the same captured frame. Every requested
-            # phrase must actually occur in an OCR result for that frame.
+            # The template uses a dark card on a light window. Scale its small
+            # type for OCR without modifying the raw screenshot or combining
+            # evidence from different frames. Sparse text handles the cursor
+            # and border of the focused editor differently from block mode.
+            with Image.open(path) as frame:
+                card = frame.crop((0, 0, frame.width, min(240, frame.height))).convert("L")
+                card = ImageOps.invert(card).resize(
+                    (card.width * 2, card.height * 2), Image.Resampling.LANCZOS)
             readings = []
-            for mode in ("11", "6"):
-                output = subprocess.check_output(
-                    ["tesseract", path, "stdout", "-l", "eng", "--psm", mode],
-                    env=self.env, text=True, timeout=25, stderr=subprocess.DEVNULL)
+            for source, mode in ((card, 6), (card, 11)):
+                output = ocr(source, self.env, mode)
                 readings.append(" ".join(re.findall(r"[a-z0-9]+", output.lower())))
-                if all(any(term in text for text in readings) for term in expected):
+                if all(any(f" {term} " in f" {text} " for text in readings) for term in expected):
                     return " / ".join(readings)
             return None
 
@@ -225,12 +258,16 @@ throw new Error("Trial aborted after denied staged write");
             if edit:
                 # Public notes scaffold at 1x scale. Validate the typed value,
                 # button response and persisted note in subsequent launches.
-                window.click(110, 125)
+                window.click(110, 112)
                 if note:
                     window.key("ctrl+a")
                 window.type(edit, delay=120)
+                # Leave the editor by clicking the empty part of the card.
+                # The unsaved value must survive blur, and a blinking cursor
+                # must not be mistaken for a trailing letter by OCR.
+                window.click(400, 160)
                 self.frame(window, f"{label}-typed", edit, "unsaved changes")
-                window.click(60, 177)
+                window.click(60, 160)
                 self.frame(window, f"{label}-saved", edit, "saved locally")
         state = self.manage("status", app_id=app_id)
         require(not state["needs_confirmation"] and state["version"] == version,
@@ -254,11 +291,26 @@ throw new Error("Trial aborted after denied staged write");
             self.manage("uninstall", "--level", "delete-app-data", reject=True)
             self.window("parallel-journal", 4, edit=SEPARATE, app_id=JOURNAL)
             self.window("parallel-journal-reopened", 4, SEPARATE, app_id=JOURNAL)
+            self.check_blank_trial()
             result = self.manage("uninstall", "--level", "delete-app-data", app_id=JOURNAL)
             require(not result["sandbox_retained"], "cannot remove an idle sibling")
             primary.command("windowactivate", "--sync", primary.wid)
             self.frame(primary, "parallel-isolated", "release 3", "restored", SECOND)
         self.project.record("parallel", primary=APP, removed=JOURNAL, signed_sha256=info["digest"])
+
+    def check_blank_trial(self):
+        name, info = self.build(5, app_id=JOURNAL, blank=True)
+        result = self.cli(self.reader, "package", "install", "--package", self.publisher / name,
+                          "--public", "trusted.pub", "--data-dir", self.user)
+        require(result == info, "blank update changed in transit")
+        pending = self.manage("status", app_id=JOURNAL)
+        require(pending["needs_confirmation"] and pending["version"] == 5
+                and pending["previous"] == 4, "missing blank trial")
+        self.expect_error("No usable frame", app_id=JOURNAL, blank=True)
+        state = self.manage("status", app_id=JOURNAL)
+        require(state["highest"] == 5 and state["version"] == 4
+                and not state["needs_confirmation"], "failed to restore confirmed journal")
+        self.window("parallel-journal-recovered", 4, SEPARATE, app_id=JOURNAL)
 
     def exercise(self):
         self.initialize()
