@@ -10,6 +10,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod status;
+pub use status::InstallStatus;
+
 pub struct InstallStore {
     root: PathBuf,
     spaces: StorageSpaces,
@@ -84,6 +87,8 @@ struct Record {
     data: DataState,
     #[serde(default)]
     health: Health,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disabled: bool,
     #[serde(default)]
     revoked_through: Option<u64>,
     #[serde(default)]
@@ -404,6 +409,7 @@ impl InstallStore {
             installation: None,
             data: DataState::Deleted,
             health: Health::Stable,
+            disabled: false,
             revoked_through: None,
             business: None,
             previous_business: None,
@@ -487,11 +493,17 @@ impl InstallStore {
 
     pub(crate) fn manifest(&self, app: &str) -> Result<Option<Manifest>, String> {
         let (_, _, record) = self.installed(app)?;
+        if record.disabled {
+            return Err("app is disabled".into());
+        }
         Ok(record.active.and_then(|r| r.manifest))
     }
 
     pub(crate) fn begin_activation(&mut self, app: &str) -> Result<bool, String> {
         let (dir, data_root, mut record) = self.installed(app)?;
+        if record.disabled {
+            return Err("app is disabled".into());
+        }
         if record.health != Health::Pending {
             return Ok(false);
         }
@@ -508,6 +520,9 @@ impl InstallStore {
 
     pub fn active(&self, app: &str) -> Result<Release, String> {
         let (dir, data_root, record) = self.installed(app)?;
+        if record.disabled {
+            return Err("app is disabled".into());
+        }
         let revision = record.active.ok_or("no active release")?;
         if record.business.is_some() && !migration::path(&data_root, record.business).is_dir() {
             return Err("provider data generation missing".into());
@@ -595,6 +610,7 @@ impl InstallStore {
             }
         }
         record.active = None;
+        record.disabled = false;
         record.health = Health::Stable;
         record.previous = None;
         record.installation = None;

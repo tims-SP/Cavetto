@@ -1,0 +1,133 @@
+//! Read the same durable selection used for launch. A removed application
+//! remains discoverable as a tombstone, so hosts never silently reinstall it.
+use super::{digest, validate_app, Health, InstallStore, Record};
+use crate::Core;
+use serde::Serialize;
+use std::{fs, io, path::Path};
+
+/// Host-facing metadata without sandbox paths, grants, or executable bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstallStatus {
+    /// Stable application identifier.
+    pub id: String,
+    /// Pinned publisher. Signed JS packages use the public key's SHA-256.
+    pub publisher: String,
+    /// Whether a release remains selected, including disabled installations.
+    pub installed: bool,
+    /// Whether the selected release is available for launch.
+    pub enabled: bool,
+    /// Selected release, if installed. Check `needs_confirmation` before
+    /// presenting this version as known to work.
+    pub version: Option<u64>,
+    /// Version high-water mark, preserved across rollback and uninstall.
+    pub highest: u64,
+    /// Last available rollback target, if any.
+    pub previous: Option<u64>,
+    /// Whether the selected release still needs a successful launch.
+    pub needs_confirmation: bool,
+    /// Whether uninstallation preserved private data for the same publisher.
+    pub sandbox_retained: bool,
+    /// Revoked versions at or below this value cannot be restored.
+    pub revoked_through: Option<u64>,
+}
+
+impl From<Record> for InstallStatus {
+    fn from(record: Record) -> Self {
+        let installed = record.active.is_some();
+        Self {
+            id: record.app,
+            publisher: record.publisher,
+            installed,
+            enabled: installed && !record.disabled,
+            version: record.active.map(|r| r.version),
+            highest: record.latest.version,
+            previous: record.previous.map(|r| r.version),
+            needs_confirmation: record.health != Health::Stable,
+            sandbox_retained: !installed && record.data != super::DataState::Deleted,
+            revoked_through: record.revoked_through,
+        }
+    }
+}
+
+fn invalid(reason: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+impl InstallStore {
+    fn status_at(&self, dir: &Path) -> io::Result<Option<InstallStatus>> {
+        if let Some(reason) = self.blocked.get(dir) {
+            return Err(invalid(reason.clone()));
+        }
+        match fs::symlink_metadata(dir) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+            Ok(meta) if !meta.is_dir() => {
+                return Err(invalid("invalid installation directory".into()))
+            }
+            Ok(_) => {}
+        }
+        let data = self.data_root_for_install_dir(dir).map_err(invalid)?;
+        let record = Record::read(dir, &data)
+            .map_err(invalid)?
+            .ok_or_else(|| invalid("installation metadata missing".into()))?;
+        if self.dir(&record.app).map_err(invalid)? != dir {
+            return Err(invalid("installation identity mismatch".into()));
+        }
+        Ok(Some(record.into()))
+    }
+}
+
+impl Core {
+    /// Inspect a single installation without activating it. Only a genuinely
+    /// absent record returns `None`. An uninstall leaves a persistent tombstone.
+    ///
+    /// # Errors
+    /// Invalid identifiers and unreadable or inconsistent records fail closed.
+    pub fn install_status(&self, app: &str) -> io::Result<Option<InstallStatus>> {
+        validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
+        self.store
+            .status_at(&self.store.root.join(digest(app.as_bytes())))
+    }
+
+    /// List installed, disabled, and removed applications in stable ID order.
+    ///
+    /// # Errors
+    /// Fails on a damaged record rather than representing a partial list as complete.
+    pub fn installations(&self) -> io::Result<Vec<InstallStatus>> {
+        let mut list = Vec::new();
+        for entry in fs::read_dir(&self.store.root)? {
+            let entry = entry?;
+            if entry.file_name() != "store.lock" {
+                let status = self.store.status_at(&entry.path())?.ok_or_else(|| {
+                    invalid("installation changed while reading inventory".into())
+                })?;
+                list.push(status);
+            }
+        }
+        list.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(list)
+    }
+
+    /// Stop an application without uninstalling it, or permit a subsequent
+    /// explicit launch. No code runs and no new grants are issued on enable.
+    ///
+    /// # Errors
+    /// Rejects missing applications and in-flight launch trials. If a write
+    /// failed after publication, any superseded generation is still retired.
+    pub fn set_app_enabled(&mut self, app: &str, enabled: bool) -> io::Result<InstallStatus> {
+        let (dir, data, mut record) = self.store.installed(app).map_err(invalid)?;
+        if record.health == Health::Activating {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "finish the launch trial before changing app availability",
+            ));
+        }
+        if record.disabled == enabled {
+            record.disabled = !enabled;
+            let result = record.commit(&dir, &data);
+            self.reconcile(app);
+            result.map_err(io::Error::other)?;
+        }
+        Ok(record.into())
+    }
+}
