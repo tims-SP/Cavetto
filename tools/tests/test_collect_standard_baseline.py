@@ -18,11 +18,12 @@ SPEC.loader.exec_module(MOD)
 
 def make_cell(platform="linux", arch="x86_64", framework="solid", mode="full", p50=2500, ops=120, t4=None):
     return {
-        "schema": "cavetto-standard-suite/v1",
+        "schema": "cavetto-standard-suite/v2",
         "mode": mode,
         "platform": platform,
         "arch": arch,
-        "backend": f"zed-v1.30.2-gpui_{platform}",
+        "backend": "rune",
+        "execution_mode": "web-wasi-worker" if platform == "web" else "native-window",
         "framework": framework,
         "db5_backend": "native_sqlite_wal",
         "sdk_action_rtt_us": {"samples": 5, "p50_us": p50, "p95_us": p50 + 500},
@@ -50,7 +51,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
     def unsupported(self, **changes):
         return {
             "schema": MOD.SUITE_SCHEMA, "platform": "web", "arch": "wasm32",
-            "backend": "zed-v1.30.2-gpui_web", "mode": "full", "browser": "webkit",
+            "backend": "rune", "mode": "full", "browser": "webkit",
             "framework": "solid", "status": "unsupported", "unsupported_reason": "no_worker",
             "t4_gpu_present_latency_ms": None, **changes,
         }
@@ -83,7 +84,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
     def test_rejects_failed_unknown_or_unmeasured_cells(self):
         solid = make_cell()
         for changes in (
-            {"status": "failed"}, {"mode": "other"}, {"backend": "different"},
+            {"execution_mode": "native-headless"}, {"status": "failed"}, {"mode": "other"}, {"backend": "different"},
             {"first_frame_ms": float("nan")}, {"t4_gpu_present_latency_ms": 12},
             {"sdk_action_rtt_us": None}, {"host_benchmark": None},
             {"sdk_action_rtt_us": {"samples": False, "p50_us": 1, "p95_us": 1}},
@@ -93,7 +94,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.collect(dict(solid, **changes))
-        for key in ("mode", "t4_gpu_present_latency_ms"):
+        for key in ("mode", "execution_mode", "t4_gpu_present_latency_ms"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.collect({k: v for k, v in solid.items() if k != key})
 
@@ -173,16 +174,34 @@ class TestCollectStandardBaseline(unittest.TestCase):
         # Earlier reports remain available for historical comparisons.
         self.collect(cell, strict=False)
 
-    def test_historical_baseline_is_still_comparable_without_claiming_provenance(self):
+    def test_historical_measurements_never_pass_the_current_regression_gate(self):
         baseline = ROOT / "benchmarks/results/standard-baseline.json"
         raw = json.loads(baseline.read_text())
+        with self.assertRaisesRegex(ValueError, "incompatible suite schema"):
+            self.collect(make_cell(), raw["cells"][0])
         with tempfile.TemporaryDirectory() as td:
-            for i, cell in enumerate(raw["cells"]):
-                (Path(td) / f"{i}.json").write_text(json.dumps(cell))
-            report = MOD.collect(Path(td), None, baseline, ["linux", "web", "macos", "windows", "ios", "android"],
-                                 raw["commit_sha"], raw["ci_run_id"])
-        self.assertFalse(report["warnings"] or report["violations"])
-        self.assertEqual(len(report["cells"]), len(raw["cells"]))
+            (Path(td) / "current.json").write_text(json.dumps(make_cell()))
+            with self.assertRaisesRegex(ValueError, "invalid standard baseline"):
+                MOD.collect(Path(td), None, baseline, [], "local", "0")
+            candidate = MOD.collect(Path(td), None, Path(td) / "missing.json", [], "local", "0")
+        self.assertEqual(candidate["comparison_status"], "unverified")
+        self.assertIn("unverified", MOD.render_markdown(candidate))
+
+    def test_ci_rejects_untraceable_and_self_comparisons(self):
+        cell = dict(make_cell(framework="uikit"), commit_sha="a" * 40, ci_run_id="3", first_frame_ms=50)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)
+            (path / "current.json").write_text(json.dumps(cell))
+            baseline = path / "reference.json"
+            for matched, run, recorded in ((False, "1", "1"), (True, "3", "3"), (True, "1", "2")):
+                baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id=recorded)],
+                                                    source_matched=matched, ci_run_id=run, commit_sha="a" * 40)))
+                with self.assertRaisesRegex(ValueError, "independently recorded CI baseline"):
+                    MOD.collect(path, None, baseline, [], "a" * 40, "3", ci_gate=True)
+            baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id="1")],
+                                                source_matched=True, ci_run_id="1", commit_sha="a" * 40)))
+            report = MOD.collect(path, None, baseline, [], "a" * 40, "3", ci_gate=True)
+            self.assertEqual(report["comparison_status"], "compared")
 
     def test_rejects_non_null_t4(self):
         with tempfile.TemporaryDirectory() as td:
@@ -203,7 +222,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
             base_dir = td_path / "base"
             base_dir.mkdir()
             base_doc = {
-                "schema": "cavetto-standard-baseline/v1",
+                "schema": "cavetto-standard-baseline/v2",
                 "cells": [
                     make_cell(framework="solid", p50=25_000, ops=100),
                     make_cell(framework="uikit", p50=25_000, ops=100),

@@ -14,7 +14,7 @@ on:
       - 'Cargo.*'
       - 'package*.json'
       - 'tsconfig.json'
-      - 'benchmarks/results/standard-baseline.json'
+      - 'benchmarks/results/rune-standard-baseline-v2.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
       - '!crates/cavetto-bench-*/**'
       - '!tools/docs_catalog.py'
@@ -41,7 +41,7 @@ on:
       - 'Cargo.*'
       - 'package*.json'
       - 'tsconfig.json'
-      - 'benchmarks/results/standard-baseline.json'
+      - 'benchmarks/results/rune-standard-baseline-v2.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
       - '!crates/cavetto-bench-*/**'
       - '!tools/docs_catalog.py'
@@ -166,13 +166,20 @@ jobs:
           path: results/standard-suite-firefox/
           if-no-files-found: warn
           retention-days: 14
-      - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
+      - name: L4-L6 Rune Linux Xvfb and Chromium measurements
         run: |
           set -euo pipefail
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
           python3 tools/e2e/run-xvfb-e2e.py --all --tls --profile release --app-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev --out-dir results/standard-suite
           python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
-          python3 tools/collect_standard_baseline.py \
+          # The individual measurements must remain available to the six-platform gate
+          # on the first migration run. Only the full independent comparison can pass it.
+          comparison=()
+          if ! test -f benchmarks/results/rune-standard-baseline-v2.json; then
+            echo "::warning::Collecting Rune candidate only. Regression comparison is unverified."
+            comparison=(--no-baseline-check)
+          fi
+          python3 tools/collect_standard_baseline.py "${comparison[@]}" \
             --suite-dir results/standard-suite \
             --ci-gate --expected-platforms linux,web \
             --warn-only-latency \

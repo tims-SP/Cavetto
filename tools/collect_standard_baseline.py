@@ -13,9 +13,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-SUITE_SCHEMA = "cavetto-standard-suite/v1"
+SUITE_SCHEMA = "cavetto-standard-suite/v2"
 PARITY_SCHEMA = "cavetto-ts-contract-parity/v1"
-BASELINE_SCHEMA = "cavetto-standard-baseline/v1"
+BASELINE_SCHEMA = "cavetto-standard-baseline/v2"
 VALID_DB5 = {
     "native_sqlite_wal",
     "web_opfs_worker",
@@ -25,7 +25,6 @@ VALID_DB5 = {
 
 
 def cell_key(cell: dict) -> str:
-    # The pre-browser v1 files were Chromium. Keep their comparison keys stable.
     browser = cell.get("browser", "chromium")
     extra = f":{browser}" if browser != "chromium" else ""
     if cell.get("coop_coep") is False:
@@ -46,6 +45,8 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         val = cell.get(key)
         if not isinstance(val, str) or not val.strip():
             raise ValueError(f"{path}: missing required string field {key!r}")
+    if cell["backend"] != "rune":
+        raise ValueError(f"{path}: unexpected UI backend {cell['backend']!r}")
     if cell.get("mode") not in ("full", "bench"):
         raise ValueError(f"{path}: invalid suite mode {cell.get('mode')!r}")
     if cell["framework"] not in ("solid", "uikit", "redux"):
@@ -75,6 +76,9 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         if hb is not None or cell.get("sdk_action_rtt_us") is not None or cell.get("scenario_replay") is not None:
             raise ValueError(f"{path}: unsupported cell must not claim benchmark results")
         return
+    required_mode = "web-wasi-worker" if cell["platform"] == "web" else "native-window"
+    if cell.get("execution_mode") != required_mode:
+        raise ValueError(f"{path}: expected execution_mode {required_mode!r}")
     for prefix, data in (("", cell), ("os_smoke.", smoke or {})):
         for key in ("first_frame_ms", "browser_tree_rss_kib", "ua_memory_bytes"):
             val = data.get(key)
@@ -150,7 +154,9 @@ def validate_android_smoke(cell: dict) -> None:
 
 def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gate: bool) -> None:
     matrix = json.loads(Path(__file__).with_name("matrix_spec.json").read_text(encoding="utf-8"))
-    targets = {(t["os"], t["arch"]): t["gpui_backend"] for t in matrix["targets"]
+    if matrix.get("schema") != "cavetto-runtime-matrix-spec/v2":
+        raise ValueError("expected Rune runtime matrix v2")
+    targets = {(t["os"], t["arch"]): t["backend"] for t in matrix["targets"]
                if t["support_status"] == "supported_build_package_run"}
     targets_seen: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for cell in cells:
@@ -158,8 +164,6 @@ def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gat
         # The Windows and macOS launchers report platform.machine().lower().
         arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(cell["arch"], cell["arch"])
         backend = cell["backend"]
-        if platform == "android":
-            backend = backend.removeprefix("official-")
         if targets.get((platform, arch)) != backend:
             raise ValueError(f"{cell_key(cell)}: unsupported runtime target or unexpected backend {backend!r}")
         # Browser trials and volatile storage never replace the isolated Chromium suite.
@@ -227,6 +231,8 @@ def compare_against_baseline(
         k = cell_key(c)
         prev = base_by_key.get(k)
         if not prev:
+            if c.get("browser", "chromium") == "chromium" and c.get("coop_coep") is not False:
+                violations.append(f"{k}: no matching baseline cell")
             continue
 
         cur_hb = c.get("host_benchmark") or {}
@@ -274,6 +280,7 @@ def render_markdown(report: dict) -> str:
         "# Cavetto — Unified 6-Platform Solid 2.0 Standard Baseline",
         "",
         f"- **Schema**: `{report['schema']}`",
+        f"- **Regression comparison**: `{report['comparison_status']}`",
         f"- **Commit SHA**: `{report['commit_sha']}`",
         f"- **CI Run ID**: `{report['ci_run_id']}`",
         "- **Producer SHA and CI run IDs** " + ("matched" if report.get("source_matched") else "unverified"),
@@ -369,6 +376,8 @@ def collect(
         if path == parity_json and schema != PARITY_SCHEMA:
             raise ValueError(f"{path}: expected parity schema {PARITY_SCHEMA!r}")
         if schema not in (PARITY_SCHEMA, SUITE_SCHEMA):
+            if isinstance(schema, str) and schema.startswith("cavetto-standard-suite/"):
+                raise ValueError(f"{path}: incompatible suite schema {schema!r}")
             continue
         for key, expected in (("commit_sha", commit_sha), ("ci_run_id", ci_run_id)):
             if key not in doc and not ci_gate:
@@ -402,17 +411,31 @@ def collect(
 
     violations: list[str] = []
     warnings: list[str] = []
-    if baseline_path is not None:
+    comparison = "unverified"
+    if baseline_path is not None and baseline_path.exists():
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
         if not isinstance(baseline, dict) or baseline.get("schema") != BASELINE_SCHEMA or not baseline.get("cells"):
             raise ValueError(f"{baseline_path}: missing or invalid standard baseline")
+        if ci_gate:
+            run, commit = baseline.get("ci_run_id"), baseline.get("commit_sha")
+            if (baseline.get("source_matched") is not True or not isinstance(run, str)
+                    or not run.isdecimal() or run == ci_run_id or not isinstance(commit, str)
+                    or not re.fullmatch("[0-9a-f]{40}", commit)
+                    or any(not isinstance(cell, dict) or cell.get("commit_sha") != commit
+                           or cell.get("ci_run_id") != run for cell in baseline["cells"])):
+                raise ValueError(f"{baseline_path}: expected independently recorded CI baseline")
         violations, warnings = compare_against_baseline(cells, baseline, warn_only_latency=warn_only_latency)
+        if cells:
+            comparison = "failed" if violations else "compared"
+    elif baseline_path is not None:
+        warnings.append(f"Missing {baseline_path}. Regression comparison is unverified.")
 
     return {
         "schema": BASELINE_SCHEMA,
         "commit_sha": commit_sha,
         "ci_run_id": ci_run_id,
         "source_matched": source_complete,
+        "comparison_status": comparison,
         "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "parity": parity_doc,
         "cells": cells,
@@ -427,7 +450,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite-dir", default="results/standard-suite")
     ap.add_argument("--parity-json", default=None)
-    ap.add_argument("--baseline", default="benchmarks/results/standard-baseline.json")
+    ap.add_argument("--baseline", default="benchmarks/results/rune-standard-baseline-v2.json")
     ap.add_argument("--no-baseline-check", action="store_true")
     ap.add_argument("--warn-only-latency", action="store_true", help="Emit latency regressions as warnings instead of hard failures")
     ap.add_argument("--expected-platforms", default="")
@@ -493,7 +516,7 @@ def main() -> int:
             b_json = Path(args.baseline)
             b_json.parent.mkdir(parents=True, exist_ok=True)
             b_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-            (b_json.parent / "README.md").write_text(md, encoding="utf-8")
+            b_json.with_suffix(".md").write_text(md, encoding="utf-8")
             print(f"WROTE_STANDARD_BASELINE:{b_json} ({len(report['cells'])} cells)")
 
         print(f"STANDARD_BASELINE_COLLECTED:cells={len(report['cells'])}:unsupported={len(report['unsupported'])}:warnings={len(report['warnings'])}:violations={len(report['violations'])}")
@@ -504,6 +527,9 @@ def main() -> int:
             for v in report["violations"]:
                 print(f"::error::{v}", file=sys.stderr)
             return 1
+        if args.ci_gate and baseline_path is not None and report["comparison_status"] == "unverified":
+            print("::error::No independent Rune baseline for regression acceptance", file=sys.stderr)
+            return 2
         return 0
     finally:
         if tmp_cleanup is not None:
