@@ -62,13 +62,20 @@ impl CredentialVault {
     /// Keep both the deletion receipt and sandbox for retry if the binding
     /// changed, the installation is live or the service could not confirm removal.
     pub fn purge(root: &Path, expected: Option<&Self>) -> io::Result<()> {
-        if expected.is_none() && Self::snapshot(root)?.is_none() {
+        if Self::snapshot(root)?.as_ref() != expected {
+            return Err(io::Error::other("stale credential cleanup request"));
+        }
+        if expected.is_none() {
             return Ok(());
+        }
+        let lock_path = root.join("gateway.lock");
+        if !lock_path.symlink_metadata()?.is_file() {
+            return Err(io::Error::other("invalid gateway lock file"));
         }
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(root.join("gateway.lock"))?;
+            .open(lock_path)?;
         let _lease = crate::FileLock::acquire(lock).map_err(io::Error::other)?;
         let Some(current) = Self::snapshot(root)? else {
             return Err(io::Error::other("credential vault metadata missing"));
@@ -83,5 +90,61 @@ impl CredentialVault {
             io::ErrorKind::Unsupported,
             "Linux Secret Service is required to finish credential cleanup",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_vault_is_offline_and_cannot_authorize_another_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        assert!(CredentialVault::snapshot(path).unwrap().is_none());
+        CredentialVault::purge(path, None).unwrap();
+        let vault = CredentialVault {
+            installation: Uuid::new_v4(),
+            vault: Uuid::new_v4(),
+            collection: [0; 32],
+        };
+        assert!(CredentialVault::purge(path, Some(&vault)).is_err());
+        fs::write(path.join(FILE_NAME), serde_json::to_vec(&vault).unwrap()).unwrap();
+        assert!(CredentialVault::purge(path, None).is_err());
+        assert_eq!(CredentialVault::snapshot(path).unwrap(), Some(vault));
+        fs::write(path.join(FILE_NAME), b"{}").unwrap();
+        assert!(CredentialVault::snapshot(path).is_err());
+        let invalid = CredentialVault {
+            installation: Uuid::nil(),
+            ..vault
+        };
+        fs::write(path.join(FILE_NAME), serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(CredentialVault::snapshot(path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_linked_metadata_and_lock_files() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let vault = CredentialVault {
+            installation: Uuid::new_v4(),
+            vault: Uuid::new_v4(),
+            collection: [0; 32],
+        };
+        let path = root.path();
+        let copy = path.join("other");
+        let metadata = serde_json::to_vec(&vault).unwrap();
+        fs::write(&copy, &metadata).unwrap();
+        symlink(&copy, path.join(FILE_NAME)).unwrap();
+        assert!(CredentialVault::snapshot(path).is_err());
+        fs::remove_file(path.join(FILE_NAME)).unwrap();
+        fs::write(path.join(FILE_NAME), &metadata).unwrap();
+        symlink(&copy, path.join("gateway.lock")).unwrap();
+        assert!(CredentialVault::purge(path, Some(&vault))
+            .unwrap_err()
+            .to_string()
+            .contains("lock file"));
+        assert_eq!(fs::read(copy).unwrap(), metadata);
     }
 }

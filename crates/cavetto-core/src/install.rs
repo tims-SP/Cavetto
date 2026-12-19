@@ -3,6 +3,7 @@
 //! must be private to the Host. Only the app's data directory goes to its gateway.
 use crate::storage::{dir_stats_no_follow, AppSandboxUsage, StorageSpaces, SystemUsage};
 use crate::{migration, package::Manifest};
+use cavetto_capability_gateway::CredentialVault;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -106,6 +107,15 @@ enum Health {
     Activating,
 }
 
+// Only an explicit sandbox deletion captures a vault. Confirm purging before
+// removing any sandbox files: an interrupted recursive unlink may lose the
+// local binding or gateway.lock before it finishes removing other files.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum CredentialCleanup {
+    Pending(CredentialVault),
+    Purged(CredentialVault),
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     app: String,
@@ -126,6 +136,8 @@ struct Record {
     business: Option<Uuid>,
     #[serde(default)]
     previous_business: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_cleanup: Option<CredentialCleanup>,
 }
 
 pub(crate) fn err(e: impl std::fmt::Display) -> String {
@@ -236,6 +248,7 @@ impl Record {
                 // Accept complete legacy records. New records also detect valid
                 // JSON altered by accidental corruption (not authentication).
                 if (record.latest.signed_app()
+                    || record.credential_cleanup.is_some()
                     || json.get("format").is_some()
                     || json.get("checksum").is_some())
                     && (json["format"] != 1
@@ -257,6 +270,7 @@ impl Record {
                         r.publisher_key != record.latest.publisher_key
                             || (r.signed_app() && r.manifest.is_none())
                     })
+                    || (record.credential_cleanup.is_some() && record.data != DataState::Deleted)
                     || (record.data != DataState::Deleted && !data_root.is_dir())
                     || [record.business, record.previous_business]
                         .into_iter()
@@ -289,19 +303,34 @@ impl Record {
         }
     }
 
-    fn commit(&self, dir: &Path, data_root: &Path) -> Result<(), String> {
-        let mut json = serde_json::to_value(self).map_err(err)?;
+    fn request_deletion(&mut self, data_root: &Path) -> io::Result<()> {
+        // A retry must never authorize a different, newly created vault.
+        if self.data != DataState::Deleted {
+            self.credential_cleanup =
+                CredentialVault::snapshot(data_root)?.map(CredentialCleanup::Pending);
+            self.data = DataState::Deleted;
+            self.business = None;
+            self.previous_business = None;
+        }
+        Ok(())
+    }
+
+    fn persist(&self, dir: &Path) -> io::Result<()> {
+        let mut json = serde_json::to_value(self)?;
         json["format"] = 1.into();
-        json["checksum"] = digest(&serde_json::to_vec(self).map_err(err)?).into();
-        let bytes = serde_json::to_vec(&json).map_err(err)?;
-        publish(dir, &dir.join("record.json"), &bytes).map_err(err)?;
+        json["checksum"] = digest(&serde_json::to_vec(self)?).into();
+        publish(dir, &dir.join("record.json"), &serde_json::to_vec(&json)?)
+    }
+
+    fn commit(&mut self, dir: &Path, data_root: &Path) -> Result<(), String> {
+        self.persist(dir).map_err(err)?;
         self.cleanup(dir, data_root)
             .map_err(|e| format!("selection committed, cleanup pending: {e}"))
     }
 
     // Repeatable after interruption. Never traverse the provider's data during
     // normal startup or updates. A committed deletion is retried before reuse.
-    fn cleanup(&self, dir: &Path, data_root: &Path) -> io::Result<()> {
+    fn cleanup(&mut self, dir: &Path, data_root: &Path) -> io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
             if path
@@ -317,8 +346,26 @@ impl Record {
                 fs::remove_file(path)?;
             }
         }
-        if self.data == DataState::Deleted && data_root.try_exists()? {
-            fs::remove_dir_all(data_root)?;
+        if self.data == DataState::Deleted {
+            match self.credential_cleanup {
+                Some(CredentialCleanup::Pending(vault)) => {
+                    CredentialVault::purge(data_root, Some(&vault))?;
+                    self.credential_cleanup = Some(CredentialCleanup::Purged(vault));
+                    self.persist(dir)?;
+                }
+                Some(CredentialCleanup::Purged(vault)) => {
+                    if CredentialVault::snapshot(data_root)?.is_some_and(|found| found != vault) {
+                        return Err(io::Error::other("stale credential cleanup request"));
+                    }
+                }
+                None => CredentialVault::purge(data_root, None)?,
+            }
+            if private_dir(data_root)? {
+                fs::remove_dir_all(data_root)?;
+                if let Some(parent) = data_root.parent() {
+                    sync_dir(parent)?;
+                }
+            }
         } else {
             migration::cleanup(data_root, self.business, self.previous_business)?;
         }
@@ -384,7 +431,7 @@ impl InstallStore {
             return Err("invalid installation directory".into());
         }
         let data_root = self.data_root_for_install_dir(dir)?;
-        let record = Record::read(dir, &data_root)?.ok_or("installation metadata missing")?;
+        let mut record = Record::read(dir, &data_root)?.ok_or("installation metadata missing")?;
         if self.dir(&record.app)? != dir {
             return Err("installation identity mismatch".into());
         }
@@ -511,6 +558,7 @@ impl InstallStore {
             revoked_through: None,
             business: None,
             previous_business: None,
+            credential_cleanup: None,
         });
         if record.app != app || record.publisher != publisher {
             return Err("publisher or app identity mismatch".into());
@@ -617,6 +665,7 @@ impl InstallStore {
             record.active = Some(revision.clone());
         }
         record.latest = revision;
+        record.credential_cleanup = None;
         record.data = DataState::Owned(schema);
         record
             .installation
@@ -788,9 +837,7 @@ impl InstallStore {
         record.previous = None;
         record.installation = None;
         if policy == DataPolicy::Delete {
-            record.data = DataState::Deleted;
-            record.business = None;
-            record.previous_business = None;
+            record.request_deletion(&data_root).map_err(err)?;
         }
         record.commit(&dir, &data_root)
     }
@@ -812,9 +859,7 @@ impl InstallStore {
             return Err("cannot purge sandbox while app is still installed".into());
         }
         let (before_bytes, before_files) = dir_stats_no_follow(&data_root)?;
-        record.data = DataState::Deleted;
-        record.business = None;
-        record.previous_business = None;
+        record.request_deletion(&data_root).map_err(err)?;
         record.commit(&dir, &data_root)?;
         Ok((
             before_bytes,
@@ -842,7 +887,16 @@ impl InstallStore {
             let install_state = if record.active.is_some() {
                 "installed"
             } else if record.data == DataState::Deleted {
-                "uninstalled_deleted"
+                if data_root.try_exists().map_err(err)?
+                    || matches!(
+                        record.credential_cleanup,
+                        Some(CredentialCleanup::Pending(_))
+                    )
+                {
+                    "uninstalled_cleanup_pending"
+                } else {
+                    "uninstalled_deleted"
+                }
             } else {
                 "uninstalled_retained"
             };
@@ -1084,6 +1138,97 @@ mod tests {
         assert!(reopened.active(APP).is_err());
         assert!(install(&mut reopened, 1, b"app").is_err());
         assert_eq!(fs::read(data).unwrap(), b"state");
+    }
+
+    fn vault_marker(installation: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "vault": Uuid::new_v4(),
+            "installation": installation,
+            "collection": vec![0u8; 32],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn retained_credentials_require_authorized_cleanup_before_sandbox_reuse() {
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        install(&mut store, 1, b"app").unwrap();
+        let data = store.data_dir(APP).unwrap();
+        let dir = store.dir(APP).unwrap();
+        let marker = data.join("credential-vault-v1.json");
+        let installation = store.active(APP).unwrap().installation;
+        let original = vault_marker(&installation);
+        fs::write(&marker, &original).unwrap();
+        // No gateway lock or real service is needed to retain and reinstall.
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        install(&mut store, 1, b"app").unwrap();
+        assert_ne!(store.active(APP).unwrap().installation, installation);
+        assert_eq!(fs::read(&marker).unwrap(), original);
+
+        // Absence of the installation lock must block keyring and file deletion.
+        let error = store.uninstall(APP, DataPolicy::Delete).unwrap_err();
+        assert!(error.contains("cleanup pending"));
+        assert!(store.active(APP).is_err());
+        assert_eq!(
+            store.sandbox_inventory().unwrap()[0].install_state,
+            "uninstalled_cleanup_pending"
+        );
+        let pending = Record::read(&dir, &data).unwrap().unwrap();
+        let Some(CredentialCleanup::Pending(vault)) = pending.credential_cleanup else {
+            panic!("missing retry identity");
+        };
+        assert_eq!(Some(vault), CredentialVault::snapshot(&data).unwrap());
+
+        // Neither a repeat request nor automatic recovery can retarget a vault.
+        let other = vault_marker(&Uuid::new_v4().to_string());
+        fs::write(&marker, &other).unwrap();
+        assert!(store
+            .purge_retained_sandbox(APP)
+            .unwrap_err()
+            .contains("stale"));
+        assert!(install(&mut store, 2, b"new").is_err());
+        drop(store);
+        let reopened = InstallStore::open(root.path()).unwrap();
+        assert!(reopened
+            .recovery_issues()
+            .any(|issue| issue.contains("stale")));
+        assert_eq!(fs::read(marker).unwrap(), other);
+    }
+
+    #[test]
+    fn interrupted_sandbox_removal_retries_without_requiring_the_deleted_marker() {
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        install(&mut store, 1, b"app").unwrap();
+        let data = store.data_dir(APP).unwrap();
+        let dir = store.dir(APP).unwrap();
+        let marker = data.join("credential-vault-v1.json");
+        let installation = store.active(APP).unwrap().installation;
+        fs::write(&marker, vault_marker(&installation)).unwrap();
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        assert!(store
+            .purge_retained_sandbox(APP)
+            .unwrap_err()
+            .contains("cleanup pending"));
+        let mut pending = Record::read(&dir, &data).unwrap().unwrap();
+        let vault = CredentialVault::snapshot(&data).unwrap().unwrap();
+        // Simulate a crash just after the durable keyring confirmation and
+        // partial filesystem cleanup, without ever contacting a login session.
+        pending.credential_cleanup = Some(CredentialCleanup::Purged(vault));
+        pending.persist(&dir).unwrap();
+        fs::remove_file(&marker).unwrap();
+        fs::write(data.join("remaining"), b"private").unwrap();
+        drop(store);
+        let mut reopened = InstallStore::open(root.path()).unwrap();
+        assert_eq!(reopened.recovery_issues().count(), 0);
+        assert!(!data.exists());
+        install(&mut reopened, 2, b"new").unwrap();
+        assert!(Record::read(&dir, &data)
+            .unwrap()
+            .unwrap()
+            .credential_cleanup
+            .is_none());
     }
 
     #[test]
