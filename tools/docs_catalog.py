@@ -262,7 +262,14 @@ def _json_pointer_exists(text: str, pointer: str) -> bool:
     return True
 
 
-def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
+# The catalog and its generated Markdown repeat the same references. Cache
+# successful symbol checks only for this invocation, keyed by source content.
+_VerifiedSymbols = set[tuple[str, str, bytes]]
+
+
+def verify_code_ref(
+    repo_root: Path, ref: str, *, context: str, verified: _VerifiedSymbols | None = None,
+) -> None:
     path_part, sep, symbol = _split_ref(ref)
     if not path_part:
         raise ValueError(f"{context}: empty path in reference {ref!r}")
@@ -281,6 +288,9 @@ def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
         raise ValueError(f"{context}: symbol anchor requires a file target: '{ref}'")
     text = target.read_text(encoding="utf-8")
     suffix = target.suffix.lower()
+    key = (suffix, symbol, hashlib.sha256(text.encode("utf-8")).digest())
+    if verified is not None and key in verified:
+        return
     if suffix == ".rs":
         if not _rust_symbol_exists(text, symbol):
             raise ValueError(f"{context}: missing Rust symbol '{symbol}' in '{path_part}'")
@@ -293,6 +303,8 @@ def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
     elif suffix == ".json":
         if not _json_pointer_exists(text, symbol):
             raise ValueError(f"{context}: missing JSON pointer '{symbol}' in '{path_part}'")
+    if verified is not None:
+        verified.add(key)
 
 
 
@@ -355,7 +367,9 @@ def delivery_queue(catalog: dict) -> dict:
     return {**delivery, "tasks": pending}
 
 
-def validate_catalog(catalog: dict, repo_root: Path) -> None:
+def validate_catalog(catalog: dict, repo_root: Path, *, verified: _VerifiedSymbols | None = None) -> None:
+    if verified is None:
+        verified = set()
     if not isinstance(catalog, dict):
         raise ValueError("catalog root must be a JSON object")
 
@@ -445,7 +459,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
                     raise ValueError(f"{ctx} ({cmp_id}): missing source_path '{rel_path}'")
         _optional_str_list(cmp_obj, "aliases", ctx)
         for ref in _optional_str_list(cmp_obj, "code_refs", ctx):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({cmp_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({cmp_id}).code_refs", verified=verified)
         components[cmp_id] = cmp_obj
 
     # 3. Contracts
@@ -489,7 +503,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(ctr, "aliases", ctx)
         _optional_str_list(ctr, "couplings", ctx)
         for ref in _optional_str_list(ctr, "code_refs", ctx):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({ctr_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({ctr_id}).code_refs", verified=verified)
         contracts[ctr_id] = ctr
 
     # Contract dependencies are direct design dependencies, not all cross-references.
@@ -590,7 +604,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         verified_by = _require_str_list(ftr, "verified_by", ctx, allow_empty=True)
         for vb in verified_by:
             try:
-                verify_code_ref(repo_root, vb, context=f"{ctx} ({ftr_id}).verified_by")
+                verify_code_ref(repo_root, vb, context=f"{ctx} ({ftr_id}).verified_by", verified=verified)
             except ValueError as exc:
                 if "missing target" in str(exc):
                     raise ValueError(f"{ctx} ({ftr_id}): missing verified_by target '{vb}'") from exc
@@ -598,7 +612,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(ftr, "aliases", ctx)
         _optional_str_list(ftr, "couplings", ctx)
         for ref in _optional_str_list(ftr, "code_refs", ctx):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({ftr_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({ftr_id}).code_refs", verified=verified)
         evidence = _require_str_list(ftr, "evidence", ctx, allow_empty=True)
 
         # Status invariants
@@ -715,7 +729,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(con, "match_terms", ctx)
         _require_non_empty_str(con, "summary", ctx)
         canonical_doc = _require_non_empty_str(con, "canonical_doc", ctx)
-        verify_code_ref(repo_root, canonical_doc, context=f"{ctx} ({con_id}).canonical_doc")
+        verify_code_ref(repo_root, canonical_doc, context=f"{ctx} ({con_id}).canonical_doc", verified=verified)
         dom_id = _require_non_empty_str(con, "domain", ctx)
         if dom_id not in domains:
             raise ValueError(f"{ctx} ({con_id}): unknown domain {dom_id!r}")
@@ -729,9 +743,9 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
             if cmp_id not in components:
                 raise ValueError(f"{ctx} ({con_id}): unknown component {cmp_id!r}")
         for ref in _require_str_list(con, "code_refs", ctx, allow_empty=False):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({con_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({con_id}).code_refs", verified=verified)
         for vb in _require_str_list(con, "verified_by", ctx, allow_empty=True):
-            verify_code_ref(repo_root, vb, context=f"{ctx} ({con_id}).verified_by")
+            verify_code_ref(repo_root, vb, context=f"{ctx} ({con_id}).verified_by", verified=verified)
         _optional_str_list(con, "couplings", ctx)
         concepts[con_id] = con
 
@@ -921,6 +935,8 @@ def check_retired_engine_naming(catalog: dict) -> None:
 
 def _markdown_link_targets(line: str):
     """Yield inline link destinations, excluding literal Markdown in code spans."""
+    if "](" not in line:
+        return
     code_spans = tuple(
         match.span()
         for match in re.finditer(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", line)
@@ -944,8 +960,13 @@ def _is_external_markdown_target(target: str) -> bool:
     return target.startswith(("#", "http://", "https://", "mailto:", "ftp://", "zed://"))
 
 
-def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
+def check_markdown_links(
+    repo_root: Path, markdown_files: list[Path], *, verified: _VerifiedSymbols | None = None,
+) -> None:
+    if verified is None:
+        verified = set()
     repo_resolved = repo_root.resolve()
+    resolved_paths: dict[Path, Path] = {}
     for md_file in markdown_files:
         if not md_file.is_file():
             raise ValueError(f"missing markdown file for link check: {md_file.relative_to(repo_root)}")
@@ -966,7 +987,10 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                 target_path = target_path.split("?", 1)[0]
                 if not target_path:
                     continue
-                resolved = (md_file.parent / target_path).resolve()
+                path = md_file.parent / target_path
+                if path not in resolved_paths:
+                    resolved_paths[path] = path.resolve()
+                resolved = resolved_paths[path]
                 try:
                     rel_target = resolved.relative_to(repo_resolved)
                 except ValueError as exc:
@@ -984,6 +1008,7 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                         repo_root,
                         f"{rel_target.as_posix()}{sep}{symbol}",
                         context=f"{md_file.relative_to(repo_root)}:{line_no}",
+                        verified=verified,
                     )
 
 
@@ -2140,7 +2165,8 @@ def main(argv: list[str] | None = None) -> int:
     default_output = (repo_root / "docs/product/feature-catalog.md").resolve()
 
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    validate_catalog(catalog, repo_root)
+    verified: _VerifiedSymbols = set()
+    validate_catalog(catalog, repo_root, verified=verified)
     if args.context or args.impact or args.trace or args.queue:
         if args.generate or args.check:
             parser.error("query options cannot be combined with --generate or --check")
@@ -2208,7 +2234,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         markdown_files = collect_repo_markdown_files(repo_root)
         check_document_ownership(repo_root, catalog, markdown_files)
-        check_markdown_links(repo_root, markdown_files)
+        check_markdown_links(repo_root, markdown_files, verified=verified)
         cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)
         cited_code_entries = check_code_doc_citations(repo_root, catalog, arch)
         mermaid_blocks = check_mermaid_blocks(repo_root, markdown_files)

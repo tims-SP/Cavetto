@@ -274,6 +274,12 @@ def main() -> int:
         out.write_text(json.dumps(envelope, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         validator.validate_envelope(envelope)
         print(f"evidence written: {out}")
+    # Keep stdout machine-readable. The no-write test entry has no evidence
+    # file, so its caller would otherwise lose the name and cause of a failure.
+    for suite in suites:
+        if suite["status"] == "FAIL":
+            detail = suite.get("detail") or f"exit code {suite.get('exit_code')}"
+            print(f"FAIL {suite['name']} ({suite['duration_ms']} ms): {detail}", file=sys.stderr)
     print(json.dumps({"level": args.level, **tally}, ensure_ascii=False))
     return 1 if tally["FAIL"] else 0
 

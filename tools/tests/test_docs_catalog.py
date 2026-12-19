@@ -755,6 +755,23 @@ class TestDocsCatalog(unittest.TestCase):
         count = docs_catalog.check_mermaid_blocks(REPO_ROOT, files)
         self.assertGreaterEqual(count, 4)
 
+    def test_repeated_code_links_recheck_the_path_and_current_source_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "entry.py"
+            source.write_text("def read(): pass\n", encoding="utf-8")
+            doc = root / "README.md"
+            doc.write_text("[a](entry.py::read) [b](entry.py#read)\n", encoding="utf-8")
+            verified = set()
+            docs_catalog.check_markdown_links(root, [doc], verified=verified)
+            self.assertEqual(len(verified), 1)
+            source.write_text("def edit(): pass\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing Python symbol 'read'"):
+                docs_catalog.check_markdown_links(root, [doc], verified=verified)
+            source.unlink()
+            with self.assertRaisesRegex(ValueError, "broken link"):
+                docs_catalog.check_markdown_links(root, [doc], verified=verified)
+
     def test_verify_code_ref_validates_symbols_and_json_pointers(self):
         docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces", context="test")
         docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces::unified", context="test")

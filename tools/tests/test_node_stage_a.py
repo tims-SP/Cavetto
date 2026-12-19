@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import copy
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import importlib.util
 import json
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -192,6 +195,20 @@ class TestOfficialReport(unittest.TestCase):
 
 
 class TestStageARunner(unittest.TestCase):
+    def test_no_write_retains_the_failed_suite_diagnostic_and_json_exit_status(self):
+        runner = load_module("run_stage_a", "run-stage-a.py")
+        failure = {"name": "docs-catalog", "status": "FAIL", "duration_ms": 120001,
+                   "detail": "timeout after 120s", "exit_code": None, "argv": []}
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", ["run-stage-a.py", "--level", "module", "--no-write"]), \
+                patch.object(runner, "node_version", return_value="v22.12.0"), \
+                patch.object(runner, "run_suite", return_value=failure), \
+                redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(runner.main(), 1)
+        self.assertEqual(json.loads(out.getvalue())["FAIL"], 1)
+        self.assertIn("docs-catalog", err.getvalue())
+        self.assertIn("timeout after 120s", err.getvalue())
+
     def test_module_level_entry_reports_unverified_instead_of_fake_pass(self):
         proc = subprocess.run(
             [sys.executable, "tools/node-compat/run-stage-a.py", "--level", "module", "--no-write"],
