@@ -403,7 +403,7 @@ fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
     if insp.is_null() {
         return;
     }
-    let (bps, pause_now) = debug.snapshot_sync_inputs();
+    let (bps, pause_now, reset) = debug.snapshot_sync_inputs();
     let bps_json = serde_json::to_string(&bps).unwrap_or_else(|_| "[]".into());
     let should_pause = allow_probe && pause_now;
     rooted!(&in(cx) let insp_root = insp);
@@ -413,9 +413,13 @@ fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
     if !new_js_string(realm_cx, &bps_json, js_bps.handle_mut()) {
         return;
     }
-    let arg_vals = [js_bps.get(), mozjs::jsval::BooleanValue(should_pause)];
+    let arg_vals = [
+        js_bps.get(),
+        mozjs::jsval::BooleanValue(should_pause),
+        mozjs::jsval::BooleanValue(reset),
+    ];
     let args = HandleValueArray {
-        length_: 2,
+        length_: arg_vals.len(),
         elements_: arg_vals.as_ptr(),
     };
     rooted!(&in(realm_cx) let mut rval = UndefinedValue());

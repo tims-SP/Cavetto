@@ -6,6 +6,19 @@
   // statement in those VMs. The inspector and target remain separate Realms.
   const dbg = new Debugger();
   let attached = false;
+  let installed = new WeakMap();
+  function detach() {
+    clearStepHooks();
+    dbg.onEnterFrame = undefined;
+    desiredBreakpoints.clear();
+    installed = new WeakMap();
+    if (attached) {
+      dbg.clearAllBreakpoints();
+      dbg.removeAllDebuggees();
+      attached = false;
+    }
+  }
+
   function attach() {
     if (!attached) {
       dbg.addDebuggee(application);
@@ -38,8 +51,9 @@
       if (!urlMatches(script.url, file)) continue;
       for (const line of lines) {
         const key = `${file}:${line}`;
-        if (!script.__cavettoInstalled) script.__cavettoInstalled = new Set();
-        if (script.__cavettoInstalled.has(key)) continue;
+        let keys = installed.get(script);
+        if (!keys) installed.set(script, keys = new Set());
+        if (keys.has(key)) continue;
         let offsets = [];
         try {
           offsets = script.getLineOffsets(line);
@@ -56,13 +70,13 @@
           offsets = [];
         }
         if (offsets && offsets.length > 0) {
-          script.__cavettoInstalled.add(key);
           try {
             script.setBreakpoint(offsets[0], {
               hit(frame) {
                 pause(frame, "breakpoint");
               },
             });
+            keys.add(key);
           } catch (_) {}
         }
       }
@@ -231,10 +245,12 @@
       for (;;) {
         const rawCmd = __cavettoDebugExchangePause(JSON.stringify(pauseSnap));
         if (!rawCmd) {
+          detach();
           return;
         }
         const cmd = JSON.parse(rawCmd);
         if (!cmd || cmd.op === "detach") {
+          detach();
           return;
         }
         if (cmd.op === "sync_breakpoints") {
@@ -371,7 +387,8 @@
     }
   }
 
-  globalThis.__cavettoDebugSync = (bpsJson, pauseNow) => {
+  globalThis.__cavettoDebugSync = (bpsJson, pauseNow, reset) => {
+    if (reset) detach();
     if (!attached && !pauseNow && bpsJson === "[]") return;
     if (pauseNow) attach();
     try {

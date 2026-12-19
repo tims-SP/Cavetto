@@ -244,6 +244,8 @@ impl Worker {
     }
 
     pub(crate) fn send(&self, scene: Scene, payload: Input) -> Result<Instant, String> {
+        #[cfg(feature = "devtools")]
+        self.debug.begin_turn();
         let start = Instant::now();
         self.commands
             .as_ref()
@@ -253,37 +255,37 @@ impl Worker {
         Ok(start)
     }
 
-    pub(crate) fn receive(
-        &self,
-        #[cfg_attr(not(feature = "devtools"), allow(unused_mut))] mut start: Instant,
-    ) -> Reply {
-        loop {
-            #[cfg(feature = "devtools")]
-            let wait_for = if self.debug.is_paused_flag() {
-                Duration::from_millis(50)
-            } else {
-                self.budget
-                    .saturating_sub(start.elapsed())
-                    .min(Duration::from_millis(50))
-            };
-            #[cfg(not(feature = "devtools"))]
-            let wait_for = self.budget.saturating_sub(start.elapsed());
+    fn execution_time(&self, start: Instant, end: Instant) -> Duration {
+        #[cfg(feature = "devtools")]
+        return self.debug.execution_time(start, end);
+        #[cfg(not(feature = "devtools"))]
+        end.saturating_duration_since(start)
+    }
 
-            match self.replies.recv_timeout(wait_for) {
-                Ok((_, result)) => return result,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err("SpiderMonkey worker exited".into());
+    pub(crate) fn receive(&self, start: Instant) -> Reply {
+        loop {
+            // A pause suspends the current budget, never replaces it.
+            #[cfg(feature = "devtools")]
+            let remaining = self.debug.wait_budget(start, self.budget);
+            #[cfg(not(feature = "devtools"))]
+            let remaining = self.budget.saturating_sub(start.elapsed());
+            match self.replies.recv_timeout(remaining) {
+                Ok((finished, result)) if self.execution_time(start, finished) < self.budget => {
+                    return result
                 }
-                Err(RecvTimeoutError::Timeout) => {
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("SpiderMonkey worker exited".into())
+                }
+                Err(RecvTimeoutError::Timeout)
+                    if self.execution_time(start, Instant::now()) < self.budget =>
+                {
+                    continue
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {
+                    self.interrupt.request();
                     #[cfg(feature = "devtools")]
-                    if self.debug.is_paused_flag() {
-                        start = Instant::now();
-                        continue;
-                    }
-                    if start.elapsed() >= self.budget {
-                        self.interrupt.request();
-                        return Err(TURN_EXPIRED.into());
-                    }
+                    self.debug.expire_turn();
+                    return Err(TURN_EXPIRED.into());
                 }
             }
         }

@@ -41,3 +41,11 @@ done
 - `last_bootstrap_us` 包括上下文、自托管初始化、Realm 和宿主引导。`last_cache_read_us` 与 `last_cache_write_us` 包括摘要核验或计算。`last_compile_us` 包括编码，命中缓存时为零。`last_decode_us` 包括实例化。`last_eval_us` 只计首次脚本调用，后续 Promise 和 Scene 检查点仍计入启动总时长。
 
 这些时间均为单调墙钟时间，包含调度等待。示例取得的 Scene 不能替代实际窗口首帧、交互或生产验收。启动和重载边界见[运行时规范](../../docs/specs/runtime-and-core.md)。
+
+## 原生暂停与执行预算
+
+启用 `devtools` 时，每个应用代次的 SpiderMonkey 所有者独立处理断点和单步。暂停后由该实例的 `DebugControl` 接收帧求值、继续与断开命令。只有等待下一条调试指令期间停止计算执行时间。帧表达式、从断点到下一个断点的执行和宿主检查点共享本轮剩余预算。预算耗尽时，宿主会中断该实例并使旧的暂停标识失效。
+
+单次暂停最多 120 秒，控制者租约先到期时提前结束。调试端显式断开时清空断点及单步钩子，后续可以重新设断点。宿主退出时永久关闭该代次的调试入口，再等待工作线程退出。RPC 和 CLI 用法见[远程暂停调试](../../docs/specs/dev-runtime-control-plane.md#4-远程暂停调试debugpausecontroller)。浏览器 Worker 不提供原生作用域调试。
+
+在仓库根运行 `cargo test --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features devtools --test paused_turns` 可验证真实 VM 的断开重连、暂停租约和帧求值中断。该测试不经过窗口或网络传输。
