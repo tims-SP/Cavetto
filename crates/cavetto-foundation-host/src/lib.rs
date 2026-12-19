@@ -17,7 +17,7 @@ mod save;
 mod storage;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
-use generation::{close_targets, Applications, Mounted, Staged};
+use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
@@ -211,6 +211,9 @@ enum Action {
     EnableBundled {
         app: String,
     },
+    RetryBundled {
+        app: String,
+    },
     SwitchSkin {
         #[serde(default)]
         skin: Option<String>,
@@ -308,6 +311,9 @@ impl Action {
     fn user_error(&self, owner: usize) -> Option<&'static str> {
         use Action::*;
         match (owner, self) {
+            (SHELL, RetryBundled { .. }) => {
+                Some("Cannot open this app. Check its saved data and file access.")
+            }
             (SHELL, InstallBundled { .. } | EnableBundled { .. }) => {
                 Some("App unavailable. Check installation status and free space.")
             }
@@ -474,9 +480,7 @@ pub struct Workspace {
     receipt: Option<Receipt>,
     status: String,
     home: HomeState,
-    images: ImagesState,
-    books: BooksState,
-    videos: VideosState,
+    media: MediaState,
     scene: Scene,
 }
 
@@ -493,9 +497,6 @@ struct ProviderState {
     receipt: Option<Receipt>,
     status: String,
     home: HomeState,
-    images: ImagesState,
-    books: BooksState,
-    videos: VideosState,
 }
 
 impl ProviderState {
@@ -505,25 +506,11 @@ impl ProviderState {
         let state_dir = core.data_dir(&provider)?;
         let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, &provider)?;
         let home = HomeState::load(&core.data_dir(&apps[&HOME].subject)?)?;
-        fn optional<T: Default>(
-            core: &Core,
-            apps: &Applications,
-            index: usize,
-            load: impl FnOnce(&Path) -> Result<T, String>,
-        ) -> Result<T, String> {
-            match apps.get(&index) {
-                Some(slot) => load(&core.data_dir(&slot.subject)?),
-                None => Ok(T::default()),
-            }
-        }
         Ok(Self {
             board,
             receipt,
             status,
             home,
-            images: optional(core, apps, IMAGES, ImagesState::load)?,
-            books: optional(core, apps, BOOKS, BooksState::load)?,
-            videos: optional(core, apps, VIDEO, VideosState::load)?,
         })
     }
 }
@@ -598,9 +585,7 @@ impl Workspace {
                 receipt: state.receipt,
                 status: state.status,
                 home: state.home,
-                images: state.images,
-                books: state.books,
-                videos: state.videos,
+                media: std::mem::take(&mut staged.media),
                 scene: Scene::default(),
             };
             app.publish(runtime)?;
@@ -626,10 +611,7 @@ impl Workspace {
         // Read provider state and validate the new VMs while the existing
         // scene, picker, mounts and debugger are still intact.
         let mut staged = Staged::prepare(&mut self.core, runtime, sources)?;
-        let state = match self
-            .stop_playback()
-            .and_then(|_| ProviderState::load(&mut self.core, &self.root, &self.apps))
-        {
+        let state = match ProviderState::load(&mut self.core, &self.root, &self.apps) {
             Ok(state) => state,
             Err(error) => {
                 close_targets(runtime, staged.targets.into_values())?;
@@ -643,6 +625,12 @@ impl Workspace {
                 return Err(error);
             }
         };
+        // A rejected candidate must leave the current video player running.
+        // The new generation reads the checkpoint only after this succeeds.
+        if let Err(error) = self.stop_playback() {
+            close_targets(runtime, staged.targets.into_values())?;
+            return Err(error);
+        }
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
         }
@@ -668,9 +656,7 @@ impl Workspace {
         self.receipt = state.receipt;
         self.status = state.status;
         self.home = state.home;
-        self.images = state.images;
-        self.books = state.books;
-        self.videos = state.videos;
+        self.media = staged.media;
         self.publish(runtime)?;
         Ok(staged_out)
     }
@@ -692,11 +678,11 @@ impl Workspace {
     }
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
-        self.saving() || self.videos.has_player()
+        self.saving() || self.media.videos.has_player()
     }
 
     fn stop_playback(&mut self) -> Result<(), String> {
-        if !self.videos.has_player() {
+        if !self.media.videos.has_player() {
             return Ok(());
         }
         let directory = self
@@ -704,10 +690,10 @@ impl Workspace {
             .get(&VIDEO)
             .and_then(|app| self.core.data_dir(&app.subject).ok());
         if let Some(dir) = directory {
-            self.videos.checkpoint_and_stop(&dir)
+            self.media.videos.checkpoint_and_stop(&dir)
         } else {
             // The previous subject no longer has permission to persist.
-            self.videos.stop();
+            self.media.videos.stop();
             Ok(())
         }
     }
@@ -823,12 +809,12 @@ impl Workspace {
                 })))
             }
             HOME => Ok(Some(self.home.payload())),
-            IMAGES => Ok(Some(self.images.payload(&self.root))),
-            BOOKS => Ok(Some(self.books.payload(
+            IMAGES => Ok(Some(self.media.images.payload(&self.root))),
+            BOOKS => Ok(Some(self.media.books.payload(
                 &self.root,
                 &self.core.data_dir(&self.apps[&BOOKS].subject)?,
             ))),
-            VIDEO => Ok(Some(self.videos.payload(&self.root))),
+            VIDEO => Ok(Some(self.media.videos.payload(&self.root))),
             _ => Ok(None),
         }
     }
@@ -905,14 +891,16 @@ impl Workspace {
                 .ok_or("missing retired application")?;
             runtime.close(retired.target)?;
             match idx {
-                IMAGES => self.images = ImagesState::default(),
-                BOOKS => self.books = BooksState::default(),
-                VIDEO => self.videos = VideosState::default(),
+                IMAGES => self.media.images = ImagesState::default(),
+                BOOKS => self.media.books = BooksState::default(),
+                VIDEO => self.media.videos = VideosState::default(),
                 _ => {}
             }
             if self.active == idx {
                 self.active = READER;
             }
+        }
+        if role.is_some_and(|idx| !self.apps.contains_key(&idx)) {
             self.status = if result.is_ok() {
                 format!("Uninstalled {app}")
             } else {
@@ -927,20 +915,21 @@ impl Workspace {
         let current_skin = self.skin();
         let mut unavailable = Vec::new();
         let mut disabled = Vec::new();
+        let mut failed = Vec::new();
         for idx in [IMAGES, BOOKS, VIDEO] {
             if !self.apps.contains_key(&idx) {
                 let role = APPS[idx];
-                let status = self.core.install_status(role).map_err(|e| e.to_string())?;
-                if status.is_some_and(|s| s.installed) {
-                    disabled.push(role);
-                } else {
-                    unavailable.push(role);
+                match self.core.install_status(role) {
+                    Ok(Some(status)) if !status.installed => unavailable.push(role),
+                    Ok(Some(status)) if !status.enabled => disabled.push(role),
+                    _ => failed.push(role),
                 }
             }
         }
         let shell_state = json!({
             "unavailable": unavailable,
             "disabled": disabled,
+            "failed": failed,
             "selected": SELECTED[self.active],
             "rail": current_skin == Skin::rows(),
             "skin": current_skin.as_str(),
@@ -1059,9 +1048,9 @@ impl Workspace {
                 if let Some(message) = feedback {
                     match owner {
                         HOME => self.home.status = message.into(),
-                        IMAGES => self.images.status = message.into(),
-                        BOOKS => self.books.status = message.into(),
-                        VIDEO => self.videos.status = message.into(),
+                        IMAGES => self.media.images.status = message.into(),
+                        BOOKS => self.media.books.status = message.into(),
+                        VIDEO => self.media.videos.status = message.into(),
                         _ => {}
                     }
                     self.status = message.into();
@@ -1198,8 +1187,15 @@ impl Workspace {
                 };
                 self.switch_skin_with_probe(runtime, target_skin)?;
             }
-            (SHELL, InstallBundled { app }) => self.restore_optional(runtime, &app, false)?,
-            (SHELL, EnableBundled { app }) => self.restore_optional(runtime, &app, true)?,
+            (SHELL, InstallBundled { app }) => {
+                self.restore_optional(runtime, &app, Restore::Install)?
+            }
+            (SHELL, EnableBundled { app }) => {
+                self.restore_optional(runtime, &app, Restore::Enable)?
+            }
+            (SHELL, RetryBundled { app }) => {
+                self.restore_optional(runtime, &app, Restore::Retry)?
+            }
             (SHELL, nav @ (Reader | Board | Files | Home | Images | Books | Video)) => {
                 if self.picker.is_some() {
                     self.cancel();
@@ -1378,124 +1374,126 @@ impl Workspace {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 let cache = self.core.app_cache_dir("images")?;
                 let root = self.root.clone();
-                self.images.import(&business, &cache, &root, &path)?;
-                self.status = format!("Images · {}", self.images.status);
+                self.media.images.import(&business, &cache, &root, &path)?;
+                self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesSelect { id }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                self.images.select(&business, &id)?;
-                self.status = format!("Images · {}", self.images.status);
+                self.media.images.select(&business, &id)?;
+                self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesEdit { id, edit }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 let cache = self.core.app_cache_dir("images")?;
-                self.images.edit(&business, &cache, &id, &edit)?;
-                self.status = format!("Images · {}", self.images.status);
+                self.media.images.edit(&business, &cache, &id, &edit)?;
+                self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesTag { id, tag }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                self.images.tag(&business, &id, &tag)?;
-                self.status = format!("Images · {}", self.images.status);
+                self.media.images.tag(&business, &id, &tag)?;
+                self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesExport { id }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                self.images.export(&self.core, &business, &id)?;
-                self.status = format!("Images · {}", self.images.status);
+                self.media.images.export(&self.core, &business, &id)?;
+                self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesRemove { id }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                self.images.remove(&business, &id)?;
-                self.status = format!("Images · {}", self.images.status);
+                self.media.images.remove(&business, &id)?;
+                self.status = format!("Images · {}", self.media.images.status);
             }
             (BOOKS, BooksImport { path }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 let root = self.root.clone();
-                self.books.import(&business, &root, &path)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.import(&business, &root, &path)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksSelect { id }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.books.select(&business, &id)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.select(&business, &id)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksPage { delta }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.books.page(&business, delta)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.page(&business, delta)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksBookmark) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.books.bookmark(&business)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.bookmark(&business)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksExcerpt) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.books.excerpt(&business)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.excerpt(&business)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksExport { index }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.books.export(&self.core, &business, index)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.export(&self.core, &business, index)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksRemove { id }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.books.remove(&business, &id)?;
-                self.status = format!("Books · {}", self.books.status);
+                self.media.books.remove(&business, &id)?;
+                self.status = format!("Books · {}", self.media.books.status);
             }
             (VIDEO, VideoImport { path }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
-                self.videos.import(&business, &root, &path)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.import(&business, &root, &path)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoSelect { id }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
-                self.videos.select(&business, &id)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.select(&business, &id)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoPlay) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
-                self.videos.play(&business, &root)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.play(&business, &root)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoPause) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
-                self.videos.pause(&business, &root)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.pause(&business, &root)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoSeek { position }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
-                self.videos.seek(&business, &root, position)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.seek(&business, &root, position)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoNext) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
-                self.videos.step(&business, 1)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.step(&business, 1)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoPrevious) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
-                self.videos.step(&business, -1)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.step(&business, -1)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoSubtitleFile { path }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
-                self.videos.subtitle_file(&business, &self.root, &path)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media
+                    .videos
+                    .subtitle_file(&business, &self.root, &path)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoSubtitle { text }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
-                self.videos.subtitle(&business, &text)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.subtitle(&business, &text)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoRemove { id }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
-                self.videos.remove(&business, &id)?;
-                self.status = format!("Video · {}", self.videos.status);
+                self.media.videos.remove(&business, &id)?;
+                self.status = format!("Video · {}", self.media.videos.status);
             }
             (FILES, CleanupCaches) if !self.saving() => {
                 let receipt = self.core.cleanup_storage(CleanupScope::AllCaches)?;
@@ -1528,11 +1526,11 @@ impl Workspace {
     }
 
     fn poll_video(&mut self) -> bool {
-        if !self.videos.has_player() {
+        if !self.media.videos.has_player() {
             return false;
         }
         if self.active != VIDEO {
-            self.videos.stop();
+            self.media.videos.stop();
             return false;
         }
         let result = self
@@ -1540,17 +1538,18 @@ impl Workspace {
             .get(&VIDEO)
             .ok_or_else(|| "video unavailable".to_string())
             .and_then(|app| self.core.data_dir(&app.subject))
-            .and_then(|dir| self.videos.poll(&dir));
+            .and_then(|dir| self.media.videos.poll(&dir));
         match result {
             Ok(false) => false,
             Ok(true) => {
-                self.status = format!("Video · {}", self.videos.status);
+                self.status = format!("Video · {}", self.media.videos.status);
                 true
             }
             Err(_) => {
-                self.videos.stop();
-                self.videos.status = "Playback stopped. Check file access and free space.".into();
-                self.status = self.videos.status.clone();
+                self.media.videos.stop();
+                self.media.videos.status =
+                    "Playback stopped. Check file access and free space.".into();
+                self.status = self.media.videos.status.clone();
                 true
             }
         }

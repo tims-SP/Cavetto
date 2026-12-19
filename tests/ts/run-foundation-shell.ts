@@ -58,6 +58,9 @@ function verify(shell: "shell" | "shell-deck") {
   click("images", { action: "install_bundled", app: "images" });
   click("video", { action: "install_bundled", app: "video" });
   click("books", { action: "enable_bundled", app: "books" });
+  load("reader", { failed: ["video"] });
+  assert.ok(operations.some(op => op[0] === "text" && op[2] === "Retry Video"));
+  click("video", { action: "retry_bundled", app: "video" });
 
   const deck = shell === "shell-deck";
   const width = deck ? 18 : 34;

@@ -19,11 +19,37 @@ pub(super) struct Mounted {
 
 pub(super) type Applications = BTreeMap<usize, Mounted>;
 
+#[derive(Default)]
+pub(super) struct MediaState {
+    pub(super) images: ImagesState,
+    pub(super) books: BooksState,
+    pub(super) videos: VideosState,
+}
+
+impl MediaState {
+    fn load(&mut self, index: usize, dir: &std::path::Path) -> Result<(), String> {
+        match index {
+            IMAGES => self.images = ImagesState::load(dir)?,
+            BOOKS => self.books = BooksState::load(dir)?,
+            VIDEO => self.videos = VideosState::load(dir)?,
+            _ => return Err("not an optional application".into()),
+        }
+        Ok(())
+    }
+}
+
+pub(super) enum Restore {
+    Install,
+    Enable,
+    Retry,
+}
+
 pub(super) struct Staged {
     pub(super) targets: BTreeMap<usize, Target>,
     pub(super) bundles: BTreeMap<String, Bundle>,
     pub(super) articles: Vec<Article>,
-    pub(super) shell: &'static str,
+    pub(super) media: MediaState,
+    shell: &'static str,
     skin: Skin,
 }
 
@@ -52,6 +78,7 @@ impl Staged {
             bundles: skins,
             articles,
             shell: "shell",
+            media: MediaState::default(),
             skin,
         };
         let prepared = (|| {
@@ -138,16 +165,29 @@ impl Staged {
     pub(super) fn mount(
         &mut self,
         core: &mut Core,
-        runtime: &Runtime,
+        runtime: &mut Runtime,
     ) -> Result<(Applications, Vec<ResourceRef>), String> {
         let mut apps = Applications::new();
-        for (&index, &target) in &self.targets {
+        for (index, target) in self.targets.clone() {
             let role = if index == SHELL {
                 self.shell
             } else {
                 APPS[index]
             };
             let subject = activate_core_app(core, role)?;
+            if index >= IMAGES
+                && core
+                    .data_dir(&subject)
+                    .and_then(|dir| self.media.load(index, &dir))
+                    .is_err()
+            {
+                // Never replace unreadable provider data with an empty index.
+                // Release only this provider. The shell can retry its load.
+                core.close(role);
+                self.targets.remove(&index);
+                runtime.close(target)?;
+                continue;
+            }
             let scene = runtime.scene(target)?.clone();
             let mount = if index == SHELL {
                 core.presentation()
@@ -208,7 +248,7 @@ impl Workspace {
         &mut self,
         runtime: &mut Runtime,
         app: &str,
-        enable: bool,
+        mode: Restore,
     ) -> Result<(), String> {
         let index = APPS
             .iter()
@@ -220,11 +260,12 @@ impl Workspace {
             .install_status(app)
             .map_err(|e| e.to_string())?
             .ok_or("missing installation record")?;
-        if self.apps.contains_key(&index)
-            || before.enabled
-            || before.installed != enable
-            || before.publisher != "cavetto"
-        {
+        let eligible = match mode {
+            Restore::Install => !before.installed,
+            Restore::Enable => before.installed && !before.enabled,
+            Restore::Retry => before.enabled,
+        };
+        if self.apps.contains_key(&index) || !eligible || before.publisher != "cavetto" {
             return Err("application is not eligible for that operation".into());
         }
         let bundle = self
@@ -233,12 +274,14 @@ impl Workspace {
             .cloned()
             .ok_or("missing bundled application")?;
         self.stop_playback()?;
-        if enable {
-            self.core
-                .set_app_enabled(app, true)
-                .map_err(|e| e.to_string())?;
-        } else {
-            install_bundled(&mut self.core, app)?;
+        match mode {
+            Restore::Enable => {
+                self.core
+                    .set_app_enabled(app, true)
+                    .map_err(|e| e.to_string())?;
+            }
+            Restore::Install => install_bundled(&mut self.core, app)?,
+            Restore::Retry => {}
         }
         let mut candidate = None;
         let restored = (|| -> Result<Mounted, String> {
@@ -250,12 +293,7 @@ impl Workspace {
                     .presentation()
                     .mount(&subject, runtime.scene(target)?.clone(), true)?;
             let dir = self.core.data_dir(&subject)?;
-            match index {
-                IMAGES => self.images = ImagesState::load(&dir)?,
-                BOOKS => self.books = BooksState::load(&dir)?,
-                VIDEO => self.videos = VideosState::load(&dir)?,
-                _ => return Err("not an optional application".into()),
-            }
+            self.media.load(index, &dir)?;
             Ok(Mounted {
                 target,
                 subject,
@@ -269,30 +307,34 @@ impl Workspace {
                     self.cancel();
                 }
                 self.active = index;
-                self.status = if enable {
-                    format!("Enabled {app}")
-                } else {
-                    format!("Installed {app}")
+                self.status = match mode {
+                    Restore::Enable => format!("Enabled {app}"),
+                    Restore::Install => format!("Installed {app}"),
+                    Restore::Retry => format!("Opened {app}"),
                 };
             }
-            Err(_) => {
+            Err(error) => {
+                self.core.close(app);
                 if let Some(target) = candidate {
                     runtime.close(target)?;
                 }
-                self.core.close(app);
-                if enable {
-                    self.core
-                        .set_app_enabled(app, false)
-                        .map_err(|e| e.to_string())?;
-                } else {
-                    let level = if before.sandbox_retained {
-                        UninstallLevel::RetainAppData
-                    } else {
-                        UninstallLevel::DeleteAppData
-                    };
-                    self.core.uninstall_tiered(app, level)?;
+                match mode {
+                    Restore::Enable => {
+                        self.core
+                            .set_app_enabled(app, false)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Restore::Install => {
+                        let level = if before.sandbox_retained {
+                            UninstallLevel::RetainAppData
+                        } else {
+                            UninstallLevel::DeleteAppData
+                        };
+                        self.core.uninstall_tiered(app, level)?;
+                    }
+                    Restore::Retry => {}
                 }
-                self.status = format!("Could not start {app}. Previous selection restored.");
+                return Err(error);
             }
         }
         Ok(())

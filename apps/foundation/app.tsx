@@ -60,12 +60,12 @@ export function Action(props: {
   );
 }
 
-
 export interface ShellNavigation {
   selected: string;
   status?: string;
   unavailable?: readonly string[];
   disabled?: readonly string[];
+  failed?: readonly string[];
 }
 
 export interface DestinationProps {
@@ -79,12 +79,14 @@ export function DestinationAction(props: DestinationProps) {
   const operation = () => {
     if (props.state.unavailable?.includes(props.name)) return "install_bundled";
     if (props.state.disabled?.includes(props.name)) return "enable_bundled";
+    if (props.state.failed?.includes(props.name)) return "retry_bundled";
     return undefined;
   };
   const label = () => {
     switch (operation()) {
       case "install_bundled": return `Install ${props.label}`;
       case "enable_bundled": return `Enable ${props.label}`;
+      case "retry_bundled": return `Retry ${props.label}`;
       default: return props.label;
     }
   };
