@@ -1,0 +1,61 @@
+# Rune 迁移后的 Linux 实测，2026-12-19 UTC
+
+## 结果适用范围
+
+本轮在 `refactor/rune-desktop` 开发期间分批采集。以每个案例记录的 ELF 和应用包摘要为准。早期成功样本不能为更晚的构建、发布包或其他平台背书。后续待办在 [交付队列](../product/feature-catalog.md) 维护。
+
+- Debian 13 x86_64，Rust 1.100.1，Cargo 锁定 Rune `dbc123fea7ed079d32b496bfdcfea5623bf8735a`，无本地 Zed 依赖。开发机 4 个逻辑 CPU 配额，多个构建任务并行。本记录不设速度基线。
+- 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
+- [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
+
+## 工作台和文件
+
+21:46 起在源码目录外运行调试构建的 `cavetto --data-dir "$profile"`，配置目录含中文及空格。使用 Rune 默认渲染选择，环境提供 Mesa 软件适配器。ELF SHA-256 为 `d1720f262e3b353ea4939aaaa79fc77b17e58522d3888cb5bf5248d92b03744b`。
+
+1. 从[首页](rune-linux-2026-12-19/first-loaded.png)打开阅读器，选中内置文章并加入暂存板。
+2. 在暂存板实际点击另存和 Archive，确认[导出结果](rune-linux-2026-12-19/first-archive.png)。得到 193 字节的 `Archive/article-568220dc3deb9ba8.txt`，SHA-256 为 `568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b`。
+3. Alt+F4 后进程返回 0。在同一配置下[重新打开](rune-linux-2026-12-19/first-restart.png)，暂存条目仍在，文件页可见导出结果，文件摘要复核一致。再次正常关窗。该批次早于 `orderly_exit`，资源析构与发布包退出另验。
+
+后续独立复验使用 `tools/e2e/run-linux-reading.py`。原生开发宿主 `e82df489a23e404ba6a89f0ba87bf6753e7d49431e38ee92c768f415fd425a98` 加 Release JS 和 SpiderMonkey C153.9.0。修复 Rune 默认最小宽度将 320 点扩至 420 点的问题后，带窗口管理器的客户区实际为 320×568。18 步点击、两次标题检索、侧栏与双窗切换通过，见[窄屏结果](rune-linux-2026-12-19/board-320.png)。
+
+## 独立签名应用的安装、更新和回退
+
+22:03 至 22:16 在另一个用户数据目录运行正式入口的 Debug 构建，选择 CPU 路径，禁用 Vulkan 驱动。ELF SHA-256 为 `254f4136e95f428b24652429a7d71cf5bc0a2947b24283996ce2017d89f41c6b`。使用 Node 24.24.0、打包 SDK、独立目录与一次性测试密钥，应用名 Field Journal，ID 为 `org.example.logbook`。仅声明 `storage.app`。
+
+| 样本 | SHA-256 |
+| --- | --- |
+| SDK tgz | `d70c36624e268057c1de14b931f89251f501503f06c6b816ed0411589fc595b6` |
+| 发布者公钥 | `18e34c1fd5f0dbe3a8c98e3761e164636166595d9729e115430c86bb3d31709a` |
+| 签名包 v1 | `2b5924e063a3d8106fff8d33ea4a906ed54f201afcea8266f6940f593135cf22` |
+| 签名包 v2 | `3d524d4cc0b3d6046855957d77dec78e433c813b81eaa4f3eba08b629941be49` |
+
+测试从空目录执行以下流程。将 `SDK` 指向开发工具包中的 tgz，`profile` 指向独立可写的测试配置。实际使用的命令文件均为绝对路径。这里假设工具已加入 PATH。重跑将生成全新的密钥和对应的不同签名包。
+
+```bash
+umask 077
+cavetto-dev package keygen --secret local-test.pk8 --public publisher.pub
+npm exec --yes --package="$SDK" -- cavetto-app init logbook --sdk="$SDK" \
+  --id=org.example.logbook --name="Field Journal"
+(cd logbook && npm install --no-audit --no-fund && npm run typecheck && npm run build)
+cavetto-dev package pack --dist logbook/dist --secret local-test.pk8 --out "Field Journal 1.cavetto"
+cavetto-dev package verify --package "Field Journal 1.cavetto" --public publisher.pub
+cavetto --data-dir "$profile" --install "Field Journal 1.cavetto" --publisher-key publisher.pub
+```
+
+- 在原生管理窗口核对公钥指纹后点击信任、安装、打开。键入并[保存一条笔记](rune-linux-2026-12-19/journal-saved1.png)，关窗后用 `cavetto-dev package status --data-dir "$profile" --id org.example.logbook` 确认首次启动已通过。
+- 在独立项目中将 `cavetto.json` 版本改为 2，修改卡片描述，用 UI Kit Label 显示字符数和空白分隔的词数。保留同一存储键。再次类型检查、构建、打包、验签，对两个版本逐一比对 pack 与 verify 返回值。使用相同公钥审查[更新请求](rune-linux-2026-12-19/manager-v2-check.png)。保留原图以记录待修的授权说明和按钮间距。
+- 经窗口确认更新后首次打开，显示 [Restored、21 个字符和 4 个词](rune-linux-2026-12-19/journal-restored2.png)。追加 “ plus 9” 后立即点击一次，第一次观察仍显示 Unsaved changes。待界面稳定后再次点击，显示 [Saved、28 个字符和 6 个词](rune-linux-2026-12-19/journal-saved2-2.png)。输入时序需要继续回归。
+- 关闭子窗口，在管理页选择回退、确认并重新启动。[v1 显示上一步保存的完整文本](rune-linux-2026-12-19/journal-rollback.png)。[CLI 只读状态](rune-linux-2026-12-19/manager-rolledback.json) 的运行版本为 1，最高版本为 2，公钥和 v1 摘要仍匹配。管理窗口两轮退出码均为 0。
+
+本次从命令行传入两个待选文件，信任与修改由原生窗口确认。系统文件选择、远端发布与另一用户下载、卸载失败恢复以及新宿主构建均需独立测试。截图版本对私有存储的说明有误。声明 `storage.app` 且未被拒绝时，应用启动即可使用自己的私有存储。
+
+## 关联回归
+
+- 同轮 `npm run ci` 通过，含全应用构建、协议、Node、TypeScript、SDK 归档和独立安装检查。SDK 测试内的存储替身只覆盖开发工具契约。
+- Cargo 库测试中开发宿主 22 项、Foundation 42 项、Rune 渲染 30 项通过。Foundation 的 mpv 用例按原条件单独重跑。测试 ELF `8f004e27e0e166d5b2ff66da7e2b7949988755d7dad8b42fcc39482230ec3e9b` 在独立 Xvfb、mpv 0.40.0 和本地 8 秒素材下通过字幕、暂停、恢复进度和回收进程验证。
+- 旧确认页可能跨同版本重装删除新数据。Core 的 `install_status` 3 项和 `signed_apps` 18 项通过，包含二次卸载保留数据、旧记录拒绝、新版本试运行隔离和签名检查。确认窗口本身在后续构建另验。
+
+## 后续独立回归
+
+- 使用 `tools/e2e/run-native-project.py --offline --ime` 对独立 SDK 项目做[三次启动与重载检查](rune-linux-2026-12-19/native-project.json)。开发宿主 e82df489、SDK d70c3662 在 Xvfb 和 Fcitx5 下通过中文拼音、取消组合、剪贴板、选择和[键盘保存](rune-linux-2026-12-19/saved.png)，构建错误被拒绝，恢复后多行滚动保持原值。1.5 倍缩放[重启](rune-linux-2026-12-19/restart.png)恢复文本。独立草稿场景验证菜单键盘和模态框焦点。其他 SDK 构建的首次输入故障仍需定位，不能用这组对照消除。
+- 96a753d 的管理器与正式参数测试共 8 项通过。宿主借助 Core 公共接口重装同版本并多次卸载保留数据，确认旧请求失败且新数据仍可读，再验证重新授权的清除操作生效。还测试了替换文件读取失败、刷新时租约冲突和连续点击。签名包与 GUI 验收另行记录。

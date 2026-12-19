@@ -1,0 +1,156 @@
+{
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "ime": "fcitx5-pinyin",
+  "target": "native",
+  "events": [
+    {
+      "event": "created",
+      "release_sha256": "f727ab1337969999ce4aa4cf51be54965b6010d3e586d9c9284eff8cf07b763f"
+    },
+    {
+      "event": "started",
+      "stage": "opening",
+      "scale": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 33.35,
+      "bundle_sha256": "ff384d8273577630432b80f963a49c76a9b7d1c04d4951a951f90fb60bfe9167"
+    },
+    {
+      "event": "source",
+      "id": "note-input",
+      "revision": "rev-ff384d827357",
+      "file": "../src/main.tsx",
+      "line": 29
+    },
+    {
+      "event": "source",
+      "id": "save-note",
+      "revision": "rev-ff384d827357",
+      "file": "../src/main.tsx",
+      "line": 31
+    },
+    {
+      "event": "composed",
+      "language": "zh-CN",
+      "cancelled_second_preedit": true
+    },
+    {
+      "event": "field-contrast",
+      "placeholder": 6.72,
+      "text": 11.81
+    },
+    {
+      "event": "saved",
+      "keyboard": true,
+      "selection": true,
+      "clipboard": true,
+      "grapheme_delete": true,
+      "text": "Lease renewal 2057 · 上海 你好"
+    },
+    {
+      "event": "build-rejected"
+    },
+    {
+      "event": "source",
+      "id": "note-input",
+      "revision": "rev-603eafff0c6f",
+      "file": "../src/main.tsx",
+      "line": 30
+    },
+    {
+      "event": "reloaded",
+      "multiline": true
+    },
+    {
+      "event": "scrolled",
+      "first_line": "first",
+      "last_line": "third",
+      "saved_value_unchanged": true
+    },
+    {
+      "event": "closed",
+      "stage": "opening"
+    },
+    {
+      "event": "started",
+      "stage": "restart",
+      "scale": 1.5,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 23.27,
+      "bundle_sha256": "603eafff0c6ff27ccdf7b779d52f83fde477094336f7629fc2d849c61445d26b"
+    },
+    {
+      "event": "source",
+      "id": "note-input",
+      "revision": "rev-603eafff0c6f",
+      "file": "../src/main.tsx",
+      "line": 30
+    },
+    {
+      "event": "source",
+      "id": "save-note",
+      "revision": "rev-603eafff0c6f",
+      "file": "../src/main.tsx",
+      "line": 32
+    },
+    {
+      "event": "high-dpi",
+      "scale": 1.5,
+      "saved": true,
+      "restored_multiline": true
+    },
+    {
+      "event": "closed",
+      "stage": "restart"
+    },
+    {
+      "event": "started",
+      "stage": "draft",
+      "scale": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 22.45,
+      "bundle_sha256": "71f0cba6f240f2c1618b373c78570fc98884a4084b9e8900b6bccf02d98f3ef6"
+    },
+    {
+      "event": "source",
+      "id": "draft",
+      "revision": "rev-71f0cba6f240",
+      "file": "../src/main.tsx",
+      "line": 16
+    },
+    {
+      "event": "source",
+      "id": "clear",
+      "revision": "rev-71f0cba6f240",
+      "file": "../src/main.tsx",
+      "line": 25
+    },
+    {
+      "event": "draft-controls",
+      "readonly_copy": true,
+      "menu_keyboard": true,
+      "modal_focus_cycle": true,
+      "outside_ignored": true,
+      "explicit_confirmation": true
+    },
+    {
+      "event": "closed",
+      "stage": "draft"
+    },
+    {
+      "event": "passed"
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev-host": "e82df489a23e404ba6a89f0ba87bf6753e7d49431e38ee92c768f415fd425a98",
+    "bin/cavetto-dev": "3ef01d973ff2ddb447a415330157f998c880e8977bab4cc61f6a68fb3f570731",
+    "cavetto-sdk-0.1.0.tgz": "d70c36624e268057c1de14b931f89251f501503f06c6b816ed0411589fc595b6"
+  }
+}
