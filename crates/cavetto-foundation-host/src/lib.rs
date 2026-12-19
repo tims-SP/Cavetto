@@ -111,6 +111,19 @@ impl Sources {
         extra_skins: Vec<(&str, &str, String)>,
         feed: &Path,
     ) -> Result<Self, String> {
+        Self::bundled_release(packages, extra_skins, Some(feed))
+    }
+
+    /// Assemble trusted release sources and optional skins without reopening
+    /// mutable script files. With no user feed, use the bundled welcome feed.
+    ///
+    /// # Errors
+    /// Rejects missing roles, invalid release manifests, or unreadable feeds.
+    pub fn bundled_release(
+        packages: Vec<(&str, String)>,
+        extra_skins: Vec<(&str, &str, String)>,
+        feed: Option<&Path>,
+    ) -> Result<Self, String> {
         if packages.len() != APPS.len() {
             return Err("incomplete installed application set".into());
         }
@@ -133,7 +146,10 @@ impl Sources {
         Ok(Self {
             bundles,
             skins,
-            articles: storage::read_feed(feed)?,
+            articles: match feed {
+                Some(path) => storage::read_feed(path)?,
+                None => storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
+            },
         })
     }
 

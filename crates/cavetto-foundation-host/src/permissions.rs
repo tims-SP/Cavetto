@@ -4,6 +4,31 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
+#[test]
+fn bundled_release_validates_roles_and_uses_the_embedded_welcome_feed() {
+    let source = "void 0";
+    let packages = || {
+        APPS.into_iter()
+            .map(|role| {
+                let manifest = json!({
+                    "artifact_id": format!("{role}:release"),
+                    "artifact_digest": sha256_hex(source.as_bytes()),
+                });
+                (source, manifest.to_string())
+            })
+            .collect::<Vec<_>>()
+    };
+    let release = Sources::bundled_release(packages(), vec![], None).unwrap();
+    let welcome = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap();
+    assert_eq!(release.articles[0].id, welcome[0].id);
+    let mut swapped = packages();
+    swapped.swap(BOARD, FILES);
+    assert!(Sources::bundled_release(swapped, vec![], None).is_err());
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("missing.xml");
+    assert!(Sources::installed_with_skins(packages(), vec![], &missing).is_err());
+}
+
 // Test providers run inside the normal SpiderMonkey workers. Every provider
 // deliberately reuses local button 2. A click forwards its value as a request,
 // so both legitimate and disallowed requests cross the normal drain boundary.
