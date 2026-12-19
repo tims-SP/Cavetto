@@ -1,7 +1,9 @@
 //! FIFO admission for one JS owner. The receiver sleeps on an empty
 //! channel. No JS, timer, observer call or capacity wait runs under this lock.
+mod delivery;
 use crate::JsCmd;
 use cavetto_scene_mutation::contract::HostEvent;
+use delivery::{cancel, native_input};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -19,6 +21,8 @@ struct State {
     peak: usize,
     replaced: u64,
     rejected: u64,
+    native_pending: usize,
+    cancelled: u64,
     last_wait_us: u64,
     max_wait_us: u64,
 }
@@ -73,13 +77,13 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
     let (
         JsCmd::DispatchEvents {
             generation: g,
-            native: first_native,
+            native: true,
             events: a,
             reply: None,
         },
         JsCmd::DispatchEvents {
             generation: h,
-            native: second_native,
+            native: true,
             events: b,
             reply: None,
         },
@@ -88,7 +92,6 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
         return false;
     };
     g == h
-        && first_native == second_native
         && !a.is_empty()
         && a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
@@ -99,6 +102,8 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
                 && a.window_id == b.window_id
                 && a.scene_revision == b.scene_revision
                 && a.target_node_id == b.target_node_id
+                && a.origin_node_id == b.origin_node_id
+                && a.modifiers == b.modifiers
                 && a.public_id == b.public_id
         })
 }
@@ -106,9 +111,24 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
 impl JsQueue {
     pub fn send(&self, command: JsCmd) -> Result<(), String> {
         let mut state = self.state.lock();
-        if state.closed {
+        let native = native_input(&command);
+        let rejection = if state.closed {
+            Some("JS worker unavailable")
+        } else if state.pending.len() >= REQUEST_LIMIT
+            && !native
+            // A notification paired with an existing attachment must be
+            // able to clear the dashboard even after control admission stops.
+            && !matches!(&command, JsCmd::ControlAttached(false))
+        {
+            Some("JS_QUEUE_OVERLOADED: command not admitted to the JS owner")
+        } else {
+            None
+        };
+        if let Some(reason) = rejection {
             state.rejected += 1;
-            return Err("JS worker unavailable".into());
+            drop(state);
+            cancel(command, reason);
+            return Err(reason.into());
         }
         let now = Instant::now();
         if let Some(tail) = state.pending.back_mut() {
@@ -120,15 +140,15 @@ impl JsQueue {
                 return Ok(());
             }
         }
-        if state.pending.len() >= REQUEST_LIMIT && !matches!(command, JsCmd::DispatchEvents { .. } | JsCmd::NativeEdit { .. })
-        {
-            state.rejected += 1;
-            return Err("JS_QUEUE_OVERLOADED: command rejected before execution".into());
-        }
         // Exactly one signal per FIFO slot, never one per replaced observation.
-        self.ready
-            .send(Signal::Command)
-            .map_err(|_| "JS worker unavailable".to_string())?;
+        if self.ready.send(Signal::Command).is_err() {
+            state.rejected += 1;
+            drop(state);
+            let reason = "JS worker unavailable";
+            cancel(command, reason);
+            return Err(reason.into());
+        }
+        state.native_pending += usize::from(native);
         state.pending.push_back((now, command));
         state.peak = state.peak.max(state.pending.len());
         Ok(())
@@ -150,6 +170,8 @@ impl JsQueue {
             "pending":state.pending.len(),
             "oldest_us":state.pending.front().map(|(t,_)| t.elapsed().as_micros() as u64),
             "peak":state.peak,
+            "native_pending":state.native_pending,
+            "cancelled":state.cancelled,
             "request_limit":REQUEST_LIMIT,
             "coalesced_observations":state.replaced,
             "rejected":state.rejected,
@@ -181,6 +203,7 @@ impl Commands {
             .pending
             .pop_front()
             .expect("one command per ready signal");
+        state.native_pending -= usize::from(native_input(&command));
         state.last_wait_us = queued.elapsed().as_micros() as u64;
         state.max_wait_us = state.max_wait_us.max(state.last_wait_us);
         command
@@ -192,8 +215,12 @@ impl Drop for Commands {
         let mut state = self.state.lock();
         state.closed = true;
         let pending = std::mem::take(&mut state.pending);
+        state.cancelled += pending.len() as u64;
+        state.native_pending = 0;
         drop(state);
-        drop(pending);
+        for (_, command) in pending {
+            cancel(command, "JS_QUEUE_CANCELLED: owner closed before execution");
+        }
     }
 }
 
@@ -201,6 +228,110 @@ impl Drop for Commands {
 mod tests {
     use super::*;
     use cavetto_scene_mutation::contract::EventPhase;
+
+    #[test]
+    fn delegated_motion_is_coalesced_only_for_the_same_bubbling_origin() {
+        let (queue, receiver) = channel();
+        for (seq, origin) in [(1, 9), (2, 10), (3, 10), (4, 9)] {
+            let mut command = drag("move", seq, 1, 7);
+            if let JsCmd::DispatchEvents { events, .. } = &mut command {
+                events[0].origin_node_id = Some(origin);
+                events[0].phase = EventPhase::Bubble;
+            }
+            queue.send(command).unwrap();
+        }
+        assert_eq!(queue.telemetry()["coalesced_observations"], 1);
+        for (seq, origin) in [(1, 9), (3, 10), (4, 9)] {
+            let JsCmd::DispatchEvents { events, .. } = receiver.recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(events[0].sequence, seq);
+            assert_eq!(events[0].origin_node_id, Some(origin));
+        }
+    }
+
+    #[test]
+    fn overload_rejects_rpc_and_replay_but_keeps_native_edits_and_release() {
+        let (queue, receiver) = channel();
+        for _ in 0..REQUEST_LIMIT {
+            queue
+                .send(JsCmd::StorageUsage {
+                    reply: mpsc::channel().0,
+                })
+                .unwrap();
+        }
+        let (reply, result) = mpsc::channel();
+        for ack in [Some(reply), None] {
+            let rejected = queue
+                .send(JsCmd::DispatchEvents {
+                    native: false,
+                    events: vec![],
+                    generation: 1,
+                    reply: ack,
+                })
+                .unwrap_err();
+            assert!(rejected.starts_with("JS_QUEUE_OVERLOADED"));
+        }
+        assert!(result
+            .try_recv()
+            .unwrap()
+            .unwrap_err()
+            .starts_with("JS_QUEUE_OVERLOADED"));
+        for text in ["你", "你好"] {
+            let JsCmd::DispatchEvents { mut events, .. } = drag("move", 1, 1, 1) else {
+                panic!()
+            };
+            events[0].event_type = "input".into();
+            events[0].text = Some(text.into());
+            queue
+                .send(JsCmd::NativeEdit {
+                    generation: 1,
+                    origin: Default::default(),
+                    events,
+                })
+                .unwrap();
+        }
+        queue.send(drag("end", 2, 1, 1)).unwrap();
+        queue.send(JsCmd::ControlAttached(false)).unwrap();
+        assert_eq!(queue.telemetry()["native_pending"], 3);
+        for _ in 0..REQUEST_LIMIT {
+            assert!(matches!(
+                receiver.recv().unwrap(),
+                JsCmd::StorageUsage { .. }
+            ));
+        }
+        for text in ["你", "你好"] {
+            let JsCmd::NativeEdit { events, .. } = receiver.recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(events[0].text.as_deref(), Some(text));
+        }
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            JsCmd::DispatchEvents { .. }
+        ));
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            JsCmd::ControlAttached(false)
+        ));
+        assert_eq!(queue.telemetry()["native_pending"], 0);
+    }
+
+    #[test]
+    fn a_retiring_owner_cancels_unstarted_replies_outside_the_queue_lock() {
+        let (queue, receiver) = channel();
+        let (reply, result) = mpsc::channel();
+        queue.send(JsCmd::StorageUsage { reply }).unwrap();
+        queue.send(drag("start", 5, 1, 1)).unwrap();
+        drop(receiver);
+        assert!(result
+            .try_recv()
+            .unwrap()
+            .unwrap_err()
+            .starts_with("JS_QUEUE_CANCELLED"));
+        assert_eq!(queue.telemetry()["cancelled"], 2);
+        assert_eq!(queue.telemetry()["native_pending"], 0);
+    }
 
     fn drag(phase: &str, epoch: u64, generation: u64, target: u64) -> JsCmd {
         JsCmd::DispatchEvents {
