@@ -300,6 +300,7 @@ enum Action {
     VideoSubtitle {
         text: String,
     },
+    VideoSubtitleClear,
     VideoRemove {
         id: String,
     },
@@ -353,6 +354,7 @@ impl Action {
                 | VideoSeek { .. }
                 | VideoNext
                 | VideoPrevious
+                | VideoSubtitleClear
                 | VideoRemove { .. },
             ) => Some("Cannot update this video. Check the selection and file access."),
             _ => None,
@@ -1521,6 +1523,11 @@ impl Workspace {
             (VIDEO, VideoSubtitle { text }) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 self.media.videos.subtitle(&business, &text)?;
+                self.status = format!("Video · {}", self.media.videos.status);
+            }
+            (VIDEO, VideoSubtitleClear) => {
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
+                self.media.videos.clear_subtitle(&business)?;
                 self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoRemove { id }) => {

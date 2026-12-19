@@ -901,6 +901,15 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
         json!({"action":"video_subtitle_file","path":"../captions.srt"}),
     )
     .expect_err("subtitle must be in the authorized library");
+    assert_eq!(app.media.videos.payload(&root)["subtitle_loaded"], true);
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle_clear"}),
+    )?;
+    assert_eq!(app.media.videos.payload(&root)["subtitle_loaded"], false);
+    assert!(root.join("captions.srt").is_file());
     send(
         &mut app,
         &mut core,

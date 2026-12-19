@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const CAPTION_TRACK: &str = "Cavetto subtitles";
+
 pub(super) struct Playback {
     player: Player,
     started: Instant,
@@ -18,11 +20,16 @@ pub(super) struct Playback {
     next_position: Instant,
     last_checkpoint: Instant,
     captions_pending: bool,
+    awaiting_frame: bool,
 }
 
 impl VideosState {
     pub fn has_player(&self) -> bool {
         self.session.is_some()
+    }
+
+    pub(super) fn opening(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.awaiting_frame)
     }
 
     pub fn stop(&mut self) {
@@ -91,6 +98,7 @@ impl VideosState {
                 next_position: now,
                 last_checkpoint: now,
                 captions_pending: self.subtitles.contains_key(id),
+                awaiting_frame: true,
             });
         }
         self.status = "Opening video…".into();
@@ -137,6 +145,16 @@ impl VideosState {
         )
     }
 
+    pub fn clear_subtitle(&mut self, business: &Path) -> Result<(), String> {
+        let id = self.current.as_ref().ok_or("select a video first")?;
+        let mut next = self.draft();
+        next.subtitles.remove(id);
+        next.status = "Subtitles cleared".into();
+        self.commit(business, next)?;
+        self.captions_changed();
+        Ok(())
+    }
+
     pub(super) fn captions_changed(&mut self) {
         if let Some(session) = &mut self.session {
             session.captions_pending = true;
@@ -179,13 +197,27 @@ impl VideosState {
             return Ok(false);
         }
         if session.captions_pending {
+            // Retire only copies loaded by this session. Embedded subtitles
+            // and the source file in Home must survive replacement or clear.
+            for track in state.prop("track-list").as_array().into_iter().flatten() {
+                if track["type"] == "sub"
+                    && track["external"] == true
+                    && track["title"] == CAPTION_TRACK
+                {
+                    if let Some(track_id) = track["id"].as_i64() {
+                        session.player.send(json!(["sub-remove", track_id]))?;
+                    }
+                }
+            }
             if let Some(text) = self.subtitles.get(id) {
                 session.player.send(json!([
                     "sub-add",
                     format!("memory://{text}"),
                     "select",
-                    "Captions"
+                    CAPTION_TRACK
                 ]))?;
+            } else {
+                session.player.send(json!(["set_property", "sid", "no"]))?;
             }
             session.captions_pending = false;
         }
@@ -194,9 +226,11 @@ impl VideosState {
         let (Some(position), Some(paused)) = (position, state.prop("pause").as_bool()) else {
             return Ok(false);
         };
+        let first_frame = std::mem::take(&mut session.awaiting_frame);
         let was_playing = self.playing;
         self.playing = !paused;
-        let mut changed = self.playing != was_playing || self.status == "Opening video…";
+        let mut changed =
+            first_frame || self.playing != was_playing || self.status == "Opening video…";
         if changed {
             self.status = if self.playing { "Playing" } else { "Paused" }.into();
         }
@@ -273,6 +307,17 @@ mod tests {
         wait_for(&mut video, &dir, |v, s| {
             !v.playing && s.prop("pause") == true
         });
+        video.clear_subtitle(&dir).unwrap();
+        wait_for(&mut video, &dir, |_, s| {
+            s.tracks("sub") == "Off" && s.prop("sub-text").as_str().unwrap_or_default().is_empty()
+        });
+        assert_eq!(
+            VideosState::load(&dir).unwrap().payload(&home)["subtitle_loaded"],
+            false
+        );
+        assert!(home.join("captions.srt").is_file());
+        video.subtitle_file(&dir, &home, "captions.srt").unwrap();
+        wait_for(&mut video, &dir, |_, s| s.prop("sub-text") == "Local text");
         video.seek(&dir, &home, 3.0).unwrap();
         wait_for(&mut video, &dir, |_, s| (s.seconds() - 3.0).abs() < 0.2);
         video.checkpoint_and_stop(&dir).unwrap();
