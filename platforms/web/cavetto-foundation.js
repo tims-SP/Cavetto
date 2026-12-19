@@ -74,6 +74,79 @@ async function digest(buffer) {
     byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Use the same order as cavetto-host-images Edits::apply. The decoder applies
+// EXIF orientation before rotation, centered crop, mirror and color edits.
+const IMAGE_LIMIT = 48 * 1024 * 1024;
+const PREVIEW_EDGE = 256;
+
+/** @param {ArrayBuffer} bytes @param {object} edits @param {"preview"|"export"} size */
+async function renderImage(bytes, edits, size) {
+  if (bytes.byteLength > IMAGE_LIMIT) throw new Error("Image larger than 48 MiB");
+  if (!globalThis.createImageBitmap || !globalThis.OffscreenCanvas) {
+    throw new Error("Image editing requires ImageBitmap and OffscreenCanvas");
+  }
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  try {
+    if (bitmap.width > 16384 || bitmap.height > 16384 || bitmap.width * bitmap.height > 32 * 1024 * 1024) {
+      throw new Error("Decoded image exceeds the display limit");
+    }
+    const turn = edits.rotation % 4;
+    const width = turn % 2 ? bitmap.height : bitmap.width;
+    const height = turn % 2 ? bitmap.width : bitmap.height;
+    const cropWidth = edits.square ? Math.min(width, height) : width;
+    const cropHeight = edits.square ? Math.min(width, height) : height;
+    const ratio = size === "preview" ? Math.min(1, PREVIEW_EDGE / Math.max(cropWidth, cropHeight)) : 1;
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(cropWidth * ratio)), Math.max(1, Math.round(cropHeight * ratio)));
+    const ctx = canvas.getContext("2d", {willReadFrequently:true});
+    if (!ctx) throw new Error("Image canvas unavailable");
+    ctx.scale(canvas.width / cropWidth, canvas.height / cropHeight);
+    if (edits.mirror) {
+      ctx.translate(cropWidth, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.translate(-Math.floor((width - cropWidth) / 2), -Math.floor((height - cropHeight) / 2));
+    if (turn === 1) ctx.transform(0, 1, -1, 0, width, 0);
+    if (turn === 2) ctx.transform(-1, 0, 0, -1, width, height);
+    if (turn === 3) ctx.transform(0, -1, 1, 0, 0, height);
+    ctx.drawImage(bitmap, 0, 0);
+    const brightness = Math.min(90, Math.max(-90, edits.brightness));
+    if (edits.monochrome || brightness) {
+      const rows = Math.max(1, Math.floor(524288 / canvas.width));
+      for (let y = 0; y < canvas.height; y += rows) {
+        if (y) await new Promise(resolve => setTimeout(resolve, 0));
+        const stripe = ctx.getImageData(0, y, canvas.width, Math.min(rows, canvas.height - y));
+        const pixels = stripe.data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (edits.monochrome) {
+            const luma = Math.floor((2126 * pixels[i] + 7152 * pixels[i + 1] + 722 * pixels[i + 2]) / 10000);
+            pixels[i] = pixels[i + 1] = pixels[i + 2] = luma;
+          }
+          pixels[i] += brightness;
+          pixels[i + 1] += brightness;
+          pixels[i + 2] += brightness;
+        }
+        ctx.putImageData(stripe, 0, y);
+      }
+    }
+    const png = await canvas.convertToBlob({type:"image/png"});
+    if (png.type !== "image/png") throw new Error("PNG conversion unsupported");
+    if (size === "preview" && png.size > 288 * 1024) throw new Error("Preview exceeds display limit");
+    return png;
+  } finally {
+    bitmap.close();
+  }
+}
+
+function previewUri(png) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Cannot read preview"));
+    reader.onabort = () => reject(new Error("Preview cancelled"));
+    reader.readAsDataURL(png);
+  });
+}
+
 async function exportData(folder, record) {
   const bytes = new TextEncoder().encode(record.text);
   const sha256 = await digest(bytes);
@@ -732,6 +805,31 @@ export async function foundation(boot, open, wake, validate) {
   let images = normalizeImages(await library.read("images.json", null));
   let books = normalizeBooks(await library.read("books.json", null));
   let videos = normalizeVideos(await library.read("videos.json", null));
+  videos.playing = false;
+  if (videos.status === "Playing") videos.status = "Paused";
+
+  // One ephemeral preview. Do not serialize it into the application index.
+  let cachedPreview;
+  async function readImage(item) {
+    const bytes = await library.readHome(item.path);
+    if (bytes.byteLength > IMAGE_LIMIT || (await digest(bytes)).slice(0, 16) !== item.id) {
+      throw new Error("Image changed since import. Remove the entry and import it again.");
+    }
+    return bytes;
+  }
+  async function previewImage(item, source) {
+    const key = JSON.stringify([item.id, item.edits]);
+    if (cachedPreview?.key !== key) {
+      const png = await renderImage(source ?? await readImage(item), item.edits, "preview");
+      cachedPreview = {key, uri:await previewUri(png)};
+    }
+    return cachedPreview.uri;
+  }
+  async function chooseFile(path, extensions, limit) {
+    if (!(await library.scanHome(extensions, limit)).includes(path)) {
+      throw new Error("Choose an available file in Home");
+    }
+  }
 
   function companionFor(primary, layout = skin) {
     if (layout !== "deck") return null;
@@ -786,14 +884,27 @@ export async function foundation(boot, open, wake, validate) {
       notice:homeNotice, providers:["news","files"]};
   }
   async function imagePayload() {
+    const chosen = images.items.find(item => item.id === images.selected);
+    let preview = null;
+    let status = images.status;
+    if (chosen) {
+      try {
+        preview = await previewImage(chosen);
+      } catch (error) {
+        status = "Preview unavailable · " + error.message;
+      }
+    } else {
+      cachedPreview = undefined;
+    }
     return {
       items:images.items.map(item => ({
         id:item.id, name:item.name, meta:item.meta, edits:item.edits,
+        preview:item === chosen ? preview : null,
         favorite:item.favorite, hidden:item.hidden, tags:item.tags,
         labels:[item.favorite && "Favorite", item.hidden && "Hidden", ...item.tags.map(t => "Tag · " + t)].filter(Boolean).join("    "),
       })),
-      available:await library.scanHome(IMAGE_EXT, 48 * 1024 * 1024),
-      selected:images.selected, status:images.status, receipt:images.receipt,
+      available:await library.scanHome(IMAGE_EXT, IMAGE_LIMIT),
+      selected:images.selected, status, receipt:images.receipt,
     };
   }
   function bookPayload() {
@@ -822,7 +933,7 @@ export async function foundation(boot, open, wake, validate) {
     return {
       playlist:videos.playlist.map(item => ({id:item.id, name:item.name, title:item.title})),
       available:await library.scanHome(VIDEO_EXT, 512 * 1024 * 1024),
-      current, position:videos.positions[current] || 0, playing:videos.playing,
+      current, position:videos.positions[current] || 0, playing:false, playback:"unsupported",
       subtitle_loaded:Boolean(current && videos.subtitles[current]), status:videos.status, receipt:videos.receipt,
     };
   }
@@ -911,7 +1022,7 @@ export async function foundation(boot, open, wake, validate) {
     status = "Save cancelled";
   }
   async function apply(owner, request) {
-    const {action, id, path, edit, tag, delta, index, position, text, provider} = request;
+    const {action, id, edit, provider} = request;
     if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
       active = NAMES.indexOf(action);
@@ -991,8 +1102,22 @@ export async function foundation(boot, open, wake, validate) {
       await saveHome(defaultHome());
       homeNotice = "";
       status = "Home · Layout reset";
-    } else if (owner === 5 && action === "images_import") {
-      if (!path) throw Error("choose a visible image in the library");
+    } else if (owner === 5) {
+      images = await applyImages(images, request);
+    } else if (owner === 6) {
+      books = await applyBooks(books, request);
+    } else if (owner === 7) {
+      videos = await applyVideos(videos, request);
+    } else {
+      throw Error("Operation denied for this provider or task state");
+    }
+  }
+
+  async function applyImages(previous, {action, path, id, edit, tag}) {
+    const images = {...previous, items:previous.items.map(item => ({...item, edits:{...item.edits}})), receipt:null};
+    if (action === "images_import") {
+      if (images.items.length >= 200) throw new Error("Image library supports up to 200 images");
+      await chooseFile(path, IMAGE_EXT, IMAGE_LIMIT);
       const bytes = await library.readHome(path);
       const id = (await digest(bytes)).slice(0, 16);
       if (images.items.some(item => item.id === id)) {
@@ -1002,16 +1127,17 @@ export async function foundation(boot, open, wake, validate) {
         images.items.push({id, name:path, meta:`${bytes.byteLength} bytes`, path,
           edits:{rotation:0, mirror:false, monochrome:false, brightness:0, square:false},
           favorite:false, hidden:false, tags:[]});
+        await previewImage(images.items[images.items.length - 1], bytes);
         images.selected = id;
         images.status = "Image imported";
         images.receipt = null;
       }
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_select") {
+    } else if (action === "images_select") {
       if (!images.items.some(item => item.id === id)) throw Error("image unavailable");
-      images.selected = id; images.status = "Image selected";
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_edit") {
+      cachedPreview = undefined;
+      images.selected = id;
+      images.status = "Image selected";
+    } else if (action === "images_edit") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
       if (edit === "rotate") item.edits.rotation = (item.edits.rotation + 1) % 4;
@@ -1023,45 +1149,58 @@ export async function foundation(boot, open, wake, validate) {
       else if (edit === "brightness_up") item.edits.brightness = Math.min(90, item.edits.brightness + 15);
       else if (edit === "brightness_down") item.edits.brightness = Math.max(-90, item.edits.brightness - 15);
       else throw Error("unsupported image edit");
+      images.selected = id;
+      if (edit === "hidden") images.selected = images.items.find(entry => entry.hidden !== item.hidden)?.id ?? id;
+      if (edit !== "hidden" && edit !== "favorite") await previewImage(item);
       images.status = "Image updated";
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_tag") {
+    } else if (action === "images_tag") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
       if (typeof tag !== "string" || !tag.trim() || tag.length > 32) throw Error("tag must be 1-32 visible characters");
       const trimmed = tag.trim();
-      item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed].slice(0, 16);
+      if (!item.tags.includes(trimmed) && item.tags.length >= 16) throw new Error("Image supports up to 16 tags");
+      item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed];
       images.status = "Image tags updated";
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_export") {
+    } else if (action === "images_export") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
-      const bytes = await library.readHome(item.path);
       try {
-        await library.writeHome(`Documents/images/image-${item.id}.png`, bytes);
-        images.receipt = {status:"saved", file:`Documents/images/image-${item.id}.png`, bytes:bytes.byteLength};
+        const png = await renderImage(await readImage(item), item.edits, "export");
+        const bytes = await png.arrayBuffer();
+        const file = "Documents/images/image-" + item.id + ".png";
+        await library.writeHome(file, bytes);
+        images.receipt = {status:"saved", file, bytes:bytes.byteLength, sha256:await digest(bytes)};
         images.status = "Exported · " + item.name;
       } catch (error) {
         images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
         images.status = images.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_remove") {
+    } else if (action === "images_remove") {
       const idx = images.items.findIndex(item => item.id === id);
       if (idx < 0) throw Error("image unavailable");
       images.items.splice(idx, 1);
       if (images.selected === id) images.selected = images.items[0]?.id ?? null;
       images.status = "Image removed";
-      await library.store("images.json", images);
-    } else if (owner === 6 && action === "books_import") {
-      if (!path) throw Error("choose a visible book in the library");
+    } else {
+      throw new Error("Operation denied for this provider");
+    }
+    await library.store("images.json", images);
+    return images;
+  }
+
+  async function applyBooks(previous, {action, path, id, delta, index}) {
+    const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, excerpts:[...previous.excerpts], receipt:null};
+    if (action === "books_import") {
+      if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
+      await chooseFile(path, BOOK_EXT, 32 * 1024 * 1024);
+      if (/\.epub$/i.test(path)) throw new Error("EPUB import is unavailable in Web Preview");
       const bytes = await library.readHome(path);
       const id = (await digest(bytes)).slice(0, 16);
       if (books.shelf.some(book => book.id === id)) {
         books.receipt = {status:"conflict", reason:"book already imported"};
         books.status = "Book already imported";
       } else {
-        const text = new TextDecoder().decode(bytes);
+        const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);
         const passages = text.split(/\n\s*\n|\n/).map(line => line.trim().slice(0, 900)).filter(Boolean).slice(0, 2000);
         if (!passages.length) throw Error("No readable text in this publication");
         const title = passages[0].slice(0, 120);
@@ -1071,41 +1210,37 @@ export async function foundation(boot, open, wake, validate) {
         books.status = "Book imported";
         books.receipt = null;
       }
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_select") {
+    } else if (action === "books_select") {
       const record = books.shelf.find(book => book.id === id);
       if (!record) throw Error("book unavailable");
       books.current = id;
       books.positions[id] = Math.min(books.positions[id] || 0, record.passages.length - 1);
       books.status = "Book opened";
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_page") {
+    } else if (action === "books_page") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");
       const next = Math.max(0, Math.min(record.passages.length - 1, (books.positions[record.id] || 0) + Number(delta || 0)));
       books.positions[record.id] = next;
       books.status = "Passage " + (next + 1);
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_bookmark") {
+    } else if (action === "books_bookmark") {
       const idc = books.current;
       if (!idc) throw Error("select a book first");
       const positionNow = books.positions[idc] || 0;
       const marks = books.bookmarks[idc] || [];
       books.bookmarks[idc] = marks.includes(positionNow) ? marks.filter(m => m !== positionNow) : [...marks, positionNow].sort((a,b) => a-b);
       books.status = "Bookmark updated";
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_excerpt") {
+    } else if (action === "books_excerpt") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");
       const positionNow = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       if (!books.excerpts.some(e => e.revision === record.revision && e.passage === positionNow + 1)) {
         books.excerpts.push({title:record.title, chapter:"Section 1", passage:positionNow + 1, text:record.passages[positionNow], revision:record.revision});
-        if (books.excerpts.length > 500) books.excerpts.shift();
+        if (books.excerpts.length > 500) throw new Error("Excerpt collection is full");
       }
       books.status = "Excerpt saved";
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_export") {
-      const excerpt = books.excerpts[Number(index || 0)];
+    } else if (action === "books_export") {
+      if (!Number.isInteger(index) || index < 0) throw new Error("Invalid excerpt index");
+      const excerpt = books.excerpts[index];
       if (!excerpt) throw Error("excerpt unavailable");
       const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage}\n`;
       const name = `Documents/books/excerpt-${(await digest(new TextEncoder().encode(excerptText))).slice(0, 12)}.md`;
@@ -1117,67 +1252,66 @@ export async function foundation(boot, open, wake, validate) {
         books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
         books.status = books.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_remove") {
+    } else if (action === "books_remove") {
       const idx = books.shelf.findIndex(book => book.id === id);
       if (idx < 0) throw Error("book unavailable");
       books.shelf.splice(idx, 1);
       delete books.positions[id]; delete books.bookmarks[id];
       if (books.current === id) books.current = books.shelf[0]?.id ?? null;
       books.status = "Book removed";
-      await library.store("books.json", books);
-    } else if (owner === 7 && action === "video_import") {
-      if (!path || !VIDEO_EXT.includes(path.split(".").pop().toLowerCase())) throw Error("unsupported media type");
+    } else {
+      throw new Error("Operation denied for this provider");
+    }
+    await library.store("books.json", books);
+    return books;
+  }
+
+  async function applyVideos(previous, {action, path, id, position, text}) {
+    const videos = {...previous, playlist:[...previous.playlist], positions:{...previous.positions}, subtitles:{...previous.subtitles}, playing:false, receipt:null};
+    if (action === "video_import") {
+      if (videos.playlist.length >= 64) throw new Error("Playlist supports up to 64 videos");
+      await chooseFile(path, VIDEO_EXT, 512 * 1024 * 1024);
       const idv = (await digest(new TextEncoder().encode(path))).slice(0, 16);
       if (!videos.playlist.some(item => item.id === idv)) {
         videos.playlist.push({id:idv, name:path, path, title:path.split("/").pop()});
         videos.current = idv; videos.positions[idv] = 0; videos.playing = false;
         videos.status = "Video added";
       } else videos.status = "Video already in playlist";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_select") {
+    } else if (action === "video_select") {
       if (!videos.playlist.some(item => item.id === id)) throw Error("video unavailable");
       videos.current = id; videos.positions[id] ??= 0; videos.playing = false;
       videos.status = "Video selected";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_play") {
-      if (!videos.current) throw Error("select a video first");
-      videos.playing = true; videos.status = "Playing";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_pause") {
-      if (!videos.current) throw Error("select a video first");
-      videos.playing = false; videos.status = "Paused";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_seek") {
+    } else if (action === "video_play" || action === "video_pause" || action === "video_subtitle_file") {
+      throw new Error("UNSUPPORTED_CAPABILITY · Video playback is unavailable in Web Preview");
+    } else if (action === "video_seek") {
       if (!videos.current) throw Error("select a video first");
       if (typeof position !== "number" || !Number.isFinite(position) || position < 0 || position > 86400) throw Error("seek position must be a finite non-negative number");
       videos.positions[videos.current] = position; videos.status = `Seek ${position.toFixed(1)}s`;
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && ["video_next","video_previous"].includes(action)) {
+    } else if (["video_next","video_previous"].includes(action)) {
       if (!videos.current) throw Error("select a video first");
       const idx = videos.playlist.findIndex(item => item.id === videos.current);
       const step = action === "video_next" ? 1 : -1;
       const next = (idx + step + videos.playlist.length) % videos.playlist.length;
       videos.current = videos.playlist[next].id;
       videos.positions[videos.current] ??= 0; videos.playing = false; videos.status = "Video selected";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_subtitle") {
+    } else if (action === "video_subtitle") {
       if (!videos.current) throw Error("select a video first");
       if (typeof text !== "string" || text.length > 512 * 1024 || !text.includes("-->")) throw Error("Use text subtitles up to 512 KiB");
       videos.subtitles[videos.current] = text; videos.status = "Subtitles loaded";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_remove") {
+    } else if (action === "video_remove") {
       const idx = videos.playlist.findIndex(item => item.id === id);
       if (idx < 0) throw Error("video unavailable");
       videos.playlist.splice(idx, 1);
       delete videos.positions[id]; delete videos.subtitles[id];
       if (videos.current === id) { videos.current = videos.playlist[0]?.id ?? null; videos.playing = false; }
       videos.status = "Video removed";
-      await library.store("videos.json", videos);
     } else {
-      throw Error("Operation denied for this provider or task state");
+      throw new Error("Operation denied for this provider");
     }
+    await library.store("videos.json", videos);
+    return videos;
   }
+
   async function dispatch(events) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
