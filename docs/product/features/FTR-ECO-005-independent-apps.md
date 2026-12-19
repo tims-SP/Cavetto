@@ -32,4 +32,17 @@ Follow the [publisher and registry instructions](../../../crates/cavetto-dev-cli
 4. Retain data across removal and reinstall. Remove application data explicitly and verify an empty state after reinstall. Verify the other application's data and any Home files are unchanged.
 5. Repeat the user operations from the graphical entry. Check cancellation, stale confirmation, damaged downloads, wrong keys, authentication failures and interrupted writes. A CLI-only path cannot establish graphical usability.
 
+### One project from development to installation
+
+Run the [combined acceptance test](../../../tools/e2e/run-ecosystem.py) from the repository root. Use the unpacked development kit with its Web assets, a packed SDK and the **installed** desktop executable. Follow the [desktop test prerequisites](../../../tools/e2e/run-linux-manager.py) and install Python Playwright, Chromium, Tesseract with English data, Pillow, Node and npm. Pass `--portal-prefix` for a nonstandard installation of the GTK portal. Use `--offline` only with a populated npm cache. The evidence directory must be new.
+
+```sh
+python3 tools/e2e/run-ecosystem.py \
+  --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" \
+  --desktop "$(command -v cavetto)" --executable "$(command -v chromium)" \
+  --out "$PWD/target/ecosystem-first-run"
+```
+
+The test scaffolds one application with the public SDK. Chromium and a native Linux window watch the same directory. Both must reject a broken edit and accept the next change. The run compares source maps in both directions, checks the TSX and configuration digests against the release manifest, then compares the first release bundle with the one that was signed. Browser, native development and installed profiles must keep separate notes. After the CLI exercises the update and recovery paths, a fresh desktop user installs the same downloads with the system file chooser, edits the note, restarts, updates and uninstalls. The last event in `summary.json` must identify both recipients. A successful CLI run alone does not satisfy this check.
+
 A controlled registry does not establish production hosting, external publisher vetting, review, revocation distribution, platform store approval or public availability.

@@ -37,8 +37,9 @@ def sha256(path):
 class NotesProject:
     """Install the public tarball in an empty directory and use only shipped interfaces."""
 
-    def __init__(self, args, temp, target, versions, report=None):
+    def __init__(self, args, temp, target, versions, report=None, *, existing=None):
         self.temp = temp
+        self.target = target
         self.root = temp / "notes"
         self.ready = self.root / f".cavetto/{target}-runtime-ready.json"
         self.source = self.root / "src/main.tsx"
@@ -46,9 +47,22 @@ class NotesProject:
         self.home = args.dev_home.resolve(strict=True)
         self.cli = self.home / "bin/cavetto-dev"
         self.output = args.out.resolve()
-        self.report = {**(report or {}), "target": target, "events": [], "versions": {}}
+        if existing is None:
+            self.report = {**(report or {}), "target": target, "events": [], "versions": {}}
+        else:
+            require((self.root, self.home, self.output) == (existing.root, existing.home, existing.output),
+                    "the two hosts must share one SDK project, development kit and report")
+            self.report = existing.report
+            self.report.update(report or {})
+            self.report["target"] = "ecosystem"
         for item in versions:
-            self.report["versions"][item] = sha256(self.home / item)
+            fingerprint = sha256(self.home / item)
+            require(self.report["versions"].setdefault(item, fingerprint) == fingerprint,
+                    "development kit changed during test: " + item)
+        if existing is not None:
+            require(self.report["versions"].get(args.sdk.name) == sha256(args.sdk), "SDK changed during test")
+            self.env = existing.env.copy()
+            return
         self.env = dict(control_env(), XDG_STATE_HOME=str(temp / "state"), CAVETTO_DEV_HOME=str(self.home))
         if args.offline:
             self.env["npm_config_offline"] = "true"
@@ -64,7 +78,7 @@ class NotesProject:
         self.record("created", release_sha256=sha256(self.root / "dist/app.js"))
 
     def record(self, event, **detail):
-        item = {"event": event, **detail}
+        item = {"event": event, "target": self.target, **detail}
         self.report["events"].append(item)
         print(json.dumps(item, ensure_ascii=False), flush=True)
         (self.output / "summary.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + "\n")
@@ -130,3 +144,4 @@ class NotesProject:
                     f"src/main.tsx line {expected[0]} did not resolve back to {public_id}")
         self.record("source", id=public_id, revision=revision, file=locations[0]["source_file"],
                     line=locations[0]["source_line"], reverse=reverse)
+        return revision

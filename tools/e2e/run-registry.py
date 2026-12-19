@@ -105,12 +105,14 @@ class Distribution:
 
     def build(self, version, *, app_id=APP, fail=False, blank=False):
         metadata = self.project.root / "cavetto.json"
-        config = json.loads(metadata.read_text())
+        current = json.loads(metadata.read_text())
+        config = current.copy()
         config["id"] = app_id
         if app_id == JOURNAL:
             config["name"] = "Journal"
         config["version"] = version
-        metadata.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
+        if config != current:
+            metadata.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         source = self.original.replace("Save a short note on this device.", f"Notebook release {version}")
         source = source.replace('"Saved"', '"Saved locally"')
         require(source.count("mount(Notes);") == 1, "unexpected SDK entry point")
@@ -132,7 +134,8 @@ const after = storage.get("note");
 if (!after.ok || after.value !== before.value) throw new Error("Rejected write changed the note");
 throw new Error("Trial aborted after denied staged write");
 """.replace("EXPECTED_NOTE", json.dumps(FIRST)))
-        self.project.source.write_text(source)
+        if self.project.source.read_text() != source:
+            self.project.source.write_text(source)
         self.project.run(["npm", "run", "typecheck"])
         self.project.run(["npm", "run", "build"])
         name = f"{app_id}-{version}.cavetto"
@@ -147,6 +150,7 @@ throw new Error("Trial aborted after denied staged write");
         require(info == receipt, "registry returned another release")
         self.receipts[version] = receipt
         self.project.record("published", version=version, signed_sha256=info["digest"],
+                            source_sha256=sha256(self.project.source), config_sha256=sha256(self.project.root / "cavetto.json"),
                             release_sha256=sha256(self.project.root / "dist/app.js"), failing_trial=fail)
 
     def install(self, version, reject=False):
@@ -157,7 +161,8 @@ throw new Error("Trial aborted after denied staged write");
         package = self.reader / f"copy-{version}.cavetto"
         if not package.exists():
             result = self.remote(self.reader, "download", *selection, "--out", package)
-            require(info == result and info["digest"] == sha256(package), "wrong package bytes")
+            require(info == result, "wrong download receipt")
+        require(info["digest"] == sha256(package), "wrong package bytes")
         result = self.remote(self.reader, "install", *selection, "--data-dir", self.user, reject=reject)
         if reject:
             self.project.record("downgrade-rejected", version=version)

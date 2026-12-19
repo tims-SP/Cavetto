@@ -22,7 +22,7 @@ from project_sdk import NotesProject, require, sha256, until
 
 
 class Project(NotesProject):
-    def __init__(self, args, temp, browser):
+    def __init__(self, args, temp, browser, *, existing=None):
         self.browser = browser
         super().__init__(args, temp, "web", [
             "bin/cavetto-web-bridge", "bin/cavetto-dev", "pkg/cavetto_spidermonkey.wasm",
@@ -31,7 +31,7 @@ class Project(NotesProject):
             *(str(p.relative_to(args.dev_home)) for p in sorted((args.dev_home / "pkg/snippets").rglob("*.js"))),
             "platforms/web/cavetto-web-runtime.html", "platforms/web/cavetto-web-runtime.js",
             "platforms/web/cavetto-spidermonkey.js", "platforms/web/cavetto-spidermonkey-worker.js",
-        ], {"browser": browser.version})
+        ], {"browser": browser.version}, existing=existing)
 
     def state(self):
         with urlopen(self.url + "bridge/state", timeout=8) as response:
