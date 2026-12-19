@@ -62,6 +62,9 @@ async () => {
     await rejects(() => library.writeHome(path, bytes("x")), "unsafe path " + path);
   }
   await rejects(() => library.store("__proto__", 3), "unknown state");
+  await rejects(() => library.readHome("Documents/main.txt", 3), "oversize Home read");
+  await rejects(() => library.read("board.json", [], 2), "oversize state read");
+  await library.store("reader-progress.json", {id:"a".repeat(64), page:2});
   await seed("system/cache/ui/1", "abc");
   await seed("sandboxes/images/cache/image", "12345");
   await seed("sandboxes/books/cache/font", "abcdefg");
@@ -114,6 +117,7 @@ async () => {
   } else db.close();
   const restored = await openLibrary(id);
   const read = async path => decoder.decode(await restored.readHome(path));
+  require((await restored.read("reader-progress.json", null, 4096)).page === 2, "Reader progress lost");
   require(await read("Documents/main.txt") === "my document", "current copy lost");
   require(await read("Documents/images/photo.png") === "file bytes", "nested file lost");
   if (opfs) {

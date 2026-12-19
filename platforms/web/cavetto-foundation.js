@@ -160,6 +160,7 @@ const LAST_SAVE = "last-save.json";
 const STATE_PATHS = {
   "shell.json": ["system", "presentation", "shell.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
+  "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
@@ -182,11 +183,14 @@ async function directoryPath(start, segments, create) {
   return dir;
 }
 
-async function readPath(root, segments, fallback) {
+async function readPath(root, segments, fallback, limit = Infinity) {
   try {
     const dir = await directoryPath(root, segments.slice(0, -1), false);
     const handle = await existing(dir, segments[segments.length - 1]);
-    return handle ? JSON.parse(await (await handle.getFile()).text()) : fallback;
+    if (!handle) return fallback;
+    const file = await handle.getFile();
+    if (file.size > limit) throw Error("Saved state exceeds the size limit");
+    return JSON.parse(await file.text());
   } catch (error) {
     if (error.name === "NotFoundError") return fallback;
     throw error;
@@ -492,12 +496,14 @@ export async function openLibrary(installation) {
         return cleanupReceipt(plan, "OPFS:" + name, bytes, files);
       });
     };
-    const readHome = async relative => {
+    const readHome = async (relative, limit = Infinity) => {
       const parts = relativeParts(relative);
       const dir = await directoryPath(home, parts.slice(0, -1), false);
       const handle = await existing(dir, parts[parts.length - 1]);
       if (!handle || handle.kind !== "file") throw Error("Library file not found");
-      return (await handle.getFile()).arrayBuffer();
+      const file = await handle.getFile();
+      if (file.size > limit) throw Error("Library file exceeds the size limit");
+      return file.arrayBuffer();
     };
     const writeHome = async (relative, bytes) => {
       const parts = relativeParts(relative);
@@ -540,7 +546,7 @@ export async function openLibrary(installation) {
         const file = await (await dir.getFileHandle(filename)).getFile();
         return file.size === size ? file.arrayBuffer() : null;
       },
-      read:(key, fallback) => readPath(root, statePath(key), fallback),
+      read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
       store:(key, value) => writePath(root, statePath(key), value),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
@@ -655,10 +661,11 @@ export async function openLibrary(installation) {
   return {
     backend:"IndexedDB",
     lock,
-    async readHome(relative) {
+    async readHome(relative, limit = Infinity) {
       const key = relativeParts(relative).join("/");
       const data = await read("files", key);
       if (!data) throw Error("Library file not found");
+      if (data.byteLength > limit) throw Error("Library file exceeds the size limit");
       return data;
     },
     async writeHome(relative, bytes) {
@@ -686,7 +693,12 @@ export async function openLibrary(installation) {
     },
     contents:key => read("files", key),
     close:() => db.close(),
-    read:async (key, fallback) => (await read("state", idbStateKey(key))) ?? fallback,
+    async read(key, fallback, limit = Infinity) {
+      const value = await read("state", idbStateKey(key));
+      if (value === undefined) return fallback;
+      if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+      return value;
+    },
     store:(key, value) => transaction("state", "readwrite", t => t.put(value, idbStateKey(key))),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
@@ -745,9 +757,36 @@ export async function foundation(boot, open, wake, validate) {
   // case the standard Shell itself provides both slots, just as on native.
   const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
   let currentShell = shellFor(skin);
-  let board = await library.read("board.json", []);
-  if (!Array.isArray(board) || !board.every(value => typeof value === "string")) {
-    throw Error("Invalid board data");
+  const boardLimit = 4096;
+  let board = [];
+  let boardUnavailable = false;
+  async function restoreBoard() {
+    try {
+      const saved = await library.read("board.json", [], 512 * 1024);
+      if (!Array.isArray(saved) || saved.length > boardLimit || new Set(saved).size !== saved.length ||
+          !saved.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id))) {
+        throw Error("Invalid board data");
+      }
+      board = saved;
+      boardUnavailable = false;
+    } catch {
+      // An unreadable index must never be treated as an empty writable board.
+      boardUnavailable = true;
+    }
+    return !boardUnavailable;
+  }
+  await restoreBoard();
+  function validProgress(progress) {
+    const article = entries.get(progress?.id)?.reader;
+    return Boolean(article && Number.isSafeInteger(progress.page) && progress.page >= 0 &&
+      progress.page < (article.pages?.length ?? 1));
+  }
+  let progress = null;
+  try {
+    const saved = await library.read("reader-progress.json", null, 4096);
+    if (validProgress(saved)) progress = {id:saved.id, page:saved.page};
+  } catch {
+    // Progress is optional and a damaged checkpoint cannot block reading.
   }
   let receipt = await lastSave(library);
   let active = 1, picker = null, revision = 0;
@@ -939,6 +978,7 @@ export async function foundation(boot, open, wake, validate) {
   }
   async function providerPayload(index) {
     if (index === 2) {
+      if (boardUnavailable) return {items:[], unavailable:true};
       const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
       return {items};
     }
@@ -1026,7 +1066,22 @@ export async function foundation(boot, open, wake, validate) {
     if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
       active = NAMES.indexOf(action);
+    } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
+      try {
+        await library.store("reader-progress.json", {id, page:request.page});
+      } catch {
+        status = "Could not save the reading position.";
+      }
+    } else if (owner === 2 && action === "retry_board") {
+      status = await restoreBoard() ? "Board recovered" : "Board unavailable. Check the saved collection.";
+    } else if (boardUnavailable && ((owner === 1 && action === "collect") || owner === 2)) {
+      active = 2;
+      status = "Board unavailable. Check the saved collection and retry.";
     } else if (owner === 1 && action === "collect" && entries.has(id)) {
+      if (board.length >= boardLimit && !board.includes(id)) {
+        status = "The board is full. Remove an article and try again.";
+        return;
+      }
       const next = [id, ...board.filter(item => item !== id)];
       await library.store("board.json", next);
       board = next;
@@ -1357,7 +1412,7 @@ export async function foundation(boot, open, wake, validate) {
     const failed = results.find(result => result.status === "rejected");
     if (failed) throw failed.reason;
     vms.forEach((vm, index) => collect(index, vm.initial));
-    await state(1, {articles:boot.feed.map(item => item.reader)});
+    await state(1, {articles:boot.feed.map(item => item.reader), trackProgress:true, progress});
     return {
       initial:await publish(), close, dispatch,
       saving:() => Boolean(task),
