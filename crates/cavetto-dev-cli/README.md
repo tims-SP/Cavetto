@@ -17,6 +17,8 @@
 
 ## 签名与安装独立应用
 
+这里的 `package` 和 `registry` 命令适用于[从 SDK 工程单独发布的应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。更新随系统分组交付的 Shell、Reader 等应用时，请查看 [Foundation 整组签名与试用](#foundation-整组签名与试用)。两种格式、授权边界和安装目录彼此独立。
+
 从 [SDK 快速开始](../../packages/cavetto-sdk/README.md) 创建 `org.example.notes`，在应用项目目录完成 `npm install`。设置 `CAVETTO_DEV_HOME` 指向解压后的开发工具目录。下例在 Linux 上使用一次性测试密钥，把发布者、分发服务和使用者的文件放在项目之外。所有命令在同一终端执行。
 
 ~~~sh
@@ -115,6 +117,26 @@ wait "$server_pid"
 | `package purge` | 永久清除先前卸载时保留的数据，无需重装或找回公钥文件，仅适用于已卸载且保留数据的应用 |
 
 卸载后仍保留发布者和历史最高版本记录，防止更换签名者接管数据或降级安装。相同版本必须使用原始签名包。
+
+## Foundation 整组签名与试用
+
+`cavetto-dev release` 供本地维护者在开发宿主中验证 [Foundation 签名更新](../../docs/product/features/FTR-ECO-004-signed-install.md)。一套发布包包含 `shell`、`feed-reader`、`staging-board`、`file-manager`、`home`、`images`、`books`、`video`，也可包含 `shell-deck` 皮肤。它使用共同版本和一次首帧确认。独立应用走[单独签名与安装流程](#签名与安装独立应用)。
+
+在仓库根目录完成 `npm run build -- --all` 并准备好开发工具后，用下列命令生成一次性测试密钥、构建包并在隔离目录中暂存。实际接收方应独立取得公钥并确认其指纹。
+
+~~~sh
+umask 077
+cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
+group="$(mktemp -d)"
+"$cli" release keygen --public "$group/foundation.pub" --secret "$group/foundation.pk8"
+"$cli" release pack --dist dist --version 1 --secret "$group/foundation.pk8" --out "$group/foundation.cavetto"
+"$cli" release stage --installation "$group/store" --package "$group/foundation.cavetto" --public "$group/foundation.pub"
+"$cli" release status --installation "$group/store"
+~~~
+
+此时应有 `pending` 记录，尚无 `active`。运行 `"$CAVETTO_DEV_HOME/bin/cavetto-dev-host" --framework foundation --profile release --feed apps/foundation/welcome.xml --installation "$group/store" --publisher-key "$group/foundation.pub"`。Reader 正常绘制后再次查询，已确认版本应显示在 `active` 中。升级使用同一签名密钥并提高版本。关闭窗口后运行 `"$cli" release rollback --installation "$group/store" --public "$group/foundation.pub"` 可暂存上一个已确认版本，再次启动和确认后生效。
+
+关闭宿主后用 `"$cli" release uninstall --installation "$group/store" --public "$group/foundation.pub" --level retain` 卸载并保留数据。显式指定 `--level delete-app-data` 将清除宿主管理的应用数据，保留 Cavetto Home。浏览器的本地站点数据由浏览器另行管理。
 
 ## 测试与验证入口
 - 在 Linux 仓库根运行 `python3 tools/e2e/run-registry.py --dev-home "$CAVETTO_DEV_HOME" --desktop "$(command -v cavetto)" --sdk "$SDK_TGZ" --out "$RESULTS"`，其中 `SDK_TGZ` 指向 SDK 压缩包，`RESULTS` 指向尚未创建的证据目录。该流程通过本机服务发布独立应用，在 Xvfb 上用真实鼠标键盘事件验证保存、重启、失败恢复、回退和卸载。需安装 Node、npm、Python Pillow、Xvfb、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 Tesseract 英文语言包。npm 缓存完整时可以追加 `--offline`。
