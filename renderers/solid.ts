@@ -27,7 +27,8 @@ function applyProperty(n: SceneNode, k: string, v: unknown, previous: unknown) {
     swapListener(n,event,previous,v);
   }else if(v===undefined||v===null)removeAttr(n,k);else setAttr(n,k,v);
 }
-const _isDevBuild = typeof process === "undefined" ? true : process.env.NODE_ENV !== "production";
+// All host builds replace this expression. SpiderMonkey has no global process.
+const _isDevBuild = process.env.NODE_ENV !== "production";
 let _devInstSeq = 0;
 const _devCompStack: DevInstance[] = [];
 function _devOwnershipRoot(): DevOwnership {
