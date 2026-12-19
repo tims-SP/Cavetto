@@ -16,6 +16,7 @@ interface VideoState {
   position: number;
   playing: boolean;
   opening?: boolean;
+  pausing?: boolean;
   playback?: "local" | "browser" | "unsupported";
   surface?: boolean;
   subtitle_capable?: boolean;
@@ -33,6 +34,10 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const captions = createCursor(() => state().subtitle_files ?? [], file => file);
   const removal = createRemoval(candidate, id => request("video_remove", { id }));
   const canPlay = () => state().playback === "local" || state().playback === "browser";
+  const transition = () => state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
+  const playbackStatus = () => canPlay()
+    ? transition() || (state().playing ? "Playing" : "Paused")
+    : "Playback unavailable on this host";
   function importVideo() {
     const path = files.item();
     if (!path) return;
@@ -96,13 +101,15 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
         <Show when={state().playback === "browser" && state().surface}>
           <panel id="video-output" width="full" height={172} flexShrink={0} background="#14262B" />
         </Show>
-        <label id="video-position" color="#46655F">{state().position.toFixed(1) + "s · " +
-          (canPlay() ? (state().opening ? "Opening…" : state().playing ? "Playing" : "Paused") : "Playback unavailable on this host")}</label>
+        <label id="video-position" color="#46655F">{state().position.toFixed(1) + "s · " + playbackStatus()}</label>
         <row flexWrap={true} gap={8}>
-          <Show when={canPlay() && !state().playing && !state().opening}>
+          <Show when={canPlay() && transition()}>
+            <label width={78} color="#536B66">{transition()}</label>
+          </Show>
+          <Show when={canPlay() && !transition() && !state().playing}>
             <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
           </Show>
-          <Show when={canPlay() && state().playing}>
+          <Show when={canPlay() && !transition() && state().playing}>
             <Action id="video-pause" primary onClick={() => request("video_pause")}>Pause</Action>
           </Show>
           <Show when={state().position > 0}>

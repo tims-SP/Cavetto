@@ -141,6 +141,10 @@ async function verifyVideo() {
   video.rendered("Opening…");
   video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
+  await video.load({ ...state, playlist: [b], current: b.id, playing: true, pausing: true });
+  video.rendered("Pausing…");
+  await video.click("video-pause");
+  await video.click("video-play");
   await video.load({ ...state, playlist: [a], current: a.id });
   await video.click("video-import", { action: "video_import", path: b.name });
   await video.load({ ...state, playlist: [a, b], current: b.id });
