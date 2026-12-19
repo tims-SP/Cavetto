@@ -4,7 +4,7 @@
 - **Owning domain:** `DOM-SCN` — Scene & Rendering
 - **Task:** [#61 Rendering / GPUI P0.1](https://github.com/tims-SP/Cavetto/issues/61)
 - **Baseline:** `.zed-source` pinned to Zed GPUI `v1.30.2`, commit `610ea4b8de1c6e887f03563f067278002f41256e`
-- **Related:** [RENDERING_CAPABILITY_ROADMAP.md](../specs/scene-and-host.md), [UI_BACKEND_ARCHITECTURE.md](../specs/gpui-backend.md), [GPUI_UPSTREAM_INTEGRATION_PLAN.md](../specs/gpui-backend.md)
+- **Related:** [RENDERING_CAPABILITY_ROADMAP.md](../specs/scene-and-host.md), [UI_BACKEND_ARCHITECTURE.md](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md), [GPUI_UPSTREAM_INTEGRATION_PLAN.md](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md)
 
 ## 1. Scope and method
 

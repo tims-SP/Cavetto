@@ -1,6 +1,6 @@
 # Cavetto Design Tokens (P1)
 
-- **Status:** Accepted P1 specification (authoritative token source implemented in [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts), re-exported via [`tokens.js`](../../packages/ui-kit/tokens.js), replacing old Slate/Blue defaults and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) hardcoded colors)
+- **Status:** Accepted P1 specification. [UI Kit](../ui-kit/README.md) tokens are defined in [`tokens.ts`](../../packages/ui-kit/tokens.ts) and re-exported through [`tokens.js`](../../packages/ui-kit/tokens.js).
 - **Visual authority:** [Visual Language (VISUAL_LANGUAGE.md)](./VISUAL_LANGUAGE.md)
 
 ## 1. Semantic Theme Tokens
@@ -79,4 +79,5 @@
 ## 3. Clean-Break Implementation Mapping
 
 1. [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts) (re-exported by [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js)) is the single JS/TS realization of these tokens and must not retain old Slate/Blue hex constants.
-2. [`crates/cavetto-gpui-host-renderer/src/renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) fallback defaults (viewport background, button, input, divider, overlay border/bg, modal backdrop) align directly to the Dark Theme Architectural Graphite tokens above.
+2. The [Foundation workspace](../../apps/foundation/app.tsx) has its own dark and light palettes for [#167](https://github.com/tims-SP/Cavetto/pull/167). Its paper colors are `#0B0B0D` and `#FFFFFF`. Component states use the selected palette.
+3. Explicit [Scene](../specs/scene-and-host.md) colors determine the rendered theme. The [Rune](../specs/rune-backend.md) [renderer](../../crates/cavetto-rune-host-renderer/src/renderer.rs) provides fallback colors for unspecified values. Set the surface and foreground together when defining dark controls.

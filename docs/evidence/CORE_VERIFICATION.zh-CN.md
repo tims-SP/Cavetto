@@ -10,7 +10,7 @@
 
 | 来源 | 在本体中的作用 | 本次处理 |
 |---|---|---|
-| #44 `32e2000` | [UI 边界](../specs/gpui-backend.md) | 保留完整 GPUI 渲染，Host 契约沿用已接受的 v0.1 |
+| #44 `32e2000` | [UI 边界](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md) | 保留完整 GPUI 渲染，Host 契约沿用已接受的 v0.1 |
 | #45 `124e7b6` | [Shell 与 Skin](../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) | 将选择、挂载和恢复归于各自的责任方，与 #44 的应用所有权合并 |
 | #46，合入 `68883c6` | [SpiderMonkey 迁移](../specs/runtime-and-core.md) | 保留主干的[独立引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md)及修复后的链接。原有 Hermes 路径保留到 SM7 替换条件满足 |
 | #47、#49，主干快照 `048a000` | [响应性研究](../research/RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) 和架构评审已合入主干 | 将逻辑提交、实际绘制、物理显示与输入分别取证 |

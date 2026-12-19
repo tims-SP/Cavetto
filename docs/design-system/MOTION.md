@@ -2,19 +2,19 @@
 
 - **Status:** Accepted P3 specification (implements [Design Philosophy — Spatial Continuity](./PHILOSOPHY.md#6-unified-identity-adaptive-presentation) & [Visual Language](./VISUAL_LANGUAGE.md))
 - **Technical execution architecture:** [Cavetto Motion Architecture — Runtime & DevTools](../specs/motion.md) & [Core Presentation](../../crates/cavetto-core/src/presentation.rs::Presentation)
-- **Host capability & audit baseline:** [Host Capability & Presentation Audit](../evidence/HOST_CAPABILITY_AND_MOTION_AUDIT.md)
+- **Renderer contract:** [Rune](../specs/rune-backend.md) governs current measurements. The [historical Host audit](../evidence/HOST_CAPABILITY_AND_MOTION_AUDIT.md) describes the earlier backend.
 - **JS/TS realization:** [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts) (`motion` tokens, re-exported via [`tokens.js`](../../packages/ui-kit/tokens.js)) & Rust engine ([`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock))
 
 ---
 
 ## 1. Motion Direction: Apple Fluid Continuity on Architectural Geometry
 
-Cavetto adopts **Apple Human Interface Guidelines / SwiftUI fluid spring dynamics and spatial continuity principles** as its normative motion standard, mapped honestly onto [Zed GPUI](../specs/gpui-backend.md) [`v1.30.2`](../specs/gpui-backend.md) capabilities:
+Cavetto follows **Apple Human Interface Guidelines and SwiftUI spring dynamics** for spatial continuity. The principles below define design targets. Each renderer and platform needs its own runtime evidence.
 
 1. **Interruptible & velocity-conserving by default:** Interactive and transition properties are driven by continuous physical springs rather than non-interruptible fixed timers whenever spatial or layout feedback is involved. Retargeting mid-flight preserves current position and instantaneous velocity.
 2. **Spatial origin & continuity (`SharedElement` / `Container Transform`):** Moving surfaces retain continuous geometry (`bounds`, `cornerRadius`, `opacity`, `background`, `boxShadow`) from their source anchor to their target destination. Elements do not pop abruptly or vanish without a continuous handoff.
 3. **Gesture velocity projection:** Direct manipulation (`interactiveSpring`) tracks pointer/touch displacement 1:1 during drag and projects release velocity into the settling spring (`smooth` / `snappy`) so commit/cancel transitions feel physically continuous.
-4. **Honest renderer boundary (Zed `v1.30.2` + `EX-GPUI-UPSTREAM`):** Animation never claims unsupported GPU effects. Subtree 2D transforms (with inverse hit-testing), compositor layers, and content/backdrop blur are provided on the pinned Zed `v1.30.2` backend via the controlled `EX-GPUI-UPSTREAM` compositor patchset ([`gpui-backend.md`](../specs/gpui-backend.md)); where a platform/backend lacks 3D perspective or offscreen capture, Host presentation executes **Bounds/Lookahead FLIP + `deferred()` `LiveProxy`/`ResourceProxy` + declared cross-fade/scrim fallbacks** with explicit capability reporting.
+4. **Renderer capabilities.** For each requested effect, check [Rune support](../specs/rune-backend.md) on the target platform. A transformed control needs visible motion and matching inverse hit testing. Verify compositor layers, content blur and backdrop blur separately. If an effect is unavailable, report the limitation and identify the fallback used. A transition that only cross-fades or adds a scrim cannot qualify a blur or geometry test.
 5. **Accessibility (`reduceMotion`):** Spatial displacement, overshoot bounce, and container scaling collapse cleanly to subtle, short opacity cross-fades (`<= 140ms`) or immediate `Finish`, always preserving semantic navigation, focus restoration, and completion state.
 
 ---
@@ -29,7 +29,7 @@ $$\omega_n = \frac{2\pi}{T}, \qquad k = m \cdot \omega_n^2$$
 
 $$\zeta = \begin{cases} 1 - b & b \ge 0 \quad (\text{underdamped / critically damped}) \\ \dfrac{1}{1 + b} & b < 0 \quad (\text{overdamped}) \end{cases}, \qquad c = 2 \zeta \sqrt{m k}$$
 
-Exact analytical damped harmonic integration (implemented directly in L1 [`crates/cavetto-motion`](../../crates/cavetto-motion/src/solver.rs::step_analytical_spring), without depending on GPUI/Zed) evaluates $(x(t), v(t))$ with zero Euler drift.
+The L1 [analytical spring solver](../../crates/cavetto-motion/src/solver.rs::step_analytical_spring) evaluates $(x(t), v(t))$ independently of the renderer. Its closed-form integration avoids Euler drift.
 
 ### 2.1 Normative Spring Presets
 
@@ -106,4 +106,4 @@ Reserve time-based easing for non-physical optical channels (`opacity`, `backgro
 
 1. All token values in [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) (`export const motion = ...`) and `crates/cavetto-motion` (`SpringPreset`, `MotionTokens`) must share these exact constants via Clean Break.
 2. Components must reference semantic motion tokens (`smooth`, `snappy`, `bouncy`, `interactive`) rather than ad-hoc hardcoded durations or spring numbers.
-3. No runtime claim is valid until `cavetto-motion` (`M1`), `cavetto-gpui-host-renderer` (`M2`), deterministic virtual-clock replay (`M4`), `MotionEvaluator` (`M5`), and real Chrome WebGL2 / Native Xvfb acceptance (`M7`) pass.
+3. Validate [Motion](../specs/motion.md) presets, deterministic trajectories and interruption behavior before testing the [Rune host](../../crates/cavetto-rune-host-renderer). For browser and desktop acceptance, record actual input, the rendered frame sequence and the backend in use. Record Xvfb runs separately from physical display measurements. Platform parity remains pending until each target has its own evidence.
