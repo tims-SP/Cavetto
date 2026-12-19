@@ -39,6 +39,21 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
         code = error.get("code") if isinstance(error, dict) else None
         if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", code):
             details.append(code)
+        # Classify known host errors without exposing the raw RPC message.
+        message = error.get("message") if isinstance(error, dict) else None
+        if code == "HOST_ACTION_FAILED" and isinstance(message, str):
+            for phrase, category in (
+                ("Timed out waiting for Rune to paint revision", "Rune paint timeout"),
+                ("timed out waiting for browser command", "browser command timeout"),
+                ("Stale Web input command", "stale Web input"),
+                ("Stale Web input geometry", "stale Web coordinates"),
+                ("Host layout is no longer current", "stale Host layout"),
+                ("NODE_NOT_ACTIONABLE", "target unavailable"),
+                ("host.input listener failed", "listener failure"),
+            ):
+                if phrase in message:
+                    details.append(category)
+                    break
     stderr = result.stderr or ""
     if stderr.startswith("cavetto-dev error: failed reaching "):
         details.append("RPC transport failure")

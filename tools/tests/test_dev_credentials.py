@@ -124,6 +124,16 @@ class ControlEnvTests(unittest.TestCase):
         result = subprocess.CompletedProcess([], 2, json.dumps({"httpStatus": 401, "error": {"code": secret}}))
         self.assertEqual(str(control_failure("matrix", result)), "cavetto-dev matrix failed (exit 2, HTTP 401)")
 
+    def test_host_timeouts_are_distinct_without_copying_rpc_messages(self):
+        secret = session_token()
+        for message, expected in (("Error: Timed out waiting for Rune to paint revision 81", "Rune paint timeout"),
+                                  ("timed out waiting for browser command", "browser command timeout"),
+                                  ("NODE_NOT_ACTIONABLE", "target unavailable")):
+            error = {"code":"HOST_ACTION_FAILED", "message": message + secret}
+            result = subprocess.CompletedProcess([], 2, json.dumps({"error": error}), secret)
+            self.assertEqual(str(control_failure("act", result)),
+                             f"cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, {expected})")
+
     def test_launchers_do_not_publish_control_tokens_in_argv(self):
         for name in ("run-android-e2e.py", "run-ios-e2e.py", "run-web-chrome-e2e.py",
                      "run-xvfb-e2e.py", "run-cross-platform-e2e.py", "run-uikit-cli-suite.py",
