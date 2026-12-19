@@ -696,12 +696,26 @@ impl MotionDomain {
     /// transition, environment policy or group crosses this boundary.
     pub fn retire_surface(&mut self, namespace: u16) {
         let prefix = format!("@surface/{namespace}/");
-        self.identities.retain(|id, _| !id.starts_with(&prefix));
-        self.layout_snapshots.retain(|id, _| !id.starts_with(&prefix));
-        self.tracks.retain(|id, _| !id.starts_with(&prefix));
-        self.resolved_channels.retain(|(id, _), _| !id.starts_with(&prefix));
-        self.capability_reports.retain(|id, _| !id.starts_with(&prefix));
-        self.diagnostics.retain(|d| !d.element_id.starts_with(&prefix));
+        self.retain_motion(|id| !id.starts_with(&prefix));
+    }
+
+    /// A different shell owns its own identities and command history. Keep
+    /// the host clock, trace, environment and namespaced provider animations,
+    /// including the in-flight values of providers that did not change.
+    pub fn retire_root(&mut self) {
+        self.retain_motion(|id| id.starts_with("@surface/"));
+        self.groups.clear();
+        self.state_machines.clear();
+        self.sessions.clear();
+    }
+
+    fn retain_motion(&mut self, keep: impl Fn(&str) -> bool) {
+        self.identities.retain(|id, _| keep(id));
+        self.layout_snapshots.retain(|id, _| keep(id));
+        self.tracks.retain(|id, _| keep(id));
+        self.resolved_channels.retain(|(id, _), _| keep(id));
+        self.capability_reports.retain(|id, _| keep(id));
+        self.diagnostics.retain(|d| keep(&d.element_id));
     }
 
     /// H17: Virtualized list / recycle eviction safely cancels dependent tracks/sessions

@@ -13,7 +13,7 @@ use cavetto_scene_mutation::contract::{
     BlurAlgorithmProp, BoundsRect, HostEvent, MotionOp, TextRenderingModeProp,
 };
 use cavetto_scene_mutation::ui_backend::TransformMatrix2d;
-use cavetto_scene_mutation::{MotionGap, Scene};
+use cavetto_scene_mutation::{MotionGap, Scene, SceneProducer};
 use gpui::{Bounds, CompositorBlurAlgorithm, FocusHandle, Pixels, ScrollHandle};
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -58,6 +58,12 @@ pub struct NodeHostEntry {
     pub input: InputHostState,
 }
 
+struct ProviderMotion {
+    producer: SceneProducer,
+    seq: u64,
+    visible: bool,
+}
+
 pub struct HostStateTable {
     pub entries: BTreeMap<u64, NodeHostEntry>,
     pub motion_domain: MotionDomain,
@@ -77,9 +83,10 @@ pub struct HostStateTable {
     pub reduce_motion_override: Option<bool>,
     pub epoch_start: Instant,
     pub last_motion_seq: u64,
-    // Stable namespaces within one host generation. Keep the last consumed
-    // sequence across hides, releasing presentation resources on unmount.
-    provider_motion: BTreeMap<u16, (u64, bool)>,
+    motion_root: Option<SceneProducer>,
+    // A namespace can be reused by a new provider. Keep the last consumed
+    // sequence across hides only while the original producer still owns it.
+    provider_motion: BTreeMap<u16, ProviderMotion>,
     pub motion_gap_count: u64,
     pub last_motion_gap: Option<MotionGap>,
     pub frame_seq: u64,
@@ -120,6 +127,7 @@ impl HostStateTable {
             reduce_motion_override: None,
             epoch_start: Instant::now(),
             last_motion_seq: 0,
+            motion_root: None,
             provider_motion: BTreeMap::new(),
             motion_gap_count: 0,
             last_motion_gap: None,
@@ -305,10 +313,64 @@ impl HostStateTable {
             .all(|key| before.attrs.get(*key) == after.attrs.get(*key))
     }
 
+    /// A remount may reuse every integer id, public selector and event
+    /// listener. Only the original producer can inherit host-private state.
+    fn retire_replaced_nodes(&mut self, scene: &Scene) {
+        let Some(prior) = &self.last_scene else {
+            return;
+        };
+        let root_survives = prior.same_producer(scene);
+        let provider_survives = |ns: &u16, previous: &Scene| {
+            scene
+                .mounted_motion()
+                .get(ns)
+                .is_some_and(|next| next.same_producer(previous))
+        };
+        if root_survives
+            && prior
+                .mounted_motion()
+                .iter()
+                .all(|(ns, old)| provider_survives(ns, old))
+        {
+            return;
+        }
+        let survives = |id: &u64| {
+            let Ok(ns) = u16::try_from(id >> 32) else {
+                return root_survives;
+            };
+            prior
+                .mounted_motion()
+                .get(&ns)
+                .map_or(root_survives, |old| provider_survives(&ns, old))
+        };
+
+        self.entries.retain(|id, _| survives(id));
+        self.text_fields.retain(|id, _| survives(id));
+        self.windows.retain(|id, _| survives(id));
+        self.drags.retain(|id, _| survives(id));
+        self.bounds_by_node.retain(|id, _| survives(id));
+        self.local_bounds_by_node.retain(|id, _| survives(id));
+        self.transforms_by_node.retain(|id, _| survives(id));
+        self.clips_by_node.retain(|id, _| survives(id));
+        self.element_id_by_node.retain(|id, _| survives(id));
+        self.node_id_by_element.retain(|_, id| survives(id));
+        self.focused_node = self.focused_node.filter(survives);
+        self.restore_focus_stack.retain_mut(|(modal, previous)| {
+            *previous = previous.filter(survives);
+            survives(modal)
+        });
+        if self.pointer_capture_node.is_some_and(|id| !survives(&id)) {
+            self.pointer_capture_node = None;
+            self.motion_domain.pointer_arbitrator = Default::default();
+        }
+        self.layout_scene = None;
+    }
+
     /// Reconciles `NodeHostState` and `MotionDomain` against committed `Scene` revision
     /// without discarding active FocusHandle / ScrollHandle / input cursor for surviving nodes.
     fn reconcile_nodes(&mut self, scene: &Scene, cx: &mut gpui::App) {
         self.reconciliations += 1;
+        self.retire_replaced_nodes(scene);
         self.images.retain(scene);
         self.windows.retain(|id, _| scene.node(*id).is_some());
         self.reconcile_drags(scene);
@@ -400,7 +462,17 @@ impl HostStateTable {
         self.last_scene = Some(scene.clone());
     }
 
+    fn stale_publication(&self, scene: &Scene) -> bool {
+        self.motion_root.as_ref().is_some_and(|root| {
+            scene.revision() < self.last_scene_revision
+                || (scene.revision() == self.last_scene_revision && !root.owns(scene))
+        })
+    }
+
     pub fn sync_with_scene(&mut self, scene: &Scene, cx: &mut gpui::App) {
+        if self.stale_publication(scene) {
+            return;
+        }
         let now = Instant::now();
         if !self.last_scene.as_ref().is_some_and(|prior| prior.same_snapshot(scene)) {
             self.reconcile_nodes(scene, cx);
@@ -440,10 +512,25 @@ impl HostStateTable {
             crossfade_max_ms: 140,
         });
         self.ingest_scene_motion_events(scene);
-        self.last_scene_revision = scene.revision();
     }
 
     pub fn ingest_scene_motion_events(&mut self, scene: &Scene) {
+        // Composed revisions are ordered within the Host generation, but an
+        // individual shell VM starts its Motion sequence at zero. A delayed
+        // paint of an older shell must never retire a newer one.
+        if self.stale_publication(scene) {
+            return;
+        }
+        if self
+            .motion_root
+            .as_ref()
+            .is_some_and(|root| !root.owns(scene))
+        {
+            self.motion_domain.retire_root();
+            self.last_motion_seq = 0;
+        }
+        self.motion_root = Some(scene.producer());
+        self.last_scene_revision = scene.revision();
         let events = match scene.motion_events_since(self.last_motion_seq) {
             Ok(events) => events,
             // A stale snapshot must never rewind a consumer or replay terminals.
@@ -464,7 +551,9 @@ impl HostStateTable {
             }
         };
         if (!events.is_empty() || scene.mounted_motion().iter().any(|(ns, source)| {
-            self.provider_motion.get(ns).map(|v| v.0) != Some(source.motion_seq())
+            self.provider_motion.get(ns).is_none_or(|cursor| {
+                !cursor.producer.owns(source) || cursor.seq != source.motion_seq()
+            })
         })) && self.motion_domain.clock.mode != ClockMode::DeterministicTest {
             let now_us = Instant::now()
                 .saturating_duration_since(self.epoch_start)
@@ -492,14 +581,26 @@ impl HostStateTable {
     }
 
     fn ingest_providers(&mut self, scene: &Scene) {
-        for (&ns, (_, visible)) in &mut self.provider_motion {
-            if *visible && !scene.mounted_motion().contains_key(&ns) {
+        for (&ns, cursor) in &mut self.provider_motion {
+            if cursor.visible && !scene.mounted_motion().contains_key(&ns) {
                 self.motion_domain.retire_surface(ns);
-                *visible = false;
+                cursor.visible = false;
             }
         }
         for (&ns, source) in scene.mounted_motion() {
-            let (cursor, _) = self.provider_motion.get(&ns).copied().unwrap_or_default();
+            let cursor = match self.provider_motion.get(&ns) {
+                Some(previous) if previous.producer.owns(source) => previous.seq,
+                Some(_) => {
+                    self.motion_domain.retire_surface(ns);
+                    0
+                }
+                None => 0,
+            };
+            let current = ProviderMotion {
+                producer: source.producer(),
+                seq: source.motion_seq(),
+                visible: true,
+            };
             let events = match source.motion_events_since(cursor) {
                 Ok(events) => events,
                 Err(gap) if gap.latest < cursor => continue,
@@ -507,11 +608,11 @@ impl HostStateTable {
                     self.motion_domain.retire_surface(ns);
                     self.motion_gap_count += 1;
                     self.last_motion_gap = Some(gap);
-                    self.provider_motion.insert(ns, (gap.latest, true));
+                    self.provider_motion.insert(ns, current);
                     continue;
                 }
             };
-            self.provider_motion.insert(ns, (source.motion_seq(), true));
+            self.provider_motion.insert(ns, current);
             if events.is_empty() { continue; }
             let prefix = format!("@surface/{ns}/");
             for (_, id, command) in events {
@@ -972,6 +1073,133 @@ mod tests {
     use cavetto_scene_mutation::contract::EventPhase;
     use cavetto_scene_mutation::Mutation;
     use serde_json::json;
+
+    #[test]
+    fn switching_shell_producers_retires_fills_without_replaying_surviving_providers() {
+        fn root(track: &str, element: &str, width: f64) -> Scene {
+            let mut scene = Scene::default();
+            scene
+                .apply_batch(&[
+                    json!(["create", 1, "fragment", "", ""]),
+                    json!(["create", 2, "element", "column", ""]),
+                    json!(["attr", 2, "id", "slot"]),
+                    json!(["insert", 1, 2, null]),
+                    json!(["create", 3, "element", "column", ""]),
+                    json!(["attr", 3, "id", element]),
+                    json!(["insert", 1, 3, null]),
+                    json!(["motion", 3, {"op":"submit_track", "track":{
+                        "track_id": track, "identity":{"scene_id":"main", "element_id":element},
+                        "channel":"width","driver":{"kind":"tween","duration_ms":180},
+                        "from":{"kind":"scalar","value":0.0},"to":{"kind":"scalar","value":width}
+                    }}]),
+                ])
+                .unwrap();
+            scene
+        }
+
+        let mut standard = root("files", "indicator-files", 34.0);
+        standard
+            .apply_batch(&[
+                json!(["motion",3,{"op":"control_track","track_id":"files","action":"finish"}]),
+            ])
+            .unwrap();
+        let deck = root("deck", "deck-indicator-reader", 18.0);
+        let restored = root("reader", "indicator-reader", 34.0);
+        let reader = root("position", "progress", 32.0);
+        let mount = |shell: &Scene, content: &Scene, revision| {
+            shell
+                .mount_surfaces(&[("slot", content, 1)], revision)
+                .unwrap()
+        };
+        let mut host = HostStateTable::new();
+        host.motion_domain
+            .clock
+            .set_mode(ClockMode::DeterministicTest);
+        let old = mount(&standard, &reader, 3);
+        host.ingest_scene_motion_events(&old);
+        assert_eq!(host.last_motion_seq, 2);
+        host.motion_domain.advance_ms(90.0);
+        let progress = host.motion_domain.tracks["@surface/1/position"]
+            .current_value
+            .clone();
+        assert_eq!(
+            host.motion_domain.tracks["files"].current_value,
+            MotionValue::Scalar { value: 34.0 }
+        );
+
+        // The deck's first sequence is lower than the old shell cursor.
+        let split = mount(&deck, &reader, 4);
+        let mounted = (1u64 << 32) | 3;
+        host.last_scene = Some(old.clone());
+        host.pointer_capture_node = Some(3);
+        host.focused_node = Some(mounted);
+        host.restore_focus_stack = vec![(3, Some(mounted)), (mounted, Some(3))];
+        for (id, label) in [(3, "old"), (mounted, "provider")] {
+            host.element_id_by_node.insert(id, label.into());
+            host.node_id_by_element.insert(label.into(), id);
+        }
+        host.retire_replaced_nodes(&split);
+        assert_eq!(host.pointer_capture_node, None);
+        assert_eq!(host.focused_node, Some(mounted));
+        assert_eq!(host.restore_focus_stack, vec![(mounted, None)]);
+        assert_eq!(host.node_id_by_element.len(), 1);
+        assert_eq!(host.element_id_by_node.len(), 1);
+        assert_eq!(host.node_id_by_element["provider"], mounted);
+        host.ingest_scene_motion_events(&split);
+        assert_eq!(host.last_motion_seq, 1);
+        assert!(!host.motion_domain.tracks.contains_key("files"));
+        assert!(host.motion_domain.tracks.contains_key("deck"));
+        assert_eq!(
+            host.motion_domain.tracks["@surface/1/position"].current_value,
+            progress
+        );
+        host.motion_domain.advance_ms(180.0);
+        assert_eq!(
+            host.motion_domain.tracks["deck"].current_value,
+            MotionValue::Scalar { value: 18.0 }
+        );
+
+        // Returning uses a fresh VM, even with an identical local sequence.
+        let back = mount(&restored, &reader, 5);
+        host.ingest_scene_motion_events(&back);
+        host.motion_domain.advance_ms(180.0);
+        let now = host.motion_domain.clock.now_us;
+        let count = host.motion_domain.trace_events(None).len();
+        for stale in [&old, &split, &back] {
+            host.ingest_scene_motion_events(stale);
+        }
+        assert_eq!(host.motion_domain.clock.now_us, now);
+        assert_eq!(host.motion_domain.trace_events(None).len(), count);
+        assert_eq!(host.motion_domain.tracks.len(), 2);
+        assert_eq!(
+            host.motion_domain.tracks["reader"].current_value,
+            MotionValue::Scalar { value: 34.0 }
+        );
+        assert_eq!(
+            host.motion_domain.tracks["@surface/1/position"].current_value,
+            MotionValue::Scalar { value: 32.0 }
+        );
+
+        // A provider can also be replaced without changing its namespace.
+        let fresh_reader = root("position", "progress", 9.0);
+        let next = mount(&restored, &fresh_reader, 6);
+        host.last_scene = Some(back.clone());
+        host.pointer_capture_node = Some(3);
+        host.retire_replaced_nodes(&next);
+        assert_eq!(host.pointer_capture_node, Some(3));
+        assert_eq!(host.focused_node, None);
+        assert!(host.restore_focus_stack.is_empty());
+        assert!(host.element_id_by_node.is_empty());
+        assert!(host.node_id_by_element.is_empty());
+        host.ingest_scene_motion_events(&next);
+        host.ingest_scene_motion_events(&back);
+        host.motion_domain.advance_ms(180.0);
+        assert_eq!(
+            host.motion_domain.tracks["@surface/1/position"].current_value,
+            MotionValue::Scalar { value: 9.0 }
+        );
+        assert_eq!(host.motion_gap_count, 0);
+    }
 
     #[test]
     fn mounted_tracks_do_not_alias_replay_or_survive_unmount() {

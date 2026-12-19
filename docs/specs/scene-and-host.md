@@ -18,6 +18,8 @@
 - **非浏览器 DOM**：Scene 是 Cavetto 自有保留式（Retained）UI 模型，不承诺完整 HTML/CSS 级联或浏览器默认样式；未知元素或属性必须生成结构化诊断，**禁止静默近似降级**。
 - **原子提交与 Revision**：[`apply_batch`](../../crates/cavetto-scene-mutation/src/lib.rs::Scene::apply_batch) 整体成功才递增单调 `revision` 并唤醒窗口重绘（单帧合批）；任意解码或结构错误回退至上一已提交 `revision`（注意：JS 侧副作用不自动回滚）。GPUI 布局/绘制阶段绝不观察半截批次，也不得在布局/绘制回调中直接调用 JS 监听器。
 - **Web 外壳切换**由宿主工作区协调器发起。应用 VM 只提交本地 Mutation 数组。仅在已有工作区内，协调器可对分组包设置 `replaceShell: true`，要求 [`WebSurfaces::commit`](../../crates/cavetto-scene-mutation/src/surface.rs::WebSurfaces::commit) 在空的外壳根上依次应用新 VM 的初始化与状态批次。Provider 私有场景、命名空间与工作区代次保持不变。候选根、各 Provider 更新与所有插槽挂载须一起通过校验，成功后只递增一次可见 revision。失败时仍使用原有根、输入目标与私有场景。
+- **外壳和应用的状态归属**由 Scene 生产者身份决定。外壳替换后，新根从自己的首条 Motion 命令开始，清除旧根的动画填充、输入、焦点、指针捕获和命中几何。仍在挂载的同一生产者保持自己的进度。重复使用数字节点或插槽编号不能继承其他生产者的状态。宿主按同一工作区代次的可见 revision 丢弃迟到的旧快照。
+- **宿主保留前缀** `@surface/` 用于合成场景中的私有 Motion 元素和轨道。应用和外壳提交的 `id`、`testId`、`testid`、`sharedId`、Motion 身份及轨道和组引用不得以此开头，包括状态机中的引用。违反约束时整个批次失败，原场景仍然有效。文本、标签和标识中间出现该字符串不受影响。调试器可读取合成后的私有名称，应用在自己的场景中继续使用本地名称。
 - **节点类别（[`NodeCategory`](../../crates/cavetto-scene-mutation/src/contract.rs::NodeCategory)）**：Container (`panel/div/section/container`)、Text (`label/text/span/p`)、Button、Input、Textarea、Checkbox、Switch、Image (`image/img`)、List、Row、Column、Scroll、Divider (`divider/hr`)、Spacer、Fragment、Comment。
 - **身份优先级**：对外/测试选择器优先使用显式 `id`，其次 `testId`；内部数字 `node_id` 仅在单根/单[代次](runtime-and-core.md)内有效，**禁止作为跨代次持久标识**。多根场景必须按活体根（[`MountId`](../../crates/cavetto-core/src/presentation.rs::MountId) / `Root`）限定节点路由与焦点捕获，卸载根时立即使旧目标失效。
 

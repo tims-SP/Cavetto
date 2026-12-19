@@ -308,6 +308,17 @@ pub struct Scene {
     data: Arc<SceneData>,
 }
 
+/// A host-local producer identity. Retaining this token keeps no scene nodes,
+/// listeners or motion history alive when a mounted application is hidden.
+#[derive(Clone, Debug)]
+pub struct SceneProducer(Arc<()>);
+
+impl SceneProducer {
+    pub fn owns(&self, scene: &Scene) -> bool {
+        Arc::ptr_eq(&self.0, &scene.data.producer)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct SceneData {
     // Host-private identity survives immutable revisions and surface projection
@@ -381,6 +392,16 @@ impl Scene {
         }
         self.data = Arc::new(candidate);
         Ok(())
+    }
+
+    /// Immutable revisions and surface projections of the same root share
+    /// a producer. A new VM starts an independent command sequence.
+    pub fn producer(&self) -> SceneProducer {
+        SceneProducer(self.data.producer.clone())
+    }
+
+    pub fn same_producer(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data.producer, &other.data.producer)
     }
 
     /// The revision number alone is local to one producer. Different roots
@@ -570,6 +591,14 @@ impl SceneData {
                 node.data = value.clone();
             }
             Mutation::Attribute { id, key, value } => {
+                if matches!(key.as_str(), "id" | "testId" | "testid" | "sharedId")
+                    && value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .is_some_and(surface::reserved)
+                {
+                    return Err("the @surface/ prefix is reserved for host identifiers".into());
+                }
                 let target = *id;
                 let attrs = &mut self
                     .node_mut(target)
@@ -630,6 +659,9 @@ impl SceneData {
                 }
             }
             Mutation::Motion { id, command } => {
+                if surface::addresses_surface(command) {
+                    return Err("the @surface/ prefix is reserved for host motion".into());
+                }
                 if let Some(nid) = id {
                     if matches!(
                         command,

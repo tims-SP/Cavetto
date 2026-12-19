@@ -2,6 +2,67 @@
 use super::Scene;
 use std::sync::Arc;
 
+/// Only the host assigns this prefix when mounting a provider. Validate
+/// references as well as definitions, before a command can enter the log.
+pub(super) fn reserved(id: &str) -> bool {
+    id.starts_with("@surface/")
+}
+
+pub(super) fn addresses_surface(op: &super::MotionOp) -> bool {
+    use super::MotionOp;
+    let identity = |id: &cavetto_motion::MotionIdentity| {
+        reserved(&id.element_id)
+            || reserved(&id.scene_id)
+            || id.scope_id.as_deref().is_some_and(reserved)
+            || id.shared_id.as_deref().is_some_and(reserved)
+    };
+    match op {
+        MotionOp::RegisterIdentity { identity: id, .. } => identity(id),
+        MotionOp::SubmitTrack { track } => {
+            reserved(&track.track_id)
+                || identity(&track.identity)
+                || track.group_id.as_deref().is_some_and(reserved)
+                || matches!(&track.driver, cavetto_motion::DriverKind::GestureDriven { gesture_id }
+                    if reserved(gesture_id))
+        }
+        MotionOp::ControlTrack { track_id, .. } => reserved(track_id),
+        MotionOp::EvictElement { element_id, .. } => reserved(element_id),
+        MotionOp::RegisterGroup { group } => {
+            reserved(&group.group_id)
+                || group
+                    .track_ids
+                    .iter()
+                    .chain(&group.child_groups)
+                    .any(|id| reserved(id))
+        }
+        MotionOp::StateMachine {
+            machine,
+            machine_id,
+            ..
+        } => {
+            machine_id.as_deref().is_some_and(reserved)
+                || machine.as_ref().is_some_and(|machine| {
+                    reserved(&machine.machine_id)
+                        || machine
+                            .transitions
+                            .iter()
+                            .flat_map(|transition| &transition.motion_ids)
+                            .any(|id| reserved(id))
+                })
+        }
+        MotionOp::SharedTransition {
+            session_id,
+            shared_id,
+            source_element_id,
+            target_element_id,
+            ..
+        } => [session_id, shared_id, source_element_id, target_element_id]
+            .into_iter()
+            .any(|id| reserved(id)),
+        MotionOp::UpdateEnvironment { .. } => false,
+    }
+}
+
 impl Scene {
     pub fn mounted_motion(&self) -> &std::collections::BTreeMap<u16, Scene> {
         &self.data.mounted_motion
@@ -150,7 +211,7 @@ impl WebSurfaces {
             };
         // Namespace assignments are stable until a generation reset.
         let mut next = if self.0.is_empty() {
-            Self(vec![Scene::default(); changes.len()])
+            Self((0..changes.len()).map(|_| Scene::default()).collect())
         } else if changes.len() == self.0.len() {
             self.clone()
         } else {
@@ -191,6 +252,72 @@ impl WebSurfaces {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_local_batch_cannot_name_or_control_host_surface_tracks() {
+        let mut scene = Scene::default();
+        let private = "@surface/1/indicator";
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "column", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["attr", 2, "id", "local/@surface/1/indicator"]),
+                json!(["attr", 2, "label", private]),
+            ])
+            .unwrap();
+        let before = scene.clone();
+        let track = |id: &str, target: &str| {
+            json!({"op":"submit_track", "track":{
+                "track_id":id, "identity":{"scene_id":"main", "element_id":target},
+                "channel":"width", "driver":{"kind":"tween","duration_ms":180},
+                "from":{"kind":"scalar","value":0.0}, "to":{"kind":"scalar","value":34.0}
+            }})
+        };
+        let machine = |id: &str| {
+            json!({"op":"state_machine","machine":{
+                "machine_id":"m","current_state":"a","states":["a","b"],
+                "transitions":[{"from_state":"a","event":"go","to_state":"b",
+                                "motion_ids":["other",id]}]
+            }})
+        };
+        let group = |id: &str| {
+            json!({"op":"register_group","group":{
+                "group_id":"g","kind":{"kind":"parallel"},"track_ids":["other",id]
+            }})
+        };
+        for op in [
+            track(private, "bar"),
+            track("track", private),
+            json!({"op":"control_track","track_id":private,"action":"cancel"}),
+            json!({"op":"register_identity","identity":{"scene_id":"main","element_id":private}}),
+            json!({"op":"evict_element","element_id":private,"reason":"rebind"}),
+            json!({"op":"shared_transition","session_id":"s","shared_id":"shared",
+                   "source_element_id":"source","target_element_id":private}),
+            machine(private),
+            group(private),
+        ] {
+            let message = scene
+                .apply_batch(&[json!(["attr", 2, "id", "new"]), json!(["motion", 2, op])])
+                .unwrap_err();
+            assert!(message.contains("@surface/"), "{op}: {message}");
+            assert!(scene.same_snapshot(&before));
+        }
+        for key in ["id", "testId", "testid", "sharedId"] {
+            assert!(scene
+                .apply_batch(&[json!(["attr", 2, key, private])])
+                .is_err());
+            assert!(scene.same_snapshot(&before));
+        }
+        scene
+            .apply_batch(&[
+                json!(["motion", 2, track("local", "reader")]),
+                json!(["motion", null, group("local")]),
+                json!(["motion", null, machine("local")]),
+            ])
+            .unwrap();
+        assert_eq!(scene.motion_seq(), 3);
+    }
 
     #[test]
     fn a_broken_web_commit_cannot_replace_a_visible_or_private_scene() {
@@ -244,6 +371,8 @@ mod tests {
         sources.commit(&mut published, &first).unwrap();
         let previous = published.clone();
         let private = sources.0.clone();
+        assert!(!private[0].same_producer(&private[1]));
+        assert!(previous.same_producer(&private[0]));
         for flag in [json!(false), json!("true"), json!(null)] {
             let mut invalid = replacement.clone();
             invalid["replaceShell"] = flag;
@@ -259,6 +388,8 @@ mod tests {
 
         sources.commit(&mut published, &replacement).unwrap();
         assert_eq!(published.revision(), 2);
+        assert!(!published.same_producer(&previous));
+        assert!(published.mounted_motion()[&1].same_producer(&private[1]));
         assert_eq!(published.find_by_public_id("deck"), Some(2));
         let button = (1u64 << 32) | 2;
         assert_eq!(published.find_by_public_id("reader"), Some(button));
