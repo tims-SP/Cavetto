@@ -809,13 +809,22 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     send(&mut restored, &mut core, SHELL, json!({"action":"home"}))?;
     send(&mut restored, &mut core, HOME, json!({"action":"home_reset"}))?;
     assert_eq!(restored.home.payload()["placements"].as_array().map(Vec::len), Some(home_count));
-    let retained = restored.uninstall_app("images", "retain")?;
+    let reader = restored.shell();
+    restored.uninstall_app(&mut core, "file-manager", "delete").expect_err("Files is required");
+    let removed = restored.targets[IMAGES];
+    send(&mut restored, &mut core, SHELL, json!({"action":"images"}))?;
+    let retained = restored.uninstall_app(&mut core, "images", "retain")?;
+    assert!(core.scene(removed).is_err());
+    assert_eq!(restored.active, READER);
+    assert_eq!(reader, restored.shell());
+    send(&mut restored, &mut core, SHELL, json!({"action":"board"}))?;
+    assert_eq!(restored.active, BOARD);
     assert_eq!(retained["sandbox_retained"], true);
     assert!(image_file.is_file());
     restored.close(&mut core);
 
     let mut deleted = Workspace::start(&mut core, sources(), root)?;
-    let deleted_receipt = deleted.uninstall_app("images", "delete")?;
+    let deleted_receipt = deleted.uninstall_app(&mut core, "images", "delete")?;
     assert_eq!(deleted_receipt["sandbox_retained"], false);
     assert!(!image_file.exists());
     deleted.close(&mut core);

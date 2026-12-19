@@ -156,27 +156,24 @@ impl App {
     }
 
     fn next_command(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
-        while let Some(workspace) = self.workspace.as_mut().filter(|w| w.saving()) {
-            match workspace.poll(&mut self.core) {
+        while let Some(workspace) = self.workspace.as_mut().filter(|w| w.needs_poll()) {
+            let update = workspace.poll(&mut self.core);
+            match update {
                 Ok(true) => {
                     if let Err(error) = self.publish(None) {
                         self.record_publish_error(error);
                     }
-                    // Progress can arrive before the terminal receipt. Keep
-                    // polling without waiting for another user command.
-                    if !self.workspace.as_ref().is_some_and(Workspace::saving) {
-                        break;
-                    }
                 }
-                Err(error) => {
-                    self.record_publish_error(error);
-                    if !self.workspace.as_ref().is_some_and(Workspace::saving) {
-                        break;
-                    }
-                }
+                Err(error) => self.record_publish_error(error),
                 Ok(false) => {}
             }
-            match rx.recv_timeout(Duration::from_millis(10)) {
+            let Some(workspace) = self.workspace.as_ref().filter(|w| w.needs_poll()) else {
+                break;
+            };
+            // A save can finish between turns. Poll for its receipt promptly,
+            // while keeping background playback observations at a lower rate.
+            let delay = if workspace.saving() { 10 } else { 150 };
+            match rx.recv_timeout(Duration::from_millis(delay)) {
                 Ok(command) => return Some(command),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -499,11 +496,13 @@ impl App {
             JsCmd::StorageUninstall { app, level, reply } => {
                 let res = match &mut self.workspace {
                     Some(ws) => {
-                        let out = ws.uninstall_app(&app, &level);
-                        if out.is_ok() {
-                            let _ = self.publish(None);
+                        let before = ws.scene().revision();
+                        let out = ws.uninstall_app(&mut self.core, &app, &level);
+                        if ws.scene().revision() != before {
+                            self.publish(None).and(out)
+                        } else {
+                            out
                         }
-                        out
                     }
                     None => Err("storage.uninstall requires an active foundation workspace".into()),
                 };

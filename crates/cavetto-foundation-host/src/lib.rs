@@ -788,6 +788,11 @@ impl Workspace {
     pub fn saving(&self) -> bool {
         self.active_task.is_some()
     }
+    /// Whether the host should keep observing provider work during idle turns.
+    pub fn needs_poll(&self) -> bool {
+        self.saving()
+    }
+
     pub fn close(mut self, runtime: &mut Runtime) {
         if let Some((ref task_id, _)) = self.active_task {
             if let Ok(files_provider) = self.save_provider() {
@@ -846,7 +851,7 @@ impl Workspace {
             VIDEO => HOME,
             _ => BOARD,
         };
-        Some(aux)
+        self.subjects[aux].is_live().then_some(aux)
     }
 
     fn active_bindings(&self) -> Vec<(&'static str, MountId, u16)> {
@@ -966,7 +971,17 @@ impl Workspace {
         serde_json::to_value(receipt).map_err(|e| e.to_string())
     }
 
-    pub fn uninstall_app(&mut self, app: &str, level: &str) -> Result<Value, String> {
+    /// Remove an optional provider and release its VM and presentation before
+    /// the next input turn. The reading and home workspace remains live.
+    ///
+    /// # Errors
+    /// Rejects a required role, invalid level, or failed store operation.
+    pub fn uninstall_app(
+        &mut self,
+        runtime: &mut Runtime,
+        app: &str,
+        level: &str,
+    ) -> Result<Value, String> {
         let parsed = match level {
             "retain" | "retain_app_data" | "retain-app-data" => UninstallLevel::RetainAppData,
             "delete_app_data" | "delete-app-data" | "delete" => UninstallLevel::DeleteAppData,
@@ -976,8 +991,33 @@ impl Workspace {
                 ))
             }
         };
-        let receipt = self.core.uninstall_tiered(app, parsed)?;
-        serde_json::to_value(receipt).map_err(|e| e.to_string())
+        let role = APPS.iter().position(|&name| name == app);
+        if role.is_some_and(|idx| idx < IMAGES) || app == "shell-deck" {
+            return Err("required workspace applications cannot be uninstalled individually".into());
+        }
+        let mounted = role.filter(|&idx| self.subjects[idx].is_live());
+        let result = self.core.uninstall_tiered(app, parsed);
+        // A failed store operation can also retire a generation. Never
+        // synchronize a released mount or dispatch into the old sandbox.
+        if let Some(idx) = mounted.filter(|&idx| !self.subjects[idx].is_live()) {
+            runtime.close(self.targets[idx])?;
+            match idx {
+                IMAGES => self.images = ImagesState::default(),
+                BOOKS => self.books = BooksState::default(),
+                VIDEO => self.videos = VideosState::default(),
+                _ => {}
+            }
+            if self.active == idx {
+                self.active = READER;
+            }
+            self.status = if result.is_ok() {
+                format!("Uninstalled {app}")
+            } else {
+                format!("Could not finish uninstalling {app}")
+            };
+            self.publish(runtime)?;
+        }
+        serde_json::to_value(result?).map_err(|e| e.to_string())
     }
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
@@ -1026,6 +1066,9 @@ impl Workspace {
         }
 
         for idx in [SHELL, READER, BOARD, FILES, HOME, IMAGES, BOOKS, VIDEO] {
+            if !self.subjects[idx].is_live() {
+                continue;
+            }
             let sc = runtime.scene(self.targets[idx])?.clone();
             self.core
                 .presentation()
@@ -1217,7 +1260,7 @@ impl Workspace {
                 if self.picker.is_some() {
                     self.cancel();
                 }
-                self.active = match nav {
+                let next = match nav {
                     Reader => READER,
                     Board => BOARD,
                     Files => FILES,
@@ -1227,6 +1270,11 @@ impl Workspace {
                     Video => VIDEO,
                     _ => READER,
                 };
+                if self.subjects[next].is_live() {
+                    self.active = next;
+                } else {
+                    self.status = format!("{} is unavailable", APPS[next]);
+                }
             }
             (READER, Collect { id }) => {
                 let index = self
