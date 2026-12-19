@@ -19,7 +19,7 @@ def desktop(temp, environment):
     env = dict(environment, HOME=str(home), XDG_RUNTIME_DIR=str(runtime), XDG_SESSION_TYPE="x11",
                XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CURRENT_DESKTOP="XFCE",
-               GPUI_X11_SCALE_FACTOR="1", GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1")
+               WINIT_X11_SCALE_FACTOR="1", GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1")
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "SESSION_MANAGER",
                  "XMODIFIERS", "XAUTHORITY"):
         env.pop(name, None)

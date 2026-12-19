@@ -3,7 +3,7 @@
 
 Run with an SDK archive, an unpacked development kit and a new evidence
 directory. The test creates a disposable project and sends X11 input to the
-native GPUI window. The CLI is used for observation, never to synthesize edits.
+native Rune window. The CLI is used for observation, never to synthesize edits.
 """
 
 import argparse
@@ -74,7 +74,7 @@ class NativeNotes(NotesProject):
 
     @contextmanager
     def start(self, stage, scale, watch):
-        self.env["GPUI_X11_SCALE_FACTOR"] = str(scale)
+        self.env["WINIT_X11_SCALE_FACTOR"] = str(scale)
         self.log = self.temp / (stage + ".log")
         command = [self.root / "node_modules/.bin/cavetto-app", "dev"]
         if not watch:
@@ -90,11 +90,13 @@ class NativeNotes(NotesProject):
             ready = json.loads(self.ready.read_text())
             self.window = window = X11(self.env, ready["pid"])
             target = self.control("engine", "--expect", "spidermonkey")
-            require(target["execution_mode"] == "native-gpui", "unexpected host")
+            require(target["execution_mode"] == "native-window" and target["backend"] == "rune",
+                    "expected a native Rune window")
             bounds = self.node("note-input")["bounds"]
             require(bounds["scaleFactor"] == scale, f"unexpected scale {bounds}")
             self.window.screenshot(self.output / (stage + ".png"))
-            self.record("started", stage=stage, scale=scale, engine=target["engine_version"],
+            self.record("started", stage=stage, scale=scale, backend=target["backend"],
+                        execution_mode=target["execution_mode"], engine=target["engine_version"],
                         launch_to_capture_s=round(time.monotonic() - start, 2), bundle_sha256=sha256(self.bundle))
             self.check_map("note-input")
             self.check_map()

@@ -17,8 +17,8 @@ const WEB_FILES = [
   "platforms/web/cavetto-wasi.js",
   "platforms/web/cavetto-web-runtime.html",
   "platforms/web/cavetto-web-runtime.js",
-  "pkg/cavetto_gpui_web_host.js",
-  "pkg/cavetto_gpui_web_host_bg.wasm",
+  "pkg/cavetto_rune_web_host.js",
+  "pkg/cavetto_rune_web_host_bg.wasm",
   "pkg/cavetto_spidermonkey.wasm",
 ];
 

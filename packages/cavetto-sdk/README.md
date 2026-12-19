@@ -30,7 +30,7 @@ export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
 npm run dev
 ~~~
 
-在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。宿主或资源缺失时会直接报告所缺路径。
+在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。保留 pkg 中的 cavetto_rune_web_host.js、cavetto_rune_web_host_bg.wasm、cavetto_spidermonkey.wasm 以及 wasm-bindgen 生成的完整 snippets 目录。宿主或资源缺失时会直接报告所缺路径。
 
 ~~~sh
 npm run dev -- --web
@@ -132,4 +132,4 @@ python3 tools/e2e/run-native-project.py \
   --out "$(mktemp -d)/native" --ime
 ~~~
 
-验收程序从压缩包创建临时应用并打开隔离 X11 桌面上的 GPUI 窗口。通过 XTEST 驱动键鼠，核验剪贴板、中文组合输入、保存、错误构建、重新加载、源码定位、多行输入、缩放和重启。程序将事件摘要和窗口截图留在新建的输出目录中。省略 --ime 不检查输入法。使用虚拟显示和软件渲染的结果不涵盖物理显示器、硬件 GPU 或 Wayland。
+验收程序从压缩包创建临时应用并打开隔离 X11 桌面上的 Rune 窗口。通过 XTEST 驱动键鼠，核验剪贴板、中文组合输入、保存、错误构建、重新加载、源码定位、多行输入、缩放和重启。程序将事件摘要和窗口截图留在新建的输出目录中。省略 --ime 不检查输入法。使用虚拟显示和软件渲染的结果不涵盖物理显示器、硬件 GPU 或 Wayland。
