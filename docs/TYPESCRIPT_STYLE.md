@@ -1,5 +1,7 @@
 # Cavetto TypeScript / JavaScript Style
 
+- **规范采纳与冲突裁决：** [standards-policy.md](standards-policy.md)；具体语言规则及已明确不采用的条款仍以本文件为准。
+
 - **Status:** 现行工程规范；适用于新增和修改的 TypeScript、JavaScript 源码，存量逐步迁移收敛。
 - **参考归档（仅作候选规则来源）：** [references/typescript/README.md](references/typescript/README.md) 收录的 13 份 TS/JS 归档，以及 [references/solid/README.md](references/solid/README.md) 收录的 7 份 Solid 归档。
 - **与架构规则的关系：** 本文件约束代码风格、类型纪律与 Solid 响应式写法；模块分层、依赖方向和真实 import 检查由 [architecture-policy.json](architecture-policy.json) 与 G03 约束；方向与工程原则以 [AGENTS.md](../AGENTS.md) 为准。
