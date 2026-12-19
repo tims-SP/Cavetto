@@ -403,3 +403,134 @@ fn anchored_menu_flips_above_a_clipped_trigger_without_reflow() {
     assert_eq!(trigger, rt.find(&node_key(1, 5)).unwrap());
     assert!(rt.find(&node_key(1, 7)).is_some());
 }
+
+#[test]
+fn selection_and_readonly_follow_each_keyboard_policy() {
+    use rune::KeyPlatform;
+
+    for platform in [KeyPlatform::Linux, KeyPlatform::Windows, KeyPlatform::Mac] {
+        let (mut rt, sink) = runtime();
+        rt.set_key_platform(platform);
+        key(&mut rt, Key::Tab);
+        let modifier = Mods {
+            logo: platform == KeyPlatform::Mac,
+            ctrl: platform != KeyPlatform::Mac,
+            ..Mods::default()
+        };
+        let shortcut = |rt: &mut Runtime<RuneView>, letter: &str, shift| {
+            rt.key(KeyEvent {
+                key: Key::Text(letter.into()),
+                mods: Mods { shift, ..modifier },
+            });
+            rt.frame(1. / 60.);
+        };
+        let edit = |rt: &Runtime<RuneView>| rt.state.inputs.fields[&2].edit.text.clone();
+        rt.paste("draft 中文");
+        rt.frame(1. / 60.);
+        assert_eq!(edit(&rt), "draft 中文");
+        shortcut(&mut rt, "a", false);
+        shortcut(&mut rt, "c", false);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            Some("draft 中文"),
+            "{platform:?}"
+        );
+        rt.paste("replacement");
+        rt.frame(1. / 60.);
+        assert_eq!(edit(&rt), "replacement");
+        shortcut(&mut rt, "z", false);
+        assert_eq!(edit(&rt), "draft 中文", "{platform:?}");
+        if platform == KeyPlatform::Windows {
+            shortcut(&mut rt, "y", false);
+        } else {
+            shortcut(&mut rt, "z", true);
+        }
+        assert_eq!(edit(&rt), "replacement", "{platform:?}");
+        let epoch = rt.state.inputs.fields[&2].epoch;
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[
+                    json!(["attr", 2, "value", "replacement"]),
+                    json!(["attr", 2, "inputEpoch", epoch]),
+                    json!(["attr", 2, "readOnly", true]),
+                ])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        sink.0.lock().clear();
+        shortcut(&mut rt, "a", false);
+        shortcut(&mut rt, "c", false);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            Some("replacement"),
+            "{platform:?}"
+        );
+        rt.paste("discard");
+        rt.frame(1. / 60.);
+        key(&mut rt, Key::Backspace);
+        assert_eq!(edit(&rt), "replacement", "{platform:?}");
+        assert!(sink.0.lock().is_empty());
+    }
+}
+
+#[test]
+fn drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back() {
+    use rune::{BackGestureEvent, BackSwipeEdge};
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "overlay_scope", ""]),
+                json!(["attr", 4, "overlayScope", "drawer"]),
+                json!(["attr", 4, "modal", true]),
+                json!(["attr", 4, "width", 166]),
+                json!(["event", 4, "dismiss", true]),
+                json!(["insert", 1, 4, null]),
+                json!(["create", 5, "element", "button", ""]),
+                json!(["attr", 5, "label", "Close"]),
+                json!(["event", 5, "click", true]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    let drawer = rt
+        .elements()
+        .into_iter()
+        .find(|item| item.key.as_deref() == Some(node_key(1, 4).as_str()))
+        .unwrap();
+    assert_eq!(drawer.visible, [0., 0., 166., 220.]);
+    assert_eq!(rt.state.inputs.focused, Some(5));
+    for event in [
+        BackGestureEvent::Started {
+            touch_y: 32.,
+            edge: BackSwipeEdge::Left,
+        },
+        BackGestureEvent::Progressed {
+            progress: 0.6,
+            touch_y: 44.,
+            edge: BackSwipeEdge::Left,
+        },
+        BackGestureEvent::Cancelled,
+    ] {
+        assert!(!rt.back_gesture(event));
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty());
+    }
+    // Android's stack sends Escape on committed Back when no gesture handler
+    // consumed it. Exercise both public runtime inputs, not the native OS.
+    assert!(!rt.back_gesture(BackGestureEvent::Committed));
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "dismiss");
+    assert_eq!(events[0].target_node_id, 4);
+}
