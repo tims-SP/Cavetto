@@ -154,7 +154,7 @@ function verifyBoard() {
 }
 
 function verifyWorkspace(bundle: "shell" | "shell-deck") {
-  const { update, act, input, warnings, created, contains } = provider(bundle);
+  const { update, act, input, warnings, created, contains, operations } = provider(bundle);
   const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64), enabled: true };
   const b = { ...a, id: "org.example.calendar", label: "Calendar" };
   const paused = { ...a, id: "org.example.paused", enabled: false };
@@ -199,6 +199,15 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("theme-light", { action: "appearance", theme: "light" });
   enter("settings", { theme: "light" });
   assert.ok(contains("Light theme"));
+  const controls = operations.filter(op => op[0] === "attr" && op[2] === "theme" && op[3] === "light");
+  assert.ok(controls.length >= 7, "navigation and settings actions must adopt light focus styling");
+  for (const [, node] of controls) {
+    const recipe = operations.find(op => op[0] === "attr" && op[1] === node && op[2] === "stateRecipes")?.[3];
+    assert.ok(recipe && typeof recipe === "object" && "hover" in recipe && "pressed" in recipe);
+    assert.ok(recipe.hover && typeof recipe.hover === "object" && "background" in recipe.hover);
+    assert.ok(recipe.pressed && typeof recipe.pressed === "object" && "background" in recipe.pressed);
+    assert.notEqual(recipe.hover.background, recipe.pressed.background);
+  }
   act("settings-deck", { action: "switch_skin", skin: "deck" });
   act("settings-files", { action: "files" });
   navigate("home");

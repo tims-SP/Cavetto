@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { Action, applications, DestinationAction, start, theme } from "./app.tsx";
+import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { sections, WorkspaceSection, type PaneProps, type ShellState } from "./workspace-sections.tsx";
 
 interface ShellProps extends PaneProps {
@@ -15,9 +15,9 @@ function Navigation(props: PaneProps) {
       gap={2} flexShrink={0} flexWrap={true}>
       <For each={sections}>
         {item => (
-          <button id={"nav-" + item.id} role="tab" selected={current() === item.id}
+          <button id={"nav-" + item.id} role="tab" name={item.label} theme={theme().name} selected={current() === item.id}
             padding={6} radius={9} background={current() === item.id ? theme().tint : theme().paper}
-            stateRecipes={{ hover: { background: theme().hover }, pressed: { opacity: 0.75 } }}
+            stateRecipes={interaction()}
             onClick={() => props.request("workspace", { section: item.id })}>
             <label fontSize={13} fontWeight={current() === item.id ? "bold" : "semibold"}
               color={current() === item.id ? theme().ink : theme().muted}>{item.label}</label>

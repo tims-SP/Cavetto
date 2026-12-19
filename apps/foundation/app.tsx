@@ -11,22 +11,34 @@ export type Theme = "dark" | "light";
 
 const palettes = {
   dark: {
-    ink: "#FAFAFA", muted: "#A1A1AA", soft: "#96969E", paper: "#09090B",
+    name: "dark", ink: "#FAFAFA", muted: "#ADAEB5", soft: "#96969E", paper: "#0B0B0D",
     surface: "#111113", group: "#202023", line: "#2C2C30", tint: "#28282C",
-    hover: "#343438", bad: "#FF8585", good: "#55D8AA", warn: "#F8BE60",
+    hover: "#333337", pressed: "#3D3D41", primaryHover: "#DEDEE2", primaryPressed: "#B7B7BA",
+    bad: "#FF9B9B", good: "#55D8AA", warn: "#F8BE60",
   },
   light: {
-    ink: "#18181B", muted: "#63636B", soft: "#74747E", paper: "#FFFFFF",
+    name: "light", ink: "#18181B", muted: "#53535A", soft: "#74747E", paper: "#FFFFFF",
     surface: "#FFFFFF", group: "#F4F4F5", line: "#E2E2E6", tint: "#EEEEF0",
-    hover: "#E4E4E7", bad: "#B91C1C", good: "#087657", warn: "#99550B",
+    hover: "#E4E4E7", pressed: "#D2D2D6", primaryHover: "#333337", primaryPressed: "#44444A",
+    bad: "#991B1B", good: "#087657", warn: "#99550B",
   },
-};
+} as const;
 
 // Every provider owns a separate realm. A theme change must repaint existing
 // controls without recreating a reader, losing a draft or changing the request.
 const [currentTheme, setCurrentTheme] = createSignal<Theme>("dark");
 export function theme() {
   return palettes[currentTheme()];
+}
+
+// The host applies these fills directly to the press target while the pointer
+// is down. Neither a JS round trip nor a second Scene revision is needed.
+export function interaction(primary = false) {
+  const palette = theme();
+  return {
+    hover: { background: primary ? palette.primaryHover : palette.hover },
+    pressed: { background: primary ? palette.primaryPressed : palette.pressed },
+  };
 }
 
 function applyTheme(value: unknown) {
@@ -99,13 +111,11 @@ export function Action(props: {
   const background = () => disabled() ? theme().group
     : props.primary ? theme().ink : props.quiet ? theme().surface : theme().tint;
   return (
-    <button id={props.id} role="button" disabled={disabled()}
+    <button id={props.id} role="button" theme={theme().name} disabled={disabled()}
+      name={typeof props.children === "string" ? props.children : undefined}
       onClick={disabled() ? undefined : props.onClick}
       background={background()} color={foreground()} radius={8} padding={props.compact ? 6 : 9}
-      stateRecipes={disabled() ? undefined : {
-        hover: props.primary ? { opacity: 0.9 } : { background: theme().hover },
-        pressed: { opacity: 0.76 },
-      }}>
+      stateRecipes={disabled() ? undefined : interaction(props.primary)}>
       <label color={foreground()} fontSize={props.compact ? 13 : 14}>{props.children}</label>
     </button>
   );

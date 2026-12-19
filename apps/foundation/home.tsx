@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Action, applications, Heading, start, theme } from "./app.tsx";
+import { Action, applications, Heading, interaction, start, theme } from "./app.tsx";
 
 interface Placement {
   id: number;
@@ -77,7 +77,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
             {app => (
               <button id={"nav-" + app.id} role="button" width={112} minWidth={0} flexGrow={1}
                 flexShrink={1} padding={12} radius={10} background={theme().group}
-                stateRecipes={{ hover: { background: theme().hover }, pressed: { opacity: 0.72 } }}
+                name={app.label} description={availability(app.id)} theme={theme().name} stateRecipes={interaction()}
                 onClick={() => open(app.id)}>
                 <column gap={4} minWidth={0}>
                   <label color={theme().ink} fontSize={15} fontWeight="semibold">{app.label}</label>
