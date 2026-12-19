@@ -137,3 +137,19 @@ fn rune_single_line_and_multiline_clipboard_policies() {
     );
     assert_eq!(area.edit.text, "first\n第二行\n");
 }
+
+#[test]
+fn placeholder_tracks_inherited_ink_and_explicit_surfaces() {
+    use fields::placeholder_color;
+    let dark = Color::srgb(0x272926);
+    let light = Color::srgb(0xf4f1ea);
+    assert_eq!(placeholder_color(dark, None), Color::srgb(0x585a55));
+    assert_eq!(placeholder_color(light, None), Color::srgb(0xb9bbb3));
+    for n in 0..=255 {
+        let surface = Color::srgb(n * 0x010101);
+        let ink = placeholder_color(dark, Some(surface));
+        let a = surface.luminance() + 0.05;
+        let b = ink.luminance() + 0.05;
+        assert!(a.max(b) / a.min(b) >= 4.5, "{}", surface.hex());
+    }
+}

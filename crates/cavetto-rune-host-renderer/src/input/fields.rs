@@ -203,7 +203,33 @@ pub(crate) fn type_text(view: &mut RuneView, id: u64, text: &str) -> Result<(), 
     Ok(())
 }
 
-pub(crate) fn field(view: &RuneView, node: &SceneNode, style: TextStyle) -> El {
+// A transparent field inherits the surrounding palette. When the field has
+// its own opaque fill, measure against that fill instead of guessing a theme.
+pub(super) fn placeholder_color(ink: Color, fill: Option<Color>) -> Color {
+    let light = Color::srgb(0xb9bbb3);
+    let dark = Color::srgb(0x585a55);
+    let Some(background) = fill.filter(|c| c.a == 1.) else {
+        return if ink.luminance() > 0.179 { light } else { dark };
+    };
+    let base = background.luminance() + 0.05;
+    if light.luminance() + 0.05 >= 4.5 * base {
+        light
+    } else if base >= 4.5 * (dark.luminance() + 0.05) {
+        dark
+    } else if 1.05 / base > base / 0.05 {
+        Color::srgb(0xffffff)
+    } else {
+        Color::srgb(0)
+    }
+}
+
+pub(crate) fn field(
+    view: &RuneView,
+    node: &SceneNode,
+    style: TextStyle,
+    ink: Color,
+    fill: Option<Color>,
+) -> El {
     let Some(field) = view.inputs.fields.get(&node.id) else {
         // A removed row cannot own an editable model.
         return rune::text(value(node)).font(style).disabled(true);
@@ -238,7 +264,7 @@ pub(crate) fn field(view: &RuneView, node: &SceneNode, style: TextStyle) -> El {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        el = el.placeholder(label, Color::srgb(0x808080));
+        el = el.placeholder(label, placeholder_color(ink, fill));
     }
     if node.name == "textarea" {
         el = el.wrap().return_inserts_newline(true);

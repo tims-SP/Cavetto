@@ -100,9 +100,14 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
             frame
         }
         NodeCategory::VirtualList => super::virtual_list::list(view, node, font, depth),
-        NodeCategory::Input | NodeCategory::Textarea => {
-            input::field(view, node, font.style()).color(font.color)
-        }
+        NodeCategory::Input | NodeCategory::Textarea => input::field(
+            view,
+            node,
+            font.style(),
+            font.color,
+            visual.background.map(srgb),
+        )
+        .color(font.color),
         NodeCategory::Text if node.children.is_empty() => font.text(
             label("text")
                 .or_else(|| label("label"))
