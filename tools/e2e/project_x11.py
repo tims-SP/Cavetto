@@ -1,6 +1,7 @@
 """Isolated Linux desktop and real client-window input for SDK and package tests."""
 
 from contextlib import contextmanager
+import io
 import os
 import signal
 import subprocess
@@ -10,9 +11,22 @@ from PIL import Image
 from project_sdk import require, until
 
 
+def ocr(image, env, mode=6, *, options=()):
+    """Recognize text on a captured client image without changing the evidence file."""
+    data = io.BytesIO()
+    image.save(data, "PNG")
+    return subprocess.check_output(
+        ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", str(mode), *options],
+        env=env, timeout=30, input=data.getvalue(), stderr=subprocess.DEVNULL,
+    ).decode().strip()
+
+
 @contextmanager
-def desktop(temp, environment):
+def desktop(temp, environment, *, size=(1920, 1300)):
     """Run a fresh Xvfb, D-Bus session and window manager without touching the user's session."""
+    width, height = size
+    if any(type(n) is not int or n <= 0 for n in (width, height)):
+        raise ValueError("Expected a positive integer X11 display size")
     home = temp / "desktop"
     runtime = home / "run"
     runtime.mkdir(parents=True, mode=0o700)
@@ -30,7 +44,7 @@ def desktop(temp, environment):
               'mv "$1.tmp" "$1" && exec xfwm4 --compositor=off')
     with (temp / "desktop.log").open("w") as log:
         server = subprocess.Popen([
-            "xvfb-run", "-a", "-s", "-screen 0 1920x1300x24 -noreset +extension GLX +render",
+            "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24 -noreset +extension GLX +render",
             "dbus-run-session", "--", "sh", "-eu", "-c", script, "desktop", settings,
         ], env=dict(env, TMPDIR=str(runtime)), start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
     try:
