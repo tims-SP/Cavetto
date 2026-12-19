@@ -1,0 +1,221 @@
+//! Spec: docs/design-system/INTERACTION_MODEL.md.
+//! Bridge Scene control semantics to Rune. The same element receives physical
+//! input and accessibility actions. Keep application logic in the JS listeners.
+
+#[cfg(test)]
+mod behavior;
+mod fields;
+mod overlay;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use fields::{field, type_text};
+pub(crate) use overlay::overlay;
+
+use super::{node_key, RuneView};
+use cavetto_scene_mutation::contract::{parse_focus_props, NodeCategory};
+use cavetto_scene_mutation::{Scene, SceneNode};
+use rune::{Color, El};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(crate) struct InputState {
+    generation: u64,
+    scene: Scene,
+    fields: BTreeMap<u64, fields::Field>,
+    next_binding: u64,
+    pub(crate) focused: Option<u64>,
+}
+
+impl InputState {
+    pub(crate) fn sync(&mut self, scene: &Scene, generation: u64) {
+        if generation != self.generation || !self.scene.same_producer(scene) {
+            self.fields.clear();
+            self.focused = None;
+            self.generation = generation;
+        } else if self.scene.same_snapshot(scene) {
+            return;
+        }
+        self.sync_fields(scene);
+        if let Some(id) = self.focused {
+            if scene.node(id).is_none_or(|node| !focusable(node)) {
+                self.focused = None;
+            }
+        }
+        self.scene = scene.clone();
+    }
+}
+
+fn flag(node: &SceneNode, key: &str) -> bool {
+    node.attrs
+        .get(key)
+        .is_some_and(|v| v == true || v == "true")
+}
+
+fn category(node: &SceneNode) -> NodeCategory {
+    NodeCategory::from_node(&node.kind, &node.name)
+}
+
+fn focusable(node: &SceneNode) -> bool {
+    !flag(node, "disabled")
+        && parse_focus_props(&node.attrs).focusable.unwrap_or_else(|| {
+            matches!(
+                category(node),
+                NodeCategory::Button
+                    | NodeCategory::Checkbox
+                    | NodeCategory::Switch
+                    | NodeCategory::Input
+                    | NodeCategory::Textarea
+            )
+        })
+}
+
+/// A decorative child of the single press target. Keep position and shape
+/// meaningful without color and keep its individual parts out of the AT tree.
+pub(crate) fn toggle(node: &SceneNode) -> El {
+    let checked = flag(node, "checked");
+    let active = Color::srgb(0x4e6b56);
+    let neutral = Color::srgb(0x747772);
+    let ink = Color::srgb(0xffffff);
+    let base = rune::el().shrink_by(0.).a11y_hidden();
+    if category(node) == NodeCategory::Switch {
+        return base
+            .size(36., 20.)
+            .radius(10.)
+            .fill(if checked { active } else { neutral })
+            .child(
+                rune::el()
+                    .absolute(if checked { 18. } else { 2. }, 2.)
+                    .size(16., 16.)
+                    .radius(8.)
+                    .fill(ink),
+            );
+    }
+    let box_el = base.size(18., 18.).radius(4.);
+    if !checked {
+        return box_el.border(1.5, neutral);
+    }
+    let stroke = |length: f32| rune::el().size(length, 2.).radius(1.).fill(ink);
+    box_el
+        .fill(active)
+        .child(
+            stroke(6.)
+                .absolute(2.5, 9.5)
+                .rotate(std::f32::consts::FRAC_PI_4),
+        )
+        .child(
+            stroke(11.)
+                .absolute(5.5, 8.)
+                .rotate(-std::f32::consts::FRAC_PI_4),
+        )
+}
+
+fn accessible(node: &SceneNode, mut el: El) -> El {
+    let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
+        Some("link") => "link",
+        Some("tab") => "tab",
+        Some("radio") => "radio",
+        Some("radiogroup") => "radiogroup",
+        Some("menu") => "menu",
+        Some("menuitem") => "menuitem",
+        Some("option") => "option",
+        Some("listbox") => "listbox",
+        Some("alertdialog") => "alertdialog",
+        // Overlay roles come from their parsed intent, not the dialog fallback.
+        _ if category(node) == NodeCategory::OverlayScope => "generic",
+        _ => category(node).default_role(),
+    };
+    if role != "generic" {
+        el = el.role(role);
+    }
+    if let Some(name) = node
+        .attrs
+        .get("name")
+        .or_else(|| node.attrs.get("label"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        el = el.label(name);
+    }
+    if let Some(description) = node.attrs.get("description").and_then(|v| v.as_str()) {
+        el = el.description(description);
+    }
+    if let Some(checked) = node.attrs.get("checked").and_then(|v| v.as_bool()) {
+        el = el.checked(checked);
+    }
+    if let Some(selected) = node.attrs.get("selected").and_then(|v| v.as_bool()) {
+        el = el.a11y_selected(selected);
+    }
+    if let Some(expanded) = node.attrs.get("expanded").and_then(|v| v.as_bool()) {
+        el = el.expanded(expanded);
+    }
+    el.required(flag(node, "required"))
+        .invalid(flag(node, "invalid"))
+        .busy(flag(node, "busy"))
+}
+
+fn in_modal(scene: &Scene, node: &SceneNode) -> bool {
+    let mut cursor = node.parent;
+    while let Some(parent) = cursor.and_then(|id| scene.node(id)) {
+        if category(parent) == NodeCategory::OverlayScope {
+            let kind = parent
+                .attrs
+                .get("overlayScope")
+                .or_else(|| parent.attrs.get("overlay_scope"));
+            return flag(parent, "modal") || kind.is_some_and(|v| v == "modal");
+        }
+        cursor = parent.parent;
+    }
+    false
+}
+
+pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
+    let mut el = accessible(node, el);
+    if flag(node, "disabled") {
+        let el = el.disabled(true);
+        return if node.attrs.contains_key("opacity") {
+            el
+        } else {
+            el.opacity(0.58)
+        };
+    }
+    if !focusable(node) {
+        return el.focusable(false);
+    }
+    let id = node.id;
+    let generation = view.generation;
+    let ring = if node.attrs.get("theme").and_then(|v| v.as_str()) == Some("light") {
+        0x4e6b56
+    } else {
+        0x829d89
+    };
+    let props = parse_focus_props(&node.attrs);
+    if props.auto_focus && in_modal(&view.scene, node) {
+        el = el.autofocus();
+    }
+    el = el
+        .focusable(true)
+        .tab_index(props.tab_index.unwrap_or(0))
+        .focus_ring(2.0, 2.0, Color::srgb(ring))
+        .on_focus_change(move |view: &mut RuneView, focused, _| {
+            if view.generation != generation || view.scene.node(id).is_none() {
+                return;
+            }
+            if focused {
+                view.inputs.focused = Some(id);
+            } else if view.inputs.focused == Some(id) {
+                view.inputs.focused = None;
+            }
+            view.emit(id, if focused { "focus" } else { "blur" }, |_| {});
+        });
+    if matches!(
+        category(node),
+        NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch
+    ) {
+        el = el
+            .press_on_return()
+            .press_on_space_release()
+            .pressing_tracks_bounds();
+    }
+    el
+}
