@@ -8,7 +8,7 @@ license = "Apache-2.0"
 layer = "L6-dev-composition"
 owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-MOBILE"
-role = "Android 开发宿主组装入口"
+role = "Android 宿主组装入口"
 
 specs = ["docs/specs/devtools-and-ci-runbook.md", "docs/specs/gpui-backend.md"]
 contracts = ["CTR-DEV-RUNTIME-DESIGN", "CTR-REMOTE-DEBUG"]
@@ -19,11 +19,11 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [features]
-default = ["spidermonkey"]
+default = ["spidermonkey", "control-server"]
+control-server = ["cavetto-dev-host/control-server"]
 spidermonkey = ["cavetto-dev-host/spidermonkey"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-serde_json = "1"
 android-activity = { version = "0.6", features = ["native-activity"] }
 cavetto-dev-host = { path = "../cavetto-dev-host", default-features = false }
 cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }

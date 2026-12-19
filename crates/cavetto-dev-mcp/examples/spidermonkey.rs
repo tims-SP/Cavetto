@@ -2,9 +2,9 @@
 //! See tools/e2e/run-spidermonkey-cli.py. No UI, debugger or GPU emulation.
 use cavetto_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
 use cavetto_dev_mcp::{spawn_http_server, RemoteEndpointConfig};
-use cavetto_dev_runtime::{
-    write_ready_descriptor, DebugTargetDescriptor, DevRuntimeCore, EngineIdentity, HostDriver,
-    RuntimeReadyDescriptor, SessionState,
+use cavetto_runtime::{
+    write_ready_descriptor, DebugTargetDescriptor, CavettoRuntime, EngineIdentity, HostDriver,
+    SessionState,
 };
 use cavetto_evidence_store::SqliteEvidenceStore;
 use cavetto_scene_mutation::{contract::BoundsRect, Scene};
@@ -100,8 +100,8 @@ struct Host {
 }
 
 impl HostDriver for Host {
-    fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
-        cavetto_dev_runtime::LiveHostCapabilities {
+    fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
+        cavetto_runtime::LiveHostCapabilities {
             eval: true,
             source_reload: true,
             ..Default::default()
@@ -189,7 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dir.path().join("app"),
         perms.clone(),
     )?);
-    let rt = DevRuntimeCore::new(session.clone(), store, perms, net, cap, Arc::new(host));
+    let rt = CavettoRuntime::new(session.clone(), store, perms, net, cap, Arc::new(host));
     let token = std::env::var("CAVETTO_DEV_RUNTIME_TOKEN")?;
     if token.is_empty() {
         return Err("a nonempty development token is required".into());
@@ -199,7 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine = rt.engine_name();
     let server = executor.block_on(spawn_http_server(rt, Arc::new(config), "127.0.0.1:0", None))?;
     let endpoint = format!("http://{}", server.addr);
-    let ready = RuntimeReadyDescriptor::from_session(&session, engine, &endpoint, None, false);
+    let ready = session.ready_descriptor(engine, &endpoint, false);
     let paths = write_ready_descriptor(&ready, None)?;
     println!("{endpoint}");
     // The test runner closes stdin to stop the server and reap the JS worker.

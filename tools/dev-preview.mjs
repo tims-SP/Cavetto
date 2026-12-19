@@ -101,14 +101,12 @@ output.on("line", line => {
     console.log(`Preview URL  : ${readyInfo.web_url}`);
     console.log("SpiderMonkey WASI Worker");
     console.log(`RPC Endpoint : ${readyInfo.rpc_endpoint}`);
+    console.log(`MCP URL      : ${readyInfo.mcp_url}`);
     console.log(`Ready File   : ${readyFile}`);
-    console.log(`CLI Examples :`);
-    console.log(`  ${cliBin} wait --ready`);
-    console.log(`  ${cliBin} acquire`);
-    console.log(`  ${cliBin} observe`);
-    console.log(`  ${cliBin} app status`);
-    console.log(`  ${cliBin} debug targets`);
-    console.log(`  ${cliBin} capture --out results/preview.png`);
+    console.log("CLI Examples :");
+    for (const command of ["wait --ready --after-frame-seq 0", "acquire", "observe", "app status", "debug targets", "capture --out results/preview.png", "mcp-stdio"]) {
+      console.log(`  ${cliBin} --target ${readyInfo.session_id} ${command}`);
+    }
     console.log("=================================");
   }
 });
@@ -124,17 +122,12 @@ function triggerRebuildAndReload(changedFile) {
     console.log(`[preview:web] Change detected (${changedFile}); rebuilding JS bundles...`);
     runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
     if (readyInfo) {
-      if (!leaseAcquired) {
-        const acq = spawnSync(cliBin, ["acquire"], { encoding: "utf8" });
-        leaseAcquired = acq.status === 0;
-      }
-      let rel = spawnSync(cliBin, ["app", "reload"], { encoding: "utf8" });
+      const call = (...args) => spawnSync(cliBin, ["--target", readyInfo.session_id, ...args], { encoding: "utf8" });
+      if (!leaseAcquired) leaseAcquired = call("acquire").status === 0;
+      let rel = call("app", "reload");
       if (rel.status !== 0) {
-        const acq = spawnSync(cliBin, ["acquire"], { encoding: "utf8" });
-        if (acq.status === 0) {
-          leaseAcquired = true;
-          rel = spawnSync(cliBin, ["app", "reload"], { encoding: "utf8" });
-        }
+        leaseAcquired = call("acquire").status === 0;
+        if (leaseAcquired) rel = call("app", "reload");
       }
       if (rel.status === 0) {
         const parsed = JSON.parse(rel.stdout);

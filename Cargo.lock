@@ -956,6 +956,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavetto-control"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cavetto-core"
 version = "0.1.0"
 dependencies = [
@@ -975,6 +983,7 @@ name = "cavetto-dev-cli"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cavetto-control",
  "cavetto-install",
  "clap",
  "reqwest",
@@ -993,13 +1002,13 @@ dependencies = [
  "cavetto-capability-gateway",
  "cavetto-core",
  "cavetto-dev-mcp",
- "cavetto-dev-runtime",
  "cavetto-evidence-store",
  "cavetto-foundation",
  "cavetto-foundation-host",
  "cavetto-gpui-host-renderer",
  "cavetto-install",
  "cavetto-motion",
+ "cavetto-runtime",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
  "clap",
@@ -1023,7 +1032,6 @@ dependencies = [
  "cavetto-gpui-host-renderer",
  "cavetto-scene-mutation",
  "log",
- "serde_json",
 ]
 
 [[package]]
@@ -1031,8 +1039,9 @@ name = "cavetto-dev-mcp"
 version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
- "cavetto-dev-runtime",
+ "cavetto-control",
  "cavetto-evidence-store",
+ "cavetto-runtime",
  "cavetto-scene-mutation",
  "httparse",
  "rcgen",
@@ -1044,26 +1053,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-dev-runtime"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
- "cavetto-motion",
- "cavetto-platform-core",
- "cavetto-scene-mutation",
- "chrono",
- "image",
- "parking_lot",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
  "uuid",
 ]
 
@@ -1271,6 +1260,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavetto-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cavetto-capability-gateway",
+ "cavetto-control",
+ "cavetto-evidence-store",
+ "cavetto-motion",
+ "cavetto-platform-core",
+ "cavetto-scene-mutation",
+ "chrono",
+ "image",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "cavetto-scene-mutation"
 version = "0.1.0"
 dependencies = [
@@ -1301,9 +1311,10 @@ name = "cavetto-test-sdk"
 version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
+ "cavetto-control",
  "cavetto-dev-mcp",
- "cavetto-dev-runtime",
  "cavetto-evidence-store",
+ "cavetto-runtime",
  "cavetto-scene-mutation",
  "parking_lot",
  "reqwest",

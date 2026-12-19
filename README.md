@@ -4,18 +4,19 @@ Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineer
 
 [Cavetto Core](docs/specs/runtime-and-core.md) is tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. The Foundation workspace hosts eight SolidJS applications through [Foundation Host](crates/cavetto-foundation-host/README.md); see [the workspace guide](#run-the-foundation-workspace).
 
-## Run the SpiderMonkey development build
+## Run Cavetto
 
 With Rust, Node and the [platform prerequisites](docs/specs/devtools-and-ci-runbook.md) installed, run the following from the project root.
 
 ```sh
 npm ci
-npm run dev
+npm start      # Launch the application without a control listener
+npm run dev    # Launch the same application with local RPC and MCP
 # Or supply a local RSS or Atom document
 npm run dev:core -- --feed /path/to/feed.xml
 ```
 
-The Foundation workspace opens Shell with Feed Reader, Staging Board, File Manager, Home, Images, Books and Video in a shared window. The sample feed lives in [apps/foundation/welcome.xml](apps/foundation/welcome.xml). Saved files are under `.cavetto/core/apps/foundation/{Documents,Archive}` by default. Use `--data-dir` to choose a different library. Use `target/debug/cavetto-dev --ready-file .cavetto/runtime-ready.json debug targets` to check the running engine. See the [build instructions](docs/evidence/CORE_VERIFICATION.zh-CN.md) and [development packages and test results](docs/evidence/CORE_ACTIONS.zh-CN.md) for each target.
+The Foundation workspace opens Shell with Feed Reader, Staging Board, File Manager, Home, Images, Books and Video in a shared window. The sample feed lives in [apps/foundation/welcome.xml](apps/foundation/welcome.xml). Saved files are under `.cavetto/core/apps/foundation/{Documents,Archive}` by default. Use `--data-dir` to choose a different library. After `npm run dev`, use `target/debug/cavetto-dev --ready-file .cavetto/runtime-ready.json debug targets` to check the running engine. See the [build instructions](docs/evidence/CORE_VERIFICATION.zh-CN.md) and [development packages and test results](docs/evidence/CORE_ACTIONS.zh-CN.md) for each target.
 
 The local Dev CLI can also [sign, install and restore a coordinated release](docs/product/features/FTR-ECO-004-signed-install.md). Run `python3 tools/e2e/run-foundation-cli.py --signed` after building the SpiderMonkey Host and Dev CLI to exercise the update and recovery flow.
 
@@ -32,6 +33,8 @@ WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
 ```
 
 The `npm run preview:web` shortcut runs the SpiderMonkey WASI Workers directly. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/evidence/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
+
+Run `target/debug/cavetto-dev targets` to list native and browser sessions with their RPC and MCP URLs. Use `target/debug/cavetto-dev --target http://127.0.0.1:8788/ debug targets` for the default Foundation preview. Replace `debug targets` with `mcp-stdio` to connect an MCP client to that same session. You can also select a specific session by its `session_id`.
 
 For Chinese, Japanese or Korean articles, install fonts covering those characters on the machine displaying the window or browser. On Ubuntu, install `fonts-noto-cjk`. Web uses the browser's fonts for missing horizontal CJK glyphs.
 

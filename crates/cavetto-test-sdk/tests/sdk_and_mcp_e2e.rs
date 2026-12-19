@@ -1,5 +1,5 @@
-use cavetto_dev_runtime::{
-    export_bundle_to_dir, DevRuntimeCore, DebugTargetDescriptor, HostDriver, LeaseRole,
+use cavetto_runtime::{
+    export_bundle_to_dir, CavettoRuntime, DebugTargetDescriptor, HostDriver, LeaseRole,
     SessionState,
 };
 use cavetto_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
@@ -80,8 +80,8 @@ impl HostDriver for SdkMockHost {
     }
     fn dispatch_host_input(
         &self,
-        req: &cavetto_dev_runtime::protocol::HostInputRequest,
-    ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+        req: &cavetto_runtime::protocol::HostInputRequest,
+    ) -> Result<cavetto_runtime::protocol::HostInputOutcome, String> {
         let mut sc = self.scene.lock();
         let nid = if let Some(ref tid) = req.target_id {
             sc.find_by_public_id(tid)
@@ -99,7 +99,7 @@ impl HostDriver for SdkMockHost {
         *c += 1;
         sc.apply_batch(json!([["text", 5, format!("saved-{}", *c)]]).as_array().unwrap())?;
         let rev = sc.revision();
-        Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+        Ok(cavetto_runtime::protocol::HostInputOutcome {
             route: "host_input".into(),
             requested_target: req.target_id.clone(),
             resolved_point: req.point.or(Some([50.0, 35.0])),
@@ -124,7 +124,7 @@ impl HostDriver for SdkMockHost {
         target_id: &str,
         _action: &str,
         _value: Option<&Value>,
-    ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+    ) -> Result<cavetto_runtime::protocol::HostInputOutcome, String> {
         let mut sc = self.scene.lock();
         let nid = sc
             .find_by_public_id(target_id)
@@ -133,7 +133,7 @@ impl HostDriver for SdkMockHost {
         *c += 1;
         sc.apply_batch(json!([["text", 5, format!("saved-{}", *c)]]).as_array().unwrap())?;
         let rev = sc.revision();
-        Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+        Ok(cavetto_runtime::protocol::HostInputOutcome {
             route: "framework_invoke".into(),
             requested_target: Some(target_id.to_string()),
             resolved_point: None,
@@ -160,7 +160,7 @@ impl HostDriver for SdkMockHost {
             generation_id: "gen-1".into(),
             process_instance_id: "proc-sdk".into(),
             framework: "solid".into(),
-            engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+            engine: cavetto_runtime::EngineIdentity::SpiderMonkey {
                 engine_version: "sdk-test".into(),
                 execution_mode: "headless".into(),
             },
@@ -187,8 +187,10 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
     let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
     let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
     let cap_be = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
-    let sess = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug");
-    let rt = DevRuntimeCore::new(
+    let preview = "http://127.0.0.1:8788/";
+    let sess = SessionState::new("cavetto", "web-wasm32", "settings-demo", "solid", "debug")
+        .with_preview_url(preview);
+    let rt = CavettoRuntime::new(
         sess,
         store.clone(),
         perms,
@@ -291,17 +293,37 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
         workspace_dbg
     };
     if cavetto_dev_bin.exists() {
-        let endpoint_cli = base_url.clone();
-        let bin = cavetto_dev_bin.clone();
+        let registry = dir.path().join("cavetto/targets");
+        std::fs::create_dir_all(&registry).unwrap();
+        let web = rt.session_snapshot().ready_descriptor(rt.engine_name(), &base_url, true);
+        let other = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug")
+            .ready_descriptor(rt.engine_name(), "http://127.0.0.1:1", false);
+        for desc in [&web, &other] {
+            let file = registry.join(format!("target-{}.json", desc.session_id));
+            std::fs::write(file, desc.connection_info().to_string()).unwrap();
+        }
+        let runtime_dir = dir.path().to_owned();
         tokio::task::spawn_blocking(move || {
-            let mut child = Command::new(&bin)
-                .args([
-                    "--endpoint",
-                    &endpoint_cli,
-                    "--token",
-                    "local-dev-token",
-                    "mcp-stdio",
-                ])
+            let cli = || {
+                let mut cmd = Command::new(&cavetto_dev_bin);
+                cmd.env("XDG_RUNTIME_DIR", &runtime_dir)
+                    .env("CAVETTO_DEV_RUNTIME_ENDPOINT", &other.rpc_endpoint)
+                    .env("CAVETTO_DEV_RUNTIME_TOKEN", "local-dev-token");
+                cmd
+            };
+            let listing = cli().arg("targets").output().unwrap();
+            let info: Value = serde_json::from_slice(&listing.stdout).unwrap();
+            let targets = info["targets"].as_array().unwrap();
+            assert_eq!(targets.len(), 2);
+            assert!(targets.contains(&web.connection_info()));
+            assert_eq!(web.connection_info()["endpoint"], web.rpc_endpoint);
+            let ambiguous = cli().args(["--target", "settings-demo", "status"]).output().unwrap();
+            assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("ambiguous"));
+            let status = cli().args(["--target", &web.session_id, "status"]).output().unwrap();
+            let session: Value = serde_json::from_slice(&status.stdout).unwrap();
+            assert_eq!(session["sessionId"], web.session_id);
+            let mut child = cli()
+                .args(["--target", &format!("{preview}?backend=webgl#board"), "mcp-stdio"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
@@ -311,6 +333,7 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
                 stdin
                     .write_all(
                         b"{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"initialize\",\"params\":{}}\n\
+                          {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
                           {\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"ui.observe\",\"arguments\":{}}}\n",
                     )
                     .unwrap();
@@ -324,14 +347,16 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
                 .collect();
             assert_eq!(cli_lines.len(), 2);
             assert_eq!(cli_lines[0]["result"]["serverInfo"]["name"], "cavetto-dev-mcp");
-            assert_eq!(cli_lines[1]["result"]["structuredContent"]["ok"], true);
+            let observed = &cli_lines[1]["result"]["structuredContent"];
+            assert_eq!(observed["ok"], true);
+            assert_eq!(observed["sessionId"], web.session_id);
         })
         .await
         .unwrap();
     } else {
         // Fallback direct handle check if only unit test binary built
         let direct = handle_mcp_jsonrpc(
-            &rt,
+            rt.as_ref(),
             &TokenPrincipal {
                 principal_id: "local-dev".into(),
                 max_role: LeaseRole::Owner,

@@ -8,13 +8,13 @@ license = "MIT OR Apache-2.0"
 layer = "L5-devtools"
 owner_domain = "DOM-IFC"
 component = "CMP-CLI-MCP-SDK"
-role = "面向 DevRuntimeCore 的本地 stdio 与远程 Streamable HTTP MCP 适配"
+role = "面向 CavettoRuntime 的本地 stdio 与远程 Streamable HTTP MCP 适配"
 
 specs = ["docs/specs/dev-runtime-control-plane.md"]
 contracts = ["CTR-REMOTE-DEBUG", "CTR-DEV-RUNTIME-DESIGN"]
 concepts = ["CON-SCOPE-DEBUGGER"]
 [dependencies]
-cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
+cavetto-control = { path = "../cavetto-control" }
 httparse = "1"
 rcgen = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -26,6 +26,7 @@ tokio-rustls = "0.26"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+cavetto-runtime = { path = "../cavetto-runtime" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }

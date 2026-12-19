@@ -1,15 +1,15 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/scene-and-host.md (CON-DEV-RUNTIME, CON-HOST-EVENT-BRIDGE, CTR-HOST-CONTRACT-0.1, CTR-DEV-RUNTIME-DESIGN)
-//! `cavetto-dev-host`: Live Agent-Native GPUI Development Runtime Host (Desktop).
+//! `cavetto-dev-host`: Cavetto desktop application with optional RPC and MCP.
 
 use clap::Parser;
-use cavetto_dev_host::{start_dev_host, BundleSource};
+use cavetto_dev_host::{start_host, BundleSource};
 use cavetto_gpui_host_renderer::GpuiUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser, Clone)]
-#[command(name = "cavetto-dev-host", about = "Cavetto Dev Host (GPUI)")]
+#[command(name = "cavetto-dev-host", about = "Cavetto desktop (GPUI)")]
 struct Args {
     /// JS source bundle with its .manifest.json
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
@@ -28,27 +28,18 @@ struct Args {
     /// Build profile ("debug", "dev", "release")
     #[arg(long, default_value = "debug")]
     profile: String,
-    /// Bind address for /runtime/v1/rpc & /mcp
-    #[arg(long, default_value = "127.0.0.1:8787")]
-    listen: String,
-    /// Enable RD3 loopback self-signed HTTPS TLS
-    #[arg(long, default_value_t = false)]
-    tls: bool,
+    #[cfg(feature = "control-server")]
+    #[command(flatten)]
+    control: cavetto_dev_host::control::ControlOptions,
     /// Directory for SQLite evidence database & content-addressed artifacts
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// Bearer token for owner/controller/local dev access
-    #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
-    token: String,
     /// Window width in logical pixels
     #[arg(long, default_value_t = 960.0)]
     width: f32,
     /// Window height in logical pixels
     #[arg(long, default_value_t = 680.0)]
     height: f32,
-    /// Optional explicit path for RuntimeReadyDescriptor JSON
-    #[arg(long)]
-    ready_file: Option<PathBuf>,
 }
 
 fn main() {
@@ -84,22 +75,24 @@ fn main() {
         }
     } else { source };
     let ui_backend = Arc::new(GpuiUiBackend::new());
-    let init = start_dev_host(
+    let init = start_host(
         source,
         args.framework.clone(),
         args.profile.clone(),
-        args.listen.clone(),
-        args.tls,
-        data_dir,
-        args.token.clone(),
-        args.ready_file.clone(),
+        &data_dir,
         ui_backend,
     )
     .unwrap_or_else(|err| {
-        eprintln!("Cannot start Dev Host: {err}");
+        eprintln!("Cannot start Cavetto: {err}");
         if installed.as_ref().is_some_and(|s|s.needs_confirmation()) {
             eprintln!("Trial not confirmed. Relaunch to recover the last active release, or stage a replacement.");
         }
+        std::process::exit(1)
+    });
+
+    #[cfg(feature = "control-server")]
+    let _control = args.control.attach(&init, &data_dir).unwrap_or_else(|err| {
+        eprintln!("Cannot attach control server: {err}");
         std::process::exit(1)
     });
 
@@ -125,11 +118,10 @@ fn main() {
             }
         });
     }
-    let _lifetime = init.lifetime;
     init.ui_backend
         .run_window(
             UiWindowSpec {
-                title: "cavetto-dev-host".to_string(),
+                title: "Cavetto".to_string(),
                 width_px: args.width,
                 height_px: args.height,
                 status_bar_dark: true,

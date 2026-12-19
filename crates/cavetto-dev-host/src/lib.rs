@@ -1,15 +1,13 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/scene-and-host.md (CON-DEV-RUNTIME, CON-HOST-EVENT-BRIDGE, CTR-HOST-CONTRACT-0.1, CTR-DEV-RUNTIME-DESIGN)
-//! Shared Agent Runtime Host core used by desktop (`cavetto-dev-host`),
+//! Shared Cavetto host used by desktop (`cavetto-dev-host`),
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
 //! Zero direct dependency on GPUI or concrete rendering backends.
 
-use cavetto_dev_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
-use cavetto_dev_runtime::{
-    DevRuntimeCore, DebugTargetDescriptor, HostDriver, SessionState,
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
+use cavetto_runtime::{
+    CavettoRuntime, DebugTargetDescriptor, HostDriver, RuntimeServices, SessionState,
 };
-use cavetto_capability_gateway::{default_host_backend, DynamicPermissionEngine, NetworkGateway};
-use cavetto_evidence_store::SqliteEvidenceStore;
-use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
+use cavetto_capability_gateway::default_host_backend;
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 pub use cavetto_scene_mutation::ui_backend::{
     publish_ui_host_state as publish, usable_reader, UiBackendHost,
@@ -26,6 +24,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "control-server")]
+pub mod control;
 mod js_queue;
 pub use js_queue::JsQueue;
 
@@ -212,7 +212,7 @@ impl HostDriver for LiveBridge {
         Some(format!("frame-{}", self.shared.0.lock().frame_seq))
     }
 
-    fn coherent_observation(&self) -> cavetto_dev_runtime::CoherentHostSnapshot {
+    fn coherent_observation(&self) -> cavetto_runtime::CoherentHostSnapshot {
         let g = self.shared.0.lock();
         let logical_scene = g.scene.clone();
         let logical_rev = logical_scene.revision();
@@ -240,7 +240,7 @@ impl HostDriver for LiveBridge {
             has_painted && g.painted_generation == g.generation
                 && rendered_scene.same_snapshot(&logical_scene)
                 && (logical_rev == 0 || !bounds.is_empty());
-        cavetto_dev_runtime::CoherentHostSnapshot {
+        cavetto_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,
             bounds,
@@ -569,7 +569,7 @@ impl HostDriver for LiveBridge {
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+            engine: cavetto_runtime::EngineIdentity::SpiderMonkey {
                 engine_version: self.engine_version.clone(),
                 execution_mode: "native-gpui".into(),
             },
@@ -937,8 +937,8 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "remove_host_override timed out".to_string())?
     }
 
-    fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
-        cavetto_dev_runtime::LiveHostCapabilities {
+    fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
+        cavetto_runtime::LiveHostCapabilities {
             interactive: true,
             eval: true,
             source_reload: false,
@@ -1000,7 +1000,7 @@ impl HostDriver for LiveBridge {
         &self,
         manifest: &Value,
         artifact_bytes: Option<&[u8]>,
-    ) -> Result<Box<dyn cavetto_dev_runtime::recording::ReplayTargetSession>, String> {
+    ) -> Result<Box<dyn cavetto_runtime::recording::ReplayTargetSession>, String> {
         Ok(Box::new(crate::replay_target::SpiderMonkeyReplayTarget::new(
             manifest,
             artifact_bytes,
@@ -1092,26 +1092,18 @@ impl HostDriver for LiveBridge {
 }
 
 
-/// The event loop owns this guard. Closing the UI must stop the RPC listener
-/// and join the JS owner before the process tears down SpiderMonkey globals.
-/// UI and RPC queue clones may still exist during shutdown.
+/// Own the runtime and JS worker for the lifetime of the application window.
+/// An attached control server can come and go independently.
 #[must_use]
 pub struct HostLifetime {
+    pub runtime: Arc<CavettoRuntime>,
     queue: JsQueue,
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
-    server: Option<std::thread::JoinHandle<()>>,
     owner: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for HostLifetime {
     fn drop(&mut self) {
         self.queue.close();
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-        if let Some(server) = self.server.take() {
-            let _ = server.join();
-        }
         if let Some(owner) = self.owner.take() {
             let _ = owner.join();
         }
@@ -1123,50 +1115,30 @@ pub struct HostRuntimeInit {
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     pub js_tx: JsQueue,
     pub wake_rx: async_channel::Receiver<()>,
-    pub rt_core: Arc<DevRuntimeCore>,
     pub ui_backend: Arc<dyn UiBackendHost>,
 }
 
-#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
-pub fn start_dev_host(
+/// Start the application itself. No transport, listener or credential is needed.
+pub fn start_host(
     bundle_source: BundleSource,
     framework: String,
     profile: String,
-    listen: String,
-    use_tls: bool,
-    data_dir: PathBuf,
-    token: String,
-    ready_file: Option<PathBuf>,
+    data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
 ) -> Result<HostRuntimeInit, String> {
-    let _ = fs::create_dir_all(&data_dir);
     let bundle = bundle_source.load_bundle()?;
     let framework = match &bundle {
         RuntimeBundle::Foundation(_) => "foundation".to_owned(),
         RuntimeBundle::App(_) => framework,
     };
 
-    let store = Arc::new(
-        SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
-            .map_err(|e| format!("open SqliteEvidenceStore: {e}"))?,
-    );
-    let grants_path = data_dir.join("grants.json");
-    let grants_path = match &bundle_source {
-        BundleSource::Installed { session, .. } => session.grants_path(),
-        _ => grants_path,
+    let grants = match &bundle_source {
+        BundleSource::Installed { session, .. } => Some(session.grants_path()),
+        _ => None,
     };
-    let perms = Arc::new(
-        DynamicPermissionEngine::new(Some(grants_path), Some(store.clone()))
-            .map_err(|e| format!("init DynamicPermissionEngine: {e}"))?,
-    );
-    let net = Arc::new(
-        NetworkGateway::new(perms.clone(), Some(store.clone()))
-            .map_err(|e| format!("init NetworkGateway: {e}"))?,
-    );
-    let cap = default_host_backend(data_dir.join("app_storage"), perms.clone())?;
-
+    let services = RuntimeServices::open(data_dir, grants, default_host_backend)?;
     let session = SessionState::new(
-        "cavetto-dev-host",
+        "cavetto",
         std::env::consts::OS,
         bundle_source.label(),
         framework.clone(),
@@ -1187,7 +1159,7 @@ pub fn start_dev_host(
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     // Wakes are level-triggered. Commands and Scene deltas are not coalesced.
     let (wake_tx, wake_rx) = async_channel::bounded(1);
-    let inspector_holder = Arc::new(Mutex::new(None));
+    let inspector_holder = Arc::new(Mutex::new(Some(services.inspector.clone())));
     let sm_debug_ctrl = Arc::new(Mutex::new(None));
 
     let (js_tx, engine_version, owner) = sm_host::spawn(
@@ -1195,7 +1167,7 @@ pub fn start_dev_host(
         data_dir.join("apps"),
         shared.clone(),
         wake_tx,
-        inspector_holder.clone(),
+        inspector_holder,
         Some(sm_debug_ctrl.clone()),
     )?;
 
@@ -1215,14 +1187,10 @@ pub fn start_dev_host(
         engine_version,
     });
 
-    let rt_core = DevRuntimeCore::new(
-        session, store, perms, net, cap, driver,
-    );
-    *inspector_holder.lock() = Some(rt_core.inspector.clone());
-
+    let runtime = CavettoRuntime::bind(session, services, driver);
     {
-        let sess = rt_core.session_snapshot();
-        rt_core.inspector.register_module(
+        let sess = runtime.session_snapshot();
+        runtime.inspector.register_module(
             "runtime_host",
             "rust_provider",
             &sess.generation_id,
@@ -1240,74 +1208,15 @@ pub fn start_dev_host(
         );
     }
 
-    let ui_backend_id = ui_backend_identity.backend_id.clone();
-    let cert_path = data_dir.join("rd3-cert.pem");
-    let rt_server = rt_core.clone();
-    let (stop, shutdown) = tokio::sync::oneshot::channel();
-    let server = std::thread::spawn(move || {
-        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        tokio_rt.block_on(async move {
-            let cfg = Arc::new(RemoteEndpointConfig::loopback_dev(token, "observer-token".into()));
-            let tls = if use_tls {
-                let (pem, srv_cfg) = build_loopback_tls_config().expect("build RD3 TLS");
-                let _ = fs::write(&cert_path, &pem);
-                Some((pem, srv_cfg))
-            } else {
-                None
-            };
-            let running = spawn_http_server(rt_server.clone(), cfg, &listen, tls)
-                .await
-                .expect("bind control/MCP HTTP server");
-            let scheme = if use_tls { "https" } else { "http" };
-            let rpc_ep = format!("{scheme}://{}", running.addr);
-            let sess_snap = rt_server.session_snapshot();
-            let ready_desc = cavetto_dev_runtime::RuntimeReadyDescriptor::from_session(
-                &sess_snap,
-                rt_server.engine_name(),
-                &rpc_ep,
-                None,
-                use_tls,
-            );
-            let _ = cavetto_dev_runtime::write_ready_descriptor(&ready_desc, ready_file.as_deref());
-            let ready_line = format!(
-                "CAVETTO_DEV_HOST_READY:{}",
-                json!({
-                    "endpoint": rpc_ep,
-                    "mcp_url": format!("{scheme}://{}/mcp", running.addr),
-                    "rpc_url": format!("{scheme}://{}/runtime/v1/rpc", running.addr),
-                    "session_id": sess_snap.session_id,
-                    "generation_id": sess_snap.generation_id,
-                    "pid": std::process::id(),
-                    "os": std::env::consts::OS,
-                    "arch": std::env::consts::ARCH,
-                    "engine": "spidermonkey",
-                    "scope_debug": scope_debug_supported(),
-                    "ui_backend": ui_backend_id,
-                    "cert_pem": if use_tls { Some(cert_path) } else { None }
-                })
-            );
-            println!("{ready_line}");
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-            eprintln!("{ready_line}");
-            let _ = shutdown.await;
-        });
-        tokio_rt.shutdown_timeout(Duration::from_secs(2));
-    });
-
     Ok(HostRuntimeInit {
         lifetime: HostLifetime {
+            runtime,
             queue: js_tx.clone(),
-            stop: Some(stop),
-            server: Some(server),
             owner: Some(owner),
         },
         shared,
         js_tx,
         wake_rx,
-        rt_core,
         ui_backend,
     })
 }
@@ -1315,7 +1224,7 @@ pub fn start_dev_host(
 #[cfg(test)]
 mod tests {
     use super::replay_target::SpiderMonkeyReplayTarget;
-    use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayTargetSession};
+    use cavetto_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayTargetSession};
     use serde_json::json;
 
     #[test]

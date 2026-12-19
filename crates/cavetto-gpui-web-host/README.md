@@ -1,6 +1,6 @@
 # cavetto-gpui-web-host
 
-> 架构定位：`L6-prod-composition` · `DOM-PLT` · `CMP-PLATFORM-WEB` · **浏览器 WASM 宿主组装入口（gpui_web + Host Renderer）**
+> 架构定位：`L6` · `DOM-PLT` · `CMP-PLATFORM-WEB` · **浏览器 WASM 宿主组装入口（gpui_web + Host Renderer）**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 
@@ -15,5 +15,5 @@
 - `src/`：WASM 宿主入口、浏览器事件与渲染适配。
 
 ## 测试与验证入口
-- WASM Release 构建与 Chrome 运行（需 `.zed-source` 与 Web 测试环境）。
+- WASM Release 构建与 Chrome 运行（需 `.zed-source` 与浏览器）。
 - 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。

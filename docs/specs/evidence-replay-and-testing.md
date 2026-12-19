@@ -4,12 +4,12 @@
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-evidence-store`（L1 SQLite 持久化、记录信封与视觉基准比对）、`cavetto-dev-runtime`（L5 录制/回放、Test Run/Step、Coverage Ledger、[Scenario](../../crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine::start_run)）、`@cavetto/devtools-redux`（L5 [Redux](../../crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession::apply_entry) 状态快照适配器）。
+- **分层归属**：`cavetto-evidence-store`（L1 SQLite 持久化、记录信封与视觉基准比对）、`cavetto-runtime`（L5 录制/回放、Test Run/Step、Coverage Ledger、[Scenario](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine::start_run)）、`@cavetto/devtools-redux`（L5 [Redux](../../crates/cavetto-runtime/src/recording.rs::ReplayTargetSession::apply_entry) 状态快照适配器）。
 - **必须联检的邻居**：
   - 改记录信封、因果 Trace 或脱敏字段 → 必须联检 [Capability & Platform](capability-and-platform.md)（权限/网络审计事件）与 [DevTools 控制面](dev-runtime-control-plane.md)（操作回执与干预溯源）。
   - 改回放或动效快照 → 必须联检 [Motion 规范](motion.md)（虚拟时钟对齐）与 [Scene & Host](scene-and-host.md)（真实帧采集）。
   - 视觉黄金测试具体契约 → [`FTR-TST-009`](../product/features/FTR-TST-009-visual-regression-testing.md)。
-- **核心代码符号**：[`SqliteEvidenceStore`](../../crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore)、[`EvidenceRecordEnvelope`](../../crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope)、[`GoldenManifest`](../../crates/cavetto-evidence-store/src/visual.rs::GoldenManifest)、[`OperationTracker`](../../crates/cavetto-dev-runtime/src/operations.rs::OperationTracker)、[`ReplayTargetSession`](../../crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession)、[`CoverageLedger`](../../crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger)、[`TestRunEngine`](../../crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine)、[`createCavettoReduxMiddleware`](../../packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware)、[`record.schema.json`](../../schemas/evidence/0.1/record.schema.json#/properties/record_id)。
+- **核心代码符号**：[`SqliteEvidenceStore`](../../crates/cavetto-evidence-store/src/store.rs::SqliteEvidenceStore)、[`EvidenceRecordEnvelope`](../../crates/cavetto-evidence-store/src/envelope.rs::EvidenceRecordEnvelope)、[`GoldenManifest`](../../crates/cavetto-evidence-store/src/visual.rs::GoldenManifest)、[`OperationTracker`](../../crates/cavetto-runtime/src/operations.rs::OperationTracker)、[`ReplayTargetSession`](../../crates/cavetto-runtime/src/recording.rs::ReplayTargetSession)、[`CoverageLedger`](../../crates/cavetto-runtime/src/coverage.rs::CoverageLedger)、[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)、[`createCavettoReduxMiddleware`](../../packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware)、[`record.schema.json`](../../schemas/evidence/0.1/record.schema.json#/properties/record_id)。
 
 ---
 
@@ -21,7 +21,7 @@
 
 ---
 
-## 2. 确定性录制与时间旅行回放（[`ReplayTargetSession`](../../crates/cavetto-dev-runtime/src/recording.rs::ReplayTargetSession)）
+## 2. 确定性录制与时间旅行回放（[`ReplayTargetSession`](../../crates/cavetto-runtime/src/recording.rs::ReplayTargetSession)）
 
 - **录制即日志，回放即独立目标**：录制记录输入事件序列、干预来源、边界非确定性响应（随机/时钟/网络 Fixture）与校验检查点；回放必须在**全新隔离的 Replay Target** 中执行，禁止复用带脏状态的原实例。
 - **分支与游标**：时间旅行游标按检查点定位并支持从指定步骤发起分支（Branch Replay），任何改变代次的重建必须显式标出新分支，不可把旧代次局部变量句柄混入新状态。
@@ -32,13 +32,13 @@
 
 > **核心规则：仓库中的每条测试都必须先按“可被调试”设计，再考虑可回放。**
 
-1. **测试资产不等于第二套 Runtime**：TS/JS/Rust 测试保持在各自语言生态，调用 `Cavetto Test SDK` 连接共享 [`DevRuntimeCore`](../../crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new)；禁止在 TS 里自写第二套 GUI 驱动、Mock 引擎或证据库。
-2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-dev-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。
+1. **测试资产不等于第二套 Runtime**：TS/JS/Rust 测试保持在各自语言生态，调用 `Cavetto Test SDK` 连接共享 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new)；禁止在 TS 里自写第二套 GUI 驱动、Mock 引擎或证据库。
+2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。
 3. **首败保护与显式同步**：
    - 遇到首次失败先锁定现场（状态、栈/Frame、Trace、截图），**禁止未经取证自动重跑覆盖首次失败**。
    - 用操作回执、Scene revision、事件或状态谓词同步，**禁止把固定 sleep 当常规等待**。
    - 区分失败类别：`Application` / `Test-code` / `Synchronization` / `Infrastructure` / `Unsupported` / `Inconclusive`；超时或断连不代表动作未送达。
-4. **真实输入与覆盖账本（[`CoverageLedger`](../../crates/cavetto-dev-runtime/src/coverage.rs::CoverageLedger)）**：
+4. **真实输入与覆盖账本（[`CoverageLedger`](../../crates/cavetto-runtime/src/coverage.rs::CoverageLedger)）**：
    - 直接调用 JS 回调、Store Dispatch 或 Fixture 均属干预，不得用来宣称真实 GUI 交互通过。
    - 覆盖账本独立区分行/分支覆盖、状态转换覆盖、失败/取消/恢复覆盖与变异测试强度，禁止用无意义用例刷高行覆盖率；对使用 Redux 的第一方应用，通过 [`createCavettoReduxMiddleware`](../../packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware) 关联 Action/State Diff。
 5. **极限与浏览器差分基准（T5）**：差分/压测（[`FTR-PLT-004`](../product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md)）保持与产品验收分离，独立报告负载生成开销，不得把人工假负载或非真实硬件延迟当作 `t4_gpu_present_latency_ms`。

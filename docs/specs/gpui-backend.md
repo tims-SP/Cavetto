@@ -14,7 +14,7 @@
 
 ## 1. 长期 UI 后端自治边界（`CTR-UI-BACKEND-ARCH`）
 
-- **唯一现行后端**：[GPUI](../../crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render) 是当前唯一生产与开发 UI 后端，但 **GPUI 不是 Cavetto 的产品身份或渲染标准**。不要求立即实现第二后端，但不得将 `gpui*` 类型泄漏至 L1–L3、[Core](../../crates/cavetto-core/src/lib.rs::Core) 或应用层。
+- **唯一现行后端**：[GPUI](../../crates/cavetto-gpui-host-renderer/src/backend.rs::RootHostView::render) 是当前唯一 UI 后端，但 **GPUI 不是 Cavetto 的产品身份或渲染标准**。不要求立即实现第二后端，但不得将 `gpui*` 类型泄漏至 L1–L3、[Core](../../crates/cavetto-core/src/lib.rs::Core) 或应用层。
 - **后端自治原则**：统一绘制语义（[Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene)/[Mutation](../../crates/cavetto-scene-mutation/src/lib.rs::Mutation::Create)/[Motion](motion.md)/[UI Kit](../ui-kit/README.md) 契约）、共享必要计算，但每个后端复用各自成熟的排版、渲染、缓存与 GPU 资源管理；禁止强迫外部引擎改写内部数据结构或以理论零拷贝为由引入私有 API。
 
 ---

@@ -7,7 +7,7 @@
 - **分层归属**：`cavetto-dev-cli`（L5 CLI 入口）、`tools/`（构建/矩阵/打包/采集/SSH 与 E2E 脚本）、`.github/workflows/`（六端与性能 CI 门禁）。
 - **必须联检的邻居**：
   - 改目标构建、打包或门禁口径 → 必须联检 [`tools/matrix_spec.json`](../../tools/matrix_spec.json) 与对应 `.github/workflows/*.yml`。
-  - 改 `cavetto-dev` CLI 行为 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（所有操作走共享 [`DevRuntimeCore`](../../crates/cavetto-dev-runtime/src/lib.rs::DevRuntimeCore::new)，不在 CLI 单独保留状态）。
+  - 改 `cavetto-dev` CLI 行为 → 必须联检 [DevTools 控制面](dev-runtime-control-plane.md)（所有操作走共享 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new)，不在 CLI 单独保留状态）。
 - **核心代码符号**：[`Cli`](../../crates/cavetto-dev-cli/src/main.rs::Cli)、[`Cmd`](../../crates/cavetto-dev-cli/src/main.rs::Cmd)、[`collect_standard_baseline.py`](../../tools/collect_standard_baseline.py::main)、[`collect_perf_baseline.py`](../../tools/collect_perf_baseline.py::main)、[`verify_package.py`](../../tools/verify_package.py::main)。
 
 ---
@@ -42,5 +42,5 @@
 
 ## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
 
-- 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进生产制品。
+- 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进交付制品。
 - 诊断完后必须退回干净无交互 CI 验证才算验收。

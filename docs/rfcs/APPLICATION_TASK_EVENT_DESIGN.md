@@ -22,7 +22,7 @@ The following principles are normative for this proposal:
 6. **Delivery is bounded.** Subscriber queues and payloads have limits. A slow consumer must not block a provider, the GPUI UI thread, or a Runtime event loop.
 7. **Durability is explicit.** The Feature Contract declares whether a Task or Event stream is transient or recoverable. The system does not promise infinite history or exactly-once delivery.
 8. **No global event order is implied.** Ordering is defined within a Task stream or a declared provider Event stream.
-9. **The Development Runtime evidence system remains separate.** Production Task state and application Domain Events are not stored in the Development Runtime Evidence Store and do not reuse its evidence catalog as their business schema.
+9. **The Development Runtime evidence system remains separate.** Application Task state and application Domain Events are not stored in the Development Runtime Evidence Store and do not reuse its evidence catalog as their business schema.
 
 This document defines a design contract, not a committed wire format, Rust API, database schema, or implementation claim.
 
@@ -373,13 +373,13 @@ Do not merge the following systems:
 
 | System | Owns | Must not be used as |
 |---|---|---|
-| Application Task | Provider-owned production work and result lifecycle | Development operation/span |
+| Application Task | Provider-owned work and result lifecycle | Development operation/span |
 | Application Domain Event | Provider-owned business fact and its delivery contract | Diagnostic log or generic evidence record |
 | Runtime Event Dispatcher | In-program subscription routing and bounded live delivery | Canonical business event database |
-| Development Runtime Evidence Catalog/Store | Development, test, trace, diagnostic and evidence records | Production application Task store or Domain Event broker |
+| Development Runtime Evidence Catalog/Store | Development, test, trace, diagnostic and evidence records | Application Task store or Domain Event broker |
 | Host Capability Registry / Dynamic Permission Engine | OS, device, filesystem, network and other host capabilities under existing Host-first rules | Application Feature Registry or Task/Event ownership |
 
-The Runtime Evidence Event Catalog and Persistent Evidence Store remain authoritative for Development Runtime evidence only. They may inspire common implementation techniques such as typed envelopes, causal IDs, bounded queues, or append-oriented persistence, but their event names, schemas, SQLite tables, and retention semantics are not the production application Task/Event contract.
+The Runtime Evidence Event Catalog and Persistent Evidence Store remain authoritative for Development Runtime evidence only. They may inspire common implementation techniques such as typed envelopes, causal IDs, bounded queues, or append-oriented persistence, but their event names, schemas, SQLite tables, and retention semantics are not the application Task/Event contract.
 
 Likewise, Application Feature Registry/Broker and Host Capability Registry remain separate. A provider's underlying filesystem or network work continues to use the existing Host Capability path. Application-to-application Task/Event exchange remains an in-program contract.
 

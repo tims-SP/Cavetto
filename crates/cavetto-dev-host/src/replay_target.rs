@@ -4,7 +4,7 @@
 //! `replay.seek` / `replay.step` / `replay.fork` execute real JS bundles deterministically
 //! against recorded `RecordingEntry` streams without touching the live host UI process.
 
-use cavetto_dev_runtime::recording::{
+use cavetto_runtime::recording::{
     InputFamily, RecordingEntry, ReplayPolicy, ReplayStepOutcome, ReplayTargetSession,
 };
 use cavetto_scene_mutation::contract::HostEvent;

@@ -273,32 +273,4 @@ impl OperationTracker {
     }
 }
 
-/// Formats an Agent 0.2 compliant OperationResult envelope (`schemas/dev-runtime/0.2/operation-result.schema.json`).
-#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
-pub fn build_operation_result(
-    operation_id: &str,
-    session_id: Option<&str>,
-    ok: bool,
-    status: &str,
-    summary: &str,
-    data: Value,
-    diagnostics: Vec<Value>,
-    error: Option<Value>,
-) -> Value {
-    let mut obj = serde_json::Map::new();
-    obj.insert("schemaVersion".into(), json!("0.2"));
-    obj.insert("ok".into(), json!(ok));
-    obj.insert("operationId".into(), json!(operation_id));
-    if let Some(sid) = session_id {
-        obj.insert("sessionId".into(), json!(sid));
-    }
-    obj.insert("status".into(), json!(status));
-    obj.insert("summary".into(), json!(summary));
-    obj.insert("data".into(), data);
-    obj.insert("artifacts".into(), json!([]));
-    obj.insert("diagnostics".into(), json!(diagnostics));
-    if let Some(err) = error {
-        obj.insert("error".into(), err);
-    }
-    Value::Object(obj)
-}
+pub use cavetto_control::build_operation_result;

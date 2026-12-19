@@ -1,7 +1,7 @@
 //! Local development VM + GPUI platform test window. No display timing claims.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
-use cavetto_dev_host::{start_dev_host, BundleSource, RuntimeBundle};
+use cavetto_dev_host::{start_host, BundleSource, RuntimeBundle};
 use cavetto_dev_host::{JsCmd, JsQueue, SharedHostState};
 use cavetto_gpui_host_renderer::HeadlessTestWindow;
 use cavetto_scene_mutation::ui_backend::NullUiBackend;
@@ -76,27 +76,81 @@ fn isolated(test: &str) -> bool {
     true
 }
 
-fn worker() -> Worker {
+fn application() -> cavetto_dev_host::HostRuntimeInit {
     let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
     let path = root.join("app.js");
     std::fs::write(&path, SOURCE).unwrap();
     std::fs::write(root.join("app.js.manifest.json"), manifest(SOURCE)).unwrap();
-    let host = start_dev_host(
+    start_host(
         BundleSource::FilePath {
             path,
             profile: "release".into(),
         },
         "responsiveness".into(),
         "release".into(),
-        "127.0.0.1:0".into(),
-        false,
-        root,
-        uuid::Uuid::new_v4().to_string(),
-        None,
+        &root,
         Arc::new(NullUiBackend),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn worker() -> Worker {
+    let host = application();
     (host.shared, host.js_tx, host.wake_rx, Some(host.lifetime))
+}
+
+#[test]
+fn application_owns_control_without_a_listener() {
+    if isolated("application_owns_control_without_a_listener") {
+        return;
+    }
+    let host = application();
+    let runtime = &host.lifetime.runtime;
+    let call = |method: &str| {
+        let result = runtime.handle_request(cavetto_runtime::RuntimeRequest {
+            method: method.into(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            principal_id: "embedded".into(),
+            lease_epoch: None,
+            params: serde_json::json!({}),
+        });
+        assert_eq!(result["ok"], true, "{result}");
+        result
+    };
+    let session = runtime.session_snapshot();
+    assert!(cavetto_runtime::discover_ready_targets(None).is_empty());
+    assert_eq!(call("ui.observe")["sessionId"], session.session_id);
+    assert_eq!(call("debug.targets.list")["data"]["targets"][0]["session_id"], session.session_id);
+    let lease = call("session.lease.acquire")["data"]["lease_epoch"].clone();
+
+    #[cfg(feature = "control-server")]
+    {
+        use cavetto_dev_host::control::ControlOptions;
+        let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
+        assert!(ControlOptions::default().attach(&host, &root).unwrap().is_none());
+        let options = ControlOptions {
+            listen: Some("127.0.0.1:0".into()),
+            ready_file: Some(root.join("ready.json")),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let server = options.attach(&host, &root).unwrap().unwrap();
+            assert_eq!(server.ready["session_id"], session.session_id);
+            let address = server.ready["rpc_endpoint"].as_str().unwrap().trim_start_matches("http://");
+            assert!(std::net::TcpStream::connect(address).is_ok());
+            assert_eq!(cavetto_runtime::discover_ready_targets(None).len(), 1);
+            assert_eq!(call("session.status")["data"]["session"]["lease_epoch"], lease);
+            drop(server);
+            assert!(!root.join("ready.json").exists());
+            assert!(cavetto_runtime::discover_ready_targets(None).is_empty());
+        }
+    }
+
+    let status = call("session.status");
+    assert_eq!(status["sessionId"], session.session_id);
+    assert_eq!(status["data"]["session"]["lease_epoch"], lease);
+    assert_eq!(status["data"]["session"]["controller_principal"], "embedded");
+    assert_eq!(call("ui.observe")["sessionId"], session.session_id);
 }
 
 fn reload(tx: &JsQueue, bundle: Bundle) -> Result<u64, String> {
