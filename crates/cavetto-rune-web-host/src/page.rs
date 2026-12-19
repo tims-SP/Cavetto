@@ -1,0 +1,331 @@
+//! One Rune application per page. The coordinator publishes immutable scenes
+//! without ever waiting for a Worker, frame, condition variable or channel.
+
+use cavetto_motion::{ClockMode, MotionDomain};
+use cavetto_rune_host_renderer::{frame_drawn, view, RuneView};
+use cavetto_scene_mutation::{
+    contract::HostEvent,
+    ui_backend::{publish_ui_host_state, UiEventSink, UiHostState},
+    Scene, WebSurfaces,
+};
+use parking_lot::{Condvar, Mutex};
+use rune::{col, AppHandle, AppSpec, Cx, El};
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::{mpsc::Sender, Arc};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = "__cavettoWebHostOnEvents")]
+    fn js_on_host_events(events_json: &str, input: LocalInput);
+    #[wasm_bindgen(js_name = "__cavettoWebHostOnFrame")]
+    fn js_on_frame_drawn(frame_seq: u64, revision: u64, animate: bool, visible: bool);
+}
+
+type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
+
+pub(super) struct Page {
+    shared: Shared,
+    surfaces: RefCell<WebSurfaces>,
+    app: AppHandle<RuneView>,
+    effects: Rc<Cell<[usize; 3]>>,
+    pub(super) motion: Arc<Mutex<MotionDomain>>,
+}
+
+impl Page {
+    pub(super) fn refresh(&self, force: bool) {
+        self.app.update_if(move |state, tx| {
+            tx.instant();
+            state.refresh(force)
+        });
+    }
+
+    fn publish(&self, scene: Scene, surfaces: WebSurfaces, generation: u64) {
+        self.surfaces.replace(surfaces);
+        publish_ui_host_state(&self.shared, &scene, generation, |_| {});
+        self.refresh(false);
+    }
+}
+
+thread_local! {
+    static PAGE: RefCell<Option<Rc<Page>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn page() -> Result<Rc<Page>, JsValue> {
+    PAGE.with_borrow(Clone::clone)
+        .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))
+}
+
+/// Keep the exact painted Scene until it reaches the command queue. This
+/// handle is not serializable and never enters an application or the bridge.
+#[wasm_bindgen]
+pub struct LocalInput {
+    generation: u64,
+    origin: Scene,
+    chain: Vec<HostEvent>,
+}
+
+#[wasm_bindgen]
+impl LocalInput {
+    pub fn resolve(&mut self) -> Result<String, JsValue> {
+        let runtime = page()?;
+        let host = runtime.shared.0.lock();
+        if host.generation != self.generation
+            || !host.scene.accept_local_edit(&self.origin, &mut self.chain)
+        {
+            return Err(JsValue::from_str("Stale input revision or binding"));
+        }
+        drop(host);
+        serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+struct BrowserInput;
+
+impl UiEventSink for BrowserInput {
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        chain: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        if chain.is_empty() {
+            return Ok(());
+        }
+        let events = serde_json::to_string(&chain).map_err(|e| e.to_string())?;
+        js_on_host_events(
+            &events,
+            LocalInput {
+                generation,
+                origin: origin.clone(),
+                chain,
+            },
+        );
+        Ok(())
+    }
+
+    fn dispatch_events(
+        &self,
+        _generation: u64,
+        _events: Vec<HostEvent>,
+        reply: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        // Browser automation dispatches real DOM events and awaits the
+        // Worker acknowledgement on the JS side. Blocking here deadlocks it.
+        let reason = "Web input requires a painted origin and asynchronous delivery";
+        if let Some(sender) = reply {
+            let _ = sender.send(Err(reason.into()));
+        }
+        Err(reason.into())
+    }
+}
+
+fn preview(state: &RuneView, cx: &mut Cx<RuneView>) -> El {
+    // Keep Rune's full-window mode so its CPU renderer remains available.
+    // The bar is outside the application, but bounds stay viewport-relative.
+    col()
+        .w_full()
+        .h_full()
+        .pt(40.0)
+        .child(view(state, cx).grow(1.0))
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_start(width: f32, height: f32) -> Result<(), JsValue> {
+    if PAGE.with_borrow(Option::is_some) {
+        return Err(JsValue::from_str("Web host is already running"));
+    }
+    if !width.is_finite() || width <= 0.0 || !height.is_finite() || height <= 0.0 {
+        return Err(JsValue::from_str("Expected nonempty viewport dimensions"));
+    }
+    let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
+    let state = RuneView::new(shared.clone(), Arc::new(BrowserInput));
+    let motion = state.motion();
+    let frames = shared.clone();
+    let animation = motion.clone();
+    let effects = Rc::new(Cell::new([0; 3]));
+    let painted = effects.clone();
+    let app = AppSpec::without_init("Cavetto Web Preview", (width, height), preview)
+        .with_state(state)
+        // Keep the first application layout and hit geometry on the same
+        // font faces as subsequent frames. Rune awaits these during startup.
+        .font_url("/pkg/Inter-Regular.ttf")
+        .font_url("/pkg/Inter-Medium.ttf")
+        .font_url("/pkg/Inter-SemiBold.ttf")
+        .on_frame_drawn(move |runtime| {
+            let before = frames.0.lock().frame_seq;
+            frame_drawn(runtime);
+            let (frame, revision, visible) = {
+                let host = frames.0.lock();
+                // A generation can retire while a previous draw is pending.
+                if host.frame_seq == before {
+                    return;
+                }
+                (
+                    host.frame_seq,
+                    host.painted_scene_rev,
+                    !host.painted_bounds.is_empty(),
+                )
+            };
+            painted.set(runtime.state.drawn_effects());
+            let animate = {
+                let domain = animation.lock();
+                domain.clock.mode != ClockMode::DeterministicTest && domain.needs_frame()
+            };
+            // The callback may request a snapshot, so release all locks first.
+            js_on_frame_drawn(frame, revision, animate, visible);
+        });
+    PAGE.replace(Some(Rc::new(Page {
+        app: app.handle(),
+        effects,
+        shared,
+        motion,
+        surfaces: RefCell::default(),
+    })));
+    if let Err(message) = app.try_run() {
+        PAGE.replace(None);
+        return Err(JsValue::from_str(&message));
+    }
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_animation_frame(capture: bool) -> Result<(), JsValue> {
+    let runtime = page()?;
+    let live = {
+        let domain = runtime.motion.lock();
+        domain.clock.mode != ClockMode::DeterministicTest && domain.needs_frame()
+    };
+    if live || capture {
+        runtime.refresh(true);
+    }
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_validate_batches(batches_json: &str, reset: bool) -> Result<(), JsValue> {
+    let batches: Vec<Value> = serde_json::from_str(batches_json)
+        .map_err(|e| JsValue::from_str(&format!("invalid candidate batches: {e}")))?;
+    let runtime = page()?;
+    let (mut scene, mut surfaces) = if reset {
+        (Scene::default(), WebSurfaces::default())
+    } else {
+        (
+            runtime.shared.0.lock().scene.clone(),
+            runtime.surfaces.borrow().clone(),
+        )
+    };
+    for batch in batches {
+        surfaces
+            .commit(&mut scene, &batch)
+            .map_err(|e| JsValue::from_str(&format!("invalid candidate scene: {e}")))?;
+    }
+    if scene.root_id().is_none() {
+        return Err(JsValue::from_str("candidate scene has no root"));
+    }
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
+    let batch: Value = serde_json::from_str(batch_json)
+        .map_err(|e| JsValue::from_str(&format!("invalid mutation batch: {e}")))?;
+    let runtime = page()?;
+    let (mut scene, generation) = {
+        let host = runtime.shared.0.lock();
+        (host.scene.clone(), host.generation)
+    };
+    let mut surfaces = runtime.surfaces.borrow().clone();
+    surfaces
+        .commit(&mut scene, &batch)
+        .map_err(|e| JsValue::from_str(&format!("scene commit failed: {e}")))?;
+    let receipt = json!({
+        "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
+        "operations":scene.operations(), "motionSeq":scene.motion_seq(),
+    });
+    runtime.publish(scene, surfaces, generation);
+    Ok(receipt.to_string())
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
+    let runtime = page()?;
+    let generation = runtime
+        .shared
+        .0
+        .lock()
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| JsValue::from_str("Web generation exhausted"))?;
+    runtime.publish(Scene::default(), WebSurfaces::default(), generation);
+    Ok(json!({ "ok":true, "sceneRevision":0 }).to_string())
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_snapshot() -> Result<String, JsValue> {
+    let runtime = page()?;
+    let captured_ns = web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|clock| (clock.now() * 1_000_000.0) as u64)
+        .ok_or_else(|| JsValue::from_str("Browser timing is unavailable"))?;
+    let motion = runtime.motion.lock().snapshot();
+    let host = runtime.shared.0.lock();
+    let scene = &host.scene;
+    let current = host.painted_generation == host.generation
+        && host
+            .painted_scene
+            .as_ref()
+            .is_some_and(|paint| paint.same_snapshot(scene));
+    let empty = Default::default();
+    let bounds = if current {
+        &host.painted_bounds
+    } else {
+        &empty
+    };
+    let focus = host.painted_focused.filter(|_| current);
+    let gcp = scene
+        .to_gcp_snapshot(
+            "cavetto-rune-web-host",
+            "web-app-1",
+            "web-main",
+            "web-win-1",
+            "web-events",
+            host.frame_seq,
+            captured_ns,
+            bounds,
+            focus,
+        )
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
+        "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
+        "boundsByNode":bounds, "gcp":gcp, "motion":motion,
+        "sceneSnapshot":scene.snapshot().unwrap_or(Value::Null),
+    })
+    .to_string())
+}
+
+#[wasm_bindgen]
+pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
+    let runtime = page()?;
+    let memory = runtime.app.memory().map(|memory| {
+        json!({
+            "logicalGpuBytes":memory.gpu_bytes(),
+            "estimatedCpuBytes":memory.total_cpu_bytes(),
+            "gpuDeviceActive":memory.gpu.is_some(),
+        })
+    });
+    let host = runtime.shared.0.lock();
+    let frame = host.frame_seq;
+    let [content, backdrop, group] = runtime.effects.get();
+    Ok(
+        json!({"ok":true,"backend":"rune","frameSeq":frame,"memory":memory,
+              "drawn_content_blur_nodes":content,
+              "drawn_backdrop_blur_nodes":backdrop,
+              "drawn_group_opacity_nodes":group,
+              "presentedAt":Value::Null})
+        .to_string(),
+    )
+}

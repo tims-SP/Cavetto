@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FTR-ECO-002. Drive the actual Web GPUI canvas with browser pointer events.
+"""FTR-ECO-002. Drive the actual Web Rune canvas with browser pointer events.
 
 Run from a built workspace or a Web Preview package. The CLI only locates
 nodes and observes committed state. Test data enters through the host's Home
@@ -72,7 +72,7 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
 
     def preview(name):
         bounds = node("image-preview")[0]["bounds"]
-        rect = page.locator("canvas").first.bounding_box()
+        rect = page.locator("canvas[data-rune-canvas]").bounding_box()
         snapshot(name, {**bounds, "x": rect["x"] + bounds["x"], "y": rect["y"] + bounds["y"]})
         with Image.open(options.out / (name + ".png")) as image:
             check_preview(image, name)

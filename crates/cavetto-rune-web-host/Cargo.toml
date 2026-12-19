@@ -1,0 +1,32 @@
+[package]
+name = "cavetto-rune-web-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[package.metadata.cavetto]
+layer = "L6-prod-composition"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-WEB"
+role = "浏览器 WASM 宿主组装入口（Rune + Host Renderer）"
+
+specs = ["docs/specs/runtime-and-core.md"]
+contracts = ["CTR-SPIDERMONKEY-RUNTIME"]
+concepts = ["CON-WASI-WORKER"]
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }
+cavetto-motion = { path = "../cavetto-motion" }
+rune.workspace = true
+parking_lot = "0.12"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Performance"] }
+
+[lints]
+workspace = true

@@ -26,7 +26,9 @@ class Project(NotesProject):
         self.browser = browser
         super().__init__(args, temp, "web", [
             "bin/cavetto-web-bridge", "bin/cavetto-dev", "pkg/cavetto_spidermonkey.wasm",
-            "pkg/cavetto_gpui_web_host_bg.wasm", "pkg/cavetto_gpui_web_host.js",
+            "pkg/cavetto_rune_web_host_bg.wasm", "pkg/cavetto_rune_web_host.js",
+            "pkg/Inter-Regular.ttf", "pkg/Inter-Medium.ttf", "pkg/Inter-SemiBold.ttf",
+            *(str(p.relative_to(args.dev_home)) for p in sorted((args.dev_home / "pkg/snippets").rglob("*.js"))),
             "platforms/web/cavetto-web-runtime.html", "platforms/web/cavetto-web-runtime.js",
             "platforms/web/cavetto-spidermonkey.js", "platforms/web/cavetto-spidermonkey-worker.js",
         ], {"browser": browser.version})
@@ -48,10 +50,12 @@ class Project(NotesProject):
 
         ready = until(painted, "the painted app", timeout=100)
         proof = ready["browserReports"]["spiderMonkeyProof"]
+        require(ready["browserReports"].get("backend") == "rune", "unverified Web backend")
+        require(ready["browserReports"].get("renderer") in ("cpu", "webgpu"), "missing active Rune renderer")
         require(proof["instances"] == 1, str(proof))
         # Polling the loopback bridge does not pump Playwright's transport.
         # Check the rendered page before inspecting its Worker notifications.
-        require(self.page.evaluate("crossOriginIsolated && document.querySelector('canvas')?.width > 0"),
+        require(self.page.evaluate("crossOriginIsolated && document.querySelector('canvas[data-rune-canvas]')?.width > 0"),
                 "missing isolated Web canvas")
         workers = [worker.url for worker in self.page.workers]
         require(len(workers) == 1 and workers[0].endswith("/cavetto-spidermonkey-worker.js"),
@@ -100,6 +104,7 @@ class Project(NotesProject):
             self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
             state = self.wait_page()
             self.record("started", watch=watch, proof=state["browserReports"]["spiderMonkeyProof"],
+                        renderer=state["browserReports"]["renderer"], fallback=state["browserReports"].get("gpuFallback"),
                         generation=state["generation"], frame=state["frameSeq"])
             yield
         except Exception as error:
@@ -123,12 +128,13 @@ class Project(NotesProject):
 
     def pointer(self, public_id):
         bounds = self.node(public_id)["bounds"]
-        canvas = self.page.locator("canvas").first.bounding_box()
+        canvas = self.page.locator("canvas[data-rune-canvas]").bounding_box()
         require(canvas is not None, "missing canvas")
         x = canvas["x"] + bounds["x"] + 0.5 * bounds["width"]
         y = canvas["y"] + bounds["y"] + 0.5 * bounds["height"]
-        actual = self.page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.tagName", [x, y])
-        require(actual == "CANVAS", f"{public_id} covered by {actual} at {x},{y}")
+        hit = self.page.evaluate(
+            "([x,y]) => document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", [x, y])
+        require(hit, f"{public_id} covered at {x},{y}")
         self.page.mouse.click(x, y)
 
     def expect_value(self, text):
@@ -250,6 +256,15 @@ class Project(NotesProject):
             self.status("No saved note")
             self.expect_value("")
             self.record("project-isolation", separate_workspace=True, native_preserved=True)
+            # Direct framework invocation is separate from keyboard input.
+            # Each edit must advance this field's input epoch exactly once.
+            lease = self.control("acquire", "--ttl-secs", "60")
+            for value in ("First direct edit", "Second direct edit"):
+                reply = self.control("--lease-epoch", str(lease["lease_epoch"]), "invoke", "note-input",
+                                     "--action", "input", "--value", value)
+                require(reply["outcome"]["route"] == "framework_invoke", "unexpected framework route")
+                self.expect_value(value)
+            self.record("framework-invoked", successive_edits=2)
         self.record("passed")
 
 
@@ -263,7 +278,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="cavetto-browser-") as scratch, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=args.executable, args=["--enable-unsafe-swiftshader"])
+        browser = playwright.chromium.launch(executable_path=args.executable)
         try:
             Project(args, Path(scratch), browser).scenario()
         finally:

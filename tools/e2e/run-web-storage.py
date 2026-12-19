@@ -2,7 +2,7 @@
 """Exercise the actual browser library in isolated, disposable origins.
 
 This adapter check needs Playwright and a browser. The separate Foundation CLI
-scenario covers Worker/GPUI interaction and file recovery through the bridge.
+scenario covers Worker/Rune interaction and file recovery through the bridge.
 """
 import argparse
 import hashlib

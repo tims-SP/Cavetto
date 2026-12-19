@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Full Local Cavetto Web Preview + Real Google Chrome WASM (`gpui_web` + `cavetto-gpui-host-renderer` + SpiderMonkey WASI Worker) E2E Verifier.
+"""Full Local Cavetto Web Preview + Real Google Chrome WASM (`Rune` + `cavetto-rune-host-renderer` + SpiderMonkey WASI Worker) E2E Verifier.
 
 Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
-1. Serves real Zed v1.30.2 single-threaded `gpui_web` + `cavetto-gpui-host-renderer` WASM (`pkg/cavetto_gpui_web_host*`)
+1. Serves real single-threaded `Rune` + `cavetto-rune-host-renderer` WASM (`pkg/cavetto_rune_web_host*`)
    alongside Dedicated Worker `cavetto_spidermonkey.wasm` via `cavetto-web-bridge`.
-2. Launches real `/usr/bin/google-chrome` in Xvfb with ANGLE/SwiftShader WebGL2 enabled.
-3. Drives real OS mouse clicks via `xdotool` computed directly from `gpui_web` prepaint `BoundsRect`
+2. Launches real `/usr/bin/google-chrome` in Xvfb.
+3. Drives real OS mouse clicks via `xdotool` computed directly from `Rune` painted `BoundsRect`
    queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`, `debug targets`).
 4. Verifies:
-   - Solid 2.0, Settings Redux, and 81-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
+   - Solid 2.0, Settings Redux, and 81-Component UI Kit Showcase (`uikit-showcase`) in Chrome
    - Mandatory Cross-Origin Isolation (`COOP`/`COEP`) -> real Browser `OPFS` + `IndexedDB` (`DB5`) persistence across
      an actual `window.location.reload()`
    - Read-only `Cavetto Preview Inspector` endpoint (`/bridge/preview-inspector` + dynamic `/bridge/bundles`)
@@ -92,7 +92,7 @@ def xdotool_click_target(
             match_bounds = matches[0]["bounds"]
             break
         time.sleep(0.15)
-    assert match_bounds is not None, f"Timed out waiting for GPUI WebGL2 prepaint bounds on '{target_id}'"
+    assert match_bounds is not None, f"Timed out waiting for Rune painted bounds on '{target_id}'"
 
     geom = {}
     prev_sig = None
@@ -153,11 +153,11 @@ def record_unavailable(directory: Path, browser: str, framework: str, reports: d
     else:
         raise RuntimeError(f"{browser} failed to paint without a confirmed unsupported prerequisite")
     cell = {
-        "schema": "cavetto-standard-suite/v1",
+        "schema": "cavetto-standard-suite/v2",
         "mode": "full",
         "platform": "web",
         "arch": "wasm32",
-        "backend": "zed-v1.30.2-gpui_web",
+        "backend": "rune",
         "framework": framework,
         "browser": browser,
         "status": "unsupported",
@@ -185,7 +185,7 @@ def verify_single_target(
     allow_unsupported: bool = False,
 ) -> dict:
     assert bundle_path.exists(), f"Missing bundle: {bundle_path}"
-    assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm (run wasm-bindgen)"
+    assert Path("pkg/cavetto_rune_web_host_bg.wasm").exists(), "Missing pkg/cavetto_rune_web_host_bg.wasm (run wasm-bindgen)"
     assert Path("pkg/cavetto_spidermonkey.wasm").exists(), "Missing pkg/cavetto_spidermonkey.wasm (run tools/build-core-web.sh)"
 
     display = find_free_display()
@@ -193,7 +193,7 @@ def verify_single_target(
         td_path = Path(td)
         user_data = td_path / "chrome-profile"
         data_dir = td_path / "bridge-data"
-        png_path = td_path / "chrome-webgl.png"
+        png_path = td_path / "chrome-rune.png"
 
         xvfb = subprocess.Popen(
             ["Xvfb", display, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
@@ -249,7 +249,7 @@ def verify_single_target(
             time.sleep(0.4)
             normalize_window(env, browser)
 
-            # Wait for real gpui_web WASM paint & SpiderMonkey Worker bounds telemetry via cavetto-dev CLI
+            # Wait for real Rune WASM paint & SpiderMonkey Worker bounds telemetry via cavetto-dev CLI
             target_probe_id = (
                 "uikit-showcase-root"
                 if framework == "uikit"
@@ -299,17 +299,17 @@ def verify_single_target(
                     flush=True,
                 )
                 return record_unavailable(suite_dir, browser, framework, reports, alive=chrome_proc.poll() is None)
-            assert ready_frame, f"Timed out waiting for {browser} gpui_web WebGL2 render + SpiderMonkey Worker bounds for {framework}"
+            assert ready_frame, f"Timed out waiting for {browser} Rune render + SpiderMonkey Worker bounds for {framework}"
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
 
-            # Real Xvfb desktop PNG capture of Chrome WebGL2 Canvas
+            # Real Xvfb desktop PNG capture of Chrome Canvas
             time.sleep(0.25)
             subprocess.check_call(["import", "-window", "root", str(png_path)], env=env)
             im = Image.open(png_path).convert("RGB")
             max_stddev = round(max(ImageStat.Stat(im).stddev), 2)
-            assert max_stddev > 8.0, f"Chrome gpui_web canvas appears blank (max_stddev={max_stddev})"
+            assert max_stddev > 8.0, f"Chrome Rune canvas appears blank (max_stddev={max_stddev})"
 
             state_before = http_json(f"{web_url}bridge/state")
             assert state_before.get("engine") == "spidermonkey-worker", f"Expected spidermonkey-worker engine: {state_before}"
@@ -320,9 +320,11 @@ def verify_single_target(
             assert sm_proof, f"Expected SpiderMonkey proof in browserReports: {state_before.get('browserReports')}"
 
             # Browser-side timing and memory. `firstFrameMs` is reported by the page from
-            # navigationStart to the first painted gpui_web frame; browser RSS is sampled
+            # navigationStart to the first painted Rune frame; browser RSS is sampled
             # from /proc because the native `process_rss_kib` has no Web analogue.
             reports_before = state_before.get("browserReports") or {}
+            assert reports_before.get("backend") == "rune"
+            assert reports_before.get("renderer") in ("cpu", "webgpu")
             first_frame_ms = reports_before.get("firstFrameMs")
             assert isinstance(first_frame_ms, (int, float)) and first_frame_ms > 0, (
                 f"Expected firstFrameMs in browserReports for {framework}: {reports_before.keys()}"
@@ -412,7 +414,7 @@ def verify_single_target(
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "showcase-close-dialog-btn", env))
                 time.sleep(0.2)
 
-                # Switch to Compositor tab and verify G2-G5 transform inverse hit-test + WebGL2 screenshot
+                # Switch to Compositor tab and verify G2-G5 transform inverse hit-test + canvas screenshot
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "tab-compositor-btn", env))
                 w_cmp = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")
                 assert w_cmp["ok"], f"uikit: compositor tab wait failed: {w_cmp}"
@@ -577,7 +579,9 @@ def verify_single_target(
                 "xdotool_clicks": len(clicks),
                 "fetch_gateway_verified": bool(gateway_res),
                 "db5_reload_persisted": reload_persisted,
-                "webgl_renderer": (gateway_res or {}).get("capabilities", {}).get("webglRenderer"),
+                "renderer": reports_late.get("renderer"),
+                "webgpu_api_present": reports_late.get("webgpuApiPresent"),
+                "gpu_fallback": reports_late.get("gpuFallback"),
                 "first_frame_ms": first_frame_ms,
                 "frames_painted": reports_late.get("framesPainted") or reports_before.get("framesPainted"),
                 "browser_tree_rss_kib": browser_tree_rss_kib,
@@ -596,7 +600,7 @@ def verify_single_target(
                 "--mode", "full",
                 "--platform", "web",
                 "--arch", "wasm32",
-                "--backend", "zed-v1.30.2-gpui_web",
+                "--backend", "rune",
                 "--steps", "10",
                 "--replays", str(ts_replays),
                 "--smoke-json", json.dumps(smoke_payload),
@@ -604,7 +608,7 @@ def verify_single_target(
             ], env=control_env(token))
             summary = json.loads(out_json.read_text(encoding="utf-8"))
             summary["browser"] = browser
-            summary["wasm_gpui_web"] = True
+            summary["wasm_rune_web"] = True
             summary["coop_coep"] = True
             summary["spidermonkey_worker"] = True
             summary["first_frame_ms"] = first_frame_ms

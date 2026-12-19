@@ -15,10 +15,19 @@ import initWasm, {
   cavetto_web_motion_evaluate,
   cavetto_web_motion_replay_trajectory,
   cavetto_web_render_stats,
-  cavetto_web_set_render_blur_override,
-} from "/pkg/cavetto_gpui_web_host.js";
+  cavetto_web_animation_frame,
+} from "/pkg/cavetto_rune_web_host.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// While Rune renders on the CPU, the upper, transparent canvas still receives
+// the input. Only the CPU underlay has the pixels. WebGPU takes over in place.
+const inputCanvas = () => document.querySelector("canvas[data-rune-canvas]");
+const cpuCanvas = () => document.querySelector("canvas[data-rune-cpu]");
+function activeRenderer() {
+  if (!latestPaintedRev || !inputCanvas()) return null;
+  return cpuCanvas() ? "cpu" : "webgpu";
+}
 
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
@@ -262,7 +271,10 @@ let telemetrySequence = 0;
 let retryDelivery = null;
 let retryDelay = 0;
 let latestBrowserReports = {
-  runtimeBuild: "metrics-v3",
+  runtimeBuild: "metrics-v4",
+  backend: "rune",
+  webgpuApiPresent: Boolean(navigator.gpu),
+  crossOriginIsolated: Boolean(window.crossOriginIsolated),
   sharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
   crossOriginIsolatedAtBoot: Boolean(window.crossOriginIsolated),
 };
@@ -363,9 +375,10 @@ function prepareTelemetry() {
   pendingDebuggerCleared = false;
 
   const frameSeqToSend = Number(snap.frameSeq || latestFrameSeq || 0);
-  const canvas = document.querySelector("canvas");
+  const canvas = inputCanvas();
   const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
 
+  latestBrowserReports.renderer = activeRenderer();
   latestBrowserReports.windowGeometry = {
     screenX: window.screenX,
     screenY: window.screenY,
@@ -458,6 +471,7 @@ let activeWebInputCapture = null;
 
 window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   const cap = activeWebInputCapture;
+  const inputFrame = latestFrameSeq;
   let evsList = [];
   try {
     const evs = JSON.parse(eventsJson);
@@ -491,7 +505,10 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
           return evsList;
         });
         await callWorker("dispatch_events", { events: evsList, resolveInput }, 10000);
-        pendingHostEvents.push(...evsList);
+        // Keep text, values, key names and pointer coordinates out of evidence.
+        for (const { event_id, event_type, public_id, scene_revision } of evsList) {
+          pendingHostEvents.push({ event_id, event_type, public_id, scene_revision, inputFrame });
+        }
       }
       flushTelemetrySoon();
     })
@@ -554,7 +571,7 @@ function updateBoundsOverlay() {
   }
   const rectMap = latestInspectorData.boundsByNode || {};
   const b = rectMap[String(targetId)];
-  const canvas = document.querySelector("canvas");
+  const canvas = inputCanvas();
   if (!b || !canvas) {
     overlay.style.display = "none";
     return;
@@ -927,18 +944,25 @@ function initPreviewHud() {
   }
   if (capBtn) {
     capBtn.addEventListener("click", async () => {
-      const b64 = await captureCanvasPngBase64();
-      const a = document.createElement("a");
-      a.href = `data:image/png;base64,${b64}`;
-      a.download = `cavetto-web-frame-${latestFrameSeq}.png`;
-      a.click();
+      capBtn.disabled = true;
+      try {
+        const b64 = await captureCanvasPngBase64();
+        const a = document.createElement("a");
+        a.href = `data:image/png;base64,${b64}`;
+        a.download = `cavetto-web-frame-${latestFrameSeq}.png`;
+        a.click();
+      } catch (error) {
+        showHostErrorBanner(String(error));
+      } finally {
+        capBtn.disabled = false;
+      }
     });
   }
 
   // Passive canvas hover hit-testing for BoundsRect overlay (does not intercept clicks)
   document.addEventListener("mousemove", (ev) => {
     if (!inspectorOpen || (selectedNodeId !== null && selectedNodeId !== undefined) || !latestInspectorData?.boundsByNode) return;
-    const canvas = document.querySelector("canvas");
+    const canvas = inputCanvas();
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const x = ev.clientX - rect.left;
@@ -972,29 +996,70 @@ function initPreviewHud() {
   });
 }
 
-async function captureCanvasPngBase64() {
-  const canvas = document.querySelector("canvas");
-  if (!canvas) throw new Error("CanvasCaptureUnsupported: no <canvas> present");
-  try {
-    cavetto_web_commit_batch("[]");
-  } catch (_e) {}
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const dataUrl = canvas.toDataURL("image/png");
+let captureNextFrame = null;
+let animationPending = false;
+
+function readCanvasPng() {
+  const canvas = cpuCanvas() || inputCanvas();
+  if (!canvas?.width || !canvas?.height || !latestPaintedRev) return null;
+  // A browser may discard the last GPU texture after presentation. Reject a
+  // cleared buffer and try within a real draw callback before giving up.
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  const ctx = copy.getContext("2d", {willReadFrequently:true});
+  if (!ctx) return null;
+  ctx.drawImage(canvas, 0, 0);
+  const pixels = ctx.getImageData(0, 0, copy.width, copy.height).data;
+  if (!new Uint32Array(pixels.buffer).some(v => v !== 0 && v !== 0xff000000)) return null;
+  const url = copy.toDataURL("image/png");
   const prefix = "data:image/png;base64,";
-  if (!dataUrl.startsWith(prefix)) {
-    throw new Error("CanvasCaptureUnsupported: unexpected toDataURL format");
-  }
-  return dataUrl.slice(prefix.length);
+  return url.startsWith(prefix) ? url.slice(prefix.length) : null;
 }
 
-window.__cavettoWebHostOnFrame = function (frameSeq, rev) {
+async function captureCanvasPngBase64() {
+  if (captureNextFrame) throw Error("CanvasCaptureBusy: pending frame");
+  const current = readCanvasPng();
+  if (current) return current;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      captureNextFrame = null;
+      reject(Error("CanvasCaptureUnsupported: browser did not expose readable Rune pixels"));
+    }, 1800);
+    captureNextFrame = () => {
+      try {
+        const image = readCanvasPng();
+        if (!image) return;
+        resolve(image);
+      } catch (e) {
+        reject(e);
+      }
+      clearTimeout(timeout);
+      captureNextFrame = null;
+    };
+    cavetto_web_animation_frame(true);
+  });
+}
+
+window.__cavettoWebHostOnFrame = function (frameSeq, rev, animate, visible) {
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
+  captureNextFrame?.();
+  if (animate && !animationPending) {
+    animationPending = true;
+    requestAnimationFrame(() => {
+      animationPending = false;
+      cavetto_web_animation_frame(false);
+    });
+  }
   // Cold-start frame timing: performance.now() is measured from navigationStart,
   // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
-  if (latestBrowserReports.firstFrameMs == null && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
+  if (latestBrowserReports.firstFrameMs == null && visible && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
     latestBrowserReports.firstFrameMs = Math.round(performance.now() * 1000) / 1000;
     latestBrowserReports.firstFrameAtIso = new Date().toISOString();
+    latestBrowserReports.firstContentFrame = {
+      frameSeq:latestFrameSeq, revision:latestPaintedRev, renderer:activeRenderer(),
+    };
   }
   latestBrowserReports.framesPainted = (latestBrowserReports.framesPainted || 0) + 1;
   updatePreviewHud();
@@ -1086,7 +1151,7 @@ function bootWorker(bundleUrl) {
         const rawStr = msg.type === "emit_binary"
           ? textDecoder.decode(new Uint8Array(msg.bytes || []))
           : typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
-        // Mirror only a successful GPUI commit. A rejected candidate must
+        // Mirror only a successful Rune commit. A rejected candidate must
         // not advance the CLI's revision or produce a successful receipt.
         cavetto_web_commit_batch(rawStr);
         bridgeBatchQueue.push(JSON.parse(rawStr));
@@ -1265,17 +1330,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   const storageSet = window.__cavettoCapabilityCall("storage.app", "set", { key: "k1", value: "v1" });
   const storageGet = window.__cavettoCapabilityCall("storage.app", "get", { key: "k1" });
 
-  const canvas = document.querySelector("canvas");
-  let webglRenderer = "unknown";
-  if (canvas) {
-    const probeCanvas = document.createElement("canvas");
-    const gl = probeCanvas.getContext("webgl2");
-    if (gl) {
-      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-      webglRenderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
-    }
-  }
-
   const report = {
     db5Probe,
     fetchGateway: {
@@ -1294,7 +1348,7 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
       nfcProbe,
       storageSet,
       storageGet,
-      webglRenderer,
+      renderer: activeRenderer(),
     },
   };
   latestBrowserReports = { ...latestBrowserReports, ...report };
@@ -1313,7 +1367,7 @@ async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs 
     // A background tab can suspend animation callbacks entirely.
     await sleep(16);
   }
-  throw Error("Timed out waiting for GPUI to paint revision " + minRev);
+  throw Error("Timed out waiting for Rune to paint revision " + minRev);
 }
 
 async function handleBridgeCommand(cmd) {
@@ -1331,7 +1385,7 @@ async function handleBridgeCommand(cmd) {
         await waitForPaintedFrame(preInputFrame, true, 1500, preInputRev);
         if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
       }
-      const canvas = document.querySelector("canvas");
+      const canvas = inputCanvas();
       if (!canvas) {
         throw new Error("HostInputUnavailable: no <canvas> present");
       }
@@ -1648,10 +1702,6 @@ async function handleBridgeCommand(cmd) {
       await pushTelemetryNow();
     } else if (cmd_type === "render_stats") {
       data = JSON.parse(cavetto_web_render_stats());
-    } else if (cmd_type === "render_set_blur_override") {
-      data = JSON.parse(cavetto_web_set_render_blur_override(String(payload?.algorithm || "auto")));
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await pushTelemetryNow();
     } else if (cmd_type === "eval_source") {
       const preEvalFrame = latestFrameSeq;
       const preEvalRev = Number(JSON.parse(cavetto_web_snapshot())?.sceneRevision ?? 0);
@@ -1785,11 +1835,37 @@ function startMemoryReporting() {
 async function main() {
   latestBrowserReports.pageBootId = crypto.randomUUID();
   latestBrowserReports.workerBooted = false;
+  if (!latestBrowserReports.crossOriginIsolated || !latestBrowserReports.sharedArrayBuffer) {
+    // Publish a confirmed missing prerequisite even when the WASM engine
+    // cannot start. This acknowledgement contains no paint or Worker proof.
+    const message = "Cross-origin isolation and SharedArrayBuffer are required for Web Preview.";
+    await previewRequest("/bridge/telemetry", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({
+        browserReports:latestBrowserReports, telemetrySeq:1, resetScene:true,
+        boundsByNode:{}, focusedNode:null, batchOps:[], sceneRev:0, frameSeq:0, paintedRev:0,
+        hostErrors:[{source:"startup", message, timestampMs:Date.now()}],
+      }),
+    });
+    throw Error(message);
+  }
   const started = performance.now();
   await Promise.all([initWasm(), prepareEngine()]);
   const modulesReady = performance.now();
-  const toolbar = document.getElementById("cavetto-preview-hud");
-  cavetto_web_start(window.innerWidth || 1280, (window.innerHeight || 800) - (toolbar?.offsetHeight ?? 0));
+  document.addEventListener("runegpufallback", ({detail}) => {
+    latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
+    dirtyBrowserReports = true;
+    flushTelemetrySoon();
+  });
+  document.addEventListener("runepanic", ({detail}) => {
+    const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
+    const record = {source:"rune", message, timestampMs:Date.now()};
+    pendingHostErrors.push(record);
+    allHostErrors.push(record);
+    showHostErrorBanner(message);
+    flushTelemetrySoon();
+  });
+  cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
 
   latestBrowserReports.db5Probe = await probeDb5Storage();
   initPreviewHud();

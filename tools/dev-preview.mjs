@@ -7,7 +7,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { acquire, alive, control, launchProject, projectLock, readInfo } from "./project-dev.mjs";
+import { acquire, alive, control, launchProject, projectLock, readInfo, verifyPreviewBinding } from "./project-dev.mjs";
 
 const execute = promisify(execFile);
 const debugBuild = ["tools/build.mjs", "--all", "--profile=debug"];
@@ -40,7 +40,7 @@ export function previewPlan(args) {
   const options = {
     tls: !!values.tls, noWatch: !!values["no-watch"], rebuildWasm: !!values["rebuild-wasm"],
     binDir: path.resolve(process.env.CARGO_TARGET_DIR || "target", "debug"),
-    wasm: path.resolve(process.env.CARGO_TARGET_DIR || "target", "wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm"),
+    wasm: path.resolve(process.env.CARGO_TARGET_DIR || "target", "wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"),
   };
   if (values.project) {
     if (values.target || values.feed || values.installation || values["publisher-key"] || values.port) {
@@ -85,17 +85,25 @@ function run(program, args) {
 
 /** @param {ReturnType<typeof previewPlan>} plan */
 function prepare(plan) {
-  const python = process.platform === "win32" ? "python" : "python3";
-  run(python, ["tools/prepare_gpui_source.py", ...(!fs.existsSync(".zed-source/.git") ? ["--fetch"] : []), "--profile", "android"]);
-  const wasm = "pkg/cavetto_gpui_web_host_bg.wasm";
+  const wasm = "pkg/cavetto_rune_web_host_bg.wasm";
+  const binding = "pkg/cavetto_rune_web_host.js";
   const verify = ["tools/verify-web-abi.mjs", "--wasm=" + wasm];
-  if (plan.rebuildWasm || !fs.existsSync(wasm) || !fs.existsSync("pkg/cavetto_gpui_web_host.js")
-    || spawnSync(process.execPath, verify).status !== 0) {
-    run("cargo", ["build", "--locked", "-p", "cavetto-gpui-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
-    run("wasm-bindgen", ["--target", "web", "--out-dir", "pkg", plan.wasm]);
-    run(process.execPath, verify);
-  }
   run("bash", ["tools/build-core-web.sh"]);
+  run("cargo", ["build", "--locked", "-p", "cavetto-rune-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
+  // The binding is a graph of generated modules and a transformed WASM.
+  // Matching timestamps or exports cannot prove all snippets still exist.
+  let rebuild = plan.rebuildWasm;
+  try {
+    verifyPreviewBinding(process.cwd());
+    rebuild ||= fs.statSync(plan.wasm).mtimeMs > Math.min(fs.statSync(binding).mtimeMs, fs.statSync(wasm).mtimeMs)
+      || spawnSync(process.execPath, verify).status !== 0;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") rebuild = true;
+    else throw error;
+  }
+  if (rebuild) run("wasm-bindgen", ["--target", "web", "--out-dir", "pkg", plan.wasm]);
+  run(process.execPath, [...verify, "--stage-fonts"]);
+  verifyPreviewBinding(process.cwd());
   run("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge",
     "-p", "cavetto-dev-cli", "--bin", "cavetto-dev"]);
 }

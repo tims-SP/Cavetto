@@ -17,13 +17,8 @@
     color: #F4F1EA;
     font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
-  /* gpui_web appends a 100% canvas to the body and observes its content
-     box. Reserve the controls' space instead of covering application input. */
-  body {
-    --preview-bar-height: 40px;
-    box-sizing: border-box;
-    padding-top: var(--preview-bar-height);
-  }
+  /* Rune reserves this inset in layout. Its input canvas spans the viewport. */
+  body { --preview-bar-height: 40px; }
   #cavetto-host-error-banner {
     display: none;
     position: fixed;
@@ -332,17 +327,6 @@
 </aside>
 
 <script>
-// Ensure WebGL2 drawing buffer remains readable for `capture_canvas` frame evidence.
-(function () {
-  const origGetContext = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (kind, attrs) {
-    if (kind === "webgl2" || kind === "webgl" || kind === "experimental-webgl") {
-      return origGetContext.call(this, kind, { ...(attrs || {}), preserveDrawingBuffer: true });
-    }
-    return origGetContext.call(this, kind, attrs);
-  };
-})();
-
 window.__CAVETTO_PENDING_BATCHES__ = [];
 window.__CAVETTO_PENDING_INSPECTOR__ = {};
 window.__CAVETTO_RUNTIME_HOOKS__ = {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Guard the Web Preview ABI: every `cavetto_web_*` export of the compiled
- * gpui_web host must be requested by the browser runtime, and vice versa.
+ * Rune host must be requested by the browser runtime, and vice versa.
  *
  * wasm-bindgen appends a build-hash suffix to exported names, so both sides are
  * normalized to the bare symbol before comparison. This catches the class of
@@ -9,6 +9,7 @@
  * `platforms/web/cavetto-web-runtime.js` keeps importing the old set.
  */
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 
@@ -18,7 +19,39 @@ const opt = (name, fallback) => {
   return hit ? hit.slice(name.length + 3) : fallback;
 };
 
-const wasmPath = opt("wasm", "target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm");
+// Rune's Web host fetches the full Inter faces before the first frame.
+// Follow the dependency actually resolved in Cargo.lock
+// so an external git checkout is not needed for Web or benchmark builds.
+function stageFonts(destination) {
+  const metadata = JSON.parse(execFileSync("cargo", [
+    "metadata", "--format-version", "1", "--locked", "--filter-platform", "wasm32-unknown-unknown",
+  ], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }));
+  const matches = metadata.packages.filter(pkg => pkg.name === "rune-text-fonts");
+  if (matches.length !== 1) throw Error("Expected exactly one resolved rune-text-fonts package");
+  const assets = path.join(path.dirname(matches[0].manifest_path), "assets");
+  fs.mkdirSync(destination, { recursive: true });
+  const files = ["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt"];
+  for (const name of files) {
+    const source = path.join(assets, name.endsWith(".ttf") ? "web" : "", name);
+    const file = path.join(destination, name);
+    const temporary = file + ".tmp-" + process.pid;
+    fs.copyFileSync(source, temporary, fs.constants.COPYFILE_EXCL);
+    try {
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
+  console.log("Rune Inter fonts and license staged in " + destination);
+}
+
+const fontsOnly = opt("stage-fonts-only", "");
+if (fontsOnly) {
+  stageFonts(fontsOnly);
+  process.exit(0);
+}
+const wasmPath = opt("wasm", path.join(process.env.CARGO_TARGET_DIR || "target",
+  "wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"));
 const runtimePath = opt("runtime", "platforms/web/cavetto-web-runtime.js");
 
 for (const [label, file] of [["wasm host artifact", wasmPath], ["web runtime", runtimePath]]) {
@@ -64,6 +97,7 @@ if (missing.length || extra.length) {
   if (extra.length) console.error(`  imported by runtime, missing from host: ${show(extra)}`);
   process.exit(1);
 }
+if (args.includes("--stage-fonts")) stageFonts("pkg");
 
 console.log(
   `OK: ${exported.size} cavetto_web_* symbols match between ${path.basename(wasmPath)} and ${path.basename(runtimePath)}`,

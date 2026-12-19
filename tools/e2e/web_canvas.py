@@ -34,8 +34,7 @@ def run_canvas(options, driver, *args):
     options.width, options.height = 1152, 1040
     env = dict(os.environ)
     with tempfile.TemporaryDirectory(prefix="cavetto-web-") as temp, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=options.executable,
-                                             args=["--enable-unsafe-swiftshader"])
+        browser = playwright.chromium.launch(executable_path=options.executable)
         try:
             context = browser.new_context(viewport={"width": options.width, "height": options.height})
             if options.storage == "IndexedDB":
@@ -57,14 +56,17 @@ class Canvas:
         apps = ("shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video")
         paths = [Path(options.web_bridge), Path(options.cli), options.feed,
                  *sorted(Path("platforms/web").glob("cavetto-*.*")),
-                 Path("pkg/cavetto_spidermonkey.wasm"), Path("pkg/cavetto_gpui_web_host.js"),
-                 Path("pkg/cavetto_gpui_web_host_bg.wasm"), *(Path("dist") / (app + suffix) for app in apps)]
+                 *sorted(Path("pkg").glob("Inter-*.ttf")),
+                 *sorted(Path("pkg/snippets").rglob("*.js")),
+                 Path("pkg/cavetto_spidermonkey.wasm"), Path("pkg/cavetto_rune_web_host.js"),
+                 Path("pkg/cavetto_rune_web_host_bg.wasm"), *(Path("dist") / (app + suffix) for app in apps)]
         deck = Path("dist") / ("shell-deck" + suffix)
         if deck.is_file():
             paths.append(deck)
         for path in paths:
             with path.open("rb") as source:
-                self.report["inputs"][path.name] = hashlib.file_digest(source, "sha256").hexdigest()
+                name = str(path) if "snippets" in path.parts else path.name
+                self.report["inputs"][name] = hashlib.file_digest(source, "sha256").hexdigest()
 
     @property
     def page(self):
@@ -93,11 +95,12 @@ class Canvas:
     def click(self, name, expected, text="", *, files=None):
         target, before = self.node(name)
         bounds = target["bounds"]
-        rect = self.page.locator("canvas").first.bounding_box()
+        rect = self.page.locator("canvas[data-rune-canvas]").bounding_box()
         x = rect["x"] + bounds["x"] + bounds["width"] / 2
         y = rect["y"] + bounds["y"] + bounds["height"] / 2
-        actual = self.page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.tagName", [x, y])
-        assert actual == "CANVAS", (name, actual, x, y)
+        hit = self.page.evaluate(
+            "([x,y]) => document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", [x, y])
+        assert hit, (name, x, y)
         if files is None:
             self.page.mouse.click(x, y)
         else:
@@ -117,6 +120,54 @@ class Canvas:
         self.report["captures"][name] = digest
         return digest
 
+    def check_frame(self):
+        """Correlate Rune's draw receipt, staged faces, raw PNG and Chromium pixels."""
+        from PIL import Image, ImageChops, ImageStat
+
+        def ready():
+            state = self.page.evaluate("async () => (await (await fetch('/bridge/state')).json()).browserReports")
+            return state if state and state.get("workerBooted") else None
+
+        runtime = foundation.until(ready, 15)
+        assert runtime["backend"] == "rune"
+        first = runtime["firstContentFrame"]
+        assert first["frameSeq"] > 0 and first["revision"] > 0
+        assert first["renderer"] in ("cpu", "webgpu") and runtime["renderer"] in ("cpu", "webgpu")
+        assert 0 < runtime["firstFrameMs"] <= runtime["firstInteractiveMs"]
+        fonts = self.page.evaluate("""() => performance.getEntriesByType('resource')
+            .filter(r=>r.name.endsWith('.ttf')).map(r=>[new URL(r.name).pathname,r.responseEnd,r.decodedBodySize])""")
+        for weight in ("Regular", "Medium", "SemiBold"):
+            asset = f"pkg/Inter-{weight}.ttf"
+            expected = Path(asset).stat().st_size
+            assert any(path == "/" + asset and size == expected and end <= runtime["firstFrameMs"] + 1
+                       for path, end, size in fonts), (asset, fonts)
+        # Capture both paths without the Preview toolbar in the comparison.
+        name = "frame-" + str(len(self.report["boots"]))
+        path = self.options.out / (name + "-canvas.png")
+        receipt = self.cli("capture", "--out", str(path))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert receipt["artifact"]["sha256"] == digest
+        self.report["captures"][path.stem] = digest
+        self.snapshot(name)
+        with Image.open(path) as canvas, Image.open(self.options.out / (name + ".png")) as screen:
+            assert canvas.size == screen.size
+            region = (0, 48, screen.width, screen.height)
+            raw = canvas.convert("RGBA").crop(region)
+            visible = screen.convert("RGB").crop(region)
+            opaque = raw.getchannel("A").point(lambda a: 255 if a >= 250 else 0)
+            coverage = ImageStat.Stat(opaque).mean[0] / 255
+            assert coverage > .05, ("no opaque application content", coverage)
+            source = raw.convert("RGB")
+            spread = [max(ImageStat.Stat(image, opaque).stddev) for image in (source, visible)]
+            error = max(ImageStat.Stat(ImageChops.difference(source, visible), opaque).mean)
+            assert min(spread) > 5 and error < 20, ("blank or mismatched Rune output", spread, error)
+        self.report.setdefault("draws", []).append({
+            "first": first, "firstFrameMs": runtime["firstFrameMs"], "interactiveMs": runtime["firstInteractiveMs"],
+            "renderer": runtime["renderer"], "fallback": runtime.get("gpuFallback"), "fonts": fonts,
+            "opaqueFraction": coverage, "stddev": spread, "maxChannelMeanError": error,
+        })
+
     def finish(self, label):
+        assert self.report["boots"] and self.report["clicks"]
         (self.options.out / "report.json").write_text(json.dumps(self.report, indent=2, ensure_ascii=False) + "\n")
         print(label, self.options.storage, len(self.report["clicks"]))

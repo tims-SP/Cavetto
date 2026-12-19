@@ -1,4 +1,4 @@
-//! One browser delivery can contain several GPUI commits. Mirror the full
+//! One browser delivery can contain several Rune commits. Mirror the full
 //! delivery atomically, including a scene reset, and acknowledge retries once.
 //! A browser refresh starts a fresh page sequence but keeps the session frame
 //! number monotonic for Dev CLI waiters.

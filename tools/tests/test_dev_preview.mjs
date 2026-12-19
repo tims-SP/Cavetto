@@ -15,7 +15,7 @@ test("Web Preview respects Cargo paths and separates RPC, browser and native ses
   const plan = previewPlan(["--spidermonkey"]);
   assert.equal(plan.ready, path.resolve(".cavetto/web-runtime-ready.json"));
   assert.equal(plan.binDir, path.resolve("独立 构建/debug"));
-  assert.equal(plan.wasm, path.resolve("独立 构建/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm"));
+  assert.equal(plan.wasm, path.resolve("独立 构建/wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"));
   for (const arg of ["dist/shell.debug.js", "apps/foundation/welcome.xml", "127.0.0.1:0", "127.0.0.1:8788"]) {
     assert.ok(plan.bridgeArgs.includes(arg));
   }

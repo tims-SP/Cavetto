@@ -295,6 +295,10 @@ impl WebProxyHostDriver {
 }
 
 impl HostDriver for WebProxyHostDriver {
+    fn ui_backend_name(&self) -> &str {
+        "rune"
+    }
+
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.project.as_ref()?.active_artifact()
     }
@@ -389,7 +393,11 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn gpu_renderer_name(&self) -> String {
-        "web-webgl2-canvas".to_string()
+        match self.shared.0.lock().browser_reports["renderer"].as_str() {
+            Some("cpu") => "rune-cpu",
+            Some("webgpu") => "rune-webgpu",
+            _ => "rune-pending",
+        }.into()
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
@@ -584,7 +592,9 @@ impl HostDriver for WebProxyHostDriver {
                         text: value.and_then(|v| v.as_str().map(str::to_string)),
                         value: value.cloned(),
                         checked: value.and_then(|v| v.as_bool()),
-                        input_epoch: Some(1),
+                        input_epoch: (is_target && ev_type == "input")
+                            .then(|| cavetto_scene_mutation::ui_backend::next_input_epoch(&scene, nid))
+                            .transpose()?,
                         scroll_delta: None,
                         scroll_offset: None,
                         pointer_capture: false,
@@ -688,7 +698,7 @@ impl HostDriver for WebProxyHostDriver {
 
     fn host_telemetry(&self) -> Value {
         let g = self.shared.0.lock();
-        // `firstFrameMs` is reported by the page once the first gpui_web frame is
+        // `firstFrameMs` is reported by the page once the first Rune frame is
         // painted; it is measured from navigationStart, so it covers wasm fetch,
         // SpiderMonkey worker boot and the first painted frame.
         let first_frame_ms = g
@@ -704,6 +714,10 @@ impl HostDriver for WebProxyHostDriver {
             .get("uaMemoryBytes")
             .and_then(Value::as_u64);
         json!({
+            "backend": self.ui_backend_name(),
+            "renderer": g.browser_reports["renderer"],
+            "webgpu_api_present": g.browser_reports["webgpuApiPresent"],
+            "gpu_fallback": g.browser_reports["gpuFallback"],
             "frame_seq": g.frame_seq,
             "generation": g.generation,
             "browser_connected": g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
@@ -768,10 +782,6 @@ impl HostDriver for WebProxyHostDriver {
 
     fn render_stats(&self) -> Result<Value, String> {
         self.queue_and_wait("render_stats", json!({}), Duration::from_secs(6))
-    }
-
-    fn set_render_blur_override(&self, algorithm: &str) -> Result<Value, String> {
-        self.queue_and_wait("render_set_blur_override", json!({ "algorithm": algorithm }), Duration::from_secs(6))
     }
 
     fn read_provider_fields(&self, provider_id: Option<&str>) -> Result<Value, String> {
@@ -921,6 +931,7 @@ fn content_type_for(path: &Path) -> &'static str {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "wasm" => "application/wasm",
+        "ttf" => "font/ttf",
         "json" => "application/json; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         _ => "application/octet-stream",
@@ -943,6 +954,7 @@ fn safe_rel_path(raw: &str) -> Option<PathBuf> {
 struct PreviewAccess {
     page: String,
     tests: Option<String>,
+    control_available: bool,
     project: Option<Arc<project::Project>>,
 }
 
@@ -1198,6 +1210,7 @@ async fn handle_web_conn(
                 let input = if role == "shell" { feed.as_deref() } else { None };
                 return serde_json::to_vec(&json!({
                     "source":source,"manifest":manifest,"feed":input,"installation":session.id(),
+                    "controlAvailable":access.control_available,
                     "hasDeck":role == "shell" && session.skin("shell-deck")?.is_some()
                 })).map_err(|e|e.to_string());
             }
@@ -1220,7 +1233,10 @@ async fn handle_web_conn(
             };
             let has_deck = input.is_some() && source.with_file_name(name.replacen("shell", "shell-deck", 1)).is_file();
             let source = fs::read_to_string(source).map_err(|e| e.to_string())?;
-            serde_json::to_vec(&json!({ "source":source, "manifest":manifest, "feed":input, "hasDeck":has_deck })).map_err(|e|e.to_string())
+            serde_json::to_vec(&json!({
+                "source":source, "manifest":manifest, "feed":input, "hasDeck":has_deck,
+                "controlAvailable":access.control_available,
+            })).map_err(|e|e.to_string())
         };
         match load() {
             Ok(bytes) => send_response(&mut stream, "200 OK", "application/json", &bytes, coop_coep, "Cache-Control: no-store\r\n").await,
@@ -1338,7 +1354,11 @@ async fn handle_web_conn(
                     && parsed.get("paintedRev").and_then(Value::as_u64) == Some(rev_now)
                     && g.browser_reports["workerBooted"] == true && proof["instances"] == 8
                     && g.painted_scene.as_ref().is_some_and(|scene| {
-                        cavetto_dev_host::usable_reader(scene,&g.painted_bounds)
+                        if scene.find_by_public_id("nav-apps").is_some() {
+                            cavetto_scene_mutation::ui_backend::usable_workspace(scene, &g.painted_bounds)
+                        } else {
+                            cavetto_scene_mutation::ui_backend::usable_reader(scene, &g.painted_bounds)
+                        }
                     })
             };
             if visible {
@@ -1357,18 +1377,34 @@ async fn handle_web_conn(
                 let ev_store = Arc::clone(rt_core.evidence_store());
                 let frame_id = format!("web-frame-{fseq_now}");
                 for hev in hevs {
-                    let ev_name = hev.get("event_type").or_else(|| hev.get("eventType")).and_then(Value::as_str).unwrap_or("click");
-                    let ctx = s.execution_context(Some(format!("web-gui-{}", uuid::Uuid::new_v4())));
+                    let Some(ev_name) = hev["event_type"].as_str()
+                        .filter(|kind| !kind.is_empty() && kind.len() <= 96) else { continue };
+                    let operation = format!("web-gui-{}", uuid::Uuid::new_v4());
+                    let ctx = s.execution_context(Some(operation.clone()));
+                    let event_id = hev["event_id"].as_u64().map(|v| v.to_string()).unwrap_or(operation);
+                    let target = hev["public_id"].as_str();
+                    let revision = hev["scene_revision"].as_u64().unwrap_or(rev_now);
+                    let changed = hev["inputFrame"].as_u64().zip(parsed["frameSeq"].as_u64())
+                        .is_some_and(|(before, after)| after > before);
                     if let Ok(mut tracker) = OperationTracker::begin(
                         Arc::clone(&ev_store),
                         ctx,
                         &format!("gui.{ev_name}"),
                         OriginActor::User,
-                        OriginChannel::GpuiUi,
+                        OriginChannel::HostUi,
                     ) {
-                        tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, Some(rev_now), None, None);
-                        tracker.record_stage(OperationStage::FrameComplete, StageStatus::Complete, Some(rev_now), Some(&frame_id), None);
-                        let _ = tracker.finish(true, json!({ "hostEvent": hev, "scene_revision": rev_now, "frame_id": frame_id }));
+                        tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, Some(revision), None, None);
+                        if let Err(error) = tracker.host_input_dispatched("rune", &event_id, ev_name, target, revision) {
+                            let _ = tracker.finish(false, json!({"error":error.to_string()}));
+                            continue;
+                        }
+                        let frame = changed.then_some(frame_id.as_str());
+                        let status = if changed { StageStatus::Complete } else { StageStatus::NotRequired };
+                        tracker.record_stage(OperationStage::FrameComplete, status, Some(rev_now), frame, None);
+                        let _ = tracker.finish(true, json!({
+                            "event_id":event_id, "input_kind":ev_name, "target_element_id":target,
+                            "scene_revision":rev_now, "frame_id":frame,
+                        }));
                     }
                 }
             }
@@ -1602,7 +1638,11 @@ async fn handle_web_conn(
                 let asset = web_root.canonicalize().ok().and_then(|root| {
                     let file = candidate.canonicalize().ok()?;
                     let path = file.strip_prefix(root).ok()?;
-                    ((path.starts_with("pkg") || path.starts_with("platforms/web"))
+                    let font = path.parent() == Some(Path::new("pkg"))
+                        && matches!(path.file_name().and_then(|name| name.to_str()), Some(
+                            "Inter-Regular.ttf" | "Inter-Medium.ttf" | "Inter-SemiBold.ttf"
+                        ));
+                    (font || (path.starts_with("pkg") || path.starts_with("platforms/web"))
                         && matches!(path.extension().and_then(|s| s.to_str()),
                                     Some("js" | "wasm" | "css" | "html" | "map")))
                         .then_some(file)
@@ -1709,6 +1749,10 @@ async fn main() {
     let access = Arc::new(PreviewAccess {
         page: uuid::Uuid::new_v4().to_string(),
         tests: args.enable_preview_tests.then(|| uuid::Uuid::new_v4().to_string()),
+        #[cfg(feature = "control-server")]
+        control_available: args.control.enabled(),
+        #[cfg(not(feature = "control-server"))]
+        control_available: false,
         project: project.clone(),
     });
     let web_listener = TcpListener::bind(address).await.expect("bind web server");
@@ -1839,7 +1883,7 @@ async fn main() {
 #[test]
 fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     let address = "127.0.0.1:8788".parse().unwrap();
-    let mut access = PreviewAccess { page: "page".into(), tests: None, project: None };
+    let mut access = PreviewAccess { page: "page".into(), tests: None, control_available: false, project: None };
     let mut request = HttpRequest {
         method: "POST".into(),
         path: "/bridge/reload".into(),

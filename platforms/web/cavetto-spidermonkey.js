@@ -18,7 +18,7 @@ export async function previewRequest(path, options = {}) {
   return response;
 }
 
-// Start compilation alongside GPUI. All application Workers receive the same
+// Start compilation alongside Rune. All application Workers receive the same
 // compiled module and instantiate their own independent runtime and memory.
 export function prepareEngine() {
   engine ??= WebAssembly.compileStreaming(fetch("/pkg/cavetto_spidermonkey.wasm"))
