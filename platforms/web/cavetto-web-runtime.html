@@ -334,28 +334,6 @@
   <div id="cavetto-insp-body"></div>
 </aside>
 
-<script>
-window.__CAVETTO_PENDING_BATCHES__ = [];
-window.__CAVETTO_PENDING_INSPECTOR__ = {};
-window.__CAVETTO_RUNTIME_HOOKS__ = {
-  onEmit: null,
-  onDispatchReady: null,
-};
-window.cavettoEmit = function(jsonOrArr) {
-  const arr = typeof jsonOrArr === "string" ? JSON.parse(jsonOrArr) : jsonOrArr;
-  window.__CAVETTO_PENDING_BATCHES__.push(arr);
-  if (typeof window.__CAVETTO_RUNTIME_HOOKS__.onEmit === "function") {
-    window.__CAVETTO_RUNTIME_HOOKS__.onEmit(arr);
-  }
-};
-window.cavettoEmitBinary = function(buf) {
-  const txt = new TextDecoder().decode(buf);
-  window.cavettoEmit(txt);
-};
-window.__cavettoInspectorPublish = function(modId, val) {
-  window.__CAVETTO_PENDING_INSPECTOR__[modId] = val;
-};
-</script>
 <script type="module" src="/platforms/web/cavetto-web-runtime.js"></script>
 </body>
 </html>

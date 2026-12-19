@@ -493,7 +493,7 @@ impl HostDriver for WebProxyHostDriver {
             .and_then(Value::as_str)
             .map(str::to_string)
             .or_else(|| if paused_at_bp { req.target_id.clone() } else { None });
-        let focus_from_js = data.get("focusNodeId").and_then(Value::as_u64);
+        let focus_from_js = data.get("focusNodeId").map(Value::as_u64);
 
         let mut g = self.shared.0.lock();
         g.host_input_seq += 1;
@@ -516,7 +516,7 @@ impl HostDriver for WebProxyHostDriver {
             routed_public_id,
             event_dispatched: true,
             listener_invoked,
-            focus_node_id: focus_from_js.or(g.focused_node),
+            focus_node_id: focus_from_js.unwrap_or(g.focused_node),
             framework_flushed: listener_invoked && !paused_at_bp,
             scene_committed,
             scene_revision: rev_after,

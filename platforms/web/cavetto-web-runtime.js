@@ -260,6 +260,7 @@ const settledBridgeCmds = new Set();
 let bridgeBatchQueue = [];
 let pendingHostEvents = [];
 let pendingHostErrors = [];
+let pendingInspector = Object.create(null);
 let pendingDebuggerPause = null;
 let pendingDebuggerCleared = false;
 let latestActivePause = null;
@@ -301,6 +302,17 @@ function showHostErrorBanner(message) {
   if (!banner || !text) return;
   text.textContent = `[Cavetto Web Preview Error] ${message}`;
   banner.classList.add("visible");
+}
+
+function recordHostError(error) {
+  // Keep the same bounded history as the bridge, even while it is offline.
+  for (const queue of [allHostErrors, pendingHostErrors]) {
+    queue.push(error);
+    if (queue.length > 50) queue.shift();
+  }
+  showHostErrorBanner(error.message || "Runtime Worker error");
+  updatePreviewHud();
+  flushTelemetrySoon();
 }
 
 function escapeHtml(str) {
@@ -347,7 +359,7 @@ function hasPendingTelemetry() {
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
     dirtyBrowserReports ||
-    (!needSceneReset && Object.keys(window.__CAVETTO_PENDING_INSPECTOR__).length > 0) ||
+    (!needSceneReset && Object.keys(pendingInspector).length > 0) ||
     latestFrameSeq !== lastSentFrameSeq
   );
 }
@@ -403,8 +415,8 @@ function prepareTelemetry() {
   // Redux publishes during store construction, before the first Scene.
   // A timer or unrelated frame can flush between these two Worker messages.
   // Deliver the new snapshot with resetScene, never to the retiring generation.
-  const insp = needSceneReset ? {} : window.__CAVETTO_PENDING_INSPECTOR__;
-  if (!needSceneReset) window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
+  const insp = needSceneReset ? {} : pendingInspector;
+  if (!needSceneReset) pendingInspector = Object.create(null);
 
   return {
     frame:frameSeqToSend,
@@ -519,12 +531,7 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
       flushTelemetrySoon();
     })
     .catch((err) => {
-      const record = {source:"host-input", message:String(err), timestampMs:Date.now()};
-      allHostErrors.push(record);
-      pendingHostErrors.push(record);
-      showHostErrorBanner(record.message);
-      updatePreviewHud();
-      flushTelemetrySoon();
+      recordHostError({source:"host-input", message:String(err), timestampMs:Date.now()});
     })
     .finally(() => localInput?.free());
   if (cap) {
@@ -1178,11 +1185,7 @@ function bootWorker(bundleUrl) {
     let settledReady = false;
     runtimeWorker.onerror = (err) => {
       const msg = err?.message || "Runtime Worker crashed";
-      allHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
-      pendingHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
-      showHostErrorBanner(msg);
-      updatePreviewHud();
-      flushTelemetrySoon();
+      recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
         rejectReady(new Error(msg));
@@ -1216,7 +1219,7 @@ function bootWorker(bundleUrl) {
         cavetto_web_reset_scene();
         latestPaintedRev = 0;
         needSceneReset = true;
-        window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
+        pendingInspector = Object.create(null);
         bridgeBatchQueue = [];
         pendingHostEvents = [];
         return;
@@ -1226,9 +1229,9 @@ function bootWorker(bundleUrl) {
         try {
           const parsed = JSON.parse(msg.payloadJson || "{}");
           if (parsed && parsed.moduleId !== undefined) {
-            window.__CAVETTO_PENDING_INSPECTOR__[parsed.moduleId] = parsed.value;
+            pendingInspector[parsed.moduleId] = parsed.value;
           } else if (parsed && typeof parsed === "object") {
-            Object.assign(window.__CAVETTO_PENDING_INSPECTOR__, parsed);
+            Object.assign(pendingInspector, parsed);
           }
           flushTelemetrySoon();
         } catch (_e) {}
@@ -1236,18 +1239,14 @@ function bootWorker(bundleUrl) {
       }
 
       if (msg.type === "console") {
-        const fn = console[msg.level] || console.log;
+        const fn = ["log", "info", "warn", "error", "debug"].includes(msg.level)
+          ? console[msg.level] : console.log;
         fn.call(console, `[${bridgeEngine}] ${msg.message}`);
         return;
       }
 
       if (msg.type === "host_error") {
-        const errObj = msg.error || { source: bridgeEngine, message: "Unknown error" };
-        allHostErrors.push(errObj);
-        pendingHostErrors.push(errObj);
-        showHostErrorBanner(errObj.message || "Runtime Worker error");
-        updatePreviewHud();
-        flushTelemetrySoon();
+        recordHostError(msg.error || {source:bridgeEngine, message:"Unknown error"});
         return;
       }
 
@@ -1509,10 +1508,10 @@ async function handleBridgeCommand(cmd) {
         );
       };
       const dispatchKeyName = (keyName) => {
-        const target =
-          document.activeElement && document.activeElement !== document.body
-            ? document.activeElement
-            : canvas;
+        // Rune mirrors text fields to native editing controls. Never route
+        // application automation to the Preview toolbar or Inspector.
+        const active = document.activeElement;
+        const target = active?.matches("input,textarea") ? active : canvas;
         const init = {
           bubbles: true,
           cancelable: true,
@@ -1615,6 +1614,7 @@ async function handleBridgeCommand(cmd) {
         snap = await waitForPaintedFrame(preInputFrame, true, 1200, committedRev);
       } else {
         await sleep(20);
+        snap = frameSnapshot();
       }
       await pushTelemetryNow();
       data = {
@@ -1873,7 +1873,12 @@ function startMemoryReporting() {
     latestBrowserReports.uaMemoryUnavailable = "cross_origin_isolation_missing";
     return;
   }
+  // UA measurements may wait for a future garbage collection. Never start
+  // a second request while the previous one is still outstanding.
+  let measuring = false;
   const sample = () => {
+    if (measuring || document.hidden) return;
+    measuring = true;
     latestBrowserReports.uaMemoryRequestedAtMs = Math.round(performance.now());
     // Chrome-only synchronous fallback: covers the JS heap but not the wasm heap,
     // so it is reported separately from `uaMemoryBytes`.
@@ -1899,10 +1904,14 @@ function startMemoryReporting() {
         .catch((e) => {
           latestBrowserReports.uaMemoryUnavailable = String((e && e.message) || e);
           dirtyBrowserReports = true;
-        });
+          flushTelemetrySoon();
+        })
+        .finally(() => { measuring = false; });
     } catch (e) {
+      measuring = false;
       latestBrowserReports.uaMemoryUnavailable = `throw:${String((e && e.message) || e)}`;
       dirtyBrowserReports = true;
+      flushTelemetrySoon();
     }
   };
   sample();
@@ -1936,11 +1945,7 @@ async function main() {
   });
   window.addEventListener("runepanic", ({detail}) => {
     const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
-    const record = {source:"rune", message, timestampMs:Date.now()};
-    pendingHostErrors.push(record);
-    allHostErrors.push(record);
-    showHostErrorBanner(message);
-    flushTelemetrySoon();
+    recordHostError({source:"rune", message, timestampMs:Date.now()});
   });
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 

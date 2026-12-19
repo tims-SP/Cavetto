@@ -97,10 +97,18 @@ impl UiEventSink for BrowserInput {
         &self,
         generation: u64,
         origin: &Scene,
-        chain: Vec<HostEvent>,
+        mut chain: Vec<HostEvent>,
     ) -> Result<(), String> {
         if chain.is_empty() {
             return Ok(());
+        }
+        // The shared renderer stamps the main application window. Use the
+        // same Web identities here as control dispatch and GCP inspection.
+        for event in &mut chain {
+            event.window_id = "web-main".into();
+            if let Some(frame) = event.frame_id.as_mut() {
+                frame.insert_str(0, "web-");
+            }
         }
         let events = serde_json::to_string(&chain).map_err(|e| e.to_string())?;
         js_on_host_events(
