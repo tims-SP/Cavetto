@@ -170,37 +170,13 @@ jobs:
             --out-json results/standard-linux-web-report.json \
             --out-md results/standard-linux-web-report.md
           cat results/standard-linux-web-report.md >> "$GITHUB_STEP_SUMMARY"
-          mkdir -p deliverables/linux-stage/dist deliverables/web-stage
-          cp target/release/cavetto-dev-host target/release/cavetto-dev deliverables/linux-stage/
-          strip deliverables/linux-stage/cavetto-dev-host deliverables/linux-stage/cavetto-dev || true
-          cp dist/*.js deliverables/linux-stage/dist/
-          cat > deliverables/linux-stage/run-interactive.sh <<'SH'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          cd "$(dirname "$0")"
-          fw="${1:-solid}"
-          bundle="dist/settings-${fw}.debug.js"
-          if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
-          exec ./cavetto-dev-host --bundle "$bundle" --framework "$fw" --profile release
-          SH
-          chmod +x deliverables/linux-stage/run-interactive.sh
-          tar -czf deliverables/interactive-linux-x86_64.tar.gz -C deliverables/linux-stage .
-          cp -r pkg platforms dist deliverables/web-stage/
-          cat > deliverables/web-stage/serve-web.py <<'PY'
-          #!/usr/bin/env python3
-          import http.server, socketserver, sys
-          port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
-          class H(http.server.SimpleHTTPRequestHandler):
-              def end_headers(self):
-                  self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-                  self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-                  super().end_headers()
-          print(f"Open http://127.0.0.1:{port}/platforms/web/cavetto-web-runtime.html?fw=solid&mode=full&bundle=../../dist/settings-solid.debug.js")
-          socketserver.TCPServer(("127.0.0.1", port), H).serve_forever()
-          PY
-          chmod +x deliverables/web-stage/serve-web.py
-          tar -czf deliverables/interactive-web-wasm32.tar.gz -C deliverables/web-stage .
-          rm -rf deliverables/linux-stage deliverables/web-stage
+          python3 tools/package_interactive.py linux "$RUNNER_TEMP/linux-stage"
+          strip "$RUNNER_TEMP/linux-stage/cavetto-dev-host" "$RUNNER_TEMP/linux-stage/cavetto-dev"
+          mkdir -p deliverables
+          tar -czf deliverables/interactive-linux-x86_64.tar.gz -C "$RUNNER_TEMP/linux-stage" .
+          # The Worker, source loader and HUD use the Linux x86_64 Web Preview bridge.
+          python3 tools/package_interactive.py web "$RUNNER_TEMP/web-stage"
+          tar -czf deliverables/interactive-web-wasm32.tar.gz -C "$RUNNER_TEMP/web-stage" .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -255,23 +231,11 @@ jobs:
           ios_venv="$RUNNER_TEMP/cavetto-ios-venv"
           python3 -m venv "$ios_venv"
           "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
-          mkdir -p deliverables/macos-stage/dist
+          mkdir -p deliverables
           "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --profile release --build-device-ipa deliverables/CavettoDevHostIos-arm64-release.ipa --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
-          cp target/release/cavetto-dev-host target/release/cavetto-dev deliverables/macos-stage/
-          cp dist/*.js deliverables/macos-stage/dist/
-          cat > deliverables/macos-stage/run-interactive.command <<'SH'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          cd "$(dirname "$0")"
-          fw="${1:-solid}"
-          bundle="dist/settings-${fw}.debug.js"
-          if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
-          exec ./cavetto-dev-host --bundle "$bundle" --framework "$fw" --profile release
-          SH
-          chmod +x deliverables/macos-stage/run-interactive.command
-          tar -czf deliverables/interactive-macos-arm64.tar.gz -C deliverables/macos-stage .
+          python3 tools/package_interactive.py macos "$RUNNER_TEMP/macos-stage"
+          tar -czf deliverables/interactive-macos-arm64.tar.gz -C "$RUNNER_TEMP/macos-stage" .
           tar -czf deliverables/interactive-ios-arm64-sim.tar.gz -C target/ios-dev-app CavettoDevHost.app
-          rm -rf deliverables/macos-stage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -321,20 +285,7 @@ jobs:
           cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
-          mkdir -p deliverables/interactive-windows-amd64/dist
-          cp target/release/cavetto-dev-host.exe target/release/cavetto-dev.exe deliverables/interactive-windows-amd64/
-          cp dist/*.js deliverables/interactive-windows-amd64/dist/
-          cat > deliverables/interactive-windows-amd64/run-interactive.bat <<'BAT'
-          @echo off
-          set FW=%1
-          if "%FW%"=="" set FW=solid
-          set BUNDLE=dist\settings-%FW%.debug.js
-          if "%FW%"=="uikit" (
-            set BUNDLE=dist\uikit-showcase.debug.js
-            set FW=solid
-          )
-          "%~dp0cavetto-dev-host.exe" --bundle "%~dp0%BUNDLE%" --framework %FW% --profile release
-          BAT
+          python3 tools/package_interactive.py windows deliverables/interactive-windows-amd64
       - uses: actions/upload-artifact@v4
         if: always()
         with:
