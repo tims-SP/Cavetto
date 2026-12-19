@@ -89,8 +89,8 @@ mod browser {
         let mut spec = AppSpec::without_init("Cavetto Benchmark", (width, height), workload);
         spec.setup = Some(RuneView::setup);
         spec.poll = Some(|state, _, tx| state.poll(tx));
-        let app = spec
-            .with_state(state)
+        let app = state
+            .application(spec)
             .font_url("/Inter-Regular.ttf")
             .font_url("/Inter-Medium.ttf")
             .font_url("/Inter-SemiBold.ttf")

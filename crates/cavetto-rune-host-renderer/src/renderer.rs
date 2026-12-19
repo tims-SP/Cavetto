@@ -217,6 +217,29 @@ fn element(
     }
     el = apply_layout(el, &layout);
     el = decorate(view, el, &visual, &recipe);
+    if let Some(sigma) = visual.content_blur.filter(|s| *s > 0.) {
+        el = if view.painter.get().is_gpu() {
+            el.blur(sigma)
+        } else {
+            // An extra child must not change a leaf's intrinsic measurement,
+            // editor selection or the scrollable extent of a virtual list.
+            let container = matches!(
+                category,
+                NodeCategory::Container
+                    | NodeCategory::Row
+                    | NodeCategory::Column
+                    | NodeCategory::Button
+                    | NodeCategory::CustomPaint
+            ) && layout.overflow != Some(OverflowProp::Scroll);
+            view.filters.blur(
+                el,
+                sigma,
+                container,
+                (!projecting).then_some(id),
+                visual.group_opacity,
+            )
+        };
+    }
     if layout.overflow == Some(OverflowProp::Scroll)
         || matches!(
             category,
@@ -373,14 +396,6 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
             cpu_transform(view, el, t)
         };
     }
-    if let Some(sigma) = v.content_blur.filter(|s| *s > 0.) {
-        if view.painter.get().is_gpu() {
-            el = el.blur(sigma);
-        } else {
-            let [transform, blur] = view.adapted.get();
-            view.adapted.set([transform, blur + 1]);
-        }
-    }
     if let Some(sigma) = v.backdrop_blur {
         el = el.backdrop_blur(sigma);
         if let Some(tint) = v.backdrop_tint {
@@ -428,8 +443,8 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
         || t.skew_x_deg != 0.
         || t.skew_y_deg != 0.
     {
-        let [transform, blur] = view.adapted.get();
-        view.adapted.set([transform + 1, blur]);
+        view.adapted_transforms
+            .set(view.adapted_transforms.get() + 1);
     }
     let radians = angle.to_radians();
     let (mut x, mut y) = (t.translate_x, t.translate_y);

@@ -7,6 +7,7 @@ mod backend;
 mod capabilities;
 #[cfg(not(target_family = "wasm"))]
 mod capture;
+mod compositor;
 #[cfg(not(target_family = "wasm"))]
 pub mod harness;
 mod images;
@@ -51,7 +52,8 @@ pub struct RuneView {
     effects: Cell<[usize; 3]>,
     painter: Cell<rune::RendererKind>,
     tier: Cell<Option<rune::RenderTier>>,
-    adapted: Cell<[usize; 2]>,
+    adapted_transforms: Cell<usize>,
+    filters: compositor::Filters,
     started: Instant,
     rendered: Cell<Option<Instant>>,
     entering_generation: Cell<Option<u64>>,
@@ -84,7 +86,8 @@ impl RuneView {
             effects: Cell::new([0; 3]),
             painter: Cell::new(rune::RendererKind::Cpu),
             tier: Cell::new(None),
-            adapted: Cell::new([0; 2]),
+            adapted_transforms: Cell::new(0),
+            filters: compositor::Filters::default(),
             started: Instant::now(),
             rendered: Cell::new(None),
             entering_generation: Cell::new(None),
@@ -143,15 +146,16 @@ impl RuneView {
     }
 
     /// Active backend and the effects adjusted when building the last view.
-    /// Counts refer to requests, not visible pixels or GPU timing.
+    /// CPU filter counts include actual compositor callbacks. These metrics
+    /// do not measure visible pixels or GPU timing.
     pub fn render_path(&self) -> serde_json::Value {
-        let [transform, blur] = self.adapted.get();
         serde_json::json!({
             "renderer": if self.painter.get().is_gpu() { "gpu" } else { "cpu" },
             "tier": self.tier.get().map(|tier| format!("{tier:?}")),
             "drawn_live_proxies":self.drawn_live_proxies(),
-            "adapted_transforms": transform,
-            "omitted_content_blurs": blur,
+            "adapted_transforms": self.adapted_transforms.get(),
+            "omitted_content_blurs": self.filters.omitted(),
+            "cpu_content_blurs": self.filters.drawn(),
         })
     }
 
@@ -251,7 +255,8 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
     // available. Always rebuild from the original immutable Scene.
     state.painter.set(cx.renderer_kind());
     state.tier.set(cx.render_tier());
-    state.adapted.set([0; 2]);
+    state.adapted_transforms.set(0);
+    state.filters.reset();
     let now = Instant::now();
     state.rendered.set(Some(now));
     // Record the actual start of the new view without taking a shared lock
@@ -286,7 +291,7 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
     let mut focus = None;
     let scale = rt.env().scale;
     let mut snapshots = Vec::new();
-    let mut effects = [0usize; 3];
+    let mut effects = [state.filters.drawn(), 0, 0];
     let mut proxies = 0;
     for el in rt.elements() {
         if el.exiting || el.virtual_extent {
@@ -328,6 +333,7 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
             focus = Some(id);
         }
         let [x, y, width, height] = el.rect;
+        let group_opacity = state.filters.group_opacity(id, el.layer_opacity);
         let visible =
             el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. && el.layer_opacity > 0.;
         local.insert(
@@ -354,7 +360,7 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
                     width,
                     height,
                 },
-                opacity: el.opacity * el.layer_opacity,
+                opacity: el.opacity * group_opacity,
                 corner_radii: [el.radius; 4],
                 visible,
                 z_index: 0,
@@ -366,7 +372,7 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
         }
         effects[0] += usize::from(el.blur > 0.);
         effects[1] += usize::from(el.backdrop_blur > 0.);
-        effects[2] += usize::from(el.layer_opacity < 1.);
+        effects[2] += usize::from(group_opacity < 1.);
         let [x, y, width, height] = el.visible;
         bounds.insert(
             id,

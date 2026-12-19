@@ -186,8 +186,8 @@ impl UiBackendHost for RuneUiBackend {
             let dispatched = inject::flush(view, tx);
             view.poll(tx) || dispatched
         });
-        let mut app = options
-            .with_state(state)
+        let mut app = state
+            .application(options)
             .args([])
             .on_frame_drawn(frame_drawn);
         if let Some(id) = self.application_id {

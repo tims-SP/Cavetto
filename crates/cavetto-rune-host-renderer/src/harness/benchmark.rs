@@ -103,7 +103,7 @@ pub fn run_window(
     let state = RuneView::new(shared.clone(), events.clone());
     let mut options = AppSpec::without_init(title.to_string(), size, timed_view);
     options.setup = Some(RuneView::setup);
-    let app = options.with_state(state).args([]);
+    let app = state.application(options).args([]);
     let window = app.handle();
     let result = Rc::new(RefCell::new(None));
     let finished = result.clone();

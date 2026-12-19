@@ -174,8 +174,8 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     let mut spec = AppSpec::without_init("Cavetto Web Preview", (width, height), preview);
     spec.setup = Some(RuneView::setup);
     spec.poll = Some(|state, _, tx| state.poll(tx));
-    let app = spec
-        .with_state(state)
+    let app = state
+        .application(spec)
         // Keep the first application layout and hit geometry on the same
         // font faces as subsequent frames. Rune awaits these during startup.
         .font_url("/pkg/Inter-Regular.ttf")
