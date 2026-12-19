@@ -33,6 +33,12 @@ Validation invariants enforced by [`tools/docs_catalog.py`](../../tools/docs_cat
 3. **Behavioral specs (`features/FTR-*.md`) describe behavior and acceptance criteria.** Simple features remain catalog-only until they require detailed behavioral or failure semantics.
 4. **Intake candidates start in [`feature-inbox.md`](feature-inbox.md)** before being promoted with a permanent `FTR-*` ID.
 
+### Delivery work
+
+Use `python3 tools/docs_catalog.py --queue` from the repository root to resume the Linux-first delivery effort. The output comes from [the catalog](catalog.json#/delivery). Each work item has an M0–M9 milestone ID, user value, scope, source (including related GitHub numbers), owning feature, dependencies, acceptance criteria, evidence, limitations and next check. The queue shows work with satisfied prerequisites first, ordered by priority. `waiting_for` lists unmet dependencies. Blocked items remain visible.
+
+Record observations against the exact build, platform and test method. An item can close only with evidence for that scope. Keep untested targets open. A verified change to one workflow does not update a feature's overall decision, development or verification automatically. On resumption, compare the checkout with the recorded baseline and revisit new upstream changes and failed checks before using older evidence.
+
 ## 4. Ownership and on-demand change scope
 
 The project direction lives in [AGENTS.md](../../AGENTS.md). A domain owns its internal decisions and its registered public contracts. Consumers refer to the owning definition rather than copying its choices, versions, constraints or status. The scope of a constraint is the behavior it governs, not every later task.

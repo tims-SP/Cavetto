@@ -382,7 +382,9 @@
         "renderers/solid.js",
         "apps/solid/solid-renderer.js",
         "apps/solid/App.tsx",
-        "apps/solid/main.tsx"
+        "apps/solid/main.tsx",
+        "packages/cavetto-sdk/src/index.ts",
+        "packages/cavetto-sdk/src/storage.ts"
       ],
       "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer targeting shared Scene.",
       "aliases": [
@@ -390,7 +392,8 @@
         "renderers/solid"
       ],
       "code_refs": [
-        "renderers/solid.ts#createComponent"
+        "renderers/solid.ts#createComponent",
+        "packages/cavetto-sdk/src/index.ts#mount"
       ]
     },
     {
@@ -531,7 +534,9 @@
         "tools/upstream/gpui.toml",
         "tools/prepare_gpui_source.py",
         "tools/patch_zed_compositor.py",
-        "tools/tests/test_prepare_gpui_source.py"
+        "tools/tests/test_prepare_gpui_source.py",
+        "tools/package_core.py",
+        "tools/dev-preview.mjs"
       ],
       "summary": "Bundle builder, 6-platform Solid 2.0 Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator.",
       "aliases": [
@@ -2351,9 +2356,6 @@
         "enables": [
           "FTR-FRM-007",
           "FTR-INP-002",
-          "FTR-DEV-005",
-          "FTR-PLT-004",
-          "FTR-DEV-007",
           "FTR-FRM-008"
         ],
         "conflicts_with": [],
@@ -2520,7 +2522,8 @@
         "shared/scene.js#makeNode",
         "shared/scene.d.ts#SceneNode",
         "shared/workload.ts#runBenchmark",
-        "apps/solid/App.tsx#App"
+        "apps/solid/App.tsx#App",
+        "packages/cavetto-sdk/src/index.ts#mount"
       ]
     },
     {
@@ -2610,9 +2613,7 @@
           "FTR-FRM-001",
           "FTR-SCN-001"
         ],
-        "enables": [
-          "FTR-PLT-004"
-        ],
+        "enables": [],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -2653,7 +2654,8 @@
           "FTR-FRM-004",
           "FTR-FRM-007",
           "FTR-SCN-002",
-          "FTR-INP-003"
+          "FTR-INP-003",
+          "FTR-PLT-004"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2967,8 +2969,8 @@
         "depends_on": [
           "FTR-SCN-002",
           "FTR-SCN-003",
-          "FTR-INP-002",
-          "FTR-INP-003"
+          "FTR-INP-003",
+          "FTR-FRM-010"
         ],
         "enables": [
           "FTR-INP-004",
@@ -3048,9 +3050,7 @@
         "depends_on": [
           "FTR-FRM-001"
         ],
-        "enables": [
-          "FTR-INP-001"
-        ],
+        "enables": [],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
@@ -3492,8 +3492,8 @@
       ],
       "relations": {
         "depends_on": [
-          "FTR-FRM-001",
-          "FTR-DEV-001"
+          "FTR-DEV-001",
+          "FTR-FRM-010"
         ],
         "enables": [],
         "conflicts_with": [],
@@ -4663,7 +4663,7 @@
       "title": "Feature Catalog & Traceability Validator",
       "domain": "DOM-IFC",
       "capability": "Catalog & Traceability Tooling",
-      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, project document ownership and Markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities.",
+      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, project document ownership and Markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities. Release tasks reference features and expose evidence and unresolved prerequisites through --queue.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -4722,7 +4722,8 @@
         "tools/docs_catalog.py::check_inline_concept_citations",
         "tools/docs_catalog.py::render_feature_catalog_markdown",
         "schemas/docs/0.1/catalog.schema.json#/$defs/concept",
-        "docs/product/catalog.json#/features"
+        "docs/product/catalog.json#/features",
+        "tools/docs_catalog.py::delivery_queue"
       ]
     },
     {
@@ -4735,7 +4736,7 @@
       "status": {
         "decision": "accepted",
         "development": "implemented",
-        "verification": "verified"
+        "verification": "regressed"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4810,7 +4811,8 @@
         "crates/cavetto-dev-host-android/src/lib.rs::android_app_crate_metadata",
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
-        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
+        "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics",
+        "tools/package_core.py::stage"
       ]
     },
     {
@@ -4968,7 +4970,7 @@
       "status": {
         "decision": "accepted",
         "development": "implemented",
-        "verification": "verified"
+        "verification": "regressed"
       },
       "spec_path": "docs/product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md",
       "phase_refs": [
@@ -4984,12 +4986,12 @@
       ],
       "relations": {
         "depends_on": [
-          "FTR-FRM-001",
           "FTR-FRM-004",
-          "FTR-FRM-007",
           "FTR-PLT-001",
           "FTR-PLT-002",
-          "FTR-PLT-003"
+          "FTR-PLT-003",
+          "FTR-FRM-010",
+          "FTR-SCN-001"
         ],
         "enables": [],
         "conflicts_with": [],
@@ -6292,10 +6294,10 @@
       "relations": {
         "depends_on": [
           "FTR-DEV-001",
-          "FTR-FRM-001",
           "FTR-OBS-003",
           "FTR-OBS-005",
-          "FTR-TST-002"
+          "FTR-TST-002",
+          "FTR-FRM-010"
         ],
         "enables": [],
         "conflicts_with": [],
@@ -6871,7 +6873,11 @@
       "relations": {
         "depends_on": [],
         "enables": [
-          "FTR-ECO-003"
+          "FTR-ECO-003",
+          "FTR-DEV-005",
+          "FTR-DEV-007",
+          "FTR-INP-001",
+          "FTR-PLT-004"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -6880,9 +6886,7 @@
           "FTR-FRM-002",
           "FTR-FRM-007",
           "FTR-FRM-008",
-          "FTR-FRM-009",
-          "FTR-DEV-005",
-          "FTR-PLT-004"
+          "FTR-FRM-009"
         ]
       },
       "implemented_by": [
@@ -9644,6 +9648,396 @@
     }
   ],
   "history": [
+    {
+      "id": "PR#171",
+      "kind": "pr",
+      "commit": "d3570cc095b9d5b8c6c1c8ae689e320605c059a9",
+      "title": "refactor(runtime): 将观察、控制和调试归入 Cavetto 本体",
+      "url": "https://github.com/tims-SP/Cavetto/pull/171",
+      "domains": [
+        "DOM-DEV",
+        "DOM-IFC",
+        "DOM-OBS"
+      ],
+      "concepts": [
+        "CON-DEV-RUNTIME"
+      ],
+      "features": [
+        "FTR-DEV-001",
+        "FTR-IFC-001",
+        "FTR-OBS-005"
+      ],
+      "contracts": [
+        "CTR-AGENT-OP-0.2",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-EVIDENCE-STORE",
+        "CTR-REMOTE-DEBUG",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "components": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK",
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        ".github/workflows/cavetto-core-acceptance.yml",
+        ".github/workflows/cavetto-core-target.yml",
+        "AGENTS.md",
+        "Cargo.lock",
+        "Cargo.toml",
+        "README.md",
+        "apps/settings-redux/README.md",
+        "apps/settings-redux/package.json",
+        "crates/cavetto-bench-android/README.md",
+        "crates/cavetto-bench-core/README.md",
+        "crates/cavetto-bench-runner/README.md",
+        "crates/cavetto-bench-web/README.md",
+        "crates/cavetto-control/Cargo.toml",
+        "crates/cavetto-control/src/lib.rs",
+        "crates/cavetto-dev-cli/Cargo.toml",
+        "crates/cavetto-dev-cli/README.md",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-host-android/Cargo.toml",
+        "crates/cavetto-dev-host-android/README.md",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-dev-host/Cargo.toml",
+        "crates/cavetto-dev-host/README.md",
+        "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/control.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-host/src/main.rs",
+        "crates/cavetto-dev-host/src/replay_target.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
+        "crates/cavetto-dev-host/tests/responsiveness.rs",
+        "crates/cavetto-dev-mcp/Cargo.toml",
+        "crates/cavetto-dev-mcp/README.md",
+        "crates/cavetto-dev-mcp/examples/spidermonkey.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-foundation-host/README.md",
+        "crates/cavetto-gpui-android-backend/README.md",
+        "crates/cavetto-gpui-web-host/README.md",
+        "crates/cavetto-host-files/src/local/unix.rs",
+        "crates/cavetto-runtime/Cargo.lock",
+        "crates/cavetto-runtime/Cargo.toml",
+        "crates/cavetto-runtime/README.md",
+        "crates/cavetto-runtime/src/coverage.rs",
+        "crates/cavetto-runtime/src/debugger.rs",
+        "crates/cavetto-runtime/src/diagnostics.rs",
+        "crates/cavetto-runtime/src/inspector.rs",
+        "crates/cavetto-runtime/src/intervention.rs",
+        "crates/cavetto-runtime/src/jobs.rs",
+        "crates/cavetto-runtime/src/lib.rs",
+        "crates/cavetto-runtime/src/operations.rs",
+        "crates/cavetto-runtime/src/protocol.rs",
+        "crates/cavetto-runtime/src/recording.rs",
+        "crates/cavetto-runtime/src/scenario.rs",
+        "crates/cavetto-runtime/src/session.rs",
+        "crates/cavetto-runtime/src/sourcemap.rs",
+        "crates/cavetto-runtime/src/stress_replay.rs",
+        "crates/cavetto-runtime/src/test_control.rs",
+        "crates/cavetto-runtime/src/test_run.rs",
+        "crates/cavetto-runtime/src/update.rs",
+        "crates/cavetto-test-sdk/Cargo.toml",
+        "crates/cavetto-test-sdk/README.md",
+        "crates/cavetto-test-sdk/src/lib.rs",
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/README.md",
+        "docs/TYPESCRIPT_STYLE.md",
+        "docs/architecture-policy.json",
+        "docs/product/catalog.json",
+        "docs/product/domains/application-ecosystem.md",
+        "docs/product/domains/development-runtime.md",
+        "docs/product/feature-catalog.md",
+        "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
+        "docs/research/AGENTS_AND_MCP.zh-CN.md",
+        "docs/rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+        "docs/rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md",
+        "docs/rfcs/APPLICATION_TASK_EVENT_DESIGN.md",
+        "docs/specs/capability-and-platform.md",
+        "docs/specs/dev-runtime-control-plane.md",
+        "docs/specs/devtools-and-ci-runbook.md",
+        "docs/specs/evidence-replay-and-testing.md",
+        "docs/specs/gpui-backend.md",
+        "docs/specs/motion.md",
+        "docs/specs/runtime-and-core.md",
+        "docs/specs/scene-and-host.md",
+        "docs/standards-policy.md",
+        "package.json",
+        "packages/cavetto-devtools-redux/README.md",
+        "packages/cavetto-test-sdk/README.md",
+        "tools/architecture_check.py",
+        "tools/dev-core.mjs",
+        "tools/dev-preview.mjs",
+        "tools/tests/test_agents_md.py",
+        "tools/tests/test_docs_catalog.py"
+      ],
+      "pr_number": 171,
+      "merged_at": "2026-12-19T18:56:20Z"
+    },
+    {
+      "id": "PR#170",
+      "kind": "pr",
+      "commit": "475bfca1ea912388e47950cd093d3bf17822a762",
+      "title": "docs(agents): 补齐历史决策与架构约束收束清单",
+      "url": "https://github.com/tims-SP/Cavetto/pull/170",
+      "domains": [
+        "DOM-IFC"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS"
+      ],
+      "paths": [
+        ".github/workflows/docs-catalog-check.yml",
+        "AGENTS.md",
+        "benchmarks/README.md",
+        "docs/README.md",
+        "docs/product/catalog.json",
+        "docs/product/feature-catalog.md",
+        "docs/specs/devtools-and-ci-runbook.md",
+        "docs/standards-policy.md",
+        "tools/docs_catalog.py",
+        "tools/tests/test_agents_md.py",
+        "tools/tests/test_browser_metrics.py",
+        "tools/tests/test_docs_catalog.py"
+      ],
+      "pr_number": 170,
+      "merged_at": "2026-12-19T15:58:08Z"
+    },
+    {
+      "id": "PR#136",
+      "kind": "pr",
+      "commit": "7777875b0595844daf5ef5d6a99827411668b28d",
+      "title": "refactor(architecture): finish foundation workspace closure and retire desktop host",
+      "url": "https://github.com/tims-SP/Cavetto/pull/136",
+      "domains": [
+        "DOM-ECO"
+      ],
+      "concepts": [
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [
+        "FTR-ECO-002",
+        "FTR-ECO-003"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "components": [
+        "CMP-FOUNDATION-APPS",
+        "CMP-FOUNDATION",
+        "CMP-CAVETTO-CORE",
+        "CMP-HOST-RENDERER"
+      ],
+      "paths": [
+        ".github/workflows/cavetto-core-target.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        "AGENTS.md",
+        "Cargo.lock",
+        "Cargo.toml",
+        "README.md",
+        "apps/desktop/tests/files.py",
+        "apps/desktop/tests/home.py",
+        "apps/desktop/tests/inspect_desktop.py",
+        "apps/desktop/tests/libraries.py",
+        "apps/desktop/tests/video.py",
+        "apps/desktop/tests/workspace.py",
+        "apps/foundation/Cargo.toml",
+        "apps/foundation/books.tsx",
+        "apps/foundation/home.tsx",
+        "apps/foundation/images.tsx",
+        "apps/foundation/shell-deck.tsx",
+        "apps/foundation/shell.tsx",
+        "apps/foundation/src/feed.rs",
+        "apps/foundation/video.tsx",
+        "apps/settings-redux/store.d.ts",
+        "crates/cavetto-bench-android/Cargo.toml",
+        "crates/cavetto-bench-android/src/lib.rs",
+        "crates/cavetto-desktop-host/Cargo.toml",
+        "crates/cavetto-desktop-host/FEEDS.md",
+        "crates/cavetto-desktop-host/FILES.md",
+        "crates/cavetto-desktop-host/HOME.md",
+        "crates/cavetto-desktop-host/LIBRARIES.md",
+        "crates/cavetto-desktop-host/README.md",
+        "crates/cavetto-desktop-host/VIDEO.md",
+        "crates/cavetto-desktop-host/src/board.rs",
+        "crates/cavetto-desktop-host/src/books.rs",
+        "crates/cavetto-desktop-host/src/files.rs",
+        "crates/cavetto-desktop-host/src/home.rs",
+        "crates/cavetto-desktop-host/src/images.rs",
+        "crates/cavetto-desktop-host/src/input.rs",
+        "crates/cavetto-desktop-host/src/inspect.rs",
+        "crates/cavetto-desktop-host/src/library.rs",
+        "crates/cavetto-desktop-host/src/main.rs",
+        "crates/cavetto-desktop-host/src/news.rs",
+        "crates/cavetto-desktop-host/src/video.rs",
+        "crates/cavetto-desktop-host/src/widgets.rs",
+        "crates/cavetto-dev-host-android/Cargo.toml",
+        "crates/cavetto-dev-host/build.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
+        "crates/cavetto-foundation-host/Cargo.toml",
+        "crates/cavetto-foundation-host/examples/library.rs",
+        "crates/cavetto-foundation-host/src/lib.rs",
+        "crates/cavetto-foundation-host/src/permissions.rs",
+        "crates/cavetto-foundation-host/src/providers.rs",
+        "crates/cavetto-foundation-host/src/storage.rs",
+        "crates/cavetto-gpui-android-backend/Cargo.toml",
+        "crates/cavetto-host-books/Cargo.toml",
+        "crates/cavetto-host-books/src/lib.rs",
+        "crates/cavetto-host-feeds/Cargo.toml",
+        "crates/cavetto-host-feeds/src/lib.rs",
+        "crates/cavetto-host-files/Cargo.toml",
+        "crates/cavetto-host-files/src/dav.rs",
+        "crates/cavetto-host-files/src/lib.rs",
+        "crates/cavetto-host-files/src/local.rs",
+        "crates/cavetto-host-files/src/tests.rs",
+        "crates/cavetto-host-home/Cargo.toml",
+        "crates/cavetto-host-home/src/lib.rs",
+        "crates/cavetto-host-images/Cargo.toml",
+        "crates/cavetto-host-images/src/lib.rs",
+        "crates/cavetto-host-video/Cargo.toml",
+        "crates/cavetto-host-video/src/cast.py",
+        "crates/cavetto-host-video/src/lib.rs",
+        "crates/cavetto-host-video/src/net.rs",
+        "crates/cavetto-host-video/src/player.rs",
+        "crates/cavetto-host-video/src/remote.rs",
+        "crates/cavetto-install/src/foundation/mod.rs",
+        "crates/cavetto-install/src/foundation/registry.rs",
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "crates/cavetto-spidermonkey/src/node_files.rs",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "crates/cavetto-spidermonkey/src/node_server.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+        "docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md",
+        "docs/ARCHITECTURE_MAP.zh-CN.md",
+        "docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md",
+        "docs/PLATFORM_CAPABILITY_INVENTORY.md",
+        "docs/README.md",
+        "docs/RUST_STYLE.md",
+        "docs/architecture-policy.json",
+        "docs/product/catalog.json",
+        "docs/product/domains/application-ecosystem.md",
+        "docs/product/feature-catalog.md",
+        "docs/product/feature-inbox.md",
+        "docs/product/features/FTR-ECO-001-reading-desk.md",
+        "docs/product/features/FTR-ECO-002-desktop-workspace.md",
+        "docs/product/features/FTR-ECO-002-foundation-workspace.md",
+        "packages/cavetto-devtools-redux/index.d.ts",
+        "packages/cavetto-test-sdk/index.mjs",
+        "packages/cavetto-test-sdk/src/index.ts",
+        "packages/ui-kit/solid/base.tsx",
+        "packages/ui-kit/solid/collections.tsx",
+        "packages/ui-kit/solid/companions.tsx",
+        "packages/ui-kit/solid/data_content.tsx",
+        "packages/ui-kit/solid/inputs.tsx",
+        "packages/ui-kit/solid/motion.tsx",
+        "packages/ui-kit/solid/overlays.tsx",
+        "packages/ui-kit/tokens.ts",
+        "platforms/web/cavetto-foundation.js",
+        "tools/architecture_check.py",
+        "tools/build.mjs",
+        "tools/build_mobile_bundles.py",
+        "tools/e2e/foundation_install.py",
+        "tools/e2e/foundation_references.py",
+        "tools/e2e/run-foundation-cli.py",
+        "tools/e2e/run-foundation-load.py",
+        "tools/e2e/run-foundation-replay.py",
+        "tools/package_core.py",
+        "tools/test-protocol.mjs",
+        "tools/tests/test_docs_catalog.py",
+        "tools/tests/test_mobile_spidermonkey.py",
+        "tools/verify_core_evidence.py"
+      ],
+      "pr_number": 136,
+      "merged_at": "2026-12-19T01:01:32Z"
+    },
+    {
+      "id": "PR#168",
+      "kind": "pr",
+      "commit": "7a2e013cb01e2ee1505c4af2b879f881f1234af8",
+      "title": "fix(repo): reconcile architectural, CI, ledger, and DevTools contradictions",
+      "url": "https://github.com/tims-SP/Cavetto/pull/168",
+      "domains": [
+        "DOM-FRM",
+        "DOM-IFC",
+        "DOM-SCN"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY"
+      ],
+      "features": [
+        "FTR-FRM-010",
+        "FTR-SCN-005",
+        "FTR-IFC-006"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DOCS-CATALOG-0.1",
+        "CTR-DS-MOTION-P3",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-MOTION-ARCH",
+        "CTR-SPIDERMONKEY-RUNTIME"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-CAVETTO-SPIDERMONKEY",
+        "CMP-MOTION-ENGINE"
+      ],
+      "paths": [
+        ".github/workflows/cavetto-core-acceptance.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-performance-suite.yml",
+        ".github/workflows/docs-catalog-check.yml",
+        ".github/workflows/ssh-debug.yml",
+        "README.md",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/debugger.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/recording.rs",
+        "crates/cavetto-dev-runtime/src/session.rs",
+        "crates/cavetto-dev-runtime/src/update.rs",
+        "crates/cavetto-spidermonkey/Cargo.toml",
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "docs/design-system/MOTION.md",
+        "docs/design-system/TOKENS.md",
+        "docs/evidence/node-api-ledger.json",
+        "docs/product/domains/framework-runtime.md",
+        "docs/product/features/FTR-SCN-001-scene-mutation-engine.md",
+        "docs/specs/node-api-ledger.md",
+        "docs/ui-kit/IMPLEMENTATION_PLAN.md",
+        "docs/ui-kit/NATIVE_PRIMITIVES.md",
+        "packages/cavetto-test-sdk/index.d.mts",
+        "packages/ui-kit/README.md",
+        "packages/ui-kit/solid/motion.tsx",
+        "tests/ts/run-runtime-suite.ts",
+        "tools/e2e/run-spidermonkey-cli.py",
+        "tools/e2e/run-uikit-cli-suite.py",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/verify-devtools-convergence.py",
+        "tools/matrix_spec.json",
+        "tools/node-compat/README.md",
+        "tools/node-compat/generate-api-ledger.cjs",
+        "tools/tests/test_uikit_viewport.py"
+      ],
+      "pr_number": 168,
+      "merged_at": "2026-12-18T21:01:13Z"
+    },
     {
       "id": "COMMIT#f68f36f",
       "kind": "commit",
@@ -16394,5 +16788,677 @@
       "pr_number": 1,
       "merged_at": "2026-11-23T14:57:24Z"
     }
-  ]
+  ],
+  "delivery": {
+    "objective": "2026-12-19 Cavetto Goal §§0–22。Linux 本地生产可用优先，Web Preview 同期。普通用户可安装、使用并恢复，第三方用公开 SDK、Solid、UI Kit、CLI 和文档从空工程开发、调试、签名、上传、分发、安装、更新和卸载。最终六端独立交付，§20 全部条件有可复核证据才完成。",
+    "baseline": "2026-12-19 UTC · tims-SP/Cavetto · work 从 475bfca 快进至 d3570cc095b9d5b8c6c1c8ae689e320605c059a9。Debian 13 x86_64，Rust 1.100.1，Node 24.22.3，GPUI v1.30.2，Xvfb/Mesa llvmpipe。开发包与浏览器实测不代表正式发布。",
+    "resume": "检查当前修改、目标分支及新增 PR/Issue，复核当前功能目录、最新验收与依赖。按实际断点重新排序。每轮复测，重大改动或约十项后重审。保留用户修改，受控分发只用测试凭据，未经授权不公开发布。",
+    "tasks": [
+      {
+        "id": "M0-AUDIT",
+        "title": "历史与现状核对",
+        "source": "Goal §2,13 · #170 #171",
+        "feature": "FTR-IFC-006",
+        "value": "从现行代码恢复，不重复退役项目",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "已验证",
+        "requirement": "分页覆盖全部关联代码、PR、Issue、审查、CI、任务、文档及运行入口",
+        "acceptance": "每项可定位到实现、证据或待复验原因，重查开放分支增量",
+        "evidence": [
+          "d3570cc · 89 个远端分支，158 PR（143 合入、12 未合关闭、3 开放），14 Issue（7 开放），54 条普通讨论。3764 个跟踪项中 730 个项目文本，排除 3006 上游参考与 18 vendor。",
+          "docs/evidence/github-audit-2026-12-19.json · 19:30 UTC，172 个逐项结论及复核条件，940 个失败作业。",
+          "20:00 UTC · HEAD 仍为 d3570cc，开放 PR 162、167、172，开放 Issue 57–61、157、169。"
+        ],
+        "limits": "旧 CI 不代表本次验收",
+        "next": "每轮复查远端新增记录，最终验收前重取全量快照"
+      },
+      {
+        "id": "M0-QUEUE",
+        "title": "交付队列与恢复",
+        "source": "Goal §3,5,21 · #170",
+        "feature": "FTR-IFC-006",
+        "value": "跨会话保留验收断点",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "已验证",
+        "requirement": "在同一目录关联任务与功能，按前置、阻塞和优先级排序",
+        "acceptance": "目录检查拒绝失联、循环、无证据结项和无原因阻塞",
+        "evidence": [
+          "tools/tests/test_docs_catalog.py · test_delivery_queue_prioritizes_unblocked_work_and_keeps_evidence、test_delivery_rejects_untraceable_work_and_false_completion 及 docs_catalog --check 通过。"
+        ],
+        "limits": "任务状态只覆盖本项验收",
+        "next": "后续验证随目录维护，证据不足重新打开"
+      },
+      {
+        "id": "M0-BASE",
+        "title": "可重现构建与运行基线",
+        "source": "Goal §2.5,10 · #171",
+        "feature": "FTR-PLT-001",
+        "value": "分开开发包、源码构建与生产包证据",
+        "platforms": "Linux, Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "已验证",
+        "requirement": "按锁文件构建，使用校验过的同提交 CI 包实测",
+        "acceptance": "原生 OS 输入与浏览器操作保存，核对磁盘与重启，并记录失败",
+        "evidence": [
+          "d3570cc · npm ci + npm run ci 及 docs_catalog --check 成功，Python 196/196。Actions 50526582843 Linux 开发包 OS 点击保存 193 字节，SHA-256 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。Chromium 156 运行八个 WASI Worker，签名与更新测试通过。",
+          "d3570cc CI 开发包 · Chromium 156 SwiftShader/OPFS 真实鼠标保存 206 字节并重启恢复。签名链 36 次 Host 操作，5 次启动。",
+          "Debian 13 本地构建 cavetto-dev-host + cavetto-dev，外部 SDK 工程在独立目录完成窗口保存、重载、关闭和重启，发现 M1-INPUT。Linux Foundation 开发窗口 --signed --task --motion 有 43 次输入、13 幅捕获，回退有一次首帧空白。"
+        ],
+        "limits": "CI 包为 debug，Xvfb 软件渲染，物理性能未知",
+        "next": "每个候选版本重新构建和安装验收"
+      },
+      {
+        "id": "M0-MAP",
+        "title": "追溯与文档纠偏",
+        "source": "Goal §2,7,9 · #64 #70 #136 #171",
+        "feature": "FTR-IFC-006",
+        "value": "让追溯返回有效入口",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P2",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "撤去现行功能对已退役引擎的依赖并补 PR 与单元归属",
+        "acceptance": "四个直接依赖、缺失 README、构建与开发入口可反查",
+        "evidence": [
+          "已按 143 个可达合入提交和各自差异核对 history，补 #136 #168 #170 #171。",
+          "4 条依赖已改用现行 FRM-010/SCN-001，目录验证拒绝重新引入退役依赖。"
+        ],
+        "limits": "区分旧证据与现行状态",
+        "next": "补齐控制协议及六个内置服务的入口说明"
+      },
+      {
+        "id": "M1-CFG",
+        "title": "非 Linux 平台编译回归",
+        "source": "Goal §5,14 · #171",
+        "feature": "FTR-PLT-002",
+        "value": "恢复四端构建",
+        "platforms": "Windows, macOS, Android, iOS",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "待验证",
+        "requirement": "仅在 Linux 引用 procfs",
+        "acceptance": "四端同修订的实际 CI 编译与运行",
+        "evidence": [
+          "7 个 CI job 报 std::fs 未使用。8372d95 消除全局导入，抽取函数以 rustc -Dwarnings --target wasm32-wasip1 编译，并在 Linux 检查 RSS > 0。"
+        ],
+        "limits": "当前仅 Linux 和独立 wasm 函数检查",
+        "next": "在获授权的多端环境复跑"
+      },
+      {
+        "id": "M1-DESKTOP",
+        "title": "Linux 正式桌面入口与安装包",
+        "source": "Goal §6 M1/M7,11 A · #171",
+        "feature": "FTR-PLT-001",
+        "value": "普通用户无需源码和 Node 即可使用",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "真实 Release、桌面图标、按用户安装、隔离数据、默认无控制端口",
+        "acceptance": "离开仓库安装启动，鼠标完成保存、退出重启、升级卸载并保留用户文件",
+        "evidence": [
+          "ee86433 · 发行入口与校验路径已写入，同一 GPUI Host 编入 8 个基础应用与 Deck，待独立构建及安装验收。"
+        ],
+        "limits": "主线 package_core.py 仅分发 debug",
+        "next": "实现打包、安装回滚和真实 GUI 验收"
+      },
+      {
+        "id": "M1-STARTUP",
+        "title": "高负荷下窗口启动失败",
+        "source": "Goal §5 P0,15 · d3570cc 实际运行首败",
+        "feature": "FTR-FRM-010",
+        "value": "确保启动可靠并保留不可信代码的时限隔离",
+        "platforms": "Linux，联检其他原生端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "验收失败",
+        "requirement": "定位预算起算及中断边界，避免将宿主准备和排队误计为应用执行",
+        "acceptance": "并发编译下重复冷启动和操作无超时，脚本超限仍终止且可恢复",
+        "evidence": [
+          "d3570cc X11+XFWM 高负载首次启动报 SpiderMonkey execution budget exceeded，复试成功。"
+        ],
+        "limits": "仅一次随负载的相关性，根因待证",
+        "next": "核对原生 watchdog 和激活时间线，分别复测受控忙循环和真实 GUI"
+      },
+      {
+        "id": "M1-DECK",
+        "title": "切换外观导致原生工作区冻结",
+        "source": "Goal §6 M1,8 · #58 #136",
+        "feature": "FTR-ECO-002",
+        "value": "布局切换后仍可操作",
+        "platforms": "Linux, Windows, macOS, Android, iOS",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "切换时更新 Shell 调试目标，保留 Provider 状态",
+        "acceptance": "双栏和标准视图来回切换、导航、重启，失效事件被拒绝",
+        "evidence": [
+          "d3570cc · 选择 Split deck 后 shell-deck 无匹配，继续点击 Reader 无变化，重启后才出现 Deck。",
+          "89b1ed7 更新 Shell 目标。原包运行新增 Desktop E2E 首败为 stale or closed application target。",
+          "Linux 开发包 --signed --task --motion，双栏→标准→Picker→保存流程实测成功。"
+        ],
+        "limits": "移动端另验",
+        "next": "发行包复跑双 Shell 切换、重启及回退捕获"
+      },
+      {
+        "id": "M1-SPACES",
+        "title": "三空间与卸载生命周期",
+        "source": "Goal §6 M1/M4,11 E · #55 #58",
+        "feature": "FTR-ECO-002",
+        "value": "避免操作失败误关应用与重启误报",
+        "platforms": "Linux, Windows, macOS, Android, iOS",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "统一 VM/Core 沙箱、卸载授权和挂载；清理失败无副作用",
+        "acceptance": "未保存重启无错误，拒绝清理后仍可导航，卸载后旧句柄失效，Home 保留",
+        "evidence": [
+          "d3570cc · Linux 无保存重启误报 Save result unknown。清理 images 拒绝后切换 Board 报 expired mount。",
+          "daf49a0、7875f09 · 卸载同步释放应用、选择和状态。Linux 原生签名流程验证保留与删除、授权代次和 Home 不变。"
+        ],
+        "limits": "内置固定依赖需显式说明",
+        "next": "用重编后的开发包及桌面发行包重测可选应用"
+      },
+      {
+        "id": "M1-SCOPE",
+        "title": "存储控制指令参数校验",
+        "source": "Goal §1,11 F · #58 #171",
+        "feature": "FTR-DEV-001",
+        "value": "错误选项不能扩大删除或导出范围",
+        "platforms": "Linux, Web Preview, 共享 Runtime",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "按控制者租约验证和整体解析范围、路径与卸载级别",
+        "acceptance": "错误作用域、应用和路径均阻止 Host 调用；有效的旧契约保留",
+        "evidence": [
+          "原 storage.cleanup 对错误的 scope 类型使用 all_caches，storage.export 忽略非文本路径。"
+        ],
+        "limits": "Web 禁止直接导出到宿主目录",
+        "next": "回归 Runtime、CLI 与真实 Host"
+      },
+      {
+        "id": "M1-SAVE",
+        "title": "真实授权、原子导出与回执",
+        "source": "Goal §6 M1/M4,11 F · #58",
+        "feature": "FTR-ECO-003",
+        "value": "保护已保存文件且如实告知结果",
+        "platforms": "Linux, Windows, macOS, Android, iOS",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "通过现有网关授权，锁持有到提交并独立读回，恢复核对内容",
+        "acceptance": "取消、冲突、拒绝权限、外部删除和内容变更均不伪报成功",
+        "evidence": [
+          "Linux 开发包 05-saved、08-recovered，独立读回文件，确认取消、冲突保留、recovered、unknown、conflict 和 UI 清理。"
+        ],
+        "limits": "远程存储另验",
+        "next": "复核取消后恢复以及正式安装路径"
+      },
+      {
+        "id": "M1-SELECTION",
+        "title": "媒体选择与误删防护",
+        "source": "Goal §8,11 F · #136 #167",
+        "feature": "FTR-ECO-002",
+        "value": "避免删除非当前书籍或错误文件",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "选择与动作共用稳定项目身份，空列表禁用，索引路径验证",
+        "acceptance": "两本书打开第二本后移除仅影响该书，误选与异常路径有回归",
+        "evidence": [
+          "d3570cc · Node 事件实验显示已选 b，Remove book 发出 id=a。",
+          "核对 #167，Books、Images、Video 对完整目录均取 available[0]，不能连续导入不同项。Web images_export 尚原样写入 JPEG 字节。",
+          "a21ac1a、9e86142 · Chromium OPFS/Worker 使用不同候选并验证移除、编辑导出和书签恢复。"
+        ],
+        "limits": "媒体解码另验",
+        "next": "复跑 Linux 原生媒体操作"
+      },
+      {
+        "id": "M1-SECRETS",
+        "title": "凭据后端与权限真实报告",
+        "source": "Goal §7,15 · #56 #58",
+        "feature": "FTR-CAP-003",
+        "value": "避免敏感数据明文落盘",
+        "platforms": "Linux, Windows, macOS, Android, iOS",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "仅由真实安全后端持久化，不可用则明确拒绝",
+        "acceptance": "无安全后端环境中无明文或虚假可用状态，隔离与撤权有回归",
+        "evidence": [
+          "1d2c807 · 禁止不支持后端回退明文。旧明文不能当成可信密钥。"
+        ],
+        "limits": "各平台后端单独验收",
+        "next": "验证按授权接入真实 Linux Secret Service，独立总线测试拒绝与撤权"
+      },
+      {
+        "id": "M1-INPUT",
+        "title": "窗口、输入与中文",
+        "source": "Goal §6 M1,8 · #61 #169",
+        "feature": "FTR-INP-001",
+        "value": "普通用户能可靠输入和导航",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "验收失败",
+        "requirement": "焦点、Tab、剪贴板、选区、滚动、缩放、IME 与高 DPI",
+        "acceptance": "原生键盘鼠标、CJK 输入和小窗口下的状态、几何、重绘一致",
+        "evidence": [
+          "外部 org.example.notes 在 Linux 原生窗口按 48 ms 间隔输入 lease renewal 1942，实际只保存 lernw 92。原生重载及重启恢复了该错误文本。Scene 监听器连续性与代次回归测试通过，需重编 Host 实测。"
+        ],
+        "limits": "需真实输入法和高 DPI 环境",
+        "next": "复测快速输入、删除、文本选区、组合输入、程序回显与过期事件"
+      },
+      {
+        "id": "M1-CI",
+        "title": "交互包资源与质量门禁",
+        "source": "Goal §10,14 · #171",
+        "feature": "FTR-PLT-004",
+        "value": "用户不会拿到无法启动或假通过的包",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "补清单和 Web 桥，校验失败、缺测、异版本和错误实例数",
+        "acceptance": "反例被拒绝，受支持旧报告按历史边界读取，真实包可启动",
+        "evidence": [
+          "f2b74ba、f435b9c · 清单/源映射校验及二次打包。原 d3570cc 交互归档缺 sidecar，Web 预览桥 404。修复包 X11 和 Chromium 实点换色，原生退出 0。",
+          "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。"
+        ],
+        "limits": "远端 CI 发布未授权",
+        "next": "同修订 CI 与离线独立验收"
+      },
+      {
+        "id": "M2-SESSIONS",
+        "title": "双端会话独立与认证",
+        "source": "Goal §6 M2,11 D · #151 #171",
+        "feature": "FTR-DEV-001",
+        "value": "同时调试时互不破坏",
+        "platforms": "Linux, Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "就绪文件隔离，只清理本会话；开发特权只在受信回环连接启用",
+        "acceptance": "同时启动、关闭、重复打开，另一端可继续观察和操作，未授权调用被拒绝",
+        "evidence": [
+          "bb896a0 · 两端 ready 文件已分离。检查开发凭据、并发会话与关闭时归属。"
+        ],
+        "limits": "远程入口另需安全契约",
+        "next": "收紧原生控制入口，双端并发及认证测试"
+      },
+      {
+        "id": "M2-WORKER",
+        "title": "浏览器布局、权限与恢复",
+        "source": "Goal §6 M2,11 E · #58 #136",
+        "feature": "FTR-ECO-002",
+        "value": "浏览器切换布局和存储操作不丢数据",
+        "platforms": "Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
+        "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
+        "evidence": [
+          "d3570cc · Chromium 156 实际指针保存，重启后 OPFS 独立读取 206 字节与 SHA-256 相符。旧 HUD reload 未更新代次。",
+          "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。"
+        ],
+        "limits": "浏览器差异逐项标注",
+        "next": "复测启动刷新、权限、载入错误和 Web 与 Linux 行为"
+      },
+      {
+        "id": "M2-EDIT",
+        "title": "同一独立工程预览与重载",
+        "source": "Goal §6 M2,11 D · #50 #151",
+        "feature": "FTR-DEV-010",
+        "value": "修改源码后可持续调试",
+        "platforms": "Linux, Web Preview",
+        "priority": "P1",
+        "dependencies": [
+          "M3-SDK",
+          "M2-SESSIONS"
+        ],
+        "status": "开发中",
+        "requirement": "相同构建产物、真实映射、热重载错误保留旧代次，明确能力差异",
+        "acceptance": "同项目两端改 UI 和业务、错误恢复、日志观测、保存重启",
+        "evidence": [],
+        "limits": "WASI 暂停栈不可用",
+        "next": "以独立安装 SDK 的工程验证"
+      },
+      {
+        "id": "M3-SDK",
+        "title": "独立 SDK、UI Kit、脚手架与构建",
+        "source": "Goal §6 M3,11 B · #27 #168",
+        "feature": "FTR-FRM-004",
+        "value": "第三方无需内部路径即可开发",
+        "platforms": "Linux, Web Preview",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "同一 Solid 编译器、公开导出、声明、内容摘要、source map",
+        "acceptance": "空目录安装打包 SDK，初始化、类型检查、构建，失败不覆盖项目",
+        "evidence": [
+          "4428865 · 仓库外空目录 npm 安装压缩包，创建 org.example.notes，生成 debug 和 release，实际 Linux 窗口点击，调试和重载。"
+        ],
+        "limits": "发布到外部 npm 未授权",
+        "next": "重新打包公开 SDK 和开发工具，按文档独立测试"
+      },
+      {
+        "id": "M3-TOOLS",
+        "title": "测试 SDK、CLI、MCP 与调试接口一致性",
+        "source": "Goal §6 M3,9 · #57 #117 #171",
+        "feature": "FTR-IFC-004",
+        "value": "开发者能靠公开文档诊断",
+        "platforms": "Linux, Web Preview",
+        "priority": "P2",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "补声明和测试公开组件索引，验证能力报告、回放和调试",
+        "acceptance": "已安装 SDK 通过类型、控制、观察和错误回执测试",
+        "evidence": [
+          "d3570cc · 测试客户端 12 个原型方法缺少公开声明，UI Kit 正则检查误报。"
+        ],
+        "limits": "暂停、源码级调试与离线回放需单独证明",
+        "next": "回归公开包与文档命令"
+      },
+      {
+        "id": "M3-STORAGE",
+        "title": "第三方私有数据与权限",
+        "source": "Goal §6 M3/M4,11 E · #58",
+        "feature": "FTR-CAP-001",
+        "value": "保存业务数据且不能跨应用读取",
+        "platforms": "Linux, Web Preview",
+        "priority": "P1",
+        "dependencies": [
+          "M3-SDK"
+        ],
+        "status": "部分完成",
+        "requirement": "安装身份和已验证声明绑定，授权、拒绝、撤销和重载经网关",
+        "acceptance": "二个独立主体、更新、撤权、重启、失败恢复实测",
+        "evidence": [
+          "Linux SDK 独立应用通过公开接口保存后，重启读取匹配 App 沙箱的内容。92ca65b 共用 WASI 存储校验。"
+        ],
+        "limits": "Web Worker 能力单独声明",
+        "next": "对照安装身份，测双主体、更新、失败、撤权和恢复"
+      },
+      {
+        "id": "M4-MEDIA",
+        "title": "图片、图书、播放和字幕",
+        "source": "Goal §6 M4,8 · #136 #167",
+        "feature": "FTR-ECO-002",
+        "value": "导入多个文件并有可用的编辑与阅读体验",
+        "platforms": "Linux, Web Preview",
+        "priority": "P1",
+        "dependencies": [
+          "M1-SELECTION"
+        ],
+        "status": "部分完成",
+        "requirement": "真实导出、选择、播放、字幕来源与可用性检查",
+        "acceptance": "导出 MIME 和内容、书签与摘录、实际播放和失败反馈",
+        "evidence": [],
+        "limits": "当前状态按钮不足以证明解码",
+        "next": "核对 L2 Provider 并接入 UI"
+      },
+      {
+        "id": "M4-APPS",
+        "title": "首页、设置、应用发现及多应用协作",
+        "source": "Goal §6 M4,11 E · #58 #167",
+        "feature": "FTR-ECO-002",
+        "value": "用户能管理自身应用与数据",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P1",
+        "dependencies": [
+          "M1-SPACES",
+          "M3-STORAGE"
+        ],
+        "status": "部分完成",
+        "requirement": "平台权限、选择、跨应用协作和任务恢复",
+        "acceptance": "内置与第三方应用并行，启动切换、拒绝撤权、卸载隔离实测",
+        "evidence": [],
+        "limits": "固定组合和独立第三方流程需整合",
+        "next": "验收全部操作和失败路径"
+      },
+      {
+        "id": "M4-UX",
+        "title": "交互、视觉与无障碍",
+        "source": "Goal §8,12 · #61 #169",
+        "feature": "FTR-UIK-008",
+        "value": "交互有反馈、可达且适配输入设备",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P2",
+        "dependencies": [],
+        "status": "待开发",
+        "requirement": "复用 UI Kit，聚焦主题、空态、禁用、错误、动效、语义和触摸",
+        "acceptance": "真实 Host 多尺寸、键盘指针、辅助功能及视觉回归",
+        "evidence": [],
+        "limits": "设备差异需实测",
+        "next": "按主业务流程逐项验证"
+      },
+      {
+        "id": "M5-SIGN",
+        "title": "独立签名包和安装信任",
+        "source": "Goal §6 M5,11 C · #58",
+        "feature": "FTR-ECO-004",
+        "value": "安全安装和更新第三方应用",
+        "platforms": "Linux",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "复用 Core/Install 的 Ed25519、身份、试运行和回退",
+        "acceptance": "篡改、错误发布者、降级、断电恢复和分级卸载均有测试",
+        "evidence": [
+          "835fd14、f4e8bad · Core 与 CLI 实现应用签名、固定发布者和试用快照，待集成 Host。"
+        ],
+        "limits": "现有协调更新只覆盖 Foundation",
+        "next": "实测已安装字节在新窗口首次绘制确认，崩溃与数据保留"
+      },
+      {
+        "id": "M5-DIST",
+        "title": "受控上传、发布与下载",
+        "source": "Goal §6 M5,11 C · #162",
+        "feature": "FTR-ECO-004",
+        "value": "无须共享源码即可在另一账户获取应用",
+        "platforms": "Linux",
+        "priority": "P1",
+        "dependencies": [
+          "M5-SIGN"
+        ],
+        "status": "开发中",
+        "requirement": "本地服务验证发布者、权限、大小、元数据和不可变版本，客户端独立复验",
+        "acceptance": "新用户发现、下载、安装、更新、失败恢复与卸载成功，拒绝错误凭据",
+        "evidence": [],
+        "limits": "受控测试，不使用生产密钥",
+        "next": "验证本地回环服务、分离令牌和第二用户安装"
+      },
+      {
+        "id": "M5-MANAGER",
+        "title": "普通用户的应用管理",
+        "source": "Goal §6 M4/M5,11 A/C · #171",
+        "feature": "FTR-ECO-004",
+        "value": "从图形入口安装并打开已验证应用",
+        "platforms": "Linux",
+        "priority": "P1",
+        "dependencies": [
+          "M5-SIGN"
+        ],
+        "status": "待开发",
+        "requirement": "显示可信来源、权限与版本，安装、运行、更新、回退、停用及分级卸载",
+        "acceptance": "独立用户无需编辑文件或内部数据库，失败时数据保留且原因可见",
+        "evidence": [],
+        "limits": "受控测试源与正式发布授权分开",
+        "next": "接入可信的 Host 交互入口"
+      },
+      {
+        "id": "M6-E2E",
+        "title": "第三方完整业务闭环",
+        "source": "Goal §6 M6,11 A–F · #58",
+        "feature": "FTR-ECO-002",
+        "value": "以新用户和独立开发者视角确认可用",
+        "platforms": "Linux, Web Preview",
+        "priority": "P1",
+        "dependencies": [
+          "M1-DESKTOP",
+          "M1-DECK",
+          "M1-SAVE",
+          "M2-EDIT",
+          "M3-STORAGE",
+          "M4-APPS",
+          "M5-DIST",
+          "M1-SCOPE",
+          "M5-MANAGER"
+        ],
+        "status": "待验证",
+        "requirement": "按公开文档从空项目开发到受控分发和使用",
+        "acceptance": "A–F 全部业务、异常、签名回退与数据恢复必须真实完成",
+        "evidence": [],
+        "limits": "需要独立验收",
+        "next": "组织未参与实现者执行并核对录像、文件和回执"
+      },
+      {
+        "id": "M7-RELEASE",
+        "title": "Linux 生产验收与运维",
+        "source": "Goal §6 M7,15,20 · #57 #60 #157",
+        "feature": "FTR-PLT-001",
+        "value": "普通用户可长期使用且有恢复手段",
+        "platforms": "Linux",
+        "priority": "P1",
+        "dependencies": [
+          "M6-E2E",
+          "M1-INPUT",
+          "M1-SECRETS",
+          "M1-CI",
+          "M4-MEDIA",
+          "M4-UX",
+          "M1-STARTUP"
+        ],
+        "status": "待验证",
+        "requirement": "干净 Release、性能、日志、负载、异常、维护与文档",
+        "acceptance": "实测首帧、交互、内存、CPU、压力、多应用和长期数据恢复；无 P0",
+        "evidence": [],
+        "limits": "硬件呈现与多发行版需目标环境",
+        "next": "建立可复查性能记录和独立安装复验"
+      },
+      {
+        "id": "M8-WINDOWS",
+        "title": "Windows 生产交付",
+        "source": "Goal §6 M8,20 · #57 #58",
+        "feature": "FTR-PLT-002",
+        "value": "提供独立安装或部署和平台原生体验",
+        "platforms": "Windows",
+        "priority": "P2",
+        "dependencies": [
+          "M7-RELEASE"
+        ],
+        "status": "已阻塞",
+        "requirement": "构建、安装、输入、权限、存储、恢复、应用生态与性能",
+        "acceptance": "在目标系统上完成正式包和独立 A–F 验收",
+        "evidence": [],
+        "limits": "当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替",
+        "next": "Linux 验收后逐个平台实测"
+      },
+      {
+        "id": "M8-MACOS",
+        "title": "macOS 生产交付",
+        "source": "Goal §6 M8,20 · #57 #58",
+        "feature": "FTR-PLT-002",
+        "value": "提供独立安装或部署和平台原生体验",
+        "platforms": "macOS",
+        "priority": "P2",
+        "dependencies": [
+          "M7-RELEASE"
+        ],
+        "status": "已阻塞",
+        "requirement": "构建、安装、输入、权限、存储、恢复、应用生态与性能",
+        "acceptance": "在目标系统上完成正式包和独立 A–F 验收",
+        "evidence": [],
+        "limits": "当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替",
+        "next": "Linux 验收后逐个平台实测"
+      },
+      {
+        "id": "M8-ANDROID",
+        "title": "Android 生产交付",
+        "source": "Goal §6 M8,20 · #57 #58",
+        "feature": "FTR-PLT-003",
+        "value": "提供独立安装或部署和平台原生体验",
+        "platforms": "Android",
+        "priority": "P2",
+        "dependencies": [
+          "M7-RELEASE"
+        ],
+        "status": "已阻塞",
+        "requirement": "构建、安装、输入、权限、存储、恢复、应用生态与性能",
+        "acceptance": "在目标系统上完成正式包和独立 A–F 验收",
+        "evidence": [],
+        "limits": "当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替",
+        "next": "Linux 验收后逐个平台实测"
+      },
+      {
+        "id": "M8-IOS",
+        "title": "iOS 生产交付",
+        "source": "Goal §6 M8,20 · #57 #58",
+        "feature": "FTR-PLT-002",
+        "value": "提供独立安装或部署和平台原生体验",
+        "platforms": "iOS",
+        "priority": "P2",
+        "dependencies": [
+          "M7-RELEASE"
+        ],
+        "status": "已阻塞",
+        "requirement": "构建、安装、输入、权限、存储、恢复、应用生态与性能",
+        "acceptance": "在目标系统上完成正式包和独立 A–F 验收",
+        "evidence": [],
+        "limits": "当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替",
+        "next": "Linux 验收后逐个平台实测"
+      },
+      {
+        "id": "M8-WEB",
+        "title": "Web 生产交付",
+        "source": "Goal §6 M8,20 · #57 #58",
+        "feature": "FTR-PLT-001",
+        "value": "提供独立安装或部署和平台原生体验",
+        "platforms": "Web",
+        "priority": "P2",
+        "dependencies": [
+          "M7-RELEASE"
+        ],
+        "status": "待验证",
+        "requirement": "构建、安装、输入、权限、存储、恢复、应用生态与性能",
+        "acceptance": "在目标系统上完成正式包和独立 A–F 验收",
+        "evidence": [],
+        "limits": "静态 Web 生产站与本地 Web Preview 分开验收",
+        "next": "Linux 验收后逐个平台实测"
+      },
+      {
+        "id": "M9-FINAL",
+        "title": "六端独立验收与全量复审",
+        "source": "Goal §13,17,19,20",
+        "feature": "FTR-PLT-001",
+        "value": "所有正式交付声明可独立复查",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P1",
+        "dependencies": [
+          "M8-WINDOWS",
+          "M8-MACOS",
+          "M8-ANDROID",
+          "M8-IOS",
+          "M8-WEB",
+          "M1-CFG",
+          "M0-MAP",
+          "M3-TOOLS"
+        ],
+        "status": "待验证",
+        "requirement": "冻结同一版本，复审仓库、全部 PR/Issue、产品、SDK、服务、文档、CI 与风险",
+        "acceptance": "§20 二十项均有证据；场景 A–F、各端真机和独立审查全部通过，无待解决阻塞",
+        "evidence": [],
+        "limits": "任何缺测都不能推断完成",
+        "next": "保留最终交付物、审计和未解决限制"
+      }
+    ]
+  }
 }

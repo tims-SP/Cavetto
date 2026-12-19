@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 import json
 import os
@@ -295,6 +296,65 @@ def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
 
 
 
+DELIVERY_STATES = {
+    "待分析", "待开发", "开发中", "待集成", "待验证", "部分完成",
+    "验收失败", "已验证", "已阻塞", "已废弃", "已被替代",
+}
+
+
+def delivery_queue(catalog: dict) -> dict:
+    """Validate release work separately from the catalog's feature decisions."""
+    delivery = catalog.get("delivery")
+    if not isinstance(delivery, dict):
+        raise ValueError("delivery must be an object")
+    _check_exact_keys(delivery, {"objective", "baseline", "resume", "tasks"}, "delivery")
+    for field in ("objective", "baseline", "resume"):
+        _require_non_empty_str(delivery, field, "delivery")
+    features = {f["id"] for f in catalog["features"]}
+    tasks = delivery["tasks"]
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("delivery.tasks must be a non-empty list")
+    by_id: dict[str, dict] = {}
+    for index, task in enumerate(tasks):
+        ctx = f"delivery.tasks[{index}]"
+        if not isinstance(task, dict):
+            raise ValueError(f"{ctx}: expected an object")
+        fields = {"id", "title", "source", "feature", "value", "platforms", "priority",
+                  "status", "requirement", "acceptance", "next"}
+        _check_exact_keys(task, fields | {"dependencies", "evidence", "limits"}, ctx)
+        for field in fields:
+            _require_non_empty_str(task, field, ctx)
+        key = task["id"]
+        if not re.fullmatch(r"M[0-9]-[A-Z][A-Z0-9-]*", key) or key in by_id:
+            raise ValueError(f"{ctx}: invalid or duplicate delivery id {key!r}")
+        if task["feature"] not in features:
+            raise ValueError(f"{key}: unknown feature {task['feature']!r}")
+        if task["status"] not in DELIVERY_STATES or not re.fullmatch("P[0-5]", task["priority"]):
+            raise ValueError(f"{key}: invalid delivery status or priority")
+        if not isinstance(task["limits"], str) or (task["status"] == "已阻塞" and not task["limits"].strip()):
+            raise ValueError(f"{key}: specify the actual blocker in limits")
+        _require_str_list(task, "dependencies", key)
+        _require_str_list(task, "evidence", key, allow_empty=task["status"] not in {"已验证", "已废弃", "已被替代"})
+        by_id[key] = task
+    for key, task in by_id.items():
+        missing = set(task["dependencies"]) - by_id.keys()
+        if missing:
+            raise ValueError(f"{key}: unknown delivery dependencies {sorted(missing)}")
+    try:
+        list(TopologicalSorter({k: t["dependencies"] for k, t in by_id.items()}).static_order())
+    except CycleError as exc:
+        raise ValueError(f"delivery dependency cycle: {exc.args[1]}") from exc
+    pending = []
+    for task in tasks:
+        if task["status"] in {"已验证", "已被替代", "已废弃"}:
+            continue
+        unmet = [key for key in task["dependencies"] if by_id[key]["status"] != "已验证"]
+        pending.append({**task, "waiting_for": unmet})
+    pending.sort(key=lambda task: (task["status"] == "已阻塞" or bool(task["waiting_for"]),
+                                   task["priority"], task["id"]))
+    return {**delivery, "tasks": pending}
+
+
 def validate_catalog(catalog: dict, repo_root: Path) -> None:
     if not isinstance(catalog, dict):
         raise ValueError("catalog root must be a JSON object")
@@ -302,7 +362,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     _check_allowed_keys(
         catalog,
         {"schema", "version", "domains", "components", "contracts", "features"},
-        {"concepts", "history"},
+        {"concepts", "history", "delivery"},
         "catalog",
     )
     if catalog["schema"] != "cavetto-docs-catalog/0.1":
@@ -584,6 +644,8 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     # Symmetry invariant: depends_on <-> enables
     for ftr_id, ftr in features.items():
         for dep in ftr["relations"]["depends_on"]:
+            if ftr["status"]["decision"] != "deprecated" and features[dep]["status"]["decision"] == "deprecated":
+                raise ValueError(f"{ftr_id} depends on deprecated feature {dep}")
             if ftr_id not in features[dep]["relations"]["enables"]:
                 raise ValueError(
                     f"{ftr_id}.relations.depends_on references {dep!r}, but {dep}.relations.enables is missing {ftr_id!r}"
@@ -612,6 +674,9 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
 
     for ftr_id in features:
         _visit(ftr_id, [])
+
+    if "delivery" in catalog:
+        delivery_queue(catalog)
 
     # 6. Concepts (optional in test fixtures, full dictionary in repo catalog)
     concepts_raw = catalog.get("concepts", [])
@@ -2063,9 +2128,10 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--context", metavar="ID", help="Show bounded context for a catalog entity")
     group.add_argument("--impact", metavar="ID", help="Show direct registered consumers")
     group.add_argument("--trace", metavar="QUERY", help="Trace full chain by name, alias, ID, file path, or code symbol")
+    group.add_argument("--queue", action="store_true", help="Show outstanding delivery work, with ready items first")
     args = parser.parse_args(argv)
 
-    if not args.generate and not args.check and not args.context and not args.impact and not args.trace:
+    if not args.generate and not args.check and not args.context and not args.impact and not args.trace and not args.queue:
         args.check = True
 
     repo_root = args.repo_root.resolve()
@@ -2075,10 +2141,12 @@ def main(argv: list[str] | None = None) -> int:
 
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     validate_catalog(catalog, repo_root)
-    if args.context or args.impact or args.trace:
+    if args.context or args.impact or args.trace or args.queue:
         if args.generate or args.check:
             parser.error("query options cannot be combined with --generate or --check")
-        if args.context:
+        if args.queue:
+            result = delivery_queue(catalog)
+        elif args.context:
             result = query_context(catalog, args.context)
         elif args.impact:
             result = query_impact(catalog, args.impact)

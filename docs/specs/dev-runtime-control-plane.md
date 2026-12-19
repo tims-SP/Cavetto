@@ -22,7 +22,7 @@
 
 ### 1.1 Linux 与 Web Preview 并行开发
 
-在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 Foundation 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和浏览器 GPUI 渲染，应用依赖的 WASI Worker 与 GPUI WASM 版本须匹配。
+在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和浏览器 GPUI 渲染，应用依赖的 WASI Worker 与 GPUI WASM 版本须匹配。
 
 | 启动位置 | 原生会话文件 | Web 会话文件 |
 | --- | --- | --- |

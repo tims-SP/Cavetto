@@ -17,6 +17,45 @@ class TestDocsCatalog(unittest.TestCase):
     def _load_repo_catalog(self) -> dict:
         return json.loads((REPO_ROOT / "docs" / "product" / "catalog.json").read_text(encoding="utf-8"))
 
+    def test_delivery_queue_prioritizes_unblocked_work_and_keeps_evidence(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+        def task(key, state, priority, dependencies=()):
+            return dict(template, id=key, status=state, priority=priority, dependencies=list(dependencies),
+                        limits="requires an external device", evidence=["tested revision"])
+
+        catalog["delivery"]["tasks"] = [
+            task("M2-DEVICE", "已阻塞", "P0"),
+            task("M2-RUN", "待验证", "P0", ["M1-INSTALL"]),
+            task("M1-INSTALL", "开发中", "P1", ["M1-BUILD"]),
+            task("M1-BUILD", "已验证", "P0"),
+            task("M1-REPAIR", "验收失败", "P0"),
+        ]
+        before = copy.deepcopy(catalog["delivery"])
+        queue = docs_catalog.delivery_queue(catalog)["tasks"]
+        self.assertEqual([t["id"] for t in queue], ["M1-REPAIR", "M1-INSTALL", "M2-DEVICE", "M2-RUN"])
+        self.assertEqual(queue[1]["waiting_for"], [])
+        self.assertEqual(queue[-1]["waiting_for"], ["M1-INSTALL"])
+        self.assertEqual(catalog["delivery"], before)
+
+    def test_delivery_rejects_untraceable_work_and_false_completion(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+        for change, message in [
+            ({"status": "已验证", "evidence": []}, "evidence"),
+            ({"status": "已阻塞", "limits": ""}, "blocker"),
+            ({"feature": "FTR-XXX-000"}, "unknown feature"),
+            ({"dependencies": ["M1-UNKNOWN"]}, "unknown delivery"),
+            ({"dependencies": [template["id"]]}, "dependency cycle"),
+            ({"priority": "P9"}, "priority"),
+        ]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
+                catalog["delivery"]["tasks"] = [{**template, **change}]
+                docs_catalog.delivery_queue(catalog)
+        catalog["delivery"]["tasks"] = [template, template]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            docs_catalog.delivery_queue(catalog)
+
     def test_repo_catalog_and_markdown_links_are_valid_and_fresh(self):
         exit_code = docs_catalog.main(["--repo-root", str(REPO_ROOT), "--check"])
         self.assertEqual(exit_code, 0)
@@ -67,6 +106,14 @@ class TestDocsCatalog(unittest.TestCase):
         by_id = {f["id"]: f for f in cat["features"]}
         by_id["FTR-FRM-001"]["relations"]["depends_on"].append("FTR-FRM-002")
         with self.assertRaisesRegex(ValueError, "relations.enables is missing"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_active_dependency_on_a_retired_feature(self):
+        cat = self._load_repo_catalog()
+        by_id = {f["id"]: f for f in cat["features"]}
+        by_id["FTR-FRM-010"]["relations"]["depends_on"].append("FTR-FRM-001")
+        by_id["FTR-FRM-001"]["relations"]["enables"].append("FTR-FRM-010")
+        with self.assertRaisesRegex(ValueError, "depends on deprecated feature"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
     def test_rejects_dependency_cycle(self):

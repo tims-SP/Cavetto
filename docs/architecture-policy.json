@@ -201,6 +201,7 @@
     "apps/solid",
     "apps/uikit-showcase",
     "packages/cavetto-devtools-redux",
+    "packages/cavetto-sdk",
     "packages/cavetto-test-sdk",
     "packages/ui-kit",
     "renderers",
@@ -263,6 +264,9 @@
     ],
     "@cavetto/test-sdk": [
       "index.mjs"
+    ],
+    "@cavetto/sdk": [
+      "src/index.ts"
     ]
   },
   "retiring_ui": []

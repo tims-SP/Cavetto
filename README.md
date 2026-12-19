@@ -24,7 +24,7 @@ The desktop, Web and mobile Host crates use SpiderMonkey exclusively (active Her
 
 ### Browser development
 
-Install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The browser runs GPUI for drawing and four independent SpiderMonkey WASI Workers for the application set.
+Install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The browser runs GPUI for drawing and eight independent SpiderMonkey WASI Workers for the Foundation application set.
 
 ```sh
 rustup target add wasm32-unknown-unknown wasm32-wasip1
