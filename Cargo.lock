@@ -983,14 +983,17 @@ dependencies = [
 name = "cavetto-dev-cli"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "cavetto-control",
+ "cavetto-core",
  "cavetto-install",
  "clap",
  "reqwest",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "uuid",
 ]
 

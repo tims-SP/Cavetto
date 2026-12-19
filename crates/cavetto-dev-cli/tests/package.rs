@@ -1,0 +1,221 @@
+//! Invoke the real CLI without a development server. Core launch calls below
+//! model host acknowledgements only, not a GUI or JS execution test.
+use cavetto_core::Core;
+use cavetto_install::sha256;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+use tempfile::tempdir;
+
+const ID: &str = "org.example.notes";
+
+fn command(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cavetto-dev"));
+    command
+        .current_dir(root)
+        .env_remove("CAVETTO_DEV_RUNTIME_ENDPOINT")
+        .env_remove("CAVETTO_DEV_RUNTIME_TOKEN")
+        .arg("package");
+    command
+}
+
+fn data(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "CLI failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["ok"], true);
+    result["data"].clone()
+}
+
+fn build(root: &Path, version: u64) {
+    let source = format!("throw new Error('never run when packaging v{version}');");
+    let digest = sha256(source.as_bytes());
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::write(root.join("dist/app.js"), source).unwrap();
+    let manifest = json!({
+        "artifact_id": ID, "name": "Notes", "version": version,
+        "capabilities": ["storage.app"], "artifact_digest": digest,
+        "code_revision": format!("rev-{}", &digest[..12]),
+        "framework": "solid", "build_profile": "release", "artifact_format": "source_js",
+        "sourcemap_file": null, "sourcemap_digest": null, "modules": []
+    });
+    fs::write(root.join("dist/app.js.manifest.json"), manifest.to_string()).unwrap();
+}
+
+#[test]
+fn local_cli_manages_signed_releases_and_offline_trust_with_no_rpc() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let run = |args: &[&str]| data(command(root).args(args).output().unwrap());
+    let reject = |args: &[&str]| {
+        let output = command(root).args(args).output().unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(output.stdout.is_empty());
+    };
+    let manage = |operation: &str| run(&[operation, "--id", ID, "--data-dir", "user"]);
+    let install = |package: &str| {
+        run(&[
+            "install",
+            "--package",
+            package,
+            "--public",
+            "publisher.pub",
+            "--data-dir",
+            "user",
+        ])
+    };
+    let user = root.join("user");
+    build(root, 1);
+    let keygen = [
+        "keygen",
+        "--public",
+        "publisher.pub",
+        "--secret",
+        "secret.pk8",
+    ];
+    let identity = run(&keygen);
+    assert_eq!(identity.as_object().unwrap().len(), 1);
+    reject(&keygen);
+    run(&["keygen", "--public", "other.pub", "--secret", "other.pk8"]);
+    let v1 = run(&[
+        "pack",
+        "--dist",
+        "dist",
+        "--secret",
+        "secret.pk8",
+        "--out",
+        "v1.cavetto",
+    ]);
+    assert_eq!(v1["id"], ID);
+    assert_eq!(v1["publisher"], identity["publisher"]);
+    assert_eq!(
+        run(&[
+            "verify",
+            "--package",
+            "v1.cavetto",
+            "--public",
+            "publisher.pub"
+        ]),
+        v1
+    );
+    reject(&["verify", "--package", "v1.cavetto", "--public", "other.pub"]);
+    assert!(!user.exists());
+    assert_eq!(install("v1.cavetto"), v1);
+    let first = manage("status");
+    assert_eq!(first["name"], "Notes");
+    assert_eq!(first["needs_confirmation"], true);
+    assert_eq!(first["version"], 1);
+    assert_eq!(first["previous"], Value::Null);
+    assert_eq!(first["capabilities"], json!(["storage.app"]));
+    assert_eq!(
+        run(&["list", "--data-dir", "user"])["applications"],
+        json!([first])
+    );
+
+    {
+        let mut core = Core::open_apps(&user).unwrap();
+        let app = core.begin_trusted_app(ID).unwrap();
+        core.confirm_app(&app).unwrap();
+        reject(&["disable", "--id", ID, "--data-dir", "user"]);
+    }
+    assert_eq!(manage("disable")["enabled"], false);
+    assert!(Core::open_apps(&user)
+        .unwrap()
+        .begin_trusted_app(ID)
+        .is_err());
+    assert_eq!(manage("enable")["enabled"], true);
+    build(root, 2);
+    run(&["pack", "--secret", "secret.pk8", "--out", "v2.cavetto"]);
+    assert_eq!(install("v2.cavetto")["version"], 2);
+    assert_eq!(manage("status")["previous"], 1);
+    let rollback = manage("rollback");
+    assert_eq!(rollback["version"], 1);
+    assert_eq!(rollback["highest"], 2);
+
+    reject(&[
+        "uninstall",
+        "--id",
+        ID,
+        "--data-dir",
+        "user",
+        "--level",
+        "unsafe",
+    ]);
+    assert_eq!(manage("status")["installed"], true);
+    let retain = manage("uninstall");
+    assert_eq!(retain["sandbox_retained"], true);
+    assert_eq!(manage("status")["installed"], false);
+    reject(&[
+        "install",
+        "--package",
+        "v1.cavetto",
+        "--public",
+        "publisher.pub",
+        "--data-dir",
+        "user",
+    ]);
+    assert_eq!(install("v2.cavetto")["version"], 2);
+    fs::remove_file(root.join("publisher.pub")).unwrap();
+    fs::remove_file(root.join("secret.pk8")).unwrap();
+    // User launches solely with the independently pinned public key. No
+    // publisher files or command-line trust inputs are needed at restart.
+    {
+        let mut core = Core::open_apps(&user).unwrap();
+        let app = core.begin_trusted_app(ID).unwrap();
+        assert_eq!(app.info.version, 2);
+        core.confirm_app(&app).unwrap();
+    }
+    let deleted = run(&[
+        "uninstall",
+        "--id",
+        ID,
+        "--data-dir",
+        "user",
+        "--level",
+        "delete-app-data",
+    ]);
+    assert_eq!(deleted["sandbox_retained"], false);
+    assert_eq!(deleted["cavetto_home_preserved"], true);
+    assert_eq!(manage("status")["highest"], 2);
+    reject(&["status", "--id", "org.unknown.app", "--data-dir", "user"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_defaults_ignore_relative_xdg_paths_and_reject_missing_home() {
+    let root = tempdir().unwrap();
+    let base = root.path();
+    let home = base.join("user home");
+    let xdg = base.join("data");
+    let list = |path: &Path| {
+        data(
+            command(base)
+                .env("HOME", &home)
+                .env("XDG_DATA_HOME", path)
+                .arg("list")
+                .output()
+                .unwrap(),
+        )
+    };
+    assert_eq!(list(&xdg)["applications"], json!([]));
+    assert!(xdg.join("cavetto/installed-apps/system").is_dir());
+    assert_eq!(list(Path::new("relative"))["applications"], json!([]));
+    assert!(home
+        .join(".local/share/cavetto/installed-apps/system")
+        .is_dir());
+    assert!(!base.join("relative").exists());
+    let output = command(base)
+        .env_remove("HOME")
+        .env_remove("XDG_DATA_HOME")
+        .arg("list")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--data-dir"));
+}

@@ -1,6 +1,7 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
+mod package;
 mod release;
 
 use base64::Engine as _;
@@ -49,6 +50,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Sign, verify and manage independent SDK application packages locally.
+    Package {
+        #[command(subcommand)]
+        command: package::Command,
+    },
     /// Manage signed Foundation packages locally.
     Release {
         #[command(subcommand)]
@@ -773,6 +779,7 @@ fn acquire_params(role: &str, ttl_secs: Option<i64>) -> Value {
 
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
+        Cmd::Package { command } => package::run(command).map_err(|error| format!("{error:#}")),
         Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
             let live = discover_ready_targets(&default_ready_dir(), *prune);
