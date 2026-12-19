@@ -102,6 +102,7 @@ export function Action(props: {
   quiet?: boolean;
   compact?: boolean;
   fullWidth?: boolean;
+  rail?: boolean;
   disabled?: boolean;
   danger?: boolean;
   children?: unknown;
@@ -116,11 +117,11 @@ export function Action(props: {
       width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
       name={typeof props.children === "string" ? props.children : undefined}
       onClick={disabled() ? undefined : props.onClick}
-      background={background()} color={foreground()} radius={8} padding={props.compact ? 6 : 9}
+      background={background()} color={foreground()} radius={8} padding={props.rail ? 4 : props.compact ? 6 : 9}
       stateRecipes={disabled() ? undefined : interaction(props.primary)}>
       <label width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
         flexShrink={props.fullWidth ? 1 : undefined} color={foreground()}
-        fontSize={props.compact ? 13 : 14}>{props.children}</label>
+        fontSize={props.rail ? 12 : props.compact ? 13 : 14}>{props.children}</label>
     </button>
   );
 }
@@ -143,6 +144,7 @@ export interface ShellNavigation {
 }
 
 export interface DestinationProps {
+  rail?: boolean;
   name: string;
   label: string;
   state: ShellNavigation;
@@ -170,7 +172,8 @@ export function DestinationAction(props: DestinationProps) {
     else props.request(props.name);
   };
   return (
-    <Action id={`nav-${props.name}`} primary={props.state.selected === props.name} onClick={activate}>
+    <Action id={`nav-${props.name}`} primary={props.state.selected === props.name}
+      rail={!!props.rail} fullWidth={!!props.rail} onClick={activate}>
       {label()}
     </Action>
   );

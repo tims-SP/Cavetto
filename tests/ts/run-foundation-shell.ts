@@ -65,6 +65,8 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
 
 function verify(shell: "shell" | "shell-deck") {
   const { operations, warnings, update, act } = provider(shell);
+  const workspace = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "shell-workspace")?.[1];
+  assert.ok(workspace);
   const load = (selected: string, extra: Record<string, unknown> = {}) =>
     update({ rail: false, skin: "columns", selected, ...extra });
   const click = (name: string, expected: Record<string, string>) => act("nav-" + name, expected);
@@ -106,6 +108,19 @@ function verify(shell: "shell" | "shell-deck") {
   checkSwitch("reader", "images");
   for (const name of ["images", "books", "video"]) click(name, { action: name });
   checkSwitch("images", "reader");
+  if (!deck) {
+    // With a vertical rail a retained height=0 hides the entire app. Only
+    // the container's main axis can use a zero flex basis.
+    for (const rail of [true, false]) {
+      load("reader", { rail });
+      const dimensions: Record<string, unknown> = Object.fromEntries(operations.filter(op =>
+        op[0] === "attr" && op[1] === workspace && (op[2] === "height" || op[2] === "width")
+      ).map(op => [String(op[2]), op[3]]));
+      assert.deepEqual(dimensions, rail ? { width: 0, height: null } : { width: null, height: 0 });
+      assert.ok(!operations.some(op => op[0] === "motion"));
+      click("files", { action: "files" });
+    }
+  }
   assert.deepEqual(warnings, [], shell + " should not read reactive props outside a tracking scope");
 }
 

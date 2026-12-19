@@ -29,13 +29,15 @@ function Navigation(props: PaneProps) {
 }
 
 function AppSwitcher(props: ShellProps) {
+  const rail = () => props.state.rail && !props.deck;
   return (
-    <panel id="shell-nav" direction={props.state.rail && !props.deck ? "column" : "row"}
-      flexWrap={!props.state.rail || props.deck} gap={5} flexShrink={0}>
+    <panel id="shell-nav" direction={rail() ? "column" : "row"}
+      flexWrap={!rail()} gap={5} flexShrink={0} overflow={rail() ? "scroll" : undefined}>
       <For each={applications}>
         {item => (
-          <column align="center" gap={3}>
-            <DestinationAction name={item.id} label={item.label} state={props.state} request={props.request} />
+          <column align="center" gap={3} flexShrink={0} width={rail() ? 52 : undefined}>
+            <DestinationAction name={item.id} label={item.label} rail={rail()}
+              state={props.state} request={props.request} />
             <Animated id={(props.deck ? "deck-indicator-" : "indicator-") + item.id}
               prop="width" width={0} height={props.deck ? 4 : 3} radius={1}
               background="#B7B7BA"
@@ -54,20 +56,29 @@ function Canvas(props: ShellProps) {
   const rail = () => props.state.rail && !props.deck && !home();
   return (
     <panel id="shell-layout" direction={rail() ? "row" : "column"} minWidth={0} minHeight={0}
-      flex={1} gap={8}>
+      flex={1} gap={rail() ? 4 : 8}>
       <Show when={!home() && !props.deck}>
         <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
       </Show>
-      <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} height={0} gap={12}
+      {/* A rail moves the main axis from vertical to horizontal. Zero the
+          main-axis basis only, keeping the actual drawing area stretched. */}
+      <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
+        width={rail() ? 0 : undefined} height={rail() ? undefined : 0}
         align="stretch" flexWrap={split()} overflow={split() ? "scroll" : undefined}>
-        <column id="app-surface" minWidth={split() ? 254 : 0} minHeight={home() ? 246 : split() ? 162 : 0}
-          width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}
-          background={theme().surface} borderColor={theme().line} borderWidth={1}
-          radius={14} padding={rail() ? 10 : 14} overflow="scroll" />
+        {/* Each pane must scroll independently. A long article must not push
+            the second Surface below the fold when the two panes wrap. */}
+        <column minWidth={split() ? 254 : 0} minHeight={home() ? 246 : split() ? 162 : 0}
+          width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
+          <column id="app-surface" flex={1} height={0} minHeight={0} minWidth={0}
+            background={theme().surface} borderColor={theme().line} borderWidth={1}
+            radius={14} padding={rail() ? 4 : 14} overflow="scroll" />
+        </column>
         <Show when={split()}>
-          <column id="aux-surface" width={home() ? 294 : 260} minWidth={254} minHeight={162}
-            flexGrow={1} flexShrink={1} background={theme().surface} borderColor={theme().line}
-            borderWidth={1} radius={14} padding={14} overflow="scroll" />
+          <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1}>
+            <column id="aux-surface" flex={1} height={0} minHeight={0} minWidth={0}
+              background={theme().surface} borderColor={theme().line} borderWidth={1}
+              radius={14} padding={14} overflow="scroll" />
+          </column>
         </Show>
       </row>
       <Show when={!home() && props.deck}>
