@@ -9,6 +9,8 @@
 - [PROJECT_NAMING_AND_REBRANDING_PLAN.md](PROJECT_NAMING_AND_REBRANDING_PLAN.md) — Cavetto 规范术语与命名边界
 - [RUST_STYLE.md](RUST_STYLE.md) / [TYPESCRIPT_STYLE.md](TYPESCRIPT_STYLE.md) — Rust 与 TS/Solid 2 工程规范
 
+- [standards-policy.md](standards-policy.md) — 规范权威、适用范围、上游采纳与冲突裁决；[`references/`](references/) 为非规范性上游参考
+
 ## 2. 现行规范与契约（[`docs/specs/`](specs)）
 
 | 规范 | 覆盖范围 |

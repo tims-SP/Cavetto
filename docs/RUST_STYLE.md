@@ -1,5 +1,7 @@
 # Cavetto Rust Style
 
+- **规范采纳与冲突裁决：** [standards-policy.md](standards-policy.md)；具体语言规则及已明确不采用的条款仍以本文件为准。
+
 - **Status:** 现行工程规范；适用于新增和修改的 Rust 代码，存量代码按清理计划逐步收敛，不做无差别全仓重写。
 - **范围：** 根 workspace 的 Rust crate/app，以及独立 workspace `crates/cavetto-spidermonkey`。
 - **参考归档（仅作候选规则来源）：** [references/rust/README.md](references/rust/README.md) 收录的 Microsoft Pragmatic Rust Guidelines、Google Rust Style Guide、Rust API Guidelines，并结合 Zed 的现有工程实践。

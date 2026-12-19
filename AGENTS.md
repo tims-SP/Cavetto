@@ -71,6 +71,8 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 5. **可替换，但不预建**：依赖与边界按可移除、可替换设计，但不为“将来可能”预建抽象、兼容层或依赖。
 6. **测量胜过理论**：性能决策以实测为准，不追求理论零拷贝或局部微优化。
 
+外部参考仅提供候选知识；采纳、适用范围、规则强度及冲突裁决统一见 [规范裁决政策](docs/standards-policy.md)。已有硬约束不得局部绕过；按需读取，不重复维护规则。
+
 ## 5. 语言红线（按需深查全文）
 
 日常改动先守以下红线；遇到并发、FFI、`unsafe`、Solid 响应式疑难、Redux 或公共 API 文档时，再读取 [RUST_STYLE.md](docs/RUST_STYLE.md) 或 [TYPESCRIPT_STYLE.md](docs/TYPESCRIPT_STYLE.md) 对应章节：
