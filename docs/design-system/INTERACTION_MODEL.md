@@ -27,6 +27,8 @@
 
 | 组件 | 必须可观察的行为 | 惯例和可选增强 | 依据 |
 | --- | --- | --- | --- |
+| Radio Group / Tabs | Tab 只进入组中一个选项，优先已选项。方向键移动焦点并选择，跳过禁用项，下一次 Tab 离开组。点击已选项不重复提交。 | 自动激活适用于可以立即显示的内容。加载远程数据的应用应把耗时操作放到另一个明确入口。 | [单选组](https://www.w3.org/WAI/ARIA/apg/patterns/radio/)、[选项卡](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) |
+| Select | 打开列表时定位当前选项。上下键移动焦点，确认前不修改选中值。Enter 提交，Esc 取消并返回触发器。无可选项时触发器停用。 | 选中状态除颜色外还需提供文字或图形标记。 | [选项列表](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) |
 | Button / Link | 指针按下进入按压态，移出取消候选激活，释放命中才提交一次。取消、失焦、禁用和加载中不能误提交。链接应使用导航语义和 Enter，不能把 Space 滚动改成链接激活。 | 鼠标可显示悬停与合适光标，链接宜用手形。长任务提供文字进度。触觉、波纹按设备选择。 | [按钮](https://www.w3.org/WAI/ARIA/apg/patterns/button/)、[指针取消](https://www.w3.org/WAI/WCAG22/Understanding/pointer-cancellation.html)、[React Aria press](https://react-aria.adobe.com/usePress)、[Carbon](https://www.carbondesignsystem.com/building-blocks/core/components/button/guidelines) |
 | Checkbox / Switch | 整个标签可操作。一次切换提交一次 checked。键盘和指针结果一致。焦点移动不改变值。 | 标记形状或旋钮位置表达状态，减弱动画时仍可辨认。 | [APG 键盘模型](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/)、[Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons) |
 | Drawer / Sheet | 提供可点击的开关和关闭路径。模态时阻止背景交互。不能抢系统返回手势。若支持拖拽，取消时回到原位，反向拖拽不应误提交。 | 平台允许时才启用边缘跟随。按距离与释放速度决定吸附，减弱动画时直接给出终态。 | [Android 抽屉](https://developer.android.com/develop/ui/compose/components/drawer)、[手势导航](https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav) |

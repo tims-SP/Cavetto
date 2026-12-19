@@ -163,6 +163,7 @@ impl Binding {
 }
 
 /// Validate before changing focus and again when the focus event arrives.
+#[cfg(any(test, not(target_family = "wasm")))]
 pub(crate) fn validate_type(view: &RuneView, id: u64, text: &str) -> Result<(), &'static str> {
     const MAX_OPERATION_BYTES: usize = 64 * 1024;
     if !(1..=MAX_OPERATION_BYTES).contains(&text.len()) {
@@ -196,6 +197,7 @@ pub(crate) fn validate_type(view: &RuneView, id: u64, text: &str) -> Result<(), 
 /// Insert one bounded automation operation through the same Rune editor and
 /// value notification as native input. Focus belongs to the outer Rune route,
 /// which can reject attempts to type through a modal or into a hidden field.
+#[cfg(any(test, not(target_family = "wasm")))]
 pub(crate) fn type_text(view: &mut RuneView, id: u64, text: &str) -> Result<(), String> {
     validate_type(view, id, text)?;
     if view.inputs.focused != Some(id) {

@@ -9,7 +9,11 @@ mod overlay;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fields::{field, type_text, validate_type};
+pub(crate) use fields::field;
+#[cfg(any(test, not(target_family = "wasm")))]
+pub(crate) use fields::type_text;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use fields::validate_type;
 pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};
@@ -114,6 +118,7 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
     let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
         Some("link") => "link",
         Some("tab") => "tab",
+        Some("tablist") => "tablist",
         Some("radio") => "radio",
         Some("radiogroup") => "radiogroup",
         Some("menu") => "menu",
@@ -127,6 +132,15 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
     };
     if role != "generic" {
         el = el.role(role);
+    }
+    // Keep a single stop in the Tab order. Rune's radio and tab roles move
+    // selection on arrows, skip disabled siblings and use the existing press
+    // handler. Menu and listbox overlays handle their own manual activation.
+    if matches!(role, "tablist" | "radiogroup") {
+        el = el.focus_group();
+    }
+    if matches!(role, "tab" | "radio" | "option") {
+        el = el.focus_selected(flag(node, "selected") || flag(node, "checked"));
     }
     if let Some(name) = node
         .attrs

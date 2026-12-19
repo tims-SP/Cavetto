@@ -99,7 +99,14 @@ fn behavior(
     };
     let menu = spec.scope == OverlayIntent::Menu;
     el = match spec.scope {
-        OverlayIntent::Menu => el.role("menu").focus_group().no_focus_follows(),
+        OverlayIntent::Menu => {
+            let role = if node.attrs.get("role").is_some_and(|r| r == "listbox") {
+                "listbox"
+            } else {
+                "menu"
+            };
+            el.role(role).focus_group().no_focus_follows()
+        }
         OverlayIntent::Tooltip => el.role("tooltip"),
         OverlayIntent::Toast => el.role("status"),
         _ if node.attrs.get("role").is_some_and(|r| r == "alertdialog") => el.role("alertdialog"),

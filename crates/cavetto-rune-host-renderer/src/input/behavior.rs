@@ -264,12 +264,55 @@ fn control_typing_obeys_focus_composition_and_field_policy() {
 }
 
 #[test]
-fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
+fn tab_and_radio_groups_start_on_the_selection_and_skip_disabled_items() {
+    for (container, item) in [("radiogroup", "radio"), ("tablist", "tab")] {
+        let (mut rt, sink) = runtime();
+        rt.update(|view, _| {
+            let mut changes = vec![
+                json!(["create", 4, "element", "row", ""]),
+                json!(["attr", 4, "role", container]),
+                json!(["insert", 1, 4, 3]),
+            ];
+            for (id, name) in [(5, "Day"), (6, "Week"), (7, "Month")] {
+                changes.extend([
+                    json!(["create", id, "element", "button", ""]),
+                    json!(["attr", id, "role", item]),
+                    json!(["attr", id, "label", name]),
+                    json!(["attr", id, "selected", id == 7]),
+                    json!(["attr", id, "disabled", id == 6]),
+                    json!(["event", id, "click", true]),
+                    json!(["insert", 4, id, null]),
+                ]);
+            }
+            view.shared.0.lock().scene.apply_batch(&changes).unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(7));
+        assert!(sink.0.lock().is_empty());
+        key(&mut rt, Key::Left);
+        assert_eq!(rt.state.inputs.focused, Some(5));
+        {
+            let events = sink.0.lock();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].event_type, "click");
+            assert_eq!(events[0].target_node_id, 5);
+        }
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(3));
+    }
+}
+
+fn open_choices(listbox: bool) -> (Runtime<RuneView>, Arc<Events>) {
     let (mut rt, sink) = runtime();
     rt.update(|view, _| {
         let mut changes = vec![
             json!(["create", 4, "element", "overlay_scope", ""]),
             json!(["attr", 4, "overlayScope", "menu"]),
+            json!(["attr", 4, "role", if listbox { "listbox" } else { "menu" }]),
             json!(["attr", 4, "anchorRef", "entry"]),
             json!(["event", 4, "dismiss", true]),
             json!(["insert", 1, 4, null]),
@@ -277,7 +320,13 @@ fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
         for (id, name) in [(5, "Copy"), (6, "Clear"), (7, "Paste")] {
             changes.extend([
                 json!(["create", id, "element", "button", ""]),
-                json!(["attr", id, "role", "menuitem"]),
+                json!([
+                    "attr",
+                    id,
+                    "role",
+                    if listbox { "option" } else { "menuitem" }
+                ]),
+                json!(["attr", id, "selected", listbox && id == 7]),
                 json!(["attr", id, "label", name]),
                 json!(["attr", id, "disabled", id == 6]),
                 json!(["event", id, "click", true]),
@@ -288,6 +337,26 @@ fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
         assert!(view.refresh(false));
     });
     rt.frame(1. / 60.);
+    (rt, sink)
+}
+
+#[test]
+fn listbox_keeps_its_selection_until_the_focused_option_is_confirmed() {
+    let (mut rt, sink) = open_choices(true);
+    assert_eq!(rt.state.inputs.focused, Some(7));
+    key(&mut rt, Key::Up);
+    assert_eq!(rt.state.inputs.focused, Some(5));
+    assert!(sink.0.lock().is_empty());
+    key(&mut rt, Key::Enter);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "click");
+    assert_eq!(events[0].target_node_id, 5);
+}
+
+#[test]
+fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
+    let (mut rt, sink) = open_choices(false);
     assert_eq!(rt.state.inputs.focused, Some(5));
     for (button, expected) in [
         (Key::Down, 7),
