@@ -14,6 +14,7 @@ pub(super) fn renderer() -> RendererCapabilities {
         supports_linear_gradient: true,
         supports_box_shadow: true,
         supports_live_proxy: true,
+        supports_path_morph: true,
         ..RendererCapabilities::default()
     }
 }
@@ -34,6 +35,7 @@ mod tests {
             Channel::BackdropBlur,
             Channel::LinearGradient,
             Channel::BoxShadow,
+            Channel::PathProgress,
         ] {
             assert_eq!(
                 caps.check_channel(channel, None),
@@ -42,7 +44,6 @@ mod tests {
         }
         for channel in [
             Channel::Transform3D,
-            Channel::PathProgress,
             Channel::ClipRect,
             Channel::NumericValue,
             Channel::ScrollOffset,

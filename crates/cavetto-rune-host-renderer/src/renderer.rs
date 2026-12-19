@@ -10,6 +10,8 @@ use cavetto_scene_mutation::SceneNode;
 use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
+mod custom_paint;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
     size: f32,
@@ -130,6 +132,13 @@ fn element(
             .background
             .get_or_insert_with(|| RgbaColor::from_hex_u32(0x444741, 1.));
     }
+    if category == NodeCategory::CustomPaint {
+        // Draw commands are positioned in canvas coordinates, never measured
+        // as layout children. A chart without explicit sizes still needs ink.
+        layout.width.get_or_insert(LengthValue::Full);
+        layout.height.get_or_insert(LengthValue::Px(160.));
+        layout.flex_shrink.get_or_insert(0.);
+    }
     if projecting && depth == 0 {
         layout = super::shared_proxy::projected_layout(layout);
         // The sampled geometry already includes the endpoint transform.
@@ -149,6 +158,7 @@ fn element(
             }
             frame
         }
+        NodeCategory::CustomPaint => custom_paint::element(node, &visual, font),
         NodeCategory::VirtualList => super::virtual_list::list(view, node, font, depth),
         NodeCategory::Input | NodeCategory::Textarea => input::field(
             view,

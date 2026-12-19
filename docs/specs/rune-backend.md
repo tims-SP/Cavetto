@@ -28,6 +28,14 @@ Rune 自动选择绘制路径，启动及设备切换期也会重新评估。CPU
 
 原生输入携带来源 Scene 和代次，事件经过活动挂载核验后才转给 JS。控制请求按已绘制布局解析目标，并走严格修订校验，不产生真实用户授权。应用身份与存储许可仍由 [Core](runtime-and-core.md) 和[能力网关](capability-and-platform.md) 决定。
 
+### 画布和图表
+
+[Chart](../../packages/ui-kit/solid/data_content.tsx::Chart) 与 `custom_paint`、`custom-paint`、`canvas`、`chart` 共用 [PaintCommand](../../crates/cavetto-scene-mutation/src/contract.rs::PaintCommand)。默认宽度占满父容器，高度 160 逻辑像素。显式尺寸优先。所有图元坐标相对于画布左上角，超出部分裁剪，点击归属于画布节点。
+
+[绘制适配](../../crates/cavetto-rune-host-renderer/src/renderer/custom_paint.rs) 按声明顺序绘制圆角矩形、直线、单行文字及路径，文字可被后续图元遮挡。路径支持直线、二次与三次贝塞尔曲线、闭合、非零和奇偶填充，以及端帽、连接、斜接限制和虚线。仅描边时默认线宽为 2，填充时须显式传入正线宽才叠加描边。画布文字换行符按空格处理，字号限于 8 至 512 逻辑像素。`PathProgress` 使用 Motion 采样后的同拓扑路径替换路径段。其他图元与描边样式不变。通用 `ClipRect` 动画未启用。
+
+每块画布上限为 1024 条命令、累计 4096 个路径操作、65536 字节 UTF-8 文本。坐标绝对值最多为 65536。虚线数组按奇数长度补成两份后最多 64 项。路径替换会对每条路径分别计入操作数。格式错误或超过预算时整块画布显示 `Invalid or oversized paintCommands`，避免局部内容被误认为完整结果。
+
 ## 帧和测量
 
 1. JS 操作成功、Scene 发布与构建元素树分别计时。任何一步都不能确认一个可用窗口。
