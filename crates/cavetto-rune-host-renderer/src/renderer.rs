@@ -49,7 +49,13 @@ fn srgb(c: RgbaColor) -> Color {
 }
 
 pub(super) fn render(view: &RuneView) -> El {
-    let mut root = col().key("cavetto-surface").w_full().h_full();
+    // Match the default ink even on opaque X11 surfaces. The application
+    // can paint its own background (including a dark theme) above this.
+    let mut root = col()
+        .key("cavetto-surface")
+        .w_full()
+        .h_full()
+        .fill(Color::srgb(0xffffff));
     if let Some(id) = view.scene.root_id() {
         let default = Type {
             size: 14.,
@@ -86,6 +92,13 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
     );
     let label = |key: &str| node.attrs.get(key).and_then(Value::as_str);
     let mut el = match category {
+        NodeCategory::Image => {
+            let mut frame = view.images.element(&view.scene, node, font);
+            if layout.width.is_none() && layout.height.is_none() {
+                frame = frame.w(40.).h(40.);
+            }
+            frame
+        }
         NodeCategory::VirtualList => super::virtual_list::list(view, node, font, depth),
         NodeCategory::Input | NodeCategory::Textarea => {
             input::field(view, node, font.style()).color(font.color)

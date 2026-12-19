@@ -20,7 +20,7 @@ struct ProviderMotion {
 pub(super) struct Stream {
     motion_root: Option<SceneProducer>,
     last_scene_revision: u64,
-    last_motion_seq: u64,
+    pub(super) last_motion_seq: u64,
     provider_motion: BTreeMap<u16, ProviderMotion>,
     pub(super) motion_gap_count: u64,
     last_motion_gap: Option<MotionGap>,

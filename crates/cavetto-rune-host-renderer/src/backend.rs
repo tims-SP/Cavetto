@@ -155,19 +155,10 @@ impl UiBackendHost for RuneUiBackend {
             ..state
         };
         let mut options = AppSpec::without_init(spec.title, size, view);
+        options.setup = Some(RuneView::setup);
         options.poll = Some(|view, _, tx| {
             let dispatched = inject::flush(view, tx);
-            let changed = view.refresh(false);
-            let motion = view.motion.lock();
-            if changed {
-                tx.instant();
-            }
-            if motion.clock.mode != cavetto_motion::ClockMode::DeterministicTest
-                && motion.needs_frame()
-            {
-                tx.wake_after(std::time::Duration::from_micros(16_667));
-            }
-            changed || dispatched
+            view.poll(tx) || dispatched
         });
         let mut app = options
             .with_state(state)

@@ -62,6 +62,10 @@ pub(super) fn render(
         Arc::new((Mutex::new(host), Condvar::new())),
         Arc::new(ReadOnly),
     );
+    // Resolve the same asynchronously decoded images before building a
+    // one-shot snapshot. The live Rune event loop must never wait here.
+    drop(super::renderer::render(&state));
+    state.images.settle_offscreen();
     let mut runtime = Runtime::new(
         state,
         view,

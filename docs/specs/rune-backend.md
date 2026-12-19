@@ -1,6 +1,6 @@
 # Cavetto 的 Rune 宿主
 
-本规范对应 `CTR-UI-BACKEND-ARCH`、`CTR-RUNE-UPSTREAM-PLAN`、`FTR-SCN-002`、`FTR-SCN-006` 和 `FTR-PLT-006`。迁移从 `7a5f19c` 开始，依据 [#172](https://github.com/tims-SP/Cavetto/pull/172)。当前处于集成和验证阶段。按 `python3 tools/docs_catalog.py --queue` 查看各项真实验收状态。
+本规范对应 `CTR-UI-BACKEND-ARCH`、`CTR-RUNE-UPSTREAM-PLAN`、`FTR-SCN-002`、`FTR-SCN-006` 和 `FTR-PLT-006`。迁移从 `7a5f19c` 开始，依据 [#172](https://github.com/tims-SP/Cavetto/pull/172)。当前处于集成和验证阶段。运行 [目录工具](../../tools/docs_catalog.py) 的 `python3 tools/docs_catalog.py --queue` 查看各项真实验收状态。
 
 ## 分层与依赖
 
@@ -13,6 +13,8 @@
 ## 渲染和事件
 
 应用代次与节点 ID 共同标识元素。挂载的应用通过 Core 分配的命名空间隔离。输入法预编辑、选区、撤销和焦点由 Rune 管理。已认可的值与未确认的本地编辑独立，重新挂载后不可继承旧输入。普通控件和弹层的行为见 [交互规范](../design-system/INTERACTION_MODEL.md)。
+
+未指定绘制背景时，宿主提供与默认深色文字匹配的白色衬底。程序可以绘制自己的主题。图片组件只接收应用通过正式能力获得的内联资源，不直接读取主机路径或请求网络。[图片适配器](../../crates/cavetto-rune-host-renderer/src/images.rs) 在解码前比对 MIME 和光栅头。PNG、JPEG、WebP、GIF、BMP 和 ICO 只显示首帧，每张上限 8 MiB、边长 4096、8388608 像素。单表面最多保留 128 个条目，共 16 MiB 编码数据、16777216 像素。无效或不支持的源显示替代文字。原生窗口及浏览器由同一唤醒和轮询接口刷新，离屏截图单独等待解码。
 
 Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不能重复回放。根切换和卸载会回收对应轨道。确定性测试必须显式推进时钟。合成能力以节点实际属性、截图、命中测试和对应设备验证为准。后端不暴露私有模糊算法选择器。
 

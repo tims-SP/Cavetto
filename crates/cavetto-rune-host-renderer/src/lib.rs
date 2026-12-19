@@ -4,10 +4,12 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod backend;
+mod capabilities;
 #[cfg(not(target_family = "wasm"))]
 mod capture;
 #[cfg(not(target_family = "wasm"))]
 pub mod harness;
+mod images;
 mod input;
 mod motion;
 mod renderer;
@@ -19,7 +21,7 @@ mod virtual_list;
 pub use backend::RuneUiBackend;
 pub use trajectory::replay_trajectory;
 
-use cavetto_motion::{ClockMode, LayoutSnapshot, MotionDomain, RectValue, RendererCapabilities};
+use cavetto_motion::{ClockMode, LayoutSnapshot, MotionDomain, RectValue};
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 use cavetto_scene_mutation::ui_backend::{build_dispatch_chain, UiEventSink, UiHostState};
 use cavetto_scene_mutation::Scene;
@@ -38,6 +40,7 @@ pub struct RuneView {
     generation: u64,
     shared: SharedHost,
     sink: Arc<dyn UiEventSink>,
+    images: images::Images,
     inputs: input::InputState,
     lists: virtual_list::Windows,
     motion: Arc<Mutex<MotionDomain>>,
@@ -65,11 +68,10 @@ impl RuneView {
             scene: Scene::default(),
             shared,
             sink,
+            images: images::Images::new(Arc::new(|| {})),
             inputs: input::InputState::default(),
             lists: virtual_list::Windows::default(),
-            motion: Arc::new(Mutex::new(MotionDomain::new(
-                RendererCapabilities::for_host_platform(),
-            ))),
+            motion: Arc::new(Mutex::new(MotionDomain::new(capabilities::renderer()))),
             stream: motion::Stream::default(),
             drawn_nodes: Cell::new(0),
             effects: Cell::new([0; 3]),
@@ -87,9 +89,35 @@ impl RuneView {
         state
     }
 
+    /// Connect asynchronous image work to the Rune event loop. Offscreen
+    /// snapshots use a private cache and do not request native window wakes.
+    pub fn setup(&mut self, wake: rune::Waker) {
+        self.images = images::Images::new(wake);
+    }
+
+    /// Refresh published state and schedule only live Motion timelines.
+    /// Window hosts flush platform input first, then share this poll with Web.
+    pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
+        let changed = self.refresh(false);
+        if changed {
+            tx.instant();
+        }
+        let motion = self.motion.lock();
+        if motion.clock.mode != ClockMode::DeterministicTest && motion.needs_frame() {
+            tx.wake_after(std::time::Duration::from_micros(16_667));
+        }
+        changed
+    }
+
     /// Motion and tooling use the same timeline on all platforms.
     pub fn motion(&self) -> Arc<Mutex<MotionDomain>> {
         self.motion.clone()
+    }
+
+    /// Last consumed Motion journal sequence and count of detected gaps.
+    /// Neither value is a presentation fence.
+    pub fn motion_progress(&self) -> (u64, u64) {
+        (self.stream.last_motion_seq, self.stream.motion_gap_count)
     }
 
     /// Visible elements with content blur, backdrop blur and group opacity
@@ -113,6 +141,8 @@ impl RuneView {
             self.started = Instant::now();
         }
         if changed {
+            let reset = self.generation != generation || !self.scene.producer().owns(&scene);
+            self.images.sync(&scene, reset);
             self.inputs.sync(&scene, generation);
             self.lists.sync(&scene, generation);
             self.generation = generation;
@@ -120,6 +150,7 @@ impl RuneView {
         }
         if !force
             && !changed
+            && !self.images.completed()
             && (domain.clock.mode == ClockMode::DeterministicTest || !domain.needs_frame())
         {
             return false;
