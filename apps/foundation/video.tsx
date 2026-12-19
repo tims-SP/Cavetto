@@ -1,5 +1,7 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
+import { Show } from "solid-js";
 import { start, Heading, Action } from "./app.tsx";
-import { Show, createSignal } from "solid-js";
+import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
 
 interface VideoItem {
   id: string;
@@ -13,48 +15,121 @@ interface VideoState {
   current?: string | null;
   position: number;
   playing: boolean;
+  playback?: "local" | "browser" | "unsupported";
+  subtitle_files?: string[];
   subtitle_loaded?: boolean;
   status?: string;
   receipt?: Record<string, unknown> | null;
 }
 
-const SAMPLE_SUBTITLE = "1\n00:00:01,000 --> 00:00:03,000\nSample subtitle\n";
-
 start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, request) => {
-  const [pos, setPos] = createSignal(0);
-  const count = () => state().playlist.length;
-  const item = () => count() ? state().playlist[pos() % count()] : undefined;
-  const move = (delta: number) => count() && setPos((pos() + delta + count()) % count());
-  const nextImport = () => (state().available || [])[0] || "";
+  const files = createImportCursor(() => state().available, () => state().playlist);
+  const playlist = createCursor(() => state().playlist, video => video.id, () => state().current);
+  const candidate = playlist.item;
+  const current = () => state().playlist.find(video => video.id === state().current);
+  const captions = createCursor(() => state().subtitle_files ?? [], file => file);
+  const removal = createRemoval(candidate, id => request("video_remove", { id }));
+  const canPlay = () => state().playback === "local" || state().playback === "browser";
+  function importVideo() {
+    const path = files.item();
+    if (!path) return;
+    removal.cancel();
+    playlist.follow();
+    request("video_import", { path });
+  }
+  function move(step: -1 | 1) {
+    removal.cancel();
+    playlist.move(step);
+  }
+  function switchVideo(step: -1 | 1) {
+    removal.cancel();
+    playlist.pin();
+    if (step === 1) request("video_next");
+    else request("video_previous");
+  }
+  function loadCaptions() {
+    const path = captions.item();
+    if (path) request("video_subtitle_file", { path });
+  }
   return (
     <column id="video" gap={8} minWidth={0}>
       <Heading>Video player</Heading>
-      <label id="video-count" color="#46655F">{`Playlist · ${count()}`}</label>
-      <label id="video-candidate" color="#5C6F6B">{nextImport() || "Place a video in the library to add."}</label>
+      <label id="video-candidate" color="#5C6F6B">{files.item() ??
+        (state().available?.length ? "All available videos added." : "Place a video in the library to add.")}</label>
       <row flexWrap={true} gap={8}>
-        <Action id="video-import" onClick={() => request("video_import", { path: nextImport() })}>Add video</Action>
-        <Action id="video-prev" onClick={() => move(-1)}>Previous item</Action>
-        <Action id="video-next" onClick={() => move(1)}>Next item</Action>
-        <Action id="video-select" onClick={() => request("video_select", { id: item()?.id })}>Select</Action>
+        <Show when={files.item()}>
+          <Action id="video-import" primary onClick={importVideo}>Add video</Action>
+        </Show>
+        <Show when={files.count() > 1}>
+          <Action id="video-file-prev" onClick={() => files.move(-1)}>Previous file</Action>
+          <Action id="video-file-next" onClick={() => files.move(1)}>Next file</Action>
+        </Show>
       </row>
-      <Show when={item()} fallback={<label color="#536B66">No videos in the playlist.</label>}>
-        <label id="video-title" fontSize={18} color="#163F36">{item()?.title}</label>
+      <label id="video-count" color="#46655F">{"Playlist · " + playlist.count()}</label>
+      <Show when={candidate()} fallback={<label color="#536B66">No videos in the playlist.</label>}>
+        <label id="video-title" fontSize={18} color="#163F36">{"In playlist · " + candidate()?.name}</label>
+        <row flexWrap={true} gap={8}>
+          <Show when={playlist.count() > 1}>
+            <Action id="video-prev" onClick={() => move(-1)}>Previous item</Action>
+            <Action id="video-next" onClick={() => move(1)}>Next item</Action>
+          </Show>
+          <Show when={candidate()?.id !== state().current}>
+            <Action id="video-select" primary onClick={() => request("video_select", { id: candidate()?.id })}>Select video</Action>
+          </Show>
+          <Show when={!removal.pending()}>
+            <Action id="video-remove" onClick={removal.ask}>Remove from playlist</Action>
+          </Show>
+        </row>
+        <Show when={removal.pending()}>
+          <label color="#784133">{"Remove " + candidate()?.name + " from the playlist? The file in Home stays."}</label>
+          <row flexWrap={true} gap={8}>
+            <Action id="video-remove-cancel" onClick={removal.cancel}>Cancel</Action>
+            <Action id="video-remove-confirm" onClick={removal.confirm}>Confirm removal</Action>
+          </row>
+        </Show>
       </Show>
-      <label id="video-position" color="#46655F">{`${Number(state().position || 0).toFixed(1)}s · ${state().playing ? "Playing" : "Paused"}`}</label>
-      <row flexWrap={true} gap={8}>
-        <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
-        <Action id="video-pause" onClick={() => request("video_pause")}>Pause</Action>
-        <Action id="video-back" onClick={() => request("video_seek", { position: Math.max(0, Number(state().position || 0) - 10) })}>Back 10s</Action>
-        <Action id="video-forward" onClick={() => request("video_seek", { position: Number(state().position || 0) + 10 })}>Forward 10s</Action>
-        <Action id="video-subtitle" onClick={() => request("video_subtitle", { text: SAMPLE_SUBTITLE })}>
-          {state().subtitle_loaded ? "Subtitle loaded" : "Load subtitle"}
-        </Action>
-        <Action id="video-remove" onClick={() => request("video_remove", { id: item()?.id })}>Remove</Action>
-      </row>
+      <Show when={current()}>
+        <label id="video-current" color="#163F36">{"Current · " + current()?.name}</label>
+        <label id="video-position" color="#46655F">{state().position.toFixed(1) + "s · " +
+          (canPlay() ? (state().playing ? "Playing" : "Paused") : "Playback unavailable on this host")}</label>
+        <row flexWrap={true} gap={8}>
+          <Show when={canPlay() && !state().playing}>
+            <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
+          </Show>
+          <Show when={canPlay() && state().playing}>
+            <Action id="video-pause" primary onClick={() => request("video_pause")}>Pause</Action>
+          </Show>
+          <Show when={state().position > 0}>
+            <Action id="video-back" onClick={() => request("video_seek", { position: Math.max(0, state().position - 10) })}>Back 10s</Action>
+          </Show>
+          <Show when={state().position < 86400}>
+            <Action id="video-forward" onClick={() => request("video_seek", { position: Math.min(86400, state().position + 10) })}>Forward 10s</Action>
+          </Show>
+          <Show when={playlist.count() > 1}>
+            <Action id="video-playlist-previous" onClick={() => switchVideo(-1)}>Previous video</Action>
+            <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
+          </Show>
+        </row>
+        <Show when={canPlay()}>
+          <label id="video-subtitle-state" color="#46655F">
+            {state().subtitle_loaded ? "Subtitles loaded" : "Add a local SRT or VTT file to Home for subtitles."}
+          </label>
+          <Show when={captions.item()}>
+            <label id="video-caption-file" color="#163F36">{captions.item()}</label>
+            <row flexWrap={true} gap={8}>
+              <Show when={captions.count() > 1}>
+                <Action id="video-caption-prev" onClick={() => captions.move(-1)}>Previous subtitle</Action>
+                <Action id="video-caption-next" onClick={() => captions.move(1)}>Next subtitle</Action>
+              </Show>
+              <Action id="video-subtitle" onClick={loadCaptions}>Load subtitles</Action>
+            </row>
+          </Show>
+        </Show>
+      </Show>
+      <label id="video-status" color="#30564F">{state().status || "Ready"}</label>
       <Show when={state().receipt}>
         <label id="video-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{JSON.stringify(state().receipt)}</label>
       </Show>
-      <label id="video-status" color="#30564F">{state().status || "Ready"}</label>
     </column>
   );
 });
