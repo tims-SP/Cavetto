@@ -13,6 +13,29 @@ WEB_ASSETS = ("foundation.js", "web-runtime.html", "web-runtime.js", "spidermonk
               "spidermonkey-worker.js", "wasi.js")
 
 
+def verified_bundle(source: Path) -> tuple[Path, dict]:
+    """Check the exact JS and optional external source map before packaging."""
+    manifest = source.with_name(source.name + ".manifest.json")
+    try:
+        metadata = json.loads(manifest.read_bytes())
+        if not isinstance(metadata, dict) or not source.is_file() or source.stat().st_size == 0:
+            raise ValueError(f"Invalid JavaScript bundle or manifest for {source}")
+        if metadata.get("artifact_digest") != hashlib.sha256(source.read_bytes()).hexdigest():
+            raise ValueError(f"Invalid bundle digest for {source}")
+        map_name = metadata.get("sourcemap_file")
+        if map_name is not None:
+            if map_name != source.name + ".map":
+                raise ValueError(f"Unexpected source map path for {source}")
+            actual = hashlib.sha256(source.with_name(map_name).read_bytes()).hexdigest()
+            if metadata.get("sourcemap_digest") != actual:
+                raise ValueError(f"Invalid source map digest for {source}")
+        elif metadata.get("sourcemap_digest") is not None:
+            raise ValueError(f"Missing source map path for {source}")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Cannot read bundle assets for {source}: {exc}") from exc
+    return manifest, metadata
+
+
 def launcher(target, motion=False):
     desktop = target != "web"
     host = "cavetto-dev-host" if desktop else "cavetto-web-bridge"
@@ -65,10 +88,9 @@ def stage(root, target):
     copy("apps/foundation/welcome.xml")
     for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video", "uikit-showcase"):
         source = Path(f"dist/{app}.js")
-        manifest = Path(str(source) + ".manifest.json")
-        metadata = json.loads(manifest.read_bytes())
-        if metadata["artifact_digest"] != hashlib.sha256(source.read_bytes()).hexdigest():
-            raise ValueError(f"Invalid bundle digest for {app}")
+        manifest, metadata = verified_bundle(source)
+        if metadata.get("build_profile") != "release" or metadata.get("sourcemap_file") is not None:
+            raise ValueError(f"Expected release bundle for {app}")
         copy(source)
         copy(manifest)
     if target == "web":
