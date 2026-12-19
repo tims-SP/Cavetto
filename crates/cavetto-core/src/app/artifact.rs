@@ -40,6 +40,23 @@ struct Sidecar {
     modules: Vec<Module>,
 }
 
+/// Check an SDK application's identity before using it in a release URL,
+/// selecting a local artifact or constructing a registry path.
+///
+/// # Errors
+/// Requires a lowercase reverse-domain ID and a positive JS-safe version.
+pub fn validate_release(id: &str, version: u64) -> Result<()> {
+    if !valid_id(id) {
+        return Err(AppError::Invalid("invalid application ID"));
+    }
+    if !(1..=MAX_SAFE_INTEGER).contains(&version) {
+        return Err(AppError::Invalid(
+            "version must be a positive JS safe integer",
+        ));
+    }
+    Ok(())
+}
+
 fn valid_id(id: &str) -> bool {
     id.len() <= 128
         && id.contains('.')
@@ -100,9 +117,7 @@ impl Sidecar {
                 ))
             }
         }
-        if !valid_id(&sidecar.artifact_id) {
-            return Err(AppError::Invalid("invalid application ID"));
-        }
+        validate_release(&sidecar.artifact_id, sidecar.version)?;
         if sidecar
             .name
             .chars()
@@ -111,11 +126,6 @@ impl Sidecar {
             || sidecar.name.chars().count() > 80
         {
             return Err(AppError::Invalid("invalid application name"));
-        }
-        if !(1..=MAX_SAFE_INTEGER).contains(&sidecar.version) {
-            return Err(AppError::Invalid(
-                "version must be a positive JS safe integer",
-            ));
         }
         if !sidecar.capabilities.is_empty() && sidecar.capabilities != ["storage.app"] {
             return Err(AppError::Invalid("unsupported or duplicate app capability"));

@@ -2,6 +2,7 @@
 //! Signed SDK applications. Signing, inspection and installation never execute
 //! JavaScript. Only the host can supply the public-key pin or installation ID.
 mod artifact;
+pub use artifact::validate_release;
 
 use crate::install::{sync_dir, AppLease};
 use crate::package::{Phase, MAX_PACKAGE};
