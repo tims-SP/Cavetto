@@ -137,6 +137,11 @@ function InstalledApps(props: PaneProps) {
   );
 }
 
+function providerVersion(app: Mounted | undefined) {
+  if (!app) return "Unavailable";
+  return app.version ? "Version " + app.version : "Development";
+}
+
 function Apps(props: PaneProps) {
   const mounted = (id: string) => props.state.workspace?.apps.find(app => app.name === id);
   return (
@@ -148,7 +153,7 @@ function Apps(props: PaneProps) {
               <row justify="between" align="center" gap={8} flexWrap={true}>
                 <DestinationAction name={item.id} label={item.label} state={props.state} request={props.request} />
                 <label color={theme().muted} fontSize={13}>
-                  {mounted(item.id) ? "Version " + mounted(item.id)?.version : "Unavailable"}
+                  {providerVersion(mounted(item.id))}
                 </label>
               </row>
             )}
@@ -220,7 +225,7 @@ function Control(props: PaneProps) {
           {(app: Mounted) => (
             <row align="center" gap={10} flexWrap={true}>
               <column flexGrow={1} minWidth={0} width={200} gap={4}>
-                <Heading level={3}>{app.name + " · v" + app.version}</Heading>
+                <Heading level={3}>{app.name + " · " + providerVersion(app)}</Heading>
                 <Show when={app.generation}>
                   <label fontSize={13} color={theme().muted}>{"Generation " + app.generation?.slice(0, 8)}</label>
                 </Show>
