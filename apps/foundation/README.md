@@ -41,3 +41,15 @@ cargo test --locked -p cavetto-foundation
 ```
 
 这些命令验证组件行为和 Rust 组合。窗口、平台输入和签名安装需要单独验收。当前状态以[产品目录](../../docs/product/feature-catalog.md)为准。
+
+### Linux 桌面与签名应用的联动验收
+
+使用同一版本的桌面程序、含 `bin/cavetto-dev` 的开发工具目录和正式 SDK tarball。需要 Node、npm、Python 与 Pillow、Xvfb、xauth、xfwm4、D-Bus、xdotool、ImageMagick 和 Tesseract 英文数据。从仓库根目录执行下列命令，输出路径应为新目录。
+
+```sh
+python3 tools/e2e/run-linux-shell-apps.py \
+  --desktop "$CAVETTO_DESKTOP" --dev-home "$CAVETTO_DEV_HOME" \
+  --sdk "$CAVETTO_SDK" --out "$CAVETTO_REPORT"
+```
+
+测试在独立的虚拟 X11 桌面与临时用户目录运行，用两个临时发布者创建同名应用。它核对 **Apps → Details** 的完整发布者和包摘要，点击 **Open** 保存笔记，切换版本并确认另一应用看不到笔记。运行中会检查应用锁，退出后再次启动。最后在临时目录损坏一个已确认版本，检查其余应用能继续工作，通过正式 CLI 用原包和公钥修复，再卸载两个应用。只有测试夹具会被注入故障，不会改写安装记录。输出目录保留 `summary.json`、各阶段的原始窗口截图和第二个发布者的构建报告。npm 缓存已备齐时可追加 `--offline`。
