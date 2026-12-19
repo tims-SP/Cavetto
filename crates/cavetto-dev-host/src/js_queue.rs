@@ -117,7 +117,7 @@ impl JsQueue {
                 return Ok(());
             }
         }
-        if state.pending.len() >= REQUEST_LIMIT && !matches!(command, JsCmd::DispatchEvents { .. })
+        if state.pending.len() >= REQUEST_LIMIT && !matches!(command, JsCmd::DispatchEvents { .. } | JsCmd::NativeEdit { .. })
         {
             state.rejected += 1;
             return Err("JS_QUEUE_OVERLOADED: command rejected before execution".into());

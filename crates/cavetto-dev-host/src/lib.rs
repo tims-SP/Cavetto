@@ -31,6 +31,19 @@ mod js_queue;
 pub use js_queue::JsQueue;
 
 impl UiEventSink for JsQueue {
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        if events.first().is_some_and(|event| event.event_type == "input" && event.text.is_some()) {
+            self.send(JsCmd::NativeEdit { generation, origin: origin.clone(), events })
+        } else {
+            self.dispatch_events(generation, events, None)
+        }
+    }
+
     fn dispatch_events(
         &self,
         generation: u64,
@@ -45,12 +58,48 @@ impl UiEventSink for JsQueue {
     }
 }
 
+pub mod project;
 pub mod replay_target;
 mod sm_host;
 
+#[derive(Default)]
+struct BuildMetadata {
+    artifact: Option<cavetto_runtime::update::ArtifactManifest>,
+    map: Option<cavetto_runtime::sourcemap::ParsedSourceMap>,
+}
+
+/// A script and the authority assigned to it by this host, never by JS.
+pub struct AppBundle {
+    script: cavetto_spidermonkey::Bundle,
+    declarations: Vec<String>,
+    sandbox: Option<PathBuf>,
+    metadata: BuildMetadata,
+}
+
+/// Verified input for one activation or reload.
 pub enum RuntimeBundle {
-    App(cavetto_spidermonkey::Bundle),
+    App(Box<AppBundle>),
     Foundation(cavetto_foundation::Sources),
+}
+
+impl From<cavetto_spidermonkey::Bundle> for RuntimeBundle {
+    fn from(script: cavetto_spidermonkey::Bundle) -> Self {
+        Self::App(Box::new(AppBundle {
+            script,
+            declarations: Vec::new(),
+            sandbox: None,
+            metadata: BuildMetadata::default(),
+        }))
+    }
+}
+
+impl RuntimeBundle {
+    fn take_metadata(&mut self) -> BuildMetadata {
+        match self {
+            Self::App(bundle) => std::mem::take(&mut bundle.metadata),
+            Self::Foundation(_) => BuildMetadata::default(),
+        }
+    }
 }
 
 fn scope_debug_supported() -> bool {
@@ -63,6 +112,8 @@ pub mod mobile_bundles {
 
 #[derive(Clone)]
 pub enum BundleSource {
+    /// The lease remains alive in LiveBridge while its VM can access the sandbox.
+    SignedApp(Arc<cavetto_core::app::InstalledApp>),
     #[cfg(feature = "bundled-desktop")]
     Bundled { feed: Option<PathBuf> },
     Installed { session: Arc<cavetto_install::foundation::Session>, feed: PathBuf },
@@ -74,6 +125,7 @@ pub enum BundleSource {
 impl BundleSource {
     pub fn label(&self) -> String {
         match self {
+            BundleSource::SignedApp(app) => format!("cavetto://{}/{}", app.info.id, app.info.version),
             #[cfg(feature = "bundled-desktop")]
             BundleSource::Bundled { .. } => "cavetto://shell".into(),
             BundleSource::Foundation { .. } => "cavetto://shell".into(),
@@ -112,6 +164,12 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
 }
 
 pub enum JsCmd {
+    /// Complete text values from the platform input method, never RPC or replay.
+    NativeEdit {
+        generation: u64,
+        origin: Scene,
+        events: Vec<HostEvent>,
+    },
     DispatchEvents {
         generation: u64,
         events: Vec<HostEvent>,
@@ -192,6 +250,7 @@ pub struct LiveBridge {
     pub host_input_tx: async_channel::Sender<HostInputJob>,
     pub ui_backend: Arc<dyn UiBackendHost>,
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
+    metadata: Mutex<BuildMetadata>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -200,7 +259,61 @@ pub struct LiveBridge {
     pub engine_version: String,
 }
 
+impl LiveBridge {
+    fn reload_build(&self, supplied: Option<(&str, &str)>) -> Result<u64, String> {
+        if matches!(self.bundle_source, BundleSource::SignedApp(_)) {
+            return Err("An installed release can only change through a verified update".into());
+        }
+        let mut bundle = self.bundle_source.load_for_reload(supplied)?;
+        let metadata = bundle.take_metadata();
+        let (next_gen, frame_before) = {
+            let g = self.shared.0.lock();
+            (g.generation + 1, g.frame_seq)
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let (commit, prepared) = mpsc::sync_channel(0);
+        self.js_tx
+            .send(JsCmd::HotReload {
+                bundle,
+                new_gen: next_gen,
+                commit,
+                reply: reply_tx,
+            })?;
+        let revision = sm_host::wait_for_reload(prepared, reply_rx, Duration::from_secs(10));
+        // The worker can commit and subsequently fail to paint. The runtime
+        // advances to that generation even when no frame was acknowledged.
+        if self.shared.0.lock().generation == next_gen {
+            *self.metadata.lock() = metadata;
+        }
+        let rev = revision?;
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while (g.frame_seq == frame_before
+            || g.painted_generation < next_gen
+            || g.painted_scene_rev < rev)
+            && Instant::now() < deadline
+        {
+            if cv.wait_until(&mut g, deadline).timed_out() {
+                break;
+            }
+        }
+        if !g.has_frame(frame_before, next_gen, rev) {
+            return Err("hot reload has no paint for the requested generation".into());
+        }
+        Ok(rev)
+    }
+}
+
 impl HostDriver for LiveBridge {
+    fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
+        self.metadata.lock().artifact.clone()
+    }
+
+    fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
+        self.metadata.lock().map.take()
+    }
+
     fn snapshot_scene(&self) -> Scene {
         self.shared.0.lock().scene.clone()
     }
@@ -512,15 +625,22 @@ impl HostDriver for LiveBridge {
         })
     }
 
-    fn wait_for_host_change(&self, max_wait: Duration) -> bool {
+    fn wait_for_host_change(
+        &self,
+        previous: &cavetto_runtime::CoherentHostSnapshot,
+        max_wait: Duration,
+    ) -> bool {
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
-        let frame_before = g.frame_seq;
-        let rev_before = g.scene.revision();
+        let frame_before = previous.frame_seq;
+        let rev_before = previous.logical_scene_revision;
+        if !g.scene.same_snapshot(&previous.logical_scene) {
+            return true;
+        }
         let js_before = g.js_dispatch_seq;
         let deadline = Instant::now() + max_wait;
         while g.frame_seq == frame_before
-            && g.scene.revision() == rev_before
+            && g.scene.same_snapshot(&previous.logical_scene)
             && g.js_dispatch_seq == js_before
             && Instant::now() < deadline
         {
@@ -530,41 +650,16 @@ impl HostDriver for LiveBridge {
         }
         g.frame_seq != frame_before
             || g.scene.revision() != rev_before
+            || !g.scene.same_snapshot(&previous.logical_scene)
             || g.js_dispatch_seq != js_before
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {
-        let bundle = self.bundle_source.load_bundle()?;
-        let (next_gen, frame_before) = {
-            let g = self.shared.0.lock();
-            (g.generation + 1, g.frame_seq)
-        };
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let (commit, prepared) = mpsc::sync_channel(0);
-        self.js_tx
-            .send(JsCmd::HotReload {
-                bundle,
-                new_gen: next_gen,
-                commit,
-                reply: reply_tx,
-            })?;
-        let rev = sm_host::wait_for_reload(prepared, reply_rx, Duration::from_secs(10))?;
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while (g.frame_seq == frame_before
-            || g.painted_generation < next_gen
-            || g.painted_scene_rev < rev)
-            && Instant::now() < deadline
-        {
-            if cv.wait_until(&mut g, deadline).timed_out() {
-                break;
-            }
-        }
-        if !g.has_frame(frame_before, next_gen, rev) {
-            return Err("hot reload has no paint for the requested generation".into());
-        }
-        Ok(rev)
+        self.reload_build(None)
+    }
+
+    fn reload_source(&self, source: &str, artifact_id: &str) -> Result<u64, String> {
+        self.reload_build(Some((source, artifact_id)))
     }
 
     fn target_descriptor(&self) -> DebugTargetDescriptor {
@@ -946,7 +1041,7 @@ impl HostDriver for LiveBridge {
         cavetto_runtime::LiveHostCapabilities {
             interactive: true,
             eval: true,
-            source_reload: false,
+            source_reload: matches!(&self.bundle_source, BundleSource::FilePath { path, .. } if project::is_project(path)),
             provider_edit: true,
             store_dispatch: true,
             replay: true,
@@ -1131,7 +1226,8 @@ pub fn start_host(
     data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
 ) -> Result<HostRuntimeInit, String> {
-    let bundle = bundle_source.load_bundle()?;
+    let mut bundle = bundle_source.load_bundle()?;
+    let metadata = bundle.take_metadata();
     let framework = match &bundle {
         RuntimeBundle::Foundation(_) => "foundation".to_owned(),
         RuntimeBundle::App(_) => framework,
@@ -1184,6 +1280,7 @@ pub fn start_host(
         host_input_tx,
         ui_backend: ui_backend.clone(),
         sm_debug_ctrl,
+        metadata: Mutex::new(metadata),
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),

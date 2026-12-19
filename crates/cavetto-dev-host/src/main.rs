@@ -14,7 +14,7 @@ struct Args {
     /// JS source bundle with its .manifest.json
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
-    /// Launch Shell, Reader, Board and Files with a local RSS or Atom feed.
+    /// Launch the Foundation workspace with a local RSS or Atom feed.
     #[arg(long)]
     feed: Option<PathBuf>,
     /// Launch a verified installed release with its own persistent data directory.

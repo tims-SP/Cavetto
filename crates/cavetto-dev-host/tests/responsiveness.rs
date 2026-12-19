@@ -21,7 +21,7 @@ fn manifest(source: &str) -> String {
 }
 
 fn compile(source: &str) -> Bundle {
-    RuntimeBundle::App(
+    RuntimeBundle::from(
         cavetto_spidermonkey::Bundle::from_trusted_manifest(&manifest(source), source.into()).unwrap(),
     )
 }

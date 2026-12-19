@@ -13,15 +13,50 @@ use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use std::{
     ffi::CStr,
-    fs,
     path::PathBuf,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
 
 impl BundleSource {
+    /// Prepare an application with the authority of the selected host mode.
+    ///
+    /// # Errors
+    /// Rejects an invalid bundle, identity, digest or installation.
     pub fn load_bundle(&self) -> Result<RuntimeBundle, String> {
+        self.load_for_reload(None)
+    }
+
+    pub(super) fn load_for_reload(&self, supplied: Option<(&str, &str)>) -> Result<RuntimeBundle, String> {
+        if let Self::FilePath { path, profile } = self {
+            if crate::project::is_project(path) {
+                let app = crate::project::load(path, profile).map_err(|e| format!("{e:#}"))?;
+                if supplied.is_some_and(|(source, id)| source != app.source || id != app.info.id) {
+                    return Err("Reload does not match the selected SDK build".into());
+                }
+                return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
+                    script: Bundle::from_trusted_manifest(&app.manifest, app.source)?,
+                    declarations: app.info.capabilities,
+                    sandbox: None,
+                    metadata: super::BuildMetadata {
+                        artifact: Some(serde_json::from_str(&app.manifest).map_err(|e| e.to_string())?),
+                        map: app.source_map,
+                    },
+                })));
+            }
+        }
+        if supplied.is_some() {
+            return Err("UNSUPPORTED_CAPABILITY: source reload requires a local SDK project".into());
+        }
         let (manifest, source) = match self {
+            Self::SignedApp(app) => {
+                return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
+                    script: Bundle::from_trusted_manifest(&app.manifest_json(), app.source.clone())?,
+                    declarations: app.info.capabilities.clone(),
+                    sandbox: Some(app.sandbox_dir.clone()),
+                    metadata: super::BuildMetadata::default(),
+                })));
+            }
             #[cfg(feature = "bundled-desktop")]
             Self::Bundled { feed } => {
                 return crate::bundled::sources(feed.as_deref()).map(RuntimeBundle::Foundation);
@@ -42,13 +77,7 @@ impl BundleSource {
                 return Sources::load(dist, profile, feed).map(RuntimeBundle::Foundation);
             }
             Self::FilePath { path, .. } => {
-                let mut manifest = path.as_os_str().to_owned();
-                manifest.push(".manifest.json");
-                let source =
-                    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let manifest = fs::read_to_string(manifest)
-                    .map_err(|e| format!("{} manifest: {e}", path.display()))?;
-                (manifest, source)
+                crate::project::example(path).map_err(|e| format!("{e:#}"))?
             }
             Self::EmbeddedFramework { framework } => {
                 if framework == "foundation" {
@@ -81,7 +110,7 @@ impl BundleSource {
                 )
             }
         };
-        Bundle::from_trusted_manifest(&manifest, source).map(RuntimeBundle::App)
+        Bundle::from_trusted_manifest(&manifest, source).map(RuntimeBundle::from)
     }
 }
 
@@ -108,10 +137,57 @@ pub(super) fn wait_for_reload(
 type Inspector = Arc<Mutex<Option<Arc<InspectorRegistry>>>>;
 type InspectorUpdates = Vec<(String, Value)>;
 
+/// A ready command gets one turn ahead of a due poll. Keep its deadline
+/// across turns so sustained queue activity cannot starve the task worker.
+#[derive(Default)]
+struct WorkspacePoll {
+    started: Option<Instant>,
+    painted_since: Option<Instant>,
+    yielded: bool,
+}
+
+impl WorkspacePoll {
+    const SAVE_INTERVAL: Duration = Duration::from_millis(10);
+    const MEDIA_INTERVAL: Duration = Duration::from_millis(150);
+    // Even a hidden/minimized window must eventually reap its external player.
+    const MAX_MEDIA_DELAY: Duration = Duration::from_millis(1500);
+
+    fn wait(&mut self, now: Instant, saving: bool, painted: bool) -> Option<Duration> {
+        let elapsed = now.duration_since(*self.started.get_or_insert(now));
+        let wait = if saving {
+            Self::SAVE_INTERVAL.saturating_sub(elapsed)
+        } else {
+            // Repeatedly outrunning paint invalidates inputs for the frame
+            // still on screen. Allow one sampling interval of coherent layout
+            // before another position update. Never delay a save receipt.
+            let visible = if painted {
+                now.duration_since(*self.painted_since.get_or_insert(now))
+            } else {
+                self.painted_since = None;
+                Duration::ZERO
+            };
+            Self::MEDIA_INTERVAL
+                .saturating_sub(visible)
+                .min(Self::MAX_MEDIA_DELAY.saturating_sub(elapsed))
+        };
+        if !wait.is_zero() {
+            return Some(wait);
+        }
+        // A zero timeout consumes a pending input without waiting. If no
+        // command is ready, or after one more turn, the poll must run.
+        if std::mem::replace(&mut self.yielded, true) {
+            None
+        } else {
+            Some(Duration::ZERO)
+        }
+    }
+}
+
 struct App {
     core: Runtime,
     target: Target,
     workspace: Option<Workspace>,
+    poll: WorkspacePoll,
     data_root: PathBuf,
     generation: u64,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
@@ -157,8 +233,21 @@ impl App {
 
     fn next_command(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
         while let Some(workspace) = self.workspace.as_mut().filter(|w| w.needs_poll()) {
-            let update = workspace.poll(&mut self.core);
-            match update {
+            let saving = workspace.saving();
+            let painted = !saving && {
+                let state = self.shared.0.lock();
+                state.painted_generation == self.generation
+                    && state.painted_scene_rev == state.scene.revision()
+            };
+            if let Some(wait) = self.poll.wait(Instant::now(), saving, painted) {
+                match rx.recv_timeout(wait) {
+                    Ok(command) => return Some(command),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                }
+            }
+            self.poll = WorkspacePoll::default();
+            match workspace.poll(&mut self.core) {
                 Ok(true) => {
                     if let Err(error) = self.publish(None) {
                         self.record_publish_error(error);
@@ -167,18 +256,8 @@ impl App {
                 Err(error) => self.record_publish_error(error),
                 Ok(false) => {}
             }
-            let Some(workspace) = self.workspace.as_ref().filter(|w| w.needs_poll()) else {
-                break;
-            };
-            // A save can finish between turns. Poll for its receipt promptly,
-            // while keeping background playback observations at a lower rate.
-            let delay = if workspace.saving() { 10 } else { 150 };
-            match rx.recv_timeout(Duration::from_millis(delay)) {
-                Ok(command) => return Some(command),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            }
         }
+        self.poll = WorkspacePoll::default();
         rx.recv().ok()
     }
 
@@ -241,9 +320,13 @@ impl App {
         let authorize = || commit.send(()).map_err(|_| "hot reload cancelled");
         match bundle {
             RuntimeBundle::App(bundle) if self.workspace.is_none() => {
+                if bundle.sandbox.is_some() {
+                    return Err("Installed releases require a verified update".into());
+                }
+                let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
                 // Runtime::reload owns the entire single-instance replacement.
                 authorize()?;
-                let target = self.core.reload(self.target, bundle, &[])?;
+                let target = self.core.reload(self.target, bundle.script, &declarations)?;
                 self.bind_target(target)?;
                 self.generation = generation;
                 self.publish(None)?;
@@ -280,6 +363,15 @@ impl App {
 
     fn handle(&mut self, command: JsCmd) {
         match command {
+            JsCmd::NativeEdit { generation, origin, mut events } => {
+                if generation != self.generation
+                    || !self.scene().is_ok_and(|scene| scene.accept_local_edit(&origin, &mut events))
+                {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    return;
+                }
+                self.handle(JsCmd::DispatchEvents { generation, events, reply: None });
+            }
             JsCmd::DispatchEvents {
                 generation,
                 events,
@@ -290,15 +382,30 @@ impl App {
                     self.shared.0.lock().stale_dispatches += 1;
                     Err("stale input generation".into())
                 } else {
+                    let mut changed_on_error = false;
                     let result = match &mut self.workspace {
                         Some(workspace) => {
+                            let before = workspace.scene().revision();
                             let result = workspace.dispatch(&mut self.core, &events);
+                            changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
                             self.bind_target(target).and(result)
                         }
                         None => self.core.dispatch(self.target, &events),
                     };
-                    let result = result.and_then(|_| self.publish(Some(started)));
+                    // A provider may show a user-facing failure without accepting
+                    // the operation. Keep both that scene and the original error.
+                    let result = match result {
+                        Ok(()) => self.publish(Some(started)),
+                        Err(error) => {
+                            if changed_on_error {
+                                if let Err(publish_error) = self.publish(Some(started)) {
+                                    self.record_publish_error(publish_error);
+                                }
+                            }
+                            Err(error)
+                        }
+                    };
                     if result.is_err() {
                         self.shared.0.lock().failed_dispatches += 1;
                     }
@@ -532,7 +639,12 @@ pub(super) fn spawn(
                 let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
-                        (None, core.activate(bundle, &[])?)
+                        let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
+                        let target = match bundle.sandbox {
+                            Some(dir) => core.activate_in_sandbox(bundle.script, &declarations, dir)?,
+                            None => core.activate(bundle.script, &declarations)?,
+                        };
+                        (None, target)
                     }
                     RuntimeBundle::Foundation(sources) => {
                         let app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
@@ -547,6 +659,7 @@ pub(super) fn spawn(
                     core,
                     target,
                     workspace,
+                    poll: WorkspacePoll::default(),
                     data_root,
                     generation: 1,
                     shared,
@@ -585,6 +698,69 @@ pub(super) fn spawn(
         Err(_) => {
             let _ = owner.join();
             Err("SpiderMonkey startup failed".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::{js_queue, Duration, Instant, JsCmd, WorkspacePoll};
+
+    #[test]
+    fn ready_input_gets_one_turn_before_a_due_save_poll() {
+        let (sender, rx) = js_queue::channel();
+        let mut poll = WorkspacePoll::default();
+        let start = Instant::now();
+        let interval = WorkspacePoll::SAVE_INTERVAL;
+        assert_eq!(poll.wait(start, true, false), Some(interval));
+        for generation in 1..=2 {
+            sender
+                .send(JsCmd::DispatchEvents {
+                    generation,
+                    events: vec![],
+                    reply: None,
+                })
+                .unwrap();
+        }
+        let due = start + interval;
+        let wait = poll.wait(due, true, false).unwrap();
+        assert!(wait.is_zero());
+        assert!(matches!(
+            rx.recv_timeout(wait),
+            Ok(JsCmd::DispatchEvents { generation: 1, .. })
+        ));
+        assert_eq!(poll.wait(due, true, false), None);
+        assert!(matches!(
+            rx.recv(),
+            Ok(JsCmd::DispatchEvents { generation: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn video_waits_for_paint_but_not_forever_or_in_place_of_a_receipt() {
+        let mut poll = WorkspacePoll::default();
+        let start = Instant::now();
+        let frame = WorkspacePoll::MEDIA_INTERVAL;
+        assert_eq!(poll.wait(start, false, false), Some(frame));
+        assert_eq!(poll.wait(start + frame, false, false), Some(frame));
+        assert_eq!(poll.wait(start + frame * 2, false, true), Some(frame));
+        assert_eq!(
+            poll.wait(start + frame * 3, false, true),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(poll.wait(start + frame * 3, false, true), None);
+
+        for saving in [true, false] {
+            let mut poll = WorkspacePoll::default();
+            assert_eq!(poll.wait(start, false, false), Some(frame));
+            let due = start
+                + if saving {
+                    WorkspacePoll::SAVE_INTERVAL
+                } else {
+                    WorkspacePoll::MAX_MEDIA_DELAY
+                };
+            assert_eq!(poll.wait(due, saving, false), Some(Duration::ZERO));
+            assert_eq!(poll.wait(due, saving, false), None);
         }
     }
 }
@@ -667,7 +843,7 @@ mod responsiveness {
             "artifact_id": "responsiveness",
             "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
         });
-        RuntimeBundle::App(
+        RuntimeBundle::from(
             Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap(),
         )
     }
@@ -827,7 +1003,7 @@ mod responsiveness {
         owner.join().unwrap();
         assert_eq!(Arc::strong_count(&shared), 1);
         if root.exists() {
-            fs::remove_dir_all(root).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
         }
     }
 }

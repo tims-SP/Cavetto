@@ -2,7 +2,11 @@
 //! Packaged desktop entry point. It never attaches a control transport.
 
 use anyhow::{bail, Context, Result};
-use cavetto_dev_host::{start_host, BundleSource};
+use cavetto_core::{
+    app::{default_data_dir, InstalledApp},
+    Core,
+};
+use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, SharedHostState};
 use cavetto_gpui_host_renderer::GpuiUiBackend;
 use cavetto_install::Lease;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
@@ -11,8 +15,14 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
+
+const DESKTOP_ID: &str = "io.github.tims_sp.Cavetto";
 
 #[derive(Parser)]
 #[command(name = "cavetto", version, about = "Cavetto desktop")]
@@ -21,6 +31,10 @@ struct Args {
     #[arg(long, value_name = "XML")]
     feed: Option<PathBuf>,
 
+    /// Open a signed app already installed for this user.
+    #[arg(long, value_name = "ID", conflicts_with = "feed")]
+    app: Option<String>,
+
     /// Keep this profile separate from the default Cavetto user data.
     #[arg(long, value_name = "DIRECTORY")]
     data_dir: Option<PathBuf>,
@@ -28,17 +42,6 @@ struct Args {
     /// Verify all bundled applications and the selected feed without opening a window.
     #[arg(long)]
     check: bool,
-}
-
-fn default_data_dir(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf> {
-    let base = xdg
-        .filter(|path| path.is_absolute())
-        .or_else(|| {
-            home.filter(|path| path.is_absolute())
-                .map(|path| path.join(".local/share"))
-        })
-        .context("Set HOME or XDG_DATA_HOME to an absolute directory, or pass --data-dir")?;
-    Ok(base.join("cavetto"))
 }
 
 fn open_profile(root: &Path) -> Result<Lease> {
@@ -60,7 +63,52 @@ fn open_profile(root: &Path) -> Result<Lease> {
     )
 }
 
+fn profile_dir(choice: Option<PathBuf>) -> Result<PathBuf> {
+    Ok(match choice {
+        Some(dir) => dir,
+        None => default_data_dir()?,
+    })
+}
+
 fn run(args: Args) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if !args.check && env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+        bail!("A running Wayland or X11 session is required");
+    }
+    if let Some(id) = args.app {
+        let root = profile_dir(args.data_dir)?;
+        let mut core = Core::open_apps(&root)?;
+        if args.check {
+            let info = core.trusted_app_info(&id)?;
+            println!("{} version {} verified", info.id, info.version);
+            return Ok(());
+        }
+        let cache = core
+            .app_cache_dir(&id)
+            .map_err(anyhow::Error::msg)?
+            .join("host");
+        let app = Arc::new(core.begin_trusted_app(&id)?);
+        // A confirmed application now owns its own VM lease. Release the
+        // profile transaction before starting any publisher-supplied code.
+        let trial = app.needs_confirmation.then_some(core);
+        let init = start_host(
+            BundleSource::SignedApp(app.clone()),
+            "solid".into(),
+            "release".into(),
+            &cache,
+            Arc::new(GpuiUiBackend::for_application(DESKTOP_ID)),
+        )
+        .map_err(anyhow::Error::msg)
+        .context("Could not open the installed application")?;
+        let title = format!("{} — Cavetto", app.info.name);
+        if let Some(core) = trial {
+            return launch_trial(init, title, core, app);
+        }
+        let result = show(init, title);
+        drop(app);
+        return result;
+    }
+
     let source = BundleSource::Bundled { feed: args.feed };
     if args.check {
         source
@@ -73,31 +121,97 @@ fn run(args: Args) -> Result<()> {
         );
         return Ok(());
     }
-    let root = match args.data_dir {
-        Some(dir) => dir,
-        None => default_data_dir(
-            env::var_os("XDG_DATA_HOME").map(PathBuf::from),
-            env::var_os("HOME").map(PathBuf::from),
-        )?,
-    };
-    #[cfg(target_os = "linux")]
-    if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
-        bail!("A running Wayland or X11 session is required");
-    }
+    let root = profile_dir(args.data_dir)?;
     let _profile = open_profile(&root)?;
     let init = start_host(
         source,
         "foundation".into(),
         "release".into(),
         &root,
-        Arc::new(GpuiUiBackend::new()),
+        Arc::new(GpuiUiBackend::for_application(DESKTOP_ID)),
     )
     .map_err(anyhow::Error::msg)
     .context("Could not open your Cavetto workspace")?;
+    show(init, "Cavetto".into())
+}
+
+// Accept only committed geometry from the paint callback. A JS boot, logical
+// revision or a blank root is insufficient to select a replacement release.
+fn has_app_frame(state: &SharedHostState) -> bool {
+    if !state.has_frame(0, state.generation, state.scene.revision()) {
+        return false;
+    }
+    state.painted_scene.as_ref().is_some_and(|scene| {
+        scene.nodes().values().any(|node| {
+            let visible_content = !node.listeners.is_empty()
+                || !node.data.trim().is_empty()
+                || ["label", "text", "src", "value"].iter().any(|key| {
+                    node.attrs
+                        .get(*key)
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| !v.trim().is_empty())
+                });
+            visible_content
+                && state.painted_bounds.get(&node.id).is_some_and(|bounds| {
+                    [bounds.x, bounds.y, bounds.width, bounds.height]
+                        .into_iter()
+                        .all(f32::is_finite)
+                        && bounds.width > 0.0
+                        && bounds.height > 0.0
+                        && bounds.x + bounds.width > 0.0
+                        && bounds.y + bounds.height > 0.0
+                })
+        })
+    })
+}
+
+// Keep the process and installation leases until the VM stops. Leave the
+// signed trial unconfirmed on an incomplete first frame or early window close.
+fn launch_trial(
+    init: HostRuntimeInit,
+    title: String,
+    mut core: Core,
+    app: Arc<InstalledApp>,
+) -> Result<()> {
+    let shared = init.shared.clone();
+    let closed = AtomicBool::new(false);
+    std::thread::scope(|scope| -> Result<()> {
+        let held = app.clone();
+        let shared = &shared;
+        let closed = &closed;
+        let observer = scope.spawn(move || -> Result<()> {
+            let (lock, frames) = &**shared;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut state = lock.lock();
+            while !has_app_frame(&state) {
+                if closed.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    bail!("No usable frame. The application update could not be confirmed");
+                }
+                frames.wait_until(&mut state, deadline);
+            }
+            drop(state);
+            core.confirm_app(&held)
+                .context("Could not confirm the new application version")
+        });
+        let result = show(init, title);
+        {
+            let _state = shared.0.lock();
+            closed.store(true, Ordering::Release);
+            shared.1.notify_all();
+        }
+        let confirmation = observer
+            .join()
+            .map_err(|_| anyhow::anyhow!("Application confirmation worker stopped"))?;
+        drop(app);
+        result.and(confirmation)
+    })
+}
+
+fn show(init: HostRuntimeInit, title: String) -> Result<()> {
     init.ui_backend
         .run_window(
             UiWindowSpec {
-                title: "Cavetto".into(),
+                title,
                 width_px: 960.0,
                 height_px: 680.0,
                 status_bar_dark: true,
@@ -159,18 +273,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn relative_xdg_paths_never_use_the_working_directory() -> Result<()> {
-        let home = Some(PathBuf::from("/home/person name"));
-        assert_eq!(
-            default_data_dir(Some("relative".into()), home.clone())?,
-            Path::new("/home/person name/.local/share/cavetto")
+    fn installed_code_cannot_be_combined_with_dev_inputs() {
+        assert!(
+            Args::try_parse_from(["cavetto", "--app=org.example.notes", "--feed=other.xml"])
+                .is_err()
         );
-        assert_eq!(
-            default_data_dir(Some("/data".into()), home)?,
-            Path::new("/data/cavetto")
-        );
-        assert!(default_data_dir(None, Some(".".into())).is_err());
-        Ok(())
+        assert!(!has_app_frame(&SharedHostState::default()));
     }
 
     #[test]
