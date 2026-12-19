@@ -4,7 +4,9 @@
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
+use crate::providers::{
+    ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider, UnavailableCredentials,
+};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -206,69 +208,6 @@ impl DomainCapabilityProvider for LinuxFilePickerProvider {
     ) -> Result<Value, String> {
         let path = picked_path.ok_or("file.picker requires picked_path from OS portal/picker")?;
         Ok(json!({ "selected": path }))
-    }
-}
-
-struct LinuxCredentialsProvider {
-    secrets_file: PathBuf,
-}
-
-impl DomainCapabilityProvider for LinuxCredentialsProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: "linux.security.credentials".into(),
-            domain_id: "credentials.secure".into(),
-            implementation: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                "secret-service-dbus"
-            } else {
-                "app-scoped-keyring-file"
-            }
-            .into(),
-            supported_features: BTreeSet::from(["credentials.secure".into()]),
-            priority: 100,
-        }
-    }
-
-    fn capability_id(&self) -> &str {
-        "credentials.secure"
-    }
-
-    fn probe(
-        &self,
-    ) -> (
-        CapabilityDescriptor,
-        CapabilitySupport,
-        AvailabilityState,
-        DeploymentReadiness,
-    ) {
-        let backend = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-            "secret-service-dbus"
-        } else {
-            "app-scoped-keyring-file"
-        };
-        (
-            CapabilityDescriptor {
-                id: "credentials.secure".into(),
-                category: "security".into(),
-                requires_permission: true,
-                description: "Host-backed credential storage".into(),
-            },
-            CapabilitySupport::Supported {
-                backend: backend.into(),
-            },
-            AvailabilityState::Available,
-            DeploymentReadiness::Ready,
-        )
-    }
-
-    fn invoke(
-        &self,
-        _ctx: &ExecutionContext,
-        action: &str,
-        args: &Value,
-        _picked_path: Option<&str>,
-    ) -> Result<Value, String> {
-        crate::persistence::scoped_secrets(&self.secrets_file, action, args)
     }
 }
 
@@ -496,7 +435,6 @@ impl LinuxHostBackend {
     ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create app storage root: {e}"))?;
-        let secrets_file = app_storage_root.join(".secure_credentials.json");
         let environment = Arc::new(EnvironmentService::default());
         let os_permissions = Arc::new(HostPolicyOsPermissionProvider::new(
             "linux.permission.host_policy",
@@ -510,7 +448,7 @@ impl LinuxHostBackend {
                 platform_label: "linux",
             }),
             Arc::new(LinuxFilePickerProvider),
-            Arc::new(LinuxCredentialsProvider { secrets_file }),
+            Arc::new(UnavailableCredentials("linux.security.credentials")),
             Arc::new(LinuxClipboardProvider {
                 fallback: Mutex::new(String::new()),
             }),

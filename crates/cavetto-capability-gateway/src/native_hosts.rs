@@ -7,8 +7,10 @@
 
 use crate::linux_host::{CapabilityBackend, LinuxHostBackend};
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::persistence::{kv_app_storage, scoped_secrets};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
+use crate::persistence::kv_app_storage;
+use crate::providers::{
+    ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider, UnavailableCredentials,
+};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AuthorizationState, AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -111,57 +113,6 @@ impl DomainCapabilityProvider for StorageAppProvider {
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
         kv_app_storage(&self.app_storage_root, action, args)
-    }
-}
-
-struct CredentialsProvider {
-    provider_id: &'static str,
-    implementation: &'static str,
-    description: &'static str,
-    secrets_file: PathBuf,
-    probe_backend: fn() -> &'static str,
-}
-
-impl DomainCapabilityProvider for CredentialsProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: self.provider_id.into(),
-            domain_id: "credentials.secure".into(),
-            implementation: self.implementation.into(),
-            supported_features: BTreeSet::from(["credentials.secure".into()]),
-            priority: 100,
-        }
-    }
-
-    fn capability_id(&self) -> &str {
-        "credentials.secure"
-    }
-
-    fn probe(&self) -> (CapabilityDescriptor, CapabilitySupport, AvailabilityState, DeploymentReadiness) {
-        let backend = (self.probe_backend)();
-        (
-            CapabilityDescriptor {
-                id: "credentials.secure".into(),
-                category: "security".into(),
-                requires_permission: true,
-                description: self.description.into(),
-            },
-            CapabilitySupport::Supported {
-                backend: backend.into(),
-            },
-            AvailabilityState::Available,
-            DeploymentReadiness::Ready,
-        )
-    }
-
-    fn invoke(
-        &self,
-        _ctx: &ExecutionContext,
-        action: &str,
-        args: &Value,
-        _picked_path: Option<&str>,
-    ) -> Result<Value, String> {
-        scoped_secrets(&self.secrets_file, action, args)
     }
 }
 
@@ -604,7 +555,6 @@ impl MacosHostBackend {
     ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create macOS app storage root: {e}"))?;
-        let secrets_file = app_storage_root.join(".keychain_scoped.json");
         let os_permissions: Arc<dyn OsPermissionProvider> = Arc::new(PlatformOsPermissionProvider {
             provider_id: "macos.permission.tcc",
             source_api: "macOS TCC / LocalAuthentication",
@@ -632,19 +582,7 @@ impl MacosHostBackend {
                 unsupported_reason: "macOS NSOpenPanel requires macOS host runner",
                 missing_path_err: "file.picker requires picked_path from NSOpenPanel/user selection",
             }),
-            Arc::new(CredentialsProvider {
-                provider_id: "macos.credentials.keychain",
-                implementation: "macos-security-framework",
-                description: "macOS Keychain Services (SecItem / security CLI)",
-                secrets_file,
-                probe_backend: || {
-                    if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/security").is_file() {
-                        "macos-keychain-services"
-                    } else {
-                        "macos-app-scoped-keyring"
-                    }
-                },
-            }),
+            Arc::new(UnavailableCredentials("macos.credentials.keychain")),
             Arc::new(ClipboardProvider {
                 provider_id: "macos.ui.clipboard",
                 implementation: "macos-nspasteboard",
@@ -939,7 +877,6 @@ impl WindowsHostBackend {
     ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create Windows app storage root: {e}"))?;
-        let secrets_file = app_storage_root.join(".dpapi_scoped.json");
         let os_permissions: Arc<dyn OsPermissionProvider> = Arc::new(PlatformOsPermissionProvider {
             provider_id: "windows.permission.app_capability",
             source_api: "Windows.Security.Authorization.AppCapabilityAccess",
@@ -967,19 +904,7 @@ impl WindowsHostBackend {
                 unsupported_reason: "IFileOpenDialog requires Windows host",
                 missing_path_err: "file.picker requires picked_path from IFileOpenDialog",
             }),
-            Arc::new(CredentialsProvider {
-                provider_id: "windows.credentials.dpapi",
-                implementation: "windows-credential-manager",
-                description: "Windows DPAPI / Credential Manager",
-                secrets_file,
-                probe_backend: || {
-                    if cfg!(target_os = "windows") {
-                        "windows-credential-manager"
-                    } else {
-                        "windows-app-scoped-keyring"
-                    }
-                },
-            }),
+            Arc::new(UnavailableCredentials("windows.credentials.dpapi")),
             Arc::new(ClipboardProvider {
                 provider_id: "windows.ui.clipboard",
                 implementation: "windows-win32-clipboard",
@@ -1264,25 +1189,7 @@ impl TargetProfileHostBackend {
                         provider_id: "ios.storage.sync",
                         platform_label: "ios",
                     }),
-                    Arc::new(ProbeDomainProvider {
-                        provider_id: "ios.credentials.keychain",
-                        domain_id: "credentials.secure",
-                        implementation: "ios-keychain-secitem",
-                        capability_id: "credentials.secure",
-                        category: "security",
-                        requires_permission: true,
-                        description: "iOS Keychain Services (SecItemAdd/CopyMatching)",
-                        platform_label: "ios",
-                        probe_fn: || {
-                            (
-                                CapabilitySupport::Supported {
-                                    backend: "ios-keychain-secitem".into(),
-                                },
-                                AvailabilityState::Available,
-                                DeploymentReadiness::Ready,
-                            )
-                        },
-                    }),
+                    Arc::new(UnavailableCredentials("ios.credentials.keychain")),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "ios.media.avcapture",
                         domain_id: "media.camera",
@@ -1354,25 +1261,7 @@ impl TargetProfileHostBackend {
                         provider_id: "android.storage.sync",
                         platform_label: "android",
                     }),
-                    Arc::new(ProbeDomainProvider {
-                        provider_id: "android.credentials.keystore",
-                        domain_id: "credentials.secure",
-                        implementation: "android-keystore",
-                        capability_id: "credentials.secure",
-                        category: "security",
-                        requires_permission: true,
-                        description: "Android Keystore Hardware-Backed Secret Storage",
-                        platform_label: "android",
-                        probe_fn: || {
-                            (
-                                CapabilitySupport::Supported {
-                                    backend: "android-keystore-v1.30.2".into(),
-                                },
-                                AvailabilityState::Available,
-                                DeploymentReadiness::Ready,
-                            )
-                        },
-                    }),
+                    Arc::new(UnavailableCredentials("android.credentials.keystore")),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "android.media.camera2",
                         domain_id: "media.camera",
@@ -1444,6 +1333,7 @@ impl TargetProfileHostBackend {
                         provider_id: "web.storage.sync",
                         platform_label: "web",
                     }),
+                    Arc::new(UnavailableCredentials("web.credentials.secure")),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "web.ui.clipboard",
                         domain_id: "clipboard",

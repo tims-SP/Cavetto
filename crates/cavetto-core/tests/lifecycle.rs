@@ -80,6 +80,15 @@ fn read(core: &Core, who: &Subject, capability: &str) -> Result<Value, String> {
     Ok(result["value"].clone())
 }
 
+fn acquire_file(core: &Core, who: &Subject) -> Result<String, String> {
+    core.gateway(who)?.own_handle(
+        who.generation(),
+        "file.picker",
+        "file",
+        tempfile::tempfile().unwrap(),
+    )
+}
+
 fn assert_retired(core: &mut Core, subject: &Subject) {
     assert!(!subject.is_live());
     assert!(core.gateway(subject).is_err());
@@ -144,13 +153,10 @@ fn restart_restores_a_grant_but_reinstall_only_restores_retained_data() {
     READER.install(&mut core);
     let first = READER.activate(&mut core);
     write(&core, &first, "saved");
+    assert!(acquire_file(&core, &first).is_err());
     core.gateway(&first)
         .unwrap()
-        .grant(
-            first.generation(),
-            "credentials.secure",
-            GrantScope::Persistent,
-        )
+        .grant(first.generation(), "file.picker", GrantScope::Persistent)
         .unwrap();
     drop(core);
 
@@ -159,7 +165,7 @@ fn restart_restores_a_grant_but_reinstall_only_restores_retained_data() {
     assert_retired(&mut core, &first);
     assert_eq!(first.installation(), restarted.installation());
     assert_ne!(first.instance(), restarted.instance());
-    read(&core, &restarted, "credentials.secure").unwrap();
+    acquire_file(&core, &restarted).unwrap();
     core.uninstall("reader", DataPolicy::Retain).unwrap();
     assert_retired(&mut core, &restarted);
     assert!(core
@@ -169,11 +175,12 @@ fn restart_restores_a_grant_but_reinstall_only_restores_retained_data() {
     let reinstalled = READER.activate(&mut core);
     assert_ne!(reinstalled.installation(), restarted.installation());
     assert_eq!(read(&core, &reinstalled, "storage.app").unwrap(), "saved");
-    assert!(read(&core, &reinstalled, "credentials.secure").is_err());
+    assert!(acquire_file(&core, &reinstalled).is_err());
     core.uninstall("reader", DataPolicy::Delete).unwrap();
     READER.install(&mut core);
     let clean = READER.activate(&mut core);
     assert!(read(&core, &clean, "storage.app").unwrap().is_null());
+    assert!(acquire_file(&core, &clean).is_err());
 }
 
 #[test]
@@ -206,14 +213,9 @@ fn concurrent_apps_isolate_calls_and_close_releases_only_the_target_installation
         )
         .is_err());
     gateway
-        .grant(
-            reader.generation(),
-            "credentials.secure",
-            GrantScope::Session,
-        )
+        .grant(reader.generation(), "file.picker", GrantScope::Session)
         .unwrap();
-    read(&core, &reader, "credentials.secure").unwrap();
-    assert!(read(&core, &board, "credentials.secure").is_err());
+    assert!(acquire_file(&core, &board).is_err());
 
     // Check release against the OS lock, independently of Core's bookkeeping.
     let lease = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -221,7 +223,7 @@ fn concurrent_apps_isolate_calls_and_close_releases_only_the_target_installation
     let owned = lease.reopen().unwrap();
     let owned = cavetto_capability_gateway::FileLock::acquire(owned).unwrap();
     gateway
-        .own_handle(reader.generation(), "credentials.secure", "vault", owned)
+        .own_handle(reader.generation(), "file.picker", "file", owned)
         .unwrap();
     assert!(probe.try_lock().is_err());
     assert!(core.close("reader"));
@@ -234,7 +236,7 @@ fn concurrent_apps_isolate_calls_and_close_releases_only_the_target_installation
     drop(exclusive);
     let resumed = READER.activate(&mut core);
     assert_ne!(reader.instance(), resumed.instance());
-    assert!(read(&core, &resumed, "credentials.secure").is_err());
+    assert!(acquire_file(&core, &resumed).is_err());
     assert_eq!(core.subject("board").unwrap(), board);
     assert_eq!(read(&core, &board, "storage.app").unwrap(), "clip");
 }

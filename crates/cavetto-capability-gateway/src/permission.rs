@@ -54,6 +54,12 @@ pub enum PermissionError {
         /// Missing capability identifier.
         capability_id: String,
     },
+    /// The capability is registered for diagnostics but has no supported provider.
+    #[error("UNSUPPORTED_CAPABILITY: '{capability_id}' is unavailable on this host")]
+    UnsupportedCapability {
+        /// Capability whose provider is unavailable.
+        capability_id: String,
+    },
     /// A pending prompt id was not found or already resolved.
     #[error("pending prompt '{prompt_id}' not found")]
     PromptNotFound {
@@ -181,6 +187,24 @@ struct EngineInner {
     lifecycle_phase: AppLifecyclePhase,
     grant_store_path: Option<PathBuf>,
     audit_seq: u64,
+}
+
+impl EngineInner {
+    // Check under the grant / handle insertion lock. A previous grant or a
+    // queued prompt cannot turn an unsupported provider into a working one.
+    fn require_supported(&self, capability_id: &str) -> Result<(), PermissionError> {
+        match self.support.get(capability_id) {
+            Some(CapabilitySupport::Supported { .. }) => Ok(()),
+            Some(CapabilitySupport::Unsupported { .. }) => {
+                Err(PermissionError::UnsupportedCapability {
+                    capability_id: capability_id.into(),
+                })
+            }
+            None => Err(PermissionError::UnknownCapability {
+                capability_id: capability_id.into(),
+            }),
+        }
+    }
 }
 
 pub struct DynamicPermissionEngine {
@@ -566,11 +590,7 @@ impl DynamicPermissionEngine {
     ) -> Result<(), PermissionError> {
         let seq = {
             let mut g = self.inner.lock();
-            if !g.registry.contains_key(capability_id) {
-                return Err(PermissionError::UnknownCapability {
-                    capability_id: capability_id.to_string(),
-                });
-            }
+            g.require_supported(capability_id)?;
             g.pending_prompts
                 .retain(|p| p.capability_id != capability_id);
             let stored = StoredGrant {
@@ -744,6 +764,7 @@ impl DynamicPermissionEngine {
                 phase: g.lifecycle_phase,
             });
         }
+        g.require_supported(capability_id)?;
         let id = format!("cap-h-{}", Uuid::new_v4());
         g.active_handles.insert(
             id.clone(),
@@ -800,6 +821,7 @@ impl DynamicPermissionEngine {
         if g.lifecycle_phase != AppLifecyclePhase::Active {
             return Err(PermissionError::InactiveApplication);
         }
+        g.require_supported(capability_id)?;
         let grant = g
             .session_grants
             .get(capability_id)

@@ -180,8 +180,8 @@ mod tests {
         assert!(!engine.is_handle_active(&h));
 
         // AppLifecyclePhase transition deactivates handles cleanly
-        engine.grant(&c, "credentials.secure", GrantScope::Session).unwrap();
-        let h2 = engine.register_handle("credentials.secure", "gen-1", "session").unwrap();
+        engine.grant(&c, "file.picker", GrantScope::Session).unwrap();
+        let h2 = engine.register_handle("file.picker", "gen-1", "session").unwrap();
         assert_eq!(engine.set_lifecycle_phase(AppLifecyclePhase::Background), 1);
         assert!(!engine.is_handle_active(&h2));
 

@@ -261,3 +261,64 @@ impl DomainCapabilityProvider for StorageSyncProvider {
         ))
     }
 }
+
+// Advertising an OS keyring requires a working, installation-bound implementation.
+// A session bus address, a command on PATH, or an app-private file cannot prove that.
+pub(crate) struct UnavailableCredentials(pub(crate) &'static str);
+
+const NO_CREDENTIAL_STORE: &str =
+    "UNSUPPORTED_CAPABILITY: no secure credential store is connected; plaintext fallback is prohibited";
+
+impl DomainCapabilityProvider for UnavailableCredentials {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: self.0.into(),
+            domain_id: self.capability_id().into(),
+            implementation: "secure-credential-store-unavailable".into(),
+            // Keep the diagnostic descriptor, but do not resolve an executable feature.
+            supported_features: Default::default(),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "credentials.secure"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        (
+            CapabilityDescriptor {
+                id: self.capability_id().into(),
+                category: "security".into(),
+                requires_permission: true,
+                description: "Host-backed credential storage".into(),
+            },
+            CapabilitySupport::Unsupported {
+                reason: NO_CREDENTIAL_STORE.into(),
+            },
+            AvailabilityState::Unavailable {
+                reason: NO_CREDENTIAL_STORE.into(),
+            },
+            DeploymentReadiness::RestrictedByPolicy {
+                details: NO_CREDENTIAL_STORE.into(),
+            },
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        _action: &str,
+        _args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        Err(NO_CREDENTIAL_STORE.into())
+    }
+}

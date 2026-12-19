@@ -18,6 +18,8 @@
 - **默认拒绝与状态机**：所有应用面对的平台与硬件能力统一注册于 Rust `Capability Registry` 并受 [`PermissionState`](../../crates/cavetto-capability-gateway/src/permission.rs::PermissionState) 约束（`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`）。JS/TS 应用代码绝不可伪造、写入或自批准授权表。
 - **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在后端伪造占位数据。
 - **OS 许可与 Cavetto 授权分离**：应用级 `granted` 仅代表 Cavetto 允许调用后端；macOS TCC、Android 运行时权限、iOS Entitlements、浏览器 CORS/CSP/Permissions Policy 仍由宿主 OS/浏览器独立裁决。不可把 OS 有限授权/单次授权压平成布尔值。
+- **凭据边界**。`credentials.secure` 仅在宿主接入可按安装身份隔离的安全存储后才可启用。当前六端均返回 `Unsupported`，注册表不解析可执行 Provider，授权、句柄登记和读写均拒绝。已有授权、D-Bus 会话和系统命令的存在都不能替代真实后端。`storage.app` 只适合普通应用数据，禁止用它降级保存凭据。
+- **旧版凭据处理**。旧版桌面应用可能在各自的 `storage` 目录留下明文文件。Linux 使用 `.secure_credentials.json`，macOS 使用 `.keychain_scoped.json`，Windows 使用 `.dpapi_scoped.json`。升级时网关不会读取、迁移、覆写或删除它们。曾使用此能力的用户应限制文件和备份的访问，在原服务撤销或轮换相关密钥，确认后按需清理旧副本。不要将内容粘贴到日志或诊断报告。
 - **四维共享状态模型**：每个领域能力提供方独立报告 `Support`、`Availability`、`Authorization` 与 `Observation`，并携带来源与新鲜度。
 - **生命周期绑定**：进程、[代次](runtime-and-core.md)与 `AppLifecyclePhase` 联动；退到后台或代次销毁时立即停掉硬件采集与订阅、释放独占文件锁与句柄；OS 撤销权限时即时同步吊销缓存授权并记录审计事件。
 
