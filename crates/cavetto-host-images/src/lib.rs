@@ -1,4 +1,5 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -153,13 +154,28 @@ pub fn thumbnail(data: &[u8]) -> Result<Vec<u8>, String> {
 pub fn preview(data: &[u8], entry: &Entry) -> Result<(String, Vec<u8>), String> {
     let revision = digest(data);
     let mut image = decode(data)?;
-    if image.width().max(image.height()) > 1280 {
-        image = image.thumbnail(1280, 1280);
-    }
     if revision == entry.revision {
         image = entry.edits.apply(image);
     }
+    if image.width().max(image.height()) > 1280 {
+        image = image.thumbnail(1280, 1280);
+    }
     Ok((revision, encode_png(image)?))
+}
+
+/// Encode a single edited preview for the Scene image element. Keep room in
+/// the application message for file names, tags and other library metadata.
+pub fn inline_preview(png: &[u8]) -> Result<String, String> {
+    const MAX_EDGE: u32 = 256;
+    let mut image = decode(png)?;
+    if image.width().max(image.height()) > MAX_EDGE {
+        image = image.thumbnail(MAX_EDGE, MAX_EDGE);
+    }
+    let bytes = encode_png(DynamicImage::ImageRgba8(image.into_rgba8()))?;
+    if bytes.len() > 288 * 1024 {
+        return Err("image preview exceeds the inline size limit".into());
+    }
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
 pub fn export_png(data: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
@@ -169,6 +185,44 @@ pub fn export_png(data: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_preview_matches_edited_export_and_stays_bounded() {
+        let mut image = image::RgbaImage::new(3, 2);
+        image.put_pixel(0, 0, image::Rgba([10, 20, 30, 180]));
+        let raw = encode_png(DynamicImage::ImageRgba8(image)).unwrap();
+        let entry = Entry {
+            revision: digest(&raw),
+            edits: Edits {
+                brightness: 15,
+                rotation: 1,
+                mirror: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_, png) = preview(&raw, &entry).unwrap();
+        let uri = inline_preview(&png).unwrap();
+        let encoded = uri.strip_prefix("data:image/png;base64,").unwrap();
+        let pixels = decode(&STANDARD.decode(encoded).unwrap())
+            .unwrap()
+            .to_rgba8();
+        let export = decode(&export_png(&raw, &entry).unwrap())
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(pixels, export);
+        assert_eq!(pixels.dimensions(), (2, 3));
+        assert_eq!(pixels.get_pixel(0, 0).0, [25, 35, 45, 180]);
+        let large = encode_png(DynamicImage::new_rgba16(1024, 512)).unwrap();
+        let uri = inline_preview(&large).unwrap();
+        let encoded = uri.strip_prefix("data:image/png;base64,").unwrap();
+        assert!(encoded.len() <= 384 * 1024);
+        assert_eq!(
+            decode(&STANDARD.decode(encoded).unwrap()).unwrap().width(),
+            256
+        );
+        assert!(inline_preview(b"invalid image").is_err());
+    }
     #[test]
     fn transforms_work_and_bad_input_fails() {
         let mut source = image::RgbImage::new(4, 2);
