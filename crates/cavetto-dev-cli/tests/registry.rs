@@ -504,3 +504,38 @@ fn failed_redirected_or_substituted_downloads_do_not_touch_user_state() {
     }
     assert!(matches!(redirect.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
 }
+
+#[cfg(unix)]
+#[test]
+fn service_rejects_readable_secrets_and_preserves_foreign_ready_files() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let token = root.join(READ);
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!wait_exit(&mut serve(root, "127.0.0.1:0", PUBLIC, READ)));
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&token, root.join("alias.token")).unwrap();
+    assert!(!wait_exit(&mut serve(
+        root,
+        "127.0.0.1:0",
+        PUBLIC,
+        "alias.token"
+    )));
+
+    let ready = root.join("ready.json");
+    fs::write(&ready, b"another session").unwrap();
+    assert!(!wait_exit(&mut serve(root, "127.0.0.1:0", PUBLIC, READ)));
+    assert_eq!(fs::read(&ready).unwrap(), b"another session");
+    fs::remove_file(&ready).unwrap();
+    let mut server = Server::new(root);
+    fs::write(&ready, b"replaced by owner").unwrap();
+    assert!(Command::new("kill")
+        .args(["-TERM", &server.child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    assert!(wait_exit(&mut server.child));
+    assert_eq!(fs::read(ready).unwrap(), b"replaced by owner");
+}
