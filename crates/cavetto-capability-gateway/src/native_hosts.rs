@@ -1435,9 +1435,9 @@ impl TargetProfileHostBackend {
                 vec![
                     Arc::new(StorageAppProvider {
                         provider_id: "web.storage.app",
-                        implementation: "web-opfs-or-storage-volatile",
-                        backend_label: "web-opfs-or-storage-volatile",
-                        description: "Browser Storage / OPFS Worker VFS (subject to origin quota)",
+                        implementation: "web-preview-host-kv",
+                        backend_label: "web-preview-host-kv",
+                        description: "Web Preview host app storage, persisted in the bridge data directory",
                         app_storage_root,
                     }),
                     Arc::new(StorageSyncProvider {
