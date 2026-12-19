@@ -53,3 +53,4 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 - **产品目录（SSOT）**：[`product/catalog.json`](product/catalog.json)（只读汇总与引用矩阵：[`product/feature-catalog.md`](product/feature-catalog.md) · [`product/README.md`](product/README.md) · [`product/feature-inbox.md`](product/feature-inbox.md)）
 - **品牌、设计与组件体系**：[`brand/`](brand) · [`design-system/`](design-system) · [`ui-kit/`](ui-kit)
 - **非规范目录（不约束现行实现）**：[`rfcs/`](rfcs)（待转正生态/Shell/TV 提案）· [`research/`](research)（研究交接）· [`evidence/`](evidence)（历史验证快照与基线数据）· [`archive/`](archive)（已退役 Hermes 与旧设计归档）
+- [Rune 替换 GPUI 的五批计划](rfcs/RUNE_REPLACEMENT_PLAN.zh-CN.md) — 破坏式切换范围、历史保留和六端验收（提案）
