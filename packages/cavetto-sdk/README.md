@@ -121,3 +121,15 @@ npm ci
 npm pack --workspace=@cavetto/sdk
 npm run test:app-sdk
 ~~~
+
+### Linux 外部应用验收
+
+在仓库根目录运行以下命令。需要已解压的 Linux 开发工具、Python 3 与 Pillow、Xvfb、xvfb-run、xauth、xfwm4、dbus-run-session、xdotool、xclip、xprop、ImageMagick 的 import 命令和中文字体。加上 --ime 时还需要带 XIM 和拼音的 Fcitx5，以及 fcitx5-remote。
+
+~~~sh
+python3 tools/e2e/run-native-project.py \
+  --sdk "$PWD/cavetto-sdk-0.1.0.tgz" --dev-home "$CAVETTO_DEV_HOME" \
+  --out "$(mktemp -d)/native" --ime
+~~~
+
+验收程序从压缩包创建临时应用并打开隔离 X11 桌面上的 GPUI 窗口。通过 XTEST 驱动键鼠，核验剪贴板、中文组合输入、保存、错误构建、重新加载、源码定位、多行输入、缩放和重启。程序将事件摘要和窗口截图留在新建的输出目录中。省略 --ime 不检查输入法。使用虚拟显示和软件渲染的结果不涵盖物理显示器、硬件 GPU 或 Wayland。
