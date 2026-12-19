@@ -153,6 +153,16 @@ impl WebSurfaces {
         } else {
             return Err("surface set changed without reset".into());
         };
+        // Only the workspace coordinator sends a grouped packet. A new
+        // Shell VM starts its local node IDs at one again. Stage that private
+        // root on the clone and preserve all provider namespaces and state.
+        match packet.get("replaceShell") {
+            None | Some(serde_json::Value::Bool(false)) => {}
+            Some(serde_json::Value::Bool(true)) if !self.0.is_empty() => {
+                next.0[0] = Scene::default();
+            }
+            _ => return Err("invalid shell replacement".into()),
+        }
         for (scene, updates) in next.0.iter_mut().zip(changes) {
             for batch in updates.as_array().ok_or("invalid surface updates")? {
                 scene.apply_batch(batch.as_array().ok_or("invalid local batch")?)?;
@@ -209,6 +219,54 @@ mod tests {
         assert!(!published.same_snapshot(&visible));
         assert_eq!(published.revision(), 2);
         assert!(published.find_by_public_id("app-surface").is_some());
+    }
+
+    #[test]
+    fn web_shell_replacement_is_atomic_and_preserves_private_providers() {
+        let mut sources = WebSurfaces::default();
+        let mut published = Scene::default();
+        let first = json!({"active":1,"surfaces":[
+            [[["create",1,"fragment","",""], ["create",2,"element","column",""],
+              ["attr",2,"id","app-surface"], ["insert",1,2,null]]],
+            [[["create",1,"fragment","",""], ["create",2,"element","button",""],
+              ["attr",2,"id","reader"], ["event",2,"click",true], ["insert",1,2,null]]]
+        ]});
+        let mut replacement = json!({"replaceShell":true, "active":1,"surfaces":[
+            [[["create",1,"fragment","",""], ["create",2,"element","row",""],
+              ["attr",2,"id","deck"], ["insert",1,2,null]],
+             [["create",3,"element","column",""], ["attr",3,"id","app-surface"],
+              ["insert",2,3,null]]], []
+        ]});
+        assert!(sources.commit(&mut published, &replacement).is_err());
+        sources.commit(&mut published, &first).unwrap();
+        let previous = published.clone();
+        let private = sources.0.clone();
+        for flag in [json!(false), json!("true"), json!(null)] {
+            let mut invalid = replacement.clone();
+            invalid["replaceShell"] = flag;
+            assert!(sources.commit(&mut published, &invalid).is_err());
+        }
+        let mut invalid = replacement.clone();
+        invalid["surfaces"][0][1] = json!([]);
+        invalid["surfaces"][1] = json!([[["attr",2,"id","lost"]]]);
+        assert!(sources.commit(&mut published, &invalid).is_err());
+        assert!(published.same_snapshot(&previous));
+        assert!(sources.0[0].same_snapshot(&private[0]));
+        assert!(sources.0[1].same_snapshot(&private[1]));
+
+        sources.commit(&mut published, &replacement).unwrap();
+        assert_eq!(published.revision(), 2);
+        assert_eq!(published.find_by_public_id("deck"), Some(2));
+        let button = (1u64 << 32) | 2;
+        assert_eq!(published.find_by_public_id("reader"), Some(button));
+        assert_eq!(published.node(button).unwrap().parent, Some(3));
+        assert!(published.has_listener(button, "click"));
+        assert!(sources.0[1].same_snapshot(&private[1]));
+        replacement["surfaces"][0] = first["surfaces"][0].clone();
+        sources.commit(&mut published, &replacement).unwrap();
+        assert_eq!(published.revision(), 3);
+        assert!(published.find_by_public_id("deck").is_none());
+        assert_eq!(published.node(button).unwrap().parent, Some(2));
     }
 
     #[test]

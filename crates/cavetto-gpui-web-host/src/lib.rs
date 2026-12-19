@@ -179,6 +179,33 @@ mod wasm_host {
         });
     }
 
+    /// Exercise the actual host commit path on private copies before retiring
+    /// an interactive VM. No frames, animation cursors or input state advance.
+    #[wasm_bindgen]
+    pub fn cavetto_web_validate_batches(batches_json: &str, reset: bool) -> Result<(), JsValue> {
+        let batches: Vec<Value> = serde_json::from_str(batches_json)
+            .map_err(|e| JsValue::from_str(&format!("invalid candidate batches: {e}")))?;
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let (mut sc, mut surfaces) = if reset {
+                (Scene::default(), cavetto_scene_mutation::WebSurfaces::default())
+            } else {
+                (rt.scene.borrow().clone(), rt.surfaces.borrow().clone())
+            };
+            for batch in batches {
+                surfaces.commit(&mut sc, &batch)
+                    .map_err(|e| JsValue::from_str(&format!("invalid candidate scene: {e}")))?;
+            }
+            if sc.root_id().is_none() {
+                return Err(JsValue::from_str("candidate scene has no root"));
+            }
+            Ok(())
+        })
+    }
+
     #[wasm_bindgen]
     pub fn cavetto_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
         let batch: Value = serde_json::from_str(batch_json)
@@ -193,9 +220,22 @@ mod wasm_host {
                 rt.surfaces.borrow_mut().commit(&mut sc, &batch)
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch error: {e}")))?;
                 let mut hs = rt.host_state.borrow_mut();
+                let replace_shell = batch.get("replaceShell").and_then(Value::as_bool) == Some(true);
+                // New private Shell nodes can reuse old IDs. Never transfer a
+                // stale focus/drag target or motion cursor to the new root.
+                if replace_shell {
+                    hs.last_motion_seq = 0;
+                    hs.entries.retain(|id, _| *id > u64::from(u32::MAX));
+                    hs.focused_node = hs.focused_node.filter(|id| *id > u64::from(u32::MAX));
+                    hs.pointer_capture_node = hs.pointer_capture_node.filter(|id| *id > u64::from(u32::MAX));
+                    hs.restore_focus_stack.clear();
+                }
                 let removed: Vec<_> = hs.element_id_by_node.keys().copied()
-                    .filter(|id| sc.node(*id).is_none()).collect();
+                    .filter(|id| sc.node(*id).is_none() || (replace_shell && *id <= u64::from(u32::MAX))).collect();
                 for id in removed {
+                    hs.bounds_by_node.remove(&id);
+                    hs.local_bounds_by_node.remove(&id);
+                    hs.transforms_by_node.remove(&id);
                     if let Some(eid) = hs.element_id_by_node.remove(&id) {
                         hs.motion_domain.evict_virtualized_element(&eid, "node removed from scene");
                     }
@@ -231,7 +271,11 @@ mod wasm_host {
                 .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
             *rt.scene.borrow_mut() = Scene::default();
             *rt.surfaces.borrow_mut() = Default::default();
-            *rt.host_state.borrow_mut() = HostStateTable::new();
+            let mut host = HostStateTable::new();
+            // frameSeq is a page-wide paint fence, independent of the
+            // application generation's scene revision.
+            host.frame_seq = *rt.frame_seq.borrow();
+            *rt.host_state.borrow_mut() = host;
             let _ = rt.wake_tx.try_send(());
             Ok(json!({ "ok": true, "sceneRevision": 0 }).to_string())
         })
