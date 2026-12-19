@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { alive, projectLock, readInfo } from "../project-dev.mjs";
+import { alive, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
 
 function project(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto 调试 "));
@@ -59,4 +59,54 @@ test("ready descriptors require a process and session, malformed contents stay p
   }
   writeFileSync(file, "sensitive text " + randomUUID());
   assert.throws(() => readInfo(file), error => error.message === "Invalid ready descriptor " + file);
+});
+
+function assets(t) {
+  const root = project(t);
+  const pkg = path.join(root, "pkg");
+  const write = (name, value) => writeFileSync(path.join(pkg, name), value);
+  mkdirSync(path.join(pkg, "snippets", "rune-1"), { recursive: true });
+  for (const name of ["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt"]) {
+    write(name, "fixture");
+  }
+  for (const name of ["cavetto_rune_web_host_bg.wasm", "cavetto_spidermonkey.wasm"]) {
+    write(name, Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  }
+  write("cavetto_rune_web_host.js", 'import { paint } from "./snippets/rune-1/inline.js";');
+  write("snippets/rune-1/inline.js", 'import("./nested.js");');
+  write("snippets/rune-1/nested.js", 'import "./inline.js"; throw Error("must not execute");');
+  write("snippets/stale.js", 'import "./missing.js";');
+  return { root, pkg, write };
+}
+
+test("Web preflight follows only reachable imports, tolerates cycles and rejects stale assets", t => {
+  const { root, pkg, write } = assets(t);
+  verifyPreviewBinding(root);
+  rmSync(path.join(pkg, "snippets/rune-1/nested.js"));
+  assert.throws(() => verifyPreviewBinding(root), /nested\.js/);
+  write("snippets/rune-1/nested.js", "");
+  assert.throws(() => verifyPreviewBinding(root), /empty Web asset/);
+  write("snippets/rune-1/nested.js", "export {}");
+  write("cavetto_rune_web_host_bg.wasm", "not a module");
+  assert.throws(() => verifyPreviewBinding(root), /Invalid WASM header/);
+});
+
+test("Web preflight rejects relative imports outside the generated subtree", t => {
+  const { root, write } = assets(t);
+  for (const spec of ["../secret.js", "./snippets/../file.js", "./file.js",
+    "./snippets/x.css", "./snippets/%2e%2e/file.js", "./snippets/\\file.js"]) {
+    write("cavetto_rune_web_host.js", 'import "' + spec + '"');
+    assert.throws(() => verifyPreviewBinding(root), /Unexpected relative import/);
+  }
+});
+
+test("Web preflight requires packaged fonts and refuses linked snippets", t => {
+  const { root, pkg, write } = assets(t);
+  write("Inter-Regular.ttf", "");
+  assert.throws(() => verifyPreviewBinding(root), /Inter-Regular\.ttf/);
+  write("Inter-Regular.ttf", "fixture");
+  const alias = path.join(pkg, "snippets", "linked");
+  symlinkSync(path.join(pkg, "snippets", "rune-1"), alias, "junction");
+  write("cavetto_rune_web_host.js", 'import "./snippets/linked/inline.js";');
+  assert.throws(() => verifyPreviewBinding(root), /Symbolic link/);
 });

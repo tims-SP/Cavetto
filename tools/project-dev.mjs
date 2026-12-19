@@ -17,14 +17,61 @@ const WEB_FILES = [
   "platforms/web/cavetto-wasi.js",
   "platforms/web/cavetto-web-runtime.html",
   "platforms/web/cavetto-web-runtime.js",
-  "pkg/cavetto_rune_web_host.js",
-  "pkg/cavetto_rune_web_host_bg.wasm",
-  "pkg/cavetto_spidermonkey.wasm",
-  "pkg/Inter-Regular.ttf",
-  "pkg/Inter-Medium.ttf",
-  "pkg/Inter-SemiBold.ttf",
-  "pkg/Inter-LICENSE.txt",
 ];
+const PREVIEW_ASSETS = [
+  "cavetto_rune_web_host.js",
+  "cavetto_rune_web_host_bg.wasm",
+  "cavetto_spidermonkey.wasm",
+  "Inter-Regular.ttf",
+  "Inter-Medium.ttf",
+  "Inter-SemiBold.ttf",
+  "Inter-LICENSE.txt",
+];
+const WASM_HEADER = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+
+/**
+ * Verify exactly the generated Rune binding and its reachable snippets. The
+ * distribution builder follows the same imports in tools/rune_web_assets.py.
+ * Never execute a module to discover its dependencies.
+ * @param {string} root Directory containing pkg/.
+ */
+export function verifyPreviewBinding(root) {
+  const pkg = path.resolve(root, "pkg");
+  const pending = new Set(PREVIEW_ASSETS);
+  for (const rel of pending) {
+    let file = pkg;
+    for (const part of ["", ...rel.split("/")]) {
+      file = path.join(file, part);
+      if (fs.lstatSync(file).isSymbolicLink()) throw new Error("Symbolic link in Web asset " + file);
+    }
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size === 0) throw new Error("Missing or empty Web asset " + file);
+    fs.accessSync(file, fs.constants.R_OK);
+    if (rel.endsWith(".wasm")) {
+      const fd = fs.openSync(file, "r");
+      try {
+        const header = Buffer.alloc(WASM_HEADER.length);
+        if (fs.readSync(fd, header) !== header.length || !header.equals(WASM_HEADER)) {
+          throw new Error("Invalid WASM header in " + file);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    if (!rel.endsWith(".js")) continue;
+    // wasm-bindgen uses quoted relative specifiers for generated JS modules.
+    const imports = /\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']/g;
+    for (const match of fs.readFileSync(file, "utf8").matchAll(imports)) {
+      const spec = match[1] ?? "";
+      const resolved = path.posix.join(path.posix.dirname(rel), spec);
+      if (!spec.startsWith("./") || spec.split("/").includes("..") ||
+          /[\\:%?#\0]/.test(spec) || !resolved.startsWith("snippets/") || !resolved.endsWith(".js")) {
+        throw new Error("Unexpected relative import in Web asset " + file);
+      }
+      pending.add(resolved);
+    }
+  }
+}
 
 /**
  * A SyntaxError can contain parts of the message, such as an echoed request
@@ -202,7 +249,10 @@ export async function launchProject(options) {
   const host = path.resolve(binDir, (web ? "cavetto-web-bridge" : "cavetto-dev-host") + suffix);
   const cli = path.resolve(binDir, "cavetto-dev" + suffix);
   for (const binary of [host, cli]) fs.accessSync(binary, fs.constants.X_OK);
-  if (web) for (const file of WEB_FILES) fs.accessSync(path.resolve(webRoot, file), fs.constants.R_OK);
+  if (web) {
+    for (const file of WEB_FILES) fs.accessSync(path.resolve(webRoot, file), fs.constants.R_OK);
+    verifyPreviewBinding(webRoot);
+  }
 
   const ready = path.join(runtimeDirectory(root), target + "-runtime-ready.json");
   const bundle = path.join(root, "dist/app.debug.js");
