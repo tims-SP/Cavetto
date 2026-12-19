@@ -485,6 +485,32 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert node("board-title")["name"] == title
         indicator("board")
         capture("02-board")
+        if not browser and not device:
+            # Desktop release bundles contain a separate shell-deck VM. The
+            # signed fixture also exercises the single-shell fallback when it
+            # has no optional skin. Check real input after each replacement.
+            click("skin-deck")
+            node("aux-surface")
+            node("files")
+            assert node("board-title")["name"] == title
+            click("nav-reader")
+            node("article-title")
+            assert node("board-title")["name"] == title
+            click("article-next")
+            assert node("article-title")["name"] == titles[1]
+            assert node("board-title")["name"] == title
+            capture("02-deck")
+            click("article-prev")
+            if install and not query("shell-deck"):
+                click("skin-deck")
+            else:
+                assert node("skin-switch")["name"] == "Standard Shell"
+                click("skin-switch")
+            assert not query("aux-surface")
+            assert node("article-title")["name"] == title
+            click("nav-board")
+            assert node("board-title")["name"] == title
+            indicator("board")
         click("skin-switch")
         assert node("board-title")["name"] == title
         click("nav-reader")

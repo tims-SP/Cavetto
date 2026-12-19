@@ -122,6 +122,21 @@ fn inspector_updates_for(core: &mut Runtime, target: Target) -> Result<Inspector
 }
 
 impl App {
+    // The workspace can replace just its shell VM during an input turn.
+    // Debugger, evaluation and inspector must follow that VM without
+    // advancing the host generation or disturbing mounted providers.
+    fn bind_target(&mut self, target: Target) -> Result<(), String> {
+        if self.target != target {
+            self.target = target;
+            if let Some(holder) = &self.debug_ctrl {
+                let mut current = holder.lock();
+                *current = None;
+                *current = Some(self.core.debug_control(target)?);
+            }
+        }
+        Ok(())
+    }
+
     fn scene(&self) -> Result<&Scene, String> {
         match &self.workspace {
             Some(app) => Ok(app.scene()),
@@ -227,12 +242,8 @@ impl App {
             RuntimeBundle::App(bundle) if self.workspace.is_none() => {
                 // Runtime::reload owns the entire single-instance replacement.
                 authorize()?;
-                self.target = self
-                    .core
-                    .reload(self.target, bundle, &[])?;
-                if let Some(ref holder) = self.debug_ctrl {
-                    *holder.lock() = self.core.debug_control(self.target).ok();
-                }
+                let target = self.core.reload(self.target, bundle, &[])?;
+                self.bind_target(target)?;
                 self.generation = generation;
                 self.publish(None)?;
                 Ok(self.scene()?.revision())
@@ -255,15 +266,12 @@ impl App {
                     authorize()?;
                     Ok(updates)
                 })?;
-                self.target = ws.shell();
-                if let Some(ref holder) = self.debug_ctrl {
-                    *holder.lock() = self.core.debug_control(self.target).ok();
-                }
-                self.generation = generation;
-                let rev = ws.scene().revision();
+                let target = ws.shell();
                 let scene_clone = ws.scene().clone();
+                self.bind_target(target)?;
+                self.generation = generation;
                 self.publish_scene(&scene_clone, updates, None);
-                Ok(rev)
+                Ok(scene_clone.revision())
             }
             _ => Err("reload cannot replace the host role".into()),
         }
@@ -282,7 +290,11 @@ impl App {
                     Err("stale input generation".into())
                 } else {
                     let result = match &mut self.workspace {
-                        Some(workspace) => workspace.dispatch(&mut self.core, &events),
+                        Some(workspace) => {
+                            let result = workspace.dispatch(&mut self.core, &events);
+                            let target = workspace.shell();
+                            self.bind_target(target).and(result)
+                        }
                         None => self.core.dispatch(self.target, &events),
                     };
                     let result = result.and_then(|_| self.publish(Some(started)));

@@ -1227,7 +1227,6 @@ impl Workspace {
                 {
                     return Err(format!("skin '{want_app}' failed surface contract probe"));
                 }
-                self.core.close(&self.active_shell_app);
                 let cand_sub = activate_core_app(
                     &mut self.core,
                     want_app,
@@ -1245,21 +1244,23 @@ impl Workspace {
             match cand_probe {
                 Ok((cand_sub, home_mount)) => {
                     let old_target = std::mem::replace(&mut self.targets[SHELL], cand_target);
-                    let _ = runtime.close(old_target);
+                    // Keep the old mount routable until the new preference has
+                    // been durably written and the replacement has mounted.
+                    self.core.close(&self.active_shell_app);
                     self.subjects[SHELL] = cand_sub;
                     self.mounts[SHELL] = home_mount;
                     self.active_shell_app = want_app.to_string();
                     self.status = format!("Skin · {}", next_skin.as_str());
-                    Ok(())
+                    runtime.close(old_target)
                 }
                 Err(err) => {
-                    let _ = runtime.close(cand_target);
+                    self.core.close(want_app);
+                    runtime.close(cand_target)?;
                     Err(err)
                 }
             }
         } else {
             let shell_sub = self.subjects[SHELL].clone();
-            let home_mount = self.mounts[SHELL];
             let home_scene = runtime.scene(self.targets[SHELL])?.clone();
             self.core.presentation().switch_skin(
                 &shell_sub,
@@ -1279,7 +1280,6 @@ impl Workspace {
                 .presentation()
                 .mount_home(&shell_sub, home_scene)?;
             self.mounts[SHELL] = next_home;
-            let _ = home_mount;
             self.status = format!("Skin · {}", next_skin.as_str());
             Ok(())
         }

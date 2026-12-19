@@ -316,7 +316,27 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
         articles,
     }
     .with_skin("shell-deck", test_skin_bundle("shell-deck", true));
-    let mut deck = Workspace::start(&mut core, deck_sources, root_deck)?;
+    let mut deck = Workspace::start(&mut core, deck_sources, root_deck.clone())?;
+    let standard_shell = deck.shell();
+    let providers = deck.targets[1..].to_vec();
+
+    // A valid candidate whose preference cannot commit must leave every
+    // existing mount operational. A directory is unwritable as a normal file
+    // even when this test runs as a privileged user.
+    let preference = root_deck.join("presentation/shell.json");
+    fs::remove_file(&preference).unwrap();
+    fs::create_dir(&preference).unwrap();
+    send(
+        &mut deck,
+        &mut core,
+        SHELL,
+        json!({"action": "switch_skin", "skin": "deck"}),
+    )
+    .expect_err("a failed preference write must reject the switch");
+    assert_eq!(deck.shell(), standard_shell);
+    assert_eq!(deck.skin(), Skin::columns());
+    send(&mut deck, &mut core, SHELL, json!({"action":"reader"}))?;
+    fs::remove_dir(&preference).unwrap();
 
     send(
         &mut deck,
@@ -325,6 +345,8 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
         json!({"action": "switch_skin", "skin": "deck"}),
     )?;
     assert_eq!(deck.skin(), cavetto_core::presentation::Skin::deck());
+    assert!(core.scene(standard_shell).is_err());
+    assert_eq!(deck.targets[1..], providers);
     assert!(deck.scene().find_by_public_id("app-surface").is_some());
     assert!(deck.scene().find_by_public_id("aux-surface").is_some());
 
@@ -383,6 +405,26 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     assert!(deck.scene().find_by_public_id(APPS[FILES]).is_some());
     assert!(deck.scene().find_by_public_id(APPS[BOARD]).is_some());
     assert!(deck.scene().find_by_public_id(APPS[READER]).is_none());
+
+    // A normal return also replaces only the shell. The pending Files
+    // confirmation remains bound to the same generation.
+    let previous_deck = deck.shell();
+    send(
+        &mut deck,
+        &mut core,
+        SHELL,
+        json!({"action": "switch_skin", "skin": "columns"}),
+    )?;
+    assert!(core.scene(previous_deck).is_err());
+    assert_eq!(deck.targets[1..], providers);
+    assert!(deck.picker.is_some());
+    assert!(deck.scene().find_by_public_id("aux-surface").is_none());
+    send(
+        &mut deck,
+        &mut core,
+        SHELL,
+        json!({"action": "switch_skin", "skin": "deck"}),
+    )?;
 
     // Recover resets Skin back to default Columns layout and drops aux-surface companion.
     deck.recover_shell(&mut core)?;
