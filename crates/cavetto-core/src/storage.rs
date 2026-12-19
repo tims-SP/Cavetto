@@ -25,7 +25,7 @@ pub const HOST_DIRECTORY_SYNC_SUPPORTED: bool = false;
 pub const HOST_DIRECTORY_SYNC_NOTE: &str =
     "UNSUPPORTED_CAPABILITY: host-directory sync is deferred to avoid duplicate copies and stale references";
 
-const MAX_HOME_FILE_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_HOME_FILE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_HOME_ENTRIES: usize = 4096;
 const MAX_HOME_DEPTH: usize = 6;
 
@@ -142,6 +142,9 @@ impl StorageSpaces {
 }
 
 fn create_private_dir(dir: &Path) -> Result<(), String> {
+    if crate::install::private_dir(dir).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -154,6 +157,9 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
     #[cfg(not(unix))]
     {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    if !crate::install::private_dir(dir).map_err(|e| e.to_string())? {
+        return Err("storage directory unavailable".into());
     }
     Ok(())
 }
@@ -391,7 +397,7 @@ fn visit_home_files(
     home_root: &Path,
     mut visit: impl FnMut(&Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    if !home_root.try_exists().map_err(|e| e.to_string())? {
+    if !crate::install::private_dir(home_root).map_err(|e| e.to_string())? {
         return Ok(());
     }
     let canonical_root = home_root.canonicalize().map_err(|e| e.to_string())?;
@@ -449,50 +455,149 @@ pub fn list_home_entries(home_root: &Path) -> Result<Vec<HomeEntry>, String> {
     Ok(entries)
 }
 
+/// Prepared data is invisible to normal Home enumeration. Dropping this
+/// resource (cancellation, stale owner or failed publication) removes it.
+pub(crate) struct PreparedHomeFile {
+    file: NamedTempFile,
+    entry: HomeEntry,
+    parent: PathBuf,
+    target: PathBuf,
+    #[cfg(target_os = "linux")]
+    directory: File,
+}
+
+impl PreparedHomeFile {
+    pub(crate) fn publish(self) -> Result<HomeEntry, String> {
+        // Recheck both the directory and staging inode. The original name
+        // must still resolve to the directory in which the copy was made.
+        if !self
+            .parent
+            .canonicalize()
+            .is_ok_and(|root| root == self.parent)
+        {
+            return Err("Cavetto Home destination changed".into());
+        }
+        #[cfg(target_os = "linux")]
+        if !directory_anchor(&self.directory)
+            .canonicalize()
+            .is_ok_and(|p| p == self.parent)
+        {
+            return Err("Cavetto Home destination changed".into());
+        }
+        self.file
+            .reopen()
+            .map_err(|_| "Cavetto Home staging file changed")?;
+        self.file.persist_noclobber(&self.target).map_err(|err| {
+            if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!(
+                    "conflict: '{}' already exists in Cavetto Home",
+                    self.entry.relative_path
+                )
+            } else {
+                format!("persist Cavetto Home file: {err}")
+            }
+        })?;
+        #[cfg(target_os = "linux")]
+        self.directory.sync_all().map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
+        sync_dir(&self.parent).map_err(|e| e.to_string())?;
+        Ok(self.entry)
+    }
+}
+
+// Anchor both staging and rename to one open directory. A concurrent
+// replacement of Imports/ cannot redirect the publication into a symlink.
+#[cfg(target_os = "linux")]
+fn directory_anchor(directory: &File) -> PathBuf {
+    use std::os::fd::AsRawFd;
+    PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+}
+
+pub(crate) fn prepare_home_file(
+    home_root: &Path,
+    relative_path: &str,
+    bytes: &[u8],
+) -> Result<PreparedHomeFile, String> {
+    if bytes.len() > MAX_HOME_FILE_BYTES {
+        return Err("Cavetto Home file exceeds 32 MiB limit".into());
+    }
+    let relative = validate_relative_home_path(relative_path)?;
+    create_private_dir(home_root)?;
+    let mut parent = home_root.canonicalize().map_err(|e| e.to_string())?;
+    for segment in relative.parent().ok_or("missing parent directory")? {
+        parent.push(segment);
+        create_private_dir(&parent)?;
+    }
+    if !parent.canonicalize().is_ok_and(|root| root == parent) {
+        return Err("Cavetto Home target escapes root".into());
+    }
+
+    #[cfg(target_os = "linux")]
+    let directory = File::open(&parent).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    let anchor = {
+        let anchor = directory_anchor(&directory);
+        if !anchor.canonicalize().is_ok_and(|p| p == parent) {
+            return Err("Cavetto Home destination changed".into());
+        }
+        anchor
+    };
+    #[cfg(not(target_os = "linux"))]
+    let anchor = parent.clone();
+    let target = anchor.join(relative.file_name().ok_or("invalid Home destination")?);
+    match target.symlink_metadata() {
+        Ok(_) => {
+            return Err(format!(
+                "conflict: '{}' already exists in Cavetto Home",
+                relative.display()
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut file = NamedTempFile::new_in(&anchor).map_err(|e| e.to_string())?;
+    file.write_all(bytes)
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    let mut check = Sha256::new();
+    let staging = file.reopen().map_err(|e| e.to_string())?;
+    let count = std::io::copy(&mut staging.take(bytes.len() as u64 + 1), &mut check)
+        .map_err(|e| e.to_string())?;
+    let sha256 = sha256_hex(bytes);
+    if count != bytes.len() as u64 || format!("{:x}", check.finalize()) != sha256 {
+        return Err("Cavetto Home staging verification failed".into());
+    }
+    Ok(PreparedHomeFile {
+        file,
+        entry: HomeEntry {
+            relative_path: relative.to_string_lossy().replace('\\', "/"),
+            bytes: count,
+            sha256,
+        },
+        target,
+        parent,
+        #[cfg(target_os = "linux")]
+        directory,
+    })
+}
+
 pub fn write_home_file(
     home_root: &Path,
     relative_path: &str,
     bytes: &[u8],
 ) -> Result<HomeEntry, String> {
-    if bytes.len() > MAX_HOME_FILE_BYTES {
-        return Err("Cavetto Home file exceeds 32 MiB limit".into());
-    }
-    create_private_dir(home_root)?;
-    let rel = validate_relative_home_path(relative_path)?;
-    let target = home_root.join(&rel);
-    let parent = target.parent().ok_or("missing parent directory")?;
-    create_private_dir(parent)?;
-    let canonical_root = home_root.canonicalize().map_err(|e| e.to_string())?;
-    let canonical_parent = parent.canonicalize().map_err(|e| e.to_string())?;
-    if !canonical_parent.starts_with(&canonical_root) {
-        return Err("Cavetto Home target escapes root".into());
-    }
-    if target.try_exists().map_err(|e| e.to_string())? {
-        return Err(format!(
-            "conflict: '{}' already exists in Cavetto Home",
-            rel.to_string_lossy()
-        ));
-    }
-    let mut tmp = NamedTempFile::new_in(&canonical_parent).map_err(|e| e.to_string())?;
-    tmp.write_all(bytes)
-        .and_then(|_| tmp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    tmp.persist_noclobber(&target)
-        .map_err(|e| format!("persist Cavetto Home file: {e}"))?;
-    sync_dir(&canonical_parent).map_err(|e| e.to_string())?;
-    Ok(HomeEntry {
-        relative_path: rel.to_string_lossy().replace('\\', "/"),
-        bytes: bytes.len() as u64,
-        sha256: sha256_hex(bytes),
-    })
+    prepare_home_file(home_root, relative_path, bytes)?.publish()
 }
 
 pub fn read_home_file(home_root: &Path, relative_path: &str) -> Result<Vec<u8>, String> {
     let rel = validate_relative_home_path(relative_path)?;
-    let target = home_root.join(&rel);
+    if !crate::install::private_dir(home_root).map_err(|e| e.to_string())? {
+        return Err("Cavetto Home unavailable".into());
+    }
     let canonical_root = home_root.canonicalize().map_err(|e| e.to_string())?;
+    let target = canonical_root.join(&rel);
     let canonical = target.canonicalize().map_err(|e| e.to_string())?;
-    if !canonical.starts_with(&canonical_root) {
+    if canonical != target || !canonical.starts_with(&canonical_root) {
         return Err("Cavetto Home read escapes home root".into());
     }
     let meta = fs::symlink_metadata(&canonical).map_err(|e| e.to_string())?;
@@ -595,6 +700,55 @@ fn read_bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod summary_tests {
     use super::*;
+
+    #[test]
+    fn staging_does_not_publish_on_cancel_or_replace_a_late_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let file = "Imports/你好.txt";
+        let staged = prepare_home_file(root.path(), file, b"first").unwrap();
+        assert!(list_home_entries(root.path()).unwrap().is_empty());
+        drop(staged);
+        assert_eq!(
+            fs::read_dir(root.path().join("Imports")).unwrap().count(),
+            0
+        );
+        let staged = prepare_home_file(root.path(), file, b"second").unwrap();
+        let entry = write_home_file(root.path(), file, b"existing").unwrap();
+        assert_eq!(entry.relative_path, file);
+        assert_eq!(entry.sha256, sha256_hex(b"existing"));
+        assert!(staged.publish().unwrap_err().contains("conflict"));
+        assert_eq!(read_home_file(root.path(), file).unwrap(), b"existing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn home_layout_and_publication_refuse_redirected_directories() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = tmp.path().join("outside");
+        fs::create_dir(&outer).unwrap();
+        for private in ["system", "sandboxes", "home"] {
+            let spaces = StorageSpaces::unified(tmp.path());
+            let path = tmp.path().join(private);
+            if path.is_dir() {
+                fs::rename(&path, tmp.path().join(format!("{private}-prior"))).unwrap();
+            }
+            symlink(&outer, &path).unwrap();
+            assert!(spaces.ensure_layout().is_err());
+            fs::remove_file(path).unwrap();
+            assert_eq!(fs::read_dir(&outer).unwrap().count(), 0);
+        }
+        let home = tmp.path().join("home");
+        let file = "Imports/cover.png";
+        let staged = prepare_home_file(&home, file, b"private cover").unwrap();
+        fs::rename(home.join("Imports"), home.join("previous")).unwrap();
+        symlink(&outer, home.join("Imports")).unwrap();
+        assert!(staged.publish().is_err());
+        assert!(write_home_file(&home, file, b"other").is_err());
+        assert!(write_home_file(&home, "Imports/nested/name", b"no").is_err());
+        assert_eq!(fs::read_dir(&outer).unwrap().count(), 0);
+        assert!(list_home_entries(&home).unwrap().is_empty());
+    }
 
     #[test]
     fn summary_counts_large_media_without_disclosing_paths_or_weakening_export_limits() {
