@@ -10,7 +10,7 @@ mod overlay;
 mod tests;
 
 pub(crate) use fields::{field, type_text};
-pub(crate) use overlay::overlay;
+pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{parse_focus_props, NodeCategory};

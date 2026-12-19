@@ -60,7 +60,7 @@ pub(super) fn render(view: &RuneView) -> El {
             root = root.child(child);
         }
     }
-    root
+    input::overlay_root(root)
 }
 
 pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usize) -> Option<El> {
@@ -154,11 +154,12 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
             el.clip_rounded(visual.radius.unwrap_or(0.))
         };
     }
-    if let Some(spec) = overlay {
+    el = pointer(view, node, el, category);
+    el = input::interactive(view, node, el);
+    if let (NodeCategory::OverlayScope, Some(spec)) = (category, overlay) {
         el = input::overlay(view, node, el, &spec);
     }
-    el = pointer(view, node, el, category);
-    Some(input::interactive(view, node, el))
+    Some(el)
 }
 
 fn apply_layout(mut el: El, l: &LayoutProps) -> El {
