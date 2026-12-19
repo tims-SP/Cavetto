@@ -266,6 +266,8 @@ let needSceneReset = false;
 let dirtyBrowserReports = false;
 let latestFrameSeq = 0;
 let latestPaintedRev = 0;
+let latestFrameAt = 0;
+const frameWaiters = new Set();
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
@@ -536,6 +538,39 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   }
 };
 
+// Reading complete render statistics may also sample GPU memory. Only do it
+// when the developer opens the panel, outside Rune's frame callback.
+let renderInfoQueued = false;
+function updateRenderInfo() {
+  const panel = document.getElementById("cavetto-hud-panel");
+  if (renderInfoQueued || !panel?.classList.contains("open")) return;
+  renderInfoQueued = true;
+  queueMicrotask(() => {
+    renderInfoQueued = false;
+    const note = document.getElementById("cavetto-hud-render-info");
+    if (!note || !panel.classList.contains("open")) return;
+    const messages = [];
+    if (activeRenderer() === "cpu") {
+      if (latestBrowserReports.gpuFallback) messages.push("WebGPU is unavailable. This preview uses the CPU.");
+      try {
+        const stats = JSON.parse(cavetto_web_render_stats());
+        const path = stats.render_path;
+        if (stats.drawn_frames === latestFrameSeq && stats.revision === latestPaintedRev && path?.renderer === "cpu") {
+          const blur = path.omitted_content_blurs;
+          const transforms = path.adapted_transforms;
+          if (blur > 0) messages.push(`Content blur was skipped on ${blur} ${blur === 1 ? "layer" : "layers"}.`);
+          if (transforms > 0) messages.push(`The CPU adapted ${transforms} ${transforms === 1 ? "transform" : "transforms"}.`);
+        }
+      } catch {
+        messages.push("Frame details are unavailable.");
+      }
+    }
+    const text = messages.join(" ");
+    if (note.textContent !== text) note.textContent = text;
+    note.hidden = !text;
+  });
+}
+
 function updatePreviewHud(snapOverride = null) {
   try {
     const snap = snapOverride || frameSnapshot();
@@ -543,8 +578,12 @@ function updatePreviewHud(snapOverride = null) {
     const frame = snap.frameSeq ?? latestFrameSeq;
     const gen = window.__CAVETTO_PREVIEW_GEN__ || "gen-1";
     const statusTag = allHostErrors.length > 0 ? "ERROR" : latestActivePause ? "PAUSED" : bridgeEngine;
-    const summaryEl = document.getElementById("cavetto-hud-summary");
-    if (summaryEl) summaryEl.textContent = `Cavetto Web Preview · ${statusTag} · ${gen} · rev ${rev} · f${frame}`;
+    const pathEl = document.getElementById("cavetto-hud-path");
+    const detailsEl = document.getElementById("cavetto-hud-details");
+    const renderer = activeRenderer();
+    const path = renderer === "cpu" ? " · CPU" : renderer === "webgpu" ? " · WebGPU" : "";
+    if (pathEl && pathEl.textContent !== path) pathEl.textContent = path;
+    if (detailsEl) detailsEl.textContent = ` · ${statusTag} · ${gen} · rev ${rev} · f${frame}`;
     const dotEl = document.getElementById("cavetto-hud-dot");
     if (dotEl) {
       dotEl.classList.toggle("paused", Boolean(latestActivePause));
@@ -553,8 +592,8 @@ function updatePreviewHud(snapOverride = null) {
     const genEl = document.getElementById("cavetto-hud-gen");
     if (genEl) genEl.textContent = gen;
     const rendererEl = document.getElementById("cavetto-hud-renderer");
-    const renderer = activeRenderer();
     if (rendererEl) rendererEl.textContent = renderer ? (renderer === "cpu" ? "Rune · CPU" : "Rune · WebGPU") : "Waiting for frame";
+    updateRenderInfo();
     const revEl = document.getElementById("cavetto-hud-rev");
     if (revEl) revEl.textContent = String(rev);
     const frameEl = document.getElementById("cavetto-hud-frame");
@@ -922,6 +961,7 @@ function initPreviewHud() {
       const visible = panel.classList.toggle("open");
       pill.setAttribute("aria-expanded", String(visible));
       if (visible && inspectorOpen) inspBtn?.click();
+      if (visible) updateRenderInfo();
     });
   }
   if (inspBtn && drawer) {
@@ -1115,6 +1155,12 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
+  latestFrameAt = performance.now();
+  // Leave Rune's draw callback before reading its snapshot. Resolve in the
+  // same event-loop turn, ahead of background throttling and slow timers.
+  if (frameWaiters.size) queueMicrotask(() => {
+    for (const inspect of frameWaiters) inspect();
+  });
   // Cold-start frame timing: performance.now() is measured from navigationStart,
   // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
   if (latestBrowserReports.firstFrameMs == null && visible && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
@@ -1412,20 +1458,48 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   return report;
 }
 
-async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0) {
+function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation) {
   const deadline = performance.now() + timeoutMs;
-  let observed = minFrameSeq;
-  while (performance.now() < deadline) {
-    if (latestFrameSeq > observed && latestPaintedRev >= minRev) {
-      observed = latestFrameSeq;
-      const snap = frameSnapshot();
-      const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
-      if (snap.frameSeq > minFrameSeq && snap.sceneRevision >= minRev && hasBounds) return snap;
+  return new Promise((resolve, reject) => {
+    let reason = "no new frame";
+    function inspect() {
+      if (latestFrameSeq <= minFrameSeq) return;
+      if (latestPaintedRev < minRev) {
+        reason = "older revision";
+        return;
+      }
+      if (latestFrameAt > deadline) {
+        reason = "frame late by " + Math.ceil(latestFrameAt - deadline) + "ms";
+        return;
+      }
+      try {
+        const snap = frameSnapshot();
+        if (generation != null && snap.generation !== generation) throw Error("Stale Web render generation");
+        if (snap.frameSeq <= minFrameSeq || snap.sceneRevision < minRev) {
+          reason = "older snapshot";
+          return;
+        }
+        if (requireBounds && (!snap.boundsByNode || !Object.keys(snap.boundsByNode).length)) {
+          reason = "missing current bounds";
+          return;
+        }
+        resolve(snap);
+      } catch (error) {
+        reject(error);
+      }
+      clearTimeout(timer);
+      frameWaiters.delete(inspect);
     }
-    // A background tab can suspend animation callbacks entirely.
-    await sleep(16);
-  }
-  throw Error("Timed out waiting for Rune to paint revision " + minRev);
+    const timer = setTimeout(() => {
+      frameWaiters.delete(inspect);
+      reject(Error("Timed out waiting for Rune to paint revision " + minRev +
+        " (" + reason + ", budget " + timeoutMs + "ms, last painted " + latestPaintedRev +
+        ", frame " + latestFrameSeq + ", previous " + minFrameSeq + ")"));
+    }, timeoutMs);
+    frameWaiters.add(inspect);
+    // The draw can precede the Worker response that supplies its revision.
+    inspect();
+  });
 }
 
 // Check once before generating DOM events and again on the serialized VM
@@ -1714,7 +1788,7 @@ async function handleBridgeCommand(cmd) {
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
       }
-      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000, reloadRes.proof.revision);
+      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000, reloadRes.proof.revision, payload?.generation);
       await pushTelemetryNow();
       updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
@@ -1996,6 +2070,7 @@ async function main() {
   latestBrowserReports.db5Probe = storage.probe;
   document.addEventListener("runegpufallback", ({detail}) => {
     latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
+    updateRenderInfo();
     dirtyBrowserReports = true;
     flushTelemetrySoon();
   });

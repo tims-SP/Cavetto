@@ -142,6 +142,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  @media (max-width: 640px) {
+    #cavetto-hud-details { display: none; }
+  }
+  @media (max-width: 380px) {
+    #cavetto-hud-brand { display: none; }
+  }
   #cavetto-hud-bar button:hover, #cavetto-hud-bar button[aria-expanded=true] {
     background: #28282C;
     border-color: #E0E0E4;
@@ -184,6 +190,14 @@
   }
   #cavetto-hud-panel.open {
     display: block;
+  }
+  #cavetto-hud-render-info {
+    margin: 4px 0 9px;
+    padding: 7px 9px;
+    border-left: 2px solid #adaeb5;
+    font: 12px/1.45 system-ui, sans-serif;
+    background: #141416;
+    color: #e0e0e4;
   }
   .cavetto-hud-row {
     display: flex;
@@ -334,7 +348,7 @@
   <div id="cavetto-hud-bar">
     <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD" aria-expanded="false" aria-controls="cavetto-hud-panel">
       <span id="cavetto-hud-dot"></span>
-      <span id="cavetto-hud-summary">Cavetto Web Preview · init</span>
+      <span id="cavetto-hud-summary"><span id="cavetto-hud-brand">Cavetto Web </span>Preview<span id="cavetto-hud-path"></span><span id="cavetto-hud-details"> · init</span></span>
     </button>
     <button id="cavetto-hud-inspector-btn" type="button" title="Toggle Read-Only Cavetto Preview Inspector" aria-expanded="false" aria-controls="cavetto-inspector-drawer">Inspector</button>
   </div>
@@ -347,6 +361,7 @@
     </div>
     <div class="cavetto-hud-row"><label>Engine</label><span id="cavetto-hud-engine" class="cavetto-hud-val">spidermonkey-worker</span></div>
     <div class="cavetto-hud-row"><label>Renderer</label><span id="cavetto-hud-renderer" class="cavetto-hud-val">Waiting for frame</span></div>
+    <p id="cavetto-hud-render-info" role="status" hidden></p>
     <div class="cavetto-hud-row"><label>Generation</label><span id="cavetto-hud-gen" class="cavetto-hud-val">gen-1</span></div>
     <div class="cavetto-hud-row"><label>Scene Rev</label><span id="cavetto-hud-rev" class="cavetto-hud-val">0</span></div>
     <div class="cavetto-hud-row"><label>Frame Seq</label><span id="cavetto-hud-frame" class="cavetto-hud-val">0</span></div>
