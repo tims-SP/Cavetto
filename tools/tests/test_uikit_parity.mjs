@@ -3,22 +3,28 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { build } from "esbuild";
 
 const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
 assert.equal(registry.components.length, 81, "registry must track all 81 components");
 
-// 1. Verify Solid UI Kit exports all 81 components.
-const exportChecks = [
-  ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx", "packages/ui-kit/solid/companions.jsx", "packages/ui-kit/solid/motion.jsx"],
-];
-
-for (const [fw, ...files] of exportChecks) {
-  const combined = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
-  for (const comp of registry.components) {
-    const re = new RegExp(`export\\s+(?:function|const|\\{[^}]*default\\s+as\\s+${comp.name}\\b)`);
-    const namedRe = new RegExp(`export\\s+(?:function|const)\\s+${comp.name}\\b|as\\s+${comp.name}\\s*\\}`);
-    assert.ok(re.test(combined) || namedRe.test(combined), `${fw} UI Kit missing export '${comp.name}'`);
-  }
+// Resolve re-exports and missing bindings through the same linker as the app.
+// JSX stays untransformed here. Rendering is checked by the bundled test below.
+const names = registry.components.map(({name}) => name).sort();
+assert.equal(new Set(names).size, names.length, "duplicate component in registry");
+for (const entry of ["packages/ui-kit/solid/index.js", "packages/ui-kit/solid/index.jsx"]) {
+  const result = await build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    jsx: "preserve",
+    format: "esm",
+    platform: "neutral",
+    conditions: ["browser", "module"],
+    metafile: true,
+  });
+  const [output] = Object.values(result.metafile.outputs);
+  assert.deepEqual(output.exports.sort(), names, entry + " disagrees with the UI Kit registry");
 }
 console.log("UI_KIT_EXPORTS_81_SOLID_OK");
 
@@ -55,8 +61,8 @@ async function runDemoConformance(bundlePath, label) {
   vm.runInContext(code, ctx, { filename: bundlePath });
 
   const settle = async () => {
-    await new Promise((r) => setTimeout(r, 10));
-    await ctx.__cavettoTick?.();
+    await Promise.resolve();
+    await ctx.__cavettoTick();
   };
   await settle();
 

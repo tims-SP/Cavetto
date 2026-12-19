@@ -104,6 +104,18 @@ export declare class CavettoTestSdkClient {
   inspectExpand(handleId: string): Promise<RuntimeResponse>;
   grantCapability(capabilityId: string, scope?: Record<string, unknown>): Promise<RuntimeResponse>;
   runMatchedBenchmark(steps?: number): Promise<RuntimeResponse<MatchedBenchResult>>;
+  clockSetMode(mode?: string): Promise<RuntimeResponse>;
+  clockReset(startUs?: number, mode?: string): Promise<RuntimeResponse>;
+  clockAdvance(deltaMs?: number): Promise<RuntimeResponse>;
+  clockStepFrame(dtMs?: number | null): Promise<RuntimeResponse>;
+  motionSnapshot(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
+  motionGraph(): Promise<RuntimeResponse>;
+  motionTrace(limit?: number): Promise<RuntimeResponse>;
+  motionEvaluate(spec: Record<string, unknown>): Promise<RuntimeResponse>;
+  motionReport(spec: Record<string, unknown>): Promise<RuntimeResponse>;
+  uiTrajectory(steps: unknown[]): Promise<RuntimeResponse>;
+  renderStats(): Promise<RuntimeResponse>;
+  setRenderBlurOverride(algorithm: "auto" | "gaussian" | "dual_kawase"): Promise<RuntimeResponse>;
   sessionCapabilities(): Promise<RuntimeResponse>;
   stateList(): Promise<RuntimeResponse>;
   stateRead(providerId: string): Promise<RuntimeResponse>;
