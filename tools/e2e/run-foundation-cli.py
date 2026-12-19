@@ -635,12 +635,16 @@ def verify(args, env, root, browser=None, *, driver=None):
                 rpc_usage = cli("storage", "usage")
                 assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
                 assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
-                cleanup_btn = query("storage-cleanup-caches")
-                if cleanup_btn and cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
+                cleanup_btn = node("storage-cleanup-caches")
+                if cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
                     click("storage-cleanup-caches")
+                    status = node("shell-status")["name"]
+                    assert status.startswith("Cleaned ") and "Home preserved" in status, status
+                    cache_cleanup = "ui"
                 else:
                     cleaned = cli("storage", "cleanup", "--scope", "all_caches")
                     assert cleaned["cavetto_home_untouched"] is True, cleaned
+                    cache_cleanup = "cli"
                 sync_proc = subprocess.run(
                     [args.cli, "--ready-file", ready, "storage", "sync-status"],
                     text=True, capture_output=True, timeout=15, env=env,
@@ -664,6 +668,8 @@ def verify(args, env, root, browser=None, *, driver=None):
               "restarted": True, "reload": True, "cancelled": True, "conflict_preserved": True}
     report.update(captures=snapshots, cli_act_round_trip_ms=input_times, physical_present_ms=None,
                   reader_pixels=ink)
+    if not device and not browser:
+        report["cache_cleanup"] = cache_cleanup
     if task_watch:
         report["task_watch"] = task_watch
     if navigation:
