@@ -18,11 +18,12 @@
 - **生命周期**。宿主通过 [RuntimeServices::open](../../crates/cavetto-runtime/src/lib.rs::RuntimeServices::open) 建立证据库、权限、网络与检查服务，再由 [CavettoRuntime::bind](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::bind) 连接真实 HostDriver。应用 Core 继续管理应用身份、业务资源与生命周期。进程内操作无需 RPC 端口。
 - **工具接入**。原生和 Web Bridge 按需[挂接控制服务](../../crates/cavetto-dev-host/src/control.rs::ControlOptions::bind)。传输层校验凭据，运行时裁决角色、租约和代次。断开控制服务不重建应用，也不重置租约。仅接入时发布 `rpc_url` 与 `mcp_url`。Web 的 `preview_url` 用于选择会话，控制凭据仅发往控制端点。
 - **预览输入 ≠ Agent 控制**：地址栏/文件导入仅用于构造 Preview Target，DevTools 不变成文件管理器、通用 Shell 或任意外站浏览器。
-- **真实路径不可替代**：`ui.act` / 输入验证必须经真实 [GPUI](gpui-backend.md) 命中与窗口事件路径；绝不把直接调 JS 回调或直改 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 当作真实 GUI 交互证明。
+- **宿主输入**。用 `host.input` 驱动真实 [Rune](rune-backend.md) 命中与窗口事件，按[输入证据规范](evidence-replay-and-testing.md)核对操作回执。直接调用 JS 或改变 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 只验证应用逻辑。
+- **实测身份**。`session.status` 的 `data.target`、`debug.targets.list` 的每个目标、CLI `engine` 的 `data` 分开报告 `backend` 与 `execution_mode`。Rune 使用 `rune`。原生窗口、原生无窗口和浏览器 Worker 分别报告 `native-window`、`native-headless` 和 `web-wasi-worker`。无窗口测试不能代替窗口验收。标准套件 `cavetto-standard-suite/v2` 从目标读取这两项，命令行期望值只作断言。
 
 ### 1.1 Linux 与 Web Preview 并行开发
 
-在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和浏览器 GPUI 渲染，应用依赖的 WASI Worker 与 GPUI WASM 版本须匹配。
+在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和当前 Rune Web 渲染路径，应用依赖的 WASI Worker 与 Rune WASM 版本须匹配。兼容范围见 [Rune 后端规范](rune-backend.md)。
 
 | 启动位置 | 原生会话文件 | Web 会话文件 |
 | --- | --- | --- |
@@ -34,9 +35,11 @@
 ~~~sh
 cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
 ready=.cavetto/web-runtime-ready.json
+"$cli" --ready-file "$ready" engine --expect spidermonkey
 "$cli" --ready-file "$ready" app status
 "$cli" --ready-file "$ready" source --id save-note
 "$cli" --ready-file "$ready" query --id note-status
+"$cli" --ready-file "$ready" trace --event host.input.dispatched --limit 10
 ~~~
 
 - **重载与观察**。预览页的 Reload、文件监听器与 CLI 经同一 Runtime 协议申请控制租约并执行整包重载。另一控制者占用租约时，先查看 `status`，等待租约到期再试。独立工程的 `app reload` 从磁盘读取构建。用 `app update-reload --source-file dist/app.debug.js` 提交时，源码必须与所选项目已经校验的构建一致。宿主验证身份、声明、源码摘要和映射，Worker 的候选 Scene 通过宿主预检后才能替换当前 VM。编译失败或预检失败时保留原代次。新代次从已保存的数据恢复，内存中的未保存编辑会丢失。Web Preview 支持 CLI 源码映射查询，暂不提供 SpiderMonkey 作用域断点。
