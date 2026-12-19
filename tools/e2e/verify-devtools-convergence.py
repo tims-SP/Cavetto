@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Debug-first Tier 1-4 DevTools convergence verification against a live cavetto-dev-host.
 
-Exercises the real GPUI + SpiderMonkey debug host (`dist/settings-solid.debug.js`) and `cavetto-dev` CLI
-across observation, node inspection, inverse hit-testing, offscreen + annotated GPUI capture,
+Exercises the real Rune + SpiderMonkey debug host (`dist/settings-solid.debug.js`) and `cavetto-dev` CLI
+across observation, node inspection, inverse hit-testing, offscreen + annotated Rune capture,
 per-OS golden diff verification, perf snapshot (`T4` strictly null), debug `dev eval`, flight recorder,
 diagnostics, budgets, and 6-platform matrix reporting.
 """
@@ -122,9 +122,7 @@ def main() -> int:
 
     env = control_env()
     xvfb_proc = None
-    if platform.system() == "Darwin":
-        env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")
-    elif platform.system() == "Linux" and not env.get("DISPLAY"):
+    if platform.system() == "Linux" and not env.get("DISPLAY"):
         disp = f":{95 + (os.getpid() % 20)}"
         xvfb_proc = subprocess.Popen(
             ["Xvfb", disp, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
@@ -182,7 +180,7 @@ def main() -> int:
             assert_t4_null(st_data.get("telemetry", {}), "status.telemetry")
             steps.append("status")
 
-            # Wait explicitly for the first GPUI rendered frame & bound consistency.
+            # Wait explicitly for the first Rune rendered frame & bound consistency.
             obs_data: dict = {}
             frame_deadline = time.monotonic() + 15.0
             while time.monotonic() < frame_deadline:

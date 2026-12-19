@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the GPUI example on a fresh Linux Xvfb display with xdotool.
+"""Exercise the Rune example on a fresh Linux Xvfb display with xdotool.
 
 Build first with cargo build -p cavetto-dev-host --example core_desktop.
 Pass a binary path for a non-default Cargo target directory.
@@ -138,4 +138,4 @@ if __name__ == "__main__":
         os.environ.pop("WAYLAND_DISPLAY", None)
         os.environ["XDG_RUNTIME_DIR"] = work
         exercise(executable, Path(work))
-    print("GPUI desktop passed · two launches, scoped input, file contents, conflict and recovery")
+    print("Rune desktop passed · two launches, scoped input, file contents, conflict and recovery")

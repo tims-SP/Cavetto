@@ -9,7 +9,7 @@ def check_preview(image, name):
     red, green, blue = image.convert("RGB").split()
     colors = max(ImageChops.difference(red, channel).getextrema()[1] for channel in (green, blue))
     dim, bright = red.getextrema()
-    assert bright - dim > 100, "Missing or blank GPUI image"
+    assert bright - dim > 100, "Missing or blank Rune image"
     if name == "original":
         assert colors > 120, "Missing color preview"
     elif name == "edited":

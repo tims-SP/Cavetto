@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import secrets
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,16 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def build(work):
-    # The control plane has no GPUI dependency. Keep this test runnable before
-    # .zed-source is staged, using the repository crates and pinned versions.
-    (work / "crates").symlink_to(ROOT / "crates", target_is_directory=True)
-    shutil.copyfile(ROOT / "Cargo.lock", work / "Cargo.lock")
-    (work / "Cargo.toml").write_text("""[workspace]
-resolver = "2"
-members = ["crates/cavetto-dev-cli", "crates/cavetto-dev-mcp"]
-[profile.dev]
-debug = 0
-""")
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target/dev-cli")).resolve()
     flags = subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "mozjs-128"], text=True
@@ -34,8 +23,9 @@ debug = 0
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17",
                     ROOT / "tools/e2e/spidermonkey-worker.cpp", "-o", worker,
                     *shlex.split(flags)], check=True)
-    for args in (["--bin", "cavetto-dev"], ["--example", "spidermonkey"]):
-        subprocess.run(["cargo", "build", "--target-dir", target, *args], cwd=work, check=True)
+    for args in (["-p", "cavetto-dev-cli", "--bin", "cavetto-dev"],
+                 ["-p", "cavetto-dev-mcp", "--example", "spidermonkey"]):
+        subprocess.run(["cargo", "build", "--locked", "--target-dir", target, *args], cwd=ROOT, check=True)
     return target / "debug/cavetto-dev", target / "debug/examples/spidermonkey", worker
 
 

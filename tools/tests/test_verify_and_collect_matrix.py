@@ -3,17 +3,8 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-import importlib.util
-
-ROOT = Path(__file__).resolve().parents[1]
-
-def load_mod(name: str, filename: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / filename)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-vp = load_mod("verify_package", "verify_package.py")
+from tools import verify_package as vp
+from tools.tests.android_fixture import android_library
 
 
 class TestVerifyAndCollectMatrix(unittest.TestCase):
@@ -38,8 +29,8 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
     def test_verify_android_apk_and_aab(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            elf_arm = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0xB7) + b"\x00" * 44
-            elf_x64 = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0x3E) + b"\x00" * 44
+            elf_arm = android_library(183)
+            elf_x64 = android_library(62)
             apk = t / "solid.apk"
             with zipfile.ZipFile(apk, "w") as zf:
                 zf.writestr("lib/x86_64/libcavetto_bench_android.so", elf_x64)
@@ -54,6 +45,19 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
                     zf.writestr(f"base/lib/{abi}/libc++_shared.so", elf)
             res_aab = vp.verify_android_aab(aab, ["arm64-v8a", "x86_64"])
             self.assertEqual(res_aab["abis"], {"arm64-v8a": "aarch64", "x86_64": "x86_64"})
+
+    def test_both_packaged_libraries_require_valid_load_alignment_and_abi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "invalid.apk"
+            for invalid in ("libcavetto_bench_android.so", "libc++_shared.so"):
+                for payload in (android_library(183), android_library(alignment=4096), android_library()[:-1]):
+                    with self.subTest(library=invalid):
+                        with zipfile.ZipFile(apk, "w") as zf:
+                            for name in ("libcavetto_bench_android.so", "libc++_shared.so"):
+                                zf.writestr(f"lib/x86_64/{name}", payload if invalid == name else android_library())
+                        with self.assertRaises(ValueError):
+                            vp.verify_android_apk(apk, "x86_64", "app.cavetto.bench.solid")
+
 
 if __name__ == "__main__":
     unittest.main()

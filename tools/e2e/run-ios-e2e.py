@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Official Zed gpui_ios (v1.30.2) iOS Simulator Thin Launcher -> Unified TS Runtime & Benchmark Suite."""
+"""Cavetto Rune iOS Simulator Thin Launcher -> Unified TS Runtime & Benchmark Suite."""
 
 import argparse
 import json
-import plistlib
 import shutil
 import socket
 import subprocess
@@ -13,6 +12,7 @@ import tempfile
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from ios_bundle import write_plist
 from dev_credentials import control_env, session_token
 
 
@@ -68,19 +68,8 @@ def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str, device: bool 
     app_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe_path, app_dir / "cavetto_dev_host_ios")
 
-    plist_src = Path(".zed-source/crates/gpui_ios/examples/ios/app/Info.plist")
-    with open(plist_src, "rb") as fh:
-        plist_data = plistlib.load(fh)
-    plist_data["CFBundleExecutable"] = "cavetto_dev_host_ios"
-    plist_data["CFBundleIdentifier"] = bundle_id
-    plist_data["CFBundleName"] = "CavettoDevHost"
-    plist_data["CFBundleDisplayName"] = "Cavetto Dev Host"
-    plist_data["MinimumOSVersion"] = "16.0"
-    plist_data["UIDeviceFamily"] = [1, 2]
-    if device:
-        plist_data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
-    with open(app_dir / "Info.plist", "wb") as fh:
-        plistlib.dump(plist_data, fh)
+    write_plist(app_dir, "cavetto_dev_host_ios", bundle_id, "CavettoDevHost", "Cavetto Dev Host",
+                device=device)
 
     subprocess.check_call(["codesign", "--force", "--sign", "-", str(app_dir)])
 
@@ -173,7 +162,7 @@ def run_framework(
             "--mode", "full",
             "--platform", "ios",
             "--arch", "arm64-sim",
-            "--backend", "official-zed-gpui_ios-v1.30.2",
+
             "--steps", str(steps),
             "--replays", str(replays if framework != "uikit" else 0),
             "--smoke-json", json.dumps(smoke_info),

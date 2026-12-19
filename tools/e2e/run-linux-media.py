@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise Linux Foundation media apps with XTEST on an isolated Xvfb desktop.
 
-Run from a workspace containing the Foundation bundles and a native GPUI Host.
+Run from a workspace containing the Foundation bundles and a native Rune Host.
 The CLI locates painted controls. Every application action is a real X11 click.
 """
 import argparse

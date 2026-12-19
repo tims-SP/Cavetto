@@ -7,7 +7,7 @@ suite = import_module("tools.e2e.run-uikit-cli-suite")
 
 
 class ViewportTest(unittest.TestCase):
-    # 1280x768 desktop. GPUI reports logical coordinates even on Retina hosts.
+    # 1280x768 desktop. Rune reports logical coordinates even on Retina hosts.
     viewport = {"x":14, "y":144, "width":1252, "height":580, "scaleFactor":2}
     slider = {"x":224, "y":1080, "width":34, "height":38}
 

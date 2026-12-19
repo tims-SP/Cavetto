@@ -8,6 +8,8 @@ def read_matrix(request, platform, *, destination=None):
     matrix = request("matrix")
     target = matrix["activeTarget"]
     assert target["os"] == platform and target["engine"] == "spidermonkey", target
+    assert target["backend"] == "rune", target
+    assert target["executionMode"] == ("web-wasi-worker" if platform == "web" else "native-window"), target
     assert target["t4_gpu_present_latency_ms"] is None
     rows = matrix["platforms"]
     assert len(rows) == 6 and {r["platform"] for r in rows} == {

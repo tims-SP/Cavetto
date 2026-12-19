@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Official Zed v1.30.2 `gpui_android` KVM Android 35 Thin Launcher -> Unified TS Suite.
+"""Cavetto Rune KVM Android 35 Thin Launcher -> Unified TS Suite.
 
 Verifies on Android 35 AVD (`x86_64` + optional `arm64-v8a` NDK build):
 1. Builds `cavetto-dev-host-android` + APK and installs onto Android AVD via `adb`
-2. Waits for `cavetto_gpui_android: draw ok=true` + window focus
+2. Waits for `CAVETTO_RUNE_FRAME_DRAWN` + window focus
 3. Captures `adb exec-out screencap -p` (`max_stddev > 1.0`)
 4. Executes real OS touch (`adb shell input tap`) Smoke test verifying `sceneRevision` advances
 5. Delegates L4/L5/L6 verification + 20x replay + latency/bench collection to
@@ -24,6 +24,7 @@ import zipfile
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from android_elf import verify_android_library
 from dev_credentials import android_token, control_env
 from foundation_mobile import PACKAGE
 
@@ -51,8 +52,8 @@ def native_library(apk: Path, abi: str) -> str:
     """The Gradle wrappers used for release smoke and adb run-as must use the same Rust library."""
     with zipfile.ZipFile(apk) as archive:
         name = f"lib/{abi}/libcavetto_dev_host_android.so"
-        if archive.namelist().count(name) != 1 or not archive.getinfo(name).file_size:
-            raise ValueError(f"Expected one {abi} Dev Host library in {apk}")
+        verify_android_library(archive, name, abi)
+        verify_android_library(archive, f"lib/{abi}/libc++_shared.so", abi)
         with archive.open(name) as source:
             digest = hashlib.sha256()
             for block in iter(lambda: source.read(1024 * 1024), b""):
@@ -86,14 +87,14 @@ def wait_for_drawing(pid: str) -> None:
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         logs = subprocess.check_output(["adb", "logcat", "-d", f"--pid={pid}"], timeout=10)
-        if b"cavetto_gpui_android: draw ok=true" in logs:
+        if b"CAVETTO_RUNE_FRAME_DRAWN" in logs:
             window = subprocess.check_output(["adb", "shell", "dumpsys", "window"], text=True, timeout=10)
             if any("mCurrentFocus" in line and PACKAGE + "/" in line for line in window.splitlines()):
                 if android_pid() != pid:
                     raise RuntimeError("Dev Host restarted before the screenshot")
                 return
         time.sleep(0.25)
-    raise TimeoutError("No confirmed GPUI draw and focused Android window")
+    raise TimeoutError("No confirmed Rune draw and focused Android window")
 
 
 def release_smoke(framework: str, out_dir: Path, library: str) -> dict:
@@ -194,7 +195,7 @@ def run_framework(
                 bounds = matches[0]["bounds"]
                 break
             time.sleep(0.15)
-        assert bounds is not None, f"Timed out waiting for GPUI Android prepaint bounds on '{tap_target}'"
+        assert bounds is not None, f"Timed out waiting for Rune Android prepaint bounds on '{tap_target}'"
 
         wait_for_drawing(pid)
 
@@ -253,7 +254,7 @@ def run_framework(
                 except Exception:
                     pass
                 time.sleep(0.25)
-            assert comp_frame_idx > 0, "Timed out waiting for Android GPUI compositor frame draw before touch smoke"
+            assert comp_frame_idx > 0, "Timed out waiting for Android Rune compositor frame draw before touch smoke"
             qs = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qs["x"] + 45.0) * scale_x))), str(int(round((qs["y"] + 22.0) * scale_x)))])
             for _ in range(40):
@@ -286,7 +287,7 @@ def run_framework(
             "--mode", "full",
             "--platform", "android",
             "--arch", abi,
-            "--backend", "official-zed-v1.30.2-gpui_android",
+
             "--steps", str(steps),
             "--replays", str(replays if framework != "uikit" else 0),
             "--smoke-json", json.dumps(smoke_info),

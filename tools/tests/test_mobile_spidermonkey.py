@@ -132,7 +132,7 @@ class MobileSessionTest(unittest.TestCase):
     def test_matrix_only_accepts_the_requested_mobile_target(self):
         from tools.e2e.core_matrix import read_matrix
         for platform in ["android", "ios"]:
-            matrix = {"activeTarget":{"os":platform, "engine":"spidermonkey", "arch":"aarch64",
+            matrix = {"activeTarget":{"os":platform, "backend":"rune", "executionMode":"native-window", "engine":"spidermonkey", "arch":"aarch64",
                        "buildProfile":"debug", "framework":"foundation", "freshVmReplay":False,
                        "l0_l4_tiers":{"L2_eval_hooks_fakes":False, "L4_paused_frame_eval":False}, "t4_gpu_present_latency_ms":None},
                       "platforms":[{"platform":os, "active":os == platform, "hostInput":None,

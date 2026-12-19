@@ -30,14 +30,6 @@ def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *a
     return json.loads(out)
 
 
-def default_backend(sys_name: str) -> str:
-    if sys_name == "Darwin":
-        return "zed-v1.30.2-gpui_macos"
-    if sys_name == "Windows":
-        return "zed-v1.30.2-gpui_windows"
-    return "zed-v1.30.2-gpui_linux"
-
-
 def run_single(
     app_bin: str,
     cli_bin: str,
@@ -130,7 +122,7 @@ def run_single(
             "--mode", mode,
             "--platform", plat_id,
             "--arch", arch_id,
-            "--backend", default_backend(sys_name),
+
             "--steps", str(steps),
             "--replays", str(replays if mode == "full" and framework != "uikit" else 0),
             "--out", str(out_json),
@@ -175,9 +167,7 @@ def main() -> int:
 
     env = control_env()
     xvfb = None
-    if platform.system() == "Darwin":
-        env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")
-    elif platform.system() == "Linux" and not env.get("DISPLAY"):
+    if platform.system() == "Linux" and not env.get("DISPLAY"):
         disp = ":94"
         xvfb = subprocess.Popen(
             ["Xvfb", disp, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],

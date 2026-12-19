@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from tools.tests.android_fixture import android_library
 from tools.e2e.dev_credentials import android_token, control_env, control_failure, session_token
 
 E2E = Path(__file__).resolve().parents[1] / "e2e"
@@ -89,7 +90,7 @@ class ControlEnvTests(unittest.TestCase):
                 yield None
 
             target = {"engine": "spidermonkey", "framework": "foundation",
-                      "engine_version": "JavaScript-C", "execution_mode": "native-gpui"}
+                      "engine_version": "JavaScript-C", "execution_mode": "native-window", "backend": "rune"}
 
             def cli(command, *, env, **_):
                 self.assertEqual(env, {"XDG_RUNTIME_DIR": tmp})
@@ -203,7 +204,8 @@ class AndroidSessionTests(unittest.TestCase):
             def sample(name, data):
                 apk = Path(tmp, name + ".apk")
                 with zipfile.ZipFile(apk, "w") as archive:
-                    archive.writestr("lib/x86_64/libcavetto_dev_host_android.so", data)
+                    archive.writestr("lib/x86_64/libcavetto_dev_host_android.so", android_library(extra=data))
+                    archive.writestr("lib/x86_64/libc++_shared.so", android_library())
                 return apk
             debug = sample("debug", b"host")
             release = sample("release", b"host")

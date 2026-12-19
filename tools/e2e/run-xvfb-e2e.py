@@ -65,7 +65,7 @@ def wait_rendered_settled(
         lrev = int(data.get("logicalSceneRevision") or 0)
         rrev = int(data.get("renderedSceneRevision") or 0)
         if lrev >= 1 and rrev >= lrev and data.get("boundsConsistent") is True and data.get("frameId"):
-            # Let GPUI complete end_frame hitbox swap before delivering OS X11 input.
+            # Let Rune complete end_frame hitbox swap before delivering OS X11 input.
             time.sleep(0.05)
             return data
         time.sleep(0.03)
@@ -159,7 +159,7 @@ def run_single(
                 time.sleep(0.1)
             assert q_target and q_target["data"]["matches"][0].get("bounds"), f"Expected prepaint bounds, got {q_target}"
 
-            # Real X11 pointer Smoke via xdotool at GPUI prepaint bounds
+            # Real X11 pointer Smoke via xdotool at Rune prepaint bounds
             b = q_target["data"]["matches"][0]["bounds"]
             win_x, win_y = 0, 0
             try:
@@ -226,7 +226,7 @@ def run_single(
                     assert inv_res.get("ok") and inv_res["data"]["outcome"]["route"] == "framework_invoke", inv_res
                     assert inv_res["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"] == "not_required", inv_res
                     assert inv_res["data"]["receipt"]["stages"]["FrameComplete"]["status"] == "complete", inv_res
-                    smoke_info["slice2_gpui_host_input"] = {
+                    smoke_info["slice2_rune_host_input"] = {
                         "blank_point_not_required": True,
                         "type_focused_input": True,
                         "double_click_dispatched": True,
@@ -432,7 +432,7 @@ def run_single(
             "--mode", mode,
             "--platform", "linux",
             "--arch", arch,
-            "--backend", "zed-v1.30.2-gpui_linux",
+
             "--steps", str(steps),
             "--replays", str(replays if mode == "full" and framework != "uikit" else 0),
             "--out", str(out_json),

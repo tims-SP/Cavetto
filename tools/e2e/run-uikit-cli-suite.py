@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Systematic Cavetto DevCLI + GPUI Host (UIKit + Motion) E2E Acceptance Suite.
+"""Systematic Cavetto DevCLI + Rune Host (UIKit + Motion) E2E Acceptance Suite.
 
-Drives a native Dev Host or the live WebGL2 Chrome Preview (`cavetto-web-bridge` + `gpui_web`) exclusively
+Drives a native Dev Host or the live Rune Chrome Preview (`cavetto-web-bridge` + `cavetto-rune-web-host`) exclusively
 through `cavetto-dev` CLI (`--ready-file`, `targets --prune`, `wait --ready`, cached
 `acquire`, `act`, `query`, `wait`, `capture --out`, `app status`, `app reload`,
 `cap list`, `trace`), plus real OS keyboard (`Tab`, `Escape`) events.
@@ -118,7 +118,7 @@ def capture_and_verify_png(
     assert out_png.exists() and out_png.stat().st_size > 1000, f"Invalid captured PNG: {out_png}"
     im = Image.open(out_png).convert("RGB")
     stddev = round(max(ImageStat.Stat(im).stddev), 2)
-    assert stddev >= min_stddev, f"Captured WebGL2 canvas appears blank ({out_png}: stddev={stddev})"
+    assert stddev >= min_stddev, f"Captured Rune canvas appears blank ({out_png}: stddev={stddev})"
     return {
         "path": str(out_png),
         "bytes": out_png.stat().st_size,
@@ -135,7 +135,7 @@ def os_key(key: str, pid: int, env: dict) -> None:
         raise ValueError("Expected a live Dev Host PID")
     if sys.platform == "darwin":
         code = 48 if key == "Tab" else 53
-        # A launched GPUI window can have keyboard focus within its app
+        # A launched Rune window can have keyboard focus within its app
         # while Finder is still the frontmost application. Keep activation,
         # verification and the keystroke in the same System Events script.
         cmd = ["osascript", "-e", f'''tell application "System Events"
@@ -204,7 +204,7 @@ def run_suite(args: argparse.Namespace) -> dict:
     assert Path(bridge_bin).exists(), f"Missing {bridge_bin}"
     assert bundle_path.exists(), f"Missing {bundle_path} (run node tools/build.mjs --all --profile=debug)"
     if not native:
-        assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm"
+        assert Path("pkg/cavetto_rune_web_host_bg.wasm").exists(), "Missing pkg/cavetto_rune_web_host_bg.wasm"
         chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or "/usr/bin/google-chrome"
         assert Path(chrome_bin).exists(), "Missing google-chrome"
     use_xvfb = sys.platform.startswith("linux")
@@ -280,22 +280,17 @@ def run_suite(args: argparse.Namespace) -> dict:
                         "--no-first-run",
                         "--no-default-browser-check",
                         "--disable-dev-shm-usage",
-                        "--enable-webgl",
-                        "--ignore-gpu-blocklist",
-                        "--use-gl=angle",
-                        "--use-angle=swiftshader",
-                        "--enable-unsafe-swiftshader",
                         f"--user-data-dir={user_data}",
                         "--window-position=0,0",
                         "--window-size=1280,1600",
-                        f"--app={ready['web_url']}?backend=webgl",
+                        f"--app={ready['web_url']}",
                     ],
                     env=env,
                     stdout=subprocess.DEVNULL,
                     stderr=browser_log,
                 )
 
-            # Let the browser finish WebGL and Worker startup before opening
+            # Let the browser finish Rune and Worker startup before opening
             # a blocking Dev Runtime wait. Verify the running WASM engine too.
             proof = None
             if not native:
@@ -311,6 +306,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                 else:
                     raise TimeoutError(f"Browser Host failed to boot: {live}")
                 if args.expect_engine == "spidermonkey":
+                    assert live["browserReports"].get("backend") == "rune", "Expected Rune Web Host"
                     proof = live["browserReports"]["spiderMonkeyProof"]
                     assert proof["engine"].startswith("JavaScript-C") and proof["nodes"] > 0, proof
 
@@ -342,6 +338,8 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert acq_res["ok"] and acq_res["data"]["lease_epoch"] >= 1, f"acquire failed: {acq_res}"
 
             target = run_cli(cli_bin, ready_file, "debug", "targets")["data"]["targets"][0]
+            assert target.get("backend") == "rune", target
+            assert target.get("execution_mode") == ("native-window" if native else "web-wasi-worker"), target
             if args.expect_engine:
                 assert target.get("engine") == args.expect_engine, target
             if target.get("engine") == "spidermonkey":
@@ -669,7 +667,9 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert tr["ok"] and len(tr["data"]["events"]) >= 5, f"expected rich trace events: {tr}"
 
             report = {
-                "schema": "cavetto-uikit-cli-acceptance/v1",
+                "schema": "cavetto-uikit-cli-acceptance/v2",
+                "backend": target["backend"],
+                "executionMode": target["execution_mode"],
                 "host": "native" if native else "web",
                 "os": sys.platform,
                 "display": "Xvfb" if use_xvfb else "desktop",
@@ -725,10 +725,10 @@ def run_suite(args: argparse.Namespace) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Cavetto DevCLI + GPUI Host UIKit & Motion Acceptance Suite")
+    ap = argparse.ArgumentParser(description="Cavetto DevCLI + Rune Host UIKit & Motion Acceptance Suite")
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--bridge-bin", default=None)
-    ap.add_argument("--native-host", help="Drive this GPUI Dev Host directly instead of Chrome")
+    ap.add_argument("--native-host", help="Drive this Rune Dev Host directly instead of Chrome")
     ap.add_argument("--native-height", type=int, default=1600,
                     help="Request this logical window height, e.g. 768 to exercise scrolling")
     ap.add_argument("--expect-engine", help="Require this engine in the live debug target")
