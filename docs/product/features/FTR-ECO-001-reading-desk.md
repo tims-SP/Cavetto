@@ -30,11 +30,20 @@ The trusted Host owns mutable Core services and selects file paths. Applications
 
 ## Acceptance
 
+Install Xvfb, xauth, D-Bus (`dbus-run-session`), xfwm4, xprop, xdotool, ImageMagick (`import`) and Python Pillow for the desktop test. A functional graphics driver is required. Run from the repository root.
+
 ```sh
 cargo test --locked -p cavetto-core -p cavetto-foundation -p cavetto-capability-gateway -p cavetto-scene-mutation
+cargo test --locked -p cavetto-dev-host --example core_desktop
 cargo build --locked -p cavetto-dev-host --example core_desktop
-python3 tools/test_core_desktop.py
+evidence="$(mktemp -d)"
+python3 tools/test_core_desktop.py --out "$evidence"
+cat "$evidence/report.json"
 ```
+
+Use an empty, private output directory. The test preserves window images, layout traces and the input and receipt report there. It uses a temporary state directory and the bundled RSS fixture. Running without `--out` discards the evidence when the test exits. To test a different example build, pass its executable as the first argument to the Python script.
+
+The example accepts `--trace-layout` before the optional feed path. It writes one JSON record per observed painted revision to standard output. Records contain the generation, frame, revision and the controls’ bounds, disabled state, focus and input epoch. This read-only diagnostic excludes filenames, export paths and article text. Screenshots can contain visible content and should remain private.
 
 The [package tests](../../../crates/cavetto-core/tests/packages.rs) interrupt a child process during activation and reopen the same private state. The [lifecycle tests](../../../crates/cavetto-core/tests/lifecycle.rs) verify isolation, resource release and retained data after reinstallation.
 

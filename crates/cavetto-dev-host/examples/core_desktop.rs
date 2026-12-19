@@ -1,18 +1,28 @@
-//! Run from the repository root with optional arguments feed.xml, state directory,
-//! and destination directory. No Hermes, HTTP controller or debugger is started.
+//! Spec: docs/product/features/FTR-ECO-001-reading-desk.md (CON-PRESENTATION-MOUNT).
+//! A trusted Core example. The window only receives committed Scene snapshots.
+//! Provider calls run on a serial execution owner outside Rune callbacks.
 use cavetto_core::{
     presentation::{MountId, Skin},
     tasks::{SaveError, Status, Watch},
 };
 use cavetto_foundation_app::{Workspace, BOARD, COLUMNS, FEED, FILES, ROWS};
-use cavetto_gpui_host_renderer::{render_scene_tree, HostStateTable};
-use cavetto_scene_mutation::{contract::HostEvent, Scene};
-use gpui::{div, prelude::*, px, rgb, size, App, Context, Window, WindowBounds, WindowOptions};
-use serde_json::json;
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use cavetto_rune_host_renderer::RuneUiBackend;
+use cavetto_scene_mutation::{
+    contract::{EventPhase, HostEvent},
+    ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
+    Scene,
+};
+use parking_lot::{Condvar, Mutex};
+use serde_json::{json, Value};
+use std::{
+    io::Write,
+    path::PathBuf,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
 
-// IDs intentionally overlap across every provider. GPUI state and input are
-// scoped by MountId, never by a label or a globally unique Scene node number.
+// Three providers intentionally reuse local node IDs. Core namespaces them
+// during composition and verifies ownership when routing a physical event.
 const PRIMARY: u64 = 4;
 const SECONDARY: u64 = 5;
 const BODY: u64 = 6;
@@ -20,7 +30,6 @@ const NAME: u64 = 8;
 
 struct Panel {
     id: MountId,
-    host: Rc<RefCell<HostStateTable>>,
 }
 
 impl Panel {
@@ -35,16 +44,22 @@ impl Panel {
             json!(["create", 1, "fragment", "", ""]),
             json!(["create", 2, "element", "scroll", ""]),
             json!(["insert", 1, 2, null]),
-            json!(["attr", 2, "height", "100%"]),
+            json!(["attr", 2, "height", "full"]),
+            json!(["attr", 2, "width", "full"]),
+            json!(["attr", 2, "background", "#222222"]),
+            json!(["attr", 2, "radius", 12]),
+            json!(["attr", 2, "color", "#F4F4F4"]),
             json!(["attr", 2, "padding", 18]),
             json!(["attr", 2, "gap", 14]),
             json!(["create", 3, "element", "label", ""]),
             json!(["attr", 3, "label", title]),
             json!(["attr", 3, "fontWeight", "semibold"]),
-            json!(["attr", 3, "color", "#D7EBD9"]),
+            json!(["attr", 3, "color", "#FFFFFF"]),
             json!(["attr", 3, "fontSize", 20]),
             json!(["insert", 2, 3, null]),
             json!(["create", 7, "element", "row", ""]),
+            json!(["attr", 7, "gap", 8]),
+            json!(["attr", 7, "flexWrap", true]),
             json!(["insert", 2, 7, null]),
         ];
         for (node, label) in [(PRIMARY, Some(primary)), (SECONDARY, secondary)] {
@@ -52,14 +67,17 @@ impl Panel {
                 batch.extend([
                     json!(["create", node, "element", "button", ""]),
                     json!(["attr", node, "label", label]),
+                    json!(["attr", node, "id", format!("{app}-{node}")]),
+                    json!(["attr", node, "padding", 10]),
+                    json!(["attr", node, "radius", 8]),
                     json!([
                         "attr",
                         node,
                         "background",
                         if node == PRIMARY {
-                            "#A4CBAF"
+                            "#EFEFEF"
                         } else {
-                            "#353733"
+                            "#3A3A3A"
                         }
                     ]),
                     json!([
@@ -67,9 +85,9 @@ impl Panel {
                         node,
                         "color",
                         if node == PRIMARY {
-                            "#152218"
+                            "#161616"
                         } else {
-                            "#F4F1EA"
+                            "#E7E7E7"
                         }
                     ]),
                     json!(["event", node, "click", true]),
@@ -80,7 +98,14 @@ impl Panel {
         if app == FILES {
             batch.extend([
                 json!(["create", NAME, "element", "input", ""]),
+                json!(["attr", NAME, "name", "Export filename"]),
                 json!(["attr", NAME, "placeholder", "article.txt"]),
+                json!(["attr", NAME, "id", "filename"]),
+                json!(["attr", NAME, "inputEpoch", 0]),
+                json!(["attr", NAME, "height", 40]),
+                json!(["attr", NAME, "background", "#FFFFFF"]),
+                json!(["attr", NAME, "color", "#161616"]),
+                json!(["attr", NAME, "width", "full"]),
                 json!(["event", NAME, "input", true]),
                 json!(["insert", 2, NAME, null]),
             ]);
@@ -94,10 +119,7 @@ impl Panel {
         scene.apply_batch(&batch)?;
         let subject = apps.subject(app)?;
         let id = apps.presentation().mount(&subject, scene, true)?;
-        Ok(Self {
-            id,
-            host: Rc::new(RefCell::new(HostStateTable::new())),
-        })
+        Ok(Self { id })
     }
 
     fn set_body(&self, apps: &mut Workspace, app: &str, body: String) -> Result<(), String> {
@@ -107,11 +129,89 @@ impl Panel {
     }
 }
 
+const LAYOUT: u64 = 11;
+const RESET: u64 = 12;
+const MESSAGE: u64 = 13;
+
+fn chrome(skin: &Skin, can_switch: bool, can_reset: bool) -> Result<Scene, String> {
+    let stacked = skin == &Skin::rows();
+    let mut batch = vec![json!(["create", 1, "fragment", "", ""])];
+    let mut element = |id: u64, parent: u64, tag: &str, attrs: Value| {
+        batch.push(json!(["create", id, "element", tag, ""]));
+        for (key, value) in attrs.as_object().unwrap() {
+            batch.push(json!(["attr", id, key, value]));
+        }
+        batch.push(json!(["insert", parent, id, null]));
+    };
+    element(
+        2,
+        1,
+        "column",
+        json!({"width":"full","height":"full","padding":20,"gap":16,
+        "background":"#131313","color":"#F5F5F5"}),
+    );
+    element(
+        3,
+        2,
+        "row",
+        json!({"align":"center","gap":12,"flexShrink":0}),
+    );
+    element(
+        4,
+        3,
+        "label",
+        json!({"label":"Cavetto  /  Reading desk","fontSize":22,
+        "fontWeight":"semibold","flex":1}),
+    );
+    element(
+        LAYOUT,
+        3,
+        "button",
+        json!({"id":"layout","label":if stacked {"Show columns"}else{"Stack panels"},
+        "background":"#363636","padding":10,"radius":8,"disabled":!can_switch}),
+    );
+    element(
+        RESET,
+        3,
+        "button",
+        json!({"id":"reset","label":"Reset layout","background":"#363636",
+        "padding":10,"radius":8,"disabled":!can_reset}),
+    );
+    element(
+        5,
+        2,
+        if stacked { "column" } else { "row" },
+        json!({"flex":1, "minHeight":0,"gap":12}),
+    );
+    for (node, slot) in [(6, "reader-slot"), (7, "board-slot"), (8, "files-slot")] {
+        element(
+            node,
+            5,
+            "column",
+            json!({"id":slot,"minWidth":0,"minHeight":0,"flex":1,"overflow":"hidden"}),
+        );
+    }
+    element(
+        MESSAGE,
+        2,
+        "label",
+        json!({"role":"status","color":"#D4D4D4","flexShrink":0}),
+    );
+    batch.push(json!(["event", LAYOUT, "click", true]));
+    batch.push(json!(["event", RESET, "click", true]));
+    let mut scene = Scene::default();
+    scene.apply_batch(&batch)?;
+    Ok(scene)
+}
+
 struct Desktop {
     apps: Workspace,
     feed: Panel,
     board: Panel,
     files: Panel,
+    home: Option<MountId>,
+    generation: u64,
+    scene: Scene,
     index: usize,
     destination: PathBuf,
     filename: String,
@@ -142,6 +242,9 @@ impl Desktop {
             feed,
             board,
             files,
+            home: None,
+            generation: 0,
+            scene: Scene::default(),
             index: 0,
             destination,
             filename: String::new(),
@@ -164,39 +267,106 @@ impl Desktop {
             view.message =
                 "Previous save outcome unknown. Check the destination before retrying.".into();
         }
-        let rows = view.apps.subject(ROWS);
-        let skin = rows
-            .ok()
-            .and_then(|rows| view.apps.presentation().desired_skin(&rows))
-            .unwrap_or_default();
-        if let Err(error) = view.switch(skin) {
-            view.apps.presentation().recover()?;
-            view.message = format!("Default layout restored · {error}");
+        let saved = view
+            .apps
+            .presentation()
+            .preferred()
+            .map(|(id, _)| id.to_owned());
+        let preferred = saved
+            .as_deref()
+            .and_then(|id| view.apps.subject(id).ok())
+            .and_then(|subject| {
+                view.apps
+                    .presentation()
+                    .desired_skin(&subject)
+                    .map(|skin| (subject, skin))
+            });
+        match preferred {
+            Some((subject, skin))
+                if matches!(
+                    (subject.app(), skin.as_str()),
+                    (COLUMNS, "columns") | (ROWS, "rows")
+                ) =>
+            {
+                if let Err(error) = view.activate(Some(skin)) {
+                    view.message = format!("Default layout restored · {error}");
+                    view.activate(None)?;
+                }
+            }
+            _ if view.apps.subject(COLUMNS).is_ok() => view.activate(None)?,
+            // The inactive layout may have failed independent package verification.
+            _ => view.activate(Some(Skin::rows()))?,
         }
+        view.compose()?;
         Ok(view)
     }
 
-    fn switch(&mut self, skin: Skin) -> Result<(), String> {
-        let shell = self.apps.subject(match skin.as_str() {
-            "columns" => COLUMNS,
-            "rows" => ROWS,
-            other => return Err(format!("unknown skin '{other}'")),
-        })?;
-        // This is a preflight of the bundled layout and input routes.
-        // GPUI owns the subsequent frame and actual user input.
-        let roots = [&self.feed, &self.board, &self.files].map(|p| p.id);
+    fn bindings(&self) -> [(&'static str, MountId, u16); 3] {
+        [
+            ("reader-slot", self.feed.id, 1),
+            ("board-slot", self.board.id, 2),
+            ("files-slot", self.files.id, 3),
+        ]
+    }
+
+    fn activate(&mut self, preference: Option<Skin>) -> Result<(), String> {
+        let skin = preference.clone().unwrap_or_default();
+        let stacked = skin == Skin::rows();
+        let shell = self.apps.subject(if stacked { ROWS } else { COLUMNS })?;
+        let next = self
+            .apps
+            .subject(if stacked { COLUMNS } else { ROWS })
+            .is_ok();
+        let reset = self.apps.subject(COLUMNS).is_ok();
+        let chrome = chrome(&skin, next, reset)?;
+        let bindings = self.bindings();
         let presentation = self.apps.presentation();
-        let probe = roots.into_iter().try_for_each(|id| {
-            let scene = presentation.scene(id)?;
-            if id == self.feed.id {
-                presentation.route(id, scene.revision(), PRIMARY, "click")?;
+        // Check all slots before replacing a working shell or changing the
+        // preference. Provider mounts survive retirement of the previous home.
+        let revision = presentation.scene(self.feed.id)?.revision();
+        presentation.route(self.feed.id, revision, PRIMARY, "click")?;
+        let providers = bindings
+            .iter()
+            .map(|&(slot, id, ns)| Ok((slot, presentation.scene(id)?, ns)))
+            .collect::<Result<Vec<_>, String>>()?;
+        chrome.mount_surfaces(&providers, 1)?;
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or("shell generation exhausted")?;
+        let home = if preference.is_some() {
+            presentation.switch_skin(&shell, skin, |_| Ok(()))?;
+            presentation.mount_home(&shell, chrome)?
+        } else {
+            let cleanup = presentation.recover();
+            let id = presentation.mount_recovery_home(&shell, chrome)?;
+            if let Err(error) = cleanup {
+                self.message = format!("Default layout restored for this session only · {error}");
             }
-            scene
-                .root_id()
-                .map(|_| ())
-                .ok_or_else(|| "Missing surface".into())
-        });
-        presentation.switch_skin(&shell, skin, |_| probe)
+            id
+        };
+        self.generation = generation;
+        self.home = Some(home);
+        Ok(())
+    }
+
+    fn compose(&mut self) -> Result<(), String> {
+        let home = self.home.ok_or("no active shell")?;
+        let bindings = self.bindings();
+        let p = self.apps.presentation();
+        let shell = p.shell().ok_or("retired shell")?.clone();
+        p.commit(
+            &shell,
+            home,
+            &[json!(["attr", MESSAGE, "label", self.message])],
+        )?;
+        let next = self
+            .scene
+            .revision()
+            .checked_add(1)
+            .ok_or("scene revision exhausted")?;
+        self.scene = p.compose_active(home, &bindings, next)?;
+        Ok(())
     }
 
     fn show_article(&mut self) -> Result<(), String> {
@@ -242,6 +412,8 @@ impl Desktop {
             self.files.id,
             &[
                 json!(["attr", NAME, "hidden", !self.choosing]),
+                json!(["attr", NAME, "value", self.filename]),
+                json!(["event", NAME, "input", self.choosing]),
                 json!(["attr", PRIMARY, "disabled", !self.choosing]),
                 json!([
                     "attr",
@@ -254,13 +426,46 @@ impl Desktop {
         )
     }
 
-    fn dispatch(&mut self, mount: MountId, event: HostEvent) -> Result<(), String> {
-        let node = event.target_node_id;
+    fn dispatch(&mut self, batch: &mut Batch) -> Result<(), String> {
+        if self.generation != batch.generation || batch.events.len() != 1 {
+            return Err("stale or unexpected input".into());
+        }
+        if let Some(origin) = &batch.origin {
+            if !self.scene.accept_local_edit(origin, &mut batch.events) {
+                return Err("target changed before dispatch".into());
+            }
+        }
+        let event = &batch.events[0];
+        if event.phase != EventPhase::Target {
+            return Err("unhandled input phase".into());
+        }
+        let home = self.home.ok_or("no active shell")?;
+        let bindings = self.bindings();
         let p = self.apps.presentation();
-        let owner = p
-            .route(mount, event.scene_revision, node, &event.event_type)?
-            .clone();
+        let (owner, mount, node) = p.route_slot(
+            home,
+            &bindings,
+            event.target_node_id,
+            event.scene_revision,
+            self.scene.revision(),
+            &event.event_type,
+        )?;
+        let owner = owner.clone();
         p.focus(mount, node)?;
+        if mount == home {
+            return match node {
+                LAYOUT => {
+                    let next = if p.skin() == Skin::rows() {
+                        Skin::columns()
+                    } else {
+                        Skin::rows()
+                    };
+                    self.activate(Some(next))
+                }
+                RESET => self.activate(None),
+                _ => Err("unknown shell action".into()),
+            };
+        }
         match (owner.app(), node) {
             (FEED, SECONDARY) => {
                 self.index = (self.index + 1) % self.apps.articles().len();
@@ -290,9 +495,29 @@ impl Desktop {
                 Ok(())
             }
             (FILES, NAME) if self.choosing => {
-                self.filename = event.text.ok_or("Missing filename")?;
+                let name = event.text.as_ref().ok_or("missing filename")?;
+                let epoch = event.input_epoch.ok_or("missing input revision")?;
+                let last = self
+                    .scene
+                    .node(event.target_node_id)
+                    .and_then(|n| n.attrs.get("inputEpoch"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if epoch <= last {
+                    return Err("stale filename edit".into());
+                }
+                p.commit(
+                    &owner,
+                    mount,
+                    &[
+                        json!(["attr", NAME, "value", name]),
+                        json!(["attr", NAME, "inputEpoch", epoch]),
+                    ],
+                )?;
+                self.filename.clone_from(name);
                 Ok(())
             }
+
             (FILES, PRIMARY) if self.choosing => {
                 self.choosing = false;
                 let name = if self.filename.is_empty() {
@@ -326,12 +551,11 @@ impl Desktop {
         }
     }
 
-    fn poll_task(&mut self, window: &Window) {
+    fn poll_task(&mut self) {
         let Some(watch) = &self.task else { return };
         match watch.latest() {
             Ok(snapshot) if !snapshot.is_terminal() => {
                 self.message = format!("Saving {} of {} bytes", snapshot.completed, snapshot.total);
-                window.request_animation_frame();
                 return;
             }
             Ok(snapshot) => {
@@ -361,116 +585,161 @@ impl Desktop {
     }
 }
 
-impl Render for Desktop {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.poll_task(window);
-        let skin = self.apps.presentation().skin();
-        let mut panels = div().flex().flex_1().gap_3().min_h_0();
-        if skin == Skin::rows() {
-            panels = panels.flex_col();
-        }
-        for panel in [&self.feed, &self.board, &self.files] {
-            let id = panel.id;
-            let Ok(scene) = self.apps.presentation().scene(id) else {
-                continue;
-            };
-            let view = cx.weak_entity();
-            let app = cx.to_async();
-            let tree = render_scene_tree(
-                scene,
-                panel.host.clone(),
-                "desktop".into(),
-                Rc::new(move |chain| {
-                    let view = view.clone();
-                    app.spawn(async move |cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            for event in chain {
-                                if let Err(error) = this.dispatch(id, event) {
-                                    this.message = error;
-                                    break;
-                                }
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }),
-                window,
-                cx,
-            );
-            panels = panels.child(
-                div()
-                    .id(gpui::SharedString::from(format!("mount-{id:?}")))
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .child(tree),
-            );
-        }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .p_5()
-            .gap_4()
-            .bg(rgb(0x121311))
-            .text_color(rgb(0xf4f1ea))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(div().text_color(rgb(0xa4cbaf)).text_xl().child("Cavetto"))
-                    .child(div().flex_1().text_xl().child("Reading desk"))
-                    .child(
-                        div()
-                            .id("layout")
-                            .cursor_pointer()
-                            .rounded_md()
-                            .bg(rgb(0x353733))
-                            .px_3()
-                            .py_2()
-                            .child(if skin == Skin::columns() {
-                                "Stack panels"
-                            } else {
-                                "Show columns"
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let next = if skin == Skin::columns() {
-                                    Skin::rows()
-                                } else {
-                                    Skin::columns()
-                                };
-                                if let Err(e) = this.switch(next) {
-                                    this.message = e;
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("recover")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_2()
-                            .child("Reset layout")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Err(e) = this.apps.presentation().recover() {
-                                    this.message = e;
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(panels)
-            .child(div().text_color(rgb(0xb9bbb3)).child(self.message.clone()))
+type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
+type Reply = mpsc::Sender<Result<(), String>>;
+
+struct Batch {
+    origin: Option<Scene>,
+    generation: u64,
+    events: Vec<HostEvent>,
+    reply: Option<Reply>,
+}
+
+struct Sink(mpsc::SyncSender<Batch>);
+
+impl Sink {
+    fn queue(&self, batch: Batch) -> Result<(), String> {
+        self.0
+            .try_send(batch)
+            .map_err(|_| "reading desk busy or closed".into())
     }
 }
 
+impl UiEventSink for Sink {
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        self.queue(Batch {
+            origin: Some(origin.clone()),
+            generation,
+            events,
+            reply: None,
+        })
+    }
+    fn dispatch_events(
+        &self,
+        generation: u64,
+        events: Vec<HostEvent>,
+        reply: Option<Reply>,
+    ) -> Result<(), String> {
+        self.queue(Batch {
+            origin: None,
+            generation,
+            events,
+            reply,
+        })
+    }
+}
+
+// A read-only sample of the frame that was actually drawn. Never include
+// filenames, article text, task receipts or the provider's private paths.
+fn trace_drawn(shared: &Shared) -> bool {
+    let host = shared.0.lock();
+    if host.painted_generation != host.generation
+        || !host
+            .painted_scene
+            .as_ref()
+            .is_some_and(|s| s.same_snapshot(&host.scene))
+    {
+        return false;
+    }
+    let controls = host
+        .painted_bounds
+        .iter()
+        .filter_map(|(id, b)| {
+            let node = host.scene.node(*id)?;
+            let name = node.attrs.get("id")?.as_str()?;
+            if !matches!(
+                name,
+                "layout"
+                    | "reset"
+                    | "filename"
+                    | "cavetto.feed-4"
+                    | "cavetto.feed-5"
+                    | "cavetto.board-4"
+                    | "cavetto.files-4"
+                    | "cavetto.files-5"
+            ) {
+                return None;
+            }
+            Some((
+                name.to_owned(),
+                json!({
+                    "bounds":[b.x,b.y,b.width,b.height],
+                    "disabled":node.attrs.get("disabled")==Some(&Value::Bool(true)),
+                    "focused":host.painted_focused==Some(*id),
+                    "inputEpoch":node.attrs.get("inputEpoch").and_then(Value::as_u64),
+                }),
+            ))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let sample = json!({"frame":host.frame_seq,"revision":host.painted_scene_rev,
+        "generation":host.painted_generation,"controls":controls});
+    drop(host);
+    let _ = writeln!(std::io::stdout().lock(), "{}", sample);
+    true
+}
+
+fn serve(
+    mut desk: Desktop,
+    shared: Shared,
+    rx: mpsc::Receiver<Batch>,
+    wake: async_channel::Sender<()>,
+    trace: bool,
+) -> Result<(), String> {
+    let mut awaiting_draw = trace;
+    loop {
+        if awaiting_draw && trace_drawn(&shared) {
+            awaiting_draw = false;
+        }
+        let event = if desk.task.is_some() || awaiting_draw {
+            match rx.recv_timeout(Duration::from_millis(40)) {
+                Ok(batch) => Some(batch),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(batch) = rx.recv() else { break };
+            Some(batch)
+        };
+        let reply = if let Some(mut batch) = event {
+            let status = desk.dispatch(&mut batch);
+            // Rapid input must not starve save completion or cancellation.
+            desk.poll_task();
+            if let Err(e) = &status {
+                desk.message = e.clone();
+            }
+            batch.reply.map(|tx| (tx, status))
+        } else {
+            let before = desk.message.clone();
+            let was_saving = desk.task.is_some();
+            desk.poll_task();
+            if was_saving == desk.task.is_some() && desk.message == before {
+                continue;
+            }
+            None
+        };
+        desk.compose()?;
+        publish_ui_host_state(&shared, &desk.scene, desk.generation, |_| {});
+        if wake.is_closed() {
+            break;
+        }
+        let _ = wake.try_send(());
+        awaiting_draw = trace;
+        if let Some((tx, status)) = reply {
+            let _ = tx.send(status);
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1).map(PathBuf::from);
+    let mut args = std::env::args_os().skip(1).peekable();
+    let trace_layout = args.next_if(|arg| arg == "--trace-layout").is_some();
+    let mut args = args.map(PathBuf::from);
     let feed = args
         .next()
         .unwrap_or_else(|| "apps/foundation/feed.xml".into());
@@ -485,22 +754,43 @@ fn main() -> Result<(), String> {
             path
         }
     };
+    if args.next().is_some() {
+        return Err(
+            "usage: core_desktop [--trace-layout] [feed.xml [state-dir [export-dir]]]".into(),
+        );
+    }
     let apps = Workspace::open(&state, &feed, &destination)?;
     let desktop = Desktop::start(apps, destination)?;
-    gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = gpui::Bounds::centered(None, size(px(1100.), px(760.)), cx);
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |window, cx| {
-                window.set_window_title("Cavetto · Reading desk");
-                cx.new(|_| desktop)
-            },
-        )
-        .expect("open window");
+    let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
+    publish_ui_host_state(&shared, &desktop.scene, desktop.generation, |state| {
+        state.started_at = Some(Instant::now());
     });
-    Ok(())
+    let (wake, rx) = async_channel::bounded(1);
+    let (tx, input) = mpsc::sync_channel(64);
+    let owner = std::thread::Builder::new()
+        .name("reading-desk".into())
+        .spawn({
+            let shared = shared.clone();
+            move || serve(desktop, shared, input, wake, trace_layout)
+        })
+        .map_err(|e| e.to_string())?;
+    let result = RuneUiBackend::new().run_window(
+        UiWindowSpec {
+            title: "Cavetto · Reading desk".into(),
+            width_px: 1100.0,
+            height_px: 760.0,
+            ..Default::default()
+        },
+        shared,
+        Arc::new(Sink(tx)),
+        rx,
+    );
+    owner
+        .join()
+        .map_err(|_| "reading desk execution owner stopped".to_string())??;
+    result
 }
+
+#[cfg(test)]
+#[path = "core_desktop/tests.rs"]
+mod tests;
