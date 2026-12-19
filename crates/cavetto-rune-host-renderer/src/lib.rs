@@ -47,6 +47,9 @@ pub struct RuneView {
     stream: motion::Stream,
     drawn_nodes: Cell<usize>,
     effects: Cell<[usize; 3]>,
+    painter: Cell<rune::RendererKind>,
+    tier: Cell<Option<rune::RenderTier>>,
+    adapted: Cell<[usize; 2]>,
     started: Instant,
     rendered: Cell<Option<Instant>>,
     event_seq: Cell<u64>,
@@ -75,6 +78,9 @@ impl RuneView {
             stream: motion::Stream::default(),
             drawn_nodes: Cell::new(0),
             effects: Cell::new([0; 3]),
+            painter: Cell::new(rune::RendererKind::Cpu),
+            tier: Cell::new(None),
+            adapted: Cell::new([0; 2]),
             started: Instant::now(),
             rendered: Cell::new(None),
             event_seq: Cell::new(0),
@@ -124,6 +130,18 @@ impl RuneView {
     /// respectively, in the last drawn frame. This is not a pixel comparison.
     pub fn drawn_effects(&self) -> [usize; 3] {
         self.effects.get()
+    }
+
+    /// Active backend and the effects adjusted when building the last view.
+    /// Counts refer to requests, not visible pixels or GPU timing.
+    pub fn render_path(&self) -> serde_json::Value {
+        let [transform, blur] = self.adapted.get();
+        serde_json::json!({
+            "renderer": if self.painter.get().is_gpu() { "gpu" } else { "cpu" },
+            "tier": self.tier.get().map(|tier| format!("{tier:?}")),
+            "adapted_transforms": transform,
+            "omitted_content_blurs": blur,
+        })
     }
 
     /// Refresh the view from the latest publication. A forced refresh is also
@@ -217,7 +235,12 @@ fn node_key(generation: u64, id: u64) -> String {
 }
 
 /// Public Rune view function shared by the platform entry points.
-pub fn view(state: &RuneView, _cx: &mut rune::Cx<RuneView>) -> rune::El {
+pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
+    // Rune invalidates views reading these values when a GPU becomes
+    // available. Always rebuild from the original immutable Scene.
+    state.painter.set(cx.renderer_kind());
+    state.tier.set(cx.render_tier());
+    state.adapted.set([0; 2]);
     state.rendered.set(Some(Instant::now()));
     renderer::render(state)
 }

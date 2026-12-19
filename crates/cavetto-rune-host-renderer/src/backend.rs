@@ -28,10 +28,21 @@ impl Drop for WakeLease {
 
 /// One engine instance per window. Cloned handles are weakly scoped to the
 /// running window, so closing a window also retires its capture endpoint.
-#[derive(Default)]
 pub struct RuneUiBackend {
     application_id: Option<&'static str>,
     window: Mutex<Option<AppHandle<RuneView>>>,
+}
+
+impl Default for RuneUiBackend {
+    fn default() -> Self {
+        // Start system fallback discovery alongside VM and workspace boot.
+        // Otherwise the first frame can briefly show boxes in CJK labels.
+        rune::text::prewarm_system_fonts();
+        Self {
+            application_id: None,
+            window: Mutex::new(None),
+        }
+    }
 }
 
 impl RuneUiBackend {
@@ -93,7 +104,15 @@ fn forward(
                     inject::request(view, tx, job);
                     false
                 }),
-                Work::Motion(cmd) => window.update_if(move |view, _| commands::handle(view, cmd)),
+                Work::Motion(cmd) => window.update_if(move |view, tx| {
+                    let changed = commands::handle(view, cmd);
+                    if changed {
+                        // The Scene already contains this tick's sampled values.
+                        // Interpolating a second time would lag the Motion clock.
+                        tx.instant();
+                    }
+                    changed
+                }),
             }
         }
     });
@@ -148,6 +167,10 @@ impl UiBackendHost for RuneUiBackend {
         {
             return Err("invalid window dimensions".into());
         }
+        // Fast process exit would skip VM shutdown, pending store writes,
+        // trial confirmation, and the installation lease destructors.
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        rune::orderly_exit();
         let state = RuneView::new(shared.clone(), sink);
         #[cfg(target_os = "android")]
         let state = RuneView {

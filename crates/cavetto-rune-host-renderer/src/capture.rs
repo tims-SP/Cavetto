@@ -72,6 +72,7 @@ pub(super) fn render(
         (width as f32, height as f32),
         Env::new(false, scale),
     );
+    runtime.set_renderer_kind(rune::RendererKind::Cpu);
     runtime.frame(0.);
     let pixels = runtime.capture_subtree_pixels("cavetto-surface")?;
     let (width, height) = pixels.size();

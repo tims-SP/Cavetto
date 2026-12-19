@@ -18,6 +18,8 @@
 
 Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不能重复回放。根切换和卸载会回收对应轨道。确定性测试必须显式推进时钟。合成能力以节点实际属性、截图、命中测试和对应设备验证为准。后端不暴露私有模糊算法选择器。
 
+Rune 自动选择绘制路径，启动及设备切换期也会重新评估。CPU 光栅器不能正确绘制一般仿射图层和内容模糊。适配器在生成元素前保留平移、等比缩放和直角旋转，省略其余不支持的变换及内容模糊，让命中和绘制使用相同几何。GPU 就绪后从原始 Scene 恢复请求。开发时查看 `render.stats` 的 `render_path`、`adapted_transforms` 和 `omitted_content_blurs`。软件 Vulkan 与物理 GPU 需分别记载。模糊不承担敏感内容遮蔽，应用须移除无查看权限的节点。
+
 原生输入携带来源 Scene 和代次，事件经过活动挂载核验后才转给 JS。控制请求按已绘制布局解析目标，并走严格修订校验，不产生真实用户授权。应用身份与存储许可仍由 [Core](runtime-and-core.md) 和[能力网关](capability-and-platform.md) 决定。
 
 ## 帧和测量
@@ -26,6 +28,7 @@ Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不�
 2. Rune 的 `App::on_frame_drawn` 调用 [frame_drawn](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn)。用 `visit_layout` 观察可见布局，按 `elements` 的键关联真实节点和焦点。几何为窗口逻辑点，另记缩放因子。只记录当前代次，跨修订不能借用后来的输入时序。
 3. `Tx::capture_frame` 取得真实窗口像素。离屏截图由独立 Runtime 绘制，不能用于窗口成功、桌面输入或安装后运行的判定。系统合成器呈现时间不可测时保留空值。见[证据语义](evidence-replay-and-testing.md)。
 4. 正式更新要在有效可见内容和必要控件出现后确认。无窗口、空白帧、代次过期和启动失败必须可恢复。
+5. 桌面在启动前调用 `rune::orderly_exit()`。正常关窗后窗口循环返回，VM、工作线程及安装租约必须能完成清理。仅有进程退出码不足以证明清理发生。
 
 ## 验收与留档
 

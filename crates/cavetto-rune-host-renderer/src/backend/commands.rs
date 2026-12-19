@@ -97,7 +97,7 @@ pub(super) fn handle(view: &mut RuneView, command: UiMotionCommand) -> bool {
             (
                 reply,
                 Ok(
-                    json!({"backend":"rune","drawn_frames":host.frame_seq,"generation":host.painted_generation,
+                    json!({"backend":"rune","render_path":view.render_path(),"drawn_frames":host.frame_seq,"generation":host.painted_generation,
                 "revision":host.painted_scene_rev,"drawn_nodes":view.drawn_nodes.get(),"visible_scene_nodes":host.painted_bounds.len(),
                 "motion_gaps":view.stream.motion_gap_count,"last_paint_gap_us":host.last_paint_gap_us,
                 "drawn_content_blur_nodes":content,"drawn_backdrop_blur_nodes":backdrop,

@@ -53,6 +53,8 @@ pub(super) fn render(view: &RuneView) -> El {
     // can paint its own background (including a dark theme) above this.
     let mut root = col()
         .key("cavetto-surface")
+        // Cavetto Motion owns geometry, including a renderer handover.
+        .instant_changes()
         .w_full()
         .h_full()
         .fill(Color::srgb(0xffffff));
@@ -154,9 +156,12 @@ pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usiz
         el = el.grow(1.);
     }
     el = apply_layout(el, &layout);
-    el = decorate(el, &visual, &recipe);
+    el = decorate(view, el, &visual, &recipe);
     if layout.overflow == Some(OverflowProp::Scroll)
-        || matches!(category, NodeCategory::Scroll | NodeCategory::VirtualList)
+        || matches!(
+            category,
+            NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
+        )
     {
         el = el.scroll(ScrollSpec::default());
         if view.scene.has_listener(id, "scroll") {
@@ -259,7 +264,7 @@ fn apply_layout(mut el: El, l: &LayoutProps) -> El {
     }
 }
 
-fn decorate(mut el: El, v: &VisualProps, recipe: &StyleRecipe) -> El {
+fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) -> El {
     if let Some(color) = v.background {
         el = el.fill(srgb(color));
     }
@@ -299,10 +304,19 @@ fn decorate(mut el: El, v: &VisualProps, recipe: &StyleRecipe) -> El {
         el = el.layer_opacity(opacity);
     }
     if let Some(t) = v.transform_2d {
-        el = transform(el, t);
+        el = if view.painter.get().is_gpu() {
+            transform(el, t)
+        } else {
+            cpu_transform(view, el, t)
+        };
     }
-    if let Some(sigma) = v.content_blur {
-        el = el.blur(sigma);
+    if let Some(sigma) = v.content_blur.filter(|s| *s > 0.) {
+        if view.painter.get().is_gpu() {
+            el = el.blur(sigma);
+        } else {
+            let [transform, blur] = view.adapted.get();
+            view.adapted.set([transform, blur + 1]);
+        }
     }
     if let Some(sigma) = v.backdrop_blur {
         el = el.backdrop_blur(sigma);
@@ -326,6 +340,46 @@ fn decorate(mut el: El, v: &VisualProps, recipe: &StyleRecipe) -> El {
         el = el.press_fill(srgb(c));
     }
     el
+}
+
+// CpuPainter drops general affine layers during rasterization, while Rune
+// can still use the full affine for hit testing. Project the transform once
+// for both: translation, positive uniform scales and exact quarter turns
+// are supported. Preserve collapsed geometry as non-interactive.
+fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
+    let angle = if t.rotate_deg % 90. == 0. {
+        t.rotate_deg
+    } else {
+        0.
+    };
+    let scale = if t.scale_x == 0. || t.scale_y == 0. {
+        0.
+    } else if t.scale_x == t.scale_y && t.scale_x > 0. {
+        t.scale_x
+    } else {
+        1.
+    };
+    if angle != t.rotate_deg
+        || scale != t.scale_x
+        || scale != t.scale_y
+        || t.skew_x_deg != 0.
+        || t.skew_y_deg != 0.
+    {
+        let [transform, blur] = view.adapted.get();
+        view.adapted.set([transform + 1, blur]);
+    }
+    let radians = angle.to_radians();
+    let (mut x, mut y) = (t.translate_x, t.translate_y);
+    let (ox, oy) = (t.origin_x, t.origin_y);
+    let el = if t.origin_is_pixels {
+        let (sin, cos) = radians.sin_cos();
+        x += ox - scale * (cos * ox - sin * oy);
+        y += oy - scale * (sin * ox + cos * oy);
+        el.origin(0., 0.)
+    } else {
+        el.origin(ox, oy)
+    };
+    el.offset(x, y).scale(scale).rotate(radians)
 }
 
 // CSS order T * R * skew * scale. Rune applies this exact transform to
