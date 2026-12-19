@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,13 +36,11 @@ class TestBrowserMetrics(unittest.TestCase):
         self.assertGreaterEqual(tree, own)
 
     def test_median_is_stable_across_samples(self):
-        samples = [
-            browser_metrics.process_tree_rss_kib(os.getpid()) for _ in range(3)
-        ]
-        median = browser_metrics.median_tree_rss_kib(os.getpid(), samples=3, interval_s=0.0)
-        self.assertIsNotNone(median)
-        self.assertLessEqual(min(samples), median)
-        self.assertLessEqual(median, max(samples))
+        # Separate live sampling windows can drift as the test process allocates.
+        with patch.object(browser_metrics, "process_tree_rss_kib", side_effect=[120, 900, 100]) as sample:
+            median = browser_metrics.median_tree_rss_kib(os.getpid(), samples=3, interval_s=0.0)
+        self.assertEqual(sample.call_count, 3)
+        self.assertEqual(median, 120)
 
     def test_missing_pid_returns_none(self):
         self.assertIsNone(browser_metrics.process_rss_kib(2**31 - 1))
