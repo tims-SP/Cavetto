@@ -13,6 +13,7 @@ use cavetto_core::{
 };
 mod generation;
 mod library;
+mod provider_access;
 mod providers;
 mod reading;
 mod save;
@@ -21,6 +22,7 @@ mod workspace;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
+pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
 use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
@@ -214,6 +216,11 @@ enum Action {
         app: String,
     },
     ManageApps {},
+    ProviderAccess {
+        capability: provider_access::Link,
+        change: provider_access::Change,
+    },
+    DismissProviderAccess {},
     LaunchInstalled {
         id: String,
     },
@@ -329,7 +336,7 @@ impl Action {
     // Only an action owned by the mounted provider may change its feedback.
     // File paths, decoder diagnostics and private storage errors must stay
     // out of both the shell and the provider state sent to JS.
-    fn user_error(&self, owner: usize, workspace: &Workspace) -> Option<&'static str> {
+    fn user_error(&self, owner: usize, workspace: &mut Workspace) -> Option<&'static str> {
         use Action::*;
         match (owner, self) {
             (SHELL, RetryBundled { .. }) => {
@@ -341,7 +348,18 @@ impl Action {
             // A stale or forged reference must not change the visible
             // revision. Only an admitted business operation gets feedback.
             (READER, Collect { id }) if workspace.articles.iter().any(|a| &a.id == id) => {
-                Some("Cannot update the board. Check file access and available space.")
+                if workspace.provider_allowed(provider_access::Link::Collect) {
+                    Some("Cannot update the board. Check file access and available space.")
+                } else {
+                    Some("Article sharing is off. Review access in Apps.")
+                }
+            }
+            (BOARD, SaveAs { id })
+                if workspace.board.as_slice().contains(id)
+                    && (!workspace.provider_allowed(provider_access::Link::Collect)
+                        || !workspace.provider_allowed(provider_access::Link::Save)) =>
+            {
+                Some("Save access is off. Review connections in Apps.")
             }
             (BOARD, Remove { id }) if workspace.board.as_slice().contains(id) => {
                 Some("Cannot update the board. Check file access and available space.")
@@ -504,6 +522,7 @@ pub struct Workspace {
     board: BoardState,
     active: usize,
     dashboard: workspace::Dashboard,
+    access: provider_access::ProviderAccess,
     picker: Option<Picker>,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
@@ -594,6 +613,12 @@ impl Workspace {
             let (apps, resources) = staged.mount(&mut core, runtime)?;
             let state = ProviderState::load(&mut core, &root, &apps)?;
             let mut app = Self {
+                access: provider_access::ProviderAccess::activate(
+                    &mut core,
+                    runtime,
+                    &apps,
+                    staged.fresh_links,
+                )?,
                 dashboard: workspace::Dashboard::load(&core),
                 active: staged.initial,
                 core,
@@ -614,9 +639,7 @@ impl Workspace {
                 media: std::mem::take(&mut staged.media),
                 scene: Scene::default(),
             };
-            if app.dashboard.theme() != workspace::Theme::Dark {
-                app.refresh_reader_appearance(runtime)?;
-            }
+            app.refresh_reader_appearance(runtime)?;
             app.publish(runtime)?;
             Ok(app)
         })();
@@ -676,6 +699,8 @@ impl Workspace {
         };
         close_targets(runtime, self.apps.values().map(|app| app.target))?;
         self.apps = apps;
+        self.access =
+            provider_access::ProviderAccess::activate(&mut self.core, runtime, &self.apps, false)?;
         self.bundled_sources = staged.bundles;
         self.resources = resources;
         self.articles = staged.articles;
@@ -688,9 +713,7 @@ impl Workspace {
         self.status = state.status;
         self.home = state.home;
         self.media = staged.media;
-        if self.dashboard.theme() != workspace::Theme::Dark {
-            self.refresh_reader_appearance(runtime)?;
-        }
+        self.refresh_reader_appearance(runtime)?;
         self.publish(runtime)?;
         Ok(staged_out)
     }
@@ -818,9 +841,13 @@ impl Workspace {
         out
     }
 
-    fn provider_payload(&self, index: usize) -> Result<Option<Value>, String> {
+    fn provider_payload(&mut self, index: usize) -> Result<Option<Value>, String> {
         match index {
             BOARD => {
+                // The Board owns its opaque references. A title is Reader
+                // content, so restoring a reference does not restore access.
+                let sharing = self.provider_allowed(provider_access::Link::Collect);
+                let save_blocked = !sharing || !self.provider_allowed(provider_access::Link::Save);
                 let items: Vec<_> = self
                     .board
                     .as_slice()
@@ -829,13 +856,13 @@ impl Workspace {
                         let title = self
                             .articles
                             .iter()
-                            .find(|a| a.id == *id)
+                            .find(|a| sharing && a.id == *id)
                             .map_or("Article unavailable", |a| a.title.as_str());
                         json!({"id":id,"title":title})
                     })
                     .collect();
                 Ok(Some(
-                    json!({"items":items, "unavailable":self.board.unavailable()}),
+                    json!({"items":items, "unavailable":self.board.unavailable(),"saveBlocked":save_blocked}),
                 ))
             }
             FILES => {
@@ -1261,7 +1288,11 @@ impl Workspace {
 
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
+        self.access.dismiss();
         match (owner, action) {
+            (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
+                self.status = "Access unchanged.".into();
+            }
             (SHELL, Workspace { section }) => self.open_section(section)?,
             (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
             (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,

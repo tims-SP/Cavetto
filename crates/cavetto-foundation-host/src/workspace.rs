@@ -67,6 +67,7 @@ impl DesktopContext {
 pub enum DesktopRequest {
     ManageApps,
     Launch { id: String },
+    ProviderAccess(super::ProviderAccessRequest),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -118,6 +119,10 @@ fn read_preferences(core: &Core) -> Result<Preferences, String> {
 }
 
 impl Dashboard {
+    pub(super) fn provider_management(&self) -> bool {
+        self.context.provider_access_available
+    }
+
     pub(super) fn load(core: &Core) -> Self {
         match read_preferences(core) {
             Ok(prefs) => Self {
@@ -200,6 +205,7 @@ impl Workspace {
             return Ok(());
         }
         self.dashboard.clear_request();
+        self.access.dismiss();
         context.validate()?;
         let previous = std::mem::replace(&mut self.dashboard.context, context);
         if let Err(error) = self.publish(runtime) {
@@ -215,13 +221,17 @@ impl Workspace {
     }
 
     pub(super) fn desktop_request(
-        &self,
+        &mut self,
         owner: usize,
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<DesktopRequest>, String> {
         let context = &self.dashboard.context;
         let (button, request) = match action {
+            Action::ProviderAccess { capability, change } => {
+                let (button, request) = self.provider_request(*capability, *change)?;
+                (button, DesktopRequest::ProviderAccess(request))
+            }
             Action::ManageApps {} if context.manager_available => {
                 ("apps-manage".into(), DesktopRequest::ManageApps)
             }
@@ -268,7 +278,13 @@ impl Workspace {
     pub(super) fn open_app(&mut self, next: usize) -> Result<(), String> {
         if !self.apps.contains_key(&next) {
             self.status = format!("{} is unavailable", APPS[next]);
-            return self.open_section(Section::Apps);
+            // A previously selected release without the Apps section must
+            // keep its current provider mounted and usable.
+            return if self.scene.find_by_public_id("nav-apps").is_some() {
+                self.open_section(Section::Apps)
+            } else {
+                Ok(())
+            };
         }
         if next != VIDEO {
             self.stop_playback()?;
@@ -321,11 +337,16 @@ impl Workspace {
         self.refresh_reader_appearance(runtime)
     }
 
-    pub(super) fn refresh_reader_appearance(&self, runtime: &mut Runtime) -> Result<(), String> {
+    pub(super) fn refresh_reader_appearance(
+        &mut self,
+        runtime: &mut Runtime,
+    ) -> Result<(), String> {
+        let blocked = !self.provider_allowed(super::provider_access::Link::Collect);
         let reader = &self.apps[&READER];
         let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles);
         let mut state = super::reading::reader_state(&self.articles, progress);
         state["value"]["theme"] = json!(self.dashboard.theme());
+        state["value"]["collectBlocked"] = json!(blocked);
         runtime.message(reader.target, &state).map(|_| ())
     }
 
@@ -371,6 +392,7 @@ impl Workspace {
         } else {
             Some(Vec::new())
         };
+        let access = self.apps_visible().then(|| self.provider_state());
         let context = &self.dashboard.context;
         let installed = if self.apps_visible() {
             context.installed.as_slice()
@@ -383,6 +405,7 @@ impl Workspace {
             "managerAvailable": context.manager_available,
             "controlAvailable": context.control_available,
             "installed": installed,
+            "access": access,
             "revision": self.scene.revision().saturating_add(1),
             "apps": apps,
             "tasks": tasks,

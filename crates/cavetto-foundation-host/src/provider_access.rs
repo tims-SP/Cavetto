@@ -1,0 +1,439 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
+//! Authority for the two built-in v1 links. The renderer sees descriptions,
+//! never installation IDs, resource handles or the rights to grant access.
+use super::{
+    generation::Applications, storage, workspace::Section, Core, Operation, Runtime, Subject,
+    Workspace, APPS, BOARD, FILES, READER,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+const VERSION: u32 = 1;
+const DENIED: &str = "provider access request expired or unavailable";
+const POLICY_LIMIT: u64 = 8192;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Link {
+    Collect,
+    Save,
+}
+
+impl Link {
+    const ALL: [Self; 2] = [Self::Collect, Self::Save];
+
+    fn operation(self) -> Operation {
+        match self {
+            Self::Collect => Operation::Collect,
+            Self::Save => Operation::Save,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Collect => "collect",
+            Self::Save => "save",
+        }
+    }
+
+    fn roles(self) -> (usize, usize) {
+        match self {
+            Self::Collect => (READER, BOARD),
+            Self::Save => (BOARD, FILES),
+        }
+    }
+
+    fn resolve(self, core: &Core, apps: &Applications) -> Result<Connection, String> {
+        // Do not turn a registry change, fallback or a JS-provided application
+        // name into an implicit change of recipient.
+        let (from, to) = self.roles();
+        let caller = &apps[&from].subject;
+        let provider = core.resolve_dependency(caller, self.operation(), VERSION)?;
+        if !caller.is_live()
+            || provider != apps[&to].subject
+            || caller.app() != APPS[from]
+            || provider.app() != APPS[to]
+        {
+            return Err(DENIED.into());
+        }
+        Ok(Connection {
+            link: self,
+            caller: caller.clone(),
+            provider,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Change {
+    Allow,
+    Confirm,
+    Revoke,
+}
+
+impl Change {
+    fn button(self, link: Link) -> String {
+        let verb = match self {
+            Self::Allow => "allow",
+            Self::Confirm => "confirm",
+            Self::Revoke => "revoke",
+        };
+        format!("provider-{}-{verb}", link.name())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Connection {
+    link: Link,
+    caller: Subject,
+    provider: Subject,
+}
+
+impl Connection {
+    fn allowed(&self, core: &mut Core) -> bool {
+        core.exchange()
+            .has_grant(&self.caller, &self.provider, self.link.operation(), VERSION)
+    }
+
+    fn grant(&self, core: &mut Core) -> Result<(), String> {
+        core.exchange()
+            .grant(&self.caller, &self.provider, self.link.operation(), VERSION)
+    }
+
+    fn revoke(&self, core: &mut Core) {
+        core.exchange()
+            .revoke(&self.caller, &self.provider, self.link.operation(), VERSION);
+    }
+}
+
+/// An exact input target and both live endpoints. Only a trusted desktop
+/// dispatcher may consume this after verifying the OS input source.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderAccessRequest {
+    connection: Connection,
+    change: Change,
+    revision: u64,
+}
+
+impl ProviderAccessRequest {
+    pub fn caller(&self) -> &str {
+        self.connection.caller.app()
+    }
+
+    pub fn provider(&self) -> &str {
+        self.connection.provider.app()
+    }
+
+    pub fn capability(&self) -> &'static str {
+        self.connection.link.name()
+    }
+
+    pub fn version(&self) -> u32 {
+        VERSION
+    }
+
+    /// True for a request to review access or explicitly confirm it.
+    pub fn allow(&self) -> bool {
+        self.change != Change::Revoke
+    }
+}
+
+// The VM binding includes the Foundation grant epoch. Its version is the
+// installed release, independent of the application role's protocol version.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Installation {
+    role: String,
+    installation: String,
+    role_version: u64,
+    artifact: String,
+    source: String,
+    release: u64,
+}
+
+impl Installation {
+    fn new(runtime: &Runtime, apps: &Applications, index: usize) -> Result<Self, String> {
+        let app = &apps[&index];
+        let subject = runtime.subject(app.target)?;
+        let role = app.subject.app();
+        if !subject
+            .app()
+            .split_once(':')
+            .is_some_and(|(name, _)| name == role)
+        {
+            return Err(DENIED.into());
+        }
+        Ok(Self {
+            role: role.into(),
+            installation: app.subject.installation().into(),
+            role_version: app.subject.version(),
+            artifact: subject.app().into(),
+            source: subject.installation().into(),
+            release: subject.version(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+enum Rule {
+    Revoked,
+    Allowed(Box<[Installation; 2]>),
+}
+
+impl Rule {
+    fn current(runtime: &Runtime, apps: &Applications, link: Link) -> Result<Self, String> {
+        let (from, to) = link.roles();
+        Ok(Self::Allowed(Box::new([
+            Installation::new(runtime, apps, from)?,
+            Installation::new(runtime, apps, to)?,
+        ])))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    version: u32,
+    collect: Rule,
+    save: Rule,
+}
+
+impl Policy {
+    fn rule(&mut self, link: Link) -> &mut Rule {
+        match link {
+            Link::Collect => &mut self.collect,
+            Link::Save => &mut self.save,
+        }
+    }
+
+    fn path(core: &Core) -> PathBuf {
+        core.spaces()
+            .system_root
+            .join("presentation/provider-access.json")
+    }
+
+    fn load(core: &Core) -> Result<Option<Self>, String> {
+        let data =
+            storage::read_index(&Self::path(core), POLICY_LIMIT).map_err(|e| e.to_string())?;
+        let Some(bytes) = data else {
+            return Ok(None);
+        };
+        let policy = serde_json::from_slice::<Self>(&bytes).map_err(|e| e.to_string())?;
+        if policy.version != VERSION {
+            return Err(DENIED.into());
+        }
+        Ok(Some(policy))
+    }
+
+    fn commit(&self, core: &Core) -> Result<(), String> {
+        let data = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        if data.len() as u64 > POLICY_LIMIT {
+            return Err(DENIED.into());
+        }
+        storage::write_private(&Self::path(core), &data).map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ProviderAccess {
+    policy: Option<Policy>,
+    confirmation: Option<Connection>,
+}
+
+impl ProviderAccess {
+    pub(super) fn activate(
+        core: &mut Core,
+        runtime: &Runtime,
+        apps: &Applications,
+        fresh: bool,
+    ) -> Result<Self, String> {
+        // Core holds the exclusive profile lock. Only a new trio with no prior
+        // policy receives the original built-in defaults. Missing records in
+        // an existing installation never recreate grants.
+        let Ok(previous) = Policy::load(core) else {
+            return Ok(Self::default());
+        };
+        let initial = fresh && previous.is_none();
+        let mut policy = previous.clone().unwrap_or(Policy {
+            version: VERSION,
+            collect: Rule::Revoked,
+            save: Rule::Revoked,
+        });
+        let mut grants = Vec::new();
+        for link in Link::ALL {
+            let connection = link.resolve(core, apps)?;
+            let expected = Rule::current(runtime, apps, link)?;
+            let rule = policy.rule(link);
+            if initial || *rule == expected {
+                *rule = expected;
+                grants.push(connection);
+            } else {
+                *rule = Rule::Revoked;
+            }
+        }
+        if previous.as_ref() != Some(&policy) && policy.commit(core).is_err() {
+            return Ok(Self::default());
+        }
+        for grant in grants {
+            grant.grant(core)?;
+        }
+        Ok(Self {
+            policy: Some(policy),
+            confirmation: None,
+        })
+    }
+
+    pub(super) fn dismiss(&mut self) {
+        self.confirmation = None;
+    }
+}
+
+impl Workspace {
+    pub(super) fn provider_allowed(&mut self, link: Link) -> bool {
+        link.resolve(&self.core, &self.apps)
+            .is_ok_and(|connection| connection.allowed(&mut self.core))
+    }
+
+    pub(super) fn provider_state(&mut self) -> Value {
+        let mut rows = Vec::new();
+        for link in Link::ALL {
+            let Ok(connection) = link.resolve(&self.core, &self.apps) else {
+                continue;
+            };
+            rows.push(json!({
+                "capability": link,
+                "version": VERSION,
+                "caller": connection.caller.app(),
+                "provider": connection.provider.app(),
+                "allowed": connection.allowed(&mut self.core),
+                "confirming": self.access.confirmation.as_ref() == Some(&connection),
+            }));
+        }
+        json!({
+            "links": rows,
+            "available": self.dashboard.provider_management() && self.access.policy.is_some(),
+            "unreadable": self.access.policy.is_none(),
+        })
+    }
+
+    pub(super) fn provider_request(
+        &mut self,
+        link: Link,
+        change: Change,
+    ) -> Result<(String, ProviderAccessRequest), String> {
+        if !self.dashboard.provider_management() || self.access.policy.is_none() {
+            return Err(DENIED.into());
+        }
+        let connection = link.resolve(&self.core, &self.apps)?;
+        let allowed = connection.allowed(&mut self.core);
+        let confirming = self.access.confirmation.as_ref() == Some(&connection);
+        if allowed != (change == Change::Revoke)
+            || (!allowed && confirming != (change == Change::Confirm))
+        {
+            return Err(DENIED.into());
+        }
+        let revision = self.scene.revision().checked_add(1).ok_or(DENIED)?;
+        Ok((
+            change.button(link),
+            ProviderAccessRequest {
+                connection,
+                change,
+                revision,
+            },
+        ))
+    }
+
+    /// Apply one physical Apps-page press, verified by the trusted host.
+    /// Allow opens the disclosure. A separate, matching physical confirmation
+    /// is required to grant access. Revocation takes effect on the first press.
+    ///
+    /// # Errors
+    /// Rejects stale gestures, changed endpoints, unavailable storage and
+    /// requests outside the active Apps section.
+    pub fn apply_provider_access(
+        &mut self,
+        runtime: &mut Runtime,
+        request: ProviderAccessRequest,
+    ) -> Result<(), String> {
+        let link = request.connection.link;
+        if self.dashboard.section != Section::Apps
+            || request.revision != self.scene.revision()
+            || self.provider_request(link, request.change)?.1.connection != request.connection
+        {
+            return Err(DENIED.into());
+        }
+        let mut policy = self.access.policy.clone().ok_or(DENIED)?;
+        let current = Policy::load(&self.core);
+        if !current.is_ok_and(|stored| stored.as_ref() == Some(&policy)) {
+            self.suspend_access();
+            self.refresh_connections(runtime)?;
+            self.status = "App access changed. Reopen Cavetto to check this profile.".into();
+            self.publish(runtime)?;
+            return Err(DENIED.into());
+        }
+        if request.change == Change::Allow {
+            self.access.confirmation = Some(request.connection);
+            self.status = "Review this connection before allowing access.".into();
+            return self.publish(runtime);
+        }
+        self.access.dismiss();
+        let grant = request.allow();
+        *policy.rule(link) = if grant {
+            Rule::current(runtime, &self.apps, link)?
+        } else {
+            request.connection.revoke(&mut self.core);
+            self.cancel_transfer();
+            Rule::Revoked
+        };
+        if policy.commit(&self.core).is_err() {
+            self.suspend_access();
+            self.refresh_connections(runtime)?;
+            self.status =
+                "Access suspended. The change could not be saved. Check profile access.".into();
+            self.publish(runtime)?;
+            return Err(DENIED.into());
+        }
+        self.access.policy = Some(policy);
+        if grant {
+            request.connection.grant(&mut self.core)?;
+            self.status = "Access allowed for the current installation.".into();
+        } else {
+            self.status = "Access revoked. Previously saved copies are unchanged.".into();
+        }
+        self.refresh_connections(runtime)?;
+        self.publish(runtime)
+    }
+
+    fn refresh_connections(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+        // The Board VM can remain mounted off screen. Retire its projection of
+        // Reader titles immediately, without waiting for the next navigation.
+        if let Some(mut state) = self.provider_payload(BOARD)? {
+            state["theme"] = json!(self.dashboard.theme());
+            self.update(runtime, BOARD, state)?;
+        }
+        self.refresh_reader_appearance(runtime)
+    }
+
+    fn cancel_transfer(&mut self) {
+        if self.picker.is_some() {
+            self.cancel();
+        }
+        if let Some((task, _)) = &self.active_task {
+            // An already committed copy stays in Home. Revoke can still
+            // stop work before commit, and cannot grant access to a new copy.
+            let _ = self.core.tasks().cancel(&self.apps[&FILES].subject, task);
+        }
+    }
+
+    fn suspend_access(&mut self) {
+        self.access = ProviderAccess::default();
+        for link in Link::ALL {
+            if let Ok(connection) = link.resolve(&self.core, &self.apps) {
+                connection.revoke(&mut self.core);
+            }
+        }
+        self.cancel_transfer();
+    }
+}

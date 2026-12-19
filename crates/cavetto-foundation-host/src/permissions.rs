@@ -42,6 +42,15 @@ fn provider_with_buttons(name: &str, buttons: &[&str]) -> Bundle {
 }
 
 fn versioned_provider(name: &str, buttons: &[&str], version: Option<u64>) -> Bundle {
+    installed_provider(name, buttons, version, None)
+}
+
+fn installed_provider(
+    name: &str,
+    buttons: &[&str],
+    version: Option<u64>,
+    installation: Option<&str>,
+) -> Bundle {
     let script = r#"
         const role = "ROLE";
         if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
@@ -83,6 +92,7 @@ fn versioned_provider(name: &str, buttons: &[&str], version: Option<u64>) -> Bun
         "artifact_id": format!("{name}:release"),
         "artifact_digest": format!("{:x}", Sha256::digest(script.as_bytes())),
         "version": version,
+        "installation": installation,
     });
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
 }
@@ -1409,6 +1419,13 @@ fn dashboard_sources() -> Sources {
             "apps-launch-1",
             "apps-launch-2",
             "theme-light",
+            "provider-collect-allow",
+            "provider-collect-confirm",
+            "provider-collect-revoke",
+            "provider-collect-cancel",
+            "provider-save-allow",
+            "provider-save-confirm",
+            "provider-save-revoke",
         ],
     );
     bundles[HOME] = provider_with_buttons("home", &["nav-reader", "nav-files", "nav-board"]);
@@ -1684,3 +1701,5 @@ fn a_new_shell_cannot_replace_live_workers_with_an_incomplete_home() -> Result<(
     app.close(&mut runtime);
     Ok(())
 }
+
+mod provider_access_tests;

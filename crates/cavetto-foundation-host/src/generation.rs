@@ -51,6 +51,7 @@ pub(super) struct Staged {
     pub(super) articles: Vec<Article>,
     pub(super) media: MediaState,
     pub(super) initial: usize,
+    pub(super) fresh_links: bool,
     shell: &'static str,
     skin: Skin,
 }
@@ -82,11 +83,20 @@ impl Staged {
             shell: "shell",
             media: MediaState::default(),
             initial: READER,
+            fresh_links: true,
             skin,
         };
         let prepared = (|| {
             for (index, bundle) in bundles.into_iter().enumerate() {
                 let app = APPS[index];
+                if matches!(index, READER | BOARD | FILES)
+                    && core
+                        .install_status(app)
+                        .map_err(|e| e.to_string())?
+                        .is_some()
+                {
+                    candidate.fresh_links = false;
+                }
                 if index == SHELL || index >= IMAGES {
                     // Keep only replaceable or explicitly reinstallable sources.
                     candidate.bundles.insert(app.to_owned(), bundle.clone());
@@ -219,12 +229,6 @@ impl Staged {
         let files = &apps[&FILES].subject;
         core.exchange().register(board, Operation::Collect, 1)?;
         core.exchange().register(files, Operation::Save, 1)?;
-        let board_provider = core.resolve_dependency(reader, Operation::Collect, 1)?;
-        let files_provider = core.resolve_dependency(&board_provider, Operation::Save, 1)?;
-        core.exchange()
-            .grant(reader, &board_provider, Operation::Collect, 1)?;
-        core.exchange()
-            .grant(&board_provider, &files_provider, Operation::Save, 1)?;
         let resources = self
             .articles
             .iter_mut()
