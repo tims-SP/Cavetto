@@ -1,0 +1,2113 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cavetto Core — GUI 交互原型</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%230B0B0D'/><rect x='6' y='6' width='12' height='12' rx='3' fill='none' stroke='white' stroke-width='2'/></svg>" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', '"Inter"', 'system-ui', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', '"SF Mono"', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      --ground: #F5F5F7;
+      --surface: #FFFFFF;
+      --raised: #F4F4F5;
+      --hover: #E4E4E7;
+      --ink: #09090B;
+      --muted: #71717A;
+      --faint: #A1A1AA;
+      --line: rgba(9, 9, 11, 0.08);
+      --line-strong: rgba(9, 9, 11, 0.16);
+      --glass: rgba(255, 255, 255, 0.78);
+      --glass-strong: rgba(255, 255, 255, 0.90);
+      --cta-bg: #09090B;
+      --cta-ink: #FFFFFF;
+      --scrim: rgba(9, 9, 11, 0.36);
+    }
+    html.dark {
+      --ground: #0B0B0D;
+      --surface: #18181B;
+      --raised: #242428;
+      --hover: #303036;
+      --ink: #F7F7F8;
+      --muted: #A1A1AA;
+      --faint: #71717A;
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --glass: rgba(24, 24, 27, 0.74);
+      --glass-strong: rgba(28, 28, 32, 0.88);
+      --cta-bg: #FFFFFF;
+      --cta-ink: #09090B;
+      --scrim: rgba(0, 0, 0, 0.64);
+    }
+
+    * { box-sizing: border-box; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+    body {
+      margin: 0;
+      background: #050506;
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, system-ui, sans-serif;
+    }
+
+    .cav-ground { background-color: var(--ground); color: var(--ink); }
+    .cav-surface { background-color: var(--surface); border: 1px solid var(--line); }
+    .cav-raised { background-color: var(--raised); }
+    .cav-line { border-color: var(--line); }
+    .cav-line-strong { border-color: var(--line-strong); }
+    .cav-muted { color: var(--muted); }
+    .cav-faint { color: var(--faint); }
+    .cav-cta { background-color: var(--cta-bg); color: var(--cta-ink); }
+    .cav-glass {
+      background-color: var(--glass);
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
+      border: 1px solid var(--line);
+    }
+    .cav-glass-strong {
+      background-color: var(--glass-strong);
+      backdrop-filter: blur(32px) saturate(180%);
+      -webkit-backdrop-filter: blur(32px) saturate(180%);
+      border: 1px solid var(--line-strong);
+    }
+
+    .apple-press { transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, opacity 160ms ease, border-color 160ms ease; }
+    .apple-press:active { transform: scale(0.97); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Custom Apple-style Switch */
+    .ios-switch {
+      position: relative;
+      width: 44px;
+      height: 26px;
+      border-radius: 9999px;
+      background-color: var(--raised);
+      border: 1px solid var(--line-strong);
+      transition: background-color 180ms ease, border-color 180ms ease;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .ios-switch[data-checked="true"] {
+      background-color: var(--cta-bg);
+      border-color: var(--cta-bg);
+    }
+    .ios-switch-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background-color: var(--ink);
+      transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    .ios-switch[data-checked="true"] .ios-switch-thumb {
+      transform: translateX(18px);
+      background-color: var(--cta-ink);
+    }
+
+    /* TV 10-foot Focus Ring */
+    .tv-mode [data-tv-focus="true"] {
+      outline: 2.5px solid var(--cta-bg) !important;
+      outline-offset: 3px;
+      box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.14);
+      transform: scale(1.015);
+    }
+    html:not(.dark) .tv-mode [data-tv-focus="true"] {
+      box-shadow: 0 0 0 6px rgba(9, 9, 11, 0.12);
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pulse-dot { animation: pulse-dot 1.8s ease-in-out infinite; }
+    .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col select-none">
+
+  <!-- PROTOTYPE REVIEW WORKBENCH BAR (Not part of Cavetto Runtime Shell) -->
+  <header id="workbench-bar" class="sticky top-0 z-50 border-b border-white/10 bg-[#070709]/95 text-zinc-100 backdrop-blur-md px-3 sm:px-5 py-2">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium tracking-wide bg-white/10 text-zinc-200 border border-white/10">
+          <span class="w-1.5 h-1.5 rounded-full bg-white"></span>
+          PROTOTYPE WORKBENCH
+        </span>
+        <span class="hidden md:inline text-xs text-zinc-400">Cavetto Core · Apple + YesPlayMusic Monochrome</span>
+      </div>
+
+      <!-- Device / Form Factor Presets -->
+      <div id="device-switcher" class="flex items-center gap-1 p-1 rounded-full bg-zinc-900 border border-white/10 overflow-x-auto no-scrollbar"></div>
+
+      <!-- Quick Controls & Host Boundary Triggers -->
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <div id="extra-preset-ctrl" class="flex items-center gap-1"></div>
+        <button onclick="toggleTheme()" class="apple-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10" title="Toggle Dark / Light">
+          <span id="theme-label">Dark</span>
+        </button>
+        <button onclick="openCommandPalette()" class="apple-press inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10">
+          <span class="font-mono text-[10px] text-zinc-400">⌘K</span>
+          <span class="hidden sm:inline">Command</span>
+        </button>
+        <button onclick="toggleSurface()" class="apple-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10">
+          <span>Surface</span>
+        </button>
+        <button onclick="openHostPermissionDemo()" class="apple-press inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10">
+          <span>Host 授权</span>
+        </button>
+        <button onclick="toggleRecoveryBanner()" class="apple-press inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10">
+          <span>恢复模式</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- VIEWPORT STAGE -->
+  <main class="flex-1 flex items-center justify-center p-2 sm:p-5 overflow-auto">
+    <div id="device-frame" class="cav-ground relative flex flex-col overflow-hidden transition-all duration-300 shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
+      <!-- Dynamic App Content Rendered Here -->
+    </div>
+  </main>
+
+  <script>
+    // =========================================================================
+    // STATE & DATA MODEL (Aligned with Cavetto Core / Capability / Control)
+    // =========================================================================
+    const state = {
+      theme: 'dark',           // 'dark' | 'light'
+      device: 'desktop',       // 'desktop' | 'tablet' | 'mobile' | 'tv' | 'mini' | 'web'
+      tabletOrientation: 'landscape', // 'landscape' | 'portrait'
+      miniSurfaceKind: 'board', // 'board' | 'tasks' | 'control'
+      reduceMotion: false,
+      fontScale: 'default',    // 'compact' | 'default' | 'large'
+      language: 'zh-CN',
+
+      // Navigation (Top Capsule -> Modular Canvas + Drill-down Sub-pages)
+      page: 'home',            // 'home' | 'apps' | 'activity' | 'control' | 'settings'
+      appsTab: 'installed',    // 'installed' | 'updates' | 'skins'
+      selectedAppId: null,     // null or app id for drill-down
+      activityTab: 'tasks',    // 'tasks' | 'receipts' | 'errors' | 'audit'
+      selectedReceiptId: null, // detail sheet for SHA-256 inspection
+      controlTab: 'server',    // 'server' | 'mcp' | 'runtime' | 'ui' | 'logs' | 'replay' | 'fault'
+      settingsCat: null,       // null (Hub) | 'general' | 'appearance' | 'runtime' | 'privacy' | 'storage' | 'services' | 'about'
+
+      // Surface decoupling (Independent Surface, NOT fixed to Shell)
+      surfaceOpen: false,
+      surfaceMode: 'drawer',   // 'drawer' | 'inline' | 'sheet'
+      homeMountedSurface: true,
+      activeSurfaceKind: 'board', // 'board' | 'files'
+      clipboardRecording: false,
+      boardDraft: '',
+      boardItems: [
+        { id: 'brd-1', kind: 'text', title: 'Core Subject 与 Generation 热切换边界备忘', digest: '8f4c12a9e03b', pinned: true, time: '刚刚' },
+        { id: 'brd-2', kind: 'file-ref', title: 'release-manifest.json (App Sandbox 引用)', digest: '3a91d740cb12', pinned: false, time: '6 分钟前' },
+        { id: 'brd-3', kind: 'excerpt', title: 'Host 受信层与普通 Surface 的视觉边界说明', digest: 'c20e5199f841', pinned: false, time: '22 分钟前' }
+      ],
+
+      // Host Trusted Layer & Notifications
+      recoveryBanner: false,
+      commandOpen: false,
+      commandQuery: '',
+      commandIdx: 0,
+      hostDialog: null,        // null | { type: 'permission'|'save'|'uninstall'|'recovery', payload }
+      toasts: [],
+      tvFocusIndex: 0,
+
+      // Home Canvas Modular Blocks
+      homeBlocks: {
+        apps: true,
+        recent: true,
+        runtime: true,
+        surfaceSlot: true
+      },
+
+      // Settings Configurations
+      launchBehavior: 'restore',
+      defaultApps: { reader: 'foundation.reader', files: 'foundation.files', board: 'foundation.board' },
+      activeSkin: 'cavetto.skin.capsule',
+      globalCapPolicy: 'ask',
+      clipboardVisibleOnly: true,
+      networkDefaultDeny: true,
+      serverAutoStart: true,
+      mcpTransport: 'streamable-http',
+      defaultRemoteRole: 'Observer',
+      allowedOrigins: ['https://127.0.0.1', 'https://localhost'],
+      totalMemoryBudgetMB: 1024,
+      totalCpuQuotaPct: 75,
+      maxConcurrentApps: 6,
+
+      // Runtime & Apps Data
+      apps: [
+        {
+          id: 'foundation.board',
+          name: 'Staging Board',
+          role: 'Surface · Cross-Context',
+          status: 'running',
+          version: '0.4.2',
+          publisher: 'Cavetto First-Party (Ed25519)',
+          subject: { app: 'foundation.board', installation: 'inst-901a', instance: 'run-4f10', generation: 'gen-8c2d-41a0' },
+          generations: [
+            { id: 'gen-8c2d-41a0', state: 'active', label: 'v0.4.2 (当前活跃)', time: '10:12' },
+            { id: 'gen-7b11-09f3', state: 'staged', label: 'v0.4.3-rc1 (已预备)', time: '10:25' },
+            { id: 'gen-5a02-88c1', state: 'retired', label: 'v0.4.1 (已退役)', time: '昨日' }
+          ],
+          cpuPct: 2.4,
+          memMB: 34,
+          cpuLimitPct: 25,
+          memLimitMB: 128,
+          sandboxMB: 8.4,
+          permissions: [
+            { cap: 'clipboard.read', scope: 'Visible Active Window', state: 'granted', support: 'supported' },
+            { cap: 'exchange.publish', scope: 'board.surface', state: 'granted', support: 'supported' },
+            { cap: 'media.camera', scope: 'Hardware Probe', state: 'denied', support: 'unsupported' }
+          ]
+        },
+        {
+          id: 'foundation.files',
+          name: 'File Manager',
+          role: 'App · Storage & Saves',
+          status: 'running',
+          version: '0.4.2',
+          publisher: 'Cavetto First-Party (Ed25519)',
+          subject: { app: 'foundation.files', installation: 'inst-902b', instance: 'run-6a82', generation: 'gen-3e19-b220' },
+          generations: [
+            { id: 'gen-3e19-b220', state: 'active', label: 'v0.4.2 (当前活跃)', time: '09:50' },
+            { id: 'gen-2d08-a110', state: 'retired', label: 'v0.4.1 (可回滚)', time: '昨日' }
+          ],
+          cpuPct: 4.1,
+          memMB: 52,
+          cpuLimitPct: 40,
+          memLimitMB: 256,
+          sandboxMB: 14.2,
+          permissions: [
+            { cap: 'storage.home.write', scope: 'Documents / Archive', state: 'granted', support: 'supported' },
+            { cap: 'file.picker', scope: 'Host Controlled Picker', state: 'granted', support: 'supported' },
+            { cap: 'network.http', scope: 'webdav.local (Host-locked)', state: 'ask', support: 'supported' }
+          ]
+        },
+        {
+          id: 'foundation.reader',
+          name: 'Feed Reader',
+          role: 'App · Syndication',
+          status: 'idle',
+          version: '0.4.1',
+          publisher: 'Cavetto First-Party (Ed25519)',
+          subject: { app: 'foundation.reader', installation: 'inst-903c', instance: 'run-1c04', generation: 'gen-9f02-77b1' },
+          generations: [
+            { id: 'gen-9f02-77b1', state: 'active', label: 'v0.4.1 (当前活跃)', time: '09:42' }
+          ],
+          cpuPct: 0.6,
+          memMB: 26,
+          cpuLimitPct: 25,
+          memLimitMB: 128,
+          sandboxMB: 21.0,
+          permissions: [
+            { cap: 'network.http', scope: 'Public HTTPS Feeds', state: 'granted', support: 'supported' },
+            { cap: 'exchange.call', scope: 'foundation.board#collect', state: 'granted', support: 'supported' }
+          ]
+        },
+        {
+          id: 'foundation.images',
+          name: 'Image Library',
+          role: 'App · Media Assets',
+          status: 'suspended',
+          version: '0.3.9',
+          publisher: 'Cavetto First-Party (Ed25519)',
+          subject: { app: 'foundation.images', installation: 'inst-904d', instance: '—', generation: 'gen-4b80-112a' },
+          generations: [
+            { id: 'gen-4b80-112a', state: 'active', label: 'v0.3.9 (已挂起)', time: '昨日' }
+          ],
+          cpuPct: 0.0,
+          memMB: 0,
+          cpuLimitPct: 50,
+          memLimitMB: 384,
+          sandboxMB: 42.6,
+          permissions: [
+            { cap: 'storage.home.read', scope: 'Pictures / Exports', state: 'ask', support: 'supported' }
+          ]
+        }
+      ],
+
+      // Activity & Tasks
+      tasks: [
+        { id: 'tsk-8841', app: 'foundation.files', title: 'Save “Core Subject 备忘” → Documents', phase: 'finished', status: 'saved', bytes: 1420, dest: 'Documents', file: 'note-8f4c12a9.txt', sha256: '8f4c12a9e03b71c5a44d291fe89c002d7390a1b4d8e2c771a904ef55210b3a11', time: '10:18' },
+        { id: 'tsk-8839', app: 'foundation.files', title: 'Save “release-manifest” → Archive', phase: 'finished', status: 'recovered', bytes: 4820, dest: 'Archive', file: 'manifest-3a91d740.json', sha256: '3a91d740cb12991e774ab022c1d9a441f8b77230e6c5a0123984f12b7c3e4402', time: '09:54' },
+        { id: 'tsk-8832', app: 'foundation.files', title: 'Save “草稿片段” → Documents', phase: 'finished', status: 'cancelled', bytes: 0, dest: 'Documents', file: '—', sha256: '', time: '09:31' }
+      ],
+      activeTask: null, // { id, title, dest, phase, progress, bytes }
+      auditLogs: [
+        { id: 'aud-1', subject: 'foundation.board (gen-8c2d)', cap: 'clipboard.read', decision: 'Allow (Visible Only)', time: '10:21:04' },
+        { id: 'aud-2', subject: 'foundation.files (gen-3e19)', cap: 'storage.home.write', decision: 'Allow (Host Picker)', time: '10:18:19' },
+        { id: 'aud-3', subject: 'foundation.board (gen-8c2d)', cap: 'media.camera', decision: 'Deny (Unsupported)', time: '10:14:50' },
+        { id: 'aud-4', subject: 'foundation.reader (gen-9f02)', cap: 'network.http', decision: 'Allow (Host-Locked)', time: '10:02:11' }
+      ],
+
+      // Control Plane Data
+      controlServerRunning: true,
+      controlPort: 4173,
+      mcpEnabled: true,
+      recordingActive: false,
+      replayStep: 3,
+      faultTargetApp: 'foundation.files',
+      faultMode: 'io_timeout',
+      faultLastResult: null,
+      storage: {
+        systemMB: 64,
+        sandboxMB: 86.2,
+        homeMB: 214.5,
+        homeFiles: 42
+      }
+    };
+
+    // =========================================================================
+    // SVG ICONS (Monochrome 1.75px SF-Symbol / Lucide style)
+    // =========================================================================
+    const icons = {
+      logo: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h6v6H9z"/></svg>`,
+      home: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>`,
+      apps: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+      activity: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>`,
+      control: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
+      settings: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>`,
+      layers: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 17.5 9 4.5 9-4.5"/></svg>`,
+      chevronRight: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+      chevronLeft: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`,
+      shield: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+      cpu: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>`,
+      database: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>`,
+      server: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>`,
+      palette: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" fill-opacity="0.2"/></svg>`,
+      info: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>`,
+      search: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>`,
+      close: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+      pin: `<svg viewBox="0 0 24 24" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+      external: `<svg viewBox="0 0 24 24" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`
+    };
+
+    // =========================================================================
+    // HELPERS & ENVIRONMENT ADAPTERS
+    // =========================================================================
+    function getEnvInfo() {
+      const isWeb = state.device === 'web';
+      const isMobile = state.device === 'mobile';
+      const isTablet = state.device === 'tablet';
+      const isTV = state.device === 'tv';
+      const isMini = state.device === 'mini';
+      return {
+        isWeb, isMobile, isTablet, isTV, isMini,
+        engine: isWeb ? 'SpiderMonkey (WASI Worker)' : 'SpiderMonkey (Native mozjs)',
+        renderer: isWeb ? 'GPUI Web (WebGPU/WASM)' : (isMobile ? 'GPUI / Cavetto Mobile Backend' : 'GPUI Host Renderer'),
+        storageBackend: isWeb ? 'Origin-Private FS (OPFS) · IndexedDB Fallback' : 'Host Trusted Library Container',
+        inputMode: isTV ? 'Directional Focus & Back' : (isMobile ? 'Touch-First + Bottom Sheet' : (isTablet ? 'Touch + Pointer + Keyboard' : 'Pointer + Keyboard')),
+        hostBadge: isWeb ? 'Web · WASI Sandbox' : (isTV ? 'TV · 10-Foot Focus' : (isMini ? 'Mini · Surface Container' : (isMobile ? 'iOS · Touch' : (isTablet ? 'iPadOS · Adaptive' : 'Desktop · Native Host'))))
+      };
+    }
+
+    function addToast(title, desc, actionLabel = null, actionFnName = null) {
+      const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      state.toasts.push({ id, title, desc, actionLabel, actionFnName });
+      if (state.toasts.length > 3) state.toasts.shift();
+      render();
+      setTimeout(() => {
+        state.toasts = state.toasts.filter(t => t.id !== id);
+        render();
+      }, 4600);
+    }
+
+    function toggleTheme() {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('dark', state.theme === 'dark');
+      render();
+    }
+
+    function setDevice(d) {
+      state.device = d;
+      state.tvFocusIndex = 0;
+      if (d === 'mini') state.surfaceOpen = false;
+      render();
+    }
+
+    function navigate(page, opts = {}) {
+      state.page = page;
+      if (opts.settingsCat !== undefined) state.settingsCat = opts.settingsCat;
+      if (opts.selectedAppId !== undefined) state.selectedAppId = opts.selectedAppId;
+      if (opts.appsTab !== undefined) state.appsTab = opts.appsTab;
+      if (opts.activityTab !== undefined) state.activityTab = opts.activityTab;
+      if (opts.controlTab !== undefined) state.controlTab = opts.controlTab;
+      state.commandOpen = false;
+      state.tvFocusIndex = 0;
+      render();
+    }
+
+    function toggleSurface(kind = null) {
+      if (kind) state.activeSurfaceKind = kind;
+      if (state.device === 'mini') {
+        state.miniSurfaceKind = kind || (state.miniSurfaceKind === 'board' ? 'tasks' : 'board');
+      } else {
+        state.surfaceOpen = !state.surfaceOpen;
+      }
+      render();
+    }
+
+    function toggleRecoveryBanner() {
+      state.recoveryBanner = !state.recoveryBanner;
+      render();
+    }
+
+    function openCommandPalette() {
+      state.commandOpen = true;
+      state.commandQuery = '';
+      state.commandIdx = 0;
+      render();
+      setTimeout(() => {
+        const el = document.getElementById('cmd-input');
+        if (el) el.focus();
+      }, 20);
+    }
+
+    function openHostPermissionDemo(subject = 'foundation.files', cap = 'network.http', scope = 'webdav.local (Read/Write)') {
+      state.hostDialog = { type: 'permission', payload: { subject, cap, scope } };
+      render();
+    }
+
+    function openSavePicker(itemTitle) {
+      state.hostDialog = { type: 'save', payload: { title: itemTitle } };
+      render();
+    }
+
+    function openSavePickerById(id) {
+      const it = state.boardItems.find(x => x.id === id);
+      openSavePicker(it ? it.title : 'Staging Item');
+    }
+
+    function openUninstallDialog(appId) {
+      const app = state.apps.find(a => a.id === appId);
+      if (!app) return;
+      state.hostDialog = { type: 'uninstall', payload: { app, level: 'RetainAppData' } };
+      render();
+    }
+
+    // Controlled Save Task State Machine (waiting -> preparing -> committing -> verifying -> finished)
+    let saveTimer = null;
+    function startControlledSave(title, dest) {
+      state.hostDialog = null;
+      const taskId = 'tsk-' + Math.floor(1000 + Math.random() * 9000);
+      const bytes = Math.max(256, title.length * 48);
+      state.activeTask = { id: taskId, title: `Save “${title.slice(0, 22)}” → ${dest}`, dest, phase: 'waiting', progress: 15, bytes };
+      render();
+
+      const steps = [
+        { phase: 'preparing', progress: 42, delay: 550 },
+        { phase: 'committing', progress: 74, delay: 1150 },
+        { phase: 'verifying', progress: 92, delay: 1750 },
+        { phase: 'finished', progress: 100, delay: 2350 }
+      ];
+      clearTimeout(saveTimer);
+      function runStep(i) {
+        if (!state.activeTask || state.activeTask.id !== taskId) return;
+        const s = steps[i];
+        if (!s) return;
+        saveTimer = setTimeout(() => {
+          if (!state.activeTask || state.activeTask.id !== taskId) return;
+          if (s.phase === 'finished') {
+            const hex = Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+            const slug = 'item-' + hex.slice(0, 8) + '.txt';
+            state.tasks.unshift({
+              id: taskId,
+              app: 'foundation.files',
+              title: state.activeTask.title,
+              phase: 'finished',
+              status: 'saved',
+              bytes,
+              dest,
+              file: slug,
+              sha256: hex,
+              time: '刚刚'
+            });
+            state.activeTask = null;
+            addToast('保存已通过回读校验', `${dest}/${slug} · ${bytes} B`, '查看回执', 'jumpToReceipts');
+          } else {
+            state.activeTask.phase = s.phase;
+            state.activeTask.progress = s.progress;
+            render();
+            runStep(i + 1);
+          }
+        }, s.delay - (i > 0 ? steps[i - 1].delay : 0));
+      }
+      runStep(0);
+    }
+
+    function cancelActiveSave() {
+      if (!state.activeTask) return;
+      clearTimeout(saveTimer);
+      const t = state.activeTask;
+      state.tasks.unshift({
+        id: t.id,
+        app: 'foundation.files',
+        title: t.title,
+        phase: 'finished',
+        status: 'cancelled',
+        bytes: 0,
+        dest: t.dest,
+        file: '—',
+        sha256: '',
+        time: '刚刚'
+      });
+      state.activeTask = null;
+      addToast('已取消保存请求', '未写入目标目录，原有文件未改动。');
+    }
+
+    window.jumpToReceipts = () => {
+      navigate('activity', { activityTab: 'receipts' });
+    };
+
+    function stageBoardDraft() {
+      const txt = state.boardDraft.trim();
+      if (!txt) return;
+      const digest = Array.from({ length: 12 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+      state.boardItems.unshift({
+        id: 'brd-' + Date.now(),
+        kind: 'text',
+        title: txt,
+        digest,
+        pinned: false,
+        time: '刚刚'
+      });
+      state.boardDraft = '';
+      render();
+    }
+
+    function toggleSwitchHTML(checked, onClickExpr, label = '') {
+      return `
+        <button type="button" role="switch" aria-checked="${checked}" aria-label="${label}"
+          data-checked="${checked}" onclick="${onClickExpr}" class="ios-switch apple-press">
+          <span class="ios-switch-thumb"></span>
+        </button>
+      `;
+    }
+
+    function badgeHTML(text, tone = 'neutral') {
+      const styles = {
+        neutral: 'bg-[var(--raised)] text-[var(--muted)] border border-[var(--line)]',
+        solid: 'cav-cta font-semibold',
+        ok: 'bg-emerald-500/12 text-emerald-500 border border-emerald-500/25',
+        warn: 'bg-amber-500/15 text-amber-500 border border-amber-500/25',
+        err: 'bg-red-500/12 text-red-400 border border-red-500/25'
+      };
+      return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 ${styles[tone] || styles.neutral}">${text}</span>`;
+    }
+
+    // =========================================================================
+    // COMPONENT RENDERERS: 5 CORE PAGES + ALL SUB-PAGES
+    // =========================================================================
+    function renderHome() {
+      const env = getEnvInfo();
+      const isNarrow = env.isMobile || (env.isTablet && state.tabletOrientation === 'portrait');
+      const gridCols = isNarrow ? 'grid-cols-1' : 'grid-cols-12';
+      const twoCol = isNarrow ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2';
+
+      const appLaunchers = [
+        { id: 'foundation.files', name: 'File Manager', desc: '本地库与远端存储 · 独立应用', tag: 'App', action: `navigate('apps', { selectedAppId: 'foundation.files' })` },
+        { id: 'foundation.board', name: 'Staging Board', desc: '跨上下文摘录与引文暂存 Surface', tag: 'Surface', action: `toggleSurface('board')` },
+        { id: 'foundation.reader', name: 'Feed Reader', desc: 'RSS / Atom 订阅与离线阅读', tag: 'App', action: `navigate('apps', { selectedAppId: 'foundation.reader' })` },
+        { id: 'foundation.images', name: 'Image Library', desc: '照片目录与 PNG 导出 · 已挂起', tag: 'App', action: `navigate('apps', { selectedAppId: 'foundation.images' })` }
+      ];
+
+      return `
+        <div class="max-w-5xl mx-auto space-y-6">
+          <!-- Header -->
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p class="text-xs font-medium tracking-wider uppercase cav-faint mb-1">Workspace Canvas</p>
+              <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Home</h1>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button onclick="state.homeMountedSurface = !state.homeMountedSurface; render();" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-surface hover:bg-[var(--hover)] whitespace-nowrap">
+                ${state.homeMountedSurface ? '收起画布 Surface' : '挂载 Surface 演示'}
+              </button>
+              <button onclick="toggleSurface('board')" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-cta whitespace-nowrap">
+                独立呼出 Staging Board
+              </button>
+            </div>
+          </div>
+
+          <div class="grid ${gridCols} gap-4">
+            <!-- Left / Main Modular Blocks -->
+            <div class="${isNarrow ? '' : (state.homeMountedSurface ? 'col-span-12 lg:col-span-8' : 'col-span-12')} space-y-4">
+
+              <!-- Block 1: Independent App Launchers -->
+              <section class="cav-surface rounded-2xl p-4 sm:p-5">
+                <div class="flex items-center justify-between gap-2 mb-3.5">
+                  <div class="min-w-0">
+                    <h2 class="text-sm font-semibold">应用入口（独立身份）</h2>
+                    <p class="text-xs cav-muted">应用通过受控接口访问 Core，不直接拥有本体权限</p>
+                  </div>
+                  <button onclick="navigate('apps')" data-tv-item class="apple-press text-xs cav-muted hover:text-[var(--ink)] inline-flex items-center gap-0.5 whitespace-nowrap shrink-0">
+                    管理全部 ${icons.chevronRight}
+                  </button>
+                </div>
+                <div class="grid ${twoCol} gap-2.5">
+                  ${appLaunchers.map(a => `
+                    <button onclick="${a.action}" data-tv-item
+                      class="apple-press text-left p-3.5 rounded-xl bg-[var(--raised)]/70 hover:bg-[var(--hover)] border cav-line flex items-start justify-between gap-3">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                          <span class="text-sm font-semibold truncate">${a.name}</span>
+                          ${badgeHTML(a.tag)}
+                        </div>
+                        <p class="text-xs cav-muted mt-1 line-clamp-1">${a.desc}</p>
+                      </div>
+                      <span class="cav-faint mt-0.5 shrink-0">${icons.external}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </section>
+
+              <!-- Block 2: Runtime Status & Recent -->
+              <div class="grid ${twoCol} gap-4">
+                <section class="cav-surface rounded-2xl p-4 sm:p-5">
+                  <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-semibold">运行状态（实际环境）</h2>
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                  </div>
+                  <dl class="space-y-2.5 text-xs">
+                    <div class="flex justify-between gap-3">
+                      <dt class="cav-muted whitespace-nowrap shrink-0">JS 引擎</dt>
+                      <dd class="font-medium text-right truncate">${env.engine}</dd>
+                    </div>
+                    <div class="flex justify-between gap-3">
+                      <dt class="cav-muted whitespace-nowrap shrink-0">渲染后端</dt>
+                      <dd class="font-medium text-right truncate">${env.renderer}</dd>
+                    </div>
+                    <div class="flex justify-between gap-3">
+                      <dt class="cav-muted whitespace-nowrap shrink-0">活跃单元</dt>
+                      <dd class="font-mono text-right">${state.apps.filter(x => x.status === 'running').length} running · ${state.apps.length} installed</dd>
+                    </div>
+                    <div class="flex justify-between gap-3">
+                      <dt class="cav-muted whitespace-nowrap shrink-0">控制面 Server</dt>
+                      <dd class="font-mono text-right">${state.controlServerRunning ? `127.0.0.1:${state.controlPort}` : 'Stopped'}</dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section class="cav-surface rounded-2xl p-4 sm:p-5">
+                  <div class="flex items-center justify-between gap-2 mb-3">
+                    <h2 class="text-sm font-semibold">最近使用与记录</h2>
+                    <button onclick="navigate('activity')" data-tv-item class="apple-press text-xs cav-muted hover:text-[var(--ink)] whitespace-nowrap shrink-0">活动中心</button>
+                  </div>
+                  <div class="space-y-2">
+                    ${state.tasks.slice(0, 3).map(t => `
+                      <button onclick="state.selectedReceiptId='${t.id}'; navigate('activity', { activityTab: 'receipts' });" data-tv-item
+                        class="apple-press w-full text-left px-3 py-2 rounded-xl bg-[var(--raised)]/60 hover:bg-[var(--hover)] flex items-center justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                          <div class="text-xs font-medium truncate">${t.title}</div>
+                          <div class="text-[11px] cav-faint truncate">${t.dest} · ${t.time}</div>
+                        </div>
+                        ${badgeHTML(t.status, t.status === 'saved' ? 'ok' : (t.status === 'recovered' ? 'warn' : 'neutral'))}
+                      </button>
+                    `).join('')}
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            <!-- Right / Optional Mounted Surface Slot (Decoupled Provider Surface) -->
+            ${state.homeMountedSurface ? `
+              <div class="${isNarrow ? '' : 'col-span-12 lg:col-span-4'}">
+                <section class="cav-surface rounded-2xl p-4 sm:p-5 h-full flex flex-col">
+                  <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b cav-line">
+                    <div class="flex items-center gap-2 min-w-0">
+                      ${badgeHTML('Mounted Surface')}
+                      <span class="text-xs font-semibold truncate">Staging Board</span>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button onclick="toggleSurface('board')" title="弹出为独立浮层 Surface" data-tv-item
+                        class="apple-press p-1.5 rounded-lg hover:bg-[var(--hover)] cav-muted hover:text-[var(--ink)]">${icons.external}</button>
+                      <button onclick="state.homeMountedSurface = false; render();" title="从画布卸载" data-tv-item
+                        class="apple-press p-1.5 rounded-lg hover:bg-[var(--hover)] cav-muted hover:text-[var(--ink)]">${icons.close}</button>
+                    </div>
+                  </div>
+                  ${renderBoardSurfaceBody(true)}
+                </section>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. APPS & DRILL-DOWN SUB-PAGES
+    // -------------------------------------------------------------------------
+    function renderApps() {
+      if (state.selectedAppId) return renderAppDetail(state.selectedAppId);
+      const env = getEnvInfo();
+      const isNarrow = env.isMobile;
+
+      return `
+        <div class="max-w-5xl mx-auto space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p class="text-xs font-medium tracking-wider uppercase cav-faint mb-1">Runtime Units & Skins</p>
+              <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Apps</h1>
+            </div>
+            <div class="inline-flex p-1 rounded-full cav-surface gap-1">
+              ${[
+                ['installed', '已安装应用'],
+                ['updates', '安装与更新'],
+                ['skins', 'Skin 管理']
+              ].map(([id, label]) => `
+                <button onclick="state.appsTab='${id}'; render();" data-tv-item
+                  class="apple-press px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${state.appsTab === id ? 'cav-cta' : 'cav-muted hover:text-[var(--ink)]'}">
+                  ${label}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          ${state.appsTab === 'installed' ? `
+            <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+              ${state.apps.map(app => `
+                <div class="p-4 hover:bg-[var(--raised)]/60 transition-colors flex flex-wrap items-center justify-between gap-3">
+                  <button onclick="state.selectedAppId='${app.id}'; render();" data-tv-item class="text-left flex-1 min-w-[200px]">
+                    <div class="flex items-center gap-2.5">
+                      <span class="w-8 h-8 rounded-xl cav-raised border cav-line flex items-center justify-center text-xs font-bold shrink-0">${app.name.slice(0,2).toUpperCase()}</span>
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="text-sm font-semibold">${app.name}</span>
+                          ${badgeHTML(app.status, app.status === 'running' ? 'ok' : 'neutral')}
+                          <span class="text-[11px] font-mono cav-faint">v${app.version}</span>
+                        </div>
+                        <div class="text-xs cav-muted mt-0.5 truncate">${app.role} · Generation <span class="font-mono">${app.subject.generation.slice(0, 8)}</span></div>
+                      </div>
+                    </div>
+                  </button>
+                  <div class="flex items-center gap-2 shrink-0">
+                    ${!isNarrow ? `<span class="hidden sm:inline text-xs font-mono cav-muted">${app.memMB} MB · ${app.cpuPct}%</span>` : ''}
+                    <button onclick="state.selectedAppId='${app.id}'; render();" data-tv-item
+                      class="apple-press px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--raised)] hover:bg-[var(--hover)] border cav-line inline-flex items-center gap-1 whitespace-nowrap">
+                      详情 ${icons.chevronRight}
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          ${state.appsTab === 'updates' ? `
+            <div class="space-y-4">
+              <div class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h2 class="text-sm font-semibold">已签名更新候选（InstallStore）</h2>
+                    <p class="text-xs cav-muted">更新必须经 Ed25519 发布者签名校验，失败自动保留原确认版本</p>
+                  </div>
+                  ${badgeHTML('Publisher Verified', 'ok')}
+                </div>
+                <div class="p-3.5 rounded-xl bg-[var(--raised)] border cav-line flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div class="text-sm font-medium">Staging Board · v0.4.3-rc1</div>
+                    <div class="text-xs cav-muted mt-0.5">当前已预备到独立 Generation（gen-7b11-09f3），切换前旧版本可随时恢复</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button onclick="addToast('校验通过', 'Ed25519 信封与发布者公钥匹配。')" data-tv-item
+                      class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-surface hover:bg-[var(--hover)]">验证签名</button>
+                    <button onclick="activateGeneration('foundation.board', 'gen-7b11-09f3')" data-tv-item
+                      class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-cta">热切换激活</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
+          ${state.appsTab === 'skins' ? `
+            <div class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <div>
+                <h2 class="text-sm font-semibold">Shell / Skin 管理（可替换外壳）</h2>
+                <p class="text-xs cav-muted">Skin 决定窗口组织、导航形态与 Surface 摆放，不拥有 Core 业务权限</p>
+              </div>
+              <div class="grid ${isNarrow ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'} gap-3">
+                ${[
+                  ['cavetto.skin.capsule', 'Minimalist Capsule', '顶部轻量胶囊导航 + 模块化画布（当前默认）'],
+                  ['cavetto.skin.deck', 'Split Deck Skin', '双 Surface 并排容器视图'],
+                  ['cavetto.skin.focus10', '10-Foot Focus Skin', '遥控器方向键高对比聚焦布局']
+                ].map(([id, title, desc]) => `
+                  <button onclick="state.activeSkin='${id}'; addToast('Skin 已切换', '${title} · 仅更新外壳表现，Core 与应用代次保持不变'); render();" data-tv-item
+                    class="apple-press text-left p-4 rounded-xl border ${state.activeSkin === id ? 'border-[var(--cta-bg)] bg-[var(--raised)]' : 'cav-line bg-[var(--raised)]/50 hover:bg-[var(--hover)]'}">
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                      <span class="text-sm font-semibold">${title}</span>
+                      ${state.activeSkin === id ? badgeHTML('Active', 'solid') : ''}
+                    </div>
+                    <p class="text-xs cav-muted">${desc}</p>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function activateGeneration(appId, genId) {
+      const app = state.apps.find(a => a.id === appId);
+      if (!app) return;
+      app.generations.forEach(g => {
+        if (g.state === 'active') g.state = 'retired';
+        if (g.id === genId) g.state = 'active';
+      });
+      app.subject.generation = genId;
+      addToast('Generation 已热切换', `${app.name} → ${genId}，旧租约已自动失效。`);
+      render();
+    }
+
+    function renderAppDetail(appId) {
+      const app = state.apps.find(a => a.id === appId) || state.apps[0];
+      const env = getEnvInfo();
+      const isNarrow = env.isMobile;
+      return `
+        <div class="max-w-4xl mx-auto space-y-5">
+          <div class="flex items-center justify-between flex-wrap gap-3">
+            <button onclick="state.selectedAppId=null; render();" data-tv-item
+              class="apple-press inline-flex items-center gap-1 text-sm font-medium cav-muted hover:text-[var(--ink)]">
+              ${icons.chevronLeft} Apps
+            </button>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button onclick="app.status = app.status === 'running' ? 'suspended' : 'running'; render();" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-surface hover:bg-[var(--hover)]">
+                ${app.status === 'running' ? '挂起实例' : '启动实例'}
+              </button>
+              ${app.id === 'foundation.board' ? `<button onclick="toggleSurface('board')" data-tv-item class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-cta">呼出 Surface</button>` : ''}
+              <button onclick="openUninstallDialog('${app.id}')" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium border border-red-500/30 text-red-400 hover:bg-red-500/10">卸载…</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3.5">
+            <div class="w-12 h-12 rounded-2xl cav-surface flex items-center justify-center text-base font-bold shrink-0">${app.name.slice(0,2).toUpperCase()}</div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <h1 class="text-2xl font-bold tracking-tight">${app.name}</h1>
+                ${badgeHTML(app.status, app.status === 'running' ? 'ok' : 'neutral')}
+              </div>
+              <p class="text-xs cav-muted truncate">${app.publisher} · v${app.version}</p>
+            </div>
+          </div>
+
+          <!-- Subject & Identity -->
+          <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+            <h2 class="text-sm font-semibold">Subject 身份拆分（Host 权威绑定）</h2>
+            <div class="grid ${isNarrow ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'} gap-3 text-xs">
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-faint mb-1">App</div><div class="font-mono font-medium truncate">${app.subject.app}</div></div>
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-faint mb-1">Installation</div><div class="font-mono font-medium truncate">${app.subject.installation}</div></div>
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-faint mb-1">Instance</div><div class="font-mono font-medium truncate">${app.subject.instance}</div></div>
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-faint mb-1">Active Generation</div><div class="font-mono font-medium truncate">${app.subject.generation}</div></div>
+            </div>
+          </section>
+
+          <!-- Generation Management (Owned per-App, NOT global Settings!) -->
+          <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="text-sm font-semibold">Generation 生命周期与切换</h2>
+                <p class="text-xs cav-muted">代次归属于具体应用；切换失败保留当前活跃代次，新代次不继承旧租约</p>
+              </div>
+            </div>
+            <div class="divide-y cav-line border cav-line rounded-xl overflow-hidden">
+              ${app.generations.map(g => `
+                <div class="p-3 flex items-center justify-between gap-2 bg-[var(--raised)]/40">
+                  <div class="min-w-0">
+                    <div class="text-xs font-mono font-semibold truncate">${g.id}</div>
+                    <div class="text-xs cav-muted truncate">${g.label} · ${g.time}</div>
+                  </div>
+                  ${g.state === 'active'
+                    ? badgeHTML('Active', 'solid')
+                    : `<button onclick="activateGeneration('${app.id}','${g.id}')" data-tv-item class="apple-press px-2.5 py-1 rounded-full text-xs font-medium cav-surface hover:bg-[var(--hover)] whitespace-nowrap shrink-0">切换到此代次</button>`}
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <!-- Permissions + Resource Limits + Private Storage -->
+          <div class="grid ${isNarrow ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'} gap-4">
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">应用权限（按 Subject 授权）</h2>
+              <div class="space-y-2">
+                ${app.permissions.map((p, idx) => `
+                  <div class="p-3 rounded-xl bg-[var(--raised)]/60 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="text-xs font-mono font-medium truncate">${p.cap}</div>
+                      <div class="text-[11px] cav-muted truncate">${p.scope}</div>
+                    </div>
+                    ${p.support === 'unsupported'
+                      ? badgeHTML('Unsupported', 'neutral')
+                      : `<button onclick="toggleAppPerm('${app.id}', ${idx})" data-tv-item class="apple-press px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 ${p.state === 'granted' ? 'cav-cta' : 'cav-surface'}">${p.state === 'granted' ? '已允许 · 吊销' : '申请授权'}</button>`}
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">资源限制与私有存储（App Sandbox）</h2>
+              <div class="space-y-3 text-xs">
+                <div>
+                  <div class="flex justify-between mb-1"><span class="cav-muted">CPU 占用 / 单应用配额</span><span class="font-mono">${app.cpuPct}% / ${app.cpuLimitPct}%</span></div>
+                  <div class="h-1.5 rounded-full bg-[var(--raised)] overflow-hidden"><div class="h-full bg-[var(--ink)]" style="width:${Math.min(100, (app.cpuPct / app.cpuLimitPct) * 100)}%"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between mb-1"><span class="cav-muted">内存占用 / 预算上限</span><span class="font-mono">${app.memMB} MB / ${app.memLimitMB} MB</span></div>
+                  <div class="h-1.5 rounded-full bg-[var(--raised)] overflow-hidden"><div class="h-full bg-[var(--ink)]" style="width:${Math.min(100, (app.memMB / app.memLimitMB) * 100)}%"></div></div>
+                </div>
+                <div class="pt-2 border-t cav-line flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-medium">私有沙盒存储（App Sandbox）</div>
+                    <div class="cav-muted font-mono mt-0.5">${app.sandboxMB} MB · 与 Cavetto Home 隔离</div>
+                  </div>
+                  <button onclick="app.sandboxMB = 1.2; addToast('已清理应用缓存', '${app.name} Sandbox 缓存已释放，业务数据与 Cavetto Home 保留。'); render();" data-tv-item
+                    class="apple-press px-2.5 py-1 rounded-full cav-surface hover:bg-[var(--hover)] whitespace-nowrap shrink-0">清理缓存</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggleAppPerm(appId, idx) {
+      const app = state.apps.find(a => a.id === appId);
+      if (!app) return;
+      const perm = app.permissions[idx];
+      if (perm.state === 'granted') {
+        perm.state = 'ask';
+        state.auditLogs.unshift({ id: 'aud-' + Date.now(), subject: `${app.id} (${app.subject.generation.slice(0,8)})`, cap: perm.cap, decision: 'Revoked by User', time: '刚刚' });
+        addToast('已吊销权限', `${app.name} 的 ${perm.cap} 权限已立即失效。`);
+        render();
+      } else {
+        openHostPermissionDemo(app.id, perm.cap, perm.scope);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. ACTIVITY (Tasks, Receipts, Errors, Audit)
+    // -------------------------------------------------------------------------
+    function renderActivity() {
+      const detail = state.tasks.find(t => t.id === state.selectedReceiptId);
+      const env = getEnvInfo();
+      const isNarrow = env.isMobile;
+      return `
+        <div class="max-w-5xl mx-auto space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p class="text-xs font-medium tracking-wider uppercase cav-faint mb-1">Tasks, Receipts & Audit</p>
+              <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Activity</h1>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="inline-flex p-1 rounded-full cav-surface gap-1 overflow-x-auto no-scrollbar max-w-full">
+                ${[
+                  ['tasks', '当前任务'],
+                  ['receipts', '保存回执'],
+                  ['errors', '运行异常'],
+                  ['audit', '权限审计']
+                ].map(([id, label]) => `
+                  <button onclick="state.activityTab='${id}'; state.selectedReceiptId=null; render();" data-tv-item
+                    class="apple-press px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${state.activityTab === id ? 'cav-cta' : 'cav-muted hover:text-[var(--ink)]'}">
+                    ${label}
+                  </button>
+                `).join('')}
+              </div>
+              <button onclick="openSavePicker('示例导出条目')" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-surface hover:bg-[var(--hover)] whitespace-nowrap">发起测试保存</button>
+            </div>
+          </div>
+
+          ${state.activityTab === 'tasks' ? `
+            <div class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">进行中任务（Provider Task 状态机）</h2>
+              ${state.activeTask ? `
+                <div class="p-4 rounded-xl bg-[var(--raised)] border cav-line space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="text-sm font-semibold truncate">${state.activeTask.title}</div>
+                      <div class="text-xs cav-muted font-mono mt-0.5">${state.activeTask.id} · phase: ${state.activeTask.phase} · ${state.activeTask.bytes} B</div>
+                    </div>
+                    <button onclick="cancelActiveSave()" data-tv-item class="apple-press px-3 py-1.5 rounded-full text-xs font-medium border border-red-500/30 text-red-400 hover:bg-red-500/10 whitespace-nowrap shrink-0">Cancel Save</button>
+                  </div>
+                  <div class="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                    <div class="h-full bg-[var(--cta-bg)] transition-all duration-300" style="width:${state.activeTask.progress}%"></div>
+                  </div>
+                </div>
+              ` : `
+                <div class="py-8 text-center text-xs cav-muted">
+                  当前没有运行中的任务。你可以点击右上角“发起测试保存”或从 Staging Board 触发 <span class="font-mono">Save as…</span>。
+                </div>
+              `}
+            </div>
+          ` : ''}
+
+          ${state.activityTab === 'receipts' ? `
+            <div class="grid ${isNarrow ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'} gap-4">
+              <div class="${isNarrow ? '' : (detail ? 'lg:col-span-7' : 'lg:col-span-12')} cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+                ${state.tasks.map(t => `
+                  <button onclick="state.selectedReceiptId='${t.id}'; render();" data-tv-item
+                    class="w-full text-left p-4 hover:bg-[var(--raised)]/70 flex items-center justify-between gap-3 ${state.selectedReceiptId === t.id ? 'bg-[var(--raised)]' : ''}">
+                    <div class="min-w-0">
+                      <div class="text-sm font-medium truncate">${t.title}</div>
+                      <div class="text-xs cav-muted mt-0.5 truncate">${t.file !== '—' ? `${t.dest}/${t.file} · ${t.bytes} B` : '未生成文件'} · ${t.time}</div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      ${badgeHTML(t.status, t.status === 'saved' ? 'ok' : (t.status === 'recovered' ? 'warn' : 'neutral'))}
+                      <span class="cav-faint">${icons.chevronRight}</span>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+              ${detail ? `
+                <div class="${isNarrow ? '' : 'lg:col-span-5'} cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-semibold">回执详情与校验摘要</h3>
+                    <button onclick="state.selectedReceiptId=null; render();" class="p-1 rounded-lg hover:bg-[var(--hover)] cav-muted">${icons.close}</button>
+                  </div>
+                  <dl class="space-y-2.5 text-xs">
+                    <div class="flex justify-between"><dt class="cav-muted">Task ID</dt><dd class="font-mono">${detail.id}</dd></div>
+                    <div class="flex justify-between"><dt class="cav-muted">Owner App</dt><dd class="font-mono">${detail.app}</dd></div>
+                    <div class="flex justify-between"><dt class="cav-muted">结果状态</dt><dd>${detail.status}</dd></div>
+                    <div class="flex justify-between"><dt class="cav-muted">目标文件</dt><dd class="font-mono">${detail.dest}/${detail.file}</dd></div>
+                    <div class="flex justify-between"><dt class="cav-muted">字节校验</dt><dd class="font-mono">${detail.bytes} bytes</dd></div>
+                    ${detail.sha256 ? `
+                      <div class="pt-2 border-t cav-line">
+                        <dt class="cav-muted mb-1">SHA-256（仅详情/诊断展示）</dt>
+                        <dd class="font-mono text-[11px] break-all p-2.5 rounded-xl bg-[var(--raised)]">${detail.sha256}</dd>
+                      </div>
+                    ` : ''}
+                  </dl>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
+          ${state.activityTab === 'errors' ? `
+            <div class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">运行异常与恢复记录</h2>
+              <div class="p-3.5 rounded-xl bg-[var(--raised)] border cav-line flex items-start justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold">中断后恢复校验（tsk-8839 · recovered）</div>
+                  <p class="text-xs cav-muted mt-1">进程中断前日志已落盘，重启后回读字节一致，但归属权标为 unconfirmed，按策略绝不覆盖原文件。</p>
+                </div>
+                ${badgeHTML('Recovered', 'warn')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${state.activityTab === 'audit' ? `
+            <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+              ${state.auditLogs.map(a => `
+                <div class="p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span class="font-mono font-semibold">${a.cap}</span>
+                    <span class="cav-muted ml-2">${a.subject}</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    ${badgeHTML(a.decision, a.decision.includes('Deny') || a.decision.includes('Revoked') ? 'err' : 'ok')}
+                    <span class="font-mono cav-faint">${a.time}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. CONTROL PLANE (Real-time Operation & Inspection, Separate from Settings)
+    // -------------------------------------------------------------------------
+    function renderControl() {
+      const env = getEnvInfo();
+      const isNarrow = env.isMobile;
+      const tabs = [
+        ['server', 'Server'],
+        ['mcp', 'MCP'],
+        ['runtime', 'Runtime Inspector'],
+        ['ui', 'UI Inspector'],
+        ['logs', 'Logs & Traces'],
+        ['replay', 'Record & Replay'],
+        ['fault', '测试与故障注入']
+      ];
+      return `
+        <div class="max-w-5xl mx-auto space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p class="text-xs font-medium tracking-wider uppercase cav-faint mb-1">DevRuntimeCore · Live Operations</p>
+              <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Control</h1>
+            </div>
+            <span class="text-xs cav-muted">实时操作与观测（策略配置请前往 Settings → 服务与连接）</span>
+          </div>
+
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            ${tabs.map(([id, label]) => `
+              <button onclick="state.controlTab='${id}'; render();" data-tv-item
+                class="apple-press shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium ${state.controlTab === id ? 'cav-cta' : 'cav-surface cav-muted hover:text-[var(--ink)]'}">
+                ${label}
+              </button>
+            `).join('')}
+          </div>
+
+          ${state.controlTab === 'server' ? `
+            <div class="grid ${isNarrow ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'} gap-4">
+              <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-semibold">服务状态与监听地址</h2>
+                  ${toggleSwitchHTML(state.controlServerRunning, 'state.controlServerRunning=!state.controlServerRunning; render();', 'Control Server')}
+                </div>
+                <dl class="space-y-2 text-xs">
+                  <div class="flex justify-between"><dt class="cav-muted">状态</dt><dd>${badgeHTML(state.controlServerRunning ? 'Listening' : 'Stopped', state.controlServerRunning ? 'ok' : 'neutral')}</dd></div>
+                  <div class="flex justify-between"><dt class="cav-muted">动态监听地址</dt><dd class="font-mono">${state.controlServerRunning ? `https://127.0.0.1:${state.controlPort}` : '—'}</dd></div>
+                  <div class="flex justify-between"><dt class="cav-muted">单控制面核心</dt><dd class="font-mono">DevRuntimeCore</dd></div>
+                </dl>
+              </section>
+              <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+                <h2 class="text-sm font-semibold">连接管理与访问授权（Token / LeaseRole）</h2>
+                <div class="space-y-2 text-xs">
+                  <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
+                    <div><div class="font-mono font-medium">principal: local-dev</div><div class="cav-muted">127.0.0.1 · Lease #L-09</div></div>
+                    ${badgeHTML('Owner', 'solid')}
+                  </div>
+                  <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
+                    <div><div class="font-mono font-medium">principal: remote-agent</div><div class="cav-muted">Bearer Token · 只读观测</div></div>
+                    ${badgeHTML('Observer', 'neutral')}
+                  </div>
+                </div>
+              </section>
+            </div>
+          ` : ''}
+
+          ${state.controlTab === 'mcp' ? `
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-sm font-semibold">MCP Adapter（stdio + Streamable HTTP）</h2>
+                  <p class="text-xs cav-muted">共享同一个 DevRuntimeCore，无独立第二调试引擎</p>
+                </div>
+                ${toggleSwitchHTML(state.mcpEnabled, 'state.mcpEnabled=!state.mcpEnabled; render();', 'MCP Enabled')}
+              </div>
+              <div class="p-3.5 rounded-xl bg-[var(--raised)] font-mono text-xs flex flex-wrap items-center justify-between gap-2">
+                <span>${state.mcpEnabled ? `https://127.0.0.1:${state.controlPort}/mcp` : 'MCP Transport Disabled'}</span>
+                <button onclick="addToast('已复制端点地址', 'https://127.0.0.1:${state.controlPort}/mcp')" data-tv-item
+                  class="apple-press px-2.5 py-1 rounded-full cav-surface text-[11px] font-sans">复制地址</button>
+              </div>
+            </section>
+          ` : ''}
+
+          ${state.controlTab === 'runtime' ? `
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">Runtime Inspector（Bounded Object Tree）</h2>
+              <pre class="p-3.5 rounded-xl bg-[var(--raised)] font-mono text-xs overflow-x-auto leading-relaxed">RuntimeSnapshot {
+  engine: "${getEnvInfo().engine}",
+  active_subjects: ${state.apps.filter(a => a.status === 'running').length},
+  live_leases: [ "lease-board-mount#1", "lease-files-task#0" ],
+  signal_revision: 148,
+  sensitive_fields: "[REDACTED by Inspector]"
+}</pre>
+            </section>
+          ` : ''}
+
+          ${state.controlTab === 'ui' ? `
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">UI Inspector（Scene Nodes & Bounds Projection）</h2>
+              <div class="divide-y cav-line border cav-line rounded-xl overflow-hidden text-xs font-mono">
+                <div class="p-3 bg-[var(--raised)]/60 flex justify-between"><span>root#shell-capsule</span><span class="cav-muted">bounds: [0, 0, 1280, 64] · FocusScope</span></div>
+                <div class="p-3 flex justify-between"><span>surface#staging-board</span><span class="cav-muted">mount: ${state.surfaceOpen ? 'floating' : (state.homeMountedSurface ? 'inline' : 'detached')} · capture: none</span></div>
+                <div class="p-3 flex justify-between"><span>host#trusted-overlay</span><span class="cav-muted">z: 999 · isolated_from_skin: true</span></div>
+              </div>
+            </section>
+          ` : ''}
+
+          ${state.controlTab === 'logs' ? `
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 class="text-sm font-semibold">Logs & Causal Traces（T0 → T3）</h2>
+              <div class="space-y-2 text-xs font-mono">
+                <div class="p-3 rounded-xl bg-[var(--raised)] flex justify-between"><span>[trace-91a] ui.act → js.eval → scene.commit → gpui.render</span><span class="cav-muted">T0:0.4ms T1:0.9ms T3:3.2ms</span></div>
+                <div class="p-3 rounded-xl bg-[var(--raised)] flex justify-between"><span>[trace-90f] capability.invoke(storage.home.write)</span><span class="cav-muted">verified · receipt saved</span></div>
+              </div>
+            </section>
+          ` : ''}
+
+          ${state.controlTab === 'replay' ? `
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-sm font-semibold">Record & Deterministic Replay</h2>
+                  <p class="text-xs cav-muted">SQLite Evidence Store 录制与确定性 Motion 时钟回放</p>
+                </div>
+                <button onclick="state.recordingActive=!state.recordingActive; render();" data-tv-item
+                  class="apple-press px-3 py-1.5 rounded-full text-xs font-medium ${state.recordingActive ? 'bg-red-500 text-white' : 'cav-cta'}">
+                  ${state.recordingActive ? '● 停止录制' : '开始录制'}
+                </button>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[var(--raised)] flex items-center justify-between gap-3 text-xs">
+                <span class="font-mono">Step ${state.replayStep} / 12 · Virtual Clock: ${state.replayStep * 16}ms</span>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="state.replayStep = Math.max(0, state.replayStep - 1); render();" class="apple-press px-2.5 py-1 rounded-lg cav-surface">上一步</button>
+                  <button onclick="state.replayStep = Math.min(12, state.replayStep + 1); render();" class="apple-press px-2.5 py-1 rounded-lg cav-surface">单步前进</button>
+                </div>
+              </div>
+            </section>
+          ` : ''}
+
+          ${state.controlTab === 'fault' ? `
+            <section class="cav-surface rounded-2xl p-4 sm:p-5 space-y-4">
+              <div>
+                <h2 class="text-sm font-semibold">测试与故障注入（绑定明确目标测试会话）</h2>
+                <p class="text-xs cav-muted">仅作用于选定的 Target Subject 会话，禁止无作用域的全局故障开关</p>
+              </div>
+              <div class="grid ${isNarrow ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'} gap-3 text-xs">
+                <label class="block space-y-1.5">
+                  <span class="cav-muted font-medium">目标测试会话（Target Subject）</span>
+                  <select onchange="state.faultTargetApp=this.value; render();" class="w-full px-3 py-2 rounded-xl bg-[var(--raised)] border cav-line">
+                    ${state.apps.map(a => `<option value="${a.id}" ${state.faultTargetApp === a.id ? 'selected' : ''}>${a.name} (${a.subject.generation.slice(0,8)})</option>`).join('')}
+                  </select>
+                </label>
+                <label class="block space-y-1.5">
+                  <span class="cav-muted font-medium">注入故障类型（InterventionScope）</span>
+                  <select onchange="state.faultMode=this.value; render();" class="w-full px-3 py-2 rounded-xl bg-[var(--raised)] border cav-line">
+                    <option value="io_timeout" ${state.faultMode === 'io_timeout' ? 'selected' : ''}>Transient I/O Timeout（保存重试验证）</option>
+                    <option value="writer_lock" ${state.faultMode === 'writer_lock' ? 'selected' : ''}>Contended Writer Lock（锁竞争与取消）</option>
+                    <option value="net_503" ${state.faultMode === 'net_503' ? 'selected' : ''}>Network Gateway 503（断路回退）</option>
+                  </select>
+                </label>
+              </div>
+              <div class="flex items-center gap-2">
+                <button onclick="state.faultLastResult='Target: ' + state.faultTargetApp + ' · Scope: ' + state.faultMode + ' · 断言通过（未污染其他实例）'; render();" data-tv-item
+                  class="apple-press px-3.5 py-1.5 rounded-full text-xs font-medium cav-cta">在目标会话运行故障测试</button>
+              </div>
+              ${state.faultLastResult ? `<div class="p-3 rounded-xl bg-[var(--raised)] font-mono text-xs">${state.faultLastResult}</div>` : ''}
+            </section>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. SETTINGS (Apple Category Hub + Drill-Down Sub-pages, NO Fixed 200px Sidebar)
+    // -------------------------------------------------------------------------
+    const settingsCatalog = [
+      { id: 'general', title: 'General', sub: '语言、启动行为、默认应用', icon: 'settings' },
+      { id: 'appearance', title: 'Appearance & Interaction', sub: '主题、Skin、字体、动效、快捷键与输入适配', icon: 'palette' },
+      { id: 'runtime', title: 'Runtime & Resources', sub: '实际引擎状态、总/单/多应用 CPU 与内存配额', icon: 'cpu' },
+      { id: 'privacy', title: 'Privacy & Security', sub: '全局权限策略、信任发布者与剪贴板/网络边界', icon: 'shield' },
+      { id: 'storage', title: 'Storage & Data', sub: '三空间治理、缓存清理与数据保留策略', icon: 'database' },
+      { id: 'services', title: 'Services & Connections', sub: 'Server、MCP 启用策略、允许来源与默认角色', icon: 'server' },
+      { id: 'about', title: 'About & Recovery', sub: '实际 Host 诊断信息与安全恢复模式', icon: 'info' }
+    ];
+
+    function renderSettings() {
+      if (state.settingsCat) return renderSettingsDetail(state.settingsCat);
+
+      return `
+        <div class="max-w-4xl mx-auto space-y-5">
+          <div>
+            <p class="text-xs font-medium tracking-wider uppercase cav-faint mb-1">System Preferences</p>
+            <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Settings</h1>
+          </div>
+
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingsCatalog.map(c => `
+              <button onclick="state.settingsCat='${c.id}'; render();" data-tv-item
+                class="apple-press w-full text-left px-4 py-3.5 hover:bg-[var(--raised)]/70 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <span class="w-9 h-9 rounded-xl bg-[var(--raised)] border cav-line flex items-center justify-center shrink-0">
+                    ${icons[c.icon]}
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">${c.title}</div>
+                    <div class="text-xs cav-muted truncate mt-0.5">${c.sub}</div>
+                  </div>
+                </div>
+                <span class="cav-faint shrink-0">${icons.chevronRight}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function settingRow(title, desc, controlHTML) {
+      return `
+        <div class="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">${title}</div>
+            ${desc ? `<div class="text-xs cav-muted mt-0.5">${desc}</div>` : ''}
+          </div>
+          <div class="shrink-0">${controlHTML}</div>
+        </div>
+      `;
+    }
+
+    function renderSettingsDetail(catId) {
+      const env = getEnvInfo();
+      const meta = settingsCatalog.find(c => c.id === catId) || settingsCatalog[0];
+      let body = '';
+
+      if (catId === 'general') {
+        body = `
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('界面语言', 'Cavetto 系统级文本与日期格式', `
+              <select onchange="state.language=this.value; render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+                <option value="zh-CN" ${state.language==='zh-CN'?'selected':''}>简体中文</option>
+                <option value="en-US" ${state.language==='en-US'?'selected':''}>English</option>
+              </select>
+            `)}
+            ${settingRow('启动行为', '重新打开 Cavetto 时的初始画布策略', `
+              <select onchange="state.launchBehavior=this.value; render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+                <option value="restore" ${state.launchBehavior==='restore'?'selected':''}>恢复上次工作区</option>
+                <option value="home" ${state.launchBehavior==='home'?'selected':''}>总是打开 Home</option>
+              </select>
+            `)}
+          </div>
+          <div class="space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider cav-faint px-1">默认内置应用映射</h3>
+            <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+              ${settingRow('默认阅读器', '处理 RSS / Atom / JSON Feed', badgeHTML(state.defaultApps.reader))}
+              ${settingRow('默认文件管理器', '处理受控保存与库浏览', badgeHTML(state.defaultApps.files))}
+              ${settingRow('默认暂存板', '处理跨应用引用与文本摘录', badgeHTML(state.defaultApps.board))}
+            </div>
+          </div>
+        `;
+      } else if (catId === 'appearance') {
+        body = `
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('主题外观', '黑白灰单色体系（Dark / Light）', `
+              <div class="inline-flex p-0.5 rounded-full bg-[var(--raised)] border cav-line">
+                <button onclick="if(state.theme!=='dark')toggleTheme()" class="px-3 py-1 rounded-full text-xs ${state.theme==='dark'?'cav-cta':'cav-muted'}">Dark</button>
+                <button onclick="if(state.theme!=='light')toggleTheme()" class="px-3 py-1 rounded-full text-xs ${state.theme==='light'?'cav-cta':'cav-muted'}">Light</button>
+              </div>
+            `)}
+            ${settingRow('当前激活 Skin', '外壳布局与 Surface 编排由 Skin 管理', `
+              <button onclick="navigate('apps', { appsTab: 'skins' })" class="apple-press px-3 py-1.5 rounded-full text-xs bg-[var(--raised)] hover:bg-[var(--hover)] border cav-line inline-flex items-center gap-1">
+                ${state.activeSkin.split('.').pop()} ${icons.chevronRight}
+              </button>
+            `)}
+            ${settingRow('字体缩放', '影响标题与正文阅读密度', `
+              <select onchange="state.fontScale=this.value; render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+                <option value="compact" ${state.fontScale==='compact'?'selected':''}>Compact</option>
+                <option value="default" ${state.fontScale==='default'?'selected':''}>Default</option>
+                <option value="large" ${state.fontScale==='large'?'selected':''}>Large</option>
+              </select>
+            `)}
+            ${settingRow('减弱动态效果（Reduce Motion）', '关闭非必要的空间过渡动画', toggleSwitchHTML(state.reduceMotion, 'state.reduceMotion=!state.reduceMotion; render();', 'Reduce Motion'))}
+            ${settingRow('当前输入适配方式', '根据窗口能力自动切换交互语义', badgeHTML(env.inputMode))}
+          </div>
+          <div class="space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider cav-faint px-1">快捷键（归入外观与交互）</h3>
+            <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden text-xs">
+              ${[
+                ['打开命令面板', '⌘K / Ctrl+K'],
+                ['呼出或收起独立 Surface', '⌘B / Ctrl+B'],
+                ['切换一级页面（Home..Settings）', '⌘1 – ⌘5'],
+                ['关闭 Host 弹窗或返回上一级', 'Esc']
+              ].map(([k, v]) => `<div class="px-4 py-3 flex justify-between"><span>${k}</span><kbd class="px-2 py-0.5 rounded-md bg-[var(--raised)] border cav-line font-mono">${v}</kbd></div>`).join('')}
+            </div>
+          </div>
+        `;
+      } else if (catId === 'runtime') {
+        const usedMem = state.apps.reduce((s, a) => s + a.memMB, 0);
+        const usedCpu = state.apps.reduce((s, a) => s + a.cpuPct, 0).toFixed(1);
+        body = `
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('JS 运行时（实际环境）', '不提供未支持的引擎切换项', badgeHTML(env.engine))}
+            ${settingRow('UI 渲染后端（实际环境）', '由当前 Host 构建目标决定', badgeHTML(env.renderer))}
+          </div>
+          <div class="space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider cav-faint px-1">Runtime 资源治理（总 Runtime / 多 App / 单 App 请见 Apps 详情）</h3>
+            <div class="cav-surface rounded-2xl p-4 space-y-4 text-xs">
+              <div>
+                <div class="flex justify-between mb-1.5"><span class="font-medium">总 Runtime 内存配额</span><span class="font-mono">${usedMem} MB / ${state.totalMemoryBudgetMB} MB</span></div>
+                <input type="range" min="512" max="4096" step="128" value="${state.totalMemoryBudgetMB}" oninput="state.totalMemoryBudgetMB=Number(this.value); render();" class="w-full accent-white" />
+              </div>
+              <div>
+                <div class="flex justify-between mb-1.5"><span class="font-medium">总 Runtime CPU 占用上限</span><span class="font-mono">${usedCpu}% / ${state.totalCpuQuotaPct}%</span></div>
+                <input type="range" min="25" max="100" step="5" value="${state.totalCpuQuotaPct}" oninput="state.totalCpuQuotaPct=Number(this.value); render();" class="w-full accent-white" />
+              </div>
+              <div class="pt-2 border-t cav-line flex items-center justify-between">
+                <div><div class="font-medium">多 App 并发上限</div><div class="cav-muted">超出后自动挂起最近最少使用的应用</div></div>
+                <select onchange="state.maxConcurrentApps=Number(this.value); render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line">
+                  ${[2,4,6,8].map(n => `<option value="${n}" ${state.maxConcurrentApps===n?'selected':''}>${n} 个实例</option>`).join('')}
+                </select>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (catId === 'privacy') {
+        body = `
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('默认能力授权策略', '新安装或新代次应用首次请求能力时', `
+              <select onchange="state.globalCapPolicy=this.value; render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+                <option value="ask" ${state.globalCapPolicy==='ask'?'selected':''}>每次询问（推荐）</option>
+                <option value="session" ${state.globalCapPolicy==='session'?'selected':''}>仅本次会话</option>
+              </select>
+            `)}
+            ${settingRow('剪贴板隐私约束', '仅当 Surface 在活跃窗口可见时允许捕获，隐藏或切换立即停用', toggleSwitchHTML(state.clipboardVisibleOnly, 'state.clipboardVisibleOnly=!state.clipboardVisibleOnly; render();', 'Clipboard Constraint'))}
+            ${settingRow('Network Gateway 默认阻断', '未列入 Host-locked 白名单的出站请求一律拒绝', toggleSwitchHTML(state.networkDefaultDeny, 'state.networkDefaultDeny=!state.networkDefaultDeny; render();', 'Network Deny'))}
+          </div>
+          <div class="cav-surface rounded-2xl p-4 space-y-2 text-xs">
+            <div class="font-semibold">信任发布者（InstallStore Ed25519 Root Keys）</div>
+            <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
+              <span class="font-mono">Cavetto First-Party · pub:ed25519:7c9a…41e2</span>
+              ${badgeHTML('Trusted', 'ok')}
+            </div>
+          </div>
+        `;
+      } else if (catId === 'storage') {
+        const total = state.storage.systemMB + state.storage.sandboxMB + state.storage.homeMB;
+        body = `
+          <div class="cav-surface rounded-2xl p-4 sm:p-5 space-y-4">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h2 class="text-sm font-semibold">三空间存储治理（System / App Sandbox / Cavetto Home）</h2>
+                <p class="text-xs cav-muted">此页面负责系统级存储治理；用户文件浏览与操作请前往 File Manager 应用</p>
+              </div>
+              <span class="font-mono text-xs">${total.toFixed(1)} MB</span>
+            </div>
+            <div class="h-2.5 rounded-full bg-[var(--raised)] overflow-hidden flex gap-0.5">
+              <div class="bg-zinc-500" style="width:${(state.storage.systemMB/total)*100}%"></div>
+              <div class="bg-zinc-300 dark:bg-zinc-400" style="width:${(state.storage.sandboxMB/total)*100}%"></div>
+              <div class="bg-[var(--cta-bg)]" style="width:${(state.storage.homeMB/total)*100}%"></div>
+            </div>
+            <div class="grid ${env.isMobile ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'} gap-2.5 text-xs">
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-muted">System（系统与缓存）</div><div class="font-mono font-semibold mt-1">${state.storage.systemMB} MB</div></div>
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-muted">App Sandbox（各应用沙盒）</div><div class="font-mono font-semibold mt-1">${state.storage.sandboxMB} MB</div></div>
+              <div class="p-3 rounded-xl bg-[var(--raised)]"><div class="cav-muted">Cavetto Home（用户资产）</div><div class="font-mono font-semibold mt-1">${state.storage.homeMB} MB · ${state.storage.homeFiles} 项</div></div>
+            </div>
+          </div>
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('存储后端（实际环境）', env.isWeb ? '浏览器受限私有库（非 OS 下载目录）' : '本地可信存储根', badgeHTML(env.storageBackend))}
+            ${settingRow('Host 目录同步', '为避免多份拷贝与过期引用不一致，当前架构明确暂不支持', badgeHTML('Unsupported (Deferred)', 'neutral'))}
+            ${settingRow('清理系统与缓存', '仅清理 System / Sandbox 可再生缓存，永不触碰 Cavetto Home', `
+              <button onclick="state.storage.systemMB=18.0; state.storage.sandboxMB=52.0; addToast('缓存已清理', '释放空间成功，Cavetto Home (${state.storage.homeFiles} 项) 完全保留。'); render();" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium cav-cta">Clean Caches</button>
+            `)}
+          </div>
+        `;
+      } else if (catId === 'services') {
+        body = `
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('随宿主启动 Control Server', '对应 Control 页面中的服务生命周期开关', toggleSwitchHTML(state.serverAutoStart, 'state.serverAutoStart=!state.serverAutoStart; render();', 'Server Auto Start'))}
+            ${settingRow('MCP 传输策略', '本地工具或远程 HTTPS Streamable 访问', `
+              <select onchange="state.mcpTransport=this.value; render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+                <option value="streamable-http" ${state.mcpTransport==='streamable-http'?'selected':''}>stdio + Streamable HTTP</option>
+                <option value="stdio" ${state.mcpTransport==='stdio'?'selected':''}>仅本地 stdio</option>
+              </select>
+            `)}
+            ${settingRow('默认远程租约角色', '未显式提升时远程 Agent 的最高权限', `
+              <select onchange="state.defaultRemoteRole=this.value; render();" class="px-3 py-1.5 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+                <option value="Observer" ${state.defaultRemoteRole==='Observer'?'selected':''}>Observer（只读观测）</option>
+                <option value="Owner" ${state.defaultRemoteRole==='Owner'?'selected':''}>Owner（完全控制）</option>
+              </select>
+            `)}
+            ${settingRow('允许来源（Allowed Origins）', state.allowedOrigins.join(' · '), badgeHTML(`${state.allowedOrigins.length} Origins`))}
+          </div>
+        `;
+      } else if (catId === 'about') {
+        body = `
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('运行态环境', '由实际 Host 与目标平台探测返回', badgeHTML(env.hostBadge))}
+            ${settingRow('JS 引擎', '', `<span class="font-mono text-xs">${env.engine}</span>`)}
+            ${settingRow('图形后端', '', `<span class="font-mono text-xs">${env.renderer}</span>`)}
+          </div>
+          <div class="cav-surface rounded-2xl divide-y cav-line overflow-hidden">
+            ${settingRow('进入安全恢复模式（--recover）', '若自定义 Skin 异常或布局卡死，重置外壳状态而不影响用户数据', `
+              <button onclick="state.recoveryBanner=true; state.activeSkin='cavetto.skin.capsule'; addToast('已开启安全恢复横幅', '外壳已切回默认 Capsule Skin。'); render();" data-tv-item
+                class="apple-press px-3 py-1.5 rounded-full text-xs font-medium border border-amber-500/30 text-amber-500 hover:bg-amber-500/10">触发安全恢复</button>
+            `)}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="max-w-4xl mx-auto space-y-5">
+          <div class="flex items-center justify-between">
+            <button onclick="state.settingsCat=null; render();" data-tv-item
+              class="apple-press inline-flex items-center gap-1 text-sm font-medium cav-muted hover:text-[var(--ink)]">
+              ${icons.chevronLeft} Settings
+            </button>
+          </div>
+          <div>
+            <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">${meta.title}</h1>
+            <p class="text-xs cav-muted mt-1">${meta.sub}</p>
+          </div>
+          ${body}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // INDEPENDENT SURFACE RENDERER (Staging Board / Activity / Quick Control)
+    // =========================================================================
+    function renderBoardSurfaceBody(compact = false) {
+      return `
+        <div class="flex-1 flex flex-col min-h-0 space-y-3">
+          <!-- Honest Clipboard Recording Banner -->
+          <div class="p-3 rounded-xl border ${state.clipboardRecording ? 'border-amber-500/40 bg-amber-500/10' : 'cav-line bg-[var(--raised)]/60'} flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 text-xs font-semibold">
+                ${state.clipboardRecording ? '<span class="w-2 h-2 rounded-full bg-amber-500 pulse-dot"></span>' : ''}
+                <span>剪贴板捕获</span>
+              </div>
+              <p class="text-[11px] cav-muted mt-0.5 truncate">${state.clipboardRecording ? '仅本窗口可见时生效（隐藏即停）' : '已关闭 · 不读取剪贴板'}</p>
+            </div>
+            ${toggleSwitchHTML(state.clipboardRecording, 'state.clipboardRecording=!state.clipboardRecording; render();', 'Clipboard Record')}
+          </div>
+
+          <!-- Stage Input -->
+          <div class="flex gap-2">
+            <input id="board-input" type="text" value="${state.boardDraft.replace(/"/g, '&quot;')}"
+              oninput="state.boardDraft=this.value"
+              onkeydown="if(event.key==='Enter')stageBoardDraft()"
+              placeholder="输入文本便签并暂存…"
+              class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--raised)] border cav-line text-xs focus:outline-none focus:border-[var(--cta-bg)]" />
+            <button onclick="stageBoardDraft()" class="apple-press px-3 py-2 rounded-xl text-xs font-semibold cav-cta shrink-0">Stage</button>
+          </div>
+
+          <!-- Items -->
+          <div class="flex-1 overflow-y-auto no-scrollbar space-y-2">
+            ${state.boardItems.map(item => `
+              <div class="p-3 rounded-xl bg-[var(--raised)]/70 border cav-line space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="text-xs font-medium leading-snug">${item.title}</div>
+                  <button onclick="itemTogglePin('${item.id}')" title="置顶保护"
+                    class="p-1 rounded-md ${item.pinned ? 'cav-cta' : 'cav-faint hover:text-[var(--ink)]'}">${icons.pin}</button>
+                </div>
+                <div class="flex items-center justify-between gap-2 text-[11px] cav-faint">
+                  <span>${item.kind} · ${item.time}</span>
+                  <div class="flex items-center gap-1.5">
+                    <button onclick="itemRemove('${item.id}')" class="hover:text-red-400">Forget</button>
+                    <button onclick="openSavePickerById('${item.id}')" class="px-2 py-0.5 rounded-full cav-surface text-[var(--ink)] font-medium hover:bg-[var(--hover)]">Save as…</button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function itemTogglePin(id) {
+      const it = state.boardItems.find(x => x.id === id);
+      if (it) it.pinned = !it.pinned;
+      render();
+    }
+    function itemRemove(id) {
+      state.boardItems = state.boardItems.filter(x => x.id !== id);
+      render();
+    }
+
+    function renderFloatingSurface() {
+      if (!state.surfaceOpen || state.device === 'mini') return '';
+      const env = getEnvInfo();
+
+      if (env.isMobile) {
+        return `
+          <div class="absolute inset-0 z-30 flex flex-col justify-end" style="background:var(--scrim)" onclick="if(event.target===this){state.surfaceOpen=false;render();}">
+            <div class="cav-glass-strong rounded-t-3xl p-4 pb-7 max-h-[78%] flex flex-col shadow-2xl border-t cav-line-strong">
+              <div class="w-10 h-1 rounded-full bg-[var(--faint)]/50 mx-auto mb-3"></div>
+              <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center gap-2">${badgeHTML('Surface')}<span class="text-sm font-semibold">Staging Board</span></div>
+                <button onclick="state.surfaceOpen=false; render();" class="p-1.5 rounded-full bg-[var(--raised)]">${icons.close}</button>
+              </div>
+              ${renderBoardSurfaceBody()}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="absolute inset-0 z-30 flex justify-end" style="background:var(--scrim)" onclick="if(event.target===this){state.surfaceOpen=false;render();}">
+          <aside class="cav-glass-strong w-full max-w-[380px] h-full p-5 flex flex-col shadow-2xl border-l cav-line-strong">
+            <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b cav-line">
+              <div class="flex items-center gap-2 min-w-0">
+                ${badgeHTML('Floating Surface')}
+                <span class="text-sm font-semibold truncate">Staging Board</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button onclick="setDevice('mini')" title="在 Mini Window 容器中打开" class="apple-press px-2.5 py-1 rounded-lg text-[11px] bg-[var(--raised)] hover:bg-[var(--hover)] whitespace-nowrap">Mini 窗口</button>
+                <button onclick="state.surfaceOpen=false; render();" class="apple-press p-1.5 rounded-lg hover:bg-[var(--hover)] shrink-0">${icons.close}</button>
+              </div>
+            </div>
+            ${renderBoardSurfaceBody()}
+          </aside>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // HOST TRUSTED LAYER & MODALS (Visually Distinct from App UI)
+    // =========================================================================
+    function renderHostDialogs() {
+      if (!state.hostDialog) return '';
+      const env = getEnvInfo();
+      const { type, payload } = state.hostDialog;
+
+      let inner = '';
+      if (type === 'permission') {
+        inner = `
+          <h3 class="text-base font-bold">能力授权请求</h3>
+          <p class="text-xs cav-muted mt-1">应用主体请求访问受保护的 Host 能力，请确认作用域：</p>
+          <div class="mt-3 p-3.5 rounded-xl bg-[var(--raised)] border cav-line space-y-1.5 text-xs">
+            <div class="flex justify-between"><span class="cav-muted">Subject</span><span class="font-mono font-semibold">${payload.subject}</span></div>
+            <div class="flex justify-between"><span class="cav-muted">Capability</span><span class="font-mono">${payload.cap}</span></div>
+            <div class="flex justify-between"><span class="cav-muted">Scope</span><span>${payload.scope}</span></div>
+          </div>
+          <div class="mt-4 flex items-center justify-end gap-2">
+            <button onclick="grantPermissionResult('${payload.subject}','${payload.cap}','Deny')" class="apple-press px-3.5 py-2 rounded-xl text-xs font-medium cav-surface hover:bg-[var(--hover)]">拒绝</button>
+            <button onclick="grantPermissionResult('${payload.subject}','${payload.cap}','Allow Once')" class="apple-press px-3.5 py-2 rounded-xl text-xs font-medium cav-surface hover:bg-[var(--hover)]">仅本次允许</button>
+            <button onclick="grantPermissionResult('${payload.subject}','${payload.cap}','Allow for Generation')" class="apple-press px-3.5 py-2 rounded-xl text-xs font-semibold cav-cta">允许当前代次</button>
+          </div>
+        `;
+      } else if (type === 'save') {
+        inner = `
+          <h3 class="text-base font-bold">受控保存目的地选择器</h3>
+          <p class="text-xs cav-muted mt-1">应用不提供原始路径；由 Host 在受控库内生成唯一摘要文件名并回读校验。</p>
+          <div class="mt-3 p-3 rounded-xl bg-[var(--raised)] border cav-line text-xs">
+            <div class="font-medium truncate">内容：${payload.title}</div>
+            ${env.isWeb ? `<div class="text-amber-500 mt-1">Web 提示：将保存至浏览器 Origin 私有库（OPFS / IndexedDB），非 OS 下载目录。</div>` : ''}
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2.5">
+            <button onclick="startControlledSave('${payload.title.replace(/'/g, '')}', 'Documents')" class="apple-press p-3 rounded-xl cav-surface hover:bg-[var(--hover)] text-left">
+              <div class="text-sm font-semibold">Documents</div>
+              <div class="text-[11px] cav-muted mt-0.5">Cavetto Home · 文档库</div>
+            </button>
+            <button onclick="startControlledSave('${payload.title.replace(/'/g, '')}', 'Archive')" class="apple-press p-3 rounded-xl cav-surface hover:bg-[var(--hover)] text-left">
+              <div class="text-sm font-semibold">Archive</div>
+              <div class="text-[11px] cav-muted mt-0.5">Cavetto Home · 归档库</div>
+            </button>
+          </div>
+          <div class="mt-4 flex justify-end">
+            <button onclick="state.hostDialog=null; render();" class="apple-press px-3.5 py-1.5 rounded-xl text-xs cav-surface">取消</button>
+          </div>
+        `;
+      } else if (type === 'uninstall') {
+        const app = payload.app;
+        inner = `
+          <h3 class="text-base font-bold">卸载 ${app.name}</h3>
+          <p class="text-xs cav-muted mt-1">请在卸载时明确选择私密沙盒数据处理策略（Cavetto Home 中的用户导出文件永远不会被删除）：</p>
+          <div class="mt-3 space-y-2 text-xs">
+            <button onclick="state.hostDialog.payload.level='RetainAppData'; render();"
+              class="w-full text-left p-3 rounded-xl border ${payload.level==='RetainAppData'?'border-[var(--cta-bg)] bg-[var(--raised)]':'cav-line'}">
+              <div class="font-semibold">Retain App Data（保留业务数据）</div>
+              <div class="cav-muted mt-0.5">移除运行版本并吊销租约，保留 App Sandbox 以便同发布者重装恢复。</div>
+            </button>
+            <button onclick="state.hostDialog.payload.level='DeleteAppData'; render();"
+              class="w-full text-left p-3 rounded-xl border ${payload.level==='DeleteAppData'?'border-red-500/60 bg-red-500/10':'cav-line'}">
+              <div class="font-semibold text-red-400">Delete App Data（清除应用沙盒）</div>
+              <div class="cav-muted mt-0.5">物理回收 ${app.sandboxMB} MB 沙盒数据；仍保留防降级墓碑与 Cavetto Home。</div>
+            </button>
+          </div>
+          <div class="mt-4 flex justify-end gap-2">
+            <button onclick="state.hostDialog=null; render();" class="apple-press px-3.5 py-1.5 rounded-xl text-xs cav-surface">取消</button>
+            <button onclick="confirmUninstall('${app.id}','${payload.level}')" class="apple-press px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-red-500 text-white">确认卸载</button>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="absolute inset-0 z-40 flex items-center justify-center p-4" style="background:var(--scrim)" onclick="if(event.target===this){state.hostDialog=null;render();}">
+          <div class="cav-glass-strong w-full max-w-md rounded-2xl p-5 shadow-2xl border-2 cav-line-strong">
+            <div class="flex items-center justify-between mb-3 pb-2.5 border-b cav-line">
+              <span class="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider font-semibold">
+                ${icons.shield} HOST TRUSTED BOUNDARY
+              </span>
+              <span class="text-[10px] font-mono cav-faint">Non-Spoofable</span>
+            </div>
+            ${inner}
+          </div>
+        </div>
+      `;
+    }
+
+    function grantPermissionResult(subject, cap, decision) {
+      const app = state.apps.find(a => a.id === subject);
+      if (app && decision.startsWith('Allow')) {
+        const perm = app.permissions.find(p => p.cap === cap);
+        if (perm) perm.state = 'granted';
+      }
+      state.auditLogs.unshift({ id: 'aud-' + Date.now(), subject, cap, decision, time: '刚刚' });
+      state.hostDialog = null;
+      addToast('Host 权限裁决已记录', `${subject} · ${cap} → ${decision}`);
+    }
+
+    function confirmUninstall(appId, level) {
+      const app = state.apps.find(a => a.id === appId);
+      state.hostDialog = null;
+      if (app) {
+        app.status = 'suspended';
+        if (level === 'DeleteAppData') app.sandboxMB = 0;
+        addToast(`已执行分级卸载 (${level})`, `${app.name} 租约已吊销，Cavetto Home 完整保留。`);
+      }
+      state.selectedAppId = null;
+      render();
+    }
+
+    // Command Palette (⌘K)
+    function getCommands() {
+      return [
+        { label: 'Go to Home', group: '导航', run: () => navigate('home') },
+        { label: 'Go to Apps', group: '导航', run: () => navigate('apps') },
+        { label: 'Go to Activity', group: '导航', run: () => navigate('activity') },
+        { label: 'Go to Control Plane', group: '导航', run: () => navigate('control') },
+        { label: 'Go to Settings', group: '导航', run: () => navigate('settings', { settingsCat: null }) },
+        ...settingsCatalog.map(c => ({ label: `Settings › ${c.title}`, group: '设置子页', run: () => navigate('settings', { settingsCat: c.id }) })),
+        { label: 'Open Staging Board Surface', group: 'Surface', run: () => { state.commandOpen = false; toggleSurface('board'); } },
+        { label: 'Toggle Dark / Light Theme', group: '外观', run: () => { state.commandOpen = false; toggleTheme(); } },
+        { label: 'Trigger Host Permission Dialog', group: 'Host 受信层', run: () => { state.commandOpen = false; openHostPermissionDemo(); } }
+      ];
+    }
+
+    function renderCommandPalette() {
+      if (!state.commandOpen) return '';
+      const q = state.commandQuery.toLowerCase();
+      const list = getCommands().filter(c => c.label.toLowerCase().includes(q) || c.group.toLowerCase().includes(q));
+      window.__cmdList = list;
+      return `
+        <div class="absolute inset-0 z-40 flex items-start justify-center pt-16 sm:pt-24 p-4" style="background:var(--scrim)" onclick="if(event.target===this){state.commandOpen=false;render();}">
+          <div class="cav-glass-strong w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl border cav-line-strong">
+            <div class="px-4 py-3 border-b cav-line flex items-center gap-2.5">
+              ${icons.search}
+              <input id="cmd-input" type="text" value="${state.commandQuery.replace(/"/g, '&quot;')}"
+                oninput="const pos=this.selectionStart; state.commandQuery=this.value; state.commandIdx=0; render(); const el=document.getElementById('cmd-input'); if(el){el.focus(); el.setSelectionRange(pos,pos);}"
+                placeholder="搜索页面、设置分类、Surface 或 Host 指令…"
+                class="flex-1 bg-transparent text-sm focus:outline-none" />
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--raised)] cav-muted">Esc</kbd>
+            </div>
+            <div class="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+              ${list.length ? list.map((c, i) => `
+                <button onclick="window.__cmdList[${i}].run()"
+                  class="w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between ${i === state.commandIdx ? 'cav-cta' : 'hover:bg-[var(--hover)]'}">
+                  <span class="font-medium">${c.label}</span>
+                  <span class="text-[10px] opacity-70">${c.group}</span>
+                </button>
+              `).join('') : `<div class="p-4 text-center text-xs cav-muted">无匹配指令</div>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderToasts() {
+      if (!state.toasts.length) return '';
+      return `
+        <div class="absolute bottom-4 right-4 z-40 flex flex-col gap-2 max-w-xs w-full pointer-events-none">
+          ${state.toasts.map(t => `
+            <div class="pointer-events-auto cav-glass-strong rounded-2xl p-3.5 shadow-xl border cav-line-strong flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold">${t.title}</div>
+                <div class="text-[11px] cav-muted mt-0.5">${t.desc}</div>
+                ${t.actionLabel ? `<button onclick="${t.actionFnName}()" class="mt-1.5 text-[11px] font-semibold underline">${t.actionLabel}</button>` : ''}
+              </div>
+              <button onclick="state.toasts=state.toasts.filter(x=>x.id!=='${t.id}');render();" class="cav-faint hover:text-[var(--ink)]">${icons.close}</button>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MAIN SHELL & 6-DEVICE RESPONSIVE FRAME
+    // =========================================================================
+    function renderMiniWindow() {
+      const kinds = [
+        ['board', 'Staging Board'],
+        ['tasks', 'Active Tasks'],
+        ['control', 'Quick Control']
+      ];
+      let content = '';
+      if (state.miniSurfaceKind === 'board') {
+        content = renderBoardSurfaceBody(true);
+      } else if (state.miniSurfaceKind === 'tasks') {
+        content = `
+          <div class="space-y-2.5 flex-1 overflow-y-auto no-scrollbar">
+            <div class="flex justify-between items-center text-xs">
+              <span class="cav-muted">当前保存任务</span>
+              <button onclick="openSavePicker('Mini 快捷导出')" class="px-2.5 py-1 rounded-full cav-cta text-[11px] font-semibold">新建保存</button>
+            </div>
+            ${state.activeTask ? `<div class="p-3 rounded-xl bg-[var(--raised)] text-xs font-mono">${state.activeTask.title} · ${state.activeTask.phase}</div>` : ''}
+            ${state.tasks.slice(0, 4).map(t => `
+              <div class="p-3 rounded-xl bg-[var(--raised)]/70 border cav-line flex items-center justify-between gap-2 text-xs">
+                <span class="truncate">${t.title}</span>
+                ${badgeHTML(t.status, t.status === 'saved' ? 'ok' : 'neutral')}
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        content = `
+          <div class="space-y-2.5 text-xs">
+            <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
+              <span>Control Server (:${state.controlPort})</span>
+              ${toggleSwitchHTML(state.controlServerRunning, 'state.controlServerRunning=!state.controlServerRunning; render();', 'Server')}
+            </div>
+            <div class="p-3 rounded-xl bg-[var(--raised)] flex items-center justify-between">
+              <span>MCP Transport</span>
+              ${toggleSwitchHTML(state.mcpEnabled, 'state.mcpEnabled=!state.mcpEnabled; render();', 'MCP')}
+            </div>
+            <button onclick="setDevice('desktop'); navigate('control');" class="apple-press w-full py-2 rounded-xl cav-cta font-semibold">在完整窗口打开 Control</button>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="flex-1 flex flex-col p-3.5 min-h-0">
+          <div class="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b cav-line">
+            <div class="flex items-center gap-2">
+              <span class="w-6 h-6 rounded-lg cav-cta flex items-center justify-center">${icons.logo}</span>
+              <span class="text-xs font-semibold">Mini Surface 容器</span>
+            </div>
+            <button onclick="setDevice('desktop')" class="apple-press px-2.5 py-1 rounded-full text-[11px] cav-surface hover:bg-[var(--hover)]">展开本体</button>
+          </div>
+          <div class="flex gap-1 p-1 rounded-full cav-surface mb-3">
+            ${kinds.map(([k, l]) => `
+              <button onclick="state.miniSurfaceKind='${k}'; render();" class="flex-1 py-1 rounded-full text-[11px] font-medium ${state.miniSurfaceKind===k ? 'cav-cta' : 'cav-muted'}">${l}</button>
+            `).join('')}
+          </div>
+          ${content}
+        </div>
+      `;
+    }
+
+    function render() {
+      const env = getEnvInfo();
+      const frame = document.getElementById('device-frame');
+      frame.classList.toggle('reduce-motion', state.reduceMotion);
+      frame.classList.toggle('tv-mode', env.isTV);
+
+      // Update Workbench Top Bar
+      document.getElementById('theme-label').textContent = state.theme === 'dark' ? 'Dark' : 'Light';
+      const devices = [
+        ['desktop', 'Desktop'],
+        ['tablet', 'Tablet (iPad)'],
+        ['mobile', 'Mobile (iOS)'],
+        ['tv', 'TV (10-foot)'],
+        ['mini', 'Mini Window'],
+        ['web', 'Web']
+      ];
+      document.getElementById('device-switcher').innerHTML = devices.map(([id, label]) => `
+        <button onclick="setDevice('${id}')"
+          class="apple-press px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap ${state.device === id ? 'bg-white text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-white'}">
+          ${label}
+        </button>
+      `).join('');
+
+      document.getElementById('extra-preset-ctrl').innerHTML = env.isTablet ? `
+        <button onclick="state.tabletOrientation = state.tabletOrientation === 'landscape' ? 'portrait' : 'landscape'; render();"
+          class="apple-press px-2.5 py-1 rounded-full text-xs bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/10">
+          ${state.tabletOrientation === 'landscape' ? '横屏' : '竖屏'}
+        </button>
+      ` : (env.isTV ? `
+        <span class="px-2.5 py-1 rounded-full text-[11px] bg-zinc-900 text-zinc-300 border border-white/10 font-mono">方向键移动焦点 · Enter 确认 · Esc 返回</span>
+      ` : '');
+
+      // Responsive Frame Sizing (fit comfortably inside viewport so toasts & docks stay above the fold)
+      const frameSizes = {
+        desktop: 'w-full max-w-[1320px] h-[min(820px,calc(100vh-84px))] min-h-[540px] rounded-2xl border cav-line-strong',
+        web: 'w-full max-w-[1280px] h-[min(800px,calc(100vh-84px))] min-h-[540px] rounded-2xl border cav-line-strong',
+        tablet: state.tabletOrientation === 'landscape'
+          ? 'w-[1040px] max-w-full h-[min(760px,calc(100vh-84px))] min-h-[520px] rounded-[28px] border-[6px] border-zinc-800'
+          : 'w-[760px] max-w-full h-[min(900px,calc(100vh-84px))] min-h-[540px] rounded-[28px] border-[6px] border-zinc-800',
+        mobile: 'w-[390px] max-w-full h-[min(820px,calc(100vh-84px))] min-h-[540px] rounded-[44px] border-[8px] border-zinc-800',
+        tv: 'w-[1200px] max-w-full h-[min(720px,calc(100vh-84px))] min-h-[520px] rounded-2xl border-[4px] border-zinc-800 text-[108%]',
+        mini: 'w-[380px] max-w-full h-[min(560px,calc(100vh-84px))] min-h-[460px] rounded-3xl border cav-line-strong'
+      };
+      frame.className = `cav-ground relative flex flex-col overflow-hidden transition-all duration-300 shadow-[0_24px_80px_rgba(0,0,0,0.55)] ${frameSizes[state.device]} ${state.reduceMotion ? 'reduce-motion' : ''} ${env.isTV ? 'tv-mode' : ''}`;
+
+      // Mini Window Mode
+      if (env.isMini) {
+        frame.innerHTML = `
+          ${renderMiniWindow()}
+          ${renderHostDialogs()}
+          ${renderCommandPalette()}
+          ${renderToasts()}
+        `;
+        return;
+      }
+
+      // Main Page Content
+      let pageHTML = '';
+      if (state.page === 'home') pageHTML = renderHome();
+      else if (state.page === 'apps') pageHTML = renderApps();
+      else if (state.page === 'activity') pageHTML = renderActivity();
+      else if (state.page === 'control') pageHTML = renderControl();
+      else if (state.page === 'settings') pageHTML = renderSettings();
+
+      const navItems = [
+        ['home', 'Home', 'home'],
+        ['apps', 'Apps', 'apps'],
+        ['activity', 'Activity', 'activity'],
+        ['control', 'Control', 'control'],
+        ['settings', 'Settings', 'settings']
+      ];
+
+      const fontSizeClass = state.fontScale === 'compact' ? 'text-[13px]' : (state.fontScale === 'large' ? 'text-[16px]' : 'text-[14px]');
+
+      frame.innerHTML = `
+        ${state.recoveryBanner ? `
+          <div class="z-20 px-4 py-2 bg-amber-500/15 border-b border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 font-medium text-amber-500">
+              ${icons.shield}
+              <span>HOST SAFE RECOVERY · 已绕过自定义布局并切回默认安全外壳</span>
+            </div>
+            <button onclick="state.recoveryBanner=false; render();" class="px-2.5 py-0.5 rounded-full bg-amber-500 text-zinc-950 font-semibold">恢复正常</button>
+          </div>
+        ` : ''}
+
+        <!-- TOP FLOATING CAPSULE NAVIGATION (No fixed Left Rail!) -->
+        <nav class="shrink-0 z-10 px-4 sm:px-6 pt-3 pb-2 flex items-center justify-between gap-3">
+          <!-- Brand + Environment Capsule -->
+          <div class="flex items-center gap-2 min-w-0">
+            <button onclick="openCommandPalette()" data-tv-item
+              class="apple-press w-9 h-9 rounded-xl cav-cta flex items-center justify-center shrink-0 shadow-sm" title="Cavetto · ⌘K">
+              ${icons.logo}
+            </button>
+            <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full cav-glass text-[11px] font-medium cav-muted truncate">
+              <span class="w-1.5 h-1.5 rounded-full ${env.isWeb ? 'bg-amber-500' : 'bg-emerald-500'}"></span>
+              <span>${env.hostBadge}</span>
+            </div>
+          </div>
+
+          <!-- Center Lightweight Capsule Nav (Desktop / Tablet / Web / TV) -->
+          ${!env.isMobile ? `
+            <div class="cav-glass rounded-full p-1 flex items-center gap-1 shadow-sm">
+              ${navItems.map(([id, label, ic]) => `
+                <button onclick="navigate('${id}', { selectedAppId: null, settingsCat: null })" data-tv-item
+                  class="apple-press px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 ${state.page === id ? 'cav-cta font-semibold shadow-sm' : 'cav-muted hover:text-[var(--ink)] hover:bg-[var(--hover)]/60'}">
+                  ${icons[ic]}
+                  <span>${label}</span>
+                </button>
+              `).join('')}
+            </div>
+          ` : `<div class="text-xs font-semibold tracking-wide">Cavetto</div>`}
+
+          <!-- Right Surface Trigger & Task Pulse -->
+          <div class="flex items-center gap-2 shrink-0">
+            ${state.clipboardRecording ? `<span class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-500 border border-amber-500/30"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 pulse-dot"></span>剪贴板可见捕获中</span>` : ''}
+            ${state.activeTask ? `<button onclick="navigate('activity', { activityTab: 'tasks' })" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] cav-glass"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 pulse-dot"></span>保存中</button>` : ''}
+            <button onclick="toggleSurface('board')" data-tv-item
+              class="apple-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cav-glass hover:bg-[var(--hover)]">
+              ${icons.layers}
+              <span class="hidden sm:inline">Surface</span>
+              <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[var(--raised)]">${state.boardItems.length}</span>
+            </button>
+          </div>
+        </nav>
+
+        <!-- MODULAR CONTENT CANVAS -->
+        <div id="canvas-scroll" class="flex-1 overflow-y-auto no-scrollbar px-4 sm:px-7 py-4 ${env.isMobile ? 'pb-24' : 'pb-8'} ${fontSizeClass}">
+          ${pageHTML}
+        </div>
+
+        <!-- MOBILE BOTTOM FLOATING TAB BAR (iOS style) -->
+        ${env.isMobile ? `
+          <div class="absolute bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+            <div class="pointer-events-auto cav-glass-strong rounded-full p-1.5 flex items-center justify-around w-full max-w-[350px] shadow-2xl">
+              ${navItems.map(([id, label, ic]) => `
+                <button onclick="navigate('${id}', { selectedAppId: null, settingsCat: null })"
+                  class="apple-press flex flex-col items-center justify-center px-3 py-1.5 rounded-full text-[10px] font-medium ${state.page === id ? 'cav-cta font-semibold' : 'cav-muted'}">
+                  ${icons[ic]}
+                  <span class="mt-0.5">${label}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${renderFloatingSurface()}
+        ${renderHostDialogs()}
+        ${renderCommandPalette()}
+        ${renderToasts()}
+      `;
+
+      // Apply TV focus highlight if in TV mode
+      if (env.isTV) {
+        const items = frame.querySelectorAll('[data-tv-item]');
+        if (items.length) {
+          state.tvFocusIndex = ((state.tvFocusIndex % items.length) + items.length) % items.length;
+          items[state.tvFocusIndex].setAttribute('data-tv-focus', 'true');
+        }
+      }
+    }
+
+    // =========================================================================
+    // KEYBOARD & INPUT SEMANTICS (Shortcuts + TV D-pad Focus Traversal)
+    // =========================================================================
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        state.commandOpen ? (state.commandOpen = false, render()) : openCommandPalette();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSurface('board');
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (state.commandOpen) { state.commandOpen = false; render(); return; }
+        if (state.hostDialog) { state.hostDialog = null; render(); return; }
+        if (state.surfaceOpen) { state.surfaceOpen = false; render(); return; }
+        if (state.page === 'settings' && state.settingsCat) { state.settingsCat = null; render(); return; }
+        if (state.page === 'apps' && state.selectedAppId) { state.selectedAppId = null; render(); return; }
+      }
+      if (state.commandOpen) {
+        const list = window.__cmdList || [];
+        if (e.key === 'ArrowDown') { e.preventDefault(); state.commandIdx = (state.commandIdx + 1) % Math.max(1, list.length); render(); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); state.commandIdx = (state.commandIdx - 1 + Math.max(1, list.length)) % Math.max(1, list.length); render(); }
+        if (e.key === 'Enter' && list[state.commandIdx]) { e.preventDefault(); list[state.commandIdx].run(); }
+        return;
+      }
+      if (state.device === 'tv' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        const items = document.querySelectorAll('#device-frame [data-tv-item]');
+        if (!items.length) return;
+        if (['ArrowRight', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault();
+          state.tvFocusIndex = (state.tvFocusIndex + 1) % items.length;
+          render();
+          document.querySelector('[data-tv-focus="true"]')?.scrollIntoView({ block: 'nearest' });
+        } else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) {
+          e.preventDefault();
+          state.tvFocusIndex = (state.tvFocusIndex - 1 + items.length) % items.length;
+          render();
+          document.querySelector('[data-tv-focus="true"]')?.scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          items[state.tvFocusIndex]?.click();
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && ['1','2','3','4','5'].includes(e.key)) {
+        e.preventDefault();
+        const map = ['home', 'apps', 'activity', 'control', 'settings'];
+        navigate(map[Number(e.key) - 1], { selectedAppId: null, settingsCat: null });
+      }
+    });
+
+    // Boot
+    render();
+  </script>
+</body>
+</html>

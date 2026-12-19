@@ -26,6 +26,11 @@ class TestAgentsMd(unittest.TestCase):
         for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
             rel_dir = Path(dirpath).relative_to(REPO_ROOT)
+            # Below docs/references/<family>/<upstream>/ these files belong
+            # to vendored manuals, just like other third-party vendor files.
+            if rel_dir.parts[:2] == ("docs", "references") and len(rel_dir.parts) >= 4:
+                dirnames.clear()
+                continue
             if "AGENTS.md" in filenames:
                 found_agents.append((rel_dir / "AGENTS.md").as_posix())
             if "CLAUDE.md" in filenames:

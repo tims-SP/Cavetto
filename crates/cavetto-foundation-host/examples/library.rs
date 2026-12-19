@@ -1,4 +1,5 @@
-//! Platform bring-up without a window. Pass a directory containing the four
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
+//! Platform bring-up without a window. Pass a directory containing the Foundation
 //! release bundles and their manifests. No rendering or OS input is asserted.
 use cavetto_spidermonkey::Runtime;
 use cavetto_foundation_host::{Sources, Workspace};

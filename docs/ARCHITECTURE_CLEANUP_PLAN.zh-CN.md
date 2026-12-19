@@ -26,7 +26,11 @@
 
 EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、EX-006（#68）均已清理。
 
+<a id="feature-tasks"></a>
+
 ## 4. 关联待办与未完结任务台账（非 EX 越界）
+
+[按 Issue 反查涉及的功能](FEATURE_MAP.zh-CN.md#tasks)可定位规范、实现与验证证据。此处保留任务进度和退出条件，功能地图只登记关联。
 
 以下事项来自 PR #63 治理收敛后的遗留工程尾项以及目标架构对照核查，均**尚未闭环**，不得标为完成：
 
@@ -59,6 +63,9 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **单行 `export *` 垫片、Solid `props` 细节与基准入口（已完成可离线项）**：`export *` 垫片已显式化（审计批次 P05：`packages/ui-kit` 10 个单行入口、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 均改为具名再导出）；`packages/ui-kit/solid/motion.tsx` 的 `MotionGroup` 已改为响应式 `groupId()` 访问，不再在组件体顶层读取 `props.groupId || props.id`；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查。
 
 ### 4.4 目标架构与主线未完结任务（Issue #57–#61）
+
+关联功能与验证入口见[运行时 #57](FEATURE_MAP.zh-CN.md#issue-57)、[应用生态 #58](FEATURE_MAP.zh-CN.md#issue-58)、[Node 兼容 #59](FEATURE_MAP.zh-CN.md#issue-59)、[并发响应性 #60](FEATURE_MAP.zh-CN.md#issue-60)和[渲染能力 #61](FEATURE_MAP.zh-CN.md#issue-61)。
+
 - **文档与归属历史项**：`crates/*/README.md` 32 个单元就近说明与顶层文档状态头已随 #70（PR #91）补齐；已退役 Hermes 文档保留历史对照口径，不作为现行架构依据。
 - **Runtime 闭环（#57）**：SpiderMonkey 六端真机实测（iOS 真机 JITless/PBL、Android 真机、独立 Safari）、正式应用内 SM5 断点/栈帧调试与 6 端预编译 `libmozjs` 发布校验链。
 - **应用生态与 Skin 组合（#58）**：独立可安装/可替换第二套 Skin 验收、`Surface` 之外的通用 `Component` 与 `Feature/API` 开放注册、跨根撤权、跨进程任务恢复与三方隔离（`CTR-APP-ECOSYSTEM-ARCH` 从 `draft` 转正）。

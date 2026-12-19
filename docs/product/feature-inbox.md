@@ -2,6 +2,8 @@
 
 Staging area for candidate features, capability ideas, and gaps discovered during implementation or debugging before assigning permanent `FTR-*` IDs in [`catalog.json`](catalog.json).
 
+See the [feature map](../FEATURE_MAP.zh-CN.md) for registered behaviors and the [task ledger](../ARCHITECTURE_CLEANUP_PLAN.zh-CN.md#feature-tasks) for follow-up work.
+
 ## Promotion Criteria
 
 Move an item from this inbox into [`catalog.json`](catalog.json) when:

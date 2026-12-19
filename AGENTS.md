@@ -84,6 +84,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 
 | 任务 | 先看 / 先做 | 拿到什么 |
 |---|---|---|
+| 按用户操作找功能、测试和任务 | [全局功能地图](docs/FEATURE_MAP.zh-CN.md) · `python3 tools/docs_catalog.py --trace video-subtitle` | 入口 → 功能 ID → 实现、验证与任务。反查结果的 `map_path` 可返回地图。 |
 | 规划、改代码前反查或全链追溯 | `docs_catalog.py --trace <路径/符号/名字/PR#>`；改公共契约加 `--impact ID` | 代码/路径 ⇄ 名字/别名 → 功能 → 契约 → 模块 → 符号 → 测试 → PR/Commit 历史 |
 | 改模块归属、依赖或边界 | [架构总览](docs/ARCHITECTURE_MAP.zh-CN.md)（含 §4.6 耦合矩阵） | 六端映射、跨域耦合与上下游影响；实质变更同步更新总览 |
 | JS 引擎与 Core（代次/三空间） | [Runtime & Core 规范](docs/specs/runtime-and-core.md) | SpiderMonkey、Core 身份/存储/代次边界与门禁 |
@@ -98,6 +99,7 @@ Cavetto 是覆盖 Windows、Linux、macOS、Android、iOS、Web 的轻量应用�
 ## 7. 完成标准、文档约定与规则卫生
 
 - **交付汇报**：列出执行的命令与结果、未验证项与原因；结构性改动附第 3 节的 3–4 行熵评估。可复用回归放进所属测试套件。
+- **功能地图**：新增或调整现行功能时按[维护说明](docs/product/README.md#feature-map)更新目录中的 `navigation`、所属规范、符号与测试。运行 `python3 tools/docs_catalog.py --generate` 和 `--check`，提交生成的功能地图、目录和架构清单。历史快照不随当前实现改写。
 - **文档与引用（双向）**：新增或整理文档按角色归入 [docs/README.md](docs/README.md) 规定目录（`specs/` 唯一现行规范、`rfcs/` 提案、`research/` 调研、`evidence/` 快照、`archive/` 退役），细节留在源码与 Schema 中，不往文档抄代码或排期；文档引用代码一律用符号锚点（`path::Symbol` / `path#Export` / JSON Pointer），禁硬编码易漂移行号；代码引用文档须在单元清单（`Cargo.toml [package.metadata.cavetto]` / `package.json "cavetto"` 的 `specs`）与入口/边界文件头（`Spec: docs/...` 注释）声明所属规范；规划、修改或变动模块代码前先按路径/符号 `--trace` 反查上级文档，变更后同步维护 [catalog.json](docs/product/catalog.json) 的 `aliases`/`couplings`/`code_refs`/`history` 并过 `--check`。
 - **工具改进与反馈（`cavetto-dev*`、`dev-mcp`、`test-sdk`、`tools/`）**：遇到阻断当前任务且改动小、边界清楚的问题时先定位并改进验证；若需新功能、跨模块改造或属范围外体验摩擦（非误用），先用 `gh issue list --state open` 查重（已有则评论补充），再按[反馈模板](.github/ISSUE_TEMPLATE/devtools-feedback.md)建 `[DevTools]` 前缀 GitHub Issue（加 `devtools` 与 `enhancement`/`bug` 标签，写清场景与命令、实际卡点、期望接口与归属、环境）。无网络或 `gh` 未认证时，在汇报末尾附「待建工具 Issue 草案」，不得静默丢弃或用临时绕行掩盖缺陷。
 - **约定**：Commit / PR 用 `type(scope): 摘要`；使用 [命名规范](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md) 中的 Cavetto 词汇（上游技术名保持原样）；设计冲突交给所属契约澄清，不在本文件加全局例外。

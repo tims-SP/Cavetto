@@ -475,8 +475,34 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "navigation": {
+          "$ref": "#/$defs/navigation"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "accepted",
+                      "proposed"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "navigation"
+            ]
+          }
+        }
+      ]
     },
     "concept": {
       "type": "object",
@@ -663,6 +689,102 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      }
+    },
+    "navigation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "entry"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issues": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Windows": {
+              "type": "string",
+              "minLength": 1
+            },
+            "Linux": {
+              "type": "string",
+              "minLength": 1
+            },
+            "macOS": {
+              "type": "string",
+              "minLength": 1
+            },
+            "Android": {
+              "type": "string",
+              "minLength": 1
+            },
+            "iOS": {
+              "type": "string",
+              "minLength": 1
+            },
+            "Web": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "screens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "source",
+              "actions",
+              "implementation",
+              "test"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "actions": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "implementation": {
+                "type": "string",
+                "minLength": 1
+              },
+              "test": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }

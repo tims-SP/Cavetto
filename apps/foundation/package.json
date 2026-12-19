@@ -5,8 +5,9 @@
     "layer": "app",
     "owner_domain": "DOM-ECO",
     "component": "CMP-FOUNDATION-APPS",
-    "role": "内置 JSX 应用：Shell、阅读器、看板与文件管理",
+    "role": "Foundation 八个内置应用的 SolidJS 界面",
     "specs": [
+      "docs/product/features/FTR-ECO-002-foundation-workspace.md",
       "docs/product/features/FTR-ECO-003-article-save.md",
       "docs/specs/runtime-and-core.md"
     ],

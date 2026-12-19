@@ -8,6 +8,14 @@ on:
       - 'schemas/**'
       - 'benchmarks/**'
       - 'tools/**'
+      - 'crates/**'
+      - 'packages/**'
+      - 'apps/**'
+      - 'platforms/**'
+      - 'renderers/**'
+      - 'shared/**'
+      - 'Cargo.toml'
+      - 'package.json'
       - 'README.md'
       - 'AGENTS.md'
       - '.github/workflows/docs-catalog-check.yml'
@@ -17,6 +25,14 @@ on:
       - 'schemas/**'
       - 'benchmarks/**'
       - 'tools/**'
+      - 'crates/**'
+      - 'packages/**'
+      - 'apps/**'
+      - 'platforms/**'
+      - 'renderers/**'
+      - 'shared/**'
+      - 'Cargo.toml'
+      - 'package.json'
       - 'README.md'
       - 'AGENTS.md'
       - '.github/workflows/docs-catalog-check.yml'
@@ -39,7 +55,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Check feature catalog SSOT, DAG, paths, and markdown links
+      - name: Check generated feature map, catalog, architecture and cross-references
         run: python3 tools/docs_catalog.py --check
       - name: Install visual test dependencies
         run: python -m pip install -r tools/tests/requirements.txt

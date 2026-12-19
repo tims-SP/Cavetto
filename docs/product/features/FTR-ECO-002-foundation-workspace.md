@@ -16,6 +16,8 @@ Each application owns its Three-Space boundary: business state lives under the P
 | Video | Import playlist references, select/play/pause/seek, next/previous, subtitle validation, remove | `videos.json`; media remains in the user library and is referenced by validated relative path |
 | Feed Reader / Staging Board / File Manager | Existing local feed reading, board collection and explicit article export | `cavetto-host-feeds` business/cache split, board JSON, task journal and Cavetto Home exports |
 
+See the [workspace controls](../../FEATURE_MAP.zh-CN.md#workspace) and [provider operations](../../FEATURE_MAP.zh-CN.md#providers). The image provider accepts brightness and hidden-state edits. The current TSX controls omit those edits and apply a fixed `picked` tag. The video list arrows move a local cursor. Select commits the choice. The subtitle action submits sample text for validation. The book export button requests excerpt index zero.
+
 ## Behavior and limits
 
 - **Capability reuse.** Image processing uses `cavetto-host-images`, book parsing `cavetto-host-books`, video validation/captions `cavetto-host-video`, layout persistence `cavetto-host-home`, feed parsing/caching `cavetto-host-feeds` and local/DAV storage `cavetto-host-files`. The Host reuses these L2 providers rather than duplicating desktop state.

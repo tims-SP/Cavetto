@@ -1,6 +1,8 @@
 # FTR-ECO-004 — Install and restore a signed Foundation release
 
-This is the first-party deployment path for [the article workflow](FTR-ECO-003-article-save.md). It covers a coordinated update of Shell, Reader, Board and Files. The local operator controls the Host, verification key and installation directory. Each of the four logical applications still has its own source digest and runtime instance.
+The [installer roles](../../../crates/cavetto-install/src/foundation/mod.rs) cover all eight [Foundation applications](FTR-ECO-002-foundation-workspace.md) in one signed release. Shell, Feed Reader, Staging Board and File Manager participate in [the article workflow](FTR-ECO-003-article-save.md). Home, Images, Books and Video belong to the same release. Alternative Shell skins share the Shell contract. Each application has its own source digest and runtime instance. The local operator controls the Host, verification key and installation directory.
+
+See the [generated role and contract list](../../FEATURE_MAP.zh-CN.md#providers) and [local release commands](../../FEATURE_MAP.zh-CN.md#registries).
 
 ## Trust and compatibility
 
