@@ -152,10 +152,15 @@ impl Runtime {
         if turn_budget.is_zero() {
             return Err("a nonzero execution budget is required".into());
         }
+        let acquisition = Instant::now();
         let engine = shared_engine_handle()?;
+        let engine_init_us = acquisition.elapsed().as_micros() as u64;
         let version = spidermonkey::version();
         let cache = Arc::new(StencilCache::open(dir_opt(&spaces.system_root), &version)?);
-        let cache_stats = Arc::new(Mutex::new(StencilCacheStats::default()));
+        let cache_stats = Arc::new(Mutex::new(StencilCacheStats {
+            engine_init_us,
+            ..Default::default()
+        }));
         Ok(Self {
             instances: BTreeMap::new(),
             engine,

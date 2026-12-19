@@ -1,8 +1,8 @@
 use mozjs::{
     context::JSContext,
     jsapi::{
-        InstantiateOptions, ReadOnlyDecodeOptions, Stencil as RawStencil,
-        TranscodeRange, TranscodeResult,
+        InstantiateOptions, ReadOnlyDecodeOptions, Stencil as RawStencil, TranscodeRange,
+        TranscodeResult,
     },
     realm::AutoRealm,
     rooted,
@@ -24,15 +24,79 @@ use std::{
 
 const MAGIC: &[u8; 8] = b"CVST0001";
 
+/// Aggregate cache counters and timings for the most recent native application
+/// activation. Durations use monotonic wall time, including scheduling delays.
+/// No source, identifiers, paths or JS values are retained here.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StencilCacheStats {
     pub compiles: u64,
     pub hits: u64,
     pub misses: u64,
     pub invalidations: u64,
+    /// Runtime acquisition of the process-wide JS engine handle.
+    pub engine_init_us: u64,
+    pub last_source_bytes: usize,
+    /// JSContext, self-hosted code, Realm, inspector and host bootstrap.
+    pub last_bootstrap_us: u64,
+    pub last_cache_read_us: u64,
+    pub last_cache_write_us: u64,
+    /// Includes encoding to Stencil bytes. Zero on a verified cache hit.
     pub last_compile_us: u64,
+    /// Decoding and instantiation only. Excludes all script execution.
     pub last_decode_us: u64,
+    pub last_eval_us: u64,
+    /// Worker VM creation through initial jobs, checkpoint and Scene, or error.
+    pub last_startup_us: u64,
     pub cache_bytes: usize,
+}
+
+/// Record one startup, including on early error. Each generation publishes at
+/// most once, before returning the first Scene. A closed older worker must not
+/// overwrite a replacement generation's statistics.
+pub(super) struct Startup<'a> {
+    sink: Option<&'a std::sync::Mutex<StencilCacheStats>>,
+    pub sample: StencilCacheStats,
+    start: Instant,
+}
+
+impl<'a> Startup<'a> {
+    pub fn new(sink: Option<&'a std::sync::Mutex<StencilCacheStats>>, bytes: usize) -> Self {
+        Self {
+            sink,
+            sample: StencilCacheStats {
+                last_source_bytes: bytes,
+                ..Default::default()
+            },
+            start: Instant::now(),
+        }
+    }
+
+    pub fn bootstrap_complete(&mut self) {
+        self.sample.last_bootstrap_us = self.start.elapsed().as_micros() as u64;
+    }
+
+    pub fn finish(&mut self) {
+        let Some(sink) = self.sink.take() else {
+            return;
+        };
+        self.sample.last_startup_us = self.start.elapsed().as_micros() as u64;
+        if let Ok(mut total) = sink.lock() {
+            let mut record = std::mem::take(&mut self.sample);
+            record.engine_init_us = total.engine_init_us;
+            record.hits += total.hits;
+            record.compiles += total.compiles;
+            record.misses += total.misses;
+            record.invalidations += total.invalidations;
+            *total = record;
+        }
+    }
+}
+
+impl Drop for Startup<'_> {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 #[repr(C)]
@@ -146,8 +210,7 @@ pub(super) fn compile_to_stencil_bytes(
     #[cfg(not(target_env = "msvc"))]
     // SAFETY: `cx`, `opts.ptr` and `src_text` are live references owned by this
     // frame, and the API returns a refcounted stencil pointer or null.
-    let raw_stencil =
-        unsafe { api::CompileGlobalScriptToStencil(cx, opts.ptr, &raw mut src_text) };
+    let raw_stencil = unsafe { api::CompileGlobalScriptToStencil(cx, opts.ptr, &raw mut src_text) };
     // SAFETY: `raw_stencil` is an owning `already_AddRefed<Stencil>` returned by
     // the compile call or null; `Stencil::from_raw` takes ownership exactly once.
     let stencil = unsafe { Stencil::from_raw(raw_stencil) };
@@ -174,13 +237,14 @@ pub(super) fn compile_to_stencil_bytes(
 
 /// Decodes a serialized Stencil buffer (4-byte aligned as required by JS::DecodeStencil),
 /// instantiates a `JSScript` inside `global`'s Realm, and executes it cleanly.
-pub(super) fn instantiate_and_execute_stencil(
+fn instantiate_and_execute_stencil(
     cx: &mut JSContext,
     global: HandleObject,
     name: &str,
     bytes: &[u8],
     out: MutableHandleValue,
     error_fn: fn(&mut JSContext) -> String,
+    before_execute: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     if bytes.is_empty() {
         return Err("empty stencil payload".into());
@@ -191,7 +255,11 @@ pub(super) fn instantiate_and_execute_stencil(
     // SAFETY: `aligned` has `word_count * 4 >= bytes.len()` initialized bytes,
     // is writable and does not overlap the immutable slice `bytes`.
     unsafe {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), aligned.as_mut_ptr().cast::<u8>(), bytes.len());
+        ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            aligned.as_mut_ptr().cast::<u8>(),
+            bytes.len(),
+        );
     }
     let start_ptr = aligned.as_mut_ptr().cast::<u8>();
     // SAFETY: `bytes.len()` is at most `aligned.len() * 4`, so the resulting
@@ -219,7 +287,14 @@ pub(super) fn instantiate_and_execute_stencil(
     // SAFETY: `cx` is live, `range` points into the 4-byte-aligned `aligned`
     // buffer kept alive for the whole call, and `raw_stencil` is a writable
     // out-pointer. `borrowBuffer = false` prevents retaining that buffer.
-    let status = unsafe { api::DecodeStencil(cx, &raw const decode_opts, &raw const range, &raw mut raw_stencil) };
+    let status = unsafe {
+        api::DecodeStencil(
+            cx,
+            &raw const decode_opts,
+            &raw const range,
+            &raw mut raw_stencil,
+        )
+    };
     if status != TranscodeResult::Ok || raw_stencil.is_null() {
         if status == TranscodeResult::Throw {
             return Err(error_fn(cx));
@@ -251,18 +326,21 @@ pub(super) fn instantiate_and_execute_stencil(
     let mut realm = AutoRealm::new_from_handle(cx, global);
     let (_, realm_cx) = realm.global_and_reborrow();
     rooted!(&in(realm_cx) let script =
-        // SAFETY: `realm_cx` is entered into `global`'s realm, `stencil` is a
-        // live decoded stencil, and the API returns an owning script handle
-        // that is immediately rooted by the surrounding macro.
-        unsafe {
-            api::InstantiateGlobalStencil(realm_cx, &raw const inst_opts, *stencil, ptr::null_mut())
-        });
+    // SAFETY: `realm_cx` is entered into `global`'s realm, `stencil` is a
+    // live decoded stencil, and the API returns an owning script handle
+    // that is immediately rooted by the surrounding macro.
+    unsafe {
+        api::InstantiateGlobalStencil(realm_cx, &raw const inst_opts, *stencil, ptr::null_mut())
+    });
     if script.get().is_null() {
         return Err(error_fn(realm_cx));
     }
+    before_execute()?;
     // SAFETY: `realm_cx` is live, `script` is a non-null rooted handle in that
     // realm, and `out` is a valid handle supplied by the caller for the result.
-    let ok = unsafe { mozjs::jsapi::JS_ExecuteScript(realm_cx.raw_cx(), script.handle().into(), out.into()) };
+    let ok = unsafe {
+        mozjs::jsapi::JS_ExecuteScript(realm_cx.raw_cx(), script.handle().into(), out.into())
+    };
     if !ok {
         return Err(error_fn(realm_cx));
     }
@@ -282,7 +360,11 @@ impl StencilCache {
         h.update(engine_version.as_bytes());
         h.update(b"\0");
         h.update(&(usize::BITS as u32).to_le_bytes());
-        h.update(if cfg!(target_endian = "little") { b"le" } else { b"be" });
+        h.update(if cfg!(target_endian = "little") {
+            b"le"
+        } else {
+            b"be"
+        });
         let engine_tag: [u8; 32] = h.finalize().into();
         Ok(Self {
             dir: cache_dir,
@@ -305,7 +387,11 @@ impl StencilCache {
 
     /// Loads verified Stencil bytes for `(name, source)` if present and valid;
     /// removes and flags corrupt, tampered, or mismatched-source cache entries.
-    pub(crate) fn read_verified(&self, name: &str, source: &str) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn read_verified(
+        &self,
+        name: &str,
+        source: &str,
+    ) -> Result<Option<Vec<u8>>, String> {
         let path = self.path_for(name);
         let bytes = match fs::read(&path) {
             Ok(b) => b,
@@ -326,8 +412,8 @@ impl StencilCache {
             let _ = fs::remove_file(&path);
             return Err("stencil cache source digest mismatch".into());
         }
-        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap()) as usize;
-        if payload_len == 0 || bytes.len() != 112 + payload_len {
+        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap());
+        if payload_len == 0 || payload_len != (bytes.len() - 112) as u64 {
             let _ = fs::remove_file(&path);
             return Err("truncated or malformed stencil payload".into());
         }
@@ -344,7 +430,12 @@ impl StencilCache {
         let _ = fs::remove_file(self.path_for(name));
     }
 
-    pub(crate) fn write_atomic(&self, name: &str, source: &str, payload: &[u8]) -> Result<(), String> {
+    pub(crate) fn write_atomic(
+        &self,
+        name: &str,
+        source: &str,
+        payload: &[u8],
+    ) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let path = self.path_for(name);
         let pid = std::process::id();
@@ -384,76 +475,70 @@ pub(super) fn load_or_compile_and_execute(
     source: &str,
     mut out: MutableHandleValue,
     cache: Option<&StencilCache>,
-    stats: Option<&std::sync::Mutex<StencilCacheStats>>,
+    sample: &mut StencilCacheStats,
     error_fn: fn(&mut JSContext) -> String,
+    before_execute: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut invalidated = false;
+    let mut ready = Some(before_execute);
+    let mut try_execute = |cx: &mut JSContext, bytes: &[u8], sample: &mut StencilCacheStats| {
+        let decode_start = Instant::now();
+        let mut executing = None;
+        let result = instantiate_and_execute_stencil(
+            cx,
+            global,
+            name,
+            bytes,
+            out.reborrow(),
+            error_fn,
+            || {
+                sample.last_decode_us += decode_start.elapsed().as_micros() as u64;
+                let start = ready.take().ok_or("application already started")?;
+                start()?;
+                executing = Some(Instant::now());
+                Ok(())
+            },
+        );
+        if let Some(t) = executing {
+            sample.last_eval_us = t.elapsed().as_micros() as u64;
+        } else if ready.is_some() {
+            sample.last_decode_us += decode_start.elapsed().as_micros() as u64;
+        }
+        (result, ready.is_none())
+    };
     if let Some(cache) = cache {
-        match cache.read_verified(name, source) {
+        let t0 = Instant::now();
+        let verified = cache.read_verified(name, source);
+        sample.last_cache_read_us = t0.elapsed().as_micros() as u64;
+        match verified {
             Ok(Some(cached)) => {
-                let t0 = Instant::now();
-                rooted!(&in(cx) let mut cached_rval = mozjs::jsval::UndefinedValue());
-                match instantiate_and_execute_stencil(
-                    cx,
-                    global,
-                    name,
-                    &cached,
-                    cached_rval.handle_mut(),
-                    error_fn,
-                ) {
-                    Ok(()) => {
-                        out.set(cached_rval.get());
-                        if let Some(stats) = stats {
-                            if let Ok(mut g) = stats.lock() {
-                                g.hits += 1;
-                                g.last_decode_us = t0.elapsed().as_micros() as u64;
-                                g.cache_bytes = cached.len();
-                            }
-                        }
-                        return Ok(());
-                    }
-                    Err(err) => {
-                        // Corrupt cache payload or decode rejection; drop and fall back cleanly.
-                        if err.contains("decode stencil") || err.contains("malformed") {
-                            cache.invalidate(name);
-                            invalidated = true;
-                        } else {
-                            return Err(err);
-                        }
-                    }
+                let (result, started) = try_execute(cx, &cached, sample);
+                if started {
+                    // An error thrown by the application (even one containing
+                    // "malformed" or "decode stencil") must never retry JS.
+                    sample.hits = 1;
+                    sample.cache_bytes = cached.len();
+                    return result;
                 }
+                cache.invalidate(name);
+                sample.invalidations = 1;
             }
             Ok(None) => {}
-            Err(_) => {
-                invalidated = true;
-            }
+            Err(_) => sample.invalidations = 1,
         }
+        sample.misses = 1;
     }
-
     let t0 = Instant::now();
-    let encoded = compile_to_stencil_bytes(cx, name, source, error_fn)?;
-    let compile_us = t0.elapsed().as_micros() as u64;
+    let compiled = compile_to_stencil_bytes(cx, name, source, error_fn);
+    sample.last_compile_us = t0.elapsed().as_micros() as u64;
+    let encoded = compiled?;
+    sample.compiles = 1;
+    sample.cache_bytes = encoded.len();
     if let Some(cache) = cache {
+        let t1 = Instant::now();
         let _ = cache.write_atomic(name, source, &encoded);
+        sample.last_cache_write_us = t1.elapsed().as_micros() as u64;
     }
-    let t1 = Instant::now();
-    let res = instantiate_and_execute_stencil(cx, global, name, &encoded, out, error_fn);
-    let decode_us = t1.elapsed().as_micros() as u64;
-    if let Some(stats) = stats {
-        if let Ok(mut g) = stats.lock() {
-            g.compiles += 1;
-            if cache.is_some() {
-                g.misses += 1;
-            }
-            if invalidated {
-                g.invalidations += 1;
-            }
-            g.last_compile_us = compile_us;
-            g.last_decode_us = decode_us;
-            g.cache_bytes = encoded.len();
-        }
-    }
-    res
+    try_execute(cx, &encoded, sample).0
 }
 
 pub(crate) fn dir_opt(root: &Path) -> PathBuf {

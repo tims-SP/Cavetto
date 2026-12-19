@@ -1,0 +1,113 @@
+//! SM3 / SM4 activation budgets, stage metrics and failed generation isolation.
+
+use cavetto_spidermonkey::{Bundle, Runtime};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+
+fn bundle(source: &str) -> Bundle {
+    let manifest = json!({
+        "artifact_id": "startup",
+        "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
+    });
+    Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap()
+}
+
+const READY: &str = r#"
+    cavettoEmit(JSON.stringify([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "text", "", "running"],
+        ["insert", 1, 2, null]
+    ]));
+"#;
+
+#[test]
+fn only_inert_stencil_work_is_outside_the_turn_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_millis(300)).unwrap();
+    let live = runtime.activate(bundle(READY), &[]).unwrap();
+    // Both a cold compile and a verified cache hit must arm the watchdog,
+    // including a loop reached only at the initial Promise checkpoint.
+    for source in [
+        "while (true) {}",
+        "Promise.resolve().then(() => { while (true) {} });",
+    ] {
+        let before = runtime.stencil_cache_stats();
+        for _ in 0..2 {
+            let err = runtime.reload(live, bundle(source), &[]).unwrap_err();
+            assert_eq!(err, "SpiderMonkey execution budget exceeded");
+            assert_eq!(runtime.scene(live).unwrap().text_content(1), "running");
+        }
+        let after = runtime.stencil_cache_stats();
+        assert_eq!(after.hits, before.hits + 1);
+        assert_eq!(after.compiles, before.compiles + 1);
+        assert_eq!(after.last_source_bytes, source.len());
+        assert_eq!(after.last_compile_us, 0);
+        assert_eq!(after.last_cache_write_us, 0);
+    }
+    // Compilation errors must be returned before any application executes.
+    let syntax = runtime.reload(live, bundle("const = ;"), &[]).unwrap_err();
+    assert!(syntax.contains("SyntaxError"), "{syntax}");
+    assert_eq!(runtime.stencil_cache_stats().last_eval_us, 0);
+    let replacement = runtime.reload(live, bundle(READY), &[]).unwrap();
+    assert!(runtime.scene(live).is_err());
+    assert_eq!(
+        runtime.scene(replacement).unwrap().text_content(1),
+        "running"
+    );
+    runtime.close(replacement).unwrap();
+}
+
+#[test]
+fn a_cache_hit_never_reexecutes_an_application_exception() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
+    let source = r#"
+        if (globalThis.executed) throw Error("second execution");
+        globalThis.executed = true;
+        throw Error("malformed decode stencil");
+    "#;
+    for _ in 0..2 {
+        let error = runtime.activate(bundle(source), &[]).unwrap_err();
+        assert!(error.contains("malformed decode stencil"), "{error}");
+    }
+    let stats = runtime.stencil_cache_stats();
+    assert_eq!((stats.compiles, stats.hits, stats.invalidations), (1, 1, 0));
+}
+
+#[test]
+fn cache_metrics_are_per_activation_and_corruption_falls_back_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
+    let target = runtime.activate(bundle(READY), &[]).unwrap();
+    let cold = runtime.stencil_cache_stats();
+    assert_eq!(cold.last_source_bytes, READY.len());
+    assert!(cold.cache_bytes > 0);
+    assert_eq!((cold.compiles, cold.misses), (1, 1));
+    let target = runtime.reload(target, bundle(READY), &[]).unwrap();
+    let warm = runtime.stencil_cache_stats();
+    assert_eq!(warm.engine_init_us, cold.engine_init_us);
+    assert_eq!((warm.compiles, warm.misses, warm.hits), (1, 1, 1));
+    assert_eq!(warm.last_compile_us, 0);
+    assert_eq!(warm.last_cache_write_us, 0);
+    for sample in [cold, warm] {
+        let measured = sample.last_bootstrap_us
+            + sample.last_cache_read_us
+            + sample.last_compile_us
+            + sample.last_cache_write_us
+            + sample.last_decode_us
+            + sample.last_eval_us;
+        assert!(sample.last_startup_us >= measured);
+    }
+
+    let path = runtime.stencil_cache_path("startup");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // Corrupt length must never wrap or panic, including on a 32-bit host.
+    bytes[104..112].copy_from_slice(&u64::MAX.to_le_bytes());
+    std::fs::write(path, bytes).unwrap();
+    let target = runtime.reload(target, bundle(READY), &[]).unwrap();
+    let recovered = runtime.stencil_cache_stats();
+    assert_eq!((recovered.compiles, recovered.invalidations), (2, 1));
+    assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    runtime.close(target).unwrap();
+}

@@ -23,6 +23,10 @@
 - **源码与编译缓存**：规范分发物为 JS Bundle + Manifest + SourceMap（不要求可移植字节码）；支持不执行应用代码的 [Stencil](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::compile_stencil_only) 编译与本地缓存（按源码摘要、引擎 ABI、目标配置隔离，损坏时安全重建）。JSAPI 安全回调禁止普通应用调用动态字符串编译（含间接 `eval` / `Function` 构造器）；受信任的 DevTools 调试输入走独立授权路径。
 - **隔离与调度**：每个独立 App Instance 默认拥有独立 JS Runtime（Realm/Compartment/Zone 仅作逻辑隔离，不单独宣称安全沙箱）；引擎句柄严格留在所属线程/Worker 内；Host 拥有事件循环、Promise jobs drain、`__cavettoCheckpoint`、预算与中断恢复。
 
+原生 [Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) 启动时，创建 VM、执行宿主引导和处理未执行的 Stencil 共用 30 秒总时限。工作线程在即将执行应用脚本时开始计算首轮预算，并取首轮截止时刻与启动总截止时刻中较早者。首轮包括顶层脚本、Promise 任务及首次 Scene 提交。开发宿主采用 3 秒执行预算。隔离求值仍从求值 API 调用前计时。超时触发引擎中断并回收 worker，失败的重载不能替换旧代。
+
+缓存校验或实例化失败时，可以从已验证源码重建一次。进入脚本执行后，应用抛出的错误不得触发二次执行。[原生启动测量方法](../../crates/cavetto-spidermonkey/README.md) 区分编译、缓存读写、解码与求值，首帧和首次交互另在真实窗口测量。
+
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）
 
 - 当前 Web/[WASI Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) **不提供** paused VM 栈帧与作用域变量调试。对 `debug.snapshot`、`debug.set_variable`、`debug.eval_frame`、`debug.breakpoints.set` 必须 **fail-closed** 返回 [`UNSUPPORTED_CAPABILITY`](dev-runtime-control-plane.md)，不得伪造快照或静默成功。

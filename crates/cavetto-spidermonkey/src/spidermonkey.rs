@@ -440,6 +440,8 @@ pub(super) fn run(
     on_started: impl FnOnce() -> Result<(), String>,
     mut next: impl FnMut(Completed) -> Result<Option<(Scene, Input)>, String>,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "wasi"))]
+    let mut startup = crate::stencil::Startup::new(state.cache_stats.as_deref(), source.len());
     let mut owner = Context::new(engine, state)?;
     let cx = &mut owner.cx;
     let options = RealmOptions::default();
@@ -659,10 +661,12 @@ pub(super) fn run(
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
     sync_inspector_debug(cx, state, true);
 
-    // Engine creation, self-hosted initialization and host bootstrap scripts
-    // are startup work, not part of the application's turn budget. The worker
-    // signals readiness here, before any application source is executed.
-    on_started()?;
+    // The native application path can prepare an inert Stencil under the
+    // startup deadline. Arm its first turn immediately before executing JS.
+    // Isolated/WASI evaluation combines compilation and execution, so retain
+    // the boundary before evaluating the source on those paths.
+    #[cfg(not(target_os = "wasi"))]
+    startup.bootstrap_complete();
 
     #[cfg(not(target_os = "wasi"))]
     if !state.isolated() {
@@ -673,10 +677,12 @@ pub(super) fn run(
             &source,
             result.handle_mut(),
             state.cache.as_deref(),
-            state.cache_stats.as_deref(),
+            &mut startup.sample,
             exception,
+            on_started,
         )?;
     } else {
+        on_started()?;
         let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
         let opts = CompileOptionsWrapper::new(cx, cname, 1);
         evaluate_script(cx, global, &source, result.handle_mut(), opts)
@@ -684,6 +690,7 @@ pub(super) fn run(
     }
     #[cfg(target_os = "wasi")]
     {
+        on_started()?;
         let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
         let opts = CompileOptionsWrapper::new(cx, cname, 1);
         evaluate_script(cx, global, &source, result.handle_mut(), opts)
@@ -793,6 +800,8 @@ pub(super) fn run(
         if state.unhandled.get() != 0 {
             return Err("unhandled Promise rejection".into());
         }
+        #[cfg(not(target_os = "wasi"))]
+        startup.finish();
         let Some((scene, input)) = next(Completed {
             scene: state.scene.take(),
             value,
