@@ -218,6 +218,11 @@ pub fn parse_color(val: &Value) -> Result<RgbaColor, String> {
         .ok_or_else(|| format!("color must be string, got {val}"))?
         .trim();
     if let Some(hex) = s.strip_prefix('#') {
+        // Short forms are indexed one digit at a time. Reject invalid UTF-8
+        // boundaries and signs before treating any byte offset as a digit.
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("invalid hex color: {s}"));
+        }
         match hex.len() {
             3 => {
                 let d = |i| u8::from_str_radix(&hex[i..i + 1], 16).map(|v| (v * 17) as f32 / 255.0);
@@ -255,29 +260,25 @@ pub fn parse_color(val: &Value) -> Result<RgbaColor, String> {
             _ => return Err(format!("invalid hex color length: {s}")),
         }
     }
-    if let Some(inner) = s.strip_prefix("rgb(").and_then(|x| x.strip_suffix(')')) {
-        let parts: Vec<&str> = inner.split(',').collect();
-        if parts.len() == 3 {
-            let p = |t: &str| t.trim().parse::<f32>().map_err(|_| format!("invalid rgb: {s}"));
-            return Ok(RgbaColor {
-                r: (p(parts[0])? / 255.0).clamp(0.0, 1.0),
-                g: (p(parts[1])? / 255.0).clamp(0.0, 1.0),
-                b: (p(parts[2])? / 255.0).clamp(0.0, 1.0),
-                a: 1.0,
-            });
+    if let Some((function @ ("rgb" | "rgba"), inner)) =
+        s.strip_suffix(')').and_then(|value| value.split_once('('))
+    {
+        let invalid = || format!("invalid {function}: {s}");
+        let mut parts = inner.split(',');
+        let mut channel = |max: f32| {
+            let value = parts.next()?.trim().parse::<f32>().ok()?;
+            value.is_finite().then(|| (value / max).clamp(0., 1.))
+        };
+        let color = RgbaColor {
+            r: channel(255.).ok_or_else(invalid)?,
+            g: channel(255.).ok_or_else(invalid)?,
+            b: channel(255.).ok_or_else(invalid)?,
+            a: if function == "rgba" { channel(1.).ok_or_else(invalid)? } else { 1. },
+        };
+        if parts.next().is_some() {
+            return Err(invalid());
         }
-    }
-    if let Some(inner) = s.strip_prefix("rgba(").and_then(|x| x.strip_suffix(')')) {
-        let parts: Vec<&str> = inner.split(',').collect();
-        if parts.len() == 4 {
-            let p = |t: &str| t.trim().parse::<f32>().map_err(|_| format!("invalid rgba: {s}"));
-            return Ok(RgbaColor {
-                r: (p(parts[0])? / 255.0).clamp(0.0, 1.0),
-                g: (p(parts[1])? / 255.0).clamp(0.0, 1.0),
-                b: (p(parts[2])? / 255.0).clamp(0.0, 1.0),
-                a: p(parts[3])?.clamp(0.0, 1.0),
-            });
-        }
+        return Ok(color);
     }
     match s.to_ascii_lowercase().as_str() {
         "transparent" => Ok(RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }),
@@ -1617,6 +1618,42 @@ pub fn parse_layout_and_visual(
         }
     }
     (layout, visual, overlay, recipe)
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_colors_report_the_field_without_interrupting_the_scene() {
+        for value in [
+            "#蓝", "#0蓝", "#🟦", "#+12345", "#xyz", "rgb(1,2,3,4)",
+            "rgb(NaN, 0, 1)", "rgba(0,0,0,inf)", "rgba(1e999,0,0,1)", "rgba(1,2,3)",
+        ] {
+            let attrs = json!({"background": value, "color": "#0af", "width": 32});
+            let mut diagnostics = Vec::new();
+            let (layout, visual, _, _) = parse_layout_and_visual(
+                7, Some("tile"), attrs.as_object().unwrap(), &mut diagnostics,
+            );
+            assert_eq!(diagnostics.len(), 1, "{value}");
+            assert_eq!(diagnostics[0].code, DiagnosticCode::InvalidColor);
+            assert_eq!(diagnostics[0].target, "background");
+            assert_eq!(layout.width, Some(LengthValue::Px(32.)));
+            assert_eq!(visual.background, None);
+            assert_eq!(visual.color, Some(RgbaColor::from_hex_u32(0x00aaff, 1.)));
+        }
+    }
+
+    #[test]
+    fn colors_preserve_shorthand_alpha_and_clamp_finite_channels() {
+        for (short, full) in [
+            ("#eA3", "#eeaa33"), ("#a0f8", "#aa00ff88"),
+            ("rgb(255, -8, 300)", "#ff00ff"), ("rgba(1,2,3,2)", "#010203ff"),
+        ] {
+            assert_eq!(parse_color(&json!(short)).unwrap(), parse_color(&json!(full)).unwrap());
+        }
+    }
 }
 
 #[cfg(test)]
