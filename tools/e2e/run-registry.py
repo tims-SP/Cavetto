@@ -24,8 +24,10 @@ from project_x11 import desktop, X11
 
 
 APP = "org.example.notes"
+JOURNAL = "org.example.journal"
 FIRST = "maple syrup"
 SECOND = "mango cake"
+SEPARATE = "ginger tea"
 
 
 class Distribution:
@@ -42,7 +44,6 @@ class Distribution:
         self.server.mkdir()
         self.reader.mkdir()
         self.original = project.source.read_text()
-        self.launch = [executable, "--app", APP, "--data-dir", self.user]
         self.receipts = {}
 
     def cli(self, actor, *arguments, reject=False):
@@ -99,9 +100,12 @@ class Distribution:
         return self.cli(actor, "registry", operation, "--url", self.url,
                         "--token-file", "registry.token", *args, reject=reject)
 
-    def publish(self, version, fail=False):
+    def build(self, version, *, app_id=APP, fail=False):
         metadata = self.project.root / "cavetto.json"
         config = json.loads(metadata.read_text())
+        config["id"] = app_id
+        if app_id == JOURNAL:
+            config["name"] = "Journal"
         config["version"] = version
         metadata.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         source = self.original.replace("Save a short note on this device.", f"Notebook release {version}")
@@ -121,10 +125,14 @@ throw new Error("Trial aborted after denied staged write");
         self.project.source.write_text(source)
         self.project.run(["npm", "run", "typecheck"])
         self.project.run(["npm", "run", "build"])
-        name = f"notes-{version}.cavetto"
+        name = f"{app_id}-{version}.cavetto"
         info = self.cli(self.publisher, "package", "pack", "--dist", self.project.root / "dist",
                         "--secret", "sign.pk8", "--out", name)
-        require(info["version"] == version and info["id"] == APP, "release identity mismatch")
+        require(info["version"] == version and info["id"] == app_id, "release identity mismatch")
+        return name, info
+
+    def publish(self, version, fail=False):
+        name, info = self.build(version, fail=fail)
         receipt = self.remote(self.publisher, "publish", "--package", name, "--public", "notes.pub")
         require(info == receipt, "registry returned another release")
         self.receipts[version] = receipt
@@ -149,15 +157,19 @@ throw new Error("Trial aborted after denied staged write");
         require(state["needs_confirmation"] and state["version"] == version, "missing launch trial")
         self.project.record("installed", version=version, previous=state["previous"])
 
-    def manage(self, operation, *args):
-        return self.cli(self.reader, "package", operation, "--id", APP, "--data-dir", self.user, *args)
+    def manage(self, operation, *args, app_id=APP, reject=False):
+        return self.cli(self.reader, "package", operation, "--id", app_id, "--data-dir", self.user,
+                        *args, reject=reject)
+
+    def command(self, app_id):
+        return [self.desktop, "--app", app_id, "--data-dir", self.user]
 
     def expect_error(self, marker):
         # Use a terminal exactly as an interactive user would. This keeps the
         # expected diagnostic on stderr instead of opening a modal dialog.
         master, terminal = pty.openpty()
         try:
-            process = subprocess.run(self.launch, cwd=self.reader, env=self.env, stderr=terminal,
+            process = subprocess.run(self.command(APP), cwd=self.reader, env=self.env, stderr=terminal,
                                      stdout=subprocess.DEVNULL, timeout=45)
             require(process.returncode == 1, "expected a rejected desktop launch")
             os.set_blocking(master, False)
@@ -191,11 +203,23 @@ throw new Error("Trial aborted after denied staged write");
         self.project.record("painted", image=path.name, screenshot_sha256=sha256(path),
                             expected=list(expected), observed=observed)
 
-    def window(self, label, version, note=None, edit=None):
-        with (self.reader / "desktop.log").open("w") as log:
-            process = subprocess.Popen(self.launch, cwd=self.reader, env=self.env, stdout=log, stderr=log)
+    @contextmanager
+    def running(self, app_id):
+        with (self.reader / f"{app_id}.log").open("w") as log:
+            process = subprocess.Popen(self.command(app_id), cwd=self.reader, env=self.env,
+                                       stdout=log, stderr=log)
         try:
             window = X11(self.env, process.pid)
+            yield window
+            window.close()
+            require(process.wait(timeout=30) == 0, "desktop did not exit cleanly")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def window(self, label, version, note=None, edit=None, app_id=APP):
+        with self.running(app_id) as window:
             status = ["restored", note] if note else ["no saved note", "write a note"]
             self.frame(window, label, f"release {version}", *status)
             if edit:
@@ -208,16 +232,33 @@ throw new Error("Trial aborted after denied staged write");
                 self.frame(window, f"{label}-typed", edit, "unsaved changes")
                 window.click(60, 177)
                 self.frame(window, f"{label}-saved", edit, "saved locally")
-            window.close()
-            require(process.wait(timeout=30) == 0, "desktop did not exit cleanly")
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-        state = self.manage("status")
+        state = self.manage("status", app_id=app_id)
         require(not state["needs_confirmation"] and state["version"] == version,
                 "desktop did not confirm the selected release")
-        self.project.record("closed", version=version, highest=state["highest"], previous=state["previous"])
+        self.project.record("closed", app_id=app_id, version=version, highest=state["highest"],
+                            previous=state["previous"])
+
+    def concurrent(self):
+        # Both programs intentionally use storage.app with the same key and
+        # publisher. Only their independent installation identities differ.
+        name, info = self.build(4, app_id=JOURNAL)
+        with self.running(APP) as primary:
+            self.frame(primary, "parallel-primary", "release 3", "restored", SECOND)
+            result = self.cli(self.reader, "package", "install", "--package", self.publisher / name,
+                              "--public", "trusted.pub", "--data-dir", self.user)
+            require(result == info, "independent installation blocked or changed")
+            entries = self.cli(self.reader, "package", "list", "--data-dir", self.user)["applications"]
+            require({entry["id"] for entry in entries} == {APP, JOURNAL}, "incomplete live inventory")
+            self.expect_error("application busy")
+            self.manage("disable", reject=True)
+            self.manage("uninstall", "--level", "delete-app-data", reject=True)
+            self.window("parallel-journal", 4, edit=SEPARATE, app_id=JOURNAL)
+            self.window("parallel-journal-reopened", 4, SEPARATE, app_id=JOURNAL)
+            result = self.manage("uninstall", "--level", "delete-app-data", app_id=JOURNAL)
+            require(not result["sandbox_retained"], "cannot remove an idle sibling")
+            primary.command("windowactivate", "--sync", primary.wid)
+            self.frame(primary, "parallel-isolated", "release 3", "restored", SECOND)
+        self.project.record("parallel", primary=APP, removed=JOURNAL, signed_sha256=info["digest"])
 
     def exercise(self):
         self.initialize()
@@ -239,6 +280,7 @@ throw new Error("Trial aborted after denied staged write");
             self.install(3)
         self.window("updated", 3, FIRST, edit=SECOND)
         self.window("updated-reopened", 3, SECOND)
+        self.concurrent()
         state = self.manage("rollback")
         require(state["version"] == 1 and state["highest"] == 3, "rollback lost the version pin")
         self.window("rolled-back", 1, SECOND)
