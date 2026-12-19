@@ -5,10 +5,16 @@ on:
     paths:
       - 'benchmarks/**'
       - 'crates/cavetto-bench-core/**'
+      - 'tools/verify-web-abi.mjs'
+      - 'crates/cavetto-motion/**'
       - 'crates/cavetto-bench-runner/**'
       - 'crates/cavetto-bench-android/**'
       - 'crates/cavetto-bench-web/**'
       - 'platforms/mobile/cavetto-bench/**'
+      - 'crates/cavetto-rune-host-renderer/**'
+      - 'crates/cavetto-scene-mutation/**'
+      - 'tools/matrix_spec.json'
+      - 'Cargo.*'
       - 'platforms/web/bench-index.html'
       - 'tools/bench/**'
       - 'tools/build_bench.mjs'
@@ -22,11 +28,13 @@ on:
     paths:
       - 'benchmarks/**'
       - 'crates/cavetto-bench-core/**'
+      - 'tools/verify-web-abi.mjs'
+      - 'crates/cavetto-motion/**'
       - 'crates/cavetto-bench-runner/**'
       - 'crates/cavetto-bench-android/**'
       - 'crates/cavetto-bench-web/**'
       - 'crates/cavetto-scene-mutation/**'
-      - 'crates/cavetto-gpui-host-renderer/**'
+      - 'crates/cavetto-rune-host-renderer/**'
       - 'crates/cavetto-spidermonkey/**'
       - 'platforms/mobile/cavetto-bench/**'
       - 'platforms/web/bench-index.html'
@@ -91,14 +99,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth \
             imagemagick python3-pil curl
       - name: Build & run 4 Linux Release binaries + 4 Web WASM/JS packages
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
           node tools/build_bench.mjs --all
           python3 tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-js
@@ -147,7 +154,6 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           bench_venv="$RUNNER_TEMP/cavetto-macos-bench-venv"
           python3 -m venv "$bench_venv"
           "$bench_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
@@ -199,7 +205,6 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile base
           win_venv="$RUNNER_TEMP/cavetto-win-bench-venv"
           python3 -m venv "$win_venv"
           "$win_venv/Scripts/python.exe" -m pip install --disable-pip-version-check --quiet Pillow
@@ -255,7 +260,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libpulse0 libpcre2-16-0 curl unzip
           set +o pipefail; yes | sdkmanager --licenses; set -o pipefail
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
@@ -285,7 +290,6 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile android
           node tools/build_bench.mjs --all
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-bench results/perf-suite deliverables/android-perf-apks

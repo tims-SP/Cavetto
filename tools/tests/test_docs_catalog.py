@@ -149,7 +149,7 @@ class TestDocsCatalog(unittest.TestCase):
         cat = self._load_repo_catalog()
         for cmp_obj in cat["components"]:
             if cmp_obj["id"] == "CMP-PLATFORM-WEB":
-                cmp_obj["name"] = "Web/WASM Hermes & gpui_web Runner"
+                cmp_obj["name"] = "Web/WASM Hermes & rune_web Runner"
         with self.assertRaisesRegex(ValueError, "retired engine"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
@@ -300,14 +300,11 @@ class TestDocsCatalog(unittest.TestCase):
     def _copy_arch_fixture(self, tmp_root: Path) -> dict:
         import shutil
 
-        for rel in ("Cargo.toml", "docs/architecture-policy.json", "docs/ARCHITECTURE_MAP.zh-CN.md", "tools/upstream/gpui.toml"):
+        for rel in ("Cargo.toml", "docs/architecture-policy.json", "docs/ARCHITECTURE_MAP.zh-CN.md"):
             dst = tmp_root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / rel, dst)
-        for p in (REPO_ROOT / "tools").glob("patch_zed_*.py"):
-            dst = tmp_root / "tools" / p.name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, dst)
+        (tmp_root / "tools").mkdir()
         for pat in (
             "crates/*/Cargo.toml", "apps/*/Cargo.toml",
             "apps/*/package.json", "packages/*/package.json",
@@ -341,11 +338,11 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui = "0.1"')
+            self._insert_dep(manifest, 'rune = "0.1"')
             with self.assertRaisesRegex(ValueError, "architecture external dependency violation"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_rejects_unregistered_rust_gpui_app_ui(self):
+    def test_arch_policy_rejects_unregistered_rust_rune_app_ui(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
@@ -354,12 +351,12 @@ class TestDocsCatalog(unittest.TestCase):
             policy["retiring_ui"] = []
             for layer_cfg in policy["layers"].values():
                 layer_cfg["forbidden_external_deps"] = [
-                    dep for dep in layer_cfg["forbidden_external_deps"] if dep != "gpui*"
+                    dep for dep in layer_cfg["forbidden_external_deps"] if dep != "rune*"
                 ]
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui = "0.1"')
-            with self.assertRaisesRegex(ValueError, "new Rust/GPUI application UI is prohibited by I5"):
+            self._insert_dep(manifest, 'rune = "0.1"')
+            with self.assertRaisesRegex(ValueError, "new Rust/Rune application UI is prohibited by I5"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_stale_retiring_ui_entry(self):
@@ -404,17 +401,20 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             (tmp_root / "tools" / "patch_zed_extra.py").write_text("# forbidden\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "patch script set is frozen"):
+            with self.assertRaisesRegex(ValueError, "retired UI build path"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_rejects_modified_zed_patch_script(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            cat = self._copy_arch_fixture(tmp_root)
-            script = tmp_root / "tools" / "patch_zed_compositor.py"
-            script.write_text(script.read_text(encoding="utf-8") + "\n# expanded patch\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "content changed"):
-                docs_catalog.validate_architecture_policy(tmp_root, cat)
+    def test_arch_policy_rejects_retired_engine_even_under_an_alias(self):
+        for dep in ('ui = { package = "gpui_platform", version = "0.1" }',
+                    'ui = { path = "../../.zed-source/crates/ui" }',
+                    'ui = { git = "https://github.com/zed-industries/zed.git" }'):
+            with self.subTest(dep=dep), tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp)
+                cat = self._copy_arch_fixture(tmp_root)
+                manifest = tmp_root / "crates" / "cavetto-rune-host-renderer" / "Cargo.toml"
+                self._insert_dep(manifest, dep)
+                with self.assertRaisesRegex(ValueError, "retired UI dependency"):
+                    docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_stale_architecture_map(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -500,7 +500,7 @@ class TestDocsCatalog(unittest.TestCase):
             manifest.write_text(
                 manifest.read_text(encoding="utf-8")
                 + '\n[target.\'cfg(target_os = "android")\'.dependencies]\n'
-                + 'cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }\n',
+                + 'cavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }\n',
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, r"android-aarch64/default.*cavetto-core/Cargo.toml"):
@@ -510,11 +510,9 @@ class TestDocsCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            root = tmp_root / "Cargo.toml"
-            root.write_text(root.read_text(encoding="utf-8") + '\n[workspace.dependencies]\ngpui = "0.1"\n', encoding="utf-8")
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, "gpui = { workspace = true }")
-            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation: cavetto-foundation .* -> gpui"):
+            self._insert_dep(manifest, "rune = { workspace = true }")
+            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation: cavetto-foundation .* -> rune"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_workspace_dependency_without_root_entry(self):
@@ -522,7 +520,7 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, "gpui = { workspace = true }")
+            self._insert_dep(manifest, "undeclared_ui = { workspace = true }")
             with self.assertRaisesRegex(ValueError, "workspace=true but \\[workspace.dependencies\\] has no entry"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
@@ -531,12 +529,12 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui = { path = "../../.zed-source/crates/gpui", optional = true }')
+            self._insert_dep(manifest, 'rune = { version = "0.1", optional = true }')
             manifest.write_text(
-                manifest.read_text(encoding="utf-8") + '\n[features]\nleak = ["dep:gpui"]\n',
+                manifest.read_text(encoding="utf-8") + '\n[features]\nleak = ["dep:rune"]\n',
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, r"external dependency violation: cavetto-core .*?gpui \[normal \[linux-x86_64/all\]\]"):
+            with self.assertRaisesRegex(ValueError, r"external dependency violation: cavetto-core .*?rune \[normal \[linux-x86_64/all\]\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_build_dependency_layer_violation(self):
@@ -546,10 +544,10 @@ class TestDocsCatalog(unittest.TestCase):
             manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
             manifest.write_text(
                 manifest.read_text(encoding="utf-8")
-                + '\n[build-dependencies]\ncavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }\n',
+                + '\n[build-dependencies]\ncavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }\n',
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> cavetto-gpui-host-renderer \(L4-adapter\) \[build"):
+            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> cavetto-rune-host-renderer \(L4-adapter\) \[build"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_production_closure_reaching_devtools(self):
@@ -565,16 +563,16 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-mcp via cavetto-foundation-host -> cavetto-dev-mcp \[linux-x86_64\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_rejects_gpui_wildcard_external_dependency(self):
+    def test_arch_policy_rejects_rune_wildcard_external_dependency(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui_wgpu = "0.1"')
-            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> gpui_wgpu \[normal"):
+            self._insert_dep(manifest, 'rune_wgpu = "0.1"')
+            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> rune_wgpu \[normal"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def _add_policy_fixture_violation(self, tmp_root: Path, policy: dict, target: str = "gpui", violation_id: str = "EX-TEST", add_dep: bool = True) -> None:
+    def _add_policy_fixture_violation(self, tmp_root: Path, policy: dict, target: str = "rune", violation_id: str = "EX-TEST", add_dep: bool = True) -> None:
         if add_dep:
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
             self._insert_dep(manifest, f'{target} = "0.1"')
@@ -630,20 +628,21 @@ class TestDocsCatalog(unittest.TestCase):
                 policy = json.loads((REPO_ROOT / "docs" / "architecture-policy.json").read_text(encoding="utf-8"))
                 self._add_policy_fixture_violation(case_root, policy)
                 if "duplicate" in regex:
-                    self._add_policy_fixture_violation(case_root, policy, target="gpui", add_dep=False)
+                    self._add_policy_fixture_violation(case_root, policy, target="rune", add_dep=False)
                 mutate(policy)
                 (case_root / "docs" / "architecture-policy.json").write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
                 with self.subTest(regex=regex), self.assertRaisesRegex(ValueError, regex):
                     docs_catalog.validate_architecture_policy(case_root, cat)
 
-    def test_arch_policy_rejects_modified_gpui_manifest(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            cat = self._copy_arch_fixture(tmp_root)
-            manifest = tmp_root / "tools" / "upstream" / "gpui.toml"
-            manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "GPUI upstream manifest .* changed"):
-                docs_catalog.validate_architecture_policy(tmp_root, cat)
+    def test_arch_policy_requires_the_official_workspace_rune_pin(self):
+        for old, new in (("rev =", "tag ="), ("anomalyco/rune", "example/fork")):
+            with self.subTest(change=new), tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp)
+                cat = self._copy_arch_fixture(tmp_root)
+                manifest = tmp_root / "Cargo.toml"
+                manifest.write_text(manifest.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "workspace Rune must pin"):
+                    docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_undeclared_js_unit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -672,7 +671,7 @@ class TestDocsCatalog(unittest.TestCase):
             pkg = root / "pkg"
             pkg.mkdir(exist_ok=True)
             for suffix in (".js", ".d.ts", "_bg.wasm.d.ts"):
-                (pkg / f"cavetto_gpui_web_host{suffix}").touch()
+                (pkg / f"cavetto_rune_web_host{suffix}").touch()
             docs_catalog.validate_architecture_policy(root, catalog)
             (pkg / "loose.js").touch()
             with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: pkg/loose\.js"):
@@ -719,8 +718,8 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             target = tmp_root / "apps" / "solid" / "App.tsx"
-            target.write_text(target.read_text(encoding="utf-8") + '\nimport "gpui";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation \(JS\): @cavetto/app-solid \(app\) -> gpui"):
+            target.write_text(target.read_text(encoding="utf-8") + '\nimport "rune";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation \(JS\): @cavetto/app-solid \(app\) -> rune"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_js_import_cycle(self):

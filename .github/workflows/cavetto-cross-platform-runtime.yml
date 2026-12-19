@@ -18,12 +18,14 @@ on:
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
       - '!crates/cavetto-bench-*/**'
       - '!tools/docs_catalog.py'
-      - '!tools/architecture_check.py'
+      - 'docs/architecture-policy.json'
       - '!tools/node-compat/**'
       - '!tools/bench/**'
       - '!tools/build_bench.mjs'
       - '!tools/collect_perf_baseline.py'
       - '!tools/tests/**'
+      - 'tools/tests/test_rune_dependencies.py'
+      - 'tools/tests/test_docs_catalog.py'
       - '!**/*.md'
   push:
     branches: [main]
@@ -43,12 +45,14 @@ on:
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
       - '!crates/cavetto-bench-*/**'
       - '!tools/docs_catalog.py'
-      - '!tools/architecture_check.py'
+      - 'docs/architecture-policy.json'
       - '!tools/node-compat/**'
       - '!tools/bench/**'
       - '!tools/build_bench.mjs'
       - '!tools/collect_perf_baseline.py'
       - '!tools/tests/**'
+      - 'tools/tests/test_rune_dependencies.py'
+      - 'tools/tests/test_docs_catalog.py'
       - '!**/*.md'
   workflow_dispatch:
     inputs:
@@ -113,7 +117,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
             imagemagick python3-pil curl dbus-daemon libglib2.0-bin gnome-keyring
       - name: Build & verify SpiderMonkey WASI Worker + JS bundles + Rust/TS/Python contracts (Linux release)
@@ -127,17 +131,18 @@ jobs:
           npm run test:ts
           node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts --out results/standard-suite/ts-parity.json
           python3 tools/docs_catalog.py --check
-          python3 tools/prepare_gpui_source.py --fetch --profile android
+          python3 tools/verify_rune_dependencies.py
           python3 -m unittest discover -s tools/tests -v
-          cargo test --workspace
+          cargo test --locked --workspace
           bash tools/e2e/run-linux-credentials.sh
-          cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
-          cargo check -p cavetto-scene-mutation --target wasm32-unknown-unknown
-          cargo check -p cavetto-gpui-host-renderer --target wasm32-unknown-unknown
-          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
-          cargo build -p cavetto-dev-host --bin cavetto-web-bridge --release
-          cargo build -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
-          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
+          cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
+          cargo check --locked -p cavetto-scene-mutation --target wasm32-unknown-unknown
+          cargo check --locked -p cavetto-rune-host-renderer --target wasm32-unknown-unknown
+          cargo build --locked -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge --release
+          cargo build --locked -p cavetto-rune-web-host --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm
+          node tools/verify-web-abi.mjs --stage-fonts
           bash tools/build-core-web.sh
           test -s pkg/cavetto_spidermonkey.wasm
       - name: Verify Web Preview ABI parity (wasm exports vs browser runtime imports)
@@ -166,9 +171,7 @@ jobs:
           set -euo pipefail
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
           python3 tools/e2e/run-xvfb-e2e.py --all --tls --profile release --app-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev --out-dir results/standard-suite
-          if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
-            python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
-          fi
+          python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
           python3 tools/collect_standard_baseline.py \
             --suite-dir results/standard-suite \
             --ci-gate --expected-platforms linux,web \
@@ -228,12 +231,11 @@ jobs:
           node tools/build.mjs --all --profile=debug
           npm run test:protocol
           npm run test:ts
-          python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
-          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
-          cargo test --workspace
-          cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
-          cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
-          cargo check -p cavetto-gpui-host-renderer --target aarch64-apple-ios-sim
+          cargo build --locked -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo test --locked --workspace
+          cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
+          cargo check --locked -p cavetto-scene-mutation --target aarch64-apple-ios-sim
+          cargo check --locked -p cavetto-rune-host-renderer --target aarch64-apple-ios-sim
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
           ios_venv="$RUNNER_TEMP/cavetto-ios-venv"
@@ -287,10 +289,9 @@ jobs:
           node tools/build.mjs --all --profile=debug
           npm run test:protocol
           npm run test:ts
-          python3 tools/prepare_gpui_source.py --fetch --profile base
-          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
-          cargo test --workspace
-          cargo test -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
+          cargo build --locked -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo test --locked --workspace
+          cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
           python3 tools/package_interactive.py windows deliverables/interactive-windows-amd64
@@ -307,8 +308,8 @@ jobs:
           path: deliverables/interactive-windows-amd64/
           retention-days: 30
 
-  android-zed-v1-30-2-runtime:
-    name: gate2-android-kvm-avd-cavetto-gpui-android
+  android-rune-runtime:
+    name: gate2-android-kvm-avd-cavetto-rune-android
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -349,7 +350,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libpulse0 libpcre2-16-0 curl unzip
           set +o pipefail; yes | sdkmanager --licenses; set -o pipefail
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
@@ -380,8 +381,7 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           node tools/build.mjs --all --profile=debug
-          python3 tools/prepare_gpui_source.py --fetch --profile android
-          cargo build -p cavetto-dev-cli --release
+          cargo build --locked -p cavetto-dev-cli --release
           python3 tools/build_mobile_bundles.py --out-dir target/dev-sm-bundles --github-env
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
@@ -488,12 +488,12 @@ jobs:
       - linux-xvfb-and-web-chrome
       - macos-real-runtime
       - windows-real-runtime
-      - android-zed-v1-30-2-runtime
+      - android-rune-runtime
     if: >-
       needs.linux-xvfb-and-web-chrome.result == 'success' &&
       needs.macos-real-runtime.result == 'success' &&
       needs.windows-real-runtime.result == 'success' &&
-      needs.android-zed-v1-30-2-runtime.result == 'success'
+      needs.android-rune-runtime.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

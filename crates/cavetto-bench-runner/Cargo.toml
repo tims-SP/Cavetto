@@ -10,8 +10,8 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-NATIVE"
 role = "桌面与 iOS 独立 Release 基准可执行入口"
 
-specs = ["docs/specs/devtools-and-ci-runbook.md"]
-contracts = ["CTR-MATRIX-SPEC-V1", "CTR-BROWSER-BENCH-V1"]
+specs = ["docs/specs/devtools-and-ci-runbook.md", "docs/specs/rune-backend.md"]
+contracts = ["CTR-MATRIX-SPEC-V2", "CTR-BROWSER-BENCH-V2"]
 concepts = ["CON-BENCHMARK-MATRIX"]
 [features]
 default = []

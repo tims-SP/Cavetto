@@ -6,13 +6,13 @@
     {
       "id": "I1",
       "title": "应用与 Core 仅依赖自有契约",
-      "summary": "应用和 Core 只能依赖 Host/Scene 契约、SDK 与 Capability，不得直接引入 JS 引擎（mozjs）或 UI 后端（gpui*）类型。",
+      "summary": "应用和 Core 只能依赖 Host/Scene 契约、SDK 与 Capability，不得直接引入 JS 引擎（mozjs）或 UI 后端（rune*）类型。",
       "source": "AGENTS.md#项目方向"
     },
     {
       "id": "I2",
-      "title": "第三方引擎只走官方公开 API；GPUI 补丁集是唯一受控例外",
-      "summary": "除 GPUI UI 后端这一获批例外外，严禁修改、fork 或维护第三方引擎，禁止依赖私有 API 与引入侵入式补丁。GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 Zed GPUI v1.30.2 的受控下游补丁集，扩展须经显式架构评审并具备退出条件。",
+      "title": "第三方引擎只走官方公开 API",
+      "summary": "禁止修改、fork 或维护第三方引擎，禁止使用私有 API 或侵入式补丁。Rune 使用工作区固定的上游提交，按真实依赖图核验。",
       "source": "AGENTS.md#项目方向"
     },
     {
@@ -55,8 +55,9 @@
         "L1-primitives"
       ],
       "forbidden_external_deps": [
-        "gpui*",
-        "mozjs"
+        "rune*",
+        "mozjs",
+        "@anomalyco/rune*"
       ]
     },
     "L2-services": {
@@ -68,8 +69,9 @@
         "L2-services"
       ],
       "forbidden_external_deps": [
-        "gpui*",
-        "mozjs"
+        "rune*",
+        "mozjs",
+        "@anomalyco/rune*"
       ]
     },
     "L3-core": {
@@ -82,14 +84,15 @@
         "L3-core"
       ],
       "forbidden_external_deps": [
-        "gpui*",
-        "mozjs"
+        "rune*",
+        "mozjs",
+        "@anomalyco/rune*"
       ]
     },
     "L4-adapter": {
       "order": 4,
       "label": "L4 引擎与 UI 后端适配器（可替换）",
-      "description": "实现 L1–L3 契约的可替换实现边界（SpiderMonkey VM、GPUI Host Renderer、Android Backend）。适配器彼此独立。",
+      "description": "实现 L1–L3 契约的可替换实现边界（SpiderMonkey VM、Rune Host Renderer）。适配器彼此独立。",
       "allowed_internal_layers": [
         "L1-primitives",
         "L2-services",
@@ -108,8 +111,9 @@
         "L5-devtools"
       ],
       "forbidden_external_deps": [
-        "gpui*",
-        "mozjs"
+        "rune*",
+        "mozjs",
+        "@anomalyco/rune*"
       ]
     },
     "L6-prod-composition": {
@@ -164,36 +168,13 @@
         "L3-core"
       ],
       "forbidden_external_deps": [
-        "gpui*",
-        "mozjs"
+        "rune*",
+        "mozjs",
+        "@anomalyco/rune*"
       ]
     }
   },
   "known_violations": [],
-  "gpui_exception": {
-    "id": "EX-GPUI-UPSTREAM",
-    "scope": "仅限 L4-adapter 的 UI 后端适配器",
-    "upstream": "Zed GPUI v1.30.2",
-    "maintenance": "Cavetto 维护的固定下游补丁集",
-    "manifest": "tools/upstream/gpui.toml",
-    "manifest_sha256": "a2315697eace98063204a886e8dc8167f8acf99e03b2654fb4ad41c8b5af5464",
-    "allowed_patch_scripts": [
-      "tools/patch_zed_android.py",
-      "tools/patch_zed_apple_present.py",
-      "tools/patch_zed_compositor.py",
-      "tools/patch_zed_macos.py",
-      "tools/patch_zed_segmenter.py"
-    ],
-    "patch_script_sha256": {
-      "tools/patch_zed_android.py": "04c6fcfc259747aed514fcdda933802aeb04f09b74b932473e0638a6d75becbc",
-      "tools/patch_zed_apple_present.py": "9c1690d7f9bef8b131a54db56ccdf7ea93a5410e674b83f465b6466ea08d5fd1",
-      "tools/patch_zed_compositor.py": "10e901fbe76e29aad021615a9ca84a6ca5be35843429d6523949eba6ebc70132",
-      "tools/patch_zed_macos.py": "d13335c6e1f86092c8a9e00ddec26b17ef7bf0adac612b84c49f2a745c6db9ab",
-      "tools/patch_zed_segmenter.py": "b85b7b2c96c9f8fb53ede4238d320e8f81b52633b919df2792652daa9e448b55"
-    },
-    "review_rule": "任何补丁脚本内容或脚本集合的变更都必须同步更新本记录与哈希，并经显式架构评审；CI 阻止静默变更。",
-    "exit_criteria": "当上游公开能力或替代 UI 后端覆盖合成层、2D 变换与滤镜后，评估缩减或退出该例外。"
-  },
   "js_unit_dirs": [
     "apps/foundation",
     "apps/settings-redux",
@@ -209,15 +190,15 @@
   ],
   "js_scan_exempt": [
     {
-      "prefix": "pkg/cavetto_gpui_web_host.js",
+      "prefix": "pkg/cavetto_rune_web_host.js",
       "reason": "Web Preview 由 wasm-bindgen 生成的宿主绑定，随 WASM 接口校验"
     },
     {
-      "prefix": "pkg/cavetto_gpui_web_host.d.ts",
+      "prefix": "pkg/cavetto_rune_web_host.d.ts",
       "reason": "Web Preview 由 wasm-bindgen 生成的宿主绑定，随 WASM 接口校验"
     },
     {
-      "prefix": "pkg/cavetto_gpui_web_host_bg.wasm.d.ts",
+      "prefix": "pkg/cavetto_rune_web_host_bg.wasm.d.ts",
       "reason": "Web Preview 由 wasm-bindgen 生成的宿主绑定，随 WASM 接口校验"
     },
     {

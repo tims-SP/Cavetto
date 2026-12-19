@@ -74,8 +74,6 @@ export function nativePlan(argv) {
 async function main(argv) {
   const plan = nativePlan(argv);
   if (plan.buildProfile) run(process.execPath, ["tools/build.mjs", "--all", "--profile=" + plan.buildProfile]);
-  const python = process.platform === "win32" ? "python" : "python3";
-  run(python, ["tools/prepare_gpui_source.py", ...(!existsSync(".zed-source/.git") ? ["--fetch"] : []), "--profile", "android"]);
   const binaries = ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-dev-host"];
   if (plan.control) binaries.push("-p", "cavetto-dev-cli", "--bin", "cavetto-dev");
   run("cargo", binaries);

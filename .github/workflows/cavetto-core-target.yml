@@ -9,9 +9,6 @@ on:
       runner:
         required: true
         type: string
-      profile:
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -79,9 +76,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           xcodebuild -version > target/reports/xcode.txt
-          if [ "$TARGET_NAME" = macos ]; then
-            echo 'GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK=1' >> "$GITHUB_ENV"
-          else
+          if [ "$TARGET_NAME" = ios-simulator ]; then
             xcrun --sdk iphonesimulator --show-sdk-version >> target/reports/xcode.txt
           fi
       - name: Linux build and window dependencies
@@ -104,20 +99,19 @@ jobs:
           npm ci --no-audit --no-fund
           node tools/build.mjs --all
           node tools/build.mjs --all --profile=debug
-          python tools/prepare_gpui_source.py --fetch --profile "${{ inputs.profile }}"
           cargo build --locked -p cavetto-dev-cli
       - name: Desktop engine and installation tests
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: |
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
-          cargo test --locked -p cavetto-runtime -p cavetto-control -p cavetto-capability-gateway -p cavetto-gpui-host-renderer --lib
+          cargo test --locked -p cavetto-runtime -p cavetto-control -p cavetto-capability-gateway -p cavetto-rune-host-renderer --lib
           cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation-host --example library
           cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness --bin cavetto-web-bridge
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features devtools
           cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example debugger
           python crates/cavetto-spidermonkey/tests/debugger.py
-      - name: Desktop GPUI interaction and signed upgrade recovery
+      - name: Desktop Rune interaction and signed upgrade recovery
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: |
           python tools/e2e/run-foundation-cli.py --task --motion --signed --out target/reports/signed-native
@@ -145,18 +139,18 @@ jobs:
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
           export WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux"
           cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge
-          cargo build --locked -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
-          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
-          node tools/verify-web-abi.mjs
+          cargo build --locked -p cavetto-rune-web-host --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm
+          node tools/verify-web-abi.mjs --stage-fonts
           bash tools/build-core-web.sh
           bash tools/test-core-debugger.sh chromium firefox webkit
-      - name: Browser GPUI, storage and signed upgrade recovery
+      - name: Browser Rune, storage and signed upgrade recovery
         if: inputs.target == 'web'
         run: |
           failed=0
           export LIBGL_ALWAYS_SOFTWARE=1
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          # Headless Firefox still needs an X display for Mesa's WebGL backend.
+          # Use the same X display setup for physical browser input across engines.
           for browser in chromium firefox webkit; do
             echo "Checking $browser"
             xvfb-run -a python tools/e2e/run-foundation-cli.py --task --motion --signed --web-bridge target/debug/cavetto-web-bridge \

@@ -10,9 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-MOBILE"
 role = "Android 独立 Release 基准宿主入口"
 
-specs = ["docs/specs/devtools-and-ci-runbook.md"]
-contracts = ["CTR-MATRIX-SPEC-V1"]
-concepts = ["CON-BENCHMARK-MATRIX"]
+specs = ["docs/specs/devtools-and-ci-runbook.md", "docs/specs/rune-backend.md"]
+contracts = ["CTR-MATRIX-SPEC-V2"]
+concepts = ["CON-BENCHMARK-MATRIX", "CON-ANDROID-RUNE"]
 [lib]
 name = "cavetto_bench_android"
 crate-type = ["cdylib", "rlib"]
