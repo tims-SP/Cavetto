@@ -222,6 +222,9 @@ export class SpiderMonkeyWorker {
 
   async #handle(command, expires) {
     const {type, id, sourceUrl} = command;
+    if (Number.isFinite(command.expiresAt) && performance.now() >= command.expiresAt) {
+      throw Error("Worker command expired in the queue");
+    }
     const send = data => this.onmessage({data});
     let turn;
     let payloadData;

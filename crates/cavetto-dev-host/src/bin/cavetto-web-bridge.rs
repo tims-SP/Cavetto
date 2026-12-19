@@ -235,8 +235,13 @@ impl WebProxyHostDriver {
         Ok(revision)
     }
 
-    fn queue_and_wait(&self, cmd_type: &str, payload: Value, timeout: Duration) -> Result<Value, String> {
+    fn queue_and_wait(&self, cmd_type: &str, mut payload: Value, timeout: Duration) -> Result<Value, String> {
         let cmd_id = format!("cmd-{}", uuid::Uuid::new_v4());
+        if matches!(cmd_type, "host_input" | "dispatch_events") {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| "invalid host clock")?;
+            payload["dispatchUntilMs"] = json!((now + timeout).as_millis());
+        }
         {
             let (lock, cv) = &*self.shared;
             let mut g = lock.lock();
@@ -401,11 +406,12 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        let (scene, bounds, frame_before, rev_before) = {
+        let (scene, bounds, frame_before, rev_before, origin) = {
             let g = self.shared.0.lock();
-            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision())
+            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision(), g.input_origin(true)?)
         };
 
+        let mut geometry = Value::Null;
         let resolved_point: Option<[f32; 2]> = if let Some(ref tid) = req.target_id {
             let matches: Vec<u64> = scene
                 .nodes()
@@ -450,6 +456,7 @@ impl HostDriver for WebProxyHostDriver {
                 InputAnchor::BottomRight => (b.x + b.width - 1.0, b.y + b.height - 1.0),
             };
             let [ox, oy] = req.offset.unwrap_or([0.0, 0.0]);
+            geometry = json!({"node":nid, "bounds":b});
             Some([ax + ox, ay + oy])
         } else {
             req.point
@@ -465,6 +472,8 @@ impl HostDriver for WebProxyHostDriver {
                 "modifiers": req.modifiers,
                 "scrollDelta": req.scroll_delta,
                 "requestedTarget": req.target_id,
+                "origin": origin,
+                "geometry": geometry,
             }),
             Duration::from_secs(8),
         )?;
@@ -523,7 +532,7 @@ impl HostDriver for WebProxyHostDriver {
         action: &str,
         value: Option<&Value>,
     ) -> Result<HostInputOutcome, String> {
-        let (scene, frame_before, rev_before, seq, monotonic_ns) = {
+        let (scene, frame_before, rev_before, seq, monotonic_ns, origin) = {
             let mut g = self.shared.0.lock();
             g.host_input_seq += 1;
             let seq = g.host_input_seq;
@@ -533,6 +542,7 @@ impl HostDriver for WebProxyHostDriver {
                 g.scene.revision(),
                 seq,
                 g.started_at.elapsed().as_nanos() as u64,
+                g.input_origin(false)?,
             )
         };
 
@@ -611,7 +621,7 @@ impl HostDriver for WebProxyHostDriver {
 
         let _ = self.queue_and_wait(
             "dispatch_events",
-            json!({ "events": chain }),
+            json!({ "events": chain, "origin":origin }),
             Duration::from_secs(6),
         )?;
 

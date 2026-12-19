@@ -15,6 +15,28 @@ pub(super) struct Delivery {
 }
 
 impl SharedWebState {
+    /// A page reload or a VM replacement can reuse both a public id and
+    /// a scene revision. A queued command belongs to exactly one of each.
+    pub(super) fn input_origin(&self, require_paint: bool) -> Result<Value, String> {
+        if self.delivery.page.is_empty() || self.scene.root_id().is_none() || self.reload.is_some()
+        {
+            return Err("Web application is not ready for input".into());
+        }
+        if require_paint
+            && !self
+                .painted_scene
+                .as_ref()
+                .is_some_and(|scene| scene.same_snapshot(&self.scene))
+        {
+            return Err("Web layout is not current".into());
+        }
+        Ok(serde_json::json!({
+            "pageBootId":self.delivery.page,
+            "generation":self.generation,
+            "sceneRevision":self.scene.revision(),
+        }))
+    }
+
     pub(super) fn apply_telemetry(
         &mut self,
         parsed: &Value,
@@ -182,6 +204,7 @@ mod tests {
     #[test]
     fn deliveries_are_ordered_atomic_and_idempotent() {
         let mut state = SharedWebState::default();
+        assert!(state.input_origin(false).is_err());
         let mut packet = json!({
             "browserReports":{"pageBootId":"first"},
             "telemetrySeq":1,"resetScene":true,"frameSeq":4,"sceneRev":1,
@@ -189,6 +212,10 @@ mod tests {
         });
         assert_eq!(state.accept_scene(&packet), Ok(true));
         assert_eq!(state.accept_scene(&packet), Ok(false));
+        let origin = state.input_origin(false).unwrap();
+        assert!(state.input_origin(true).is_err());
+        state.painted_scene = Some(state.scene.clone());
+        assert_eq!(state.input_origin(true).unwrap(), origin);
         packet["telemetrySeq"] = 2.into();
         packet["resetScene"] = false.into();
         packet["batchOps"] = json!([[["create", 2, "element", "column", ""]], [["invalid"]]]);
@@ -214,5 +241,7 @@ mod tests {
         assert_eq!(state.accept_scene(&packet), Ok(true));
         assert_eq!(state.scene.node_count(), 1);
         assert_eq!(state.frame_seq, 5);
+        assert!(state.input_origin(true).is_err());
+        assert_ne!(state.input_origin(false).unwrap(), origin);
     }
 }

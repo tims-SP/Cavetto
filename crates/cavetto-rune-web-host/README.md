@@ -10,6 +10,7 @@
 - Rune 启动时可以用 CPU 绘制，在合适的 WebGPU 设备上交接。输入使用 `canvas[data-rune-canvas]`。CPU 绘制期间，上层画布仍然接收输入，像素来自下层 `canvas[data-rune-cpu]`。
 - 首次布局前由 Rune 加载 `pkg/` 中的 Inter Regular、Medium 和 SemiBold。字体缺失时可回退到内嵌子集，但构建和发行验收必须核对三个完整字体和许可。浏览器负责补充字体未覆盖的字符。
 - 只在 Rune 报告绘制后公开对应的节点布局和焦点。帧号、首次绘制和应用可交互时间分别记录。未观测到 GPU 呈现延迟时保持空值。
+- 截图使用 Rune 的 `Tx::capture_frame` 回读当前 CPU 或 WebGPU 的 RGBA 像素。浏览器只负责编码 PNG。Web 的 `capture.render` 只支持当前画布的尺寸和缩放比例。场景换代、读回失败或请求自定义尺寸时返回错误。
 - `src/motion.rs` 与实际渲染使用同一个 Motion 域。确定性时钟下，虚拟帧由调试命令推进。
 
 ## 非职责与边界

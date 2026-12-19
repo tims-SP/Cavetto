@@ -1,7 +1,7 @@
 //! One Rune application per page. The coordinator publishes immutable scenes
 //! without ever waiting for a Worker, frame, condition variable or channel.
 
-use cavetto_motion::{ClockMode, MotionDomain};
+use cavetto_motion::MotionDomain;
 use cavetto_rune_host_renderer::{frame_drawn, view, RuneView};
 use cavetto_scene_mutation::{
     contract::HostEvent,
@@ -21,7 +21,9 @@ extern "C" {
     #[wasm_bindgen(js_name = "__cavettoWebHostOnEvents")]
     fn js_on_host_events(events_json: &str, input: LocalInput);
     #[wasm_bindgen(js_name = "__cavettoWebHostOnFrame")]
-    fn js_on_frame_drawn(frame_seq: u64, revision: u64, animate: bool, visible: bool);
+    fn js_on_frame_drawn(frame_seq: u64, revision: u64, visible: bool);
+    #[wasm_bindgen(js_name = "__cavettoWebHostOnCapture")]
+    fn js_on_capture(id: u32, width: u32, height: u32, scale: f32, rgba: &[u8], error: &str);
 }
 
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
@@ -133,21 +135,32 @@ fn preview(state: &RuneView, cx: &mut Cx<RuneView>) -> El {
 }
 
 #[wasm_bindgen]
-pub fn cavetto_web_start(width: f32, height: f32) -> Result<(), JsValue> {
+pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(), JsValue> {
     if PAGE.with_borrow(Option::is_some) {
         return Err(JsValue::from_str("Web host is already running"));
     }
     if !width.is_finite() || width <= 0.0 || !height.is_finite() || height <= 0.0 {
         return Err(JsValue::from_str("Expected nonempty viewport dimensions"));
     }
-    let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
+    if generation == 0 || generation >= 1 << 53 {
+        return Err(JsValue::from_str("Invalid initial Web generation"));
+    }
+    let shared = Arc::new((
+        Mutex::new(UiHostState {
+            generation,
+            ..Default::default()
+        }),
+        Condvar::new(),
+    ));
     let state = RuneView::new(shared.clone(), Arc::new(BrowserInput));
     let motion = state.motion();
     let frames = shared.clone();
-    let animation = motion.clone();
     let effects = Rc::new(Cell::new([0; 3]));
     let painted = effects.clone();
-    let app = AppSpec::without_init("Cavetto Web Preview", (width, height), preview)
+    let mut spec = AppSpec::without_init("Cavetto Web Preview", (width, height), preview);
+    spec.setup = Some(RuneView::setup);
+    spec.poll = Some(|state, _, tx| state.poll(tx));
+    let app = spec
         .with_state(state)
         // Keep the first application layout and hit geometry on the same
         // font faces as subsequent frames. Rune awaits these during startup.
@@ -170,12 +183,8 @@ pub fn cavetto_web_start(width: f32, height: f32) -> Result<(), JsValue> {
                 )
             };
             painted.set(runtime.state.drawn_effects());
-            let animate = {
-                let domain = animation.lock();
-                domain.clock.mode != ClockMode::DeterministicTest && domain.needs_frame()
-            };
             // The callback may request a snapshot, so release all locks first.
-            js_on_frame_drawn(frame, revision, animate, visible);
+            js_on_frame_drawn(frame, revision, visible);
         });
     PAGE.replace(Some(Rc::new(Page {
         app: app.handle(),
@@ -191,16 +200,47 @@ pub fn cavetto_web_start(width: f32, height: f32) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Request the live render target through Rune. A canvas may have handed
+/// over to WebGPU, or its last texture may already be discarded by the UA.
+/// The callback runs on a later turn. Never block the browser UI thread.
 #[wasm_bindgen]
-pub fn cavetto_web_animation_frame(capture: bool) -> Result<(), JsValue> {
+pub fn cavetto_web_capture_frame(id: u32) -> Result<(), JsValue> {
     let runtime = page()?;
-    let live = {
-        let domain = runtime.motion.lock();
-        domain.clock.mode != ClockMode::DeterministicTest && domain.needs_frame()
+    let shared = runtime.shared.clone();
+    let (generation, scene) = {
+        let host = shared.0.lock();
+        if host.painted_bounds.is_empty()
+            || host.painted_generation != host.generation
+            || !host
+                .painted_scene
+                .as_ref()
+                .is_some_and(|paint| paint.same_snapshot(&host.scene))
+        {
+            return Err(JsValue::from_str("No current Rune frame"));
+        }
+        (host.generation, host.scene.clone())
     };
-    if live || capture {
-        runtime.refresh(true);
-    }
+    runtime.app.update_if(move |_, tx| {
+        tx.capture_frame(move |_: &mut RuneView, result, _| {
+            let valid = {
+                let host = shared.0.lock();
+                host.generation == generation && scene.same_snapshot(&host.scene)
+            };
+            if !valid {
+                js_on_capture(id, 0, 0, 0., &[], "The captured scene has retired");
+                return;
+            }
+            match result {
+                Ok(frame) => {
+                    js_on_capture(id, frame.width, frame.height, frame.scale, &frame.rgba, "")
+                }
+                Err(reason) => {
+                    js_on_capture(id, 0, 0, 0., &[], &format!("Frame readback: {reason:?}"))
+                }
+            };
+        });
+        false
+    });
     Ok(())
 }
 
@@ -301,6 +341,7 @@ pub fn cavetto_web_snapshot() -> Result<String, JsValue> {
     Ok(json!({
         "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
         "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
+        "generation":host.generation,
         "boundsByNode":bounds, "gcp":gcp, "motion":motion,
         "sceneSnapshot":scene.snapshot().unwrap_or(Value::Null),
     })
@@ -321,7 +362,9 @@ pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
     let frame = host.frame_seq;
     let [content, backdrop, group] = runtime.effects.get();
     Ok(
-        json!({"ok":true,"backend":"rune","frameSeq":frame,"memory":memory,
+        json!({"ok":true,"backend":"rune","drawn_frames":frame,"memory":memory,
+              "generation":host.painted_generation,"revision":host.painted_scene_rev,
+              "visible_scene_nodes":host.painted_bounds.len(),
               "drawn_content_blur_nodes":content,
               "drawn_backdrop_blur_nodes":backdrop,
               "drawn_group_opacity_nodes":group,

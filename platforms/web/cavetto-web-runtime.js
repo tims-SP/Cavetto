@@ -1,6 +1,7 @@
 import { prepareEngine, previewRequest, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import initWasm, {
   cavetto_web_start,
+  cavetto_web_capture_frame,
   cavetto_web_validate_batches,
   cavetto_web_commit_batch,
   cavetto_web_reset_scene,
@@ -15,13 +16,12 @@ import initWasm, {
   cavetto_web_motion_evaluate,
   cavetto_web_motion_replay_trajectory,
   cavetto_web_render_stats,
-  cavetto_web_animation_frame,
 } from "/pkg/cavetto_rune_web_host.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// While Rune renders on the CPU, the upper, transparent canvas still receives
-// the input. Only the CPU underlay has the pixels. WebGPU takes over in place.
+// While Rune renders on the CPU, its upper, transparent canvas receives
+// input. The CPU underlay disappears when WebGPU takes over.
 const inputCanvas = () => document.querySelector("canvas[data-rune-canvas]");
 const cpuCanvas = () => document.querySelector("canvas[data-rune-cpu]");
 function activeRenderer() {
@@ -996,62 +996,64 @@ function initPreviewHud() {
   });
 }
 
-let captureNextFrame = null;
-let animationPending = false;
+let captureSequence = 0;
+let capturePending = null;
 
-function readCanvasPng() {
-  const canvas = cpuCanvas() || inputCanvas();
-  if (!canvas?.width || !canvas?.height || !latestPaintedRev) return null;
-  // A browser may discard the last GPU texture after presentation. Reject a
-  // cleared buffer and try within a real draw callback before giving up.
-  const copy = document.createElement("canvas");
-  copy.width = canvas.width;
-  copy.height = canvas.height;
-  const ctx = copy.getContext("2d", {willReadFrequently:true});
-  if (!ctx) return null;
-  ctx.drawImage(canvas, 0, 0);
-  const pixels = ctx.getImageData(0, 0, copy.width, copy.height).data;
-  if (!new Uint32Array(pixels.buffer).some(v => v !== 0 && v !== 0xff000000)) return null;
-  const url = copy.toDataURL("image/png");
-  const prefix = "data:image/png;base64,";
-  return url.startsWith(prefix) ? url.slice(prefix.length) : null;
+// Rune returns the real CPU or WebGPU frame. The borrowed WASM slice only
+// survives this callback. Copy it once and encode after Rune regains control.
+window.__cavettoWebHostOnCapture = function (id, width, height, scale, rgba, error) {
+  const current = capturePending;
+  if (!current || current.id !== id) return;
+  try {
+    if (error) throw Error(error);
+    if (!width || !height || width * height > 16_777_216 || rgba.length !== width * height * 4 ||
+        !Number.isFinite(scale) || scale <= 0) throw Error("Invalid or excessive Rune capture size");
+    const options = current.options;
+    if ((options.width != null && Math.round(options.width * scale) !== width) ||
+        (options.height != null && Math.round(options.height * scale) !== height) ||
+        (options.scaleFactor != null && Math.abs(options.scaleFactor - scale) > 1e-5)) {
+      throw Error("UNSUPPORTED_CAPABILITY: Web capture reads the live canvas at its current size and scale");
+    }
+    current.resolve(new ImageData(new Uint8ClampedArray(rgba), width, height));
+  } catch (cause) {
+    current.reject(cause);
+  }
+};
+
+async function captureCanvasPngBase64(options = {}) {
+  if (capturePending) throw Error("A frame capture is already in progress");
+  const canvas = inputCanvas();
+  if (!canvas?.width || !canvas?.height || canvas.width * canvas.height > 16_777_216) {
+    throw Error("Missing or excessive Rune canvas size");
+  }
+  const id = captureSequence = (captureSequence + 1) >>> 0;
+  let timeout;
+  try {
+    const pixels = await new Promise((resolve, reject) => {
+      capturePending = {id, options, resolve, reject};
+      timeout = setTimeout(() => reject(Error("Timed out reading the Rune frame")), 3800);
+      cavetto_web_capture_frame(id);
+    });
+    const copy = document.createElement("canvas");
+    copy.width = pixels.width;
+    copy.height = pixels.height;
+    const ctx = copy.getContext("2d");
+    if (!ctx) throw Error("PNG encoding is unavailable");
+    ctx.putImageData(pixels, 0, 0);
+    const url = copy.toDataURL("image/png");
+    const prefix = "data:image/png;base64,";
+    if (!url.startsWith(prefix)) throw Error("PNG encoding failed");
+    if (url.length >= 31 * 1024 * 1024) throw Error("PNG exceeds the Preview bridge size limit");
+    return url.slice(prefix.length);
+  } finally {
+    clearTimeout(timeout);
+    capturePending = null;
+  }
 }
 
-async function captureCanvasPngBase64() {
-  if (captureNextFrame) throw Error("CanvasCaptureBusy: pending frame");
-  const current = readCanvasPng();
-  if (current) return current;
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      captureNextFrame = null;
-      reject(Error("CanvasCaptureUnsupported: browser did not expose readable Rune pixels"));
-    }, 1800);
-    captureNextFrame = () => {
-      try {
-        const image = readCanvasPng();
-        if (!image) return;
-        resolve(image);
-      } catch (e) {
-        reject(e);
-      }
-      clearTimeout(timeout);
-      captureNextFrame = null;
-    };
-    cavetto_web_animation_frame(true);
-  });
-}
-
-window.__cavettoWebHostOnFrame = function (frameSeq, rev, animate, visible) {
+window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
-  captureNextFrame?.();
-  if (animate && !animationPending) {
-    animationPending = true;
-    requestAnimationFrame(() => {
-      animationPending = false;
-      cavetto_web_animation_frame(false);
-    });
-  }
   // Cold-start frame timing: performance.now() is measured from navigationStart,
   // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
   if (latestBrowserReports.firstFrameMs == null && visible && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
@@ -1078,7 +1080,7 @@ function callWorker(type, payload = {}, timeoutMs = 10000) {
       reject(new Error(`Timed out waiting for Runtime Worker '${type}'`));
     }, timeoutMs);
     workerWaiters.set(id, { resolve, reject, timer });
-    runtimeWorker.postMessage({ type, id, ...payload });
+    runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
   });
 }
 
@@ -1370,6 +1372,37 @@ async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs 
   throw Error("Timed out waiting for Rune to paint revision " + minRev);
 }
 
+// Check once before generating DOM events and again on the serialized VM
+// turn. A page, VM or layout can change while a command is waiting.
+function checkedInputScene(payload, geometry = false) {
+  const snapshot = JSON.parse(cavetto_web_snapshot());
+  const {origin, dispatchUntilMs} = payload;
+  if (!Number.isFinite(dispatchUntilMs) || dispatchUntilMs <= Date.now() ||
+      origin?.pageBootId !== latestBrowserReports.pageBootId ||
+      origin.generation !== snapshot.generation ||
+      origin.sceneRevision !== snapshot.sceneRevision) {
+    throw Error("Stale Web input command");
+  }
+  if (geometry && payload.geometry) {
+    const {node, bounds} = payload.geometry;
+    const current = snapshot.boundsByNode?.[node];
+    if (!current || ["x", "y", "width", "height"].some(key => current[key] !== bounds[key])) {
+      throw Error("Stale Web input geometry");
+    }
+  }
+  return snapshot;
+}
+
+function dispatchControlEvents(payload, events) {
+  return callWorker("dispatch_events", {
+    events,
+    resolveInput() {
+      checkedInputScene(payload);
+      return events;
+    },
+  }, 10000);
+}
+
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
   let committed = false;
@@ -1377,14 +1410,8 @@ async function handleBridgeCommand(cmd) {
     let data = {};
     if (cmd_type === "host_input") {
       const preInputFrame = latestFrameSeq;
-      let preInputRev = 0;
-      try {
-        preInputRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
-      } catch (_e) {}
-      if (latestPaintedRev < preInputRev) {
-        await waitForPaintedFrame(preInputFrame, true, 1500, preInputRev);
-        if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
-      }
+      const preInputRev = checkedInputScene(payload, true).sceneRevision;
+      if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
       const canvas = inputCanvas();
       if (!canvas) {
         throw new Error("HostInputUnavailable: no <canvas> present");
@@ -1514,7 +1541,7 @@ async function handleBridgeCommand(cmd) {
       }
 
       if (cap.events.length) {
-        cap.promises.push(callWorker("dispatch_events", {events: cap.events}, 10000));
+        cap.promises.push(dispatchControlEvents(payload, cap.events));
       }
       if (cap.promises.length > 0) {
         inFlightDispatchCmdId = cmd_id;
@@ -1547,14 +1574,11 @@ async function handleBridgeCommand(cmd) {
       };
     } else if (cmd_type === "dispatch_events") {
       const preDispatchFrame = latestFrameSeq;
-      let preDispatchRev = 0;
-      try {
-        preDispatchRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
-      } catch (_e) {}
+      const preDispatchRev = checkedInputScene(payload).sceneRevision;
       const evs = payload?.events || [];
       inFlightDispatchCmdId = cmd_id;
       try {
-        await callWorker("dispatch_events", { events: evs }, 10000);
+        await dispatchControlEvents(payload, evs);
       } finally {
         if (inFlightDispatchCmdId === cmd_id) {
           inFlightDispatchCmdId = null;
@@ -1656,7 +1680,7 @@ async function handleBridgeCommand(cmd) {
         paused: pausedSnap,
       };
     } else if (cmd_type === "capture_canvas") {
-      const pngBase64 = await captureCanvasPngBase64();
+      const pngBase64 = await captureCanvasPngBase64(payload);
       data = { pngBase64, frameSeq: latestFrameSeq };
     } else if (cmd_type === "run_gateway_suite") {
       data = await runGatewayAndCapabilityChecks(payload || {});
@@ -1865,7 +1889,7 @@ async function main() {
     showHostErrorBanner(message);
     flushTelemetrySoon();
   });
-  cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
+  cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 
   latestBrowserReports.db5Probe = await probeDb5Storage();
   initPreviewHud();
