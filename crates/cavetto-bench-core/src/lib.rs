@@ -9,7 +9,6 @@ use cavetto_scene_mutation::contract::{EventPhase, HostEvent};
 use cavetto_scene_mutation::ui_backend::{
     publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec,
 };
-use cavetto_scene_mutation::Scene;
 use cavetto_spidermonkey::{Bundle, Runtime};
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
@@ -828,6 +827,7 @@ pub fn start_bench_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cavetto_scene_mutation::Scene;
 
     #[test]
     fn measurement_requires_the_matching_publication_and_paint() {

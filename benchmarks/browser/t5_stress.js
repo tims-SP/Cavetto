@@ -1,6 +1,6 @@
 /**
  * T5.1 - T5.8 Extreme & Limit Stress Primitives.
- * Runs identically in Browser-Native JS, Hermes WASM + HBC v99, and Native Hermes.
+ * Uses the runtime supplied by the runner, without inferring a VM from the workload.
  * Enforces zero silent drops (committed + rejected + cancelled == submitted) and
  * tests overload recovery without page reload or process restart.
  */

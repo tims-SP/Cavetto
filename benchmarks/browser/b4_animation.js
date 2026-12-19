@@ -223,7 +223,7 @@ globalThis.__cavettoB4Run = function (opts = {}) {
         const resJson = JSON.stringify({
           proof: typeof globalThis.cavettoVmProof === "function"
             ? globalThis.cavettoVmProof()
-            : { engine: "native-js", inHermesRuntime: false },
+            : { engine: "native-js" },
           frames_executed: frameIdx,
           total_mutation_ops: totalBatches,
           cancelled_midflight: cancelledCount,
