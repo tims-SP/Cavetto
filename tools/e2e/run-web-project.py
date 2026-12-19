@@ -69,7 +69,7 @@ class Project(NotesProject):
         for key in ("token", "credential", "password", "projectTicket"):
             require(key.lower() not in raw.lower(), "secret exposed in descriptor")
         rejected = {}
-        for name in ("bridge/source", "bridge/poll", "bridge/project/storage", "bridge/reload",
+        for name in ("bridge/source", "bridge/poll", "bridge/preview-inspector", "bridge/project/storage", "bridge/reload",
                      "bridge/queue-cmd", "cavetto.json", "dist/app.debug.js"):
             post = name in ("bridge/project/storage", "bridge/reload", "bridge/queue-cmd")
             request = Request(self.url + name, data=b"{}" if post else None,
@@ -259,6 +259,11 @@ class Project(NotesProject):
             # Direct framework invocation is separate from keyboard input.
             # Each edit must advance this field's input epoch exactly once.
             lease = self.control("acquire", "--ttl-secs", "60")
+            denied = self.control("--lease-epoch", str(lease["lease_epoch"]), "invoke", "note-status",
+                                  "--action", "click", rejected=True)
+            require("NO_LISTENER" in str(denied), f"unexpected rejection for an unbound label: {denied}")
+            self.status("No saved note")
+            self.record("unbound-label-rejected")
             for value in ("First direct edit", "Second direct edit"):
                 reply = self.control("--lease-epoch", str(lease["lease_epoch"]), "invoke", "note-input",
                                      "--action", "input", "--value", value)
