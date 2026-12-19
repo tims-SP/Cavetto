@@ -4,7 +4,12 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::Path;
+mod discovery;
+pub use discovery::{
+    default_ready_dir, discover_ready_targets, is_local_endpoint, load_ready_file,
+    local_credential, runtime_dir, write_private_record, write_ready_descriptor,
+    ControlPublication,
+};
 
 /// Authenticated RPC and MCP routes relative to the same target.
 pub const RPC_PATH: &str = "/runtime/v1/rpc";
@@ -169,17 +174,6 @@ impl RuntimeReadyDescriptor {
     }
 }
 
-pub fn default_ready_dir() -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return std::path::PathBuf::from(dir)
-                .join("cavetto")
-                .join("targets");
-        }
-    }
-    std::env::temp_dir().join("cavetto-targets")
-}
-
 pub fn is_pid_alive(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -189,36 +183,6 @@ pub fn is_pid_alive(pid: u32) -> bool {
     {
         pid > 0
     }
-}
-
-/// Read one local descriptor, excluding exited targets and unrelated data.
-pub fn load_ready_file(path: &Path) -> Option<RuntimeReadyDescriptor> {
-    let raw = std::fs::read(path).ok()?;
-    let desc: RuntimeReadyDescriptor = serde_json::from_slice(&raw).ok()?;
-    (desc.schema == "cavetto-runtime-ready/v1" && is_pid_alive(desc.pid)).then_some(desc)
-}
-
-/// List targets newest first. Only an explicit prune removes stale registry files.
-pub fn discover_ready_targets(dir: &Path, prune: bool) -> Vec<RuntimeReadyDescriptor> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Some(desc) = load_ready_file(&path) {
-            out.push(desc);
-        } else if prune && entry.file_name().to_string_lossy().starts_with("target-") {
-            if let Err(error) = std::fs::remove_file(&path) {
-                eprintln!("cannot prune {}: {error}", path.display());
-            }
-        }
-    }
-    out.sort_by(|a, b| b.written_at_utc.cmp(&a.written_at_utc));
-    out
 }
 
 #[cfg(test)]

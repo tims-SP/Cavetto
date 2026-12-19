@@ -217,26 +217,8 @@ pub fn write_ready_descriptor(
     desc: &RuntimeReadyDescriptor,
     explicit_ready_file: Option<&std::path::Path>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
-    let payload = serde_json::to_string_pretty(&desc.connection_info()).map_err(|e| e.to_string())?;
-    let mut written = Vec::new();
-
-    let dir = default_ready_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create ready dir {}: {e}", dir.display()))?;
-    let reg_path = dir.join(format!("target-{}.json", desc.pid));
-    std::fs::write(&reg_path, &payload).map_err(|e| format!("write {}: {e}", reg_path.display()))?;
-    written.push(reg_path);
-
-    if let Some(path) = explicit_ready_file {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("create ready parent {}: {e}", parent.display()))?;
-            }
-        }
-        std::fs::write(path, &payload).map_err(|e| format!("write {}: {e}", path.display()))?;
-        written.push(path.to_path_buf());
-    }
-    Ok(written)
+    cavetto_control::write_ready_descriptor(desc, explicit_ready_file)
+        .map_err(|error| format!("cannot publish ready descriptor: {error}"))
 }
 
 /// Retain the Runtime discovery API for existing in-process consumers.
