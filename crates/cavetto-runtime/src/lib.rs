@@ -520,17 +520,34 @@ impl CavettoRuntime {
         Ok((new, self.test_control.clear_hooks(ctx)))
     }
 
-    fn sync_source_ownership(&self, code_revision: &str) {
-        if let Ok(raw) = self.host.eval_source_in_scene(
+    fn sync_source_ownership(
+        &self,
+        revision: &str,
+        snapshot: &CoherentHostSnapshot,
+    ) -> Result<(), (&'static str, String, bool)> {
+        let scene = &snapshot.rendered_scene;
+        if !self.sources.needs_ownership(revision, scene) {
+            return Ok(());
+        }
+        if !scene.same_snapshot(&snapshot.logical_scene) {
+            return Err(("STALE_SCENE", "the current component tree has not been painted".into(), true));
+        }
+        if self.debugger.has_active_pause() {
+            return Err(("DEBUG_BUSY", "resume the target to refresh component ownership".into(), true));
+        }
+        // One query per changed scene. No JS call while the registry is
+        // locked, and no mixing ownership data with a later UI revision.
+        let raw = self.host.eval_source_in_scene(
             "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
             "cavetto://read-ownership.js",
-        ) {
-            if let Ok(entries) = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw) {
-                if !entries.is_empty() {
-                    self.sources.sync_ownership(code_revision, entries);
-                }
-            }
+        ).map_err(|e| ("SOURCE_OWNERSHIP_UNAVAILABLE", e, true))?;
+        if !self.host.snapshot_scene().same_snapshot(scene) {
+            return Err(("STALE_SCENE", "component tree changed during source lookup".into(), true));
         }
+        let entries = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw)
+            .map_err(|e| ("SOURCE_OWNERSHIP_INVALID", e.to_string(), false))?;
+        self.sources.sync_observed(revision, scene, entries);
+        Ok(())
     }
 
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
@@ -3558,20 +3575,16 @@ impl CavettoRuntime {
                     .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
                 if let Some(entries) = ownership {
                     self.sources.sync_ownership(code_rev, entries);
-                } else {
-                    self.sync_source_ownership(code_rev);
                 }
-                Ok(("loaded sourcemap and component ownership".into(), summary, vec![]))
+                Ok(("loaded sourcemap".into(), summary, vec![]))
             }
             "source.lookup" => {
                 // Browser mounts can finish asynchronously. Resolve ownership
                 // only once a map is active and the scene can be observed.
                 let _code_change = self.code_change.lock();
                 let active_rev = self.update_manager.active_code_revision();
-                if self.sources.needs_ownership(&active_rev) {
-                    self.sync_source_ownership(&active_rev);
-                }
                 let snap = self.host.coherent_observation();
+                self.sync_source_ownership(&active_rev, &snap)?;
                 if let Some(node_id) = p.get("nodeId").and_then(Value::as_u64) {
                     let res = self.sources.lookup_by_node(
                         &active_rev,
@@ -5548,6 +5561,7 @@ mod tests {
 
     struct MockHost {
         scene: Mutex<Scene>,
+        ownership: Mutex<std::collections::VecDeque<Value>>,
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
         supports_debug: bool,
@@ -5579,6 +5593,7 @@ mod tests {
                 .unwrap();
             Self {
                 scene: Mutex::new(scene),
+                ownership: Mutex::default(),
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
                 supports_debug,
@@ -5782,7 +5797,11 @@ mod tests {
         fn hmr_supported(&self) -> bool {
             true
         }
-        fn eval_source_in_scene(&self, source: &str, _source_url: &str) -> Result<String, String> {
+        fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
+            if source_url == "cavetto://read-ownership.js" {
+                assert!(source.contains("__cavettoReadDevOwnership"));
+                return Ok(self.ownership.lock().pop_front().expect("unexpected ownership query").to_string());
+            }
             if source.contains("SYNTAX_ERROR") {
                 return Ok(json!({ "ok": false, "error": "SyntaxError in HMR module" }).to_string());
             }
@@ -5911,6 +5930,60 @@ mod tests {
         ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
             Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
         }
+    }
+
+    #[test]
+    fn source_lookup_refreshes_mounted_owners_per_snapshot_and_honors_manual_override() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "source-probe".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let map = json!({"version":3, "sources":["App.tsx"], "mappings":"AAAA"}).to_string();
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        assert_eq!(call("debug.sourcemap.load", json!({"mapJson":map}))["ok"], true);
+        let owner = |name: &str, node: u64| json!([{
+            "component_name":name, "instance_id":name, "node_ids":[node], "generated_line":1
+        }]);
+        let lookup = |id: &str| {
+            let result = call("source.lookup", json!({"id":id}));
+            assert_eq!(result["ok"], true, "{result}");
+            result["data"]["matches"][0]["components"].clone()
+        };
+        host.ownership.lock().push_back(owner("Initial", 2));
+        assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
+        assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
+        let before = host.snapshot_scene();
+        host.scene.lock().apply_batch(&[
+            json!(["create", 6, "element", "button", ""]),
+            json!(["attr", 6, "id", "option"]),
+            json!(["insert", 1, 6, null]),
+        ]).unwrap();
+        host.ownership.lock().push_back(owner("SelectOption", 6));
+        assert_eq!(lookup("option")[0]["component_name"], "SelectOption");
+        let reverse = call("source.lookup", json!({"file":"App.tsx"}));
+        assert_eq!(reverse["data"]["sceneNodes"][0]["publicId"], "option");
+        // Another branch of the same producer can share the revision number.
+        let mut alternate = before;
+        alternate.apply_batch(&[json!(["attr",2,"label","Changed"])]).unwrap();
+        assert!(alternate.same_producer(&host.snapshot_scene()));
+        assert_eq!(alternate.revision(), host.snapshot_scene().revision());
+        *host.scene.lock() = alternate;
+        host.ownership.lock().push_back(json!([]));
+        assert_eq!(lookup("save-btn"), json!([]));
+        assert_eq!(lookup("save-btn"), json!([]));
+        let reverse = call("source.lookup", json!({"file":"App.tsx"}));
+        assert_eq!(reverse["data"]["instances"], json!([]));
+        // An explicit caller-supplied table stays authoritative across edits.
+        let supplied = call("debug.sourcemap.load", json!({"mapJson":map, "ownership":owner("Manual",2)}));
+        assert_eq!(supplied["ok"], true, "{supplied}");
+        *host.scene.lock() = MockHost::new(true).snapshot_scene();
+        assert_eq!(lookup("save-btn")[0]["component_name"], "Manual");
+        assert!(host.ownership.lock().is_empty());
     }
 
     fn make_runtime(supports_debug: bool) -> (TempDir, Arc<CavettoRuntime>) {

@@ -301,7 +301,15 @@ struct RegistryInner {
     sourcemap: Option<ParsedSourceMap>,
     components: Vec<ComponentOwnershipEntry>,
     index: OwnershipIndex,
-    ownership_revision: Option<String>,
+    ownership: Option<OwnershipBinding>,
+}
+
+// Explicit mappings belong to the caller until the map changes. Maps read
+// from a live VM describe exactly one immutable Scene, even within a single
+// code revision. Scene::clone shares the data without copying its nodes.
+enum OwnershipBinding {
+    Supplied(String),
+    Observed(Scene),
 }
 
 // Component IDs are local to one VM generation. Build the links once, from
@@ -407,14 +415,26 @@ fn mounted_nodes(scene: &Scene) -> BTreeSet<u64> {
 }
 
 impl RegistryInner {
-    fn stale(&self, revision: &str) -> bool {
+    fn stale(&self, revision: &str, scene: &Scene) -> bool {
         self.sourcemap
             .as_ref()
             .is_some_and(|sm| sm.code_revision != revision)
-            || self
-                .ownership_revision
-                .as_deref()
-                .is_some_and(|r| r != revision)
+            || match &self.ownership {
+                Some(OwnershipBinding::Supplied(r)) => r != revision,
+                Some(OwnershipBinding::Observed(previous)) => !previous.same_snapshot(scene),
+                None => false,
+            }
+    }
+
+    fn needs_ownership(&self, revision: &str, scene: &Scene) -> bool {
+        self.sourcemap
+            .as_ref()
+            .is_some_and(|map| map.code_revision == revision)
+            && match &self.ownership {
+                None => true,
+                Some(OwnershipBinding::Supplied(_)) => false,
+                Some(OwnershipBinding::Observed(previous)) => !previous.same_snapshot(scene),
+            }
     }
 
     // A wrapper can create no nodes of its own. An entry whose nodes all
@@ -459,7 +479,7 @@ impl SourceLookupRegistry {
                 sourcemap: None,
                 components: Vec::new(),
                 index: OwnershipIndex::default(),
-                ownership_revision: None,
+                ownership: None,
             }),
         }
     }
@@ -494,25 +514,45 @@ impl SourceLookupRegistry {
         g.sourcemap = map;
         g.components.clear();
         g.index = OwnershipIndex::default();
-        g.ownership_revision = None;
+        g.ownership = None;
     }
 
-    pub(crate) fn needs_ownership(&self, revision: &str) -> bool {
-        let g = self.inner.lock();
-        g.sourcemap
-            .as_ref()
-            .is_some_and(|map| map.code_revision == revision)
-            && g.ownership_revision.is_none()
+    pub(crate) fn needs_ownership(&self, revision: &str, scene: &Scene) -> bool {
+        self.inner.lock().needs_ownership(revision, scene)
     }
 
-    pub fn sync_ownership(&self, code_revision: &str, entries: Vec<ComponentOwnershipEntry>) {
+    pub fn sync_ownership(&self, revision: &str, entries: Vec<ComponentOwnershipEntry>) {
         let mut g = self.inner.lock();
         if g.sourcemap
             .as_ref()
-            .is_some_and(|map| map.code_revision != code_revision)
+            .is_some_and(|map| map.code_revision != revision)
         {
             return;
         }
+        Self::store(
+            &mut g,
+            OwnershipBinding::Supplied(revision.to_owned()),
+            entries,
+        );
+    }
+
+    pub(crate) fn sync_observed(
+        &self,
+        revision: &str,
+        scene: &Scene,
+        entries: Vec<ComponentOwnershipEntry>,
+    ) {
+        let mut g = self.inner.lock();
+        if g.needs_ownership(revision, scene) {
+            Self::store(&mut g, OwnershipBinding::Observed(scene.clone()), entries);
+        }
+    }
+
+    fn store(
+        g: &mut RegistryInner,
+        binding: OwnershipBinding,
+        entries: Vec<ComponentOwnershipEntry>,
+    ) {
         let mut resolved_entries = Vec::with_capacity(entries.len());
         for mut e in entries {
             if e.source_file.is_none() {
@@ -528,7 +568,7 @@ impl SourceLookupRegistry {
         }
         g.index = OwnershipIndex::new(&resolved_entries);
         g.components = resolved_entries;
-        g.ownership_revision = Some(code_revision.to_string());
+        g.ownership = Some(binding);
     }
 
     pub fn lookup_by_node(
@@ -574,7 +614,7 @@ impl SourceLookupRegistry {
         }
 
         let g = self.inner.lock();
-        let stale = g.stale(active_code_revision);
+        let stale = g.stale(active_code_revision, scene);
 
         if g.components.is_empty() && g.sourcemap.is_none() {
             return json!({
@@ -631,7 +671,7 @@ impl SourceLookupRegistry {
     ) -> Value {
         let mounted = mounted_nodes(scene);
         let g = self.inner.lock();
-        let stale = g.stale(active_code_revision);
+        let stale = g.stale(active_code_revision, scene);
 
         let matching: Vec<_> = g
             .components
