@@ -56,4 +56,5 @@ Core 只提供协调机制，**不持有应用业务状态**，不维护全局�
   - `System`（安装与系统元数据）、[`App Sandbox`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（按应用摘要隔离的私有目录）、[`Cavetto Home`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（用户个人文件区）。
   - 分级卸载（[`UninstallLevel`](../../crates/cavetto-core/src/storage.rs::UninstallLevel)）**永不删除 `Cavetto Home`**；[`storage.sync`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified) 当前明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
 - **安装信任（[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)）**：激活 Release 前校验发布者签名、完整性与兼容基线，原子发布并在崩溃时保留旧有效版本。
+  - **交互式变更**。宿主在显示确认页时调用 [`Core::review_installation`](../../crates/cavetto-core/src/install/status.rs::Core::review_installation)，只为当前请求持有 [`InstallReview`](../../crates/cavetto-core/src/install/status.rs::InstallReview)。用户确认时在执行变更的同一个 Core 租约中再次读取并比较。由于每次提交用新文件替换安装记录，重装相同签名版本或再次卸载保留数据也会使原确认失效。记录的文件身份与路径均不交给 JS，不在等待用户时持有存储写锁。
 - **上层 UI 与状态约定**：Solid 2 为唯一现行 UI 框架；第一方应用默认按“每应用实例独立 [Redux](evidence-replay-and-testing.md) Store”（不建全局共享 Store），瞬时 UI/动画状态留在 Solid 信号或 [Motion](motion.md) 域，网络请求走 [Network Gateway](capability-and-platform.md)。

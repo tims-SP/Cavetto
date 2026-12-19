@@ -53,6 +53,26 @@ fn invalid(reason: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
+/// A host's short-lived claim about the exact selection it showed for review.
+///
+/// Keep one only for a pending confirmation. A second process can replace a
+/// release or a retained-data tombstone with identical public metadata. Each
+/// commit renames a fresh file into place. Holding the reviewed file open
+/// prevents reuse of its identity while the user is deciding, without holding
+/// the store lock, exporting paths or changing the persistent record format.
+#[derive(PartialEq, Eq)]
+pub struct InstallReview {
+    status: InstallStatus,
+    record: same_file::Handle,
+}
+
+impl InstallReview {
+    /// Public metadata that belongs to this record.
+    pub fn status(&self) -> &InstallStatus {
+        &self.status
+    }
+}
+
 impl InstallStore {
     fn status_at(&self, dir: &Path) -> io::Result<Option<InstallStatus>> {
         if let Some(reason) = self.blocked.get(dir) {
@@ -87,6 +107,21 @@ impl Core {
         validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
         self.store
             .status_at(&self.store.root.join(digest(app.as_bytes())))
+    }
+
+    /// Pin one selection while a trusted host displays a confirmation prompt.
+    /// Compare with a fresh review under the same Core lease as the mutation.
+    /// A never-installed app returns `None`. Removed apps still have a record.
+    ///
+    /// # Errors
+    /// Invalid, unreadable or unidentifiable selections fail closed.
+    pub fn review_installation(&self, app: &str) -> io::Result<Option<InstallReview>> {
+        let Some(status) = self.install_status(app)? else {
+            return Ok(None);
+        };
+        let dir = self.store.dir(app).map_err(invalid)?;
+        let record = same_file::Handle::from_path(dir.join("record.json"))?;
+        Ok(Some(InstallReview { status, record }))
     }
 
     /// List installed, disabled, and removed applications in stable ID order.

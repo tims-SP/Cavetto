@@ -16,7 +16,7 @@ mod launch;
 pub(crate) use launch::AppLease;
 
 mod status;
-pub use status::InstallStatus;
+pub use status::{InstallReview, InstallStatus};
 
 pub struct InstallStore {
     root: PathBuf,

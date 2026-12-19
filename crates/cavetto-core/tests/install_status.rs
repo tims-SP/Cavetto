@@ -14,6 +14,40 @@ fn install(core: &mut Core, id: &str, version: u64) {
 }
 
 #[test]
+fn confirmations_pin_exact_installations_and_retained_data_across_reopens() {
+    let dir = tempdir().unwrap();
+    let open = || Core::open_spaces(StorageSpaces::unified(dir.path())).unwrap();
+    let mut core = open();
+    assert!(core.review_installation(APP).unwrap().is_none());
+    assert!(core.review_installation("../bad").is_err());
+    install(&mut core, APP, 1);
+    let first = core.review_installation(APP).unwrap().unwrap();
+    drop(core);
+
+    let mut core = open();
+    let current = |core: &Core| core.review_installation(APP).unwrap().unwrap();
+    assert!(first == current(&core));
+    install(&mut core, "org.example.mail", 1);
+    assert!(first == current(&core));
+    core.uninstall_tiered(APP, UninstallLevel::RetainAppData)
+        .unwrap();
+    let retired = current(&core);
+    drop(core);
+    let mut core = open();
+    assert!(retired == current(&core));
+
+    install(&mut core, APP, 1);
+    assert_eq!(first.status(), current(&core).status());
+    assert!(first != current(&core));
+    let relaunched = core.activate(APP, |_| Ok(())).unwrap();
+    fs::write(core.data_dir(&relaunched).unwrap().join("note"), "new").unwrap();
+    core.uninstall_tiered(APP, UninstallLevel::RetainAppData)
+        .unwrap();
+    assert_eq!(retired.status(), current(&core).status());
+    assert!(retired != current(&core));
+}
+
+#[test]
 fn disabled_install_stays_stopped_across_restart_and_update_and_keeps_data() {
     let dir = tempdir().unwrap();
     let spaces = StorageSpaces::unified(dir.path());
