@@ -68,9 +68,17 @@ function InstalledApps(props: PaneProps) {
                     <label id={"apps-capabilities-" + index} fontSize={13} color={theme().ink}>
                       {app()?.capabilities?.join(", ") || (app()?.capabilities ? "None" : "No manifest available.")}
                     </label>
-                    <label fontSize={13} color={theme().muted}>
-                      The app must receive permission before it can use a requested capability.
-                    </label>
+                    <Show when={app()?.capabilities?.includes("storage.app")}>
+                      <label id={"apps-storage-access-" + index} width="full" fontSize={13} color={theme().muted}>
+                        Unless denied, this app can use its private storage on launch, including retained data.
+                        This does not include Home files.
+                      </label>
+                    </Show>
+                    <Show when={app()?.capabilities?.some(cap => cap !== "storage.app")}>
+                      <label width="full" fontSize={13} color={theme().muted}>
+                        Capabilities that need your permission still require approval.
+                      </label>
+                    </Show>
                     <label color={theme().muted} fontSize={13}>Publisher key · SHA-256</label>
                     <label id={"apps-publisher-" + index} width="full" color={theme().ink} fontSize={13}>
                       {app()?.publisher?.match(/.{1,16}/g)?.join(" ") || "No verified publisher on record."}

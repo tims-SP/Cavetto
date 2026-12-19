@@ -208,6 +208,9 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains(("f".repeat(16) + " ").repeat(4).trim()));
   assert.ok(contains(("c".repeat(16) + " ").repeat(4).trim()));
   assert.ok(created("apps-details-1") && contains("storage.app"));
+  assert.ok(created("apps-storage-access-1"));
+  assert.ok(contains("Unless denied, this app can use its private storage on launch, including retained data. "
+    + "This does not include Home files."));
   act("apps-launch-1", { action: "launch_installed", id: b.id });
   input("apps-search", "missing", 2);
   assert.ok(contains("No matching apps."));
