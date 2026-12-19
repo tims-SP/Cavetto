@@ -93,3 +93,17 @@ python3 tools/e2e/run-registry.py --dev-home "$kit" --desktop "$desktop" \
 23:04 前使用相同命令重新执行整套分发测试。这轮使用桌面二进制 `8d25bddf5b3632b3fea0365c42129e53b6d4aae4258742baedd3211777821473`、CLI 3a4c0a26 和 SDK afbc0f4a。完整标识在[本轮记录](rune-linux-2026-12-19/registry-trial/summary.json)。11 次正常关窗和 4 次预期启动失败均已核对进程退出和诊断。19 个非空画面和 1 个空白窗口与回执逐一比对摘要。
 
 保持 Notes v3 打开，另一项 Journal v4 保存独立数据。安装同一发布者签发的 Journal v5。它只挂载带点击监听器的空列。测试通过进程号找到[真实可见的 X11 窗口](rune-linux-2026-12-19/registry-trial/blank-trial.png)，没有发送关窗命令。从启动进程到读到错误共 30.859 秒，包含启动与清理时间，退出码为 1，错误为 `No usable frame`。再读状态时最高版本仍为 5，当前已恢复 v4，[笔记仍在](rune-linux-2026-12-19/registry-trial/parallel-journal-recovered.png)。删除 Journal 后，[Notes 窗口仍保有原文](rune-linux-2026-12-19/registry-trial/parallel-isolated.png)。
+
+## UI Kit 图表和画布
+
+23:32 联编的 Linux Dev Host `f78caec9`、CLI `de1e92c4` 与展示应用 `9d1e5832` 在 1280 × 700 的真实 Rune 窗口中运行。使用 `RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null python3 tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host --native-height 700 --expect-engine spidermonkey`。操作通过 Dev CLI 的 Host 输入接口发送，Escape 由 XTEST 发送。窗口由 Xvfb 承载。
+
+- [基础页](rune-linux-2026-12-19/custom-paint/00-separator.png)的分隔线为 1220 × 1 像素，颜色为 `#444741`。滑块从 65 增至 70，输入框、复选框和开关均收到输入。
+- 切换到 Data，滚动至[完整图表](rune-linux-2026-12-19/custom-paint/02-collections-data.png)。画布由部分可见恢复到 1220 × 160 逻辑像素。五柱颜色均为 `#829d89`，逐列中心连续高度为 28、64、48、88、72 像素，底边齐平。检查了间距、圆角及恢复滚动位置。[构建摘要、操作与测量](rune-linux-2026-12-19/custom-paint/run.json)记录了这次运行的 20 个成功动作和 11 次滚动。
+- 此次套件未全部通过。弹层页再次点击下拉入口尝试关闭时返回 `HOST_ACTION_FAILED`。展示应用中“79 components verified.”和“81/81”均为当时的界面示例文本，不能用作验收结论。
+
+使用同一批依赖直接链接 `rustc --test` 测试渲染层。新增的画布用例检查了图文顺序、命中、贝塞尔曲线、奇偶填充、虚线、路径动画和异常指令。[49 个用例通过](rune-linux-2026-12-19/custom-paint/cpu-tests.txt)。像素来自 Rune CPU 离屏帧，窗口结果以本节上方的实际截图为准。
+
+## 用户安装器的切换中断
+
+在 `3034d64` 使用 `python3 -m unittest tools.tests.test_linux_desktop -v` 执行[15 个安装器测试](rune-linux-2026-12-19/custom-paint/installer-tests.txt)。在隔离的 HOME 安装夹具程序，子进程在真实替换并同步 previous 或 current 指针后立即退出。下次 `cavetto-manage --status` 保留已切换的版本，或在切换未提交时恢复原回退版本。已复查再次运行、首次升级、回退中断、异常记录与用户文件保留。测试使用真实安装器和替代可执行文件，正式发行包安装与桌面运行另行验证。

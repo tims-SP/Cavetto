@@ -1,0 +1,54 @@
+
+running 49 tests
+test backend::inject::tests::blank_click_blurs_without_faking_a_listener_or_bypassing_misses ... ok
+test backend::inject::tests::expired_inputs_cannot_move_or_focus_a_future_frame ... ok
+test backend::inject::tests::failed_validation_never_changes_focus ... ok
+test backend::inject::tests::modal_background_keeps_focus_and_applies_the_declared_outside_press_policy ... ok
+test backend::inject::tests::polls_before_layout_cannot_consume_the_focus_confirmation ... ok
+test backend::inject::tests::scroll_uses_the_live_viewport_and_its_actual_listener ... ok
+test backend::inject::tests::textarea_hit_testing_addresses_the_control_through_its_scrollable_editor ... ok
+test capabilities::paths::cpu_hit_area_matches_drawn_button_and_handover_restores_requested_style ... ok
+test capabilities::tests::reports_only_channels_consumed_by_the_adapter ... ok
+test capture::tests::separators_have_ink_and_respect_explicit_layout_and_visibility ... ok
+test harness::tests::offscreen_feedback_is_independent_of_live_frame_counters ... ok
+test images::tests::refuses_ambient_access_and_malformed_or_mislabeled_images ... ok
+test images::tests::retained_handles_retire_with_their_source_and_producer ... ok
+test images::tests::snapshot_contains_the_requested_image_pixels ... ok
+test input::behavior::anchored_menu_flips_above_a_clipped_trigger_without_reflow ... ok
+test input::behavior::composed_menu_anchors_and_restores_focus_inside_the_requesting_application ... ok
+test input::behavior::control_typing_obeys_focus_composition_and_field_policy ... ok
+test input::behavior::drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back ... ok
+test input::behavior::listbox_keeps_its_selection_until_the_focused_option_is_confirmed ... ok
+test input::behavior::menu_roves_without_activation_and_escape_ignores_a_passive_toast ... ok
+test input::behavior::modal_tab_outside_and_escape_permissions_are_independent ... ok
+test input::behavior::pointer_dragging_out_and_cancelling_space_do_not_activate ... ok
+test input::behavior::rune_keyboard_and_ime_reach_scene_listeners ... ok
+test input::behavior::selection_and_readonly_follow_each_keyboard_policy ... ok
+test input::behavior::slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app ... ok
+test input::behavior::slider_uses_decimal_steps_and_includes_the_short_final_interval ... ok
+test input::behavior::tab_and_radio_groups_start_on_the_selection_and_skip_disabled_items ... ok
+test input::behavior::textarea_paste_normalizes_mixed_endings_and_preserves_undo ... ok
+test input::behavior::textarea_viewport_keeps_its_bounds_and_routes_focus_wheel_and_readonly_selection ... ok
+test input::tests::delayed_echo_keeps_focus_and_unacknowledged_ime_edits ... ok
+test input::tests::disabling_cancels_composition_while_read_only_preserves_copy_focus ... ok
+test input::tests::editor_reset_does_not_leak_undo_or_composition_into_a_new_mount ... ok
+test input::tests::placeholder_tracks_inherited_ink_and_explicit_surfaces ... ok
+test input::tests::rune_single_line_and_multiline_clipboard_policies ... ok
+test renderer::custom_paint::tests::default_bounds_order_and_click_target ... ok
+test renderer::custom_paint::tests::fill_holes_beziers_stroke_caps_and_dashes ... ok
+test renderer::custom_paint::tests::malformed_geometry_and_excessive_work_fail_before_drawing ... ok
+test renderer::custom_paint::tests::scene_motion_replaces_path_segments_while_retaining_stroke ... ok
+test shared_layout::tests::equal_names_and_revisions_cannot_alias_private_geometry ... ok
+test shared_proxy::tests::a_shared_container_cannot_repaint_a_private_mount ... ok
+test shared_proxy::tests::actual_live_content_reflows_and_updates_but_never_captures_the_pointer ... ok
+test shared_proxy::tests::old_projection_is_not_reused_by_the_next_generation ... ok
+test shared_proxy::tests::removing_the_source_evicts_the_visible_layer_without_a_late_repaint ... ok
+test shared_proxy::tests::stale_opt_in_duplicate_or_stateful_content_retires_only_this_proxy ... ok
+test trajectory::tests::invalid_final_step_keeps_the_original_domain ... ok
+test trajectory::tests::nested_drag_reaches_parent_and_releases_capture ... ok
+test virtual_list::tests::jump_and_reverse_follow_measured_rows_and_reload_discards_subscription ... ok
+test virtual_list::tests::sparse_rows_track_scroll_range_and_only_bound_content_responds ... ok
+test virtual_list::tests::untrusted_counts_are_bounded_before_allocating_a_row_index ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 56.38s
+
