@@ -189,7 +189,7 @@ class MobileRun:
         self.save()
 
     def wait_for_motion(self, cli, until, timeout):
-        # A scene query reads shared state. A snapshot also crosses the GPUI
+        # A scene query reads shared state. A snapshot also crosses the Rune
         # event loop, which can still be busy submitting its first device frame.
         start = self.starts[-1]
         start["motion_timeouts"] = 0

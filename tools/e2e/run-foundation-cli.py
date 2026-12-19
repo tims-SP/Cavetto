@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive real GPUI + SpiderMonkey from Dev CLI, then verify actual files."""
+"""Drive real Rune + SpiderMonkey from Dev CLI, then verify actual files."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -110,11 +110,12 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert cli("debug", "targets")["targets"] == [target], target
         assert target["engine"] == "spidermonkey" and target["framework"] == "foundation", target
         assert target["engine_version"].startswith("JavaScript-C"), target
-        assert target["execution_mode"] == ("web-wasi-worker" if browser else "native-gpui"), target
+        assert target["execution_mode"] == ("web-wasi-worker" if browser else "native-window"), target
+        assert target["backend"] == "rune", target
         assert "hermes_engine_digest" not in target and "bytecode_version" not in target
         if browser:
             assert target["engine_version"] == boots[-1]["engine"]
-        engine_checks.append({key: target[key] for key in ("engine", "engine_version", "execution_mode")})
+        engine_checks.append({key: target[key] for key in ("engine", "engine_version", "execution_mode", "backend")})
 
     def query(name):
         data = cli("query", "--id", name)
@@ -206,7 +207,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
             epoch = cli("acquire", "--role", "controller")["lease_epoch"]
             check_engine()
-            node("reader", timeout=45)
+            node("nav-home", timeout=45)
             yield process
 
     @contextmanager
@@ -252,7 +253,7 @@ def verify(args, env, root, browser=None, *, driver=None):
                 boots.append(proof)
                 epoch = cli("acquire", "--role", "controller")["lease_epoch"]
                 check_engine()
-                node("reader")
+                node("nav-home")
                 yield
             finally:
                 page.close()
@@ -264,7 +265,7 @@ def verify(args, env, root, browser=None, *, driver=None):
 
         def ready_to_drive():
             try:
-                return query("reader")
+                return query("nav-home")
             except (RuntimeError, subprocess.TimeoutExpired):
                 # Avoid saturating a forwarded device while the VM is starting.
                 time.sleep(1)
@@ -450,6 +451,29 @@ def verify(args, env, root, browser=None, *, driver=None):
         if install:
             install.confirmed(1)
             install.command("uninstall", rejected="installation busy")
+        # Start at the real Home surface on every platform. Each section
+        # unmounts providers so stale click targets cannot remain routable.
+        node("home")
+        for key in ("nav-reader", "nav-files", "nav-board"):
+            bounds = node(key)["bounds"]
+            assert 0 <= bounds["y"] <= args.height - bounds["height"] + 1, (key, bounds)
+        capture("00-home")
+        for section in ("apps", "activity", "control", "settings"):
+            click("nav-" + section)
+            node("workspace-" + section)
+            assert not query("home") and not query("board")
+            if section == "settings":
+                click("theme-light")
+                assert node("appearance-summary")["name"] == "Light theme"
+                capture("00-settings-light")
+                click("theme-dark")
+                assert node("appearance-summary")["name"] == "Dark theme"
+            else:
+                capture("00-" + section)
+        click("nav-home")
+        node("home")
+        click("nav-reader")
+        node("reader")
         title = node("article-title")["name"]
         first_page = node("article-body")["name"]
         assert title == titles[0] and first_page

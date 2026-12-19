@@ -116,7 +116,7 @@ def check_reader_progress(samples, count):
 
 
 def reader_progress(cli, click, query, until, count):
-    """Reverse a provider-owned track after remount and check actual GPUI bounds."""
+    """Reverse a provider-owned track after remount and check actual Rune bounds."""
     if count < 2:
         raise ValueError("progress requires two articles")
     cli("clock", "mode", "deterministic_test")

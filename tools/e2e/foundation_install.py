@@ -46,7 +46,7 @@ class Installation:
         for app in ("shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"):
             for ext in (".js", ".js.manifest.json"):
                 shutil.copyfile(Path("dist", app + ext), dist / (app + ext))
-        # A real signed source change, visible via GPUI and Dev CLI.
+        # A real signed source change, visible via Rune and Dev CLI.
         js = dist / "shell.js"
         source = js.read_text()
         assert source.count('"Top tabs"') == 1
