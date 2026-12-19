@@ -34,9 +34,15 @@ async clip => {
         "a.txt": text("Chapter 1\nAnother story"), "b.txt": text("第1章\n江上有清风。\n第三段"),
         "a.mp4": media, "b.mp4": media,
     };
+    const hashes = {};
     try {
-        for (const [key, source] of Object.entries(originals)) await library.writeHome(key, source);
+        for (const [key, source] of Object.entries(originals)) {
+            hashes[key] = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", source)),
+                                     n => n.toString(16).padStart(2, "0")).join("");
+            await library.writeHome(key, source);
+        }
     } finally { library.close?.(); }
+    return hashes;
 }
 """
 
@@ -84,7 +90,8 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
         page = browser.pages[-1]
         assert len(page.workers) == 8
         assert boots[-1]["storage"] == options.storage
-        page.evaluate(SEED, clip)
+        originals = page.evaluate(SEED, clip)
+        assert set(originals) == {"a.jpg", "b.png", "a.txt", "b.txt", "a.mp4", "b.mp4"}
         exports = exercise_libraries(canvas, read_home, preview)
         start_playlist(canvas)
         node("video-position", "Playback unavailable")
@@ -100,6 +107,9 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
         verify_libraries(canvas, read_home, preview, exports)
         click("nav-video", "video-position", "10.0s")
         node("video-current", "a.mp4")
+        for name, expected in originals.items():
+            assert read_home(name)["sha"] == expected, f"Original Home file changed: {name}"
+        canvas.report["originals"] = originals
     canvas.finish("WEB_MEDIA_PASS")
 
 
