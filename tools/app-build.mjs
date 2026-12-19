@@ -1,7 +1,7 @@
 // Shared by the Node build bootstrap and the packaged application CLI.
 import babel from "@babel/core";
 import { build } from "esbuild";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,17 +96,51 @@ export function solidPlugin(release, renderer, digests) {
 }
 
 /**
- * A watcher treats the manifest as the commit point. Never truncate a live bundle.
- * @param {string} file
- * @param {Uint8Array | string} data
+ * Stage the whole build before replacing any live file. Concurrent readers
+ * validate digests against the manifest, which is published last. Roll back
+ * earlier replacements if a rename fails (e.g. a locked file on Windows).
+ * @param {string} directory
+ * @param {{ file: string, data: Uint8Array | string }[]} files
  */
-async function publish(file, data) {
-  const temporary = file + "." + randomUUID() + ".tmp";
+async function publish(directory, files) {
+  const stage = await fs.mkdtemp(path.join(directory, ".cavetto-"));
+  const entries = [];
+  const committed = [];
+  let preserve = false;
   try {
-    await fs.writeFile(temporary, data, { flag: "wx" });
-    await fs.rename(temporary, file);
+    for (const { file, data } of files) {
+      const next = path.join(stage, "next-" + path.basename(file));
+      const before = path.join(stage, "before-" + path.basename(file));
+      const info = await fs.lstat(file).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      if (info && !info.isFile()) throw new Error("Expected a regular output file at " + file);
+      if (info) await fs.copyFile(file, before, fs.constants.COPYFILE_FICLONE);
+      await fs.writeFile(next, data, { flag: "wx" });
+      entries.push({ file, next, backup: info ? before : null });
+    }
+    for (const entry of entries) {
+      await fs.rename(entry.next, entry.file);
+      committed.push(entry);
+    }
+  } catch (error) {
+    const failures = [];
+    for (const { file, backup } of committed.reverse()) {
+      try {
+        if (backup) await fs.rename(backup, file);
+        else await fs.unlink(file);
+      } catch (rollback) {
+        failures.push(rollback);
+      }
+    }
+    if (failures.length) {
+      preserve = true;
+      throw new AggregateError([error, ...failures], "Build rollback failed. Recovery files remain in " + stage);
+    }
+    throw error;
   } finally {
-    await fs.rm(temporary, { force: true });
+    if (!preserve) await fs.rm(stage, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -179,7 +213,9 @@ export async function buildApplication({ entry, output, artifactId, framework, p
   const directory = path.dirname(output);
   await fs.mkdir(directory, { recursive: true });
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error("Expected a real directory at " + directory);
-  if (map) await publish(map.path, map.contents);
-  await publish(output, bundle.contents);
-  await publish(output + ".manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+  await publish(directory, [
+    ...(map ? [{ file: map.path, data: map.contents }] : []),
+    { file: output, data: bundle.contents },
+    { file: output + ".manifest.json", data: JSON.stringify(manifest, null, 2) + "\n" },
+  ]);
 }
