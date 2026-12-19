@@ -31,6 +31,7 @@ mod bundled;
 pub mod desktop;
 pub mod framework_events;
 mod js_queue;
+mod reload;
 pub use js_queue::JsQueue;
 
 impl UiEventSink for JsQueue {
@@ -281,6 +282,7 @@ impl LiveBridge {
         };
         let (reply_tx, reply_rx) = mpsc::channel();
         let (commit, prepared) = mpsc::sync_channel(0);
+        let started = Instant::now();
         self.js_tx
             .send(JsCmd::HotReload {
                 bundle,
@@ -288,28 +290,14 @@ impl LiveBridge {
                 commit,
                 reply: reply_tx,
             })?;
-        let revision = sm_host::wait_for_reload(prepared, reply_rx, Duration::from_secs(10));
+        let revision = sm_host::wait_for_reload(prepared, reply_rx, reload::TRANSACTION_BUDGET);
         // The worker can commit and subsequently fail to paint. The runtime
         // advances to that generation even when no frame was acknowledged.
         if self.shared.0.lock().generation == next_gen {
             *self.metadata.lock() = metadata;
         }
         let rev = revision?;
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while (g.frame_seq == frame_before
-            || g.painted_generation < next_gen
-            || g.painted_scene_rev < rev)
-            && Instant::now() < deadline
-        {
-            if cv.wait_until(&mut g, deadline).timed_out() {
-                break;
-            }
-        }
-        if !g.has_frame(frame_before, next_gen, rev) {
-            return Err("hot reload has no paint for the requested generation".into());
-        }
+        reload::wait_for_draw(&self.shared, started, frame_before, next_gen, rev)?;
         Ok(rev)
     }
 }
@@ -707,6 +695,7 @@ impl HostDriver for LiveBridge {
         let g = self.shared.0.lock();
         json!({
             "first_frame_ms": g.first_frame_ms,
+            "generation_frame": reload::timing(&g),
             "last_paint_gap_us": g.last_paint_gap_us,
             "last_publish_wait_ns": g.last_publish_wait_ns,
             "last_publish_hold_ns": g.last_publish_hold_ns,

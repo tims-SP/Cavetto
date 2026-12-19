@@ -178,6 +178,19 @@ pub enum UiMotionCommand {
     },
 }
 
+/// Timing of one immutable generation-opening snapshot. A later publication
+/// cannot acquire the first snapshot's draw budget, even with a reused revision.
+/// These measurements describe drawing, not compositor presentation.
+#[derive(Clone, Copy, Debug)]
+pub struct UiGenerationFrame {
+    pub generation: u64,
+    pub revision: u64,
+    pub published_at: Instant,
+    pub view_at: Option<Instant>,
+    pub drawn_at: Option<Instant>,
+    pub superseded: bool,
+}
+
 /// Shared UI backend host state synchronized across JS/Core runtime publication and UI frame paint.
 #[derive(Default)]
 pub struct UiHostState {
@@ -209,6 +222,7 @@ pub struct UiHostState {
     pub host_input_seq: u64,
     pub started_at: Option<Instant>,
     pub first_frame_ms: Option<f64>,
+    pub generation_frame: Option<UiGenerationFrame>,
     pub pending_render_at: Option<(Instant, u64, u64, u64)>,
     pub last_t0_to_t1_us: u64,
     pub last_t1_to_t2_us: u64,
@@ -230,8 +244,21 @@ pub fn publish_ui_host_state(
     let mut state = shared.0.lock();
     let acquired = Instant::now();
     let retired = std::mem::replace(&mut state.scene, scene.clone());
+    if state.generation == generation && !retired.same_snapshot(scene) {
+        if let Some(frame) = &mut state.generation_frame {
+            frame.superseded = true;
+        }
+    }
     let layout = (state.generation != generation).then(|| {
         state.generation = generation;
+        state.generation_frame = Some(UiGenerationFrame {
+            generation,
+            revision: scene.revision(),
+            published_at: acquired,
+            view_at: None,
+            drawn_at: None,
+            superseded: false,
+        });
         state.focused_node = None;
         state.painted_focused = None;
         state.painted_scene_rev = 0;
@@ -258,6 +285,36 @@ pub fn publish_ui_host_state(
 }
 
 impl UiHostState {
+    /// Record the first view construction only. Neither an event-loop wake
+    /// nor a subsequent rebuild can advance or reset this timestamp.
+    pub fn begin_generation_view(&mut self, generation: u64, scene: &Scene, now: Instant) {
+        if self.generation != generation || !self.scene.same_snapshot(scene) {
+            return;
+        }
+        if let Some(frame) = &mut self.generation_frame {
+            if !frame.superseded && now >= frame.published_at {
+                frame.view_at.get_or_insert(now);
+            }
+        }
+    }
+
+    /// Called only by the real draw callback, after recording painted identity.
+    pub fn finish_generation_view(&mut self, now: Instant) {
+        if let Some(frame) = &mut self.generation_frame {
+            if !frame.superseded
+                && frame.generation == self.painted_generation
+                && frame.revision == self.painted_scene_rev
+                && frame.view_at.is_some_and(|entered| entered <= now)
+                && self
+                    .painted_scene
+                    .as_ref()
+                    .is_some_and(|painted| self.scene.same_snapshot(painted))
+            {
+                frame.drawn_at.get_or_insert(now);
+            }
+        }
+    }
+
     pub fn time_dispatch(&mut self, start: Instant, elapsed_us: u64) {
         self.js_dispatch_seq += 1;
         let timing = (start, elapsed_us, self.scene.revision(), self.js_dispatch_seq);

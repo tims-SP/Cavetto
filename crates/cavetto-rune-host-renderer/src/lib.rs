@@ -54,6 +54,7 @@ pub struct RuneView {
     adapted: Cell<[usize; 2]>,
     started: Instant,
     rendered: Cell<Option<Instant>>,
+    entering_generation: Cell<Option<u64>>,
     event_seq: Cell<u64>,
     #[cfg(not(target_family = "wasm"))]
     injected: std::cell::RefCell<Option<Vec<HostEvent>>>,
@@ -86,6 +87,7 @@ impl RuneView {
             adapted: Cell::new([0; 2]),
             started: Instant::now(),
             rendered: Cell::new(None),
+            entering_generation: Cell::new(None),
             event_seq: Cell::new(0),
             #[cfg(not(target_family = "wasm"))]
             injected: std::cell::RefCell::new(None),
@@ -250,7 +252,17 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
     state.painter.set(cx.renderer_kind());
     state.tier.set(cx.render_tier());
     state.adapted.set([0; 2]);
-    state.rendered.set(Some(Instant::now()));
+    let now = Instant::now();
+    state.rendered.set(Some(now));
+    // Record the actual start of the new view without taking a shared lock
+    // for steady-state draws or restarting the clock on a later redraw.
+    if state.entering_generation.replace(Some(state.generation)) != Some(state.generation) {
+        state
+            .shared
+            .0
+            .lock()
+            .begin_generation_view(state.generation, &state.scene, now);
+    }
     renderer::render(state)
 }
 
@@ -395,6 +407,9 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
     host.frame_seq += 1;
     host.painted_scene_rev = rev;
     host.painted_generation = state.generation;
+    if built.is_some() {
+        host.finish_generation_view(now);
+    }
     host.focused_node = focus;
     host.painted_focused = focus;
     if host.first_frame_ms.is_none() && !host.painted_bounds.is_empty() {
