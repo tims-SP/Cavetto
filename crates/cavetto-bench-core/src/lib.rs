@@ -1,21 +1,21 @@
-//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V1, CTR-BROWSER-BENCH-V1)
+//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V2, CTR-BROWSER-BENCH-V2)
 //! `cavetto-bench-core`: Pure Release Performance Benchmark Engine.
 //! Strictly strips all dev RPC/HTTP/TLS/Inspector/Debugger/Multi-bundle runtime overhead.
 //! Executes a single embedded Production JS bundle through SpiderMonkey + StencilCache +
-//! `cavetto_scene_mutation::Scene` + `cavetto-gpui-host-renderer::render_scene_tree` + native GPUI `Render`.
+//! `cavetto_scene_mutation::Scene` and the production Rune host renderer.
 
-use gpui::{canvas, div, prelude::*, Bounds, Context, Window};
-use cavetto_gpui_host_renderer::{render_scene_tree, EventDispatcherFn, HostStateTable};
+use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::contract::{EventPhase, HostEvent};
+use cavetto_scene_mutation::ui_backend::{
+    publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec,
+};
 use cavetto_scene_mutation::Scene;
 use cavetto_spidermonkey::{Bundle, Runtime};
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,9 +24,10 @@ include!(concat!(env!("OUT_DIR"), "/embedded_bench_js.rs"));
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn current_process_rss_kib() -> Option<u64> {
-    let raw = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = raw.split_whitespace().nth(1)?.parse().ok()?;
-    Some(pages.saturating_mul(4))
+    // Android also supports 16 KiB pages; use the kernel's KiB counter directly.
+    let raw = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = raw.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
+    line.trim().strip_suffix(" kB")?.trim().parse().ok()
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -42,7 +43,7 @@ pub fn current_process_rss_kib() -> Option<u64> {
         suspend_count: i32,
     }
     extern "C" {
-        fn mach_task_self() -> u32;
+        static mach_task_self_: u32;
         fn task_info(
             target_task: u32,
             flavor: u32,
@@ -53,11 +54,11 @@ pub fn current_process_rss_kib() -> Option<u64> {
     const MACH_TASK_BASIC_INFO: u32 = 20;
     let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::uninit();
     let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
-    // SAFETY: `mach_task_self()` 返回当前任务的有效端口；`info`/`count` 指向栈上存活的
+    // SAFETY: `mach_task_self_` 返回当前任务的有效端口；`info`/`count` 指向栈上存活的
     // MaybeUninit<MachTaskBasicInfo> 与对应 u32 字数，调用期间仅由 `task_info` 写入。
     let kr = unsafe {
         task_info(
-            mach_task_self(),
+            mach_task_self_,
             MACH_TASK_BASIC_INFO,
             info.as_mut_ptr(),
             &mut count,
@@ -91,7 +92,7 @@ pub fn current_process_rss_kib() -> Option<u64> {
     extern "C" {
         fn GetCurrentProcess() -> *mut std::ffi::c_void;
     }
-    #[link(name = "psapi")]
+    #[link(name = "kernel32")]
     extern "C" {
         fn K32GetProcessMemoryInfo(
             process: *mut std::ffi::c_void,
@@ -199,140 +200,114 @@ pub struct CaseMetrics {
     pub total_ops: usize,
     pub js_scene: LatencyDistribution,
     pub queue_wait: LatencyDistribution,
-    pub gpui_paint: LatencyDistribution,
+    pub host_paint: LatencyDistribution,
     pub frame_total: LatencyDistribution,
 }
 
-pub enum BenchJsCmd {
+const GENERATION: u64 = 1;
+type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
+
+struct Step {
+    ops: usize,
+    js_us: u64,
+    revision: u64,
+    dispatch: u64,
+    frame_before: u64,
+}
+
+enum BenchJsCmd {
     DispatchEvents {
         events: Vec<HostEvent>,
+        reply: Option<Sender<Result<(), String>>>,
     },
     RunBenchStep {
         case_name: String,
         sequence: u64,
-        reply: Sender<Result<(usize, u64), String>>,
+        publish: bool,
+        reply: Sender<Result<Step, String>>,
     },
     Shutdown(Sender<()>),
 }
 
-pub struct BenchSharedState {
-    pub scene: Scene,
-    pub frame_seq: u64,
-    pub process_start: Instant,
-    pub first_frame_ms: Option<f64>,
-    pub pending_render_at: Option<(Instant, u64)>,
-    pub last_t1_to_t2_us: u64,
-    pub last_t2_to_t3_us: u64,
-    pub last_t0_to_t3_us: u64,
-    pub should_quit: bool,
-}
+struct BenchEvents(Sender<BenchJsCmd>);
 
-pub struct BenchHostView {
-    pub host_state: Rc<RefCell<HostStateTable>>,
-    pub shared: Arc<(Mutex<BenchSharedState>, Condvar)>,
-    pub js_tx: Sender<BenchJsCmd>,
-}
-
-impl BenchHostView {
-    pub fn new(
-        shared: Arc<(Mutex<BenchSharedState>, Condvar)>,
-        js_tx: Sender<BenchJsCmd>,
-        wake_rx: async_channel::Receiver<()>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let view = Self {
-            host_state: Rc::new(RefCell::new(HostStateTable::new())),
-            shared,
-            js_tx,
-        };
-        cx.spawn(async move |this, cx| {
-            while let Ok(()) = wake_rx.recv().await {
-                let quit = this
-                    .update(cx, |view, cx| {
-                        if view.shared.0.lock().should_quit {
-                            cx.quit();
-                            true
-                        } else {
-                            cx.notify();
-                            false
-                        }
-                    })
-                    .unwrap_or(true);
-                if quit {
-                    break;
-                }
-            }
-        })
-        .detach();
-        view
-    }
-}
-
-impl gpui::Render for BenchHostView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let render_entry = Instant::now();
-        let (scene, pending_timing) = {
-            let mut g = self.shared.0.lock();
-            (g.scene.clone(), g.pending_render_at.take())
-        };
-        let tx = self.js_tx.clone();
-        let dispatcher: EventDispatcherFn = Rc::new(move |chain| {
-            let _ = tx.send(BenchJsCmd::DispatchEvents { events: chain });
-        });
-
-        let tree = render_scene_tree(
-            &scene,
-            self.host_state.clone(),
-            "main".to_string(),
-            dispatcher,
-            window,
-            cx,
-        );
-        let render_body_us = render_entry.elapsed().as_micros() as u64;
-
-        let shared_paint = self.shared.clone();
-        let hs_paint = self.host_state.clone();
-        let frame_sync_overlay = canvas(
-            |_, _, _| {},
-            move |_bounds: Bounds<_>, _, _window, _cx| {
-                let mut hs = hs_paint.borrow_mut();
-                hs.frame_seq += 1;
-                let (lock, cv) = &*shared_paint;
-                let mut g = lock.lock();
-                g.frame_seq = hs.frame_seq;
-                if g.first_frame_ms.is_none() {
-                    let ms = g.process_start.elapsed().as_secs_f64() * 1000.0;
-                    g.first_frame_ms = Some((ms * 100.0).round() / 100.0);
-                }
-                g.last_t2_to_t3_us = render_body_us;
-                if let Some((t0, t0_t1)) = pending_timing {
-                    let t0_t3 = t0.elapsed().as_micros() as u64;
-                    let t1_t2 = render_entry
-                        .duration_since(t0)
-                        .as_micros()
-                        .saturating_sub(t0_t1 as u128) as u64;
-                    g.last_t1_to_t2_us = t1_t2;
-                    g.last_t0_to_t3_us = t0_t3;
-                }
-                cv.notify_all();
-            },
-        )
-        .absolute()
-        .inset_0()
-        .size_full();
-
-        div()
-            .size_full()
-            .relative()
-            .child(tree)
-            .child(frame_sync_overlay)
+impl UiEventSink for BenchEvents {
+    fn dispatch_events(
+        &self,
+        generation: u64,
+        events: Vec<HostEvent>,
+        reply: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        if generation != GENERATION {
+            return Err("stale benchmark generation".into());
+        }
+        self.0
+            .send(BenchJsCmd::DispatchEvents { events, reply })
+            .map_err(|_| "JS benchmark thread stopped".into())
     }
 }
 
 pub struct BenchSession {
-    pub shared: Arc<(Mutex<BenchSharedState>, Condvar)>,
-    pub js_tx: Sender<BenchJsCmd>,
-    pub wake_rx: async_channel::Receiver<()>,
+    shared: Shared,
+    js_tx: Sender<BenchJsCmd>,
+    wake_rx: async_channel::Receiver<()>,
+    backend: RuneUiBackend,
+    result: Arc<Mutex<Option<Result<(), String>>>>,
+}
+
+impl BenchSession {
+    pub fn run(self, width_px: f32, height_px: f32) -> Result<(), String> {
+        if ![width_px, height_px]
+            .iter()
+            .all(|size| size.is_finite() && *size > 0.0)
+        {
+            return Err("invalid benchmark viewport".into());
+        }
+        let spec = UiWindowSpec {
+            title: format!("cavetto-bench-{BENCH_FRAMEWORK}"),
+            width_px,
+            height_px,
+            ..Default::default()
+        };
+        self.backend.run_window(
+            spec,
+            self.shared,
+            Arc::new(BenchEvents(self.js_tx)),
+            self.wake_rx,
+        )?;
+        // Android returns from JNI_OnLoad as soon as RuneActivity owns the view.
+        // The driver reports the measurement asynchronously through on_complete.
+        if cfg!(target_os = "android") {
+            return Ok(());
+        }
+        let result = self.result.lock().take();
+        result.unwrap_or_else(|| Err("benchmark window closed before measurement finished".into()))
+    }
+}
+
+fn matches_paint(state: &UiHostState, step: &Step) -> bool {
+    state.has_frame(step.frame_before, GENERATION, step.revision)
+        && state.painted_scene_rev == step.revision
+        && step.dispatch != 0
+        && state.has_action_timing(step.dispatch - 1)
+}
+
+fn await_paint(shared: &Shared, step: &Step, case: &str) -> Result<(u64, u64, u64), String> {
+    let (lock, cv) = &**shared;
+    let mut state = lock.lock();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !matches_paint(&state, step) {
+        if Instant::now() >= deadline {
+            return Err(format!("missing frame for {case} dispatch={} revision={} (painted revision={} dispatch={})",
+                step.dispatch, step.revision, state.painted_scene_rev, state.last_timing_dispatch));
+        }
+        cv.wait_until(&mut state, deadline);
+    }
+    Ok((
+        state.last_t1_to_t2_us,
+        state.last_t2_to_t3_us,
+        state.last_t0_to_t3_us,
+    ))
 }
 
 fn make_bench_event(case_name: &str, seq: u64, rev: u64) -> HostEvent {
@@ -373,7 +348,6 @@ pub fn start_bench_session(
     bundle_override: Option<PathBuf>,
     out_json_path: Option<PathBuf>,
     hold_ms: u64,
-    backend_name: &'static str,
     on_complete: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<BenchSession, String> {
     let raw_bytes = if let Some(path) = bundle_override {
@@ -383,9 +357,6 @@ pub fn start_bench_session(
     } else {
         return Err("No embedded BENCH_JS and no --bundle override supplied".to_string());
     };
-    if raw_bytes.starts_with(b"\xc6\x1f\xbc\x03") {
-        return Err("Legacy HBC bytecode is unsupported; supply a UTF-8 JS bundle".to_string());
-    }
     let source = String::from_utf8(raw_bytes)
         .map_err(|e| format!("benchmark bundle must be valid UTF-8 JS: {e}"))?;
     let bundle_bytes = source.len();
@@ -410,17 +381,12 @@ pub fn start_bench_session(
             uuid::Uuid::new_v4()
         ));
 
+    let backend = RuneUiBackend::new();
+    let identity = backend.identity();
     let shared = Arc::new((
-        Mutex::new(BenchSharedState {
-            scene: Scene::default(),
-            frame_seq: 0,
-            process_start,
-            first_frame_ms: None,
-            pending_render_at: None,
-            last_t1_to_t2_us: 0,
-            last_t2_to_t3_us: 0,
-            last_t0_to_t3_us: 0,
-            should_quit: false,
+        Mutex::new(UiHostState {
+            started_at: Some(process_start),
+            ..Default::default()
         }),
         Condvar::new(),
     ));
@@ -457,10 +423,7 @@ pub fn start_bench_session(
                         return;
                     }
                 };
-                let (lock, cv) = &*shared_js;
-                let mut g = lock.lock();
-                g.scene = initial_scene;
-                cv.notify_all();
+                publish_ui_host_state(&shared_js, &initial_scene, GENERATION, |_| {});
             }
             let _ = wake_js.try_send(());
             let _ = init_tx.send(Ok(()));
@@ -472,19 +435,22 @@ pub fn start_bench_session(
                         shutdown_ack = Some(ack);
                         break;
                     }
-                    BenchJsCmd::DispatchEvents { events } => {
-                        let _ = rt.dispatch(target, &events);
-                        if let Ok(scene) = rt.scene(target) {
-                            let (lock, cv) = &*shared_js;
-                            let mut g = lock.lock();
-                            g.scene = scene.clone();
-                            cv.notify_all();
-                            let _ = wake_js.try_send(());
+                    BenchJsCmd::DispatchEvents { events, reply } => {
+                        let result = rt.dispatch(target, &events).and_then(|()| {
+                            let scene = rt.scene(target)?;
+                            publish_ui_host_state(&shared_js, scene, GENERATION, |_| {});
+                            wake_js
+                                .try_send(())
+                                .map_err(|_| "benchmark UI stopped".into())
+                        });
+                        if let Some(reply) = reply {
+                            let _ = reply.send(result);
                         }
                     }
                     BenchJsCmd::RunBenchStep {
                         case_name,
                         sequence,
+                        publish,
                         reply,
                     } => {
                         let (rev, ops_before) = match rt.scene(target) {
@@ -509,16 +475,30 @@ pub fn start_bench_session(
                                 };
                                 let ops_after = scene_snapshot.operations();
                                 let delta = ops_after.saturating_sub(ops_before);
-                                let cloned = scene_snapshot.clone();
-                                {
-                                    let (lock, cv) = &*shared_js;
-                                    let mut g = lock.lock();
-                                    g.scene = cloned;
-                                    g.pending_render_at = Some((t0, t0_to_t1_us));
-                                    cv.notify_all();
+                                let mut step = Step {
+                                    ops: delta,
+                                    js_us: t0_to_t1_us,
+                                    revision: scene_snapshot.revision(),
+                                    dispatch: 0,
+                                    frame_before: 0,
+                                };
+                                if publish && delta > 0 {
+                                    publish_ui_host_state(
+                                        &shared_js,
+                                        scene_snapshot,
+                                        GENERATION,
+                                        |state| {
+                                            state.time_dispatch(t0, t0_to_t1_us);
+                                            step.dispatch = state.js_dispatch_seq;
+                                            step.frame_before = state.frame_seq;
+                                        },
+                                    );
+                                    if wake_js.try_send(()).is_err() {
+                                        let _ = reply.send(Err("benchmark UI stopped".into()));
+                                        continue;
+                                    }
                                 }
-                                let _ = wake_js.try_send(());
-                                let _ = reply.send(Ok((delta, t0_to_t1_us)));
+                                let _ = reply.send(Ok(step));
                             }
                             Err(e) => {
                                 let _ = reply.send(Err(e));
@@ -539,63 +519,45 @@ pub fn start_bench_session(
         .recv()
         .map_err(|_| "bench spidermonkey thread exited before init".to_string())??;
 
-    // Driver thread: waits for first GPUI frame, warms up, executes all 9 cases, prints report, quits
+    // Measure only after a frame corresponding to the committed scene has been drawn.
+    let result = Arc::new(Mutex::new(None));
+    let driver_result = result.clone();
     let shared_drv = shared.clone();
     let tx_drv = js_tx.clone();
     let wake_drv = wake_tx;
     std::thread::Builder::new()
         .name("cavetto-bench-driver".into())
         .spawn(move || {
-            let run_step_and_wait_frame = |case_name: &str, seq: u64| -> Result<(usize, u64, u64, u64, u64), String> {
-                let frame_before = shared_drv.0.lock().frame_seq;
-                let (rtx, rrx) = mpsc::channel();
+            let dispatch = |case: &str, sequence: u64, publish: bool| -> Result<Step, String> {
+                let (reply, result) = mpsc::channel();
                 tx_drv
                     .send(BenchJsCmd::RunBenchStep {
-                        case_name: case_name.to_string(),
-                        sequence: seq,
-                        reply: rtx,
+                        case_name: case.to_owned(),
+                        sequence,
+                        publish,
+                        reply,
                     })
-                    .map_err(|_| "js thread closed".to_string())?;
-                let (op_delta, t0_t1) = rrx
+                    .map_err(|_| "JS thread closed".to_owned())?;
+                result
                     .recv_timeout(Duration::from_secs(15))
-                    .map_err(|_| format!("bench step {case_name} timeout"))??;
-                let (lock, cv) = &*shared_drv;
-                let mut g = lock.lock();
-                let deadline = Instant::now() + Duration::from_secs(5);
-                while g.frame_seq == frame_before && Instant::now() < deadline {
-                    cv.wait_until(&mut g, deadline);
-                }
-                Ok((
-                    op_delta,
-                    t0_t1,
-                    g.last_t1_to_t2_us,
-                    g.last_t2_to_t3_us,
-                    g.last_t0_to_t3_us,
-                ))
+                    .map_err(|_| format!("benchmark step {case} timed out"))?
             };
-
-            let run_js_only = |case_name: &str, seq: u64| -> Result<(usize, u64), String> {
-                let (rtx, rrx) = mpsc::channel();
-                tx_drv
-                    .send(BenchJsCmd::RunBenchStep {
-                        case_name: case_name.to_string(),
-                        sequence: seq,
-                        reply: rtx,
-                    })
-                    .map_err(|_| "js thread closed".to_string())?;
-                rrx.recv_timeout(Duration::from_secs(15))
-                    .map_err(|_| format!("js step {case_name} timeout"))?
-            };
-
-            // Wait for initial GPUI first frame
-            {
-                let (lock, cv) = &*shared_drv;
-                let mut g = lock.lock();
-                let deadline = Instant::now() + Duration::from_secs(30);
-                while g.frame_seq == 0 && Instant::now() < deadline {
-                    cv.wait_until(&mut g, deadline);
+            let run_step_and_wait_frame = |case: &str, sequence: u64| -> Result<_, String> {
+                let step = dispatch(case, sequence, true)?;
+                if step.ops == 0 {
+                    return Err(format!("benchmark step {case} did not mutate its scene"));
                 }
-            }
+                let (queue, paint, total) = await_paint(&shared_drv, &step, case)?;
+                Ok((step.ops, step.js_us, queue, paint, total))
+            };
+            let clear_rows = |sequence| -> Result<(), String> {
+                // Setup may run on the initially empty table. No-op setup has no paint.
+                let step = dispatch("clear_rows", sequence, true)?;
+                if step.ops > 0 {
+                    await_paint(&shared_drv, &step, "clear_rows")?;
+                }
+                Ok(())
+            };
 
             let mut peak_rss = current_process_rss_kib().unwrap_or(0);
             let sample_rss = |peak: &mut u64| {
@@ -606,26 +568,15 @@ pub fn start_bench_session(
                 }
             };
 
-            // Warmup phase (2 full cycles, discarded)
-            for w in 0..2u64 {
-                let _ = run_step_and_wait_frame("create_1k", w);
-                let _ = run_step_and_wait_frame("partial_update_10th", w);
-                let _ = run_step_and_wait_frame("select_row", w + 1);
-                let _ = run_step_and_wait_frame("swap_rows", w);
-                let _ = run_step_and_wait_frame("uikit_theme_toggle", w);
-                let _ = run_step_and_wait_frame("clear_rows", w);
-            }
-            sample_rss(&mut peak_rss);
-
             let mut cases: Vec<CaseMetrics> = Vec::new();
             let measure_case = |case_id: &str,
                                 warmup_runs: usize,
                                 iterations: usize,
-                                mut setup_fn: Box<dyn FnMut(usize)>,
+                                mut setup_fn: Box<dyn FnMut(usize) -> Result<(), String> + '_>,
                                 peak: &mut u64|
              -> Result<CaseMetrics, String> {
                 for w in 0..warmup_runs {
-                    setup_fn(w);
+                    setup_fn(w)?;
                     let _ = run_step_and_wait_frame(case_id, 10_000 + (w as u64))?;
                 }
                 let mut js_s = Vec::with_capacity(iterations);
@@ -634,8 +585,9 @@ pub fn start_bench_session(
                 let mut tot_s = Vec::with_capacity(iterations);
                 let mut total_ops = 0usize;
                 for i in 0..iterations {
-                    setup_fn(warmup_runs + i);
-                    let (ops, t01, t12, t23, t03) = run_step_and_wait_frame(case_id, (i + 1) as u64)?;
+                    setup_fn(warmup_runs + i)?;
+                    let (ops, t01, t12, t23, t03) =
+                        run_step_and_wait_frame(case_id, (i + 1) as u64)?;
                     total_ops += ops;
                     js_s.push(t01);
                     q_s.push(t12);
@@ -651,20 +603,42 @@ pub fn start_bench_session(
                     total_ops,
                     js_scene: summarize_us(&js_s),
                     queue_wait: summarize_us(&q_s),
-                    gpui_paint: summarize_us(&p_s),
+                    host_paint: summarize_us(&p_s),
                     frame_total: summarize_us(&tot_s),
                 })
             };
 
             let mut run_all = || -> Result<Value, String> {
+                {
+                    let (lock, cv) = &*shared_drv;
+                    let mut state = lock.lock();
+                    let deadline = Instant::now() + Duration::from_secs(30);
+                    while !state.has_frame(0, GENERATION, state.scene.revision())
+                        || state.first_frame_ms.is_none()
+                    {
+                        if Instant::now() >= deadline {
+                            return Err("no initial Rune benchmark frame".into());
+                        }
+                        cv.wait_until(&mut state, deadline);
+                    }
+                }
+                // Warmup phase (2 full cycles, discarded)
+                for w in 0..2u64 {
+                    run_step_and_wait_frame("create_1k", w)?;
+                    run_step_and_wait_frame("partial_update_10th", w)?;
+                    run_step_and_wait_frame("select_row", w + 1)?;
+                    run_step_and_wait_frame("swap_rows", w)?;
+                    run_step_and_wait_frame("uikit_theme_toggle", w)?;
+                    run_step_and_wait_frame("clear_rows", w)?;
+                }
+                sample_rss(&mut peak_rss);
+
                 // 1. create_1k (ensure empty before each run)
                 cases.push(measure_case(
                     "create_1k",
                     2,
                     12,
-                    Box::new(|i| {
-                        let _ = run_step_and_wait_frame("clear_rows", i as u64);
-                    }),
+                    Box::new(|i| clear_rows(i as u64)),
                     &mut peak_rss,
                 )?);
 
@@ -673,7 +647,7 @@ pub fn start_bench_session(
                     "replace_1k",
                     2,
                     12,
-                    Box::new(|_| {}),
+                    Box::new(|_| Ok(())),
                     &mut peak_rss,
                 )?);
 
@@ -682,7 +656,7 @@ pub fn start_bench_session(
                     "partial_update_10th",
                     2,
                     12,
-                    Box::new(|_| {}),
+                    Box::new(|_| Ok(())),
                     &mut peak_rss,
                 )?);
 
@@ -691,7 +665,7 @@ pub fn start_bench_session(
                     "select_row",
                     2,
                     15,
-                    Box::new(|_| {}),
+                    Box::new(|_| Ok(())),
                     &mut peak_rss,
                 )?);
 
@@ -700,7 +674,7 @@ pub fn start_bench_session(
                     "swap_rows",
                     2,
                     15,
-                    Box::new(|_| {}),
+                    Box::new(|_| Ok(())),
                     &mut peak_rss,
                 )?);
 
@@ -710,8 +684,9 @@ pub fn start_bench_session(
                     2,
                     12,
                     Box::new(|i| {
-                        let _ = run_step_and_wait_frame("clear_rows", 100 + i as u64);
-                        let _ = run_step_and_wait_frame("create_1k", 100 + i as u64);
+                        clear_rows(100 + i as u64)?;
+                        run_step_and_wait_frame("create_1k", 100 + i as u64)?;
+                        Ok(())
                     }),
                     &mut peak_rss,
                 )?);
@@ -722,18 +697,19 @@ pub fn start_bench_session(
                     2,
                     12,
                     Box::new(|i| {
-                        let _ = run_step_and_wait_frame("create_1k", 200 + i as u64);
+                        run_step_and_wait_frame("create_1k", 200 + i as u64)?;
+                        Ok(())
                     }),
                     &mut peak_rss,
                 )?);
 
                 // 8. uikit_theme_toggle (clean header UIKit state)
-                let _ = run_step_and_wait_frame("clear_rows", 300);
+                clear_rows(300)?;
                 cases.push(measure_case(
                     "uikit_theme_toggle",
                     2,
                     20,
-                    Box::new(|_| {}),
+                    Box::new(|_| Ok(())),
                     &mut peak_rss,
                 )?);
 
@@ -741,29 +717,26 @@ pub fn start_bench_session(
                 let mut burst_js_samples = Vec::with_capacity(120);
                 let mut burst_ops = 0usize;
                 let burst_start = Instant::now();
-                let mut frame_before_burst = shared_drv.0.lock().frame_seq;
+                let mut dropped = 0;
+                let mut last = None;
                 for b in 1..=120u64 {
-                    if b == 120 {
-                        frame_before_burst = shared_drv.0.lock().frame_seq;
-                    }
-                    let (ops, t01) = run_js_only("burst_step", b)?;
-                    burst_ops += ops;
-                    burst_js_samples.push(t01);
+                    // Execute all 120 JS mutations, publishing only the final scene for this burst.
+                    let step = dispatch("burst_step", b, b == 120)?;
+                    burst_ops += step.ops;
+                    dropped += usize::from(step.ops == 0);
+                    burst_js_samples.push(step.js_us);
+                    last = Some(step);
                 }
                 let burst_js_total_us = burst_start.elapsed().as_micros() as u64;
-                {
-                    let (lock, cv) = &*shared_drv;
-                    let mut g = lock.lock();
-                    let deadline = Instant::now() + Duration::from_secs(5);
-                    while g.frame_seq == frame_before_burst && Instant::now() < deadline {
-                        cv.wait_until(&mut g, deadline);
-                    }
+                if dropped != 0 {
+                    return Err(format!("burst lost {dropped} scene mutations"));
                 }
+                await_paint(&shared_drv, &last.ok_or("no burst steps")?, "burst_step")?;
                 let burst_e2e_us = burst_start.elapsed().as_micros() as u64;
                 sample_rss(&mut peak_rss);
 
                 // Restore 100 visible rows cleanly before optional hold/screenshot
-                let _ = run_step_and_wait_frame("create_1k", 999);
+                run_step_and_wait_frame("create_1k", 999)?;
 
                 let g = shared_drv.0.lock();
                 let artifact_bytes = std::env::current_exe()
@@ -772,14 +745,19 @@ pub fn start_bench_session(
                     .map(|m| m.len());
 
                 Ok(json!({
-                    "schema": "cavetto-perf-package/v1",
+                    "schema": "cavetto-perf-package/v2",
                     "framework": BENCH_FRAMEWORK,
                     "os": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,
-                    "backend": backend_name,
+                    "backend": identity.backend_id,
+                    "implementation": identity.implementation,
+                    "execution_mode": "native-window",
+                    "frame_seq": g.frame_seq,
+                    "painted_revision": g.painted_scene_rev,
                     "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
                     "artifact_bytes": artifact_bytes,
                     "bundle_bytes": bundle_bytes,
+                    "bundle_sha256": digest,
                     "cold_start_ms": g.first_frame_ms,
                     "peak_rss_kib": if peak_rss > 0 { Value::from(peak_rss) } else { Value::Null },
                     "cases": cases,
@@ -788,31 +766,41 @@ pub fn start_bench_session(
                         "total_ops": burst_ops,
                         "js_scene_total_us": burst_js_total_us,
                         "frame_flush_total_us": burst_e2e_us,
-                        "dropped_or_overwritten": 0,
+                        "dropped_or_overwritten": dropped,
                         "js_scene": summarize_us(&burst_js_samples),
                     },
                     "t4_gpu_present_latency_ms": Value::Null
                 }))
             };
 
-            let payload = match run_all() {
-                Ok(v) => v,
-                Err(err) => json!({
-                    "schema": "cavetto-perf-package/v1",
+            let outcome = run_all();
+            let mut completion = outcome.as_ref().map(|_| ()).map_err(Clone::clone);
+            let failure = |err: &str| {
+                json!({
+                    "schema": "cavetto-perf-package/v2",
                     "framework": BENCH_FRAMEWORK,
                     "error": err,
                     "t4_gpu_present_latency_ms": Value::Null
-                }),
+                })
             };
+            let payload = outcome.unwrap_or_else(|error| failure(&error));
 
             let serialized = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
             if let Some(out) = out_json_path {
-                if let Some(parent) = out.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
+                if let Err(error) = parent
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::write(&out, format!("{serialized}\n")))
+                {
+                    completion = Err(format!("write {}: {error}", out.display()));
                 }
-                let _ = std::fs::write(&out, format!("{serialized}\n"));
             }
-            on_complete(&serialized);
+            if let Err(error) = &completion {
+                on_complete(&failure(error).to_string());
+            } else {
+                on_complete(&serialized);
+            }
+            *driver_result.lock() = Some(completion);
 
             if hold_ms == u64::MAX {
                 return;
@@ -824,11 +812,7 @@ pub fn start_bench_session(
             if tx_drv.send(BenchJsCmd::Shutdown(stx)).is_ok() {
                 let _ = srx.recv_timeout(Duration::from_secs(5));
             }
-            {
-                let mut g = shared_drv.0.lock();
-                g.should_quit = true;
-            }
-            let _ = wake_drv.try_send(());
+            wake_drv.close();
         })
         .map_err(|e| format!("spawn bench driver thread: {e}"))?;
 
@@ -836,5 +820,60 @@ pub fn start_bench_session(
         shared,
         js_tx,
         wake_rx,
+        backend,
+        result,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measurement_requires_the_matching_publication_and_paint() {
+        let step = Step {
+            ops: 10,
+            js_us: 12,
+            revision: 42,
+            dispatch: 17,
+            frame_before: 10,
+        };
+        let mut state = UiHostState {
+            frame_seq: 11,
+            painted_generation: GENERATION,
+            painted_scene: Some(Scene::default()),
+            painted_scene_rev: 42,
+            last_timing_rev: 42,
+            last_timing_dispatch: 17,
+            js_dispatch_seq: 17,
+            ..Default::default()
+        };
+        assert!(matches_paint(&state, &step));
+        state.frame_seq = 10;
+        assert!(!matches_paint(&state, &step));
+        state.frame_seq = 12;
+        state.painted_scene_rev = 43;
+        state.last_timing_rev = 43;
+        assert!(!matches_paint(&state, &step));
+        state.painted_scene_rev = 42;
+        state.last_timing_rev = 42;
+        state.last_timing_dispatch = 16;
+        assert!(!matches_paint(&state, &step));
+        state.last_timing_dispatch = 17;
+        state.painted_generation = 2;
+        assert!(!matches_paint(&state, &step));
+    }
+
+    #[test]
+    fn stale_input_is_not_sent_to_the_benchmark_worker() {
+        let (sender, receiver) = mpsc::channel();
+        let sink = BenchEvents(sender);
+        assert!(sink.dispatch_events(GENERATION + 1, vec![], None).is_err());
+        assert!(receiver.try_recv().is_err());
+        sink.dispatch_events(GENERATION, vec![], None).unwrap();
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(BenchJsCmd::DispatchEvents { .. })
+        ));
+    }
 }

@@ -15,5 +15,5 @@
 - `src/`：可执行入口与平台启动接线。
 
 ## 测试与验证入口
-- Release 基准二进制运行（需对应平台 Rust 工具链与 `.zed-source`）。
+- Release 基准二进制运行（需对应平台 Rust 工具链与锁定版本 Rune）。
 - 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。
