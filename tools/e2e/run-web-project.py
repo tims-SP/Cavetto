@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import sync_playwright
 
-from project_sdk import NotesProject, require, until
+from project_sdk import NotesProject, require, sha256, until
 
 
 class Project(NotesProject):
@@ -39,7 +39,7 @@ class Project(NotesProject):
         require(not data["hostErrors"], str(data["hostErrors"])[:500])
         return data
 
-    def wait_page(self, previous=None):
+    def wait_page(self, previous=None, *, control="save-note"):
         def painted():
             state = self.state()
             reports = state.get("browserReports") or {}
@@ -60,7 +60,7 @@ class Project(NotesProject):
         workers = [worker.url for worker in self.page.workers]
         require(len(workers) == 1 and workers[0].endswith("/cavetto-spidermonkey-worker.js"),
                 f"unexpected live Workers {workers}")
-        self.node("save-note")
+        self.node(control)
         return ready
 
     def check_boundaries(self):
@@ -84,7 +84,7 @@ class Project(NotesProject):
         self.record("access-control", rejected=rejected)
 
     @contextmanager
-    def start(self, watch):
+    def start(self, watch, *, control="save-note"):
         args = [self.root / "node_modules/.bin/cavetto-app", "dev", "--web"]
         if not watch:
             args.append("--no-watch")
@@ -115,7 +115,7 @@ class Project(NotesProject):
                     self.page.get_by_role("link", name="Try again").click()
             else:
                 self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
-            state = self.wait_page()
+            state = self.wait_page(control=control)
             require(self.page.locator("#cavetto-startup").is_hidden(), "startup status obscures the first frame")
             require(not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert"), "HUD inactive")
             if watch:
@@ -196,6 +196,92 @@ class Project(NotesProject):
         else:
             self.next_generation(before)
             self.record("button-reloaded", generation=before + 1)
+
+    def preferences(self):
+        """Exercise the same published JSX, decimal range and controls as Linux."""
+        self.example("layout")
+        with self.start(False, control="layout"):
+            self.record("preferences-started", bundle_sha256=sha256(self.bundle))
+            for control in ("layout", "picker", "zoom", "section"):
+                self.check_map(control, reverse=True)
+            self.page.screenshot(path=self.output / "layout.png")
+            self.pointer("layout-line")
+            self.expect_state("layout-line", "checked", True)
+            for confirm in (False, True):
+                self.pointer("picker-trigger")
+                self.expect_state("picker-trigger", "expanded", True)
+                self.expect_state("picker-option-line", "focused", True)
+                self.page.keyboard.press("ArrowDown")
+                self.expect_state("picker-option-page", "focused", True)
+                self.expect_state("layout-line", "checked", True)
+                self.page.screenshot(path=self.output / "listbox.png")
+                self.page.keyboard.press("Enter" if confirm else "Escape")
+                self.expect_state("picker-trigger", "expanded", False)
+                self.expect_state("layout-page", "checked", confirm)
+            self.record("shared-selection", skipped_disabled=True, escape_preserved=True)
+
+            def value(expected):
+                def matches():
+                    current = (self.query("zoom") or {}).get("value")
+                    return type(current) in (int, float) and current == expected
+                until(matches, f"zoom = {expected}")
+
+            value(1)
+            initial = self.node("preview")["bounds"]["height"]
+            bounds = self.node("zoom")["bounds"]
+            canvas = self.page.locator("canvas[data-rune-canvas]").bounding_box()
+            require(canvas is not None, "missing slider canvas")
+            x, y = canvas["x"] + bounds["x"], canvas["y"] + bounds["y"]
+            left, right = x + 4, x + bounds["width"] - 4
+            middle = y + bounds["height"] / 2
+            mouse = self.page.mouse
+            mouse.click(left, middle)
+            value(0.8)
+            for key, expected in (("ArrowRight", 0.9), ("End", 1.55), ("ArrowLeft", 1.5)):
+                self.page.keyboard.press(key)
+                value(expected)
+            self.pointer("zoom-inc")
+            value(1.55)
+            self.expect_state("zoom-inc", "enabled", False)
+            require(self.node("preview")["bounds"]["height"] > initial, "slider did not resize the preview")
+            self.page.screenshot(path=self.output / "maximum.png")
+
+            def track(name):
+                return self.page.screenshot(path=self.output / name, clip={
+                    "x": x, "y": y + 3, "width": bounds["width"], "height": bounds["height"] - 6,
+                })
+
+            mouse.move(right, middle)
+            original = track("track.png")
+            mouse.down()
+            try:
+                mouse.move(left, middle, steps=6)
+                until(lambda: track("drag.png") != original, "visible slider drag")
+                value(1.55)
+                self.page.keyboard.press("Escape")
+                until(lambda: track("cancel.png") == original, "cancelled drag restored the initial pixels")
+            finally:
+                mouse.up()
+            value(1.55)
+            mouse.move(right, middle)
+            mouse.down()
+            try:
+                mouse.move(left, middle, steps=6)
+            finally:
+                mouse.up()
+            value(0.8)
+            self.expect_state("zoom-dec", "enabled", False)
+            require(track("minimum.png") != original, "slider did not move")
+            self.pointer("section-notes")
+            self.expect_state("section-notes", "selected", True)
+            self.page.screenshot(path=self.output / "notes-tab.png")
+            self.pointer("section-preview")
+            self.expect_state("section-preview", "selected", True)
+            require(self.node("preview")["bounds"]["height"] < initial,
+                    "remounted preview lost the selected font size")
+            self.record("preferences", decimal_steps=True, min_max=True, preview_resized=True,
+                        drag_preview=True, escape_cancelled=True, drag_committed=True, tabs=True, remounted=True)
+        self.record("passed", scenario="preferences")
 
     def scenario(self):
         text = "Cavetto-42"
@@ -323,12 +409,17 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--executable", help="installed Chromium executable")
     parser.add_argument("--offline", action="store_true", help="require cached npm packages")
+    parser.add_argument("--preferences", action="store_true", help="exercise the SDK reading preferences example")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="cavetto-browser-") as scratch, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.executable)
         try:
-            Project(args, Path(scratch), browser).scenario()
+            project = Project(args, Path(scratch), browser)
+            if args.preferences:
+                project.preferences()
+            else:
+                project.scenario()
         finally:
             browser.close()
 
