@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.1/event.schema.json",
-  "title": "Cavetto Runtime Evidence Event Payloads 0.1",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.2/event.schema.json",
+  "title": "Cavetto Runtime Evidence Event Payloads 0.2",
   "oneOf": [
     {
       "$ref": "#/$defs/runtimeStarted"
@@ -55,7 +55,7 @@
       "$ref": "#/$defs/assertion"
     },
     {
-      "$ref": "#/$defs/gpuiInput"
+      "$ref": "#/$defs/hostInput"
     },
     {
       "$ref": "#/$defs/sceneCommitted"
@@ -71,6 +71,9 @@
     },
     {
       "$ref": "#/$defs/operationStageCompleted"
+    },
+    {
+      "$ref": "#/$defs/operationStageNotRequired"
     },
     {
       "$ref": "#/$defs/operationStageFailed"
@@ -449,22 +452,30 @@
       },
       "additionalProperties": false
     },
-    "gpuiInput": {
+    "hostInput": {
       "type": "object",
       "required": [
+        "backend",
         "host_event_id",
         "input_kind",
         "scene_revision"
       ],
       "properties": {
+        "backend": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
         "host_event_id": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "input_kind": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "target_element_id": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "scene_revision": {
           "type": "integer",
@@ -1260,6 +1271,31 @@
           "type": "integer",
           "minimum": 100,
           "maximum": 599
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationStageNotRequired": {
+      "type": "object",
+      "required": [
+        "stage",
+        "reason"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "InputAccepted",
+            "HostDispatchComplete",
+            "FrameworkFlushComplete",
+            "SceneCommitComplete",
+            "LayoutComplete",
+            "FrameComplete",
+            "DomainComplete"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false

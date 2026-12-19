@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.1/span.schema.json",
-  "title": "Cavetto Runtime Evidence Span Payloads 0.1",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.2/span.schema.json",
+  "title": "Cavetto Runtime Evidence Span Payloads 0.2",
   "oneOf": [
     {
       "$ref": "#/$defs/started"

@@ -73,11 +73,13 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
     let (
         JsCmd::DispatchEvents {
             generation: g,
+            native: first_native,
             events: a,
             reply: None,
         },
         JsCmd::DispatchEvents {
             generation: h,
+            native: second_native,
             events: b,
             reply: None,
         },
@@ -86,6 +88,7 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
         return false;
     };
     g == h
+        && first_native == second_native
         && !a.is_empty()
         && a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
@@ -201,6 +204,7 @@ mod tests {
 
     fn drag(phase: &str, epoch: u64, generation: u64, target: u64) -> JsCmd {
         JsCmd::DispatchEvents {
+            native: true,
             generation,
             events: vec![HostEvent {
                 event_id: epoch,
@@ -271,6 +275,18 @@ mod tests {
         assert_eq!(queue.telemetry()["pending"], 0);
         drop(queue);
         assert!(rx.recv().is_err());
+    }
+
+    #[test]
+    fn native_input_cannot_replace_an_equivalent_control_observation() {
+        let a = drag("move", 1, 1, 1);
+        let mut b = drag("move", 2, 1, 1);
+        assert!(replaces(&b, &a));
+        if let JsCmd::DispatchEvents { native, .. } = &mut b {
+            *native = false;
+        }
+        assert!(!replaces(&a, &b));
+        assert!(!replaces(&b, &a));
     }
 
     #[test]

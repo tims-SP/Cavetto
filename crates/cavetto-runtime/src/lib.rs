@@ -2,6 +2,7 @@
 pub mod coverage;
 pub mod debugger;
 pub mod diagnostics;
+mod host_input;
 pub mod inspector;
 pub mod intervention;
 pub mod jobs;
@@ -37,6 +38,7 @@ pub use diagnostics::{
     inspect_hit_test,
     inspect_node_detail,
 };
+pub use host_input::HostInputObserver;
 pub use inspector::{
     ChangeRecord,
     DebugValue,
@@ -294,8 +296,20 @@ impl RuntimeServices {
         ) -> Result<Arc<dyn CapabilityBackend>, String>,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        // Preserve earlier archives in place. No migration, replay or mixed
+        // writes across envelope generations, even on a reused user profile.
+        let mut evidence_dir = data_dir.to_path_buf();
+        for name in ["system", "evidence-v2"] {
+            evidence_dir.push(name);
+            match std::fs::create_dir(&evidence_dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && evidence_dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) => {}
+                Err(e) => return Err(format!("open private evidence directory: {e}")),
+            }
+        }
         let evidence = Arc::new(cavetto_evidence_store::SqliteEvidenceStore::open(
-            data_dir.join("evidence.sqlite"), data_dir.join("artifacts"),
+            evidence_dir.join("evidence.sqlite"), evidence_dir.join("artifacts"),
         ).map_err(|e| format!("open evidence: {e}"))?);
         let grants = grants_path.unwrap_or_else(|| data_dir.join("grants.json"));
         let permissions = Arc::new(DynamicPermissionEngine::new(Some(grants), Some(evidence.clone()))
@@ -429,6 +443,12 @@ impl CavettoRuntime {
 
     pub fn session_snapshot(&self) -> SessionState {
         self.session.lock().clone()
+    }
+
+    fn observed_target(&self) -> Value {
+        let mut descriptor = json!(self.host.target_descriptor());
+        descriptor["backend"] = json!(self.host.ui_backend_name());
+        descriptor
     }
 
     pub fn engine_name(&self) -> &'static str {
@@ -574,7 +594,7 @@ impl CavettoRuntime {
             // ── Session & Leases ─────────────────────────────────────────
             "session.status" | "debug.status" | "app.status" => {
                 let s = self.session.lock().clone();
-                let desc = self.host.target_descriptor();
+                let desc = self.observed_target();
                 let telemetry = self.host.host_telemetry();
                 Ok((
                     format!("session {} gen {}", s.session_id, s.generation_id),
@@ -1430,62 +1450,35 @@ impl CavettoRuntime {
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let outcome = self.host.dispatch_host_input(&input_req).map_err(|e| {
-                    let st = if e.starts_with("UNSUPPORTED") {
-                        StageStatus::Unsupported
-                    } else {
-                        StageStatus::Failed
-                    };
-                    tracker.record_stage(OperationStage::HostDispatchComplete, st, None, None, Some(&e));
-                    let code = if e.starts_with("UNSUPPORTED") {
-                        "UNSUPPORTED_CAPABILITY"
-                    } else if e.starts_with("AMBIGUOUS_LOCATOR") {
-                        "AMBIGUOUS_LOCATOR"
-                    } else if e.starts_with("ELEMENT_NOT_LAID_OUT") {
-                        "ELEMENT_NOT_LAID_OUT"
-                    } else {
-                        "HOST_ACTION_FAILED"
-                    };
-                    (code, e, false)
-                })?;
-
-                let rev_opt = Some(outcome.scene_revision);
-                let frame_opt = outcome.frame_id.as_deref();
-                tracker.record_stage(
-                    OperationStage::HostDispatchComplete,
-                    if outcome.event_dispatched { StageStatus::Complete } else { StageStatus::Failed },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::FrameworkFlushComplete,
-                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.framework_flushed { None } else { Some("no listener invoked") },
-                );
-                tracker.record_stage(
-                    OperationStage::SceneCommitComplete,
-                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.scene_committed { None } else { Some("scene unchanged") },
-                );
-                tracker.record_stage(
-                    OperationStage::LayoutComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.frame_changed { None } else { Some("no layout/frame invalidation") },
-                );
-                tracker.record_stage(
-                    OperationStage::FrameComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.frame_changed { None } else { Some("no new frame produced") },
-                );
+                let outcome = match self.host.dispatch_host_input(&input_req) {
+                    Ok(outcome) if outcome.event_dispatched && outcome.route == "host_input" => outcome,
+                    rejected => {
+                        let message = rejected.err().unwrap_or_else(|| "host did not dispatch input".into());
+                        let (status, code) = if message.starts_with("UNSUPPORTED") {
+                            (StageStatus::Unsupported, "UNSUPPORTED_CAPABILITY")
+                        } else if message.starts_with("AMBIGUOUS_LOCATOR") {
+                            (StageStatus::Failed, "AMBIGUOUS_LOCATOR")
+                        } else if message.starts_with("ELEMENT_NOT_LAID_OUT") {
+                            (StageStatus::Failed, "ELEMENT_NOT_LAID_OUT")
+                        } else {
+                            (StageStatus::Failed, "HOST_ACTION_FAILED")
+                        };
+                        tracker.record_stage(OperationStage::HostDispatchComplete, status, None, None, Some(code));
+                        tracker.finish(false, json!({"error_code":code}))
+                            .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                        return Err((code, message, false));
+                    }
+                };
+                if let Err(error) = tracker.host_input_dispatched(
+                    self.host.ui_backend_name(), &outcome.sequence.to_string(), &input_req.action,
+                    outcome.routed_public_id.as_deref(), outcome.scene_revision,
+                ) {
+                    // The application already received the input. Retrying it
+                    // automatically could duplicate an irreversible action.
+                    let _ = tracker.finish(false, json!({"error_code":"EVIDENCE_ERROR"}));
+                    return Err(("EVIDENCE_ERROR", error.to_string(), false));
+                }
+                tracker.record_outcome(&outcome);
 
                 let receipt = tracker
                     .finish(true, json!({
@@ -1496,7 +1489,7 @@ impl CavettoRuntime {
                         "scene_revision": outcome.scene_revision,
                         "frame_id": outcome.frame_id,
                     }))
-                    .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry(
@@ -1582,47 +1575,22 @@ impl CavettoRuntime {
                     StageStatus::NotRequired,
                     None,
                     None,
-                    Some("direct framework.invoke bypassed GPUI Host input"),
+                    Some("direct framework.invoke bypassed Host input"),
                 );
 
-                let outcome = self
-                    .host
-                    .invoke_framework_action(target_id, action, value)
-                    .map_err(|e| {
-                        tracker.record_stage(OperationStage::FrameworkFlushComplete, StageStatus::Failed, None, None, Some(&e));
-                        ("FRAMEWORK_INVOKE_FAILED", e, false)
-                    })?;
-
-                let rev_opt = Some(outcome.scene_revision);
-                let frame_opt = outcome.frame_id.as_deref();
-                tracker.record_stage(
-                    OperationStage::FrameworkFlushComplete,
-                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::SceneCommitComplete,
-                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::LayoutComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::FrameComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
+                let outcome = match self.host.invoke_framework_action(target_id, action, value) {
+                    Ok(outcome) => outcome,
+                    Err(message) => {
+                        tracker.record_stage(
+                            OperationStage::FrameworkFlushComplete, StageStatus::Failed,
+                            None, None, Some("FRAMEWORK_INVOKE_FAILED"),
+                        );
+                        tracker.finish(false, json!({"error_code":"FRAMEWORK_INVOKE_FAILED"}))
+                            .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                        return Err(("FRAMEWORK_INVOKE_FAILED", message, false));
+                    }
+                };
+                tracker.record_outcome(&outcome);
 
                 let receipt = tracker
                     .finish(true, json!({
@@ -1632,7 +1600,7 @@ impl CavettoRuntime {
                         "scene_revision": outcome.scene_revision,
                         "frame_id": outcome.frame_id,
                     }))
-                    .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry(
@@ -1839,7 +1807,7 @@ impl CavettoRuntime {
             // ── Scope Debugger (D0/D8/RD0-RD5) ───────────────────
             "debug.targets.list" => {
                 self.sync_host_debugger_pause();
-                let desc = self.host.target_descriptor();
+                let desc = self.observed_target();
                 Ok(("1 reachable debug target".into(), json!({ "targets": [desc] }), vec![]))
             }
             "debug.pause" => {
@@ -4606,7 +4574,7 @@ impl CavettoRuntime {
                 if spec.kind == "pinch" || spec.kind == "multitouch" {
                     return Err((
                         "UNSUPPORTED_CAPABILITY",
-                        format!("gesture '{}' multitouch is unsupported on current desktop/headless GPUI target", spec.kind),
+                        format!("gesture '{}' multitouch is unsupported on current host", spec.kind),
                         false,
                     ));
                 }
@@ -5566,6 +5534,9 @@ mod tests {
     }
 
     impl HostDriver for MockHost {
+        fn ui_backend_name(&self) -> &str {
+            "test"
+        }
         fn snapshot_scene(&self) -> Scene {
             self.scene.lock().clone()
         }
@@ -7215,6 +7186,42 @@ mod tests {
         assert_eq!(inv["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"], "not_required");
         assert_eq!(inv["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"], "complete");
         assert_eq!(inv["data"]["receipt"]["stages"]["FrameComplete"]["status"], "complete");
+
+        // Only real host input gets a dispatch event. A text value, failed
+        // route or direct framework intervention must not be presented as one.
+        let action = |id: &str, target: &str| rt.handle_request(RuntimeRequest {
+            request_id: id.into(), principal_id: "s2-agent".into(), lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({"targetId": target, "action":"type","value":"PRIVATE_INPUT"}),
+        });
+        let failed = action("s2-missing", "missing");
+        assert_eq!(failed["ok"], false);
+        let typed = action("s2-input", "save-btn");
+        assert_eq!(typed["ok"], true, "{typed}");
+        let trace = rt.handle_request(RuntimeRequest {
+            request_id: "s2-trace".into(), principal_id: "s2-agent".into(), lease_epoch: None,
+            method: "trace.query".into(), params: json!({"eventName":"host.input.dispatched"}),
+        });
+        let inputs = trace["data"]["events"].as_array().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0]["envelope"]["payload"]["input_kind"], "click");
+        let input = &inputs[1]["envelope"];
+        assert_eq!(input["producer"]["kind"], "host");
+        assert_eq!(input["payload"]["backend"], "test");
+        assert_eq!(input["payload"]["input_kind"], "type");
+        assert_eq!(input["payload"]["target_element_id"], "save-btn");
+        assert_eq!(input["payload"]["scene_revision"], typed["data"]["sceneRevision"]);
+        assert_eq!(input["context"]["operation_id"], typed["data"]["receipt"]["operation_id"]);
+        assert_eq!(input["context"]["trace"]["trace_id"], typed["data"]["receipt"]["trace_id"]);
+        assert!(!trace.to_string().contains("PRIVATE_INPUT"));
+        let skipped = rt.evidence.query_events(
+            None, inv["data"]["receipt"]["operation_id"].as_str(),
+            Some("operation.stage.not_required"), 10,
+        ).unwrap();
+        assert!(skipped.iter().any(|entry| entry.envelope.payload["stage"] == "HostDispatchComplete"));
+        let spans = rt.evidence.query_spans(None, None, 50).unwrap();
+        assert!(spans.iter().any(|span| span.name == "host.input" && span.status == "error"));
+        assert!(!spans.iter().any(|span| span.name == "host.input" && span.end_store_sequence.is_none()));
 
         // 5. ui.wait barrier: satisfied immediately when target exists + laid out, and times out cleanly when unreachable
         let w_ok = rt.handle_request(RuntimeRequest {

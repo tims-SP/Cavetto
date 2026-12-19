@@ -188,6 +188,7 @@ struct App {
     target: Target,
     workspace: Option<Workspace>,
     poll: WorkspacePoll,
+    input_observer: Option<cavetto_runtime::HostInputObserver>,
     data_root: PathBuf,
     generation: u64,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
@@ -370,12 +371,13 @@ impl App {
                     self.shared.0.lock().stale_dispatches += 1;
                     return;
                 }
-                self.handle(JsCmd::DispatchEvents { generation, events, reply: None });
+                self.handle(JsCmd::DispatchEvents { generation, events, reply: None, native: true });
             }
             JsCmd::DispatchEvents {
                 generation,
                 events,
                 reply,
+                native,
             } => {
                 let started = Instant::now();
                 let out = if generation != self.generation {
@@ -393,6 +395,17 @@ impl App {
                         }
                         None => self.core.dispatch(self.target, &events),
                     };
+                    // Record accepted user dispatch only after coalescing and
+                    // generation checks. RPC input has its own operation trace.
+                    if native && result.is_ok() {
+                        if let Some(observer) = &self.input_observer {
+                            for event in &events {
+                                if let Err(error) = observer.dispatched(generation, event) {
+                                    self.record_publish_error(format!("input evidence: {error}"));
+                                }
+                            }
+                        }
+                    }
                     // A provider may show a user-facing failure without accepting
                     // the operation. Keep both that scene and the original error.
                     let result = match result {
@@ -626,6 +639,7 @@ pub(super) fn spawn(
     wake: async_channel::Sender<()>,
     inspector: Inspector,
     debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
+    input_observer: Option<cavetto_runtime::HostInputObserver>,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = js_queue::channel();
     let (ready, startup) = mpsc::sync_channel(1);
@@ -660,6 +674,7 @@ pub(super) fn spawn(
                     target,
                     workspace,
                     poll: WorkspacePoll::default(),
+                    input_observer,
                     data_root,
                     generation: 1,
                     shared,
@@ -716,6 +731,7 @@ mod poll_tests {
         for generation in 1..=2 {
             sender
                 .send(JsCmd::DispatchEvents {
+                    native: false,
                     generation,
                     events: vec![],
                     reply: None,
@@ -863,6 +879,7 @@ mod responsiveness {
             wake,
             inspector.clone(),
             None,
+            None,
         )
         .unwrap();
         let timeout = Duration::from_secs(3);
@@ -897,6 +914,7 @@ mod responsiveness {
                 start_t.elapsed().as_nanos() as u64,
             );
             tx.send(JsCmd::DispatchEvents {
+                native: false,
                 generation: 1,
                 events,
                 reply,
@@ -976,6 +994,7 @@ mod responsiveness {
         );
         let (reply, result) = mpsc::channel();
         tx.send(JsCmd::DispatchEvents {
+            native: false,
             generation: 1,
             events,
             reply: Some(reply),

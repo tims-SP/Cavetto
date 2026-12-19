@@ -338,7 +338,7 @@ impl InterventionEngine {
             g.seq
         };
         let env = EvidenceRecordEnvelope {
-            envelope_version: 1,
+            envelope_version: cavetto_evidence_store::ENVELOPE_VERSION,
             record_id: format!("rec-iv-{}", Uuid::new_v4()),
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),

@@ -93,6 +93,12 @@ pub struct LiveHostCapabilities {
 
 /// Routes Runtime operations to the active application Host.
 pub trait HostDriver: Send + Sync {
+    /// The observed UI backend, independent of the VM and execution mode.
+    /// An uninstrumented driver must not claim a production renderer.
+    fn ui_backend_name(&self) -> &str {
+        "unknown"
+    }
+
     /// Return the exact SDK artifact activated by this host. Tooling cannot
     /// supply an unrelated manifest for the same application generation.
     fn active_artifact(&self) -> Option<crate::update::ArtifactManifest> {

@@ -1,7 +1,7 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/scene-and-host.md (CON-DEV-RUNTIME, CON-HOST-EVENT-BRIDGE, CTR-HOST-CONTRACT-0.1, CTR-DEV-RUNTIME-DESIGN)
 //! Shared Cavetto host used by desktop (`cavetto-dev-host`),
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
-//! Zero direct dependency on GPUI or concrete rendering backends.
+//! The shared host dispatches via the public scene backend interfaces.
 
 use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
 use cavetto_runtime::{
@@ -40,7 +40,7 @@ impl UiEventSink for JsQueue {
         if events.first().is_some_and(|event| event.event_type == "input" && event.text.is_some()) {
             self.send(JsCmd::NativeEdit { generation, origin: origin.clone(), events })
         } else {
-            self.dispatch_events(generation, events, None)
+            self.send(JsCmd::DispatchEvents { native: true, generation, events, reply: None })
         }
     }
 
@@ -51,6 +51,7 @@ impl UiEventSink for JsQueue {
         reply: Option<Sender<Result<(), String>>>,
     ) -> Result<(), String> {
         self.send(JsCmd::DispatchEvents {
+            native: false,
             generation,
             events,
             reply,
@@ -171,6 +172,8 @@ pub enum JsCmd {
         events: Vec<HostEvent>,
     },
     DispatchEvents {
+        // RPC and replay can omit replies too, so origin is explicit.
+        native: bool,
         generation: u64,
         events: Vec<HostEvent>,
         reply: Option<Sender<Result<(), String>>>,
@@ -249,6 +252,7 @@ pub struct LiveBridge {
     pub motion_tx: async_channel::Sender<MotionHostCmd>,
     pub host_input_tx: async_channel::Sender<HostInputJob>,
     pub ui_backend: Arc<dyn UiBackendHost>,
+    ui_identity: cavetto_scene_mutation::ui_backend::UiBackendIdentity,
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
     pub bundle_source: BundleSource,
@@ -306,6 +310,10 @@ impl LiveBridge {
 }
 
 impl HostDriver for LiveBridge {
+    fn ui_backend_name(&self) -> &str {
+        &self.ui_identity.backend_id
+    }
+
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.metadata.lock().artifact.clone()
     }
@@ -396,7 +404,7 @@ impl HostDriver for LiveBridge {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        // Wait for named hitboxes to catch up without blocking GPUI. Pointer
+        // Wait for named hitboxes to catch up without blocking the UI. Pointer
         // input uses the visible snapshot. Neither may cross a generation.
         let (frame_before, rev_before, generation) = {
             let (lock, painted) = &*self.shared;
@@ -421,11 +429,11 @@ impl HostDriver for LiveBridge {
                 generation,
                 reply: reply_tx,
             })
-            .map_err(|_| "GPUI host window unavailable for host.input".to_string())?;
+            .map_err(|_| "host window unavailable for host.input".to_string())?;
 
         let dispatch = reply_rx
             .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "host.input GPUI window dispatch timeout".to_string())??;
+            .map_err(|_| "host.input window dispatch timeout".to_string())??;
 
         let mut framework_flushed = false;
         for js_rx in dispatch.js_replies {
@@ -576,6 +584,7 @@ impl HostDriver for LiveBridge {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.js_tx
             .send(JsCmd::DispatchEvents {
+                native: false,
                 generation,
                 events: chain,
                 reply: Some(reply_tx),
@@ -671,7 +680,11 @@ impl HostDriver for LiveBridge {
             framework: self.framework.clone(),
             engine: cavetto_runtime::EngineIdentity::SpiderMonkey {
                 engine_version: self.engine_version.clone(),
-                execution_mode: "native-gpui".into(),
+                execution_mode: if self.ui_identity.supports_window_loop {
+                    "native-window"
+                } else {
+                    "native-headless"
+                }.into(),
             },
             build_profile: self.profile.clone(),
             scope_debug_supported: scope_debug_supported(),
@@ -883,7 +896,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::Snapshot { reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.snapshot timed out".to_string())?
     }
@@ -892,7 +905,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::Graph { reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.graph timed out".to_string())?
     }
@@ -901,7 +914,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::Trace { limit, reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.trace timed out".to_string())?
     }
@@ -913,7 +926,7 @@ impl HostDriver for LiveBridge {
                 mode: mode.to_string(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.set_mode timed out".to_string())?
     }
@@ -926,7 +939,7 @@ impl HostDriver for LiveBridge {
                 mode: mode.to_string(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.reset timed out".to_string())?
     }
@@ -938,7 +951,7 @@ impl HostDriver for LiveBridge {
                 delta_ms,
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.advance timed out".to_string())?
     }
@@ -947,7 +960,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::StepFrame { dt_ms, reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.step_frame timed out".to_string())?
     }
@@ -959,7 +972,7 @@ impl HostDriver for LiveBridge {
                 spec: spec.clone(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.evaluate timed out".to_string())?
     }
@@ -971,7 +984,7 @@ impl HostDriver for LiveBridge {
                 steps: steps.clone(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "ui.trajectory timed out".to_string())?
     }
@@ -1111,7 +1124,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::RenderStats { reply: tx })
-            .map_err(|_| "GPUI render host unavailable".to_string())?;
+            .map_err(|_| "render host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(15))
             .map_err(|_| "render.stats timed out".to_string())?
     }
@@ -1124,7 +1137,7 @@ impl HostDriver for LiveBridge {
                 algorithm: algorithm.to_string(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI render host unavailable".to_string())?;
+            .map_err(|_| "render host unavailable".to_string())?;
         let _ = rx
             .recv_timeout(Duration::from_secs(15))
             .map_err(|_| "render.set_blur_override timed out".to_string())??;
@@ -1263,6 +1276,7 @@ pub fn start_host(
     let inspector_holder = Arc::new(Mutex::new(Some(services.inspector.clone())));
     let sm_debug_ctrl = Arc::new(Mutex::new(None));
 
+    let ui_backend_identity = ui_backend.identity();
     let (js_tx, engine_version, owner) = sm_host::spawn(
         bundle,
         data_dir.join("apps"),
@@ -1270,15 +1284,16 @@ pub fn start_host(
         wake_tx,
         inspector_holder,
         Some(sm_debug_ctrl.clone()),
+        Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
     )?;
 
-    let ui_backend_identity = ui_backend.identity();
     let driver = Arc::new(LiveBridge {
         shared: shared.clone(),
         js_tx: js_tx.clone(),
         motion_tx,
         host_input_tx,
         ui_backend: ui_backend.clone(),
+        ui_identity: ui_backend_identity.clone(),
         sm_debug_ctrl,
         metadata: Mutex::new(metadata),
         bundle_source: bundle_source.clone(),

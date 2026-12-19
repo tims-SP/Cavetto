@@ -174,6 +174,7 @@ fn reload(tx: &JsQueue, bundle: Bundle) -> Result<u64, String> {
 fn assert_rejects_old_input(tx: &JsQueue) {
     let (reply, result) = mpsc::channel();
     tx.send(JsCmd::DispatchEvents {
+        native: false,
         generation: 1,
         events: vec![],
         reply: Some(reply),
