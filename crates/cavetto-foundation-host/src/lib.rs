@@ -11,11 +11,13 @@ use cavetto_core::{
     tasks::{Status, TaskId},
     Core, Subject,
 };
+mod generation;
 mod providers;
 mod save;
 mod storage;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
+use generation::{close_targets, Applications, Mounted, Staged};
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
@@ -203,6 +205,12 @@ enum Action {
     Images,
     Books,
     Video,
+    InstallBundled {
+        app: String,
+    },
+    EnableBundled {
+        app: String,
+    },
     SwitchSkin {
         #[serde(default)]
         skin: Option<String>,
@@ -282,12 +290,64 @@ enum Action {
     },
     VideoNext,
     VideoPrevious,
+    VideoSubtitleFile {
+        path: String,
+    },
     VideoSubtitle {
         text: String,
     },
     VideoRemove {
         id: String,
     },
+}
+
+impl Action {
+    // Only an action owned by the mounted provider may change its feedback.
+    // File paths, decoder diagnostics and private storage errors must stay
+    // out of both the shell and the provider state sent to JS.
+    fn user_error(&self, owner: usize) -> Option<&'static str> {
+        use Action::*;
+        match (owner, self) {
+            (SHELL, InstallBundled { .. } | EnableBundled { .. }) => {
+                Some("App unavailable. Check installation status and free space.")
+            }
+            (HOME, HomeAdd { .. } | HomeEdit { .. } | HomeReset) => {
+                Some("Home could not save this layout. Check available space.")
+            }
+            (IMAGES, ImagesImport { .. } | ImagesSelect { .. }) => {
+                Some("Cannot open this image. Check its format and file access.")
+            }
+            (IMAGES, ImagesEdit { .. } | ImagesTag { .. } | ImagesRemove { .. }) => {
+                Some("Cannot update this image. Check the selection and free space.")
+            }
+            (IMAGES, ImagesExport { .. }) | (BOOKS, BooksExport { .. }) => {
+                Some("Export failed. Check file access and available space.")
+            }
+            (BOOKS, BooksImport { .. } | BooksSelect { .. }) => {
+                Some("Cannot open this book. Check its format and file access.")
+            }
+            (BOOKS, BooksPage { .. } | BooksBookmark | BooksExcerpt | BooksRemove { .. }) => {
+                Some("Cannot update this book. Check the selection and free space.")
+            }
+            (VIDEO, VideoPlay) => {
+                Some("Cannot play this video. Check the format and local media player.")
+            }
+            (VIDEO, VideoSubtitle { .. } | VideoSubtitleFile { .. }) => {
+                Some("Cannot load captions. Select a UTF-8 SRT or WebVTT file.")
+            }
+            (
+                VIDEO,
+                VideoImport { .. }
+                | VideoSelect { .. }
+                | VideoPause
+                | VideoSeek { .. }
+                | VideoNext
+                | VideoPrevious
+                | VideoRemove { .. },
+            ) => Some("Cannot update this video. Check the selection and file access."),
+            _ => None,
+        }
+    }
 }
 
 // A picker is an outstanding offer to one Files generation. No article
@@ -336,24 +396,32 @@ fn bundled_manifest(app: &str) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+fn install_bundled(core: &mut Core, app: &str) -> Result<(), String> {
+    let manifest = bundled_manifest(app)?;
+    let package = manifest.pack(format!("{app}:{app}:foundation").as_bytes())?;
+    core.import_package(&package, &sha256_hex(&package))
+        .map(|_| ())
+}
+
 fn start_vm(
     core: &mut Core,
     runtime: &mut Runtime,
     app: &str,
     bundle: Bundle,
 ) -> Result<Target, String> {
-    // The Store must select the package before the VM opens storage, so an
-    // unowned directory can never be mistaken for an installed application.
-    let sandbox = match core.app_sandbox_dir(app) {
-        Ok(path) => path,
-        Err(_) => {
-            let manifest = bundled_manifest(app)?;
-            let package = manifest.pack(format!("{app}:{app}:foundation").as_bytes())?;
-            core.import_package(&package, &sha256_hex(&package))?;
-            core.app_sandbox_dir(app)?
+    // Import only on a genuine first launch. A tombstone or unreadable record
+    // cannot authorize a fresh installation or reset an existing identity.
+    match core
+        .install_status(app)
+        .map_err(|error| error.to_string())?
+    {
+        None => install_bundled(core, app)?,
+        Some(status) if !status.enabled || status.publisher != "cavetto" => {
+            return Err(format!("bundled application {app} unavailable"));
         }
-    };
-    runtime.activate_in_sandbox(bundle, &[], sandbox)
+        Some(_) => {}
+    }
+    runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(app)?)
 }
 
 fn activate_core_app(core: &mut Core, app: &str) -> Result<Subject, String> {
@@ -392,11 +460,8 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
 
 pub struct Workspace {
     core: Core,
-    targets: [Target; 8],
-    subjects: [Subject; 8],
-    mounts: [MountId; 8],
-    shell_bundles: BTreeMap<String, Bundle>,
-    active_shell_app: String,
+    apps: Applications,
+    bundled_sources: BTreeMap<String, Bundle>,
     resources: Vec<ResourceRef>,
     root: PathBuf,
     articles: Vec<Article>,
@@ -423,118 +488,44 @@ fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch"
-)]
-fn setup_core_generation(
-    core: &mut Core,
-    runtime: &mut Runtime,
-    targets: &mut [Target; 8],
-    shell_bundles: &BTreeMap<String, Bundle>,
-    articles: &mut [Article],
-) -> Result<([Subject; 8], [MountId; 8], Vec<ResourceRef>, String), String> {
-    let mut subjects: [Subject; 8] = APPS
-        .into_iter()
-        .map(|app| activate_core_app(core, app))
-        .collect::<Result<Vec<_>, _>>()?
-        .try_into()
-        .map_err(|_| "missing foundation subject")?;
+struct ProviderState {
+    board: Vec<String>,
+    receipt: Option<Receipt>,
+    status: String,
+    home: HomeState,
+    images: ImagesState,
+    books: BooksState,
+    videos: VideosState,
+}
 
-    core.exchange()
-        .register(&subjects[BOARD], Operation::Collect, 1)?;
-    core.exchange()
-        .register(&subjects[FILES], Operation::Save, 1)?;
-    let board_provider = core.resolve_dependency(&subjects[READER], Operation::Collect, 1)?;
-    let files_provider = core.resolve_dependency(&board_provider, Operation::Save, 1)?;
-    core.exchange()
-        .grant(&subjects[READER], &board_provider, Operation::Collect, 1)?;
-    core.exchange()
-        .grant(&board_provider, &files_provider, Operation::Save, 1)?;
-    let resources = articles
-        .iter_mut()
-        .map(|a| {
-            core.exchange()
-                .publish(&subjects[READER], &a.id, std::mem::take(&mut a.bytes))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let desired_skin = core
-        .presentation()
-        .preferred()
-        .map(|(_, s)| s.clone())
-        .unwrap_or_else(Skin::columns);
-    let mut active_shell_app = "shell".to_string();
-
-    if desired_skin == Skin::deck() {
-        if let Some(deck_bundle) = shell_bundles.get("shell-deck").cloned() {
-            let probe = (|| -> Result<(), String> {
-                let cand_target = start_vm(core, runtime, "shell-deck", deck_bundle)?;
-                let cand_scene = runtime.scene(cand_target)?.clone();
-                if cand_scene.find_by_public_id("app-surface").is_none()
-                    || cand_scene.find_by_public_id("aux-surface").is_none()
-                {
-                    let _ = runtime.close(cand_target);
-                    return Err("shell-deck missing app-surface or aux-surface".into());
-                }
-                let cand_sub = activate_core_app(core, "shell-deck")?;
-                core.presentation()
-                    .switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
-                core.close("shell");
-                let old_target = std::mem::replace(&mut targets[SHELL], cand_target);
-                let _ = runtime.close(old_target);
-                subjects[SHELL] = cand_sub;
-                active_shell_app = "shell-deck".into();
-                Ok(())
-            })();
-            if probe.is_err() {
-                let _ = core.presentation().recover();
+impl ProviderState {
+    fn load(core: &mut Core, root: &Path, apps: &Applications) -> Result<Self, String> {
+        let board = read_private(&core.data_dir(&apps[&BOARD].subject)?.join("board.json"))?;
+        let provider = core.resolve_dependency(&apps[&BOARD].subject, Operation::Save, 1)?;
+        let state_dir = core.data_dir(&provider)?;
+        let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, &provider)?;
+        let home = HomeState::load(&core.data_dir(&apps[&HOME].subject)?)?;
+        fn optional<T: Default>(
+            core: &Core,
+            apps: &Applications,
+            index: usize,
+            load: impl FnOnce(&Path) -> Result<T, String>,
+        ) -> Result<T, String> {
+            match apps.get(&index) {
+                Some(slot) => load(&core.data_dir(&slot.subject)?),
+                None => Ok(T::default()),
             }
-        } else {
-            let _ = core
-                .presentation()
-                .switch_skin(&subjects[SHELL], Skin::deck(), |_| Ok(()));
         }
-    } else {
-        let _ = core
-            .presentation()
-            .switch_skin(&subjects[SHELL], desired_skin, |_| Ok(()));
-    }
-
-    let home_mount = {
-        let sc = runtime.scene(targets[SHELL])?.clone();
-        core.presentation().mount_home(&subjects[SHELL], sc)?
-    };
-    let reader_mount = {
-        let sc = runtime.scene(targets[READER])?.clone();
-        core.presentation().mount(&subjects[READER], sc, true)?
-    };
-    let board_mount = {
-        let sc = runtime.scene(targets[BOARD])?.clone();
-        core.presentation().mount(&subjects[BOARD], sc, true)?
-    };
-    let files_mount = {
-        let sc = runtime.scene(targets[FILES])?.clone();
-        core.presentation().mount(&subjects[FILES], sc, true)?
-    };
-    let extra_mounts = [HOME, IMAGES, BOOKS, VIDEO]
-        .into_iter()
-        .map(|index| -> Result<MountId, String> {
-            let sc = runtime.scene(targets[index])?.clone();
-            core.presentation().mount(&subjects[index], sc, true)
+        Ok(Self {
+            board,
+            receipt,
+            status,
+            home,
+            images: optional(core, apps, IMAGES, ImagesState::load)?,
+            books: optional(core, apps, BOOKS, BooksState::load)?,
+            videos: optional(core, apps, VIDEO, VideosState::load)?,
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mounts = [
-        home_mount,
-        reader_mount,
-        board_mount,
-        files_mount,
-        extra_mounts[HOME - HOME],
-        extra_mounts[IMAGES - HOME],
-        extra_mounts[BOOKS - HOME],
-        extra_mounts[VIDEO - HOME],
-    ];
-    Ok((subjects, mounts, resources, active_shell_app))
+    }
 }
 
 impl Workspace {
@@ -587,80 +578,36 @@ impl Workspace {
         root: PathBuf,
         mut core: Core,
     ) -> Result<Self, String> {
-        let mut live = Vec::new();
-        let mut shell_bundles = BTreeMap::new();
-        let Sources {
-            bundles,
-            skins,
-            mut articles,
-        } = sources;
-
-        if let Some(shell_b) = bundles.first() {
-            shell_bundles.insert("shell".to_string(), shell_b.clone());
-        }
-        for (name, bundle) in skins {
-            shell_bundles.insert(name, bundle);
-        }
-
+        let mut staged = Staged::prepare(&mut core, runtime, sources)?;
         let start = (|| -> Result<Self, String> {
-            for (app, bundle) in APPS.into_iter().zip(bundles) {
-                live.push(start_vm(&mut core, runtime, app, bundle)?);
-            }
-            let mut targets: [Target; 8] = live
-                .as_slice()
-                .try_into()
-                .map_err(|_| "missing foundation app")?;
-            let (subjects, mounts, resources, active_shell_app) = setup_core_generation(
-                &mut core,
-                runtime,
-                &mut targets,
-                &shell_bundles,
-                &mut articles,
-            )?;
-            let board: Vec<String> =
-                read_private(&core.data_dir(&subjects[BOARD])?.join("board.json"))?;
-            let files_state_dir = core.data_dir(&subjects[FILES])?;
-            let files_provider = core.resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
-            let (receipt, status) =
-                reconcile_startup_receipt(&root, &files_state_dir, &mut core, &files_provider)?;
-            let home = HomeState::load(&core.data_dir(&subjects[HOME])?)?;
-            let images = ImagesState::load(&core.data_dir(&subjects[IMAGES])?)?;
-            let books = BooksState::load(&core.data_dir(&subjects[BOOKS])?)?;
-            let videos = VideosState::load(&core.data_dir(&subjects[VIDEO])?)?;
-
+            let (apps, resources) = staged.mount(&mut core, runtime)?;
+            let state = ProviderState::load(&mut core, &root, &apps)?;
             let mut app = Self {
                 core,
-                targets,
-                subjects,
-                mounts,
-                shell_bundles,
-                active_shell_app,
+                apps,
+                bundled_sources: std::mem::take(&mut staged.bundles),
                 resources,
                 root,
-                articles,
-                board,
+                articles: std::mem::take(&mut staged.articles),
+                board: state.board,
                 active: READER,
                 picker: None,
                 active_task: None,
                 snapshot: None,
                 last_task_rev: 0,
-                receipt,
-                status,
-                home,
-                images,
-                books,
-                videos,
+                receipt: state.receipt,
+                status: state.status,
+                home: state.home,
+                images: state.images,
+                books: state.books,
+                videos: state.videos,
                 scene: Scene::default(),
             };
-            let articles_view: Vec<_> = app.articles.iter().map(reader_article).collect();
-            app.update(runtime, READER, json!({"articles":articles_view}))?;
             app.publish(runtime)?;
             Ok(app)
         })();
         if start.is_err() {
-            for target in live {
-                let _ = runtime.close(target);
-            }
+            close_targets(runtime, staged.targets.into_values())?;
         }
         start
     }
@@ -676,105 +623,60 @@ impl Workspace {
         if self.saving() {
             return Err("save in progress".into());
         }
-        let mut live = Vec::new();
-        let mut shell_bundles = BTreeMap::new();
-        let Sources {
-            bundles,
-            skins,
-            mut articles,
-        } = sources;
-
-        if let Some(shell_b) = bundles.first() {
-            shell_bundles.insert("shell".to_string(), shell_b.clone());
-        }
-        for (name, bundle) in skins {
-            shell_bundles.insert(name, bundle);
-        }
-
-        let staged = (|| -> Result<([Target; 8], T), String> {
-            for (app, bundle) in APPS.into_iter().zip(bundles) {
-                live.push(start_vm(&mut self.core, runtime, app, bundle)?);
-            }
-            let cand_targets: [Target; 8] = live
-                .as_slice()
-                .try_into()
-                .map_err(|_| "missing foundation app")?;
-            let out = on_staged(runtime, cand_targets[SHELL])?;
-            Ok((cand_targets, out))
-        })();
-
-        let (mut cand_targets, staged_out) = match staged {
-            Ok(res) => res,
-            Err(err) => {
-                for target in live {
-                    let _ = runtime.close(target);
-                }
-                return Err(err);
+        // Read provider state and validate the new VMs while the existing
+        // scene, picker, mounts and debugger are still intact.
+        let mut staged = Staged::prepare(&mut self.core, runtime, sources)?;
+        let state = match self
+            .stop_playback()
+            .and_then(|_| ProviderState::load(&mut self.core, &self.root, &self.apps))
+        {
+            Ok(state) => state,
+            Err(error) => {
+                close_targets(runtime, staged.targets.into_values())?;
+                return Err(error);
             }
         };
-
+        let staged_out = match on_staged(runtime, staged.targets[&SHELL]) {
+            Ok(output) => output,
+            Err(error) => {
+                close_targets(runtime, staged.targets.into_values())?;
+                return Err(error);
+            }
+        };
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
         }
-        for old_target in self.targets {
-            let _ = runtime.close(old_target);
+        for app in self.apps.values() {
+            self.core.close(app.subject.app());
         }
-        let old_shell = self.active_shell_app.clone();
-        self.core.close(&old_shell);
-        for app in &APPS[1..] {
-            self.core.close(app);
-        }
-
-        let (subjects, mounts, resources, active_shell_app) = setup_core_generation(
-            &mut self.core,
-            runtime,
-            &mut cand_targets,
-            &shell_bundles,
-            &mut articles,
-        )?;
-        let board: Vec<String> =
-            read_private(&self.core.data_dir(&subjects[BOARD])?.join("board.json"))?;
-        let files_state_dir = self.core.data_dir(&subjects[FILES])?;
-        let files_provider = self
-            .core
-            .resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
-        let (receipt, status) = reconcile_startup_receipt(
-            &self.root,
-            &files_state_dir,
-            &mut self.core,
-            &files_provider,
-        )?;
-        let home = HomeState::load(&self.core.data_dir(&subjects[HOME])?)?;
-        let images = ImagesState::load(&self.core.data_dir(&subjects[IMAGES])?)?;
-        let books = BooksState::load(&self.core.data_dir(&subjects[BOOKS])?)?;
-        let videos = VideosState::load(&self.core.data_dir(&subjects[VIDEO])?)?;
-
-        self.targets = cand_targets;
-        self.subjects = subjects;
-        self.mounts = mounts;
-        self.shell_bundles = shell_bundles;
-        self.active_shell_app = active_shell_app;
+        let (apps, resources) = match staged.mount(&mut self.core, runtime) {
+            Ok(mounted) => mounted,
+            Err(error) => {
+                close_targets(runtime, staged.targets.into_values())?;
+                return Err(error);
+            }
+        };
+        close_targets(runtime, self.apps.values().map(|app| app.target))?;
+        self.apps = apps;
+        self.bundled_sources = staged.bundles;
         self.resources = resources;
-        self.articles = articles;
-        self.board = board;
+        self.articles = staged.articles;
+        self.board = state.board;
         self.active = READER;
         self.snapshot = None;
         self.last_task_rev = 0;
-        self.receipt = receipt;
-        self.status = status;
-        self.home = home;
-        self.images = images;
-        self.books = books;
-        self.videos = videos;
-
-        let articles_view: Vec<_> = self.articles.iter().map(reader_article).collect();
-        self.update(runtime, READER, json!({"articles":articles_view}))?;
+        self.receipt = state.receipt;
+        self.status = state.status;
+        self.home = state.home;
+        self.images = state.images;
+        self.books = state.books;
+        self.videos = state.videos;
         self.publish(runtime)?;
         Ok(staged_out)
     }
 
     pub fn shell(&self) -> Target {
-        self.targets[SHELL]
+        self.apps[&SHELL].target
     }
     pub fn core(&mut self) -> &mut Core {
         &mut self.core
@@ -790,50 +692,54 @@ impl Workspace {
     }
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
-        self.saving()
+        self.saving() || self.videos.has_player()
+    }
+
+    fn stop_playback(&mut self) -> Result<(), String> {
+        if !self.videos.has_player() {
+            return Ok(());
+        }
+        let directory = self
+            .apps
+            .get(&VIDEO)
+            .and_then(|app| self.core.data_dir(&app.subject).ok());
+        if let Some(dir) = directory {
+            self.videos.checkpoint_and_stop(&dir)
+        } else {
+            // The previous subject no longer has permission to persist.
+            self.videos.stop();
+            Ok(())
+        }
     }
 
     pub fn close(mut self, runtime: &mut Runtime) {
+        let _ = self.stop_playback();
         if let Some((ref task_id, _)) = self.active_task {
             if let Ok(files_provider) = self.save_provider() {
                 let _ = self.core.tasks().cancel(&files_provider, task_id);
             }
         }
-        for target in self.targets {
-            let _ = runtime.close(target);
+        for app in self.apps.into_values() {
+            let _ = runtime.close(app.target);
         }
     }
 
     /// Resets Presentation back to the trusted bundled default shell and clears
     /// any failing custom Skin preference.
     pub fn recover_shell(&mut self, runtime: &mut Runtime) -> Result<(), String> {
-        self.core.presentation().recover()?;
-        if self.active_shell_app != "shell" {
-            if let Some(default_bundle) = self.shell_bundles.get("shell").cloned() {
-                let cand = start_vm(&mut self.core, runtime, "shell", default_bundle)?;
-                let sub = activate_core_app(&mut self.core, "shell")?;
-                self.core.close(&self.active_shell_app);
-                let old = std::mem::replace(&mut self.targets[SHELL], cand);
-                let _ = runtime.close(old);
-                self.subjects[SHELL] = sub;
-                self.active_shell_app = "shell".into();
-            }
+        if self.skin() != Skin::columns() {
+            self.switch_skin_with_probe(runtime, Skin::columns())?;
         }
-        self.core
-            .presentation()
-            .switch_skin(&self.subjects[SHELL], Skin::columns(), |_| Ok(()))?;
-        let sc = runtime.scene(self.targets[SHELL])?.clone();
-        self.mounts[SHELL] = self
-            .core
-            .presentation()
-            .mount_home(&self.subjects[SHELL], sc)?;
         self.status = "Recovered default layout".into();
         self.publish(runtime)
     }
 
     fn update(&self, runtime: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
         runtime
-            .message(self.targets[app], &json!({"type":"state","value":value}))
+            .message(
+                self.apps[&app].target,
+                &json!({"type":"state","value":value}),
+            )
             .map(|_| ())
     }
 
@@ -845,26 +751,30 @@ impl Workspace {
             READER => BOARD,
             BOARD => FILES,
             FILES => BOARD,
-            HOME => IMAGES,
+            HOME if self.apps.contains_key(&IMAGES) => IMAGES,
             IMAGES => HOME,
             BOOKS => FILES,
             VIDEO => HOME,
             _ => BOARD,
         };
-        self.subjects[aux].is_live().then_some(aux)
+        Some(aux)
     }
 
     fn active_bindings(&self) -> Vec<(&'static str, MountId, u16)> {
-        let mut out = vec![("app-surface", self.mounts[self.active], self.active as u16)];
+        let mut out = vec![(
+            "app-surface",
+            self.apps[&self.active].mount,
+            self.active as u16,
+        )];
         if let Some(aux) = self.companion() {
             if aux != self.active {
                 let shell_has_aux = self
                     .core
                     .presentation_state()
-                    .scene(self.mounts[SHELL])
+                    .scene(self.apps[&SHELL].mount)
                     .is_ok_and(|s| s.find_by_public_id("aux-surface").is_some());
                 if shell_has_aux {
-                    out.push(("aux-surface", self.mounts[aux], aux as u16));
+                    out.push(("aux-surface", self.apps[&aux].mount, aux as u16));
                 }
             }
         }
@@ -914,10 +824,10 @@ impl Workspace {
             }
             HOME => Ok(Some(self.home.payload())),
             IMAGES => Ok(Some(self.images.payload(&self.root))),
-            BOOKS => Ok(Some(
-                self.books
-                    .payload(&self.root, &self.core.data_dir(&self.subjects[BOOKS])?),
-            )),
+            BOOKS => Ok(Some(self.books.payload(
+                &self.root,
+                &self.core.data_dir(&self.apps[&BOOKS].subject)?,
+            ))),
             VIDEO => Ok(Some(self.videos.payload(&self.root))),
             _ => Ok(None),
         }
@@ -977,14 +887,23 @@ impl Workspace {
         };
         let role = APPS.iter().position(|&name| name == app);
         if role.is_some_and(|idx| idx < IMAGES) || app == "shell-deck" {
-            return Err("required workspace applications cannot be uninstalled individually".into());
+            return Err(
+                "required workspace applications cannot be uninstalled individually".into(),
+            );
         }
-        let mounted = role.filter(|&idx| self.subjects[idx].is_live());
+        let mounted = role.filter(|idx| self.apps.contains_key(idx));
+        if mounted == Some(VIDEO) {
+            self.stop_playback()?;
+        }
         let result = self.core.uninstall_tiered(app, parsed);
         // A failed store operation can also retire a generation. Never
         // synchronize a released mount or dispatch into the old sandbox.
-        if let Some(idx) = mounted.filter(|&idx| !self.subjects[idx].is_live()) {
-            runtime.close(self.targets[idx])?;
+        if let Some(idx) = mounted.filter(|idx| !self.apps[idx].subject.is_live()) {
+            let retired = self
+                .apps
+                .remove(&idx)
+                .ok_or("missing retired application")?;
+            runtime.close(retired.target)?;
             match idx {
                 IMAGES => self.images = ImagesState::default(),
                 BOOKS => self.books = BooksState::default(),
@@ -1006,7 +925,22 @@ impl Workspace {
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
         let current_skin = self.skin();
+        let mut unavailable = Vec::new();
+        let mut disabled = Vec::new();
+        for idx in [IMAGES, BOOKS, VIDEO] {
+            if !self.apps.contains_key(&idx) {
+                let role = APPS[idx];
+                let status = self.core.install_status(role).map_err(|e| e.to_string())?;
+                if status.is_some_and(|s| s.installed) {
+                    disabled.push(role);
+                } else {
+                    unavailable.push(role);
+                }
+            }
+        }
         let shell_state = json!({
+            "unavailable": unavailable,
+            "disabled": disabled,
             "selected": SELECTED[self.active],
             "rail": current_skin == Skin::rows(),
             "skin": current_skin.as_str(),
@@ -1024,7 +958,10 @@ impl Workspace {
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
             if let Some(payload) = self.provider_payload(idx)? {
-                msgs.push((self.targets[idx], json!({"type":"state","value":payload})));
+                msgs.push((
+                    self.apps[&idx].target,
+                    json!({"type":"state","value":payload}),
+                ));
             }
         }
         if msgs.is_empty() {
@@ -1049,14 +986,11 @@ impl Workspace {
             chrome?;
         }
 
-        for idx in [SHELL, READER, BOARD, FILES, HOME, IMAGES, BOOKS, VIDEO] {
-            if !self.subjects[idx].is_live() {
-                continue;
-            }
-            let sc = runtime.scene(self.targets[idx])?.clone();
+        for app in self.apps.values() {
+            let scene = runtime.scene(app.target)?.clone();
             self.core
                 .presentation()
-                .sync_scene(&self.subjects[idx], self.mounts[idx], sc)?;
+                .sync_scene(&app.subject, app.mount, scene)?;
         }
 
         let bindings = self.active_bindings();
@@ -1065,16 +999,16 @@ impl Workspace {
             .revision()
             .checked_add(1)
             .ok_or("revision exhausted")?;
-        self.scene = self
-            .core
-            .presentation()
-            .compose(self.mounts[SHELL], &bindings, next_rev)?;
+        self.scene =
+            self.core
+                .presentation()
+                .compose(self.apps[&SHELL].mount, &bindings, next_rev)?;
         Ok(())
     }
 
     fn collect_provider(&self) -> Result<Subject, String> {
         self.core
-            .resolve_dependency(&self.subjects[READER], Operation::Collect, 1)
+            .resolve_dependency(&self.apps[&READER].subject, Operation::Collect, 1)
     }
 
     fn save_provider(&self) -> Result<Subject, String> {
@@ -1089,7 +1023,7 @@ impl Workspace {
         let bindings = self.active_bindings();
         let expected_rev = self.scene.revision();
         let (_, mount_id, _) = self.core.presentation().route_slot(
-            self.mounts[SHELL],
+            self.apps[&SHELL].mount,
             &bindings,
             first.target_node_id,
             first.scene_revision,
@@ -1097,11 +1031,11 @@ impl Workspace {
             &first.event_type,
         )?;
         let owner = self
-            .mounts
+            .apps
             .iter()
-            .position(|&m| m == mount_id)
+            .find_map(|(&idx, app)| (app.mount == mount_id).then_some(idx))
             .ok_or("unmounted target")?;
-        let target = self.targets[owner];
+        let target = self.apps[&owner].target;
         let revision = runtime.scene(target)?.revision();
         let mut local = events.to_vec();
         for event in &mut local {
@@ -1120,14 +1054,28 @@ impl Workspace {
         let request = runtime.message(target, &json!({"type":"drain"}))?;
         if !request.is_null() {
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
-            self.apply(runtime, owner, action)?;
+            let feedback = action.user_error(owner);
+            if let Err(error) = self.apply(runtime, owner, action) {
+                if let Some(message) = feedback {
+                    match owner {
+                        HOME => self.home.status = message.into(),
+                        IMAGES => self.images.status = message.into(),
+                        BOOKS => self.books.status = message.into(),
+                        VIDEO => self.videos.status = message.into(),
+                        _ => {}
+                    }
+                    self.status = message.into();
+                    self.publish(runtime)?;
+                }
+                return Err(error);
+            }
         }
         self.publish(runtime)
     }
 
     fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
         let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-        let state_dir = self.core.data_dir(&self.subjects[BOARD])?;
+        let state_dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
         storage::write_private(&state_dir.join("board.json"), &data).map_err(|e| e.to_string())?;
         self.board = next;
         Ok(())
@@ -1142,15 +1090,15 @@ impl Workspace {
         if current_skin == next_skin {
             return Ok(());
         }
-        let want_app = if next_skin == Skin::deck() && self.shell_bundles.contains_key("shell-deck")
-        {
-            "shell-deck"
-        } else {
-            "shell"
-        };
-        if want_app != self.active_shell_app {
+        let want_app =
+            if next_skin == Skin::deck() && self.bundled_sources.contains_key("shell-deck") {
+                "shell-deck"
+            } else {
+                "shell"
+            };
+        if want_app != self.apps[&SHELL].subject.app() {
             let bundle = self
-                .shell_bundles
+                .bundled_sources
                 .get(want_app)
                 .cloned()
                 .ok_or_else(|| format!("skin bundle '{want_app}' unavailable"))?;
@@ -1182,15 +1130,22 @@ impl Workspace {
             })();
             match cand_probe {
                 Ok((cand_sub, home_mount)) => {
-                    let old_target = std::mem::replace(&mut self.targets[SHELL], cand_target);
-                    // Keep the old mount routable until the new preference has
-                    // been durably written and the replacement has mounted.
-                    self.core.close(&self.active_shell_app);
-                    self.subjects[SHELL] = cand_sub;
-                    self.mounts[SHELL] = home_mount;
-                    self.active_shell_app = want_app.to_string();
+                    // Keep the old mount routable until the replacement has
+                    // persisted its selection and successfully mounted.
+                    let old = self
+                        .apps
+                        .insert(
+                            SHELL,
+                            Mounted {
+                                target: cand_target,
+                                subject: cand_sub,
+                                mount: home_mount,
+                            },
+                        )
+                        .ok_or("missing workspace shell")?;
+                    self.core.close(old.subject.app());
                     self.status = format!("Skin · {}", next_skin.as_str());
-                    runtime.close(old_target)
+                    runtime.close(old.target)
                 }
                 Err(err) => {
                     self.core.close(want_app);
@@ -1199,8 +1154,8 @@ impl Workspace {
                 }
             }
         } else {
-            let shell_sub = self.subjects[SHELL].clone();
-            let home_scene = runtime.scene(self.targets[SHELL])?.clone();
+            let shell_sub = self.apps[&SHELL].subject.clone();
+            let home_scene = runtime.scene(self.apps[&SHELL].target)?.clone();
             self.core.presentation().switch_skin(
                 &shell_sub,
                 next_skin.clone(),
@@ -1218,7 +1173,10 @@ impl Workspace {
                 .core
                 .presentation()
                 .mount_home(&shell_sub, home_scene)?;
-            self.mounts[SHELL] = next_home;
+            self.apps
+                .get_mut(&SHELL)
+                .ok_or("missing workspace shell")?
+                .mount = next_home;
             self.status = format!("Skin · {}", next_skin.as_str());
             Ok(())
         }
@@ -1240,6 +1198,8 @@ impl Workspace {
                 };
                 self.switch_skin_with_probe(runtime, target_skin)?;
             }
+            (SHELL, InstallBundled { app }) => self.restore_optional(runtime, &app, false)?,
+            (SHELL, EnableBundled { app }) => self.restore_optional(runtime, &app, true)?,
             (SHELL, nav @ (Reader | Board | Files | Home | Images | Books | Video)) => {
                 if self.picker.is_some() {
                     self.cancel();
@@ -1254,7 +1214,10 @@ impl Workspace {
                     Video => VIDEO,
                     _ => READER,
                 };
-                if self.subjects[next].is_live() {
+                if self.apps.contains_key(&next) {
+                    if next != VIDEO {
+                        self.stop_playback()?;
+                    }
                     self.active = next;
                 } else {
                     self.status = format!("{} is unavailable", APPS[next]);
@@ -1268,7 +1231,7 @@ impl Workspace {
                     .ok_or("operation denied for this provider or task state")?;
                 let board_provider = self.collect_provider()?;
                 let lease = self.core.exchange().collect(
-                    &self.subjects[READER],
+                    &self.apps[&READER].subject,
                     &board_provider,
                     &self.resources[index],
                     std::time::Duration::from_secs(300),
@@ -1299,7 +1262,7 @@ impl Workspace {
                 let board_provider = self.collect_provider()?;
                 let files_provider = self.save_provider()?;
                 let lease = self.core.exchange().collect(
-                    &self.subjects[READER],
+                    &self.apps[&READER].subject,
                     &board_provider,
                     &self.resources[index],
                     std::time::Duration::from_secs(300),
@@ -1307,7 +1270,7 @@ impl Workspace {
                 let req = self
                     .core
                     .exchange()
-                    .delegate_save(&self.subjects[READER], &lease, &files_provider)
+                    .delegate_save(&self.apps[&READER].subject, &lease, &files_provider)
                     .and_then(|()| {
                         self.core
                             .exchange()
@@ -1397,135 +1360,140 @@ impl Workspace {
                 self.status = "Saving…".into();
             }
             (HOME, HomeAdd { provider }) => {
-                let dir = self.core.data_dir(&self.subjects[HOME])?;
+                let dir = self.core.data_dir(&self.apps[&HOME].subject)?;
                 self.home.add(&dir, &provider)?;
                 self.status = format!("Home · {}", self.home.status);
             }
             (HOME, HomeEdit { edit, id }) => {
-                let dir = self.core.data_dir(&self.subjects[HOME])?;
+                let dir = self.core.data_dir(&self.apps[&HOME].subject)?;
                 self.home.edit(&dir, &edit, id)?;
                 self.status = format!("Home · {}", self.home.status);
             }
             (HOME, HomeReset) => {
-                let dir = self.core.data_dir(&self.subjects[HOME])?;
+                let dir = self.core.data_dir(&self.apps[&HOME].subject)?;
                 self.home.reset(&dir)?;
                 self.status = format!("Home · {}", self.home.status);
             }
             (IMAGES, ImagesImport { path }) => {
-                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 let cache = self.core.app_cache_dir("images")?;
                 let root = self.root.clone();
                 self.images.import(&business, &cache, &root, &path)?;
                 self.status = format!("Images · {}", self.images.status);
             }
             (IMAGES, ImagesSelect { id }) => {
-                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 self.images.select(&business, &id)?;
                 self.status = format!("Images · {}", self.images.status);
             }
             (IMAGES, ImagesEdit { id, edit }) => {
-                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 let cache = self.core.app_cache_dir("images")?;
                 self.images.edit(&business, &cache, &id, &edit)?;
                 self.status = format!("Images · {}", self.images.status);
             }
             (IMAGES, ImagesTag { id, tag }) => {
-                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 self.images.tag(&business, &id, &tag)?;
                 self.status = format!("Images · {}", self.images.status);
             }
             (IMAGES, ImagesExport { id }) => {
-                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 self.images.export(&self.core, &business, &id)?;
                 self.status = format!("Images · {}", self.images.status);
             }
             (IMAGES, ImagesRemove { id }) => {
-                let business = self.core.data_dir(&self.subjects[IMAGES])?;
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 self.images.remove(&business, &id)?;
                 self.status = format!("Images · {}", self.images.status);
             }
             (BOOKS, BooksImport { path }) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 let root = self.root.clone();
                 self.books.import(&business, &root, &path)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (BOOKS, BooksSelect { id }) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.books.select(&business, &id)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (BOOKS, BooksPage { delta }) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.books.page(&business, delta)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (BOOKS, BooksBookmark) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.books.bookmark(&business)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (BOOKS, BooksExcerpt) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.books.excerpt(&business)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (BOOKS, BooksExport { index }) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.books.export(&self.core, &business, index)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (BOOKS, BooksRemove { id }) => {
-                let business = self.core.data_dir(&self.subjects[BOOKS])?;
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.books.remove(&business, &id)?;
                 self.status = format!("Books · {}", self.books.status);
             }
             (VIDEO, VideoImport { path }) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
                 self.videos.import(&business, &root, &path)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoSelect { id }) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 self.videos.select(&business, &id)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoPlay) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
                 self.videos.play(&business, &root)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoPause) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
                 self.videos.pause(&business, &root)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoSeek { position }) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
                 self.videos.seek(&business, &root, position)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoNext) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 self.videos.step(&business, 1)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoPrevious) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 self.videos.step(&business, -1)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
+            (VIDEO, VideoSubtitleFile { path }) => {
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
+                self.videos.subtitle_file(&business, &self.root, &path)?;
+                self.status = format!("Video · {}", self.videos.status);
+            }
             (VIDEO, VideoSubtitle { text }) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 self.videos.subtitle(&business, &text)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
             (VIDEO, VideoRemove { id }) => {
-                let business = self.core.data_dir(&self.subjects[VIDEO])?;
+                let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 self.videos.remove(&business, &id)?;
                 self.status = format!("Video · {}", self.videos.status);
             }
@@ -1550,6 +1518,45 @@ impl Workspace {
     }
 
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
+        // A decoder transition must never starve completion of a save.
+        let changed = self.poll_video();
+        if self.poll_save()? || changed {
+            self.publish(runtime)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn poll_video(&mut self) -> bool {
+        if !self.videos.has_player() {
+            return false;
+        }
+        if self.active != VIDEO {
+            self.videos.stop();
+            return false;
+        }
+        let result = self
+            .apps
+            .get(&VIDEO)
+            .ok_or_else(|| "video unavailable".to_string())
+            .and_then(|app| self.core.data_dir(&app.subject))
+            .and_then(|dir| self.videos.poll(&dir));
+        match result {
+            Ok(false) => false,
+            Ok(true) => {
+                self.status = format!("Video · {}", self.videos.status);
+                true
+            }
+            Err(_) => {
+                self.videos.stop();
+                self.videos.status = "Playback stopped. Check file access and free space.".into();
+                self.status = self.videos.status.clone();
+                true
+            }
+        }
+    }
+
+    fn poll_save(&mut self) -> Result<bool, String> {
         let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
@@ -1564,7 +1571,6 @@ impl Workspace {
             if self.active != FILES && self.companion() != Some(FILES) {
                 return Ok(false);
             }
-            self.publish(runtime)?;
             return Ok(true);
         }
         let (_, rel_file) = self.active_task.take().unwrap();
@@ -1579,7 +1585,6 @@ impl Workspace {
             _ => "Save result unknown. Check Files.".into(),
         };
         self.receipt = Some(receipt);
-        self.publish(runtime)?;
         Ok(true)
     }
 }

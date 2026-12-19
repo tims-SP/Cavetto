@@ -104,7 +104,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     let other = sources.articles[1].id.clone();
     let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     let mut app = Workspace::start(&mut core, sources, root.clone())?;
-    let targets = app.targets;
+    let targets: Vec<_> = app.apps.values().map(|app| app.target).collect();
     let denied = |app: &mut Workspace, core: &mut Runtime, owner, request| {
         let revision = app.scene().revision();
         let err = send(app, core, owner, request).unwrap_err();
@@ -155,7 +155,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     assert!(!root.join("board.json").exists());
     assert!(app
         .core
-        .data_dir(&app.subjects[BOARD])?
+        .data_dir(&app.apps[&BOARD].subject)?
         .join("board.json")
         .is_file());
     send(&mut app, &mut core, SHELL, json!({"action":"reader"}))?;
@@ -205,8 +205,13 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
         denied(&mut app, &mut core, BOARD, cancel.clone());
         send(&mut app, &mut core, SHELL, json!({"action":"files"}))?;
-        let save_id = app.active_task.as_ref().expect("active save task").0.clone();
-        let files_sub = app.subjects[FILES].clone();
+        let save_id = app
+            .active_task
+            .as_ref()
+            .expect("active save task")
+            .0
+            .clone();
+        let files_sub = app.apps[&FILES].subject.clone();
         let snap = app
             .core
             .tasks()
@@ -225,7 +230,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(!root.join("last-save.json").exists());
         assert!(!app
             .core
-            .data_dir(&app.subjects[FILES])?
+            .data_dir(&app.apps[&FILES].subject)?
             .join("last-save.json")
             .exists());
         previous = Some(id);
@@ -239,7 +244,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         BOARD,
         json!({"action":"save_as","id":article}),
     )?;
-    let files_sub = app.subjects[FILES].clone();
+    let files_sub = app.apps[&FILES].subject.clone();
     let before = app.core.tasks().history(&files_sub)?;
     app.core
         .gateway(&files_sub)?
@@ -261,7 +266,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         BOARD,
         json!({"action":"save_as","id":article}),
     )?;
-    let board_sub = app.subjects[BOARD].clone();
+    let board_sub = app.apps[&BOARD].subject.clone();
     app.core
         .exchange()
         .revoke(&board_sub, &files_sub, Operation::Save, 1);
@@ -330,7 +335,7 @@ fn cancelled_waiter_preserves_the_last_receipt_and_reload_verifies_it() -> Resul
     assert_eq!(fs::read(&file).unwrap(), story.bytes);
     let state = app
         .core
-        .data_dir(&app.subjects[FILES])?
+        .data_dir(&app.apps[&FILES].subject)?
         .join("last-save.json");
     let original = fs::read(&state).unwrap();
     let lease = fs::File::options()
@@ -566,7 +571,14 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     .with_skin("shell-deck", test_skin_bundle("shell-deck", true));
     let mut deck = Workspace::start(&mut core, deck_sources, root_deck.clone())?;
     let standard_shell = deck.shell();
-    let providers = deck.targets[1..].to_vec();
+    let provider_targets = |deck: &Workspace| {
+        deck.apps
+            .values()
+            .skip(1)
+            .map(|app| app.target)
+            .collect::<Vec<_>>()
+    };
+    let providers = provider_targets(&deck);
 
     // A valid candidate whose preference cannot commit must leave every
     // existing mount operational. A directory is unwritable as a normal file
@@ -594,7 +606,7 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     )?;
     assert_eq!(deck.skin(), cavetto_core::presentation::Skin::deck());
     assert!(core.scene(standard_shell).is_err());
-    assert_eq!(deck.targets[1..], providers);
+    assert_eq!(provider_targets(&deck), providers);
     assert!(deck.scene().find_by_public_id("app-surface").is_some());
     assert!(deck.scene().find_by_public_id("aux-surface").is_some());
 
@@ -664,7 +676,7 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
         json!({"action": "switch_skin", "skin": "columns"}),
     )?;
     assert!(core.scene(previous_deck).is_err());
-    assert_eq!(deck.targets[1..], providers);
+    assert_eq!(provider_targets(&deck), providers);
     assert!(deck.picker.is_some());
     assert!(deck.scene().find_by_public_id("aux-surface").is_none());
     send(
@@ -776,12 +788,40 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert!(fs::read_dir(&cache_dir).unwrap().next().is_some());
 
     send(&mut app, &mut core, SHELL, json!({"action":"books"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_import","path":"notes.txt"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_page","delta":1}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_bookmark"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_excerpt"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":0}))?;
-    let book_business = app.core.data_dir(&app.subjects[BOOKS]).map_err(|e| e.to_string())?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_import","path":"notes.txt"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_page","delta":1}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_bookmark"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_excerpt"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_export","index":0}),
+    )?;
+    let book_business = app
+        .core
+        .data_dir(&app.apps[&BOOKS].subject)
+        .map_err(|e| e.to_string())?;
     let book_payload = app.books.payload(&root, &book_business);
     let book_file = book_payload["receipt"]["file"].as_str().ok_or("book export missing")?.to_string();
     assert_eq!(book_payload["receipt"]["status"], "saved");
@@ -814,14 +854,65 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     send(&mut app, &mut core, VIDEO, json!({"action":"video_next"}))?;
     let second_video = app.videos.payload(&root)["current"].as_str().ok_or("next video missing")?.to_string();
     assert_ne!(first_video, second_video);
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_play"}))?;
+    let before_play = app.scene().revision();
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_play"}))
+        .expect_err("invalid media must never be reported as playing");
+    assert!(app.scene().revision() > before_play);
+    assert!(app.status.contains("Cannot play"));
+    assert!(!app.status.contains(root.to_str().unwrap()));
+    assert!(!app.needs_poll());
+    assert!(!app.videos.has_player());
+    assert_eq!(app.videos.payload(&root)["playing"], false);
     send(&mut app, &mut core, VIDEO, json!({"action":"video_pause"}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_previous"}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_seek","position":12.5}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_seek","position":-1}))
-        .expect_err("negative seek rejected");
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_subtitle","text":"1\n00:00:01,000 --> 00:00:02,000\nHello\n"}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_remove","id":second_video}))?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_previous"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_seek","position":12.5}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_seek","position":-1}),
+    )
+    .expect_err("negative seek rejected");
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle","text":"1\n00:00:01,000 --> 00:00:02,000\nHello\n"}),
+    )?;
+    fs::write(
+        root.join("captions.srt"),
+        b"1\n00:00:01,000 --> 00:00:02,000\nHello\n",
+    )
+    .map_err(|e| e.to_string())?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle_file","path":"../captions.srt"}),
+    )
+    .expect_err("subtitle must be in the authorized library");
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle_file","path":"captions.srt"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_remove","id":second_video}),
+    )?;
     assert_eq!(app.videos.payload(&root)["subtitle_loaded"], true);
     assert_eq!(app.videos.payload(&root)["playlist"].as_array().map(Vec::len), Some(1));
 
@@ -829,8 +920,13 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert!(cleaned["reclaimed_files"].as_u64().unwrap_or(0) >= 1);
     assert!(fs::read_dir(&cache_dir).unwrap().next().is_none());
 
-    let image_business = app.core.data_dir(&app.subjects[IMAGES]).map_err(|e| e.to_string())?;
-    let image_file = image_business.join("images").join(format!("{image_id}.bin"));
+    let image_business = app
+        .core
+        .data_dir(&app.apps[&IMAGES].subject)
+        .map_err(|e| e.to_string())?;
+    let image_file = image_business
+        .join("images")
+        .join(format!("{image_id}.bin"));
     assert!(image_file.is_file());
     app.close(&mut core);
 
@@ -840,18 +936,31 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert_eq!(restored_images["items"].as_array().map(Vec::len), Some(1));
     assert_eq!(restored_images["items"][0]["favorite"], true);
     assert_eq!(restored_images["items"][0]["tags"], json!(["trip"]));
-    let restored_business = restored.core.data_dir(&restored.subjects[IMAGES]).map_err(|e| e.to_string())?;
+    let restored_business = restored
+        .core
+        .data_dir(&restored.apps[&IMAGES].subject)
+        .map_err(|e| e.to_string())?;
     assert_eq!(restored_business, image_business);
-    let restored_books_business = restored.core.data_dir(&restored.subjects[BOOKS]).map_err(|e| e.to_string())?;
-    assert_eq!(restored.books.payload(&root, &restored_books_business)["excerpts"].as_array().map(Vec::len), Some(1));
+    let restored_books_business = restored
+        .core
+        .data_dir(&restored.apps[&BOOKS].subject)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        restored.books.payload(&root, &restored_books_business)["excerpts"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
     assert_eq!(restored.videos.payload(&root)["position"], 12.5);
     assert!(exported.is_file());
     send(&mut restored, &mut core, SHELL, json!({"action":"home"}))?;
     send(&mut restored, &mut core, HOME, json!({"action":"home_reset"}))?;
     assert_eq!(restored.home.payload()["placements"].as_array().map(Vec::len), Some(home_count));
     let reader = restored.shell();
-    restored.uninstall_app(&mut core, "file-manager", "delete").expect_err("Files is required");
-    let removed = restored.targets[IMAGES];
+    restored
+        .uninstall_app(&mut core, "file-manager", "delete")
+        .expect_err("Files is required");
+    let removed = restored.apps[&IMAGES].target;
     send(&mut restored, &mut core, SHELL, json!({"action":"images"}))?;
     let retained = restored.uninstall_app(&mut core, "images", "retain")?;
     assert!(core.scene(removed).is_err());
@@ -863,10 +972,130 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert!(image_file.is_file());
     restored.close(&mut core);
 
-    let mut deleted = Workspace::start(&mut core, sources(), root)?;
+    let mut deleted = Workspace::start(&mut core, sources(), root.clone())?;
+    assert!(!deleted.apps.contains_key(&IMAGES));
+    assert!(
+        !deleted
+            .core
+            .install_status("images")
+            .unwrap()
+            .unwrap()
+            .installed
+    );
+    send(&mut deleted, &mut core, SHELL, json!({"action":"images"}))?;
+    assert_eq!(deleted.active, READER);
+    let install = json!({"action":"install_bundled","app":"images"});
+    send(&mut deleted, &mut core, READER, install.clone())
+        .expect_err("only the shell can request a bundled application");
+    send(
+        &mut deleted,
+        &mut core,
+        SHELL,
+        json!({"action":"install_bundled","app":"home"}),
+    )
+    .expect_err("cannot replace a required application through a shell action");
+    send(&mut deleted, &mut core, SHELL, install.clone())?;
+    assert_eq!(deleted.active, IMAGES);
+    assert_eq!(
+        deleted.images.payload(&deleted.root)["items"][0]["favorite"],
+        true
+    );
     let deleted_receipt = deleted.uninstall_app(&mut core, "images", "delete")?;
     assert_eq!(deleted_receipt["sandbox_retained"], false);
     assert!(!image_file.exists());
+    deleted.reload_with(&mut core, sources(), |_, _| Ok(()))?;
+    assert!(!deleted.apps.contains_key(&IMAGES));
+    send(&mut deleted, &mut core, SHELL, install.clone())?;
+    assert_eq!(deleted.active, IMAGES);
+    assert_eq!(deleted.images.payload(&root)["items"], json!([]));
+    assert!(exported.is_file());
     deleted.close(&mut core);
+
+    Core::open(&root)?
+        .set_app_enabled("images", false)
+        .map_err(|e| e.to_string())?;
+    let mut disabled = Workspace::start(&mut core, sources(), root)?;
+    assert!(!disabled.apps.contains_key(&IMAGES));
+    send(&mut disabled, &mut core, SHELL, install)
+        .expect_err("reinstall cannot override a disabled selection");
+    send(
+        &mut disabled,
+        &mut core,
+        SHELL,
+        json!({"action":"enable_bundled","app":"images"}),
+    )?;
+    assert_eq!(disabled.active, IMAGES);
+    assert!(
+        disabled
+            .core
+            .install_status("images")
+            .unwrap()
+            .unwrap()
+            .enabled
+    );
+    disabled.close(&mut core);
+    Ok(())
+}
+
+#[test]
+fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() -> Result<(), String>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = || {
+        Sources {
+            bundles: APPS.into_iter().map(provider).collect(),
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+                .unwrap(),
+        }
+        .with_skin("shell-deck", test_skin_bundle("shell-deck", true))
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources(), root.clone())?;
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"switch_skin","skin":"deck"}),
+    )?;
+    let existing = app.shell();
+    let previous = app.scene().revision();
+    let mut rejected_target = None;
+    let err = app.reload_with(&mut runtime, sources(), |runtime, target| {
+        assert!(runtime
+            .scene(target)?
+            .find_by_public_id("aux-surface")
+            .is_some());
+        rejected_target = Some(target);
+        Err::<(), _>("inspector rejected source".to_owned())
+    });
+    assert_eq!(err.unwrap_err(), "inspector rejected source");
+    assert!(runtime.scene(rejected_target.unwrap()).is_err());
+    assert_eq!(app.scene().revision(), previous);
+    assert_eq!(app.shell(), existing);
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    assert_eq!(app.active, FILES);
+    let accepted = app.reload_with(&mut runtime, sources(), |_, target| Ok(target))?;
+    assert_eq!(app.shell(), accepted);
+    assert_ne!(accepted, existing);
+    assert!(runtime.scene(existing).is_err());
+    assert_eq!(app.skin(), Skin::deck());
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
+    app.close(&mut runtime);
+
+    // A removed or malformed optional skin never strands the user at startup.
+    let broken = sources().with_skin("shell-deck", test_skin_bundle("shell-deck", false));
+    let mut fallback = Workspace::start(&mut runtime, broken, root)?;
+    assert_eq!(fallback.skin(), Skin::columns());
+    send(
+        &mut fallback,
+        &mut runtime,
+        SHELL,
+        json!({"action":"board"}),
+    )?;
+    assert_eq!(fallback.active, BOARD);
+    fallback.close(&mut runtime);
     Ok(())
 }
