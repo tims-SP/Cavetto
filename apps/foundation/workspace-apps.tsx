@@ -18,7 +18,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
     return installed().map((_, index) => index).filter(index => {
       const app = installed()[index];
-      return app && (app.label + " " + app.id).toLowerCase().includes(term);
+      return app && ((app.label + " " + app.id).toLowerCase().includes(term)
+        || app.capabilities?.some(id => id.toLowerCase().includes(term)));
     });
   });
   return (
@@ -46,7 +47,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
         </label>
       </Show>
       <Show when={installed().length}>
-        <Input id="apps-search" theme={theme().name} name="Find installed apps" placeholder="Find by name or app ID"
+        <Input id="apps-search" theme={theme().name} name="Find installed apps"
+          placeholder="Find by name, app ID or capability"
           value={query()} onInput={value => setQuery(value)} />
         <Show when={!matching().length}>
           <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
@@ -90,7 +92,13 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         This does not include Home files.
                       </label>
                     </Show>
-                    <Show when={app()?.capabilities?.some(cap => cap !== "storage.app")}>
+                    <Show when={app()?.capabilities?.includes("file.picker")}>
+                      <label id={"apps-picker-access-" + index} width="full" fontSize={13} color={theme().muted}>
+                        This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog.
+                        You choose each time. The app receives the text without the file name or path.
+                      </label>
+                    </Show>
+                    <Show when={app()?.capabilities?.some(cap => cap !== "storage.app" && cap !== "file.picker")}>
                       <label width="full" fontSize={13} color={theme().muted}>
                         Capabilities that need your permission still require approval.
                       </label>

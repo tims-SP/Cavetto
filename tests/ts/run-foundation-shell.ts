@@ -351,6 +351,25 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   navigate("apps");
   act("apps-launch-1", { action: "launch_installed", id: b.id });
   navigate("home");
+  act("workspace-find", null);
+  input("find-input", "File.Picker", 1);
+  act("find-installed", { action: "workspace", section: "apps" });
+  enter("apps");
+  assert.ok(created("apps-no-match"));
+  const picker = { ...b, version: 2, capabilities: ["file.picker"] };
+  enter("apps", { installed: [a, picker] });
+  assert.ok(created("apps-launch-1") && !created("apps-launch-0"), "capability search preserves catalog positions");
+  act("apps-info-1", null);
+  assert.ok(created("apps-picker-access-1") && !created("apps-storage-access-1"));
+  assert.ok(contains("This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
+    + "You choose each time. The app receives the text without the file name or path."));
+  act("apps-launch-0", null);
+  act("apps-launch-1", { action: "launch_installed", id: b.id });
+  enter("apps", { installed: [a, { ...picker, version: 3, capabilities: [] }] });
+  assert.ok(created("apps-no-match"));
+  act("apps-launch-1", null);
+  act("apps-show-all", null);
+  navigate("home");
   enter("home", { platform: "web", managerAvailable: false, installed: [] });
   act("workspace-find", null);
   input("find-input", "calendar", 1);
