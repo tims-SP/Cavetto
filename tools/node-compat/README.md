@@ -29,8 +29,8 @@ node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official 
 node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
 node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
 node tools/node-compat/esm-interop.mts "$exe" /workspace/node-official > esm-interop.json
-node tools/node-compat/official-extra.mts /workspace/node-official "$exe" tls-ticket-invalid-arg
-for probe in tls-ticket-keys tls-ticket-rotation tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
+node tools/node-compat/official-extra.mts /workspace/node-official "$exe" tls-ticket-invalid-arg tls-secure-session tls-session-timeout-errors
+for probe in tls-session tls-session-state tls-ticket-keys tls-ticket-rotation tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
   node "tools/node-compat/$probe-interop.mts" "$exe" /workspace/node-official > "$probe-interop.json"
 done
 node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls-sni-interop.json
