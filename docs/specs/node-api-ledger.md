@@ -11,8 +11,8 @@
 ## 摘要
 
 - 参考内置模块：72 个；参考公开顶层导出：1480 个。
-- Cavetto 当前运行时 registry 声明：52 / 72 个模块（对应参考导出名称 1362 / 1480；不是兼容率）。
-- 模块状态分布：已实测 0，部分实现 52，未实现 2，明确不支持 18，未验证 0。
+- Cavetto 当前运行时 registry 声明：53 / 72 个模块（对应参考导出名称 1370 / 1480；不是兼容率）。
+- 模块状态分布：已实测 0，部分实现 53，未实现 1，明确不支持 18，未验证 0。
 - 目标阶段分布：`out_of_scope` 18，`R10` 2，`R10.6` 1，`R10.7` 1，`R11.1` 1，`R11.2` 4，`R11.3` 3，`R11.4` 1，`R11.5` 4，`R11.6` 1，`R11.7` 12，`R11.8` 2，`R12.3` 1，`R13` 12，`R8` 1，`R9.1` 1，`R9.2` 1，`R9.3` 2，`R9.4` 2，`R9.5` 1，`R9.6` 1。
 - 台账原则：每个模块必须盘点；显式 `unsupported`/未实现/未验证不计入兼容；行为证据记录在模块行和机器台账中，不通过伪造成功或跳过测试提高通过率。
 
@@ -82,7 +82,7 @@
 | `querystring` | — | 是 | 部分实现 (`partial`) | `R11.7` | 7 | 已测：escape、非有限 maxKeys、多字符分隔符<br>表单编解码和无效百分号容错，未覆盖全部自定义解码器行为。 | `tools/node-compat/querystring.cjs`<br>`tools/node-compat/README.md`<br>`tools/node-compat/official-extra.mts` |
 | `readline` | — | 是 | 部分实现 (`partial`) | `R13` | 8 | 已测：CRLF 跨块、尾行和异步迭代；emitKeypressEvents 的监听顺序、移除和重新订阅<br>面向流的非交互读行，不提供 TTY 编辑、历史与补全 | `tools/node-compat/readline.ts`<br>`tools/node-compat/cursor.ts`<br>`docs/specs/node-compat.md`<br>`tools/node-compat/portable-smoke.ts`<br>`tools/node-compat/official-extra.mts` |
 | `readline/promises` | — | 是 | 部分实现 (`partial`) | `R13` | 3 | 已测：非交互输入回答 question；Readline 光标操作的缓存、回滚和提交<br>Promise question 子集，不提供交互式终端 | `tools/node-compat/readline.ts`<br>`tools/node-compat/cursor.ts`<br>`docs/specs/node-compat.md`<br>`tools/node-compat/portable-smoke.ts` |
-| `repl` | — | 否 | 未实现 (`unimplemented`) | `R13` | 8 | 排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为 | `docs/specs/node-compat.md` |
+| `repl` | — | 是 | 部分实现 (`partial`) | `R13` | 8 | 已测：自定义求值、命令、重置上下文与退出事件<br>排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为<br>平台限制：浏览器 WASI 暂不注册 | `tools/node-compat/repl.ts`<br>`tools/node-compat/readline.ts`<br>`tools/node-compat/official-extra.mts` |
 | `stream` | — | 是 | 部分实现 (`partial`) | `R11.2` | 20 | 已测：readable-stream 基础 Transform 管道；官方样本中的 streaming 子集；Readable.toWeb/fromWeb、Writable.toWeb；duplexPair 双向收发、结束、空写入和 cork<br>readable-stream 4.7.0 加 Web Streams 适配，未覆盖所有背压与错误语义 | `tools/node-compat/builtin-registry.json`<br>`tools/node-compat/bootstrap.cjs`<br>`tools/node-compat/stream-adapters.ts`<br>`tools/node-compat/README.md`<br>`tools/node-compat/official-baseline.cjs`<br>`tools/node-compat/portable-smoke.ts`<br>`tools/node-compat/official-extra.mts` |
 | `stream/consumers` | — | 是 | 部分实现 (`partial`) | `R11.2` | 6 | 已测：跨块 UTF-8 解码与 JSON 解析<br>支持异步可迭代输入，消费结果在内存中聚合 | `tools/node-compat/stream-consumers.ts`<br>`docs/specs/node-compat.md`<br>`tools/node-compat/portable-smoke.ts` |
 | `stream/promises` | — | 是 | 部分实现 (`partial`) | `R11.2` | 2 | 仅 finished/pipeline（readable-stream 子集）；完整 Node 24 语义待验证 | `tools/node-compat/builtin-registry.json`<br>`tools/node-compat/README.md` |

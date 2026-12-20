@@ -51,6 +51,7 @@ const cases = selection.length ? selection : [
   "domexception-cause", "domexception-subclass",
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
+  "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
 ];
 const harness: Plugin = {
   name: "extra-upstream-helpers",

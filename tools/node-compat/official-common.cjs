@@ -40,7 +40,14 @@ function expectWarning(type,message,code){
   }
  }
 }
+const allowedGlobals = new Set();
+let checkGlobals = false;
 const common={
+ allowGlobals(...values){
+  if(!checkGlobals)for(const key of Object.keys(globalThis))allowedGlobals.add(globalThis[key]);
+  checkGlobals=true;
+  for(const value of values)allowedGlobals.add(value);
+ },
  get PIPE(){if(platform!=='linux')return unsupported('PIPE');return '/official-tmp/node.sock'},
  expectWarning,
  printSkipMessage(message){console.log('1..0 # Skipped: '+message)},
@@ -96,9 +103,12 @@ function finish(code=0,worker=false){
   }
   assert.strictEqual(observedWarnings.length,0,'Unexpected warning '+observedWarnings[0]);
  }
+ if(checkGlobals)for(const key of Object.keys(globalThis)){
+  assert(allowedGlobals.has(globalThis[key]),"Unexpected global: "+key);
+ }
  assert.strictEqual(code,0);
  if(!worker)state({status:'PASS',verdict:'PASS',must_calls:counters.length});
 }
 function fail(e){if(e?.code==='HARNESS_SKIP')state({status:'PASS',verdict:'SKIP',reason:String(e)});else state({status:'FAIL',verdict:e?.code==='HARNESS_UNSUPPORTED'?'HARNESS_UNSUPPORTED':'FAIL',error:String(e),stack:e?.stack})}
-function bodyDone(){globalThis.__cavettoReceive=()=>process.exit();state({status:'OFFICIAL_BODY_DONE'})}
+function bodyDone(){globalThis.__cavettoReceive=()=>process.exit();if(checkGlobals)allowedGlobals.add(globalThis.__cavettoReceive);state({status:'OFFICIAL_BODY_DONE'})}
 module.exports={common:strict,init,bodyDone,fail,finish};

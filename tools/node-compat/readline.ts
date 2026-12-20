@@ -20,7 +20,7 @@ type Answer = (line: string) => void;
 class LineReader extends EventEmitter {
   readonly input: NodeJS.ReadableStream;
   readonly output: NodeJS.WritableStream | undefined;
-  readonly terminal = false;
+  readonly terminal: boolean;
   readonly #decoder = new StringDecoder("utf8");
   readonly #signal: AbortSignal | undefined;
   readonly #crlfDelay: number;
@@ -33,9 +33,7 @@ class LineReader extends EventEmitter {
   constructor(options: Options | NodeJS.ReadableStream, output?: NodeJS.WritableStream) {
     super();
     const setup: Options = "input" in options ? options : {input: options, output};
-    if (setup.terminal) {
-      throw Object.assign(new Error("Interactive terminal unavailable"), {code: "ENOTSUP"});
-    }
+    this.terminal = setup.terminal ?? false;
     this.input = setup.input;
     this.output = setup.output;
     this.#prompt = setup.prompt ?? "> ";
@@ -73,7 +71,27 @@ class LineReader extends EventEmitter {
     let start = text[0] === "\n" && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.#closed; i++) {
+      if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
+        if (text[i] === "\x04" && !this.line) { this.close(); return; }
+        if (text[i] === "\x7f" || text[i] === "\b") {
+          if (this.line) {
+            this.line = Array.from(this.line).slice(0,-1).join("");
+            this.output?.write("\b \b");
+          }
+        } else if (text[i] === "\x03") {
+          this.line = "";
+          this.emit("SIGINT");
+        } else if (text[i] !== "\x04") {
+          const char = String.fromCodePoint(text.codePointAt(i)!);
+          this.line += char;
+          this.output?.write(char);
+          i += char.length - 1;
+        }
+        start = i + 1;
+        continue;
+      }
       if (text[i] !== "\n" && text[i] !== "\r") continue;
+      if (this.terminal) this.output?.write("\r\n");
       this.line += text.slice(start, i);
       if (text[i] === "\r") {
         if (text[i + 1] === "\n") i++;

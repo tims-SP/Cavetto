@@ -1224,17 +1224,24 @@
     },
     "repl": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
         "排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为"
       ],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "source_refs": [
+        "tools/node-compat/repl.ts",
+        "tools/node-compat/readline.ts"
       ],
-      "tested_surfaces": [],
+      "evidence": [
+        "tools/node-compat/official-extra.mts"
+      ],
+      "tested_surfaces": [
+        "自定义求值、命令、重置上下文与退出事件"
+      ],
       "note": ""
     },
     "stream": {

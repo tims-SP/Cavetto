@@ -57,6 +57,7 @@
     "child_process",
     "cluster",
     "domain",
+    "repl",
     "node:sea"
   ],
   "registered": [
@@ -111,6 +112,7 @@
     "child_process",
     "cluster",
     "domain",
+    "repl",
     "node:sea"
   ]
 }

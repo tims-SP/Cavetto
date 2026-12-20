@@ -5,7 +5,7 @@ import {AsyncLocalStorage} from "./async-hooks.cjs";
 
 declare const __CAVETTO_WEB__: boolean;
 
-type Options = {skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
+type Options = {concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type Hook = (context: TestContext) => unknown;
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
 type Input = string | Options | Callback;
@@ -21,7 +21,11 @@ function parse(args: Input[]): Description {
   const name = args.find(arg => typeof arg === "string") || callback?.name || "<anonymous>";
   const options = args.find(arg => typeof arg === "object") ?? {};
   for (const key of Object.keys(options)) {
-    if (!["skip", "todo", "timeout", "signal"].includes(key)) unsupported(key);
+    if (!["skip", "todo", "timeout", "signal", "concurrency"].includes(key)) unsupported(key);
+  }
+  const limit = options.concurrency;
+  if (limit !== undefined && typeof limit !== "boolean" && !(Number.isInteger(limit) && limit > 0)) {
+    throw Object.assign(new RangeError("Invalid concurrency"), {code:"ERR_OUT_OF_RANGE"});
   }
   return {callback, name, options};
 }
@@ -105,7 +109,11 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         if (!suite) await runHooks(hooks.beforeEach, context);
         await invoke(callback, context, options);
         await runHooks(context.hooks.before, context);
-        for (const child of context.planned) await child();
+        const limit = options.concurrency === true ? context.planned.length : options.concurrency || 1;
+        const queue = context.planned.values();
+        const run = async () => { for (const child of queue) await child(); };
+        const results = await Promise.allSettled(Array.from({length: Math.min(limit,context.planned.length)},run));
+        for (const result of results) if (result.status === "rejected") throw result.reason;
         await Promise.all(context.children);
       } finally {
         context.controller.abort();

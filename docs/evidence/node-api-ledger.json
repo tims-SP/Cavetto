@@ -7,12 +7,12 @@
   "summary": {
     "reference_builtin_modules": 72,
     "reference_public_exports": 1480,
-    "runtime_registered_modules": 52,
-    "runtime_registered_reference_export_names": 1362,
+    "runtime_registered_modules": 53,
+    "runtime_registered_reference_export_names": 1370,
     "by_status": {
       "tested": 0,
-      "partial": 52,
-      "unimplemented": 2,
+      "partial": 53,
+      "unimplemented": 1,
       "unsupported": 18,
       "unverified": 0
     },
@@ -1497,19 +1497,26 @@
     "repl": {
       "canonical": "repl",
       "alias_of": null,
-      "registered_in_runtime": false,
-      "status": "unimplemented",
+      "registered_in_runtime": true,
+      "status": "partial",
       "target_phase": "R13",
       "reference_export_count": 8,
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
         "排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为"
       ],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "source_refs": [
+        "tools/node-compat/repl.ts",
+        "tools/node-compat/readline.ts"
       ],
-      "tested_surfaces": [],
+      "evidence": [
+        "tools/node-compat/official-extra.mts"
+      ],
+      "tested_surfaces": [
+        "自定义求值、命令、重置上下文与退出事件"
+      ],
       "note": ""
     },
     "stream": {

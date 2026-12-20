@@ -121,6 +121,7 @@ if (!__CAVETTO_WEB__) {
     net: require("./net.cjs"), tls: require("./tls.cjs"),
     constants, fs, "fs/promises": fs.promises,
     http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
+    repl: require("./repl.ts"),
     child_process: require("./child-process.ts"),
     cluster: require("./cluster.ts").cluster,
     dgram: require("./dgram.ts"), dns, "dns/promises": dns.promises,
