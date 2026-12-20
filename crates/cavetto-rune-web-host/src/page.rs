@@ -33,6 +33,7 @@ struct Draw {
     effects: [usize; 3],
     render_path: Value,
     viewports: Vec<Value>,
+    virtual_lists: Vec<Value>,
 }
 
 pub(super) struct Page {
@@ -201,6 +202,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
             painted.replace(Draw {
                 effects: runtime.state.drawn_effects(),
                 render_path: runtime.state.render_path(),
+                virtual_lists: runtime.state.virtual_list_stats(),
                 viewports: viewports
                     .into_iter()
                     .map(|v| json!({"node":v.node,"publicId":v.public_id,"offset":v.offset}))
@@ -326,6 +328,14 @@ pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
     Ok(json!({ "ok":true, "sceneRevision":0 }).to_string())
 }
 
+fn current_draw(host: &UiHostState) -> bool {
+    host.painted_generation == host.generation
+        && host
+            .painted_scene
+            .as_ref()
+            .is_some_and(|paint| paint.same_snapshot(&host.scene))
+}
+
 /// Omit the two application trees for geometry polling and frame telemetry.
 /// Existing no-argument callers continue to receive the full diagnostic view.
 #[wasm_bindgen]
@@ -334,11 +344,7 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
     let motion = runtime.motion.lock().snapshot();
     let host = runtime.shared.0.lock();
     let scene = &host.scene;
-    let current = host.painted_generation == host.generation
-        && host
-            .painted_scene
-            .as_ref()
-            .is_some_and(|paint| paint.same_snapshot(scene));
+    let current = current_draw(&host);
     let empty = Default::default();
     let bounds = if current {
         &host.painted_bounds
@@ -394,10 +400,17 @@ pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
     let host = runtime.shared.0.lock();
     let frame = host.frame_seq;
     let draw = runtime.last_draw.borrow();
+    // Only a completed layout measures list ranges. A pending publication
+    // must not borrow the previous app's offsets, even for equal node IDs.
+    let virtual_lists = if current_draw(&host) {
+        draw.virtual_lists.as_slice()
+    } else {
+        &[]
+    };
     let [content, backdrop, group] = draw.effects;
     Ok(
         json!({"ok":true,"backend":"rune","drawn_frames":frame,"memory":memory,
-              "render_path":draw.render_path,
+              "render_path":draw.render_path,"virtual_lists":virtual_lists,
               "generation":host.painted_generation,"revision":host.painted_scene_rev,
               "visible_scene_nodes":host.painted_bounds.len(),
               "drawn_content_blur_nodes":content,
