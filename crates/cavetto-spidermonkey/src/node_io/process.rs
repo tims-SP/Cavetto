@@ -1,7 +1,10 @@
 //! Linux-only execution of a trusted, non-daemonizing host command.
 //! The application supplies a logical name and an exact argv match, never
 //! an executable path, input stream, working directory or environment.
-use super::{Event, NodeIo, TaskReference, PROCESS_CAPABILITY};
+use super::{
+    DynamicPermissionEngine, Event, ExecutionContext, Metrics, NodeIo, TaskReference,
+    PROCESS_CAPABILITY,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rustix::process::{kill_process_group, Pid, Signal};
 use serde_json::{json, Value};
@@ -20,18 +23,42 @@ use tokio::{
     sync::{mpsc, watch},
 };
 
-const MAX_CHILDREN: usize = 4;
+pub(super) const MAX_CHILDREN: usize = 4;
 const MAX_PIPE: usize = 256 * 1024;
 const MAX_MS: u64 = 5000;
 
+// Worker calls only receive an exact-entry grant. This launcher shares the
+// generation's quota, revocation registry and reactor, never its JS queue.
+pub(super) struct Launcher {
+    runtime: tokio::runtime::Handle,
+    permissions: Arc<DynamicPermissionEngine>,
+    ctx: ExecutionContext,
+    metrics: Arc<Metrics>,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+
+pub(crate) struct WorkerEntry {
+    launcher: Launcher,
+    bootstrap: String,
+    source: String,
+    argv: Vec<String>,
+}
+
+struct Pending {
+    running: Running,
+    pid: Option<u32>,
+    work: std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>>,
+}
+
 pub(super) struct Running {
+    _permit: tokio::sync::OwnedSemaphorePermit,
     reference: TaskReference,
     handle: String,
     signals: mpsc::Sender<Signal>,
 }
 
 impl Running {
-    pub(super) fn finish(self, io: &NodeIo, result: Value) -> Value {
+    pub(super) fn finish(self, io: &Launcher, result: Value) -> Value {
         let active = io.permissions.is_handle_active(&self.handle);
         io.permissions
             .release_generation_handle(&self.handle, &io.ctx.generation_id);
@@ -160,6 +187,30 @@ async fn run(
 }
 
 impl NodeIo {
+    pub(super) fn launcher(&self) -> Launcher {
+        Launcher {
+            runtime: self.runtime.clone(),
+            permissions: self.permissions.clone(),
+            ctx: self.ctx.clone(),
+            metrics: self.metrics.clone(),
+            slots: self.process_slots.clone(),
+        }
+    }
+
+    pub(crate) fn worker_entry(
+        &self,
+        bootstrap: &str,
+        source: &str,
+        argv: &[String],
+    ) -> Arc<WorkerEntry> {
+        Arc::new(WorkerEntry {
+            launcher: self.launcher(),
+            bootstrap: bootstrap.into(),
+            source: source.into(),
+            argv: argv.to_vec(),
+        })
+    }
+
     pub(crate) fn spawn_command(
         &mut self,
         path: &Path,
@@ -169,9 +220,6 @@ impl NodeIo {
         synchronous: bool,
     ) -> io::Result<Value> {
         let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
-        if self.children.len() >= MAX_CHILDREN {
-            return Err(io::ErrorKind::WouldBlock.into());
-        }
         if !self
             .permissions
             .evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false)
@@ -199,7 +247,8 @@ impl NodeIo {
         }
         let mut command = Command::new(&path);
         command.args(args);
-        self.launch(command, None, timeout, limit, synchronous)
+        let pending = self.launcher().start(command, None, timeout, limit)?;
+        self.dispatch(pending, synchronous)
     }
 
     /// Re-enter this already running host, never an app-provided executable.
@@ -211,11 +260,87 @@ impl NodeIo {
         bootstrap: &str,
         source: &str,
         argv: &[String],
-        timeout: u64,
-        limit: usize,
+        request: &Value,
         synchronous: bool,
     ) -> io::Result<Value> {
-        if self.children.len() >= MAX_CHILDREN
+        let pending = self
+            .launcher()
+            .start_entry(bootstrap, source, argv, request)?;
+        self.dispatch(pending, synchronous)
+    }
+
+    fn dispatch(&mut self, pending: Pending, synchronous: bool) -> io::Result<Value> {
+        if synchronous {
+            return Ok(self.launcher().wait(pending));
+        }
+        let Pending { running, pid, work } = pending;
+        let id = self.next;
+        self.next += 1;
+        self.children.insert(id, running);
+        let emitter = self.emitter.clone();
+        self.runtime.spawn(async move {
+            emitter.send(Event::Child(id, work.await));
+        });
+        Ok(json!({"id":id,"pid":pid}))
+    }
+}
+
+/// One JS turn may invoke more than one synchronous child. Only time spent
+/// waiting for an approved command counts here. Never extend the turn by more
+/// than one native command timeout, even if JS starts children in a loop.
+#[derive(Default)]
+pub(crate) struct CommandWait(std::sync::Mutex<(Duration, Option<std::time::Instant>)>);
+
+impl CommandWait {
+    pub(crate) fn reset(&self) {
+        if let Ok(mut time) = self.0.lock() {
+            *time = Default::default();
+        }
+    }
+    pub(crate) fn elapsed(&self) -> Duration {
+        let Ok(time) = self.0.lock() else {
+            return Duration::ZERO;
+        };
+        let active = time.1.map(|start| start.elapsed()).unwrap_or_default();
+        (time.0 + active).min(Duration::from_millis(MAX_MS))
+    }
+    fn measure(&self, work: impl FnOnce() -> Value) -> Value {
+        let start = std::time::Instant::now();
+        if let Ok(mut time) = self.0.lock() {
+            time.1 = Some(start);
+        }
+        let result = work();
+        if let Ok(mut time) = self.0.lock() {
+            time.0 += start.elapsed();
+            time.1 = None;
+        }
+        result
+    }
+}
+
+impl WorkerEntry {
+    pub(crate) fn spawn_sync(&self, request: &Value, wait: &CommandWait) -> Value {
+        match self
+            .launcher
+            .start_entry(&self.bootstrap, &self.source, &self.argv, request)
+        {
+            Ok(pending) => wait.measure(|| self.launcher.wait(pending)),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => json!({"error":"EAGAIN"}),
+            Err(_) => json!({"error":"EACCES"}),
+        }
+    }
+}
+
+impl Launcher {
+    fn start_entry(
+        &self,
+        bootstrap: &str,
+        source: &str,
+        argv: &[String],
+        request: &Value,
+    ) -> io::Result<Pending> {
+        if argv.is_empty()
+            || json!(argv) != request[0]
             || !self
                 .permissions
                 .evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false)
@@ -223,31 +348,54 @@ impl NodeIo {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let command = Command::new("/proc/self/exe");
-        self.launch(
-            command,
-            Some((bootstrap, source, argv)),
+        let timeout = request[1].as_u64().unwrap_or(MAX_MS);
+        let limit = request[2]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(MAX_PIPE);
+        let env = &request[3];
+        if !env.is_null()
+            && !env
+                .as_object()
+                .is_some_and(|values| values.values().all(Value::is_string))
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.start(
+            Command::new("/proc/self/exe"),
+            Some((bootstrap, source, argv, env)),
             timeout,
             limit,
-            synchronous,
         )
     }
 
-    fn launch(
-        &mut self,
+    fn start(
+        &self,
         mut command: Command,
-        entry: Option<(&str, &str, &[String])>,
+        entry: Option<(&str, &str, &[String], &Value)>,
         timeout: u64,
         limit: usize,
-        synchronous: bool,
-    ) -> io::Result<Value> {
+    ) -> io::Result<Pending> {
+        let permit = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| io::ErrorKind::WouldBlock)?;
         let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
         let directory = tempfile::Builder::new()
             .prefix("cavetto-command-")
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()?;
         command.env_clear();
-        let stdout_file = if let Some((bootstrap, source, argv)) = entry {
+        let stdout_file = if let Some((bootstrap, source, argv, env)) = entry {
+            // This is application data. Do not install it in the native process
+            // environment or expose it on the command line.
+            if !env.is_null() {
+                std::fs::write(
+                    directory.path().join("environment.json"),
+                    serde_json::to_vec(env)?,
+                )?;
+            }
             std::fs::write(directory.path().join("bootstrap.js"), bootstrap)?;
             std::fs::write(directory.path().join("entry.js"), source)?;
             let out = tempfile::tempfile()?;
@@ -291,6 +439,7 @@ impl NodeIo {
         };
         let pid = child.id();
         let running = Running {
+            _permit: permit,
             handle,
             signals,
             reference: TaskReference::new(&self.metrics),
@@ -307,25 +456,24 @@ impl NodeIo {
             Duration::from_millis(timeout.clamp(1, MAX_MS)),
             limit.min(MAX_PIPE),
         );
-        if synchronous {
-            // Only the application thread waits. The reactor owns two worker
-            // threads, so cancellation and draining both pipes remain live.
-            // Do not drain or reorder unrelated events during a sync call.
-            let (send, receive) = std::sync::mpsc::sync_channel(1);
-            self.runtime.spawn(async move { send.send(work.await) });
-            let result = receive.recv().unwrap_or_else(|_| json!({"error":"EIO"}));
-            return Ok(running.finish(self, result));
-        }
-        let id = self.next;
-        self.next += 1;
-        self.children.insert(id, running);
-        let emitter = self.emitter.clone();
-        self.runtime.spawn(async move {
-            emitter.send(Event::Child(id, work.await));
-        });
-        Ok(json!({"id":id,"pid":pid}))
+        Ok(Pending {
+            running,
+            pid,
+            work: Box::pin(work),
+        })
     }
+    fn wait(&self, pending: Pending) -> Value {
+        // The calling JS thread waits. Pipe draining and revocation run on
+        // the reactor, independently of the parent's event loop.
+        let Pending { running, work, .. } = pending;
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        self.runtime.spawn(async move { send.send(work.await) });
+        let result = receive.recv().unwrap_or_else(|_| json!({"error":"EIO"}));
+        running.finish(self, result)
+    }
+}
 
+impl NodeIo {
     pub(crate) fn reference_command(&mut self, id: u64, active: bool) {
         if let Some(child) = self.children.get_mut(&id) {
             child.reference.set(active);
@@ -343,5 +491,29 @@ impl NodeIo {
         self.children
             .get(&id)
             .is_some_and(|child| child.signals.try_send(signal).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_wait_only_counts_native_time_in_the_current_turn() {
+        let wait = CommandWait::default();
+        assert_eq!(wait.elapsed(), Duration::ZERO);
+        // Simulate a child that has not yet replied when the turn timer fires.
+        if let Ok(mut time) = wait.0.lock() {
+            time.1 = Some(std::time::Instant::now() - Duration::from_millis(10));
+        }
+        assert!(wait.elapsed() >= Duration::from_millis(10));
+        wait.reset();
+        assert_eq!(wait.elapsed(), Duration::ZERO);
+        if let Ok(mut time) = wait.0.lock() {
+            time.0 = Duration::from_millis(MAX_MS + 1);
+        }
+        assert_eq!(wait.elapsed(), Duration::from_millis(MAX_MS));
+        wait.reset();
+        assert_eq!(wait.elapsed(), Duration::ZERO);
     }
 }

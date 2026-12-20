@@ -80,6 +80,7 @@ fn native_http_fs_dns_zlib_npm() -> Result<(), String> {
                 commands: BTreeMap::new(),
                 dual_stack_loopback: false,
                 unix_listen: None,
+                unix_bindings: Vec::new(),
                 udp: None,
                 local_tls_aliases: Default::default(),
                 allow_thread_priority: false,

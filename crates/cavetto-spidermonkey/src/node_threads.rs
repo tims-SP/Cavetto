@@ -12,7 +12,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -54,11 +54,56 @@ impl Drop for Child {
     }
 }
 
+/// Only the application's virtual environment is shared. A lock covers one
+/// operation, never a JS callback, a channel wait or thread shutdown.
+#[derive(Default)]
+pub(crate) struct SharedEnvironment(Mutex<Vec<(String, String)>>);
+
+impl SharedEnvironment {
+    pub(crate) fn access(&self, request: &Value) -> Result<Value> {
+        let mut entries = self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("EIO: worker environment"))?;
+        let key = || request[1].as_str().context("EINVAL: environment key");
+        match request[0].as_str() {
+            Some("get") => {
+                let name = key()?;
+                Ok(json!(entries
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v)))
+            }
+            Some("snapshot") => Ok(json!(*entries)),
+            Some("keys") => Ok(json!(entries.iter().map(|(k, _)| k).collect::<Vec<_>>())),
+            Some("delete") => {
+                let name = key()?;
+                entries.retain(|(k, _)| k != name);
+                Ok(Value::Null)
+            }
+            Some("set") => {
+                let name = key()?;
+                let value = request[2].as_str().context("EINVAL: environment value")?;
+                if let Some((_, old)) = entries.iter_mut().find(|(k, _)| k == name) {
+                    value.clone_into(old);
+                } else {
+                    entries.push((name.to_owned(), value.to_owned()));
+                }
+                Ok(Value::Null)
+            }
+            _ => bail!("EINVAL: environment operation"),
+        }
+    }
+}
+
 pub(super) struct Threads {
+    #[cfg(target_os = "linux")]
+    pub(super) entry: Option<Arc<super::node_io::WorkerEntry>>,
     metrics: Arc<Metrics>,
     engine: JSEngineHandle,
     entries: BTreeMap<String, String>,
     children: BTreeMap<u64, Child>,
+    environment: Option<Arc<SharedEnvironment>>,
     broadcast_ref: Option<TaskReference>,
     wake: Arc<Wake>,
 }
@@ -86,8 +131,11 @@ impl Threads {
         Ok(Self {
             engine,
             entries,
+            #[cfg(target_os = "linux")]
+            entry: None,
             metrics,
             children: BTreeMap::new(),
+            environment: None,
             broadcast_ref: None,
             wake,
         })
@@ -109,6 +157,21 @@ impl Threads {
                 .context("EINVAL: worker message")
         };
         match op {
+            "worker_env" => {
+                if args[0] == "init" {
+                    if self.environment.is_some() {
+                        bail!("EALREADY: worker environment");
+                    }
+                    let entries: Vec<(String, String)> = serde_json::from_value(args[1].clone())?;
+                    self.environment = Some(Arc::new(SharedEnvironment(Mutex::new(entries))));
+                    return Ok(Value::Null);
+                }
+                return self
+                    .environment
+                    .as_ref()
+                    .context("EINVAL: worker environment")?
+                    .access(args);
+            }
             "worker_start" => {
                 let path = args[1].as_str().context("EINVAL: worker path")?;
                 let source = self
@@ -125,6 +188,19 @@ impl Threads {
                 let (tx, incoming) = mpsc::sync_channel(16);
                 let (outgoing, rx) = mpsc::sync_channel(128);
                 let init = Init {
+                    #[cfg(target_os = "linux")]
+                    entry: self.entry.clone(),
+                    #[cfg(target_os = "linux")]
+                    wait: Arc::default(),
+                    environment: if args[4] == true {
+                        Some(
+                            self.environment
+                                .clone()
+                                .context("EINVAL: worker environment")?,
+                        )
+                    } else {
+                        None
+                    },
                     packet,
                     keys: crypto.worker_keys(&args[3]).map_err(anyhow::Error::msg)?,
                     sender: outgoing.clone(),
@@ -253,6 +329,8 @@ fn run_child(
     stopped: &AtomicBool,
     wake: &Wake,
 ) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let wait = init.wait.clone();
     let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
         .map_err(anyhow::Error::msg)?;
     let send = |value| {
@@ -261,11 +339,16 @@ fn run_child(
         Ok::<_, anyhow::Error>(())
     };
     let call = |name, argument| {
+        #[cfg(target_os = "linux")]
+        wait.reset();
         let started = worker
             .send(Default::default(), Input::Call { name, argument })
             .map_err(anyhow::Error::msg)?;
-        worker
-            .receive(started)
+        #[cfg(target_os = "linux")]
+        let reply = worker.receive_with_wait(started, || wait.elapsed());
+        #[cfg(not(target_os = "linux"))]
+        let reply = worker.receive(started);
+        reply
             .map_err(anyhow::Error::msg)?
             .value
             .map_err(anyhow::Error::msg)
@@ -294,4 +377,37 @@ fn run_child(
         };
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    #[test]
+    fn shared_variables_stay_in_one_application() -> Result<()> {
+        let env = SharedEnvironment::default();
+        let other = SharedEnvironment::default();
+        env.access(&json!(["set", "a", "first"]))?;
+        thread::scope(|scope| -> Result<()> {
+            let child = scope.spawn(|| -> Result<()> {
+                assert_eq!(env.access(&json!(["get", "a"]))?, "first");
+                env.access(&json!(["set", "b", ""]))?;
+                env.access(&json!(["set", "a", "second"]))?;
+                Ok(())
+            });
+            child
+                .join()
+                .map_err(|_| anyhow!("environment thread panicked"))?
+        })?;
+        assert_eq!(env.access(&json!(["keys"]))?, json!(["a", "b"]));
+        assert!(env.access(&json!(["set", "a", false])).is_err());
+        assert_eq!(
+            env.access(&json!(["snapshot"]))?,
+            json!([["a", "second"], ["b", ""]])
+        );
+        assert_eq!(other.access(&json!(["get", "a"]))?, Value::Null);
+        env.access(&json!(["delete", "a"]))?;
+        assert_eq!(env.access(&json!(["keys"]))?, json!(["b"]));
+        Ok(())
+    }
 }

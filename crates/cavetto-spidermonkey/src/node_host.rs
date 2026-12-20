@@ -37,6 +37,8 @@ pub struct NodeConfig {
     pub dual_stack_loopback: bool,
     /// Linux only. Exact virtual path in this app’s private directory. Requires app_files.
     pub unix_listen: Option<String>,
+    /// Extra exact app-private paths or Linux abstract names authorized for bind.
+    pub unix_bindings: Vec<String>,
     /// Trusted loopback UDP pair (local bind address, exact remote peer).
     /// A fixed peer, or two identical loopback addresses with port zero
     /// to restrict datagrams to ephemeral sockets owned by this instance.
@@ -75,6 +77,7 @@ impl NodeConfig {
             commands: BTreeMap::new(),
             dual_stack_loopback: false,
             unix_listen: None,
+            unix_bindings: Vec::new(),
             udp: None,
             local_tls_aliases: Default::default(),
             allow_thread_priority: false,
@@ -134,6 +137,14 @@ impl NodeHost {
         server: NodeServer,
         threads: super::node_threads::Threads,
     ) -> Self {
+        #[cfg(target_os = "linux")]
+        let threads = {
+            let mut threads = threads;
+            if let Some(NodeEntry::Parent { source, argv }) = &config.entry {
+                threads.entry = Some(io.worker_entry(&config.bootstrap, source, argv));
+            }
+            threads
+        };
         Self {
             crypto: super::node_crypto::CryptoTable::new(io.metrics.binary.clone()),
             threads,
@@ -207,13 +218,16 @@ impl NodeHost {
                 let Some(NodeEntry::Parent { argv, source }) = &self.config.entry else {
                     return Err("EACCES: application re-entry not granted".into());
                 };
-                if argv.is_empty() || json!(argv) != a[0] {
-                    return Err("EACCES: child arguments not granted".into());
-                }
-                let timeout = a[1].as_u64().unwrap_or(5000);
-                let limit = a[2].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(262144);
-                self.io.spawn_entry(&self.config.bootstrap, source, argv, timeout, limit, op == "entry_spawn_sync")
+                self.io.spawn_entry(&self.config.bootstrap, source, argv, a, op == "entry_spawn_sync")
                     .map_err(|_| "EACCES: cannot start child application")?
+            }
+            "tls_capabilities" => {
+                let provider = super::node_crypto::tls_provider();
+                let suites: Vec<_> = provider.cipher_suites.iter()
+                    .filter_map(|suite| suite.suite().as_str()).collect();
+                let compression: Vec<_> = rustls::compress::default_cert_compressors().iter()
+                    .filter_map(|codec| codec.algorithm().as_str()).collect();
+                json!({"suites":suites, "compression":compression})
             }
             "native_crypto_extensions" => json!(cfg!(target_os = "linux")),
             #[cfg(target_os = "linux")]
@@ -305,7 +319,7 @@ impl NodeHost {
                 })
             }
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),
-            "worker_start" | "worker_post" | "worker_service" | "worker_stop" | "worker_ref"
+            "worker_env" | "worker_start" | "worker_post" | "worker_service" | "worker_stop" | "worker_ref"
             | "broadcast_ref" => self
                 .threads
                 .op(op, id, a, packet, &self.crypto)
@@ -353,6 +367,7 @@ impl NodeHost {
             "child_spawn" | "child_spawn_sync" | "child_kill" | "child_ref" => {
                 return Err("ENOTSUP: child process platform".into())
             }
+            "udp_multicast" => self.io.udp_multicast(id, a)?,
             "udp_option" => {
                 let op = a[1].as_str().ok_or("EINVAL: expected a socket option")?;
                 let value = if a[2].is_null() {
@@ -399,22 +414,34 @@ impl NodeHost {
                 json!(matches)
             }
             #[cfg(target_os = "linux")]
-            "unix_listen" => {
-                let path = a[0].as_str().ok_or("EINVAL: Unix socket path")?;
-                if self.config.unix_listen.as_deref() != Some(path) {
-                    return Err("EACCES: Unix listener path not granted".into());
-                }
-                let raw = (a[1] == true).then(|| self.io.acceptor());
-                self.server.listen_unix(path, self.tasks.socket_parent(path)?, raw, a[2] == true, a[3].as_u64().unwrap_or(0), a[4].as_u64().unwrap_or(0))?
-            }
-            #[cfg(target_os = "linux")]
-            "unix_connect" => {
-                let path = a[0].as_str().ok_or("EINVAL: socket path")?;
-                if self.config.unix_listen.as_deref() != Some(path) {
+            "unix_listen" | "unix_connect" | "bind_unix" => {
+                let path=a[0].as_str().ok_or("EINVAL: Unix socket path")?;
+                if path.len()>108 || path.is_empty() {return Err("EINVAL: Unix socket name".into());}
+                if self.config.unix_listen.as_deref()!=Some(path) && !self.config.unix_bindings.iter().any(|s|s==path) {
                     return Err("EACCES: Unix socket path not granted".into());
                 }
-                let pin = self.server.own_unix(path, self.tasks.socket_parent(path)?)?;
-                json!(self.io.connect_unix(path, pin, a[1].as_str().map(str::to_owned), a[2].as_str())?)
+                let parent=if path.starts_with('\0') {None} else {Some(self.tasks.socket_parent(path)?)};
+                match req[0].as_str() {
+                    Some("bind_unix")=>self.server.reserve_unix(path,parent)?,
+                    Some("unix_listen")=>{
+                        let raw=(a[1]==true).then(|| self.io.acceptor());
+                        self.server.listen_unix(path,parent,a[5].as_u64(),raw,a[2]==true,a[3].as_u64().unwrap_or(0),a[4].as_u64().unwrap_or(0))?
+                    }
+                    _=>{
+                        let pin=self.server.own_unix(path,parent)?;
+                        let source=a[3].as_u64().map(|key|self.server.take_unix(key)).transpose()?;
+                        json!(self.io.connect_unix(path,pin,source,a[1].as_str().map(str::to_owned),a[2].as_str())?)
+                    }
+                }
+            }
+            "bind_tcp" => self.server.bind_tcp(
+                a[0].as_str().ok_or("EINVAL: bind address")?,
+                a[1].as_u64().and_then(|v|u16::try_from(v).ok()).ok_or("EINVAL: bind port")?,
+                a[2] == true, a[3] == true,
+            )?,
+            "release_bound" => {
+                self.server.release_bound(id);
+                Value::Null
             }
             "server_listen" => self.server.listen(
                 a[0].as_str().ok_or("EINVAL: host")?,
@@ -426,6 +453,7 @@ impl NodeHost {
                 a[4].as_bool() == Some(true),
                 [a[5].as_u64().unwrap_or(0), a[6].as_u64().unwrap_or(0)],
                 a[7].as_u64().unwrap_or(0),
+                a[8].as_u64(),
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -498,6 +526,7 @@ impl NodeHost {
                     a[7].as_bool() == Some(true),
                     a.get(8).filter(|v| !v.is_null()).cloned(),
                     a.get(9).filter(|v| !v.is_null()),
+                    a[10].as_u64().map(|key| self.server.take_tcp(key).map(|b| b.socket)).transpose()?,
                     &self.server
                 )?)
             }

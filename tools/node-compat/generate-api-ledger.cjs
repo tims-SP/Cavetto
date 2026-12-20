@@ -94,6 +94,9 @@ function buildReference() {
   const names = [...Module.builtinModules].sort();
   let totalExports = 0;
   try {
+    // Loading _tls_common before the public module exposes half-initialized
+    // circular exports on Node 24. Resolve the public entry point first.
+    require('node:tls');
     for (const name of names) {
       const record = { canonical: name.replace(/^node:/, ''), load_status: 'ok', exports: {} };
       try {

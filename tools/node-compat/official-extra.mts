@@ -26,6 +26,8 @@ const headerListeners=new Set([
   "http2-single-headers-validation-disabled",
 ]);
 const cases = selection.length ? selection : [
+  "tls-check-server-identity", "tls-basic-validations", "tls-alpn-protocols-validation", "tls-session-timeout-errors",
+  "net-boundsocket-transfer-worker",
   "net-socket-tos", "net-connect-reset", "net-connect-reset-after-destroy",
   "net-connect-reset-before-connected", "net-connect-reset-until-connected", "net-server-reset",
   "net-socket-reset-send", "net-socket-reset-twice", "net-server-unref",
@@ -112,6 +114,7 @@ const cases = selection.length ? selection : [
   "fs-write-stream-file-handle", "fs-write-stream-flush", "fs-write-stream-fs",
   "fs-write-stream-patch-open", "fs-write-stream-throw-type-error", "fs-write-stream",
   "module-globalpaths-nodepath", "module-setsourcemapssupport", "process-setsourcemapsenabled",
+  "dgram-ref", "dgram-unref", "dgram-membership", "dgram-multicast-set-interface",
   "dgram-bind-sync", "dgram-connect-sync", "dgram-setTTL", "dgram-multicast-setTTL",
   "dgram-setBroadcast", "dgram-multicast-loopback", "dgram-createSocket-type", "dgram-sendto",
   "dgram-connect-send-callback-buffer", "dgram-connect-send-callback-buffer-length",
@@ -186,7 +189,7 @@ const cases = selection.length ? selection : [
   "event-target", "worker-message-event", "broadcastchannel-custom-inspect",
   "worker-broadcastchannel-wpt", "diagnostics-channel-web-locks",
   "worker-messaging-errors-handler", "worker-messaging-errors-invalid", "worker-messaging-errors-timeout",
-  "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
+  "worker-process-env", "worker-process-env-shared", "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
   "worker-message-mark-as-uncloneable", "worker-message-port-constructor",
   "worker-message-port-receive-message", "global-domexception",
   "domexception-cause", "domexception-subclass",
@@ -335,10 +338,14 @@ try {
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
-          test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
+          (test==="fs-write-stream-patch-open" || test==="worker-process-env")?JSON.stringify([filename,"child"]):undefined,
+        BENCH_UNIX_BINDINGS:test==="net-boundsocket" ? JSON.stringify([
+          ...["addr","server","src","dst","reconnect","reconnect-src"].map(suffix=>"/official-tmp/node.sock-"+suffix),
+          "\0node-test-boundsocket.{pid}",
+        ]) : undefined,
         BENCH_DNS_HOSTS:test.startsWith("net-") ? "localhost" : process.env.BENCH_DNS_HOSTS,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
-        BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
+        BENCH_TEST_IPV6:(test.startsWith("dgram-") || test==="net-boundsocket") && hasIPv6 ? "1" : "0",
         BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];

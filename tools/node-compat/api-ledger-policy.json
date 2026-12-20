@@ -349,9 +349,10 @@
         "仅 Linux"
       ],
       "restrictions": [
-        "仅宿主固定程序别名及参数，需要 process.exec.fixed。每代并发至多 4 个，最长 5 秒，stdout 与 stderr 每路 256 KiB，完成后交付。禁止 shell、动态参数、继承环境与 stdin",
+        "仅宿主固定程序别名及参数，需要 process.exec.fixed。每代并发至多 4 个，最长 5 秒，stdout 与 stderr 每路 256 KiB，完成后交付。禁止 shell、动态参数、继承操作系统环境与 stdin",
         "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。尚无进程间通信。",
-        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。"
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
+        "应用重入默认复制调用者的虚拟环境，也可显式替换。工作线程只能同步重入，主线程和工作线程共用进程配额。"
       ],
       "source_refs": [
         "tools/node-compat/child-process.ts",
@@ -361,19 +362,28 @@
         "tools/node-compat/bridge.cjs",
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "tools/node-compat/process.cjs",
-        "crates/cavetto-spidermonkey/src/node_host.rs"
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "tools/node-compat/command-provider.ts",
+        "tools/node-compat/worker-command-provider.ts",
+        "tools/node-compat/worker-control.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "crates/cavetto-spidermonkey/examples/node_async.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/fork-entry.mts"
+        "tools/node-compat/fork-entry.mts",
+        "tools/node-compat/worker-child-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts"
       ],
       "tested_surfaces": [
         "Linux 固定命令 spawn/execFile，默认拒绝、参数和路径拒绝、输出配额、超时与运行中撤权",
         "固定命令的 spawnSync、execFileSync、exec、execSync 与 Promise 结果、ref 和 unref、退出码及信号",
         "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
-        "由 Linux 宿主授权预打包应用入口及完整参数，异步 fork 子进程并观察退出状态"
+        "由 Linux 宿主授权预打包应用入口及完整参数，异步 fork 子进程并观察退出状态",
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝"
       ],
       "note": ""
     },
@@ -435,17 +445,24 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Linux x64 固定数值表，保留应用文件系统标志语义。不声明 OpenSSL 默认密码套件列表。"
+        "Linux x64 固定数值表，保留应用文件系统标志语义。默认密码套件列表反映实际 Rustls 提供方。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/generate-constants.cjs"
+        "tools/node-compat/generate-constants.cjs",
+        "tools/node-compat/tls-context.ts",
+        "tools/node-compat/tls.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/tls-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性"
+      ],
       "note": ""
     },
     "crypto": {
@@ -535,7 +552,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围，尚不支持加入组播组。",
+        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围。加入组播组仅限回环接口，IPv6 指定来源的组播成员操作返回 ENOTSUP。",
         "每个本地接收端最多保留 32 条未交付记录，超限淘汰最早的记录，内容计入现有字节配额。"
       ],
       "source_refs": [
@@ -543,7 +560,8 @@
         "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
         "tools/node-compat/net-address.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/src/node_io.rs"
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -555,7 +573,8 @@
         "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
         "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文",
         "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离",
-        "本地 UDP 发送方在回调中关闭后仍可接收已提交的数据报，按来源和内容匹配，每条记录只交付一次"
+        "本地 UDP 发送方在回调中关闭后仍可接收已提交的数据报，按来源和内容匹配，每条记录只交付一次",
+        "ref/unref、关闭后调用、组播接口与成员参数校验，Linux IPv4 回环组播加入、退出和指定来源的成员操作"
       ],
       "note": ""
     },
@@ -1073,11 +1092,12 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "TCP 只允许已授权的端点。每代可监听一个数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
-        "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径，客户端只连接本代监听的套接字",
+        "TCP 只允许已授权的端点。监听限已授权的数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
+        "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径和 Linux 抽象名称，客户端只连接本代监听的套接字",
         "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
         "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。",
-        "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 尚未实现。"
+        "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。",
+        "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -1088,7 +1108,17 @@
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/bridge.cjs",
         "tools/node-compat/blob-storage.ts",
-        "crates/cavetto-spidermonkey/src/node_io/tcp.rs"
+        "crates/cavetto-spidermonkey/src/node_io/tcp.rs",
+        "tools/node-compat/net-bound.ts",
+        "crates/cavetto-spidermonkey/src/node_server/bound.rs",
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "tools/node-compat/thread-net-protocol.ts",
+        "tools/node-compat/thread-net-host.ts",
+        "tools/node-compat/child-net-channel.ts",
+        "tools/node-compat/worker-net.ts",
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "tools/node-compat/worker-data.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1097,7 +1127,9 @@
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/events-interop.mts",
-        "tools/node-compat/socket-interop.mts"
+        "tools/node-compat/socket-interop.mts",
+        "tools/node-compat/worker-net-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TCP/TLS 客户端连接",
@@ -1108,7 +1140,9 @@
         "跟踪 TCP 监听和双向连接，未暂停的套接字接收对端关闭事件",
         "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截",
         "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件",
-        "Linux TCP 流量类别读写、连接前后重置、重复重置，以及监听器和带超时连接的 ref/unref 生命周期"
+        "Linux TCP 流量类别读写、连接前后重置、重复重置，以及监听器和带超时连接的 ref/unref 生命周期",
+        "Linux BoundSocket 同步预绑定、端口复用、服务端与客户端移交、Unix 源地址、抽象套接字、重连、重复移交和撤权释放",
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口"
       ],
       "note": ""
     },
@@ -1136,7 +1170,8 @@
       "tested_surfaces": [
         "EOL 属性与不可变信号常量",
         "Linux 架构、并行度、内存、负载、运行时间与内核版本",
-        "Linux 核心与网络接口信息、用户信息、进程优先级读写与权限错误"
+        "Linux 核心与网络接口信息、用户信息、进程优先级读写与权限错误",
+        "Linux 原生平台标识与系统类型一致"
       ],
       "note": ""
     },
@@ -1288,7 +1323,17 @@
         "tools/node-compat/exception-capture.ts",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/source-map-cache.ts",
-        "tools/node-compat/process-report.ts"
+        "tools/node-compat/process-report.ts",
+        "tools/node-compat/system.cjs",
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
+        "tools/node-compat/command-options.ts",
+        "tools/node-compat/command-provider.ts",
+        "tools/node-compat/worker-command-provider.ts",
+        "tools/node-compat/worker-control.ts",
+        "crates/cavetto-spidermonkey/examples/node_async.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1298,7 +1343,10 @@
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/events-interop.mts",
         "tools/node-compat/module-interop.mts",
-        "tools/node-compat/report-interop.mts"
+        "tools/node-compat/report-interop.mts",
+        "tools/node-compat/worker-env-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts",
+        "tools/node-compat/worker-child-fixture.cjs"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1308,7 +1356,10 @@
         "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
         "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退",
         "sourceMapsEnabled 与 setSourceMapsEnabled、应用入口启动选项和 module 共享状态",
-        "Linux process.report 配置校验、报告快照和应用目录内 JSON 写入、隐藏环境和网络接口、单行错误栈"
+        "Linux process.report 配置校验、报告快照和应用目录内 JSON 写入、隐藏环境和网络接口、单行错误栈",
+        "Linux 原生平台标识与系统类型一致",
+        "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝"
       ],
       "note": ""
     },
@@ -1630,7 +1681,8 @@
       "restrictions": [
         "宿主授权端点和信任根。显式 ca 须匹配宿主 PEM。Linux 使用 rustls，宿主为自有监听器同时配置信任和服务端身份的同一张自签名证书时使用精确证书匹配。会话和证书细节不完整",
         "TLS 身份由 Rust 持有，不向 JS 暴露密钥",
-        "rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链。Linux 的 Unix 域套接字仍需要有效的服务器名称"
+        "rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链。Linux 的 Unix 域套接字仍需要有效的服务器名称",
+        "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -1639,7 +1691,12 @@
         "tools/node-compat/alpn.ts",
         "crates/cavetto-spidermonkey/src/node_io/explicit_ca.rs",
         "tools/node-compat/net.cjs",
-        "crates/cavetto-spidermonkey/src/node_server/unix.rs"
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/tls-context.ts",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/tls-identity.ts",
+        "tools/node-compat/net-address.ts",
+        "tools/node-compat/url-helpers.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1647,7 +1704,9 @@
         "docs/evidence/node-r81-ci-final.json",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-baseline.cjs",
-        "tools/node-compat/official-cohorts.json"
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/tls-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -1655,7 +1714,9 @@
         "1000 并发 TLS 连接与撤销",
         "宿主身份的 TLS 回环监听及授权连接",
         "convertALPNProtocols 对 HTTP/1.1 协议列表的编码",
-        "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接"
+        "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
+        "checkServerIdentity 的 DNS、IP、IDNA、通配符、CN 回退、引号与错误字段，SecureContext 构造、ALPN 与会话时间校验",
+        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性"
       ],
       "note": ""
     },
@@ -1857,10 +1918,11 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。跨线程后续消息限 JSON，未实现跨线程 transferList。",
+        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
-        "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker、SHARE_ENV 和跨线程端口转移。"
+        "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
+        "SHARE_ENV 限同一应用实例。Linux 工作线程仅支持同步启动经宿主授权的应用入口，不支持任意命令、异步子进程或 IPC。"
       ],
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
@@ -1879,7 +1941,20 @@
         "tools/node-compat/message-events.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "tools/node-compat/blob-storage.ts",
-        "tools/node-compat/signal-transfer.ts"
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/thread-net-protocol.ts",
+        "tools/node-compat/thread-net-host.ts",
+        "tools/node-compat/child-net-channel.ts",
+        "tools/node-compat/worker-net.ts",
+        "tools/node-compat/net-bound.ts",
+        "tools/node-compat/process-env.ts",
+        "tools/node-compat/command-sync.ts",
+        "tools/node-compat/command-options.ts",
+        "tools/node-compat/command-provider.ts",
+        "tools/node-compat/worker-command-provider.ts",
+        "tools/node-compat/worker-control.ts",
+        "crates/cavetto-spidermonkey/src/node_io/process.rs",
+        "crates/cavetto-spidermonkey/examples/node_async.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1890,7 +1965,10 @@
         "tools/node-compat/worker-services-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/encoding-interop.mts",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/worker-net-fixture.cjs",
+        "tools/node-compat/worker-env-fixture.cjs",
+        "tools/node-compat/worker-child-fixture.cjs"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -1900,7 +1978,10 @@
         "共享锁、独占锁、队列顺序、取消、抢占、查询及诊断事件",
         "消息端口的事件类型与目标",
         "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据",
-        "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知"
+        "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知",
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口",
+        "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝"
       ],
       "note": ""
     },

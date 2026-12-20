@@ -88,8 +88,8 @@ function pump(){
  } catch (error) { dispatchUncaught(error); }
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
-function startWorker(id,filename,input,ids,buffers){
- return result(control(JSON.stringify(['worker_start',[id,filename,input,ids]]),buffers));
+function startWorker(id,filename,input,ids,buffers,shareEnv){
+ return result(control(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers));
 }
 function activeResources() {
  const active=Array(fileQueue.pending).fill('FSReqCallback');

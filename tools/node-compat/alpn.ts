@@ -11,7 +11,7 @@ export function convertALPNProtocols(protocols: unknown, target: {ALPNProtocols?
       if (typeof name !== "string" || !name) invalid("Expected a non-empty protocol at index " + index);
       const length = Buffer.byteLength(name);
       if (length > 255) {
-        throw Object.assign(new RangeError("ALPN protocol exceeds 255 bytes"), {code: "ERR_OUT_OF_RANGE"});
+        throw Object.assign(new RangeError("The byte length of the protocol at index "+index+" exceeds the maximum length. It must be <= 255. Received "+length), {code: "ERR_OUT_OF_RANGE"});
       }
       const entry = Buffer.alloc(length + 1);
       entry[0] = length;

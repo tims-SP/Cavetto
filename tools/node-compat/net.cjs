@@ -5,6 +5,8 @@ const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
 const {route}=require('./http-proxy.ts');
 const addresses=require('./net-address.ts');
+const bound=require('./net-bound.ts');
+const {BoundSocket}=bound;
 const dns=require('./dns.cjs').promises;
 function error(reason,code){
  return Object.assign(new Error(reason),{code:code||(String(reason).startsWith('EACCES')?'EACCES':'ECONNRESET')});
@@ -57,6 +59,11 @@ class Socket extends Duplex{
   this._inFlight=0;
   this._unref=false;
   this._pipe=false;
+  if(opts.handle instanceof BoundSocket){
+   const {address}=bound.transfer(opts.handle,this);
+   this._pipe=typeof address==='string';
+   this._local=this._pipe?{address}:address;
+  }
   this._noDelay=opts.noDelay;
   if(opts.keepAlive)this.setKeepAlive(true,opts.keepAliveInitialDelay);
  }
@@ -73,6 +80,12 @@ class Socket extends Duplex{
   return this._connect(o,null);
  }
  _connect(o,name,ca){
+  const reservation=bound.reserved(this);
+  if(reservation){
+   if(o.localPort!==undefined||o.localAddress!==undefined)
+    bound.invalidValue("Cannot specify localPort or localAddress with a bound socket");
+   if((o.path!==undefined)!==this._pipe)bound.invalidValue("Bound socket type does not match destination");
+  }
   if(o.autoSelectFamily!==undefined&&typeof o.autoSelectFamily!=='boolean'){
    throw Object.assign(TypeError('autoSelectFamily must be of type boolean'),{code:'ERR_INVALID_ARG_TYPE'});
   }
@@ -102,7 +115,8 @@ class Socket extends Duplex{
   if(o.path!==undefined){
    this.connecting=true;
    try{
-    this._id=b.rpc('unix_connect',o.path,name,ca);
+    this._id=b.rpc('unix_connect',o.path,name,ca,reservation?.id);
+    if(reservation)bound.consumed(this);
     b.sockets.set(this._id,this);
     if(this._unref)this._option("ref",false);
     if(this._wantRead)this._read();
@@ -117,7 +131,10 @@ class Socket extends Duplex{
    const type=family===6?'IPv6':'IPv4';
    if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
    this._destination={address:ip,port,family:type};
-   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route]);
+   if(reservation && reservation.address.family!==type)
+    throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
+   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id);
+   if(reservation)bound.consumed(this);
    b.sockets.set(this._id,this);
    if(this._unref)this._option("ref",false);
    if(this._wantRead)this._read();
@@ -209,7 +226,7 @@ class Socket extends Duplex{
   if(this._id!==null)b.rpc('command',this._id,'end');
   cb();
  }
- _destroy(err,cb){this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
+ _destroy(err,cb){bound.release(this);this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
  _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs).unref()}}
  setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this.timeout=this._timeoutMs=ms;this._touch();return this}
  _option(key,value){
@@ -275,9 +292,9 @@ class Socket extends Duplex{
  get bufferSize(){return this._id===null&&!this.connecting?undefined:Math.max(0,this.writableLength-this._inFlight)}
  get bytesWritten(){return this._bytesWritten===undefined?undefined:this._bytesWritten+(this.bufferSize??0)}
  get bytesRead(){return this._bytesRead}
- get localAddress(){return this._id===null?undefined:this._local?.address}
- get localPort(){return this._id===null?undefined:this._local?.port}
- get localFamily(){return this._id===null?undefined:this._local?.family}
+ get localAddress(){return this._id===null&&!bound.reserved(this)?undefined:this._local?.address}
+ get localPort(){return this._id===null&&!bound.reserved(this)?undefined:this._local?.port}
+ get localFamily(){return this._id===null&&!bound.reserved(this)?undefined:this._local?.family}
  get remoteAddress(){return this._peer?.address}
  get remotePort(){return this._peer?.port}
  get remoteFamily(){return this._peer?.family}
@@ -302,14 +319,20 @@ class Server extends EventEmitter{
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
   if(typeof port==='function'){callback=port;port=0}
+  const binding=port instanceof BoundSocket ? bound.transfer(port,this) : undefined;
+  if(binding)port=typeof binding.address==='string'?{path:binding.address}:{host:binding.address.address,port:binding.address.port};
   const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
   if(typeof port==='object'){host=port.host;port=port.port}
   if(host==='localhost')host='127.0.0.1';
-  const endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls)
-   :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true);
+  let endpoint;
+  try{
+   endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id);
+   if(binding)bound.consumed(this);
+  }catch(e){bound.release(this);throw e}
   this._id=endpoint.id;
   if(this._unref)this.unref();
-  this._address=endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
+  this._address=binding?.address??endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
   this._scope=context.snapshot();
   this._listening=true;
   b.servers.set(this._id,this);
@@ -366,7 +389,7 @@ function callable(ctor,name){
  return wrapper;
 }
 const TcpSocket=callable(Socket,'Socket'), TcpServer=callable(Server,'Server');
-module.exports={getDefaultAutoSelectFamily:()=>selectFamily,setDefaultAutoSelectFamily,
+module.exports={BoundSocket,getDefaultAutoSelectFamily:()=>selectFamily,setDefaultAutoSelectFamily,
  getDefaultAutoSelectFamilyAttemptTimeout:()=>attemptTimeout,setDefaultAutoSelectFamilyAttemptTimeout,Socket:TcpSocket,Stream:TcpSocket,connect:createConnection,createConnection,...addresses,Server:TcpServer,createServer:(...args)=>new Server(...args)};
 
 // Host-backed platform feature probe for the official common/net helper.

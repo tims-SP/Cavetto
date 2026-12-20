@@ -311,23 +311,34 @@ impl Worker {
     }
 
     pub(crate) fn receive(&self, start: Instant) -> Reply {
+        self.receive_with_wait(start, || Duration::ZERO)
+    }
+
+    pub(crate) fn receive_with_wait(
+        &self,
+        start: Instant,
+        native_wait: impl Fn() -> Duration,
+    ) -> Reply {
+        // Only the worker's bounded synchronous child wait is credited.
+        // It can start after recv_timeout was armed. Recheck on both paths,
+        // while the debugger clock continues to charge running JS.
+        let limit = || self.budget.saturating_add(native_wait());
         loop {
-            // A pause suspends the current budget, never replaces it.
             #[cfg(feature = "devtools")]
-            let remaining = self.debug.wait_budget(start, self.budget);
+            let remaining = self.debug.wait_budget(start, limit());
             #[cfg(not(feature = "devtools"))]
-            let remaining = self.budget.saturating_sub(start.elapsed());
+            let remaining = limit().saturating_sub(start.elapsed());
             match self.replies.recv_timeout(remaining) {
-                Ok((finished, result)) if self.execution_time(start, finished) < self.budget => {
-                    return result
+                Ok((finished, result)) if self.execution_time(start, finished) < limit() => {
+                    return result;
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err("SpiderMonkey worker exited".into())
+                    return Err("SpiderMonkey worker exited".into());
                 }
                 Err(RecvTimeoutError::Timeout)
-                    if self.execution_time(start, Instant::now()) < self.budget =>
+                    if self.execution_time(start, Instant::now()) < limit() =>
                 {
-                    continue
+                    continue;
                 }
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {
                     self.interrupt.request();

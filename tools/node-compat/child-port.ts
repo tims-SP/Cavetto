@@ -1,20 +1,24 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {control} from "./worker-control.ts";
+import {environment} from "./process-env.ts";
+export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
 import {connect,deliver,busy,type Reply} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
+import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-channel.ts";
+import type {NetReply,Transfer,Ticket} from "./thread-net-protocol.ts";
 import {encodeMessage} from "./thread-message.ts";
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {id: number; name?: string; data: Payload; environment: [unknown, unknown][]};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
-  __cavettoThreadControl?: (op: string, message?: string) => unknown[];
   __cavettoThreadReceive: (message: unknown) => void;
-  __cavettoThreadService: (frame:Reply)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|Transfer)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -22,11 +26,15 @@ export const isMainThread = false;
 export const isInternalThread = false;
 export const threadName = input.name ?? "WorkerThread";
 export const threadId = input.id;
-const control = host.__cavettoThreadControl;
-delete host.__cavettoThreadControl;
-if (!control) throw new Error("Worker channel unavailable");
 const post = control;
-export const workerData = unpackWorkerData(input.data, control("buffers"), control("keys"));
+process.execPath="/cavetto";
+process.argv=[process.execPath,input.filename];
+process.env=input.variables===null
+  ? environment({},request=>post("env",JSON.stringify(request)))
+  : environment(Object.fromEntries(input.variables));
+export const workerData = input.tickets
+  ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
+  : unpackWorkerData(input.data,control("buffers"),control("keys"));
 const env = new Map(input.environment);
 export function getEnvironmentData(key: unknown) { return env.get(key); }
 export function setEnvironmentData(key: unknown, value?: unknown) {
@@ -44,11 +52,17 @@ function transmit(kind:"post"|"service",text:string) {
 }
 Object.setPrototypeOf(process,EventEmitter.prototype);
 connect(threadId,frame=>transmit("service",encodeMessage(frame)));
-host.__cavettoThreadService=deliver;
+setupNet(frame=>transmit("service",encodeMessage(frame)));
+host.__cavettoThreadService=frame=>{
+  if(frame.kind==="net") return receiveNet(frame);
+  if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
+  deliver(frame);
+};
 class ParentPort extends EventEmitter {
   postMessage(value: unknown, transfer: readonly unknown[] = []) {
     if (closed) return;
-    transmit("post",encodeMessage(value,transfer));
+    if(transfer.length) return sendBack(value,transfer,frame=>transmit("service",encodeMessage(frame)));
+    transmit("post",encodeMessage(value));
   }
   close() { closed = true; }
 }
@@ -57,7 +71,7 @@ host.__cavettoThreadReceive = message => { parentPort.emit("message", message); 
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy();
+  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
   if (idle()) process.emit("beforeExit",0);
   const done=idle();
   if(done) process.emit("exit",0);

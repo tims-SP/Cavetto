@@ -18,11 +18,12 @@ function fail(): never {
     name: "DataCloneError", code: "ERR_WORKER_UNSUPPORTED_DATA",
   });
 }
-export function packWorkerData(input: unknown) {
-  const buffers: object[] = [];
+export function packWorkerData(input: unknown, transfers: readonly object[] = []) {
+  const buffers: object[] = [...transfers];
   const ids: number[] = [];
   const seen = new Set<object>();
   const slots = new Map<object, Ref>();
+  transfers.forEach((value,slot)=>slots.set(value,{slot,key:false}));
   let bytes = 0;
   function pack(value: unknown, depth: number): Payload {
     if (depth > 50) fail();

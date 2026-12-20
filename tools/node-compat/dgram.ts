@@ -62,6 +62,7 @@ export class Socket extends EventEmitter {
   readonly #sendSize:number | undefined;
   #connected = false;
   #closed = false;
+  #referenced = true;
   #pending = new Map<number, {callback?: Callback, size: number}>();
 
   constructor(options: Family | Options, listener?: Listener) {
@@ -139,6 +140,7 @@ export class Socket extends EventEmitter {
     this.#local = wildcard ? {...bound.local,address:host} : bound.local;
     sockets.set(bound.id,this);
     try {
+      if (!this.#referenced) this.unref();
       if (this.#recvSize !== undefined) this.setRecvBufferSize(this.#recvSize);
       if (this.#sendSize !== undefined) this.setSendBufferSize(this.#sendSize);
       rpc("command",bound.id,"resume");
@@ -239,6 +241,50 @@ export class Socket extends EventEmitter {
       if (error instanceof Error && "code" in error) error.message = name+" "+String(error.code);
       throw error;
     }
+  }
+  #reference(active:boolean) {
+    this.#referenced=active;
+    if (!this.#closed && this.#id!==undefined) rpc("socket_option",this.#id,"ref",active);
+    return this;
+  }
+  ref() { return this.#reference(true); }
+  unref() { return this.#reference(false); }
+
+  #multicast(method:string,op:"interface"|"add"|"drop",group:string,iface:string,source?:string) {
+    if (this.#closed) throw fail("ERR_SOCKET_DGRAM_NOT_RUNNING","Not running");
+    if (op==="interface") {
+      if (typeof iface!=="string") argument("interfaceAddress","string",iface);
+      if (this.#id===undefined) throw fail("EBADF",method+" EBADF");
+    } else {
+      if (method.endsWith("SourceSpecificMembership")) {
+        if (typeof source!=="string") argument("sourceAddress","string",source);
+        if (typeof group!=="string") argument("groupAddress","string",group);
+      } else if (!group) {
+        throw Object.assign(TypeError('The "multicastAddress" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+      }
+      if (!isIP(group) || (source!==undefined && !isIP(source))) throw fail("EINVAL",method+" EINVAL");
+      if (this.#id===undefined) this.#bind(this.#wildcard(),0,true);
+    }
+    try { rpc("udp_multicast",this.#id,op,group,iface,source??null); }
+    catch (error) {
+      if (error instanceof Error && "code" in error) error.message=method+" "+String(error.code);
+      throw error;
+    }
+  }
+  setMulticastInterface(iface:string) {
+    this.#multicast("setMulticastInterface","interface","",iface);
+  }
+  addMembership(group:string,iface="") {
+    this.#multicast("addMembership","add",group,iface);
+  }
+  dropMembership(group:string,iface="") {
+    this.#multicast("dropMembership","drop",group,iface);
+  }
+  addSourceSpecificMembership(source:string,group:string,iface="") {
+    this.#multicast("addSourceSpecificMembership","add",group,iface,source);
+  }
+  dropSourceSpecificMembership(source:string,group:string,iface="") {
+    this.#multicast("dropSourceSpecificMembership","drop",group,iface,source);
   }
   setTTL(ttl:number) {
     if (typeof ttl !== "number") argument("ttl","number",ttl);

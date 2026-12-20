@@ -704,15 +704,20 @@ impl Runtime {
                     .grant(&context, PROCESS_CAPABILITY, GrantScope::Session)
                     .map_err(|error| error.to_string())?;
             }
-            if let Some(path) = &config.unix_listen {
-                if !cfg!(target_os = "linux") {
-                    return Err("ENOTSUP: Unix listener requires Linux".into());
-                }
-                let relative = super::node_tasks::virtual_path(path)?;
-                if !config.app_files || !path.starts_with('/') || path.ends_with('/')
-                    || relative.file_name().is_none() || relative != std::path::Path::new(&path[1..])
-                {
-                    return Err("EINVAL: expected an absolute app-private socket path".into());
+            let paths: Vec<_> = config.unix_listen.iter().chain(config.unix_bindings.iter()).cloned().collect();
+            if !paths.is_empty() {
+                if !cfg!(target_os = "linux") {return Err("ENOTSUP: Unix listener requires Linux".into());}
+                for path in &paths {
+                    if let Some(name)=path.strip_prefix('\0') {
+                        if name.is_empty() || path.len()>108 {return Err("EINVAL: abstract socket name".into());}
+                        continue;
+                    }
+                    let relative = super::node_tasks::virtual_path(path)?;
+                    if !config.app_files || !path.starts_with('/') || path.ends_with('/')
+                        || relative.file_name().is_none() || relative != std::path::Path::new(&path[1..])
+                    {
+                        return Err("EINVAL: expected an absolute app-private socket path".into());
+                    }
                 }
                 permissions.register_capability(
                     CapabilityDescriptor {
@@ -724,7 +729,7 @@ impl Runtime {
                     CapabilitySupport::Supported { backend: "Tokio Unix".into() },
                 );
                 permissions.grant(&context, UNIX_LISTEN, GrantScope::HostLocked {
-                    hosts: vec![path.clone()],
+                    hosts: paths,
                 }).map_err(|error| error.to_string())?;
             }
             if let Some((local, peer)) = config.udp {

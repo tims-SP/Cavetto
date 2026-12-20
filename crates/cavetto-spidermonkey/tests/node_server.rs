@@ -26,6 +26,7 @@ fn config(allowed: bool) -> NodeConfig {
         commands: BTreeMap::new(),
         dual_stack_loopback: false,
         unix_listen: None,
+        unix_bindings: Vec::new(),
         udp: None,
         local_tls_aliases: Default::default(),
         allow_thread_priority: false,
@@ -1214,5 +1215,47 @@ fn self_signed_tls_trust_and_paired_loopback() -> Result<(), Box<dyn std::error:
         core.node_wait(t, Duration::from_millis(20))?;
     }
     core.close(t)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reservations_release_without_a_js_turn() -> Result<(), String> {
+    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(10))?;
+    let run = bundle("reserved-sockets", r#"
+        const {net} = __cavettoNodeModules;
+        const assert = __cavettoNodeModules['assert/strict'];
+        const host = '127.0.0.1';
+        const tcp = new net.BoundSocket({host});
+        const {port} = tcp.address();
+        assert.throws(()=>new net.BoundSocket({host,port}),{code:'EADDRINUSE'});
+        const client = new net.Socket({handle:tcp});
+        assert.strictEqual(client.localPort,port);
+        assert.strictEqual(client.localAddress,host);
+        assert.throws(()=>tcp.fd(),{code:'ERR_SOCKET_HANDLE_ADOPTED'});
+        const pipe = new net.BoundSocket({path:'/held.sock'});
+        assert.throws(()=>new net.BoundSocket({path:'/other.sock'}),{code:'EACCES'});
+        globalThis.hold = [client,pipe];
+        cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',String(port)],['insert',1,2,null]]));
+    "#);
+    let path = core.app_sandbox_dir(&run).join("storage/node-files/held.sock");
+    let mut cfg = config(true);
+    cfg.app_files = true;
+    cfg.unix_bindings.push("/held.sock".into());
+    let target = core.activate_node_compat(run, cfg)?;
+    let port = core.scene(target)?.text_content(1).parse::<u16>().expect("bound port");
+    let endpoint = ("127.0.0.1",port);
+    assert!(path.exists());
+    assert!(std::net::TcpListener::bind(endpoint).is_err());
+    assert!(TcpStream::connect(endpoint).is_err());
+    core.revoke_node_capability(target,"network.tcp.listen")?;
+    core.revoke_node_capability(target,"network.unix.listen")?;
+    let deadline = Instant::now()+Duration::from_secs(5);
+    while path.exists() || std::net::TcpListener::bind(endpoint).is_err() {
+        assert!(Instant::now()<deadline,"revoked reservation still owns its endpoint");
+        thread::sleep(Duration::from_millis(10));
+    }
+    core.close(target)?;
     Ok(())
 }
