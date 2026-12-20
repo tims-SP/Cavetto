@@ -23,7 +23,7 @@ from PIL import Image, ImageStat
 if __package__:
     from .dev_credentials import control_env, control_failure
     from .uikit_anchors import run_anchors
-    from .uikit_remount import check_missing, run_remount
+    from .uikit_remount import check_action_frames, check_missing, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
         uikit_frame, vector_pixels, verify_selections, visible_bounds,
@@ -31,7 +31,7 @@ if __package__:
 else:
     from dev_credentials import control_env, control_failure
     from uikit_anchors import run_anchors
-    from uikit_remount import check_missing, run_remount
+    from uikit_remount import check_action_frames, check_missing, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
         uikit_frame, vector_pixels, verify_selections, visible_bounds,
@@ -484,6 +484,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                     lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
                 )
+                check_action_frames(details["cycles"], routed, "linux" if native else "web")
                 if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
                     raise AssertionError("UI Kit bundle changed during the acceptance run")
                 return {"schema": "cavetto-uikit-remount/v1", "bundle_sha256": digest,

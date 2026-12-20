@@ -12,8 +12,10 @@ from PIL import Image, ImageChops
 
 if __package__:
     from .uikit_anchors import click_at, press_point
+    from .uikit_viewport import uikit_frame
 else:
     from uikit_anchors import click_at, press_point
+    from uikit_viewport import uikit_frame
 
 
 BOX = "showcase-animated-box"
@@ -93,21 +95,63 @@ def dialog_contrast(bounds, opened, closed):
         return changed
 
 
+def check_proxy_pixels(active, picture):
+    # App.tsx uses the source tile's dark secondary / primary fill during
+    # the live FLIP. Allow for antialiasing, rounded corners and label ink.
+    color = {"hero-thumb": (53, 55, 51), "hero-detail": (130, 157, 137)}[active["source_element_id"]]
+    bounds = active["proxy_bounds"]
+    x, y, w, h = (bounds[k] for k in ("x", "y", "width", "height"))
+    box = (round(x), round(y), round(x + w), round(y + h))
+    with Image.open(picture) as frame:
+        require(110 < w < 220 and 32 < h < 48 and x >= 0 and y >= 0
+                and box[2] <= frame.width and box[3] <= frame.height, "Invalid proxy bounds")
+        patch = frame.crop(box).convert("RGB")
+    area = patch.width * patch.height
+    matches = sum(n for n, rgb in patch.getcolors(area)
+                  if all(abs(a - b) <= 3 for a, b in zip(rgb, color)))
+    require(matches >= .85 * area, f"Missing proxy pixels at {box}: {matches}/{area}")
+
+
 def check_cycles(rows):
-    previous = 0
+    previous = last_frame = 0
+    owners = set()
     for i, row in enumerate(rows):
         revs = row["revisions"]
-        require(len(revs) == 6 and previous < revs[0] and revs == sorted(set(revs)),
+        require(len(revs) == 6 and all(type(r) is int for r in revs)
+                and previous < revs[0] and revs == sorted(set(revs)),
                 "Replayed or incomplete scene revision")
         previous = revs[-1]
-        require(row["frames"][0] < row["frames"][1] < row["frames"][2],
+        frames = row["frames"]
+        require(len(frames) == 3 and all(type(n) is int for n in frames)
+                and last_frame < frames[0] < frames[1] < frames[2],
                 "A transition did not reach a new drawn frame")
+        last_frame = frames[-1]
+        # This Solid scene allocates fresh nodes until the final app reload.
+        for key in ("owner", "dialog_owner"):
+            node = row[key]["node"]
+            require(type(node) is int and node > 0 and node not in owners, "Reused remount owner")
+            owners.add(node)
         if i:
             require(rows[i - 1]["widths"][-1] == row["widths"][0],
                     "Animation model reset on mount")
         if i > 1:
             require(row["active"]["proxy_bounds"] == rows[i - 2]["active"]["proxy_bounds"],
                     "Identical clock and direction produced different bounds")
+
+
+def check_action_frames(rows, actions, target):
+    # Remount v1 records the immediate host frame. A pending action can
+    # still report the preceding draw, but cannot come from the future.
+    require(len(actions) == 3 * len(rows), "Incomplete remount input frames")
+    prefix = "web-frame-" if target == "web" else "frame-"
+    previous = 0
+    for i, row in enumerate(rows):
+        prior, painted, retired = row["frames"]
+        motion, toggle, overlays = (uikit_frame(event, prefix, legacy=True)
+                                    for event in actions[3 * i:3 * i + 3])
+        require(previous <= motion <= toggle <= prior and painted <= overlays <= retired,
+                f"Remount input frame outside the observed draws in cycle {i + 1}")
+        previous = retired
 
 
 def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib):
@@ -188,7 +232,7 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         row["active"] = check_transition(rpc("clock", "advance", "60"), endpoints, True)
         painted = live_draw(prior)
         require(painted["revision"] >= live, "A different revision painted the proxy")
-        image("hero")
+        check_proxy_pixels(row["active"], image("hero"))
         switch("tab-overlays-btn", "showcase-overlays-panel")
         gone, _ = observe(BOX, after=live, present=False)
         row["unmounted"] = check_graph(rpc("motion", "graph")["graph"], False)

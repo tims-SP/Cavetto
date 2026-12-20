@@ -10,10 +10,14 @@ import re
 from PIL import Image, ImageStat
 
 if __package__:
-    from .e2e.uikit_remount import BOX, ENDPOINTS, GROUP, check_cycles, dialog_contrast
+    from .e2e.uikit_remount import (
+        BOX, ENDPOINTS, GROUP, check_action_frames, check_cycles, check_proxy_pixels, dialog_contrast,
+    )
     from .verify_core_evidence import require, verify_backend, verify_canvas_boot
 else:
-    from e2e.uikit_remount import BOX, ENDPOINTS, GROUP, check_cycles, dialog_contrast
+    from e2e.uikit_remount import (
+        BOX, ENDPOINTS, GROUP, check_action_frames, check_cycles, check_proxy_pixels, dialog_contrast,
+    )
     from verify_core_evidence import require, verify_backend, verify_canvas_boot
 
 
@@ -95,6 +99,7 @@ def check_remount(archive, target):
     require(rows == read("screens/cycles") and len(rows) >= 3 and len(actions) == 3 * len(rows)
             and actions == read("screens/inputs")["actions"], "incomplete remount cycles")
     check_cycles(rows)
+    check_action_frames(rows, actions, target)
     sessions, operations = set(), set()
     for index, row in enumerate(rows):
         check_handoff(row, index, actions[index * 3:index * 3 + 3])
@@ -121,6 +126,7 @@ def check_remount(archive, target):
                 require(image.format == "PNG" and image.size == (data["width"], data["height"])
                         and max(ImageStat.Stat(image.convert("RGB")).stddev) >= 6,
                         f"invalid remount canvas: {name}")
+        check_proxy_pixels(row["active"], pictures["hero"])
         require(dialog_contrast(row["dialog_bounds"], pictures["dialog"], pictures["closed"])
                 == row["dialog_delta_pixels"], "wrong modal pixel count")
     require(len(sessions) == 1 and len(operations) == 3 * len(rows), "restarted session or duplicate capture")
