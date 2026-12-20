@@ -37,7 +37,7 @@ async function loaderBuild(entries,cwd=process.cwd()){
   }};
   const {workerSource}=require('./build.cjs');
   const source=await workerSource(virtual,{plugins:[virtualPlugin]});
-  const plugin={name:'cavetto-dynamic-import',setup(build){
+  const makePlugin=(mainFile='')=>({name:'cavetto-dynamic-import',setup(build){
     build.onLoad({filter:/[.][cm]?[jt]s$/},args=>{
       const real=fs.realpathSync(args.path);
       if(!real.startsWith(realCwd+path.sep)||real.includes(path.sep+"node_modules"+path.sep))return;
@@ -49,14 +49,18 @@ async function loaderBuild(entries,cwd=process.cwd()){
       const positions=[];
       babel.traverse(ast,{ImportExpression({node}){positions.push(node.start);}});
       if(!positions.length)return;
-      const parent=JSON.stringify(appURL(path.relative(realCwd,real)));
+      // Registered factories run relative to the guest cwd. Their lexical
+      // __filename is authoritative even when cwd is not /app.
+      const parent=args.path===mainFile
+        ? 'globalThis.__cavettoNodeModules.url.pathToFileURL(__filename).href'
+        : JSON.stringify(appURL(path.relative(realCwd,real)));
       let out=text;
       for(const offset of positions.sort((a,b)=>b-a)){
         out=out.slice(0,offset)+'globalThis.__cavettoImport.bind(null,'+parent+')'+out.slice(offset+6);
       }
       return {contents:out,loader:ts?"ts":"js"};
     });
-  }};
-  return {workers:{'cavetto:module-hooks':source},plugin};
+  }});
+  return {workers:{'cavetto:module-hooks':source},plugin:makePlugin(),factoryPlugin:makePlugin};
 }
 module.exports={loaderBuild};

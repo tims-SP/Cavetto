@@ -103,7 +103,7 @@ const mainEntries = mainFlags.map(arg => arg.slice(12));
 if (mainEntries.length && (webNode || !compat || (nodeTargets?.size ?? selected.length) !== 1)) {
   throw new Error("Node main entries require exactly one native Node application");
 }
-const mainBannerText = mainEntries.length ? await compat.mainBanner(mainEntries) : "";
+const mainBannerText = mainEntries.length ? await compat.mainBanner(mainEntries,loader?.factoryPlugin) : "";
 const banner = workerBanner.js && mainBannerText
   ? {js: workerBanner.js + "\n" + mainBannerText}
   : mainBannerText ? {js: mainBannerText} : workerBanner;

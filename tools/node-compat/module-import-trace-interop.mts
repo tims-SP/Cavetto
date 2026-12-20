@@ -63,7 +63,7 @@ const mainSource=String.raw`(async()=>{
       if(slice.length!==expected.length) throw new Error("unexpected http event count "+slice.length);
       for(let j=0;j<expected.length;j++){
         const a=slice[j],b=expected[j];
-        if(a.name!==b.name||a.parentURL!==b.parentURL||a.url!==b.url) throw new Error("http event mismatch at "+j+": "+JSON.stringify({name:a.name,parentURL:a.parentURL,url:a.url}));
+        if(a.name!==b.name||a.parentURL!==b.parentURL||a.url!==b.url) throw new Error("http event mismatch at "+j+" vs "+parentURL+": "+JSON.stringify({name:a.name,parentURL:a.parentURL,url:a.url}));
         if(a.name==="asyncStart"||a.name==="asyncEnd") if(a.result!==b.result) throw new Error("http result identity mismatch at "+j);
         if(a.error!==undefined) throw new Error("unexpected http error event");
       }
@@ -99,7 +99,7 @@ const mainSource=String.raw`(async()=>{
   }
   const value=await run();
   emit(value);
-})().catch(error=>{emit({status:"FAIL",message:String(error&&error.stack||error)});});`;
+})().catch(error=>{emit({status:"FAIL",message:String(error)+" "+String(error&&error.stack||error)});});`;
 
 function parseResult(stdout:string,r:ReturnType<typeof spawnSync>,label:string):unknown {
   const output=stdout.match(/^result=(\{.*\})$/m)?.[1];
@@ -110,7 +110,7 @@ function parseResult(stdout:string,r:ReturnType<typeof spawnSync>,label:string):
 try {
   writeFileSync(join(dir,"main.cjs"),mainSource);
 
-  const {workers,plugin}=await loaderBuild([],dir);
+  const {workers,plugin,factoryPlugin}=await loaderBuild([],dir);
   const banner={js:"// cavetto-workers "+JSON.stringify(workers).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")+"\nglobalThis.emit=value=>cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',JSON.stringify(value)],['insert',1,2,null]]));"};
   await build({...config.base,entryPoints:[resolve(join(dir,"main.cjs"))],plugins:[plugin,config.app],define:{__filename:JSON.stringify("/app/main.cjs")},banner,outfile});
 
@@ -132,6 +132,20 @@ try {
     unsubscribed:true,
   });
   assert.deepEqual(actualObservation,referenceObservation);
+
+  // Reuse the probe through a registered CommonJS main, which is bundled
+  // separately from the application and needs the same loader transform.
+  const saved=process.cwd();
+  let main;
+  try{
+    process.chdir(dir);
+    main=await config.mainBanner(["./main.cjs"],factoryPlugin);
+  } finally {process.chdir(saved)}
+  const launch=join(dir,"launch.js");
+  writeFileSync(launch,banner.js+"\n"+main+'\nprocess.getBuiltinModule("module").runMain(process.cwd()+"/main.cjs");');
+  const packaged=spawnSync(resolve(exe),[join(here,"dist/bootstrap.js"),launch,join(dir,"main-state")],
+    {encoding:"utf8",timeout:10000,env:{...process.env,BENCH_DENY:"1"}});
+  assert.deepEqual(parseResult(packaged.stdout??"",packaged,"main"),referenceObservation);
   console.log(JSON.stringify(actualObservation));
 } finally {
   rmSync(dir,{recursive:true,force:true});

@@ -145,7 +145,18 @@ async function buildBootstrap(web = false) {
     define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
     plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
-async function mainBanner(entries) {
+// The loader transform must run inside each factory build as well as the
+// enclosing application. Otherwise esbuild resolves import() before the hooks.
+/** @param {{plugins?: import("esbuild").Plugin[]}} options */
+async function entryFactory(absolute, ext, options = {}) {
+  const plugins = options.plugins ?? [];
+  const plugin = ext === ".cjs" ? resolver(names, absolute) : app;
+  const result = await esbuild.build({...base, entryPoints: [absolute], plugins: [plugin, ...plugins],
+    format: "cjs", write: false, bundle: true, sourcemap: false, logLevel: "silent"});
+  return result.outputFiles[0].text.replace(/^#![^\n\r]*(\r?\n|$)/, "");
+}
+/** @param {(absolute: string) => import("esbuild").Plugin} [factoryPlugin] */
+async function mainBanner(entries, factoryPlugin) {
   if (!Array.isArray(entries)) throw new TypeError("Expected main entry list");
   const cwd = process.cwd();
   const realCwd = fs.realpathSync(cwd);
@@ -171,10 +182,7 @@ async function mainBanner(entries) {
   }
   const rows = [];
   for (const [entry, absolute, ext] of checked) {
-    const plugin = ext === ".cjs" ? resolver(names, absolute) : app;
-    const result = await esbuild.build({...base, entryPoints: [absolute], plugins: [plugin],
-      format: "cjs", write: false, bundle: true, sourcemap: false, logLevel: "silent"});
-    const code = result.outputFiles[0].text.replace(/^#![^\n\r]*(\r?\n|$)/, "");
+    const code = await entryFactory(absolute, ext, {plugins: factoryPlugin ? [factoryPlugin(absolute)] : []});
     rows.push("[" + JSON.stringify(entry) + "," + JSON.stringify(ext === ".mjs" ? "module" : "commonjs") +
       ",function(exports,require,module,__filename,__dirname){" + code + "\n}]");
   }
@@ -265,7 +273,7 @@ async function literalWorkerEntries(entry, text) {
   }
   return entries;
 }
-module.exports = {base, app, webApp, buildBootstrap, mainBanner, workerSource,literalWorkerEntries};
+module.exports = {base, app, webApp, buildBootstrap, entryFactory, mainBanner, workerSource,literalWorkerEntries};
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;
