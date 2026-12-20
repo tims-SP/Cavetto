@@ -786,7 +786,8 @@
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/http-headers.ts",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/message-events.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -798,7 +799,9 @@
         "tools/node-compat/official-cohorts.json",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/p0-smoke.cjs"
+        "tools/node-compat/p0-smoke.cjs",
+        "tools/node-compat/worker-services-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs"
       ],
       "tested_surfaces": [
         "HTTP/1.1 客户端与服务端",
@@ -809,7 +812,8 @@
         "响应头随首批数据发送或显式刷新，异步关闭后释放连接检查定时器",
         "固定长度请求在写满后即可接收响应，并发客户端的异步上下文隔离。每次请求仍使用独立连接",
         "isValidHeaderName、isValidHeaderValue 的 strict 和 relaxed 校验",
-        "通过全局 fetch 读取分块 gzip 响应，验证未授权端口被拒绝"
+        "通过全局 fetch 读取分块 gzip 响应，验证未授权端口被拒绝",
+        "MessageEvent 与 CloseEvent 的全局构造器、只读属性与初始化参数"
       ],
       "note": ""
     },
@@ -1681,7 +1685,8 @@
       "restrictions": [
         "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息限 JSON，未实现 transferList",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
-        "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。"
+        "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
+        "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker、SHARE_ENV 和跨线程端口转移。"
       ],
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
@@ -1692,18 +1697,30 @@
         "tools/node-compat/clone-policy.ts",
         "tools/node-compat/thread-message.ts",
         "tools/node-compat/bridge.cjs",
-        "crates/cavetto-spidermonkey/src/node_io.rs"
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/thread-services.ts",
+        "tools/node-compat/thread-hub.ts",
+        "tools/node-compat/web-locks.ts",
+        "tools/node-compat/broadcast.ts",
+        "tools/node-compat/message-events.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/README.md",
         "tests/node/application.ts",
         "crates/cavetto-spidermonkey/tests/node_application.rs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/worker-services-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
-        "线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象"
+        "线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象",
+        "广播顺序、关闭和同步取消息，跨线程广播往返",
+        "定向消息回执、目标无监听器、监听器抛错与超时",
+        "共享锁、独占锁、队列顺序、取消、抢占、查询及诊断事件",
+        "消息端口的事件类型与目标"
       ],
       "note": ""
     },
