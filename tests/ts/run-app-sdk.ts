@@ -199,9 +199,17 @@ async function run(bundle: string, call?: StorageCall, expected = "note-input") 
       await settle();
       assert(ops.some(op => op[0] === "attr" && op[1] === target && op[2] === "inputEpoch" && op[3] === epoch));
     },
+    async receive(message: unknown) {
+      ops.length = 0;
+      const accepted = host.__cavettoReceive(message);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await settle();
+      return accepted as boolean;
+    },
     async click(publicId = "save-note") {
       ops.length = 0;
       host.__cavettoDispatchEvent({ publicId, eventType: "click" });
+      await new Promise<void>(resolve => setImmediate(resolve));
       await settle();
     },
   };
@@ -272,6 +280,8 @@ try {
   assert(plan, "Published SDK must include the calendar example");
   const excerpts = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][4]?.[1];
   assert(excerpts, "Published SDK must include the excerpt example");
+  const pickFeed = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][6]?.[1];
+  assert(pickFeed, "Published SDK must include the picker example");
   const sizeMenu = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][5]?.[1];
   assert(sizeMenu, "Published SDK must include the context menu example");
   npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
@@ -303,7 +313,9 @@ try {
   for (const invalid of [
     { id: "org..notes" }, { id: "org.-notes" }, { name: "\n" }, { version: 0 },
     { name: "\uFEFF\u200B \u200D\u2060" }, { name: "Notes\u2028admin" }, { name: "abc\u202Edef" },
-    { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker"] }, { installation: {} },
+    { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker", "file.picker"] },
+    { permissions: ["file.read"] }, { permissions: ["file.picker", "storage.app", "file.picker"] },
+    { installation: {} },
   ]) {
     fs.writeFileSync(config, JSON.stringify({ ...valid, ...invalid }));
     npm(project, ["run", "build"], /cavetto-app: (Expected|cavetto.json)/);
@@ -511,12 +523,49 @@ try {
   await sizes.click("normal");
   assert.equal(sizes.attribute("reading-size", "fontSize"), 16);
 
+  fs.writeFileSync(main, pickFeed);
+  for (const permissions of [
+    ["file.picker"], ["storage.app", "file.picker"], ["file.picker", "storage.app"],
+  ]) {
+    fs.writeFileSync(config, JSON.stringify({ ...valid, permissions }));
+    npm(project, buildDebug);
+    assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, permissions);
+  }
+  const unsupportedPicker = await run(debug, undefined, "pick-feed");
+  await unsupportedPicker.click("pick-feed");
+  assert(unsupportedPicker.hasText("UNSUPPORTED_CAPABILITY"));
+  const deniedPicker = await run(debug, () => ({ status: "denied" }), "pick-feed");
+  await deniedPicker.click("pick-feed");
+  assert(deniedPicker.hasText("DENIED"));
+  let next = 0;
+  const opener = await run(debug, (capability, action, kind) => {
+    assert.deepEqual([capability, action, kind], ["file.picker", "pickText", "feed"]);
+    return { status: "pending", requestId: ++next };
+  }, "pick-feed");
+  assert.equal(next, 0);
+  await opener.click("pick-feed");
+  assert.equal(next, 1);
+  assert(opener.hasText("Choosing"));
+  assert.equal(opener.attribute("pick-feed", "disabled"), true);
+  const result = { ok: true, text: "茶🎉\r\n花" };
+  assert.equal(await opener.receive({ type: "file.picker", requestId: 2, result }), false);
+  assert.equal(await opener.receive({ type: "other", requestId: 1, result }), false);
+  assert.equal(await opener.receive({ type: "file.picker", requestId: 1, result }), true);
+  assert(opener.hasText("Selected"));
+  assert(opener.hasText("5 个字符 · 2 行"));
+  assert.equal(await opener.receive({ type: "file.picker", requestId: 1, result }), false);
+  for (const code of ["CANCELLED", "TOO_LARGE", "INVALID_ENCODING", "INVALID_CONTENT", "TIMEOUT", "DENIED", "INVALID_FILE", "IO_ERROR", "BUSY", "UNSUPPORTED_CAPABILITY", "unexpected"]) {
+    await opener.click("pick-feed");
+    assert.equal(await opener.receive({ type: "file.picker", requestId: next, result: { ok: false, code } }), true);
+    assert(opener.hasText(code === "unexpected" ? "IO_ERROR" : code), "missing picker error " + code);
+  }
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
-  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar, excerpt and context menu guides");
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar, excerpt, context menu and picker guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

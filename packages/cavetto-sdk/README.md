@@ -65,7 +65,7 @@ cavetto.json 只接受以下四个字段。
 - id 最多 128 个 ASCII 字符，至少两段，以点分隔。每段首尾为小写字母或数字，中间还可以使用连字符。
 - name 为 1 到 80 个 Unicode 标量值。允许自然书写的从右向左文字和组合表情。名称不能仅由空白和常见零宽字符组成，也不能包含控制字符、双向控制符或换行分隔符。
 - version 是正的 JavaScript 安全整数。发行新版本时递增。
-- permissions 目前接受 [] 和 ["storage.app"]。声明权限后仍由宿主对每次操作授权。
+- permissions 接受空数组，或由 "storage.app" 和 "file.picker" 组成的任意无重复子集。构建保留声明顺序。声明权限后仍由宿主对每次操作授权。
 
 SDK 的公开入口包括以下接口。
 
@@ -383,6 +383,79 @@ mount(ReadingSize);
 3. 点击“更多字号”并选择“常规 16”。菜单关闭后应返回“更多字号”。anchorRef 对应实际的触发按钮，所以不要在不同入口间共用一个固定锚点。
 
 onContextMenu 仅适用于启用的普通按钮。它接收类型为 contextmenu 的事件，point 可提供窗口逻辑坐标。不要用它替代系统编辑菜单，也不要在触发按钮里嵌套输入框、可选文字或其他可聚焦控件。此示例要求开发宿主与 SDK 均支持按钮上下文事件。
+
+## 打开本地订阅文件
+
+在 cavetto.json 中把 permissions 设为 ["file.picker"]。停止已运行的开发会话，替换 src/main.tsx 并重新构建。权限变更后需要重新启动两个宿主。这个例子检查订阅文件的字符数和行数，不把原文写进界面、日志或存储。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount, picker, type PickTextFailure } from "@cavetto/sdk";
+import { themes } from "@cavetto/sdk/tokens";
+import { Button } from "@cavetto/sdk/ui";
+
+const feedback: Record<PickTextFailure, string> = {
+  CANCELLED: "已取消，未读取文件。Selection cancelled.",
+  DENIED: "未获授权，请检查权限后直接点击按钮。Check permission and click the button.",
+  UNSUPPORTED_CAPABILITY: "系统文件选择器不可用。File picker unavailable.",
+  BUSY: "请先完成上一次选择。Finish the current selection.",
+  INVALID_ARGUMENT: "请选择订阅文件类型。Use the feed option.",
+  INVALID_FILE: "请选择普通 XML、RSS 或 Atom 文件。Choose a regular feed file.",
+  INVALID_ENCODING: "请使用 UTF-8 编码。Save the feed as UTF-8.",
+  INVALID_CONTENT: "无法解析订阅源，请检查格式和文章数。Check the feed and article count.",
+  TOO_LARGE: "文件超过 2 MiB。Choose a smaller feed.",
+  TIMEOUT: "请求已过期，请重新选择。Selection expired. Try again.",
+  IO_ERROR: "对话框关闭或读取失败，请重试。Dialog closed or read failed. Try again.",
+};
+
+function FeedCheck() {
+  const [busy, setBusy] = createSignal(false);
+  const [status, setStatus] = createSignal("Ready");
+  const [details, setDetails] = createSignal("文件只用于统计，不会保存。");
+  async function choose() {
+    setBusy(true);
+    setStatus("Choosing");
+    setDetails("请在系统窗口中选择文件。");
+    const result = await picker.pickText({ kind: "feed" });
+    setBusy(false);
+    if (!result.ok) {
+      setStatus(result.code);
+      setDetails(feedback[result.code]);
+      return;
+    }
+    let characters = 0;
+    for (const _character of result.text) characters++;
+    const lines = result.text.split(/\r\n?|\n/).length;
+    setStatus("Selected");
+    setDetails(characters + " 个字符 · " + lines + " 行");
+  }
+  return (
+    <column width="full" height="full" padding={20} gap={14}
+      background={themes.light.background} color={themes.light.foreground}>
+      <label fontSize={22}>订阅文件检查</label>
+      <Button id="pick-feed" label="选择本地订阅文件" theme="light"
+        disabled={busy()} onClick={() => { void choose(); }} />
+      <label id="pick-status">{status()}</label>
+      <label id="pick-details">{details()}</label>
+    </column>
+  );
+}
+
+mount(FeedCheck);
+~~~
+
+可把以下内容按 UTF-8 保存成 example.atom，再在系统对话框中选中它。
+
+~~~xml
+<feed xmlns="http://www.w3.org/2005/Atom"><title>书架</title>
+<entry><id>first</id><title>周记</title><content>新书到了。</content></entry></feed>
+~~~
+
+选择成功时，Promise 以 { ok: true, text } 完成。text 去掉开头的 UTF-8 BOM，保留换行。失败或取消时返回 { ok: false, code }，不包含原文。Linux 的明确取消操作返回 CANCELLED。有些系统门户把关闭窗口或 Esc 作为请求失败报告，这时会显示 IO_ERROR。切换应用代次、重新加载或退出会丢弃旧请求，不会给新应用发送结果。
+
+此接口每次只读取用户选择的一份本地文件。扩展名必须是 .xml、.rss 或 .atom，包含 BOM 的原始大小上限为 2 MiB。内容需为宿主支持的 RSS 或 Atom，包含 1 至 64 篇正文非空的文章。每个标题最多 1024 个 Unicode 标量。宿主不会抓取链接，应用无法指定来源路径，也拿不到文件名、路径或长期读取权。请核对对话框中的应用身份。已经授权的应用可以使用选中的文本，只向信任的应用提供该文档。
+
+请在用户直接激活按钮的 onClick 中立即发起调用，然后等待 Promise。不要先 await 其他操作。页面加载、计时器、委托冒泡、脚本回放和调试命令不能授予选择权限。一个窗口中只能有一个正在进行的请求。Web Preview 还要求同一浏览器会话的真实用户操作。正式 Web 发布与其他平台的支持状态由相应宿主决定。旧宿主可能以 DENIED 或 UNSUPPORTED_CAPABILITY 拒绝。
 
 ## 产物边界
 
