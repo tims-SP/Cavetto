@@ -95,6 +95,35 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
   return render(value,depthLimit,fields);
 }
 
+function displayTypedArray(value: unknown, options: InspectOptions): string | undefined {
+  if (!ArrayBuffer.isView(value) || value instanceof DataView || options.compact !== false ||
+      options.customInspect !== false || options.showHidden) return undefined;
+  const array = value as unknown as ArrayLike<number | bigint>;
+  const tag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get!.call(value);
+  const buffer = Buffer.isBuffer(value);
+  const header = (buffer ? "Buffer(" + array.length + ") [" + tag + "]" : String(tag) + "(" + array.length + ")") + " [";
+  const limit = Math.max(0, options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100);
+  const nested = {...options, depth: options.depth == null ? options.depth : options.depth - 1};
+  const parts: string[] = [];
+  const count = Math.min(array.length, limit);
+  for (let i = 0; i < count; i++) parts.push(display(array[i], nested));
+  if (array.length > limit) parts.push("... " + (array.length - limit) + " more item" + (array.length - limit > 1 ? "s" : ""));
+  const extras: string[] = [];
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < array.length) continue;
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (!d?.enumerable) continue;
+    if (!("value" in d)) return undefined;
+    if (d.value && typeof d.value === "object") return undefined;
+    const label = typeof key === "symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
+    extras.push(label + ": " + display(d.value, nested));
+  }
+  if (options.sorted) extras.sort(typeof options.sorted === "function" ? options.sorted : undefined);
+  parts.push(...extras);
+  if (!parts.length) return header + "]";
+  return header + "\n  " + parts.join(",\n  ") + "\n]";
+}
+
 export function display(value:unknown, options:InspectOptions):string {
   if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
     const hook=Reflect.get(value,custom);
@@ -104,6 +133,8 @@ export function display(value:unknown, options:InspectOptions):string {
       if(result!==value) return display(result,{...options,customInspect:false});
     }
   }
+  const typed = displayTypedArray(value,options);
+  if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);
   if (getters!==undefined) return getters;
   // The legacy formatter ignores symbol-based inspection hooks nested

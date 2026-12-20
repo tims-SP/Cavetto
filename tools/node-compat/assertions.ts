@@ -106,11 +106,21 @@ export function installAssertions(strictEqual: Compare) {
             while (i < a.length && ((i in a) !== (j in b) || !equal(a[i],b[j]))) i++;
             if (++i > a.length) return false;
           }
-        } else if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
-          const elements = (view: ArrayBufferView) => view instanceof DataView ?
-            Array.from(new Uint8Array(view.buffer,view.byteOffset,view.byteLength)) :
-            Array.from(view as unknown as ArrayLike<unknown>);
-          return equal(elements(a), elements(b));
+        } else if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b) ||
+                   a instanceof ArrayBuffer && b instanceof ArrayBuffer ||
+                   typeof SharedArrayBuffer !== "undefined" && a instanceof SharedArrayBuffer && b instanceof SharedArrayBuffer) {
+          const elements = (view: ArrayBufferView | ArrayBufferLike): ArrayLike<unknown> => {
+            if (!ArrayBuffer.isView(view)) return new Uint8Array(view);
+            if (view instanceof DataView) return new Uint8Array(view.buffer,view.byteOffset,view.byteLength);
+            return view as unknown as ArrayLike<unknown>;
+          };
+          const left = elements(a), right = elements(b);
+          if (!partial && left.length !== right.length || left.length < right.length) return false;
+          let next = 0;
+          for (let k = 0; k < left.length && next < right.length; k++) {
+            if (Object.is(left[k],right[next])) next++;
+          }
+          return next === right.length;
         } else if (Object.prototype.toString.call(a) !== "[object Object]") {
           return strictEqual(a,b);
         }

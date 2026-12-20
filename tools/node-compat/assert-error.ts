@@ -1,11 +1,15 @@
 // Spec: docs/specs/node-compat.md
+import {diff} from "./util-diff.ts";
 import assert from "node:assert";
 import {inspect} from "node:util";
 
 type Equal = (a: unknown, b: unknown) => boolean;
 
 function render(value: unknown, seen: Set<object>): string {
-  if (!(value instanceof Error)) return inspect(value, {compact: false, breakLength: 0, depth: 10, sorted: true});
+  if (!(value instanceof Error)) return inspect(value, {
+    compact:false, customInspect:false, breakLength:Infinity, depth:10,
+    sorted:true, getters:true, maxArrayLength:Infinity,
+  });
   if (seen.has(value)) return "[Circular]";
   seen.add(value);
   try {
@@ -66,6 +70,56 @@ function formatMessage(actual: unknown, expected: unknown): string {
   return "Expected values to be strictly deep-equal:\n+ actual - expected\n\n" + lines.join("\n") + "\n";
 }
 
+function formatViews(a: ArrayBufferView,b: ArrayBufferView) {
+  const left = render(a,new Set()).split("\n");
+  const right = render(b,new Set()).split("\n");
+  // A final element followed only on one side by an extra property
+  // keeps its comma and is common context, not a value change.
+  for (let i=0;i<Math.min(left.length,right.length);i++) {
+    if (left[i] === right[i]+",") right[i] = left[i]!;
+    if (right[i] === left[i]+",") left[i] = right[i]!;
+  }
+  const changes = diff(left,right);
+  if (!changes.some(([op])=>op)) return;
+  const lines: string[] = [];
+  let skipped = false;
+  for (let i=0; i<changes.length;) {
+    const [op,text] = changes[i]!;
+    if (op) {
+      lines.push((op===1 ? "+ " : "- ")+text);
+      i++;
+      continue;
+    }
+    let j=i;
+    while (j<changes.length && !changes[j]![0]) j++;
+    const count=j-i;
+    const last=j===changes.length;
+    const keep=last ? Math.min(count,5) : count>7 ? 5 : count;
+    for(let k=i;k<i+keep;k++) lines.push("  "+changes[k]![1]);
+    if (!last && count>keep) {
+      skipped=true;
+      lines.push("...","  "+changes[j-1]![1]);
+    }
+    i=j;
+  }
+  return "Expected values to be strictly deep-equal:\n+ actual - expected"+
+    (skipped ? "\n... Skipped lines" : "")+"\n\n"+lines.join("\n")+"\n";
+}
+
+// The pinned comparator predates Float16Array and compares its raw bytes.
+// Loose equality treats the two signed zero encodings as equal.
+function equalHalfFloats(a: unknown,b: unknown) {
+  if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
+  const tag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)!.get!;
+  if (tag.call(a)!=="Float16Array" || tag.call(b)!=="Float16Array") return false;
+  const left = a as unknown as ArrayLike<number>;
+  const right = b as unknown as ArrayLike<number>;
+  if (left.length!==right.length) return false;
+  for (let i=0; i<left.length; i++) if (left[i]!==right[i]) return false;
+  return [left,right].every(view=>Reflect.ownKeys(view).every(key=>
+    typeof key==="string" && /^\d+$/.test(key) || !Object.prototype.propertyIsEnumerable.call(view,key)));
+}
+
 export function installErrorAssertions(equal: Equal): Equal {
   const enhanced: Equal = (a, b) => {
     if (a instanceof Error && b instanceof Error) {
@@ -82,6 +136,10 @@ export function installErrorAssertions(equal: Equal): Equal {
             a instanceof AggregateError || b instanceof AggregateError)) {
         try { return Reflect.apply(original,this,args); }
         catch (error) {
+          if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
+              ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView || b instanceof DataView)) {
+            error.message = formatViews(a,b) ?? error.message;
+          }
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
               error.message.startsWith("Expected values to be strictly deep-equal:\n") &&
               !error.message.endsWith("\n")) error.message += "\n";
@@ -100,6 +158,24 @@ export function installErrorAssertions(equal: Equal): Equal {
       throw error;
     };
   }
+  const loose = assert.deepEqual;
+  const notLoose = assert.notDeepEqual;
+  Object.assign(assert,{
+    deepEqual(a:unknown,b:unknown,message?:string|Error) {
+      if (equalHalfFloats(a,b)) return;
+      try { return Reflect.apply(loose,this,arguments); }
+      catch (error) {
+        if (error instanceof assert.AssertionError && error.generatedMessage)
+          error.message = error.message.replace("\n\nshould equal\n\n","\n\nshould loosely deep-equal\n\n");
+        throw error;
+      }
+    },
+    notDeepEqual(a:unknown,b:unknown,message?:string|Error) {
+      if (!equalHalfFloats(a,b)) return Reflect.apply(notLoose,this,arguments);
+      if (message instanceof Error) throw message;
+      throw new assert.AssertionError({actual:a,expected:b,operator:"notDeepEqual",...(message===undefined?{}:{message})});
+    },
+  });
   const deepStrictEqual = wrap(assert.deepStrictEqual,true);
   const notDeepStrictEqual = wrap(assert.notDeepStrictEqual,false);
   for (const [name,method] of Object.entries({deepStrictEqual,notDeepStrictEqual})) {
