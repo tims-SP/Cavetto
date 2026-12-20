@@ -252,6 +252,7 @@ pub struct InstalledApp {
     pub source: String,
     /// Private directory for the VM's host-provided storage adapter.
     pub sandbox_dir: PathBuf,
+    protected_profile: Option<PathBuf>,
     /// Whether this launch needs a first-frame confirmation.
     pub needs_confirmation: bool,
     manifest: String,
@@ -268,6 +269,13 @@ impl fmt::Debug for InstalledApp {
 }
 
 impl InstalledApp {
+    /// Private profile that a host must exclude from local selections.
+    /// A launch without an authenticated profile cannot offer a picker.
+    #[must_use]
+    pub fn protected_profile(&self) -> Option<&Path> {
+        self.protected_profile.as_deref()
+    }
+
     /// A trusted sidecar for the engine adapter. Installation identity is
     /// inserted by this host, never taken from an SDK build or a download.
     pub fn manifest_json(&self) -> String {
@@ -394,6 +402,13 @@ impl Core {
             installation: release.installation,
             source: verified.source.to_owned(),
             sandbox_dir,
+            protected_profile: self
+                .spaces()
+                .system_root
+                .parent()
+                .filter(|root| root.ends_with("installed-apps"))
+                .and_then(Path::parent)
+                .map(Path::to_owned),
             needs_confirmation,
             manifest,
             lease,

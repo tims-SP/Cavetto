@@ -27,9 +27,12 @@ fn import_limit(extension: &str) -> Option<u64> {
 fn failure(err: LibraryError) -> &'static str {
     match err {
         LibraryError::Denied => "Access denied. Choose a file outside Cavetto’s private storage.",
+        LibraryError::NoPicker => "No file chooser is available on this system.",
         LibraryError::Unavailable => {
             "Desktop request failed. Check the file chooser and file manager."
         }
+        LibraryError::InvalidEncoding => "Choose a file encoded as UTF-8.",
+        LibraryError::InvalidContent => "The selected document could not be parsed.",
         LibraryError::InvalidFile => "Choose a nonempty local file without links or hidden names.",
         LibraryError::Unsupported => "Choose a supported image, book, video or subtitle file.",
         LibraryError::SizeLimit => "Choose a file up to 32 MiB. Subtitles are limited to 512 KiB.",

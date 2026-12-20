@@ -77,7 +77,12 @@ pub fn validate_declarations(name: &str, capabilities: &[String]) -> Result<()> 
     {
         return Err(AppError::Invalid("invalid application name"));
     }
-    if !capabilities.is_empty() && capabilities != ["storage.app"] {
+    if capabilities.len() > 2
+        || capabilities.iter().enumerate().any(|(index, capability)| {
+            !matches!(capability.as_str(), "storage.app" | "file.picker")
+                || capabilities[..index].contains(capability)
+        })
+    {
         return Err(AppError::Invalid("unsupported or duplicate app capability"));
     }
     Ok(())

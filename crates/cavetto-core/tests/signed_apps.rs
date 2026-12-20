@@ -715,7 +715,7 @@ fn damaged_pending_archive_is_not_launched_and_wrong_metadata_does_not_get_auto_
 #[test]
 fn debug_and_release_build_checks_bind_source_identity_and_explicit_permissions() {
     let p = Publisher::new();
-    let release = p.sidecar(ID, 1);
+    let mut release = p.sidecar(ID, 1);
     let mut debug = release.clone();
     debug["build_profile"] = json!("debug");
     debug["sourcemap_file"] = json!("app.debug.js.map");
@@ -729,6 +729,30 @@ fn debug_and_release_build_checks_bind_source_identity_and_explicit_permissions(
     assert!(app::inspect_build(&debug.to_string(), SOURCE, "release").is_err());
     assert!(app::inspect_build(&release.to_string(), SOURCE, "debug").is_err());
     assert!(app::inspect_build(&debug.to_string(), "changed", "debug").is_err());
+    for permissions in [
+        vec!["file.picker"],
+        vec!["file.picker", "storage.app"],
+        vec!["storage.app", "file.picker"],
+    ] {
+        debug["capabilities"] = json!(permissions);
+        release["capabilities"] = json!(permissions);
+        for (build, mode) in [(&debug, "debug"), (&release, "release")] {
+            assert_eq!(
+                app::inspect_build(&build.to_string(), SOURCE, mode)
+                    .unwrap()
+                    .capabilities,
+                permissions
+            );
+        }
+    }
+    for permissions in [
+        vec!["file.picker", "file.picker"],
+        vec!["file.picker", "storage.app", "file.picker"],
+        vec!["file.read"],
+    ] {
+        debug["capabilities"] = json!(permissions);
+        assert!(app::inspect_build(&debug.to_string(), SOURCE, "debug").is_err());
+    }
     debug["capabilities"] = json!([]);
     assert!(app::inspect_build(&debug.to_string(), SOURCE, "debug")
         .unwrap()

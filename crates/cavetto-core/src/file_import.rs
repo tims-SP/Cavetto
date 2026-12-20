@@ -23,6 +23,10 @@ use std::{
 /// Its only input is a lowercase extension, never the native path.
 pub type ImportLimit = fn(&str) -> Option<u64>;
 
+/// A host-supplied, pure format check. It must never forward, persist, or
+/// log private bytes. A successful check is not permission to publish them.
+pub type DocumentCheck = fn(&[u8]) -> Result<(), LibraryError>;
+
 /// Upper bound for an RSS or Atom source, before any decoding.
 pub const FEED_BYTES: usize = 2 * 1024 * 1024;
 
@@ -77,7 +81,10 @@ pub enum LibraryResult {
 pub enum LibraryError {
     Denied,
     Unavailable,
+    NoPicker,
     InvalidFile,
+    InvalidEncoding,
+    InvalidContent,
     Unsupported,
     SizeLimit,
     Conflict,
@@ -106,6 +113,7 @@ pub struct LibraryRequest {
     action: LibraryAction,
     scope: Scope,
     preparing: Option<Receiver<Result<Prepared, Error>>>,
+    validate: Option<DocumentCheck>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -178,6 +186,14 @@ impl Core {
 }
 
 impl LibraryRequest {
+    /// Narrow a read-only request with a trusted host format check. The check
+    /// runs on the file preparation thread before the final grant check.
+    #[must_use]
+    pub fn with_document_validation(mut self, validate: DocumentCheck) -> Self {
+        self.validate = Some(validate);
+        self
+    }
+
     /// Select one document for a trusted host's verified source generation.
     /// The host supplies the protected profile directory and checks the
     /// physical input. Application code may supply neither a path nor a UID.
@@ -229,9 +245,12 @@ impl LibraryRequest {
             return Err(Error::Denied);
         }
         let generation = subject.generation();
-        gateway
+        let support = gateway
             .file_dialog_support(generation)
             .map_err(|_| Error::Denied)?;
+        if matches!(action, LibraryAction::ReadOnly(_)) && !support.select_file {
+            return Err(Error::NoPicker);
+        }
         let dialog = match action {
             LibraryAction::Import(_) => gateway.select_file(generation),
             LibraryAction::ReadOnly(_) => gateway.select_document(generation, subject.app()),
@@ -249,6 +268,7 @@ impl LibraryRequest {
             action,
             scope,
             preparing: None,
+            validate: None,
             cancelled: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -294,6 +314,7 @@ impl LibraryRequest {
             }
             Some(FileDialogResult::Selected(path)) => {
                 let action = self.action;
+                let validate = self.validate;
                 let scope = self.scope.clone();
                 let subject = self.subject.clone();
                 let cancelled = self.cancelled.clone();
@@ -302,7 +323,8 @@ impl LibraryRequest {
                     .name("cavetto-file-import".into())
                     .spawn(move || {
                         let active = || subject.is_live() && !cancelled.load(Ordering::Acquire);
-                        let result = stage_selection(&scope, &path, action, active);
+                        let result = stage_selection(&scope, &path, action, active)
+                            .and_then(|prepared| validate_document(prepared, validate, active));
                         let _ = send.send(result);
                     })
                     .map_err(|_| Error::Unavailable)?;
@@ -312,6 +334,24 @@ impl LibraryRequest {
             Some(FileDialogResult::Opened) => Err(Error::Denied),
         }
     }
+}
+
+fn validate_document(
+    prepared: Prepared,
+    check: Option<DocumentCheck>,
+    active: impl Fn() -> bool,
+) -> Result<Prepared, Error> {
+    if !active() {
+        return Err(Error::Denied);
+    }
+    if let (Prepared::Document(document), Some(check)) = (&prepared, check) {
+        let result = check(document.as_bytes());
+        if !active() {
+            return Err(Error::Denied);
+        }
+        result?;
+    }
+    Ok(prepared)
 }
 
 fn checked_directory(path: &Path) -> Result<PathBuf, Error> {
@@ -463,6 +503,34 @@ mod tests {
     use crate::package::Manifest;
     use sha2::{Digest, Sha256};
     use std::fs;
+
+    #[test]
+    fn private_checks_can_only_narrow_the_selection_before_publication() {
+        use std::cell::Cell;
+        let document = || Prepared::Document(SelectedDocument(vec![0xff]));
+        let encoding: DocumentCheck = |bytes| {
+            std::str::from_utf8(bytes)
+                .map(|_| ())
+                .map_err(|_| Error::InvalidEncoding)
+        };
+        assert!(matches!(
+            validate_document(document(), Some(encoding), || true),
+            Err(Error::InvalidEncoding)
+        ));
+        assert!(matches!(
+            validate_document(document(), None, || true),
+            Ok(Prepared::Document(_))
+        ));
+        assert!(matches!(
+            validate_document(document(), Some(|_| panic!()), || false),
+            Err(Error::Denied)
+        ));
+        let live = Cell::new(true);
+        assert!(matches!(
+            validate_document(document(), Some(encoding), || live.replace(false)),
+            Err(Error::Denied)
+        ));
+    }
 
     fn text(ext: &str) -> Option<u64> {
         (ext == "txt").then_some(u64::MAX)
