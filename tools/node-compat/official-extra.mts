@@ -386,7 +386,7 @@ try {
     // Install only the pinned test identity in the loopback host. The
     // application still has to match the certificate and key fingerprints.
     const tls:Record<string,string> = {};
-    if (["tls-server-setkeycert","tls-alpn-server-client","tls-socket-constructor-alpn-options-parsing"].includes(test)) {
+    if (["tls-secure-session","tls-server-setkeycert","tls-alpn-server-client","tls-socket-constructor-alpn-options-parsing"].includes(test)) {
       const key=(file:string)=>readFileSync(join(checkout,"test/fixtures/keys",file),"utf8");
       const dynamic=test==="tls-alpn-server-client";
       const primary=dynamic?"agent2":"agent1";
