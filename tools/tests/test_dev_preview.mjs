@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { previewPlan, removeOwnedReady } from "../dev-preview.mjs";
+import { projectLock } from "../project-dev.mjs";
 
 test("Web Preview respects Cargo paths and separates RPC, browser and native sessions", t => {
   const previous = process.env.CARGO_TARGET_DIR;
@@ -65,4 +67,28 @@ test("cleanup is scoped to a verified session and process and preserves native r
   removeOwnedReady(web, "web", process.pid);
   assert.equal(existsSync(web), false);
   assert.equal(readFileSync(native, "utf8"), "native session");
+});
+
+test("a second repository launcher cannot replace an in-progress Web build", async t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto Web lock "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const unlock = await projectLock(root, "web-build", 0);
+  const file = path.join(root, ".cavetto", "web-build.lock");
+  const owner = readFileSync(file, "utf8");
+  try {
+    const module = new URL("../dev-preview.mjs", import.meta.url).href;
+    const check = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { preparePreview, previewPlan } from ${JSON.stringify(module)};
+      const plan = previewPlan(["--rebuild-wasm"]);
+      assert.equal(plan.rebuildWasm, true);
+      await assert.rejects(preparePreview(plan), /Project busy [(]web-build[)]/);
+    `], { cwd: root, encoding: "utf8", timeout: 30000 });
+    assert.equal(check.status, 0, check.stderr);
+    assert.equal(readFileSync(file, "utf8"), owner);
+    assert.equal(existsSync(path.join(root, "pkg")), false);
+  } finally {
+    unlock();
+  }
+  assert.equal(existsSync(file), false);
 });

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 HOST = "cavetto_rune_web_host"
@@ -82,3 +84,136 @@ def copy_rune_assets(source: Path, dest: Path, binding: str = HOST) -> None:
         asset = _asset(source, rel)
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(asset, dest / rel)
+
+
+# Only the repository developer launcher publishes whole directories. Kits
+# consume the same files through copy_rune_assets and never run a compiler.
+GENERATED = {HOST + suffix for suffix in (".js", ".d.ts", "_bg.wasm", "_bg.wasm.d.ts")}
+GENERATED.update((*FONTS, "cavetto_spidermonkey.wasm", "snippets"))
+
+
+def _files(root: Path):
+    """Do not follow links, including links in stale, unused snippet trees."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"Expected a real Web asset directory: {root}")
+    for item in root.iterdir():
+        if item.is_symlink():
+            raise ValueError(f"Symbolic link in Web assets: {item}")
+        if item.is_dir():
+            yield from _files(item)
+        elif item.is_file():
+            yield item
+        else:
+            raise ValueError(f"Not a regular Web asset: {item}")
+
+
+def verify_binding(root: Path, revision: str) -> None:
+    files = {path.relative_to(root) for path in _files(root)}
+    for name in (HOST + ".js", HOST + "_bg.wasm", "cavetto_spidermonkey.wasm", *FONTS):
+        _asset(root, Path(name))
+    imports = snippets(root)
+    if not imports:
+        raise ValueError("Rune binding has no generated imports")
+    for path in files:
+        if path.parts[0] == "snippets":
+            if not generated_module(root, path, imports, revision):
+                raise ValueError(f"Unexpected or modified generated Web module: {path}")
+        elif str(path) not in GENERATED and path.suffix in (".js", ".cjs", ".mjs", ".ts", ".wasm"):
+            raise ValueError(f"Unexpected Web module: {path}")
+
+
+def _exchange(left: Path, right: Path) -> bool:
+    """Swap the entire live binding in one syscall where supported by Linux."""
+    if sys.platform != "linux":
+        return False
+    import ctypes
+    import errno
+
+    exchange = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if exchange is None:
+        return False
+    exchange.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    exchange.restype = ctypes.c_int
+    at_fdcwd, rename_exchange = -100, 2
+    if exchange(at_fdcwd, os.fsencode(left), at_fdcwd, os.fsencode(right), rename_exchange) == 0:
+        return True
+    error = ctypes.get_errno()
+    if error in (errno.ENOSYS, errno.EOPNOTSUPP):
+        return False
+    raise OSError(error, f"Unable to exchange Web assets: {os.strerror(error)}")
+
+
+def recover_binding(root: Path) -> None:
+    """Restore interrupted two-step installs before inspecting the live tree."""
+    state, live = root / ".cavetto", root / "pkg"
+    if state.is_symlink() or not state.is_dir():
+        raise ValueError(f"Expected a private development directory: {state}")
+    previous = state / "web-binding-previous"
+    for directory in (previous, live):
+        if directory.exists() or directory.is_symlink():
+            list(_files(directory))
+    if previous.exists() and not live.exists():
+        previous.rename(live)
+
+
+def publish_binding(root: Path, staging: Path, revision: str) -> None:
+    """Publish exactly one validated generation under the developer launcher lock."""
+    recover_binding(root)
+    state, live = root / ".cavetto", root / "pkg"
+    if (staging.parent != state or not re.fullmatch(r"web-build-[a-zA-Z0-9]{6}", staging.name)
+            or staging.is_symlink() or not staging.is_dir()):
+        raise ValueError("Expected a private Web build staging directory")
+    candidate = staging / "pkg"
+    verify_binding(candidate, revision)
+    if not live.exists():
+        candidate.rename(live)
+        return
+    # pkg/ can also hold user files. Preserve them and reject foreign code
+    # instead of deleting it, importing it, or following a link into it.
+    for entry in live.iterdir():
+        if entry.name in GENERATED and entry.is_dir() != (entry.name == "snippets"):
+            raise ValueError(f"Unexpected file type at Web output path: {entry}")
+        if entry.name not in GENERATED:
+            target = candidate / entry.name
+            if target.exists():
+                raise ValueError(f"Output collides with an unrelated file: {entry}")
+            if entry.is_dir():
+                shutil.copytree(entry, target, symlinks=True)
+            else:
+                shutil.copy2(entry, target, follow_symlinks=False)
+    verify_binding(candidate, revision)
+    if _exchange(candidate, live):
+        return
+    # Platforms without directory exchange use a recoverable pair of moves.
+    # An interrupted install leaves the previous directory at a known path.
+    previous = state / "web-binding-previous"
+    if previous.exists():
+        previous.rename(staging / "retired")
+    live.rename(previous)
+    try:
+        candidate.rename(live)
+    except BaseException:
+        previous.rename(live)
+        raise
+
+
+def _main() -> None:
+    import argparse
+    import tomllib
+
+    parser = argparse.ArgumentParser(description="Publish a verified local Web Preview build")
+    operation = parser.add_mutually_exclusive_group(required=True)
+    operation.add_argument("--recover", action="store_true")
+    operation.add_argument("--publish", type=Path)
+    args = parser.parse_args()
+    root = Path.cwd()
+    if args.recover:
+        recover_binding(root)
+        return
+    with (root / "Cargo.toml").open("rb") as source:
+        revision = tomllib.load(source)["workspace"]["dependencies"]["rune"]["rev"]
+    publish_binding(root, args.publish, revision)
+
+
+if __name__ == "__main__":
+    _main()

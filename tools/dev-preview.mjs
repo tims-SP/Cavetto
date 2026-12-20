@@ -83,29 +83,83 @@ function run(program, args) {
   if (result.status !== 0) throw Error(program + " failed (" + (result.signal || result.status) + ")");
 }
 
+// Publish the Worker, the generated binding, its imported snippets and the
+// pinned fonts together. Build and verify outside pkg/ so another active
+// preview can keep reading the previous generation on any tool failure.
+const webAssets = "tools/rune_web_assets.py";
+const python = process.platform === "win32" ? "python" : "python3";
+const host = "cavetto_rune_web_host";
+const worker = "cavetto_spidermonkey.wasm";
+
 /** @param {ReturnType<typeof previewPlan>} plan */
-function prepare(plan) {
-  const wasm = "pkg/cavetto_rune_web_host_bg.wasm";
-  const binding = "pkg/cavetto_rune_web_host.js";
-  const verify = ["tools/verify-web-abi.mjs", "--wasm=" + wasm];
-  run("bash", ["tools/build-core-web.sh"]);
-  run("cargo", ["build", "--locked", "-p", "cavetto-rune-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
-  // The binding is a graph of generated modules and a transformed WASM.
-  // Matching timestamps or exports cannot prove all snippets still exist.
-  let rebuild = plan.rebuildWasm;
+function canReuseBinding(plan) {
+  if (plan.rebuildWasm) return false;
+  const wasm = "pkg/" + host + "_bg.wasm";
+  const binding = "pkg/" + host + ".js";
   try {
     verifyPreviewBinding(process.cwd());
-    rebuild ||= fs.statSync(plan.wasm).mtimeMs > Math.min(fs.statSync(binding).mtimeMs, fs.statSync(wasm).mtimeMs)
-      || spawnSync(process.execPath, verify).status !== 0;
+    const oldest = Math.min(fs.statSync(binding).mtimeMs, fs.statSync(wasm).mtimeMs);
+    return fs.statSync(plan.wasm).mtimeMs <= oldest
+      && spawnSync(process.execPath, ["--check", binding]).status === 0
+      && spawnSync(process.execPath, ["tools/verify-web-abi.mjs", "--wasm=" + wasm]).status === 0;
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") rebuild = true;
-    else throw error;
+    // Missing or corrupt generated files are repairable. Link checks and
+    // I/O permissions are mandatory even for an explicit --rebuild-wasm.
+    if (error instanceof Error && "code" in error && error.code !== "ENOENT") throw error;
+    return false;
   }
-  if (rebuild) run("wasm-bindgen", ["--target", "web", "--out-dir", "pkg", plan.wasm]);
-  run(process.execPath, [...verify, "--stage-fonts"]);
-  verifyPreviewBinding(process.cwd());
-  run("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge",
-    "-p", "cavetto-dev-cli", "--bin", "cavetto-dev"]);
+}
+
+/** @param {ReturnType<typeof previewPlan>} plan @param {string} staging */
+export function stagePreviewBinding(plan, staging) {
+  if (!fs.lstatSync(staging).isDirectory()) throw Error("Expected a private Web build directory");
+  const pkg = path.join(staging, "pkg");
+  fs.mkdirSync(pkg);
+  const wasi = path.resolve(process.env.CARGO_TARGET_DIR || "crates/cavetto-spidermonkey/target",
+    "wasm32-wasip1/debug/examples/web.wasm");
+  if (!fs.lstatSync(wasi).isFile() || !fs.lstatSync(plan.wasm).isFile()) {
+    throw Error("Expected regular Cargo Web artifacts");
+  }
+  fs.copyFileSync(wasi, path.join(pkg, worker), fs.constants.COPYFILE_FICLONE);
+  if (canReuseBinding(plan)) {
+    for (const name of [host + ".js", host + "_bg.wasm", host + ".d.ts", host + "_bg.wasm.d.ts", "snippets"]) {
+      const source = path.join("pkg", name);
+      if (fs.existsSync(source)) fs.cpSync(source, path.join(pkg, name), {
+        recursive: true, preserveTimestamps: true, mode: fs.constants.COPYFILE_FICLONE,
+      });
+    }
+  } else {
+    run("wasm-bindgen", ["--target", "web", "--out-dir", pkg, plan.wasm]);
+  }
+  run(process.execPath, ["tools/verify-web-abi.mjs", "--stage-fonts-only=" + pkg]);
+  verifyPreviewBinding(staging);
+  if (!WebAssembly.validate(fs.readFileSync(path.join(pkg, worker)))) throw Error("Invalid WASI Worker");
+  run(process.execPath, ["--check", path.join(pkg, host + ".js")]);
+  run(process.execPath, ["tools/verify-web-abi.mjs", "--wasm=" + path.join(pkg, host + "_bg.wasm")]);
+}
+
+/** @param {ReturnType<typeof previewPlan>} plan */
+export async function preparePreview(plan) {
+  const state = path.resolve(".cavetto");
+  const unlock = await projectLock(process.cwd(), "web-build", 0);
+  let staging;
+  try {
+    run(python, [webAssets, "--recover"]);
+    run("bash", ["tools/build-core-web.sh", "web", "--compile-only"]);
+    run("cargo", ["build", "--locked", "-p", "cavetto-rune-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
+    run("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge",
+      "-p", "cavetto-dev-cli", "--bin", "cavetto-dev"]);
+
+    staging = fs.mkdtempSync(path.join(state, "web-build-"));
+    stagePreviewBinding(plan, staging);
+    run(python, [webAssets, "--publish", staging]);
+  } finally {
+    try {
+      if (staging) fs.rmSync(staging, { recursive: true, force: true });
+    } finally {
+      unlock();
+    }
+  }
 }
 
 /** @param {string} ready @param {string} session @param {number | undefined} pid */
@@ -224,7 +278,7 @@ async function launchBundled(plan) {
 /** @param {string[]} args */
 async function main(args) {
   const plan = previewPlan(args);
-  prepare(plan);
+  await preparePreview(plan);
   if ("project" in plan) {
     await launchProject({ project: plan.project, web: true, binDir: plan.binDir, webRoot: process.cwd(),
       noWatch: plan.noWatch, tls: plan.tls });
