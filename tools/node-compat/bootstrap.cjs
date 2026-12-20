@@ -27,6 +27,7 @@ globalThis.performance = perf.performance;
 globalThis.console = require("./console.ts").createConsole(globalThis.console);
 const optional = require("./optional.cjs");
 const path = require("path");
+require("./path-compat.ts").installPathCompat(path);
 const {matchesGlob}=require("./path-glob.ts");
 path.posix.matchesGlob=matchesGlob(false);
 path.win32.matchesGlob=matchesGlob(true);

@@ -438,8 +438,10 @@ try {
       } catch(e) {h.fail(e)}`;
     const data=join(dir,test);
     mkdirSync(data);
-    const filename="/official-source/"+name;
-    const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify("/official-source")};
+    // Preserve the upstream source directory inside the virtual namespace.
+    const sourceDir="/official-source/test/parallel";
+    const filename=sourceDir+"/"+name;
+    const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify(sourceDir)};
     const entries=await config.literalWorkerEntries(source,text);
     if(/\bnew\s+Worker\(\s*__filename\b/.test(text)) {
       const child=await config.workerSource(source,{plugins:[harness],define,
