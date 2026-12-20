@@ -339,6 +339,7 @@ dependencies = [
  "cavetto-capability-gateway",
  "cavetto-install",
  "cavetto-scene-mutation",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",
