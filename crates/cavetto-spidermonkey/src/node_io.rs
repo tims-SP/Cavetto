@@ -180,6 +180,8 @@ impl Metrics {
                 "hits": stats.hits,
                 "compiles": stats.compiles,
                 "invalidations": stats.invalidations,
+                "last_decodes": stats.last_decodes,
+                "last_cache_failures": stats.last_cache_failures,
             });
         }
         #[cfg(target_os = "linux")]

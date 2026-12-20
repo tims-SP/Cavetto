@@ -81,11 +81,13 @@ fn cache_metrics_are_per_activation_and_corruption_falls_back_once() {
     let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
     let target = runtime.activate(bundle(READY), &[]).unwrap();
     let cold = runtime.stencil_cache_stats();
+    assert_eq!(cold.last_decodes, 0);
     assert_eq!(cold.last_source_bytes, READY.len());
     assert!(cold.cache_bytes > 0);
     assert_eq!((cold.compiles, cold.misses), (1, 1));
     let target = runtime.reload(target, bundle(READY), &[]).unwrap();
     let warm = runtime.stencil_cache_stats();
+    assert_eq!(warm.last_decodes, 1);
     assert_eq!(warm.engine_init_us, cold.engine_init_us);
     assert_eq!((warm.compiles, warm.misses, warm.hits), (1, 1, 1));
     assert_eq!(warm.last_compile_us, 0);
@@ -107,8 +109,73 @@ fn cache_metrics_are_per_activation_and_corruption_falls_back_once() {
     std::fs::write(path, bytes).unwrap();
     let target = runtime.reload(target, bundle(READY), &[]).unwrap();
     let recovered = runtime.stencil_cache_stats();
+    assert_eq!(recovered.last_decodes, 0);
     assert_eq!((recovered.compiles, recovered.invalidations), (2, 1));
     assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    runtime.close(target).unwrap();
+}
+
+#[test]
+fn cache_io_errors_do_not_prevent_activation_or_count_as_invalidations() {
+    use cavetto_spidermonkey::StencilCacheFailure;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
+    let path = runtime.stencil_cache_path("startup");
+    std::fs::create_dir_all(&path).unwrap();
+    let target = runtime.activate(bundle(READY), &[]).unwrap();
+    let sample = runtime.stencil_cache_stats();
+    assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    assert_eq!(
+        (sample.invalidations, sample.compiles, sample.last_decodes),
+        (0, 1, 0)
+    );
+    assert!(matches!(
+        sample.last_cache_failures.as_slice(),
+        [
+            StencilCacheFailure::Read(_),
+            StencilCacheFailure::Write {
+                cleanup_error: None,
+                ..
+            }
+        ]
+    ));
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        1
+    );
+    std::fs::remove_dir(path).unwrap();
+    let target = runtime.reload(target, bundle(READY), &[]).unwrap();
+    assert!(runtime.stencil_cache_stats().last_cache_failures.is_empty());
+    runtime.close(target).unwrap();
+}
+
+#[test]
+fn incompatible_stencil_is_rebuilt_once_after_header_verification() {
+    use cavetto_spidermonkey::StencilCacheFailure;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
+    let target = runtime.activate(bundle(READY), &[]).unwrap();
+    let path = runtime.stencil_cache_path("startup");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // Simulate a different engine build ID inside a valid cache envelope.
+    bytes[116] ^= 1;
+    let digest = Sha256::digest(&bytes[112..]);
+    bytes[72..104].copy_from_slice(&digest);
+    std::fs::write(path, bytes).unwrap();
+    let target = runtime.reload(target, bundle(READY), &[]).unwrap();
+    let sample = runtime.stencil_cache_stats();
+    assert_eq!(sample.last_cache_failures, [StencilCacheFailure::Decode]);
+    assert_eq!(
+        (sample.last_decodes, sample.compiles, sample.invalidations),
+        (1, 2, 1)
+    );
+    assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    let target = runtime.reload(target, bundle(READY), &[]).unwrap();
+    let warm = runtime.stencil_cache_stats();
+    assert!(warm.last_cache_failures.is_empty());
+    assert_eq!((warm.hits, warm.compiles, warm.last_decodes), (1, 2, 1));
     runtime.close(target).unwrap();
 }
 
@@ -153,6 +220,16 @@ fn child_bootstrap_is_verified_separately_and_never_retried_after_execution() {
         assert_eq!(stats["entry_bootstrap"]["hits"], hits);
         assert_eq!(stats["entry_bootstrap"]["compiles"], compiles);
         assert_eq!(stats["entry_bootstrap"]["invalidations"], invalidations);
+        assert_eq!(stats["entry_bootstrap"]["last_decodes"], hits);
+        let failures = stats["entry_bootstrap"]["last_cache_failures"]
+            .as_array()
+            .unwrap();
+        if invalidations == 0 {
+            assert!(failures.is_empty());
+        } else {
+            assert_eq!(failures.len(), 1);
+            assert_eq!(failures[0]["invalid"]["reason"], "source");
+        }
         assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
         runtime.close(target).unwrap();
     }

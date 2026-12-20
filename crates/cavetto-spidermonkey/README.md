@@ -38,7 +38,8 @@ done
 - `elapsed_us` 从读文件起计到应用首次返回，含侧车清单验证、Runtime 初始化和激活。计时不包含 Cargo、进程装载或窗口绘制。
 - `init_us` 包含共享引擎句柄获取时间 `stats.engine_init_us`。同一进程后续 Runtime 可能复用句柄。
 - `activate_us` 包括权限准备及 worker 启动。`stats.last_startup_us` 从 VM 创建起计到首次 Scene 或失败。`last_source_bytes` 为 JS 的 UTF-8 字节数。
-- `last_bootstrap_us` 包括上下文、自托管初始化、Realm 和宿主引导。`last_cache_read_us` 与 `last_cache_write_us` 包括摘要核验或计算。`last_compile_us` 包括编码，命中缓存时为零。`last_decode_us` 包括实例化。`last_eval_us` 只计首次脚本调用，后续 Promise 和 Scene 检查点仍计入启动总时长。
+- `last_bootstrap_us` 包括上下文、自托管初始化、Realm 和宿主引导。`last_cache_read_us` 与 `last_cache_write_us` 包括摘要核验或计算。`last_compile_us` 包括编码，命中缓存时为零。`last_decodes` 统计本次启动从校验通过的缓存尝试解码的次数。首次编译直接实例化内存中的 Stencil，次数为零。`last_decode_us` 包括解码和实例化，即使未解码也可能非零。`last_eval_us` 只计首次脚本调用，后续 Promise 和 Scene 检查点仍计入启动总时长。
+- `last_cache_failures` 只报告本次启动的缓存失败阶段和类别，包括清理失败。读写错误不计作内容失效，写入失败仍使用本次编译结果。
 
 这些时间均为单调墙钟时间，包含调度等待。示例取得的 Scene 不能替代实际窗口首帧、交互或生产验收。启动和重载边界见[运行时规范](../../docs/specs/runtime-and-core.md)。
 

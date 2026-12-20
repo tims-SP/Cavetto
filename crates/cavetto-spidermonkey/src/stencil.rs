@@ -1,3 +1,6 @@
+//! Native Stencil compilation, verified disk cache and activation timing.
+//! Engine handles stay on the owning thread. Only encoded bytes reach disk.
+
 use mozjs::{
     context::JSContext,
     jsapi::{
@@ -24,6 +27,43 @@ use std::{
 
 const MAGIC: &[u8; 8] = b"CVST0001";
 
+/// Recoverable cache failures for one startup. IO details are limited to
+/// error kinds, never paths, source text or engine exception messages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StencilCacheFailure {
+    /// The file could not be read. Contains only the IO error kind.
+    Read(String),
+    /// Header or digest verification failed before decoding.
+    Invalid {
+        reason: String,
+        cleanup_error: Option<String>,
+    },
+    /// SpiderMonkey rejected a verified cache payload.
+    Decode,
+    /// A decoded stencil failed to instantiate before execution.
+    Instantiate,
+    /// Removing a rejected stencil failed. Contains only the IO error kind.
+    Invalidate(String),
+    /// Persisting newly compiled bytes failed. The live stencil remains usable.
+    Write {
+        kind: String,
+        cleanup_error: Option<String>,
+    },
+}
+
+fn io_kind(error: std::io::Error) -> String {
+    format!("{:?}", error.kind())
+}
+
+fn remove_cache_file(path: &Path) -> Option<String> {
+    match fs::remove_file(path) {
+        Ok(()) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => Some(io_kind(error)),
+    }
+}
+
 /// Aggregate cache counters and timings for the most recent native application
 /// activation. Durations use monotonic wall time, including scheduling delays.
 /// No source, identifiers, paths or JS values are retained here.
@@ -43,6 +83,10 @@ pub struct StencilCacheStats {
     pub last_cache_write_us: u64,
     /// Includes encoding to Stencil bytes. Zero on a verified cache hit.
     pub last_compile_us: u64,
+    /// Decode attempts in the last startup, including failures after cache verification.
+    pub last_decodes: u64,
+    /// Sanitized failures for the most recent activation, in occurrence order.
+    pub last_cache_failures: Vec<StencilCacheFailure>,
     /// Decoding and instantiation only. Excludes all script execution.
     pub last_decode_us: u64,
     pub last_eval_us: u64,
@@ -228,6 +272,16 @@ pub(super) fn compile_to_stencil_bytes(
     source: &str,
     error_fn: fn(&mut JSContext) -> String,
 ) -> Result<Vec<u8>, String> {
+    let (_, buffer) = compile_and_encode(cx, name, source, error_fn)?;
+    Ok(buffer.as_slice().to_vec())
+}
+
+fn compile_and_encode(
+    cx: &mut JSContext,
+    name: &str,
+    source: &str,
+    error_fn: fn(&mut JSContext) -> String,
+) -> Result<(Stencil, RawTranscodeBuffer), String> {
     let stencil = compile_stencil(cx, name, source, error_fn)?;
     let mut buffer = RawTranscodeBuffer::new();
     // SAFETY: `stencil` is non-null and live, `cx` is the context that compiled
@@ -240,24 +294,17 @@ pub(super) fn compile_to_stencil_bytes(
         }
         return Err(transcode_error("encode stencil failed", status));
     }
-    let bytes = buffer.as_slice().to_vec();
-    if bytes.is_empty() {
+    if buffer.as_slice().is_empty() {
         return Err("encoded stencil is empty".into());
     }
-    Ok(bytes)
+    Ok((stencil, buffer))
 }
 
-/// Decodes a serialized Stencil buffer (4-byte aligned as required by JS::DecodeStencil),
-/// instantiates a `JSScript` inside `global`'s Realm, and executes it cleanly.
-fn instantiate_and_execute_stencil(
+fn decode_stencil(
     cx: &mut JSContext,
-    global: HandleObject,
-    name: &str,
     bytes: &[u8],
-    out: MutableHandleValue,
     error_fn: fn(&mut JSContext) -> String,
-    before_execute: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Stencil, String> {
     if bytes.is_empty() {
         return Err("empty stencil payload".into());
     }
@@ -322,7 +369,7 @@ fn instantiate_and_execute_stencil(
         })
     };
 
-    execute_stencil(cx, global, name, stencil, out, error_fn, before_execute)
+    Ok(stencil)
 }
 
 /// Instantiate an inert script in its owning realm. Arm the turn deadline at
@@ -431,7 +478,10 @@ impl StencilCache {
         }
         .entry_bootstrap();
         fs::create_dir_all(&child.dir)?;
-        fs::hard_link(self.path_for(NODE_BOOTSTRAP), child.path_for(NODE_BOOTSTRAP))
+        fs::hard_link(
+            self.path_for(NODE_BOOTSTRAP),
+            child.path_for(NODE_BOOTSTRAP),
+        )
     }
 
     fn source_hash(source: &str) -> [u8; 32] {
@@ -444,43 +494,40 @@ impl StencilCache {
         &self,
         name: &str,
         source: &str,
-    ) -> Result<Option<Vec<u8>>, String> {
+    ) -> Result<Option<Vec<u8>>, StencilCacheFailure> {
         let path = self.path_for(name);
         let bytes = match fs::read(&path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(StencilCacheFailure::Read(io_kind(e))),
         };
-        // Header: 8-byte MAGIC + 32-byte engine_tag + 32-byte source_sha256 + 32-byte payload_sha256 + 8-byte len = 112 bytes.
+        let invalid = |reason: &str| StencilCacheFailure::Invalid {
+            reason: reason.to_owned(),
+            cleanup_error: remove_cache_file(&path),
+        };
+        // Header: magic, engine tag, source digest, payload digest, length.
         if bytes.len() < 112 || &bytes[0..8] != MAGIC {
-            let _ = fs::remove_file(&path);
-            return Err("invalid stencil cache magic or header".into());
+            return Err(invalid("header"));
         }
         if bytes[8..40] != self.engine_tag {
-            let _ = fs::remove_file(&path);
-            return Err("stencil cache engine mismatch".into());
+            return Err(invalid("engine"));
         }
-        let expected_src = Self::source_hash(source);
-        if bytes[40..72] != expected_src {
-            let _ = fs::remove_file(&path);
-            return Err("stencil cache source digest mismatch".into());
+        if bytes[40..72] != Self::source_hash(source) {
+            return Err(invalid("source"));
         }
-        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap());
+        let len = bytes[104..112]
+            .try_into()
+            .expect("verified fixed-size header");
+        let payload_len = u64::from_le_bytes(len);
         if payload_len == 0 || payload_len != (bytes.len() - 112) as u64 {
-            let _ = fs::remove_file(&path);
-            return Err("truncated or malformed stencil payload".into());
+            return Err(invalid("length"));
         }
         let payload = &bytes[112..];
         let actual_payload_sha: [u8; 32] = Sha256::digest(payload).into();
         if actual_payload_sha != bytes[72..104] {
-            let _ = fs::remove_file(&path);
-            return Err("stencil payload checksum mismatch".into());
+            return Err(invalid("checksum"));
         }
         Ok(Some(payload.to_vec()))
-    }
-
-    pub(crate) fn invalidate(&self, name: &str) {
-        let _ = fs::remove_file(self.path_for(name));
     }
 
     pub(crate) fn write_atomic(
@@ -488,13 +535,17 @@ impl StencilCache {
         name: &str,
         source: &str,
         payload: &[u8],
-    ) -> Result<(), String> {
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+    ) -> Result<(), StencilCacheFailure> {
+        let write_error = |error| StencilCacheFailure::Write {
+            kind: io_kind(error),
+            cleanup_error: None,
+        };
+        fs::create_dir_all(&self.dir).map_err(write_error)?;
         let path = self.path_for(name);
         let pid = std::process::id();
         let seq = WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_path = self.dir.join(format!(".stencil-{pid}-{seq}.tmp"));
-        let mut tmp = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        let mut tmp = fs::File::create_new(&tmp_path).map_err(write_error)?;
         let source_sha = Self::source_hash(source);
         let payload_sha: [u8; 32] = Sha256::digest(payload).into();
         let write_res = (|| -> std::io::Result<()> {
@@ -507,15 +558,12 @@ impl StencilCache {
             tmp.flush()
         })();
         drop(tmp);
-        if let Err(err) = write_res {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err.to_string());
-        }
-        if let Err(err) = fs::rename(&tmp_path, &path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err.to_string());
-        }
-        Ok(())
+        write_res
+            .and_then(|()| fs::rename(&tmp_path, &path))
+            .map_err(|error| StencilCacheFailure::Write {
+                kind: io_kind(error),
+                cleanup_error: remove_cache_file(&tmp_path),
+            })
     }
 }
 
@@ -533,28 +581,20 @@ pub(super) fn load_or_compile_and_execute(
     before_execute: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let mut ready = Some(before_execute);
-    let mut try_execute = |cx: &mut JSContext, bytes: &[u8], sample: &mut StencilCacheStats| {
-        let decode_start = Instant::now();
+    let mut try_execute = |cx: &mut JSContext, stencil: Stencil, sample: &mut StencilCacheStats| {
+        let instantiate_start = Instant::now();
         let mut executing = None;
-        let result = instantiate_and_execute_stencil(
-            cx,
-            global,
-            name,
-            bytes,
-            out.reborrow(),
-            error_fn,
-            || {
-                sample.last_decode_us += decode_start.elapsed().as_micros() as u64;
-                let start = ready.take().ok_or("application already started")?;
-                start()?;
-                executing = Some(Instant::now());
-                Ok(())
-            },
-        );
+        let result = execute_stencil(cx, global, name, stencil, out.reborrow(), error_fn, || {
+            sample.last_decode_us += instantiate_start.elapsed().as_micros() as u64;
+            let start = ready.take().ok_or("application already started")?;
+            start()?;
+            executing = Some(Instant::now());
+            Ok(())
+        });
         if let Some(t) = executing {
             sample.last_eval_us = t.elapsed().as_micros() as u64;
         } else if ready.is_some() {
-            sample.last_decode_us += decode_start.elapsed().as_micros() as u64;
+            sample.last_decode_us += instantiate_start.elapsed().as_micros() as u64;
         }
         (result, ready.is_none())
     };
@@ -564,34 +604,58 @@ pub(super) fn load_or_compile_and_execute(
         sample.last_cache_read_us = t0.elapsed().as_micros() as u64;
         match verified {
             Ok(Some(cached)) => {
-                let (result, started) = try_execute(cx, &cached, sample);
-                if started {
-                    // An error thrown by the application (even one containing
-                    // "malformed" or "decode stencil") must never retry JS.
-                    sample.hits = 1;
-                    sample.cache_bytes = cached.len();
-                    return result;
+                let decode_start = Instant::now();
+                sample.last_decodes += 1;
+                let decoded = decode_stencil(cx, &cached, error_fn);
+                sample.last_decode_us = decode_start.elapsed().as_micros() as u64;
+                if let Ok(stencil) = decoded {
+                    let (result, started) = try_execute(cx, stencil, sample);
+                    if started {
+                        // An application exception must never retry JS.
+                        sample.hits = 1;
+                        sample.cache_bytes = cached.len();
+                        return result;
+                    }
+                    sample
+                        .last_cache_failures
+                        .push(StencilCacheFailure::Instantiate);
+                } else {
+                    sample.last_cache_failures.push(StencilCacheFailure::Decode);
                 }
-                cache.invalidate(name);
+                if let Some(kind) = remove_cache_file(&cache.path_for(name)) {
+                    sample
+                        .last_cache_failures
+                        .push(StencilCacheFailure::Invalidate(kind));
+                }
                 sample.invalidations = 1;
             }
             Ok(None) => {}
-            Err(_) => sample.invalidations = 1,
+            Err(failure) => {
+                if matches!(failure, StencilCacheFailure::Invalid { .. }) {
+                    sample.invalidations = 1;
+                }
+                sample.last_cache_failures.push(failure);
+            }
         }
         sample.misses = 1;
     }
     let t0 = Instant::now();
-    let compiled = compile_to_stencil_bytes(cx, name, source, error_fn);
+    // Keep the freshly compiled stencil on its owning thread. Only the
+    // persistent cache needs the encoded form.
+    let compiled = compile_and_encode(cx, name, source, error_fn);
     sample.last_compile_us = t0.elapsed().as_micros() as u64;
-    let encoded = compiled?;
+    let (stencil, encoded) = compiled?;
     sample.compiles = 1;
-    sample.cache_bytes = encoded.len();
+    sample.cache_bytes = encoded.as_slice().len();
     if let Some(cache) = cache {
         let t1 = Instant::now();
-        let _ = cache.write_atomic(name, source, &encoded);
+        if let Err(failure) = cache.write_atomic(name, source, encoded.as_slice()) {
+            sample.last_cache_failures.push(failure);
+        }
         sample.last_cache_write_us = t1.elapsed().as_micros() as u64;
     }
-    try_execute(cx, &encoded, sample).0
+    drop(encoded);
+    try_execute(cx, stencil, sample).0
 }
 
 pub(crate) fn dir_opt(root: &Path) -> PathBuf {

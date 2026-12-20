@@ -52,7 +52,7 @@ use sha2::{Digest, Sha256};
 #[cfg(not(target_os = "wasi"))]
 mod stencil;
 #[cfg(not(target_os = "wasi"))]
-pub use stencil::StencilCacheStats;
+pub use stencil::{StencilCacheFailure, StencilCacheStats};
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 mod debug;
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
