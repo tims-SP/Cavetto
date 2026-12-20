@@ -46,7 +46,11 @@ url.URL.createObjectURL = blob => {
   objectURLs.set(id,blob);
   return id;
 };
-url.URL.revokeObjectURL = id => {objectURLs.delete(String(id));};
+url.URL.revokeObjectURL = function(id) {
+  if (!arguments.length) throw Object.assign(new TypeError('The "url" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+  objectURLs.delete(String(id));
+};
+require("./legacy-url.ts").installLegacyUrl(require("url"),require("./querystring.cjs"));
 buffer.resolveObjectURL = id => {
   const blob=objectURLs.get(id);
   return blob?.slice(0,blob.size,blob.type);
