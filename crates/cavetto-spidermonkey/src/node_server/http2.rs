@@ -5,7 +5,7 @@ use futures_util::{stream::FuturesUnordered, StreamExt};
 use h2::{Reason, RecvStream, SendStream};
 use std::future::poll_fn;
 
-struct Upload(RecvStream);
+struct Upload(RecvStream,crate::node_hpack::Marks);
 
 impl Body for Upload {
     type Data = Bytes;
@@ -27,7 +27,13 @@ impl Body for Upload {
             Some(Err(e)) => Poll::Ready(Some(Err(e))),
             None => {
                 let trailers = std::task::ready!(self.0.poll_trailers(cx))?;
-                Poll::Ready(trailers.map(|fields| Ok(Frame::trailers(fields))))
+                Poll::Ready(trailers.map(|mut fields| {
+                    let names=self.1.take(self.0.stream_id().as_u32(),crate::node_hpack::Kind::Trailers,&fields);
+                    for (name,value) in fields.iter_mut(){
+                        if names.iter().any(|n| n==name.as_str()){value.set_sensitive(true);}
+                    }
+                    Ok(Frame::trailers(fields))
+                }))
             }
         }
     }
@@ -97,6 +103,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 ) {
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
+    let (stream,marks) = crate::node_hpack::observe(stream,true);
     let mut builder = h2::server::Builder::new();
     builder
         .max_concurrent_streams(32)
@@ -133,14 +140,19 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 let events=events.clone();
                 let metrics=metrics.clone();
                 let weak=lease.clone();
+                let ended=marks.ended(reply.stream_id().as_u32(),crate::node_hpack::Kind::Request).unwrap_or_else(||req.body().is_end_stream());
+                let order=marks.order(reply.stream_id().as_u32(),crate::node_hpack::Kind::Request);
+                let marks=marks.clone();
+                let sensitive=marks.take(reply.stream_id().as_u32(),crate::node_hpack::Kind::Request,req.headers());
                 tasks.push(async move {
                     let reply=Arc::new(Parent{
                         id:reply.stream_id().as_u32(),
                         uri:req.uri().clone(),
+                        sensitive, order, ended, marks,
                         sender:Mutex::new(reply)
                     });
                     let reset=Arc::new(AtomicU64::new(0));
-                    let response=service(req.map(Upload),Some(reply.clone()),Some(reset.clone()),None,Arc::new(()),
+                    let response=service(req.map(|body|Upload(body,reply.marks.clone())),Some(reply.clone()),Some(reset.clone()),None,Arc::new(()),
                         None,None,None,connection,server,local,peer,encrypted,grant,events,metrics,weak).await;
                     if let Some(code)=reason(&reset) {
                         reply.sender.lock().unwrap_or_else(|e|e.into_inner()).send_reset(code);
@@ -164,6 +176,10 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 // Only synchronous calls on the sender are made under the lock.
 pub(super) struct Parent {
     pub(super) id: u32,
+    pub(super) sensitive: Vec<String>,
+    pub(super) order: Vec<String>,
+    pub(super) ended: bool,
+    pub(super) marks:crate::node_hpack::Marks,
     uri: hyper::Uri,
     pub(super) sender: Mutex<h2::server::SendResponse<Bytes>>,
 }

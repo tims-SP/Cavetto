@@ -15,7 +15,19 @@ const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf
 const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
+const headerListeners=new Set([
+  "http2-trailers", "http2-no-wanttrailers-listener", "http2-endafterheaders",
+  "http2-sent-headers", "http2-multiheaders-raw", "http2-multiheaders",
+  "http2-raw-headers-defaults", "http2-raw-headers", "http2-info-headers",
+  "http2-misused-pseudoheaders", "http2-single-headers-validation",
+  "http2-single-headers-validation-disabled",
+]);
 const cases = selection.length ? selection : [
+  "http2-trailers", "http2-no-wanttrailers-listener", "http2-endafterheaders",
+  "http2-sensitive-headers", "http2-sent-headers", "http2-multiheaders-raw", "http2-multiheaders",
+  "http2-raw-headers-defaults", "http2-raw-headers", "http2-info-headers",
+  "http2-misused-pseudoheaders", "http2-single-headers-validation",
+  "http2-single-headers-validation-disabled",
   "http-agent-keepalive", "http-agent-keepalive-delay",
   "http-header-value-relaxed", "http-outgoing-renderHeaders",
   "http-raw-headers", "http-set-trailers",
@@ -316,7 +328,7 @@ try {
           test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

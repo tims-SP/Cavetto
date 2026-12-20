@@ -2,6 +2,7 @@
 // HTTP framing, connection lifecycle, quotas, and revocation.
 const {EventEmitter}=require('events'),{Buffer}=require('buffer'),b=require('./bridge.cjs');
 const fail=(code,message)=>Object.assign(Error(message),{code});
+const {markPairs}=require('./http2-headers.ts');
 const {validationFlags}=require('./http-validation.ts');
 const checkingInterval=Symbol.for('cavetto.http.connectionsCheckingInterval');
 module.exports=function install(http){
@@ -133,7 +134,7 @@ module.exports=function install(http){
     }
    }
    if(this._id!==undefined){
-    b.rpc('http_information',this._id,code,pairs);
+    b.rpc('http_information',this._id,code,this.req.httpVersion==='2.0'?markPairs(fields,pairs):pairs);
     if(callback)process.nextTick(callback);
    }else{
     const lines=pairs.map(([key,value])=>key+': '+value+'\r\n').join('');
@@ -190,7 +191,7 @@ module.exports=function install(http){
      this._wireHead='HTTP/1.1 '+status+' '+(this.statusMessage||STATUS_CODES[status]||'unknown')+'\r\n'
        +pairs.map(([k,v])=>k+': '+v+'\r\n').join('')+'\r\n';
     }
-    b.rpc('http_head',this._id,status,pairs,null,true);
+    b.rpc('http_head',this._id,status,this.req.httpVersion==='2.0'?markPairs(headers,pairs):pairs,null,true);
     this._pendingHead=true;
    }
    this.headersSent=true;return this

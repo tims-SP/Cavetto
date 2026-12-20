@@ -49,7 +49,11 @@ function pump(){
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}
  if(kind==='http_disconnected'){servers.get(id)?._disconnected(value);continue}
  if(kind==='http_request'){const server=servers.get(value.server);if(server)server._request(id,value);else rpc('http_abort',id);continue}
- if(kind==='http_trailers'){responses.get(id)?.req?._receiveTrailers(value);continue}
+ if(kind==='http_trailers'){
+   const req=responses.get(id)?.req;
+   if(req){req._receiveTrailers(value.raw);req._sensitiveTrailers=value.sensitive}
+   continue
+ }
  if(kind==='http_data'){
   const req=responses.get(id)?.req;
   if(!req||req.destroyed)continue;

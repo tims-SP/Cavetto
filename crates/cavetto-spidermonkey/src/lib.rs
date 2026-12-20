@@ -32,6 +32,8 @@ mod node_quantiles;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_io;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_hpack;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_server;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_tasks;

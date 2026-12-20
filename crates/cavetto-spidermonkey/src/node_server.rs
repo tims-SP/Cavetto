@@ -283,7 +283,7 @@ pub struct UpgradeTicket {
 }
 enum Event {
     Connection(u64, u64, Value, ConnectionControl),
-    Trailers(u64, Vec<String>),
+    Trailers(u64, Vec<String>, Vec<String>),
     ConnectionClosed(u64, u64),
     Request(u64, Value, RequestSlot),
     Data(u64, usize),
@@ -415,7 +415,8 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
                     if let Ok(fields) = frame.into_trailers() {
                         let raw = original.as_ref().and_then(|capture| capture.trailers(&fields))
                             .unwrap_or_else(|| flat_fields(&fields));
-                        events.send(Event::Trailers(id, raw)).map_err(|_| ())?;
+                        let sensitive=fields.iter().filter(|(_,v)|v.is_sensitive()).map(|(k,_)|k.to_string()).collect();
+                        events.send(Event::Trailers(id, raw, sensitive)).map_err(|_| ())?;
                     }
                 }
             }
@@ -564,7 +565,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let raw = original.as_mut().and_then(|request| request.headers.take())
         .unwrap_or_else(|| flat_fields(&parts.headers));
     let stream_id = h2_reply.as_ref().map(|r| r.id);
-    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
         let output = input.clone();
@@ -1280,6 +1281,8 @@ impl NodeServer {
             {
                 return Err("EINVAL: transfer encoding".into());
             }
+            let mut value = value;
+            if slot.reset.is_some() { crate::node_hpack::mark(&key, &mut value, pair[2]==true); }
             out.append(key, value);
         }
         if out.contains_key(hyper::header::CONTENT_LENGTH)
@@ -1348,6 +1351,10 @@ impl NodeServer {
         // Queue a validated header until flushHeaders, the first write, or end.
         // Hyper can then transmit headers and the first payload in the same poll.
         let flush = !defer || ticket.is_some() || rejection.is_some();
+        if let Some(parent) = &slot.h2 {
+            let order=pairs.iter().filter_map(|pair|pair[0].as_str().map(str::to_ascii_lowercase)).collect::<Vec<_>>();
+            parent.marks.send(parent.id,&order,&out,false);
+        }
         slot.pending_head = Some(ReplyHead { names, status, headers: out, rejection });
         if flush {
             self.flush_head(id)?;
@@ -1424,7 +1431,11 @@ impl NodeServer {
             let value = text.chars().map(|c| u8::try_from(c as u32))
                 .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: invalid field")?;
             let checked = hyper::header::HeaderValue::from_bytes(&value).map_err(|_| "EINVAL: invalid field")?;
-            if slot.reset.is_some() { headers.append(field, checked); }
+            if slot.reset.is_some() {
+                let mut checked = checked;
+                crate::node_hpack::mark(&field, &mut checked, pair[2]==true);
+                headers.append(field, checked);
+            }
             bytes.extend_from_slice(name.as_bytes());
             bytes.extend_from_slice(b": ");
             bytes.extend_from_slice(&value);
@@ -1480,6 +1491,8 @@ impl NodeServer {
                             raw.extend_from_slice(b"\r\n");
                         }
                     } else {
+                        let mut val=val;
+                        if r.reset.is_some() { crate::node_hpack::mark(&key, &mut val, pair[2]==true); }
                         output.append(key, val);
                     }
                 }
@@ -1544,9 +1557,9 @@ impl NodeServer {
                         out.push(json!(["listener_closed", server, null]));
                     }
                 }
-                Event::Trailers(id, values) => {
+                Event::Trailers(id, values, sensitive) => {
                     if self.requests.get(&id).is_some_and(RequestSlot::valid) {
-                        out.push(json!(["http_trailers", id, values]));
+                        out.push(json!(["http_trailers", id, {"raw":values,"sensitive":sensitive}]));
                     }
                 }
                 Event::Request(id, meta, slot) => {
