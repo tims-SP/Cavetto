@@ -2,7 +2,7 @@ import vm from "node:vm";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
-  setListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
+  setListener,swapListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
   emitMotion,emitSharedTransition} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
@@ -35,6 +35,45 @@ try{dispatchEvent("probe");}catch(_){missingFailed=true;}
 if(!missingFailed)throw Error("Detached target dispatch should throw");
 const extra=flush();
 if(!extra.some(x=>x[0]==="remove"&&x[1]===root.id&&x[2]===n.id))throw Error("Remove op missing");
+
+// Registration owns the Set, not the callback object. A frozen function may
+// also be registered on another control without sharing subscription state.
+{
+  const button = makeNode("element", "button");
+  setAttr(button, "id", "context");
+  attach(root, button);
+  flush();
+  const events = [];
+  const initial = Object.freeze(() => events.push("first"));
+  const next = Object.preventExtensions(() => events.push("next"));
+  const shared = new Proxy(() => events.push("shared"), {
+    set() { throw Error("Listener registration mutated a callback"); },
+    defineProperty() { throw Error("Listener registration decorated a callback"); },
+  });
+  const action = { publicId: "context", eventType: "contextmenu" };
+  for (const invalid of [null, {}, "click"]) {
+    assert.throws(() => setListener(button, "contextmenu", invalid), TypeError);
+  }
+  assert.deepEqual(flush(), []);
+  setListener(button, "contextmenu", initial);
+  setListener(button, "contextmenu", initial);
+  assert.deepEqual(flush(), [["event", button.id, "contextmenu", true]]);
+  assert(dispatchHostEvent(action));
+  swapListener(button, "contextmenu", initial, next);
+  assert.deepEqual(flush(), []);
+  assert(dispatchHostEvent(action));
+  swapListener(button, "contextmenu", next, shared);
+  setListener(a, "click", shared);
+  assert.deepEqual(flush(), [["event", a.id, "click", true]]);
+  setListener(a, "click", shared, false);
+  assert(dispatchHostEvent(action));
+  setListener(button, "contextmenu", shared, false);
+  assert.deepEqual(flush(), [["event", a.id, "click", false], ["event", button.id, "contextmenu", false]]);
+  assert.equal(dispatchHostEvent(action), false);
+  assert.deepEqual(events, ["first", "next", "shared"]);
+  detach(button);
+  flush();
+}
 
 // A native edit must be acknowledged only by the original, mounted input.
 for(const kind of ["input","textarea"]){

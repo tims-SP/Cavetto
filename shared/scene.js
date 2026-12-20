@@ -1,7 +1,7 @@
 // Spec: docs/specs/scene-and-host.md, docs/specs/devtools-and-ci-runbook.md (CON-SCENE-MUTATION, CON-BENCHMARK-MATRIX, CTR-HOST-CONTRACT-0.1, CTR-GCP-0.1)
 // Shared non-DOM scene graph. Each framework uses the same host protocol.
 // The mutations can be emitted to JSI without serializing JS callback closures.
-let nextId=1, listenerSeq=1, generation=1, ops=[], root=null;
+let nextId=1, generation=1, ops=[], root=null;
 const nodeMap=new Map();
 let detachedCandidates=[];
 let sceneToken={};
@@ -372,12 +372,12 @@ export function removeAttr(node,key){
   delete attrs[key];if(published(node))record(["attr",node.id,key,null]);
 }
 export function setListener(node,type,handler,enabled=true){
+  if(enabled&&typeof handler!=="function")throw TypeError("An event listener must be a function");
   const listeners=node.listeners||(node.listeners={});
   let set=listeners[type];
   if(!set){if(!enabled)return;set=listeners[type]=new Set();}
   const wasEnabled=set.size>0;
   if(enabled){
-    handler.__cavettoMeta={listenerId:listenerSeq++,generation};
     set.add(handler);
   }else{
     set.delete(handler);
@@ -390,7 +390,6 @@ export function swapListener(node,type,prevHandler,nextHandler){
     const set=node.listeners?.[type];
     if(set&&set.has(prevHandler)){
       set.delete(prevHandler);
-      nextHandler.__cavettoMeta={listenerId:listenerSeq++,generation};
       set.add(nextHandler);
       return;
     }

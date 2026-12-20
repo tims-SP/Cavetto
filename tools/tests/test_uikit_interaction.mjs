@@ -33,7 +33,7 @@ for (const options of [{}, { disabled: true }, { loading: true }, { onContextMen
   const actions = [];
   const view = render("Button", {
     id: "actions", label: "Menu", onClick: () => actions.push("click"),
-    onContextMenu: ev => actions.push([ev.type, ev.point, ev.target.attrs.id]), ...options,
+    onContextMenu: Object.freeze(ev => actions.push([ev.type, ev.point, ev.target.attrs.id])), ...options,
   });
   const enabled = !Object.keys(options).length;
   assert.equal(view.dispatch("actions", "contextmenu", { point: [25, 14] }), enabled);
