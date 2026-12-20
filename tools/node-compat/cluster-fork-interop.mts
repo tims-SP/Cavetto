@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 
@@ -133,6 +133,68 @@ if(cluster.isWorker){
   }
 }
 `;
+const nested=report+String.raw`
+const cluster=process.getBuiltinModule('cluster');
+const {spawn}=process.getBuiltinModule('child_process');
+const role=process.argv[2];
+
+if(!role){
+  const child=spawn(process.execPath,[process.argv[1],"primary"],{detached:true,stdio:["ignore","ignore","ignore","ipc"]});
+  let summary=null;
+  child.on("message",(m)=>{summary=m;});
+  child.on("exit",(code)=>{
+    const ok=code===0 && child.pid!==process.pid && summary&&summary.phase==="done"&&summary.status==="ok"&&summary.code===0&&summary.differentPids===true&&summary.workerMark==="marked"&&summary.disconnected===true;
+    emit({status:ok?"PASS":"FAIL",phase:summary?summary.phase:"none",workerMark:summary?summary.workerMark:null,disconnected:summary?summary.disconnected:false,differentPids:summary?summary.differentPids:false,code:summary?summary.code:code});
+  });
+}else if(cluster.isPrimary){
+  const primaryPid=process.pid;
+  const worker=cluster.fork();
+  let workerMark=null,disconnected=false,phase="init";
+  worker.on("message",(m)=>{
+    if(m&&m.type==="pong"){
+      workerMark=m.mark;phase="pong";
+      worker.disconnect();
+    }
+  });
+  cluster.on("disconnect",()=>{disconnected=true;});
+  cluster.on("exit",(w,code)=>{
+    phase="done";
+    process.send({phase,status:"ok",code,workerMark,disconnected,differentPids:worker.process.pid!==primaryPid});
+  });
+  worker.send({type:"ping"});
+}else{
+  process.on("message",(m)=>{
+    if(m&&m.type==="ping")process.send({type:"pong",mark:"marked"});
+  });
+}
+`;
+const deniedPrimary=report+String.raw`
+const {spawn}=process.getBuiltinModule("child_process");
+let sync=true;
+const child=spawn(process.execPath,[process.argv[1],"wrong"],{detached:true,stdio:["ignore","ignore","ignore","ipc"]});
+child.on("spawn",()=>{throw Error("unexpected grant")});
+child.on("error",error=>emit({status:"PASS",code:error.code,async:!sync}));
+sync=false;
+`;
+const stopGroup=report+String.raw`
+const cluster=process.getBuiltinModule("cluster");
+if(cluster.isWorker){
+  process.send({worker:process.pid});
+  setInterval(()=>{},1000);
+}else if(process.argv[2]){
+  const worker=cluster.fork();
+  worker.on("message",msg=>process.send(msg));
+}else{
+  const child=process.getBuiltinModule("child_process").spawn(
+    process.execPath,[process.argv[1],"primary"],{detached:true,stdio:["ignore","ignore","ignore","ipc"]});
+  let worker;
+  child.on("message",msg=>{
+    worker=msg.worker;
+    if(!child.kill("SIGKILL"))throw Error("group signal failed");
+  });
+  child.on("exit",(code,signal)=>emit({status:"PASS",code,signal,worker,primary:child.pid}));
+}
+`;
 const denied=report+String.raw`
 const cluster=process.getBuiltinModule("cluster");
 if(!cluster.isPrimary) throw Error("unauthorized launch");
@@ -142,9 +204,10 @@ worker.on("online",()=>{throw Error("unauthorized online")});
 worker.on("error",error=>emit({status:"PASS",code:error.code,async:!sync,removed:!cluster.workers[worker.id]}));
 sync=false;
 `;
-function run(cmd:string,args:string[],cwd:string,grant=true) {
+function run(cmd:string,args:string[],cwd:string,grant=true,supervisor=false) {
   const r=spawnSync(cmd,args,{cwd,encoding:"utf8",timeout:15000,
-    env:{...process.env,NODE_OPTIONS:"",BENCH_DENY:"1",BENCH_CLUSTER:grant?"1":"0",BENCH_NODE_ENTRY_ARGV:JSON.stringify(["/app/entry.cjs"])}});
+    env:{...process.env,NODE_OPTIONS:"",BENCH_DENY:"1",BENCH_CLUSTER:grant?"1":"0",BENCH_CLUSTER_PRIMARY:supervisor?"1":"0",
+      BENCH_NODE_ENTRY_ARGV:JSON.stringify(supervisor?["/app/entry.cjs","primary"]:["/app/entry.cjs"])}});
   const line=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
   assert.ok(r.status===0 && line,r.error?.message??(r.stdout+r.stderr).slice(0,1200));
   return JSON.parse(line);
@@ -178,7 +241,32 @@ try{
     id,mark:"worker-"+id,nested:{to:[id]},callbackAsync:true,same:true,sendResults:["ERR_MISSING_ARGS","ERR_INVALID_ARG_TYPE"]
   }))});
   assert.deepEqual(run(resolve(executable),hostArgs,dir),both);
+  writeFileSync(probe,nested);
+  const nestedRef=run(process.execPath,[probe],dir);
+  assert.deepEqual(nestedRef,{status:"PASS",phase:"done",workerMark:"marked",disconnected:true,differentPids:true,code:0});
+  assert.deepEqual(run(resolve(executable),hostArgs,dir,false,true),nestedRef);
+  writeFileSync(probe,deniedPrimary);
+  for(const supervisor of [false,true]){
+    assert.deepEqual(run(resolve(executable),hostArgs,dir,false,supervisor),{status:"PASS",code:"EACCES",async:true});
+  }
+  writeFileSync(probe,stopGroup);
+  const stopped=run(resolve(executable),hostArgs,dir,false,true);
+  assert.equal(stopped.signal,"SIGKILL");
+  assert.equal(stopped.code,null);
+  assert.ok(Number.isInteger(stopped.worker) && stopped.worker>0 && stopped.worker!==stopped.primary);
+  // A container init may defer reaping a dead grandchild.
+  for(let i=0;;i++){
+    try{
+      const status=readFileSync("/proc/"+stopped.worker+"/status","utf8");
+      if(/^State:\s+[ZX]/m.test(status))break;
+    }catch(error){
+      if((error as NodeJS.ErrnoException).code==="ENOENT")break;
+      throw error;
+    }
+    assert.ok(i<100,"nested process survived group termination");
+    await new Promise(done=>setTimeout(done,10));
+  }
   writeFileSync(probe,denied);
   assert.deepEqual(run(resolve(executable),hostArgs,dir,false),{status:"PASS",code:"EACCES",async:true,removed:true});
-  console.log(JSON.stringify({status:"PASS",distinctPids:both.pids,denied:true,ordering:actual.ordering,workerId:actual.reply.workerId}));
+  console.log(JSON.stringify({status:"PASS",group:stopped.signal,nested:nestedRef.status,distinctPids:both.pids,denied:true,ordering:actual.ordering,workerId:actual.reply.workerId}));
 }finally{rmSync(dir,{recursive:true,force:true})}
