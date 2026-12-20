@@ -5700,7 +5700,8 @@
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance",
-        "tools/e2e/uikit_viewport.py"
+        "tools/e2e/uikit_viewport.py",
+        "tools/e2e/run-project-context.py"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_81_SOLID_OK & DEMO_CONFORMANCE_OK:solid)",
@@ -7525,7 +7526,8 @@
         "tools/e2e/manager_x11.py",
         "tools/e2e/run-linux-manager.py",
         "tools/e2e/run-linux-shell-apps.py",
-        "tools/e2e/run-linux-connections.py"
+        "tools/e2e/run-linux-connections.py",
+        "tools/e2e/run-linux-workspace.py"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
@@ -7831,7 +7833,9 @@
         "tools/tests/test_ecosystem.py",
         "tools/e2e/manager_title.py",
         "tools/e2e/run-linux-desktop.py",
-        "tools/tests/test_linux_desktop_packages.py"
+        "tools/tests/test_linux_desktop_packages.py",
+        "crates/cavetto-registry-client/src/tests.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto/manager/registry/tests.rs"
       ],
       "evidence": [
         "docs/evidence/rune-linux-2026-12-19.md",
@@ -17072,10 +17076,11 @@
           "599ca3c · 320×568 实际 Find 过滤、Tab、Enter 进入 Reader、Esc 和空结果返回。834ff65 核对运行提示与关闭，主窗口仍有留空和过小导航目标。",
           "0c2c932、ec20504 · docs/evidence/rune-linux-2026-12-19/workspace/ 1.5 倍 X11 五页、搜索键盘、浅色重启和窄窗双槽。Chromium 320×568 搜索和三轮工作台启动通过，非安装包。",
           "docs/evidence/rune-linux-2026-12-19/workspace/narrow-current、scaled-current、reading · 两档窗口和分屏滚动、设置入口、标题与真实保存。独立审查已核对。",
-          "0f4096a、b479b09 · 真实三进程工作区与九内嵌应用，核查授权、安装引导和导出总量。"
+          "0f4096a、b479b09 · 真实三进程工作区与九内嵌应用，核查授权、安装引导和导出总量。",
+          "e4e6084、ca1f5e2 · Web 普通工作台真实 OPFS 与 IndexedDB 各 3 次启动、58 次点击、24 帧，同源设置与恢复。"
         ],
         "limits": "PR 原型与单元测试均不能代替集成。",
-        "next": "完成 M1-FIND 并复查发布包中设置、授权撤销和文件读回。"
+        "next": "复查入口能否打开用户自己的订阅源，保留 v1 安装和既有用户文章。"
       },
       {
         "id": "M1-FIND",
@@ -17086,12 +17091,14 @@
         "platforms": "桌面、Web",
         "priority": "P1",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "通过统一事件桥转交查找意图，保留编辑器、输入法和模态层优先级。",
         "acceptance": "真实键盘打开、过滤、执行、取消、焦点恢复；无重复提交和后台误触。",
-        "evidence": [],
+        "evidence": [
+          "e6243e1 · docs/evidence/rune-linux-2026-12-19/workspace/shortcut/。320×568 真实 Ctrl+K 查找、过滤、重复按键、Esc、焦点返回及进入设置。授权确认期间快捷键不触发操作。c1015c2 修正测试中缺少真实按键后的绘制回合。"
+        ],
         "limits": "命令注入不能代替窗口键盘输入。",
-        "next": "验证 Ctrl/Cmd+K 和真实可见目标。"
+        "next": "复测升级和输入法候选窗口、其他桌面平台。"
       },
       {
         "id": "M1-UI-TEXT",
@@ -17151,10 +17158,11 @@
           "0236ffd 归集组件规范，e72d59a、531520c 覆盖 Rune 弹层边缘避让、父容器裁剪和焦点。仅离屏。",
           "c115882、3bb0886。L4 30 项及 L6 22 项库测试通过，真实输入回归见 M1-EVENTS。",
           "cd52a8d · Slider 由 Rune 轨道驱动。独立 Rust 投影、拖动与取消通过，原生真实窗口验证中。",
-          "c99ec208 的 Chromium 阅读偏好经过禁用项跳过、滑轨分数、拖动取消、提交和回切。窄窗按真实尺寸 320×480 复核。"
+          "c99ec208 的 Chromium 阅读偏好经过禁用项跳过、滑轨分数、拖动取消、提交和回切。窄窗按真实尺寸 320×480 复核。",
+          "d3b2128 · docs/evidence/rune-linux-2026-12-19/anchors/observed.json，同一调试包 33ebca56，Linux 与 Chromium 各 58 个 CLI 输入、12 次窗口操作及 10 组浮层。"
         ],
         "limits": "触控真机另验。",
-        "next": "验证新版控件在 Linux 与 Web 的输入、取消及挂载恢复。"
+        "next": "在新版本中核对真实删除/恢复、触摸、输入法和键盘路径。"
       },
       {
         "id": "M1-CONTEXT",
@@ -17165,14 +17173,15 @@
         "platforms": "六端",
         "priority": "P1",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "按手势所有权分发，保护编辑器并取消跨代次失效事件。",
         "acceptance": "右键、菜单键、Shift+F10、长按及取消，常规点击不重复。双端核验真实交互。",
         "evidence": [
-          "初次 3 个独立用例仅 1 个通过，待集成。"
+          "初次 3 个独立用例仅 1 个通过，待集成。",
+          "730c112、d2c8a3c · docs/evidence/rune-linux-2026-12-19/context/context.json。两个版本 SDK 独立创建，正式示例构建与双端调试分开核对，真实右键、取消、菜单键、Shift+F10、Esc、显式按钮和恢复焦点。"
         ],
         "limits": "触控与键盘平台差异需分别验证。",
-        "next": "接通公开组件回调，复测原生和 Web。"
+        "next": "补设备长按、辅助技术和正式安装环境。"
       },
       {
         "id": "M1-EVENTS",
@@ -17316,10 +17325,11 @@
         "requirement": "在共享绘制边界按实际可见性回收，保留总量、字节和像素上限。",
         "acceptance": "滚动跨越 128 个驻留项后持续显示，坏源、快速来回、来源替换和多视图下保持预算。",
         "evidence": [
-          "L4 images.rs 仅对 Scene 移除或换源回收，已滚走的节点可能继续耗尽全部名额。"
+          "L4 images.rs 仅对 Scene 移除或换源回收，已滚走的节点可能继续耗尽全部名额。",
+          "c92faa3 独立实测，第 129 行退化为占位灰色，首个虚拟图截图全白。离屏元素在 Rune 的 el.visible 里仍可非空，需按客户区求交。"
         ],
         "limits": "须复验真实窗口和浏览器，区分单帧过载和历史占用。",
-        "next": "建立失败回归，对照 Rune 的图像资源生命周期。"
+        "next": "在相同 SDK 项目上比较修复前后实际滚动和图像内容，回归露出与命中。"
       },
       {
         "id": "M1-RUNE-MOTION-RFC",
@@ -17445,14 +17455,15 @@
         "platforms": "Linux",
         "priority": "P0",
         "dependencies": [],
-        "status": "待验证",
+        "status": "部分完成",
         "requirement": "识别自身暂存，保护非托管数据，校验真实入口和当前版本。",
         "acceptance": "首次安装及升级中杀进程，重试、回退、卸载和重装成功。新旧入口错配可诊断，不能删除用户目录。",
         "evidence": [
-          "旧版在复制中 SIGKILL 后遗留 .stage-*，卸载再装被拒；丢失菜单后 --status 错报可用。初版修复通过两个调试实包的中断、回退和独立用户重装。"
+          "旧版在复制中 SIGKILL 后遗留 .stage-*，卸载再装被拒；丢失菜单后 --status 错报可用。初版修复通过两个调试实包的中断、回退和独立用户重装。",
+          "bb1c94f、1b95b88 · docs/evidence/rune-linux-2026-12-19/portable-upgrade/summary.json。复制 2949120/167775472 字节时中断升级。实测三个 GIO 启动、九帧、八个验收点，含入口修复、陌生路径保护和回退读回。"
         ],
-        "limits": "最终空目录保护及发布包仍需实窗复验。",
-        "next": "复测 GIO 启动、截断副本、复制中断与陌生目录保护，再核对 Release。"
+        "limits": "已验证两份剥离符号的调试版本，正式 Release 另验。",
+        "next": "联同正式安装包及新权限分支复测。"
       },
       {
         "id": "M1-INPUT",
@@ -17514,10 +17525,11 @@
         "evidence": [
           "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。",
           "12-20 00:02–00:11 UTC · 5e3640f9 四种无效连接退出 1，无 panic。Cage 内嵌 Wayland 中 Reader→Board→Files 保存 193 字节；断开后重启核验文件摘要及收藏。docs/evidence/rune-linux-2026-12-19/wayland/。",
-          "ce2afa1 · docs/evidence/rune-linux-2026-12-19/wayland-native/。实际 Sway 会话中保存 193 字节，正常关闭 0、服务中断 1、重启读回退出 0。37 项测试通过。"
+          "ce2afa1 · docs/evidence/rune-linux-2026-12-19/wayland-native/。实际 Sway 会话中保存 193 字节，正常关闭 0、服务中断 1、重启读回退出 0。37 项测试通过。",
+          "22d0c3a · docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json。修复只传 WAYLAND_SOCKET 时的错误拒绝。五次真实 Wayland 进程 0/1/0/0/0，13 张画面；缺失、空、三个不可用组合均退出 1，--check 仍可无显示运行。"
         ],
-        "limits": "Sway 嵌套 Xvfb，客户端仅 Wayland。独立合成器硬件仍待验。",
-        "next": "实测有效 X11 与失效 Wayland 并存及相反组合，复查安装包。"
+        "limits": "调试版，嵌套 Sway 和 Xvfb，不含物理呈现。",
+        "next": "在冻结 Release 的安装入口复测 X11 失效、Wayland 失效、预连接和中断后恢复。"
       },
       {
         "id": "M1-STARTUP",
@@ -17939,10 +17951,11 @@
           "4428865 · 仓库外空目录 npm 安装压缩包，创建 org.example.notes，生成 debug 和 release，实际 Linux 窗口点击，调试和重载。",
           "SDK 658b52dadd50 在独立 X11 工程中验证输入与保存，重载后调试回到 src/main.tsx。",
           "docs/evidence/rune-linux-2026-12-19/calendar/calendar.json · 220929c，真实新工程在两端定位到相同源码，覆盖禁选、跨年、Esc、键盘与实绘图表。",
-          "11903d5、e966fc7 · SDK 7deac5f2，双端调试、剪贴板、键盘及标题消失后查询回收。"
+          "11903d5、e966fc7 · SDK 7deac5f2，双端调试、剪贴板、键盘及标题消失后查询回收。",
+          "deb243d、b823c56、d2c8a3c · 移除写入冻结回调的私有元数据，校验脚手架和实际指南项目各自的发行构建、调试与源码归属。"
         ],
         "limits": "发布到外部 npm 未授权",
-        "next": "新工程接入上下文回调，验证冷缓存构建、更新和故障恢复。"
+        "next": "补 M3-PICKER、断网构建、签名安装与独立授权验收。"
       },
       {
         "id": "M3-TOOLS",
@@ -17984,6 +17997,24 @@
         "next": "对照安装身份，测双主体、更新、失败、撤权和恢复"
       },
       {
+        "id": "M3-PICKER",
+        "title": "第三方应用的单次只读文本选择",
+        "source": "Goal §§6 M3、M4、11 B/E/F",
+        "feature": "FTR-CAP-001",
+        "value": "第三方和内置 Reader 都可经公开方式让用户提供内容",
+        "platforms": "Linux、Web Preview，余端按能力声明",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "按声明、可信用户激活、主体与代次判断，选择过程异步且可取消，限制单个 UTF-8 文件及体积，只将内容返回请求者。",
+        "acceptance": "真实鼠标与键盘触发，回放、未声明、过期、二次使用和撤销拒绝。热重载和窗口关闭后无泄漏，错误与聚焦可恢复。",
+        "evidence": [
+          "当前签名应用能力声明只允许 storage.app 或空列表。"
+        ],
+        "limits": "需原生选择器和浏览器分别验证，禁止仅放行清单。",
+        "next": "核对 SDK、Host、权限网关及版本升级兼容。"
+      },
+      {
         "id": "M4-MEDIA",
         "title": "图片、图书、播放和字幕",
         "source": "Goal §6 M4,8 · #136 #167",
@@ -18021,6 +18052,24 @@
         "evidence": [],
         "limits": "固定组合和独立第三方流程需整合",
         "next": "验收全部操作和失败路径"
+      },
+      {
+        "id": "M4-SOURCE",
+        "title": "从桌面和预览直接选择本地订阅源",
+        "source": "PR #167 · Goal §§6 M4、11 A/E",
+        "feature": "FTR-ECO-003",
+        "value": "无需启动参数就能读取自己的 RSS 或 Atom 并保存文章",
+        "platforms": "Linux、Web Preview",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "共享现有解析器，用户主动单次选择，保留旧来源与引用。旧内置角色须显式升级并重新授权。",
+        "acceptance": "桌面图标或普通预览启动，选择本机源、阅读、收藏、导出、重启。无法解析、超量、取消或显式 --feed 不破坏上次成功的内容。",
+        "evidence": [
+          "旧版普通启动只能读欢迎文章，Add news 只增加同一 Reader 的入口。"
+        ],
+        "limits": "门户和浏览器选择器需分别实测，不能授予任意路径访问。",
+        "next": "验证授权迁移与持久化事务，打通双端。"
       },
       {
         "id": "M4-UX",
@@ -18167,6 +18216,24 @@
         "next": "补字体冷启动、无开发路径环境及发行包回归。"
       },
       {
+        "id": "M5-DISCOVER",
+        "title": "普通用户从受控目录发现、选择和安装应用",
+        "source": "Goal §§6 M5、11 C/F · 分发入口缺口",
+        "feature": "FTR-ECO-005",
+        "value": "无需命令行即可通过桌面完成受控下载和更新",
+        "platforms": "Linux 优先",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "待验证",
+        "requirement": "复用版本绑定、验签与原有确认页，单次用户确认连接、只读授权、禁用代理和重定向，不接受目录提供的下载地址或公钥。",
+        "acceptance": "手动选配置和独立公钥后发现、选版、下载、拒绝错误版本、取消、确认、启动、保存、更新、恢复和回退。记录中不泄露凭据。",
+        "evidence": [
+          "2587fe9、0aafd0b、ed331ea · 0120 联编后核对九个内嵌角色。8 个 CLI TCP、5 个共享客户端、30 个 Host 和 16 个桌面测试通过。"
+        ],
+        "limits": "仅本机回环，远程发布服务与生产凭据另计。",
+        "next": "真实 GTK、X11 和独立用户环境走完整流程，复查失败恢复与正式包。"
+      },
+      {
         "id": "M6-E2E",
         "title": "第三方完整业务闭环",
         "source": "Goal §6 M6,11 A–F · #58",
@@ -18199,7 +18266,10 @@
           "M1-CANVAS",
           "M1-CPU-BLUR",
           "M1-CJK",
-          "M1-SCROLL"
+          "M1-SCROLL",
+          "M5-DISCOVER",
+          "M3-PICKER",
+          "M4-SOURCE"
         ],
         "status": "部分完成",
         "requirement": "按公开文档从空项目开发到受控分发和使用",
@@ -18240,10 +18310,11 @@
         "requirement": "干净 Release、性能、日志、负载、异常、维护与文档",
         "acceptance": "实测首帧、交互、内存、CPU、压力、多应用和长期数据恢复；无 P0",
         "evidence": [
-          "首轮编译期间新增 same-file 依赖，旧依赖图在 cavetto-core 失败。已核实锁文件与直接依赖，按 --no-default-features --features bundled-desktop 重新构建。"
+          "首轮编译期间新增 same-file 依赖，旧依赖图在 cavetto-core 失败。已核实锁文件与直接依赖，按 --no-default-features --features bundled-desktop 重新构建。",
+          "1c37df1 · 拒绝 Debug、错误 feature、路径、手动调试断言和 opt-level=0。续期中断后冻结 0115 构建，e4e6084 加 22d0c3a 的套接字与验收脚本变更，npm ci 离线，预检 644 条模块记录。"
         ],
         "limits": "硬件呈现与多发行版需目标环境",
-        "next": "以固定版本重新打包，核对内嵌资源、便携及 Debian 安装、实窗、性能与版本恢复。"
+        "next": "复验 Linux 无源码环境、Cargo 正式 profile、桌面入口和两个安装形式。"
       },
       {
         "id": "M8-WINDOWS",
