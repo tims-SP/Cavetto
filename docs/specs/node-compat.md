@@ -130,9 +130,11 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 41 个。
 
-这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，27 个待核对成员中有的定义在实例上。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
+这份差异表保留混合模块的引擎相关名称。已找到的导出中，27 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
 [逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 19 个名称，12 项按引擎范围排除，余下 56 项包括 33 个顶层名称和 23 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+
+使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。原基线之外，`DiffieHellman` 和 `DiffieHellmanGroup` 各需核验 `computeSecret`、`generateKeys`、`getGenerator`、`getPrime`、`getPrivateKey`、`getPublicKey`，前者还需核验 `setPrivateKey` 和 `setPublicKey`。共 14 个依赖原型路径，连同原基线待办共有 70 条路径。两个原型的同名方法分别计数。
 
 - [目录对照](../../tools/node-compat/directory-interop.mts) 核对三种缓冲区大小、递归读取、符号链接、原始字节和关闭行为。Unix 下用 Buffer 访问非 UTF-8 文件名时，解码后仍执行相同的虚拟路径组件检查。打开时仍取受限快照，链接、监听和非 UTF-8 父目录尚需扩展核验。
 - `async_hooks.asyncWrapProviders` 提供固定版本的 68 个标识。枚举表不代表每种资源都已接入生命周期钩子。

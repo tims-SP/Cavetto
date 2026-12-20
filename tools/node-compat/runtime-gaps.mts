@@ -19,9 +19,16 @@ const source = `{
   const results = [];
   for (const [name, spec] of Object.entries(ref)) {
     const api=globalThis.__cavettoNodeModules[name];
+    const blockedPrototypeMembers=[];
     const missing=[], typeDifferences=[], missingPrototypeMembers=[], unreadable=[];
     for (const [key, field] of Object.entries(spec.exports)) {
-      if (!api || !Object.hasOwn(api,key)) {missing.push(key);continue}
+      if (!api || !Object.hasOwn(api,key)) {
+        missing.push(key);
+        for (const member of field.prototype_members || []) {
+          blockedPrototypeMembers.push({key,member});
+        }
+        continue;
+      }
       try {
         const exported=api[key];
         const kind=exported===null?'null':typeof exported;
@@ -33,7 +40,7 @@ const source = `{
         }
       } catch(error) {unreadable.push({key,error:String(error)})}
     }
-    results.push({name,registered:!!api,total:Object.keys(spec.exports).length,missing,typeDifferences,missingPrototypeMembers,unreadable});
+    results.push({name,registered:!!api,total:Object.keys(spec.exports).length,missing,typeDifferences,missingPrototypeMembers,blockedPrototypeMembers,unreadable});
   }
   cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',JSON.stringify({status:'PASS',results})],['insert',1,2,null]]));
 }`;
@@ -46,12 +53,13 @@ try {
   const output=run.stdout?.match(/^result=(\{.*\})$/m)?.[1];
   if(!output || run.status!==0)throw Error(run.error?.message||run.stderr||"No runtime report");
   const rows: {name:string;registered:boolean;total:number;missing:string[];typeDifferences:unknown[];
-    missingPrototypeMembers:string[];unreadable:unknown[]}[] = JSON.parse(output).results;
+    missingPrototypeMembers:string[];blockedPrototypeMembers:{key:string;member:string}[];unreadable:unknown[]}[] = JSON.parse(output).results;
   if(rows.length!==Object.keys(modules).length)throw Error("Incomplete scan");
   const counts={modules:rows.length,registered:rows.filter(r=>r.registered).length,
     topLevel:rows.reduce((n,r)=>n+r.total,0),missing:rows.reduce((n,r)=>n+r.missing.length,0),
     typeDifferences:rows.reduce((n,r)=>n+r.typeDifferences.length,0),
     missingPrototypeMembers:rows.reduce((n,r)=>n+r.missingPrototypeMembers.length,0),
+    blockedPrototypeMembers:rows.reduce((n,r)=>n+r.blockedPrototypeMembers.length,0),
     unreadable:rows.reduce((n,r)=>n+r.unreadable.length,0)};
   console.log(JSON.stringify({reference:ref.reference_node_version,excludedModules:engines,counts,rows},null,2));
 } finally {rmSync(temp,{recursive:true,force:true});}
