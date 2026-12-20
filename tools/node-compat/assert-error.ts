@@ -70,7 +70,7 @@ function formatMessage(actual: unknown, expected: unknown): string {
   return "Expected values to be strictly deep-equal:\n+ actual - expected\n\n" + lines.join("\n") + "\n";
 }
 
-function formatViews(a: ArrayBufferView,b: ArrayBufferView) {
+export function formatSequenceDiff(a: ArrayBufferView | unknown[],b: ArrayBufferView | unknown[]) {
   const left = render(a,new Set()).split("\n");
   const right = render(b,new Set()).split("\n");
   // A final element followed only on one side by an extra property
@@ -138,7 +138,7 @@ export function installErrorAssertions(equal: Equal): Equal {
         catch (error) {
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
               ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView || b instanceof DataView)) {
-            error.message = formatViews(a,b) ?? error.message;
+            error.message = formatSequenceDiff(a,b) ?? error.message;
           }
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
               error.message.startsWith("Expected values to be strictly deep-equal:\n") &&

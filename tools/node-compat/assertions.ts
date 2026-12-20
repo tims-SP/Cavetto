@@ -1,8 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {inspect} from "node:util";
+import {formatStringAssertion,installStringInspection} from "./assert-string.ts";
 import {installMatchValidation} from "./assert-match.ts";
 import {installStrictMessages} from "./assert-messages.ts";
-import {installErrorAssertions} from "./assert-error.ts";
+import {formatSequenceDiff,installErrorAssertions} from "./assert-error.ts";
 import {installAsyncAssertions} from "./assert-promises.ts";
 import {installFailureAssertions} from "./assert-failure.ts";
 import assert from "node:assert";
@@ -169,6 +170,7 @@ export function installAssertions(strictEqual: Compare) {
   for (const api of [assert,assert.strict]) Object.assign(api,{Assert,CallTracker,partialDeepStrictEqual});
   installStrictMessages();
   installMatchValidation();
+  installStringInspection();
   for (const [key,method] of Object.entries(assert)) {
     if (["strict","Assert","AssertionError","CallTracker"].includes(key) || typeof method !== "function") continue;
     Object.defineProperty(Assert.prototype,key,{writable:true,configurable:true,value:function(this: object,...args:unknown[]) {
@@ -177,11 +179,18 @@ export function installAssertions(strictEqual: Compare) {
         if (settings?.skipPrototype && args.length >= 2 && (key === "deepStrictEqual" || key === "notDeepStrictEqual")) {
           if (compare(args[0],args[1],false) === (key === "deepStrictEqual")) return;
           if (args[2] instanceof Error) throw args[2];
-          throw new assert.AssertionError({actual:args[0],expected:args[1],operator:key,...(typeof args[2] === "string" ? {message:args[2]} : {})});
+          const error = new assert.AssertionError({actual:args[0],expected:args[1],operator:key,...(typeof args[2] === "string" ? {message:args[2]} : {})});
+          if (key==="deepStrictEqual" && error.generatedMessage && Array.isArray(args[0]) && Array.isArray(args[1]))
+            error.message=formatSequenceDiff(args[0],args[1]) ?? error.message;
+          throw error;
         }
         return Reflect.apply(method,assert,args);
       } catch (error) {
-        if (error instanceof assert.AssertionError) Object.assign(error,{diff:settings?.diff ?? "simple"});
+        if (error instanceof assert.AssertionError && error!==args[2]) {
+          const diff=settings?.diff ?? "simple";
+          Object.assign(error,{diff});
+          formatStringAssertion(error,diff);
+        }
         throw error;
       }
     }});
