@@ -95,7 +95,7 @@ python3 tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev \
   --screenshots-dir target/reports/web/remount/screens --out target/reports/web/remount/report.json
 ```
 
-每轮用 CLI 切换 Motion 面板与动画宽度，用 X11 点击共享元素入口。确定性时钟推进 60 ms 并确认 Rune 实际绘制了一个代理后，切换到 Overlays，要求旧组、轨道、代理和节点归属全部释放。点击打开弹窗，交替按关闭按钮或 Esc。每轮核对旧按钮的两次请求都明确返回 `NODE_NOT_FOUND`，校验六个已绘制修订、三张原图和权限状态。三轮后在同一连接中执行 `app reload`，检查 `gen-2` 无旧会话和代理。
+每轮用 CLI 切换 [Motion](../../crates/cavetto-motion/src/domain.rs::PresentationProxy) 面板与动画宽度，用 X11 点击共享元素入口。确定性时钟推进 60 ms 并确认 Rune 实际绘制了一个代理后，切换到 Overlays，要求旧组、轨道、代理和节点归属全部释放。点击打开弹窗，交替按关闭按钮或 Esc。每轮核对旧按钮的两次请求都明确返回 `NODE_NOT_FOUND`，校验六个已绘制修订、三张原图和权限状态。三轮后在同一连接中执行 `app reload`，检查 `gen-2` 无旧会话和代理。
 
 [归档校验器](../../tools/verify_remount.py)核对所有截图属于同一运行时会话且采集操作各自独立，重算弹窗区域的改变像素。同时提交 Linux 与 Web 归档时还会比较应用包 SHA-256 和完成轮数。独立展示包可能只返回 Scene 节点 ID 和缺失组件映射的原因，SDK 项目源码定位仍需单独验收。每轮记录的进程树 RSS 包括子进程，浏览器和原生的内存读数不可直接比较，三轮采样不能证明长期使用无泄漏。
 

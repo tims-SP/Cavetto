@@ -2,7 +2,7 @@
 use super::*;
 use cavetto_motion::ClockMode;
 use cavetto_scene_mutation::{
-    contract::HostEvent,
+    contract::{EventPhase, HostEvent},
     ui_backend::{publish_ui_host_state, UiEventSink, UiHostState},
 };
 use parking_lot::{Condvar, Mutex};
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::sync::{mpsc::Sender, Arc};
 
 #[derive(Default)]
-struct Clicks(Mutex<Vec<u64>>);
+struct Clicks(Mutex<Vec<(u64, EventPhase)>>);
 
 impl UiEventSink for Clicks {
     fn dispatch_events(
@@ -24,7 +24,7 @@ impl UiEventSink for Clicks {
             events
                 .into_iter()
                 .filter(|event| event.event_type == "click")
-                .map(|event| event.target_node_id),
+                .map(|event| (event.target_node_id, event.phase)),
         );
         Ok(())
     }
@@ -152,7 +152,7 @@ fn actual_live_content_reflows_and_updates_but_never_captures_the_pointer() {
     rt.pointer_down(x as f32, 50.);
     rt.pointer_up(x as f32, 50.);
     rt.frame(0.);
-    assert_eq!(*clicks.0.lock(), [2]);
+    assert_eq!(*clicks.0.lock(), [(2, EventPhase::Target)]);
     let image = draw(&mut rt, 0., &[json!(["attr", 5, "background", "#ff00ff"])]);
     assert_eq!(pixel(&image, x, 26), [255, 0, 255]);
     let image = draw(&mut rt, 0., &[transition("detail", "thumb")]);
@@ -206,7 +206,12 @@ fn inset_surface_projects_in_local_space_but_keeps_window_hits_and_snapshots() {
     rt.pointer_down(28., 64.);
     rt.pointer_up(28., 64.);
     rt.frame(0.);
-    assert_eq!(*clicks.0.lock(), [3]);
+    // The panel also subscribes to click. It must receive only the
+    // bubbled event, never a second independent activation.
+    assert_eq!(
+        *clicks.0.lock(),
+        [(3, EventPhase::Target), (2, EventPhase::Bubble)]
+    );
 }
 
 #[test]
