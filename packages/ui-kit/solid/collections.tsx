@@ -179,10 +179,10 @@ export function Select(props: SelectProps) {
   const options = () => props.options || [];
   const disabled = () => !!props.disabled || options().every(optionDisabled);
   createEffect(disabled, blocked => { if (blocked) setOpen(false); });
-  const currentLabel = () => {
+  const currentLabel = createMemo(() => {
     const current = options().find(o => optionValue(o) === value());
     return current !== undefined ? optionLabel(current) : (props.placeholder || "Select…");
-  };
+  });
   function choose(option: SelectOption) {
     if (disabled() || optionDisabled(option)) return;
     const next = optionValue(option);
@@ -197,9 +197,9 @@ export function Select(props: SelectProps) {
         role="listbox" theme={props.theme} anchorRef={trigger()}
         open={open() && !disabled()} onOpenChange={setOpen}
         trigger={
-          <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name}
+          <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name ?? currentLabel()}
             expanded={open() && !disabled()} disabled={disabled()} onClick={() => setOpen(o => !o)}>
-              {currentLabel() + " ▾"}
+              {currentLabel() + " ⌄"}
           </Button>
         }>
         <For each={options()}>

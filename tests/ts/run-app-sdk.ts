@@ -436,6 +436,7 @@ try {
   assert.equal(choices.attribute("layout-page", "checked"), false);
   assert.equal(choices.attribute("layout-line", "checked"), true);
   assert.equal(choices.attribute("picker-trigger", "expanded"), false);
+  assert.equal(choices.attribute("picker-trigger", "name"), "切换布局");
   const initialOwners = choices.ownerCount();
   await choices.click("picker-trigger");
   assert.equal(choices.attribute("picker-trigger", "expanded"), true);
@@ -485,6 +486,28 @@ try {
   assert.equal(choices.attribute("section-preview", "selected"), true);
   assert.equal(choices.attribute("preview", "fontSize"), 16);
   assert.equal(choices.instanceCount("preview"), 1, "Do not recreate panel JSX while reading Tabs.items");
+
+  // Keep the decorative caret out of the trigger's accessible name.
+  fs.writeFileSync(main, `
+    import { mount } from "@cavetto/sdk";
+    import { Combobox, Select } from "@cavetto/sdk/ui";
+    function Choices() {
+      const options = [{ value: "page", label: "整页" }, { value: "line", label: "单栏" }];
+      return <column>
+        <Select id="direct" options={options} placeholder="选择布局" />
+        <Combobox id="filter" options={options} value="page" />
+      </column>;
+    }
+    mount(Choices);
+  `);
+  npm(project, buildDebug);
+  const selectors = await run(debug, undefined, "direct");
+  assert.equal(selectors.attribute("direct-trigger", "name"), "选择布局");
+  assert.equal(selectors.attribute("filter-select-trigger", "name"), "整页");
+  await selectors.click("direct-trigger");
+  await selectors.click("direct-option-line");
+  assert.equal(selectors.attribute("direct-trigger", "name"), "单栏");
+  assert.equal(selectors.attribute("direct-trigger", "expanded"), false);
 
   fs.writeFileSync(main, plan);
   npm(project, buildDebug);
