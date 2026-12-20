@@ -65,6 +65,12 @@ def verify(args, env, root, browser=None, *, driver=None):
     if device:
         session = MobileRun(out, device.platform)
     ready = root / "ready.json"
+    launcher = getattr(args, "packaged_start", None)
+    if launcher:
+        if not browser or args.signed or device or args.profile != "release":
+            raise ValueError("The Web Preview launcher requires a browser and release bundles")
+        env["XDG_DATA_HOME"] = str(root.resolve())
+        ready = root / "cavetto-core-dev" / "web" / "ready.json"
     storage = root / "apps" / "foundation"
     host_options = ["--data-dir", root]
     library = "cavetto-foundation"
@@ -221,19 +227,27 @@ def verify(args, env, root, browser=None, *, driver=None):
     def web_host():
         nonlocal epoch, page, web_listen
         epoch = None
-        ready.unlink(missing_ok=True)
+        if launcher:
+            assert not ready.exists(), "The packaged launcher left an obsolete connection file"
+        else:
+            ready.unlink(missing_ok=True)
         log_path = out / "host.log"
         offset = log_path.stat().st_size if log_path.exists() else 0
         source = [] if getattr(args, "default_feed", False) else ["--feed", args.feed]
-        with log_path.open("a") as log, running([
+        command = [launcher] if launcher else [
             args.web_bridge, *source, "--framework", "foundation",
             "--bundle", bundle, "--web-listen", web_listen,
             "--ready-file", ready, *host_options,
-        ], env=env, stdout=log, stderr=subprocess.STDOUT) as process:
+        ]
+        with log_path.open("a") as log, running(
+            command, cwd=root if launcher else None, env=env, stdout=log, stderr=subprocess.STDOUT
+        ) as process:
             until(lambda: ready.exists() or process.poll() is not None, 30)
             assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
             url = json.loads(ready.read_text())["preview_url"]
             web_listen = urlsplit(url).netloc
+            if launcher:
+                assert web_listen == "127.0.0.1:8788", "Unexpected Web Preview launch origin"
             page = browser.new_page()
             page.on("pageerror", lambda e: print("page error", e))
             page.on("console", lambda m: print(m.text[:300]) if m.type == "error" else None)
@@ -265,6 +279,8 @@ def verify(args, env, root, browser=None, *, driver=None):
                 yield
             finally:
                 page.close()
+        if launcher:
+            assert not ready.exists(), "Shutdown did not retire the Web Preview connection file"
 
     @contextmanager
     def mobile_host():

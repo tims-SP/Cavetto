@@ -7,6 +7,7 @@ the host's Home API or the real Files chooser.
 """
 import base64
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -190,6 +191,12 @@ def exercise_video(view):
     view.node("video-output")
     assert not view.read("video-device"), "inline playback should not advertise an external window"
     click("video-subtitle", "video-clear-subtitle")
+    if view.options.replace_captions:
+        click("video-caption-next", "video-caption-file", "b.vtt")
+        click("video-subtitle", "video-status", "Subtitles loaded")
+        click("video-caption-next", "video-caption-file", "broken.srt")
+        click("video-subtitle", "video-status", "Choose UTF-8 SRT or WebVTT")
+        view.node("video-subtitle-state", "Subtitles loaded")
     _, before = view.node("video-play")
     view.cli("act", "video-play", "--action", "click")
     view.node("video-status", "Select Play directly", before + 1)
@@ -221,6 +228,11 @@ def exercise_video(view):
         return value and abs(float(value[0]["name"].split("s")[0]) - paused - 10) < .35
 
     foundation.until(moved, 15)
+    if view.options.replace_captions:
+        # The failed replacement must preserve the previous timeline. The
+        # second cue should appear even though the player is still paused.
+        assert video.evaluate("v => v.parentElement.querySelector('[data-cavetto-captions]').textContent") == "After seek"
+        view.report["captions"] = {"replacedSrt": True, "preservedVtt": True, "pausedCue": "After seek"}
     click("video-clear-subtitle", "video-subtitle", "Load subtitles")
     assert video.evaluate("v => !v.parentElement.querySelector('[data-cavetto-captions]').textContent")
     click("video-play", "video-pause")
@@ -266,8 +278,79 @@ def verify_video(view, position):
     view.report["playback"].update(resumed=True, background=True, injectedRevocation=True)
 
 
-def drive(options, browser, clip, *, host, cli, boots, **_):
+def media_canvas(options, browser, cli, boots):
     canvas = Canvas(options, browser, cli, boots)
+    if options.packaged_start:
+        canvas.report["launcher"] = "start"
+        canvas.report["inputs"]["start"] = hashlib.sha256(options.packaged_start.read_bytes()).hexdigest()
+    return canvas
+
+
+def seek_limits(options, browser, fixtures, *, host, cli, boots, **_):
+    """Check actual end-of-stream, obsolete progress and audio-only tails."""
+    canvas = media_canvas(options, browser, cli, boots)
+    click, node = canvas.click, canvas.node
+
+    def playback():
+        return canvas.page.evaluate("async () => (await (await fetch('/bridge/state')).json()).browserReports.videoPlayback")
+
+    def position():
+        return float(node("video-position", "Paused")[0]["name"].split("s")[0])
+
+    with host():
+        assert boots[-1]["storage"] == options.storage and len(canvas.page.workers) == 8
+        click("nav-files", "files-import")
+        for name, data in fixtures.items():
+            click("files-import", "files-import-status", "Imported", files={
+                "name":name, "mimeType":"video/mp4" if name.endswith(".mp4") else "video/x-matroska",
+                "buffer":data,
+            })
+            node("file-list", "Imports/" + name)
+            canvas.report.setdefault("originals", {})[name] = hashlib.sha256(data).hexdigest()
+        click("nav-video", "video-candidate", "a.mp4")
+        click("video-import", "video-current", "a.mp4")
+        # The library may contain a position from a longer version of the file.
+        click("video-forward", "video-position", "10.0s")
+        click("video-play", "video-pause")
+        handle = player_handle(canvas.page)
+        click("video-pause", "video-play")
+        resumed = position()
+        assert 0 <= resumed < 6
+        # A real seek on the open item is clamped to the final microsecond.
+        click("video-forward", "video-position", "6.0s")
+        final = foundation.until(lambda: (frame := playback()) and frame["phase"] == "paused"
+                                 and frame["position"] == 5.999999 and frame, 10)
+        assert final["engine"] == "static" and final["presented"] >= 2
+        canvas.snapshot("paused-last-frame")
+        click("video-play", "video-status", "Video finished")
+        assert position() == 0
+        stopped(canvas.page, handle)
+        # The second file contains a longer sound track. Seeking into it
+        # must not restart the movie or erase a prior confirmed position.
+        click("video-import", "video-current", "tail.mkv")
+        click("video-play", "video-pause")
+        handle = player_handle(canvas.page)
+        node("video-back")
+        click("video-pause", "video-play")
+        before = position()
+        assert 0 < before < 6, before
+        click("video-forward", "video-status", "No playable video frame at this position")
+        assert position() == before
+        stopped(canvas.page, handle)
+        canvas.snapshot("no-picture")
+        # Opening directly on the audio-only tail must give the same error.
+        click("video-forward", "video-status", "Seek ")
+        progress = position()
+        assert abs(progress - before - 10) < .15
+        click("video-play", "video-status", "No playable video frame at this position")
+        assert position() == progress and not canvas.read("video-pause")
+        canvas.report["limits"] = {"obsoleteStart":resumed, "lastFrame":final, "eofPosition":0,
+                                   "preservedAfterSeek":before, "preservedAfterOpen":progress}
+    canvas.finish("WEB_MEDIA_SEEK_PASS")
+
+
+def drive(options, browser, clip, *, host, cli, boots, **_):
+    canvas = media_canvas(options, browser, cli, boots)
     read, node, click, snapshot = canvas.read, canvas.node, canvas.click, canvas.snapshot
 
     def preview(name):
@@ -296,6 +379,12 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
             assert set(originals) == {"a.jpg", "b.png", "a.txt", "b.txt", "a.mp4", "b.mp4"}
             exports = exercise_libraries(canvas, read_home, preview)
         uploads = {"a.srt":("application/x-subrip", "1\n00:00:00,000 --> 00:00:55,000\nCavetto · 字幕\n".encode())}
+        if options.replace_captions:
+            uploads["b.vtt"] = ("text/vtt", (
+                "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\n<i>Cavetto · 字幕</i>\n\n"
+                "00:00:10.000 --> 00:00:55.000\nAfter seek\n"
+            ).encode())
+            uploads["broken.srt"] = ("application/x-subrip", b"1\ninvalid --> cue\nInvalid replacement\n")
         if options.video_only:
             for name in ("a.mp4", "b.mp4"):
                 uploads[name] = ("video/mp4", base64.b64decode(clip))
@@ -336,16 +425,32 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
 
 def main():
     parser = canvas_parser(__doc__)
+    parser.add_argument("--packaged-start", action="store_true",
+                        help="Launch the extracted release preview via ./start from an unrelated directory.")
     parser.add_argument("--video", type=Path, help="Small local MP4. Defaults to an ffmpeg test clip.")
     parser.add_argument("--video-only", action="store_true", help="Import both movies through Files and run only video checks.")
     parser.add_argument("--require-static", action="store_true", help="Require the shipped decoder and both notices.")
     parser.add_argument("--without-audio-output", action="store_true",
                         help="Disable AudioContext. Require a visible warning and advancing video.")
+    parser.add_argument("--replace-captions", action="store_true",
+                        help="Replace SRT with WebVTT, reject a malformed file and verify a paused seek.")
+    parser.add_argument("--seek-limits", action="store_true",
+                        help="Run an isolated static decoder regression with short and audio-tail movies.")
     parser.add_argument("--expect-unsupported", action="store_true", help="Require a genuinely unsupported video host.")
     parser.add_argument("--without-frame-callback", action="store_true", help="Disable native browser frame callbacks. Only the static decoder can still play.")
     options = parser.parse_args()
+    if options.packaged_start:
+        if options.profile != "release" or options.feed != Path("apps/foundation/welcome.xml"):
+            parser.error("--packaged-start uses the release package and its default feed")
+        options.default_feed = True
+        options.packaged_start = Path.cwd() / "start"
+        options.web_bridge = Path.cwd() / "bin/cavetto-web-bridge"
+        options.cli = Path.cwd() / "bin/cavetto-dev"
+        for exe in (options.packaged_start, options.web_bridge, options.cli):
+            if exe.is_symlink() or not exe.is_file() or not os.access(exe, os.X_OK):
+                parser.error(f"Missing packaged executable: {exe}")
     options.engine = "static" if Path("pkg/cavetto_video.wasm").is_file() else "browser"
-    if options.require_static or options.without_audio_output:
+    if options.require_static or options.without_audio_output or options.seek_limits:
         if options.expect_unsupported:
             parser.error("Static playback cannot be combined with --expect-unsupported")
         for suffix in (".wasm", ".LICENSE.txt", ".RELINK.txt"):
@@ -353,7 +458,23 @@ def main():
             if asset.is_symlink() or not asset.is_file() or not asset.stat().st_size:
                 parser.error(f"Missing Web video asset: {asset}")
     options.expect_unsupported |= options.without_frame_callback and options.engine == "browser"
+    if options.replace_captions and options.expect_unsupported:
+        parser.error("Subtitle replacement needs playback support")
     with tempfile.TemporaryDirectory(prefix="cavetto-web-media-") as temporary:
+        if options.seek_limits:
+            if options.video or options.replace_captions or options.without_audio_output or options.without_frame_callback:
+                parser.error("--seek-limits generates its own inputs and requires normal browser APIs")
+            fixtures = {}
+            for name, seconds in (("a.mp4", 6), ("tail.mkv", 17)):
+                output = Path(temporary) / name
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                                "testsrc2=s=96x64:r=10:duration=6", "-f", "lavfi", "-i",
+                                f"sine=frequency=440:sample_rate=48000:duration={seconds}",
+                                "-threads", "1", "-c:v", "mpeg4", "-pix_fmt", "yuv420p",
+                                "-c:a", "aac", "-b:a", "48k", str(output)], check=True)
+                fixtures[name] = output.read_bytes()
+            run_canvas(options, seek_limits, fixtures)
+            return
         video = options.video
         if not video:
             video = Path(temporary) / "fixture.mp4"
