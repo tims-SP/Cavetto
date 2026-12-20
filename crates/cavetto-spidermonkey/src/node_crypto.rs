@@ -229,7 +229,7 @@ impl CryptoTable {
             "AES-GCM" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
             "AES-CBC" | "AES-CTR" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
             "NODE-SECRET" if extractable => &["sign", "verify", "encrypt", "decrypt", "deriveBits"],
-            "PBKDF2" | "HKDF" if !extractable => &["deriveBits", "deriveKey"],
+            "PBKDF2" | "HKDF" | "ARGON2D" | "ARGON2I" | "ARGON2ID" if !extractable => &["deriveBits", "deriveKey"],
             _ => return Err("EINVAL: unsupported secret key parameters".into()),
         };
         let usages = args[2]
@@ -244,7 +244,7 @@ impl CryptoTable {
             })
             .collect::<Result<Vec<_>, _>>()?;
         if usages.is_empty()
-            || bytes.is_empty() && !matches!(algorithm, "PBKDF2" | "NODE-SECRET")
+            || bytes.is_empty() && !matches!(algorithm, "PBKDF2" | "NODE-SECRET" | "ARGON2D" | "ARGON2I" | "ARGON2ID")
             || bytes.len() > MAX_BINARY
         {
             return Err("EINVAL: key parameters".into());
@@ -292,6 +292,9 @@ impl CryptoTable {
             | ("AES-CBC", "aes-cbc.decrypt", "decrypt")
             | ("AES-CTR", "aes-ctr.encrypt", "encrypt")
             | ("AES-CTR", "aes-ctr.decrypt", "decrypt")
+            | ("ARGON2D", "argon2d", "deriveBits" | "deriveKey")
+            | ("ARGON2I", "argon2i", "deriveBits" | "deriveKey")
+            | ("ARGON2ID", "argon2id", "deriveBits" | "deriveKey")
             | ("NODE-SECRET", "hkdf", "deriveBits")
             | ("PBKDF2" | "HKDF", "pbkdf2" | "hkdf", "deriveBits" | "deriveKey") => true,
             _ => false,
@@ -856,13 +859,24 @@ pub(super) fn fill(out: &mut [u8]) -> Result<(), String> {
         .fill(out)
         .map_err(|_| "EIO: OS randomness unavailable".into())
 }
+pub(super) fn is_argon2(op: &str) -> bool {
+    matches!(op, "argon2d" | "argon2i" | "argon2id")
+}
+
+pub(super) fn is_kdf(op: &str) -> bool {
+    matches!(op, "pbkdf2" | "hkdf") || is_argon2(op)
+}
+
+// Express both memory-hard KDF work budgets in 128-byte blocks.
+const KDF_WORK_BLOCKS: usize = 16_000_000;
+
 pub(super) fn stateless(
     op: &str,
     args: &Value,
     a: &[u8],
     b: &[u8],
     c: &[u8],
-    _aad: &[u8],
+    aad: &[u8],
 ) -> TaskResult {
     match op {
         "random" => {
@@ -924,6 +938,37 @@ pub(super) fn stateless(
             }
             kdf_digest!(alg.as_str(), derive)
         }
+        op if is_argon2(op) => {
+            // Recheck every native input, including the memory/lanes ratio.
+            // The library can otherwise round an undersized request upwards.
+            let lanes = number(&args[0], 1, (1 << 24) - 1)?;
+            let len = number(&args[1], 4, MAX_BINARY as u64)?;
+            let memory = number(&args[2], 8 * lanes as u64, u32::MAX as u64)?;
+            let passes = number(&args[3], 1, u32::MAX as u64)?;
+            if b.len() < 8 || memory.saturating_mul(passes).saturating_mul(8) > KDF_WORK_BLOCKS {
+                return Err("ERR_OUT_OF_RANGE: Argon2 nonce or work budget".into());
+            }
+            let variant = match op {
+                "argon2d" => argon2::Variant::Argon2d,
+                "argon2i" => argon2::Variant::Argon2i,
+                _ => argon2::Variant::Argon2id,
+            };
+            // Lanes are algorithm parameters. Schedule only through the host
+            // worker pool, never spawn a thread for each requested lane.
+            let config = argon2::Config {
+                variant,
+                version: argon2::Version::Version13,
+                thread_mode: argon2::ThreadMode::Sequential,
+                lanes: lanes as u32,
+                hash_length: len as u32,
+                mem_cost: memory as u32,
+                time_cost: passes as u32,
+                secret: c,
+                ad: aad,
+            };
+            body(argon2::hash_raw(a, b, &config)
+                .map_err(|e| format!("ERR_CRYPTO_OPERATION_FAILED: {e}"))?)
+        }
         "scrypt" => {
             let n = number(&args[0], 2, 1 << 20)?;
             if !n.is_power_of_two() {
@@ -932,7 +977,7 @@ pub(super) fn stateless(
             let r = number(&args[1], 1, 32)?;
             let p = number(&args[2], 1, 16)?;
             let len = number(&args[3], 1, 512)?;
-            if n.saturating_mul(r).saturating_mul(p) > 16_000_000 {
+            if n.saturating_mul(r).saturating_mul(p) > KDF_WORK_BLOCKS {
                 return Err("ERR_CRYPTO_INVALID_SCRYPT_PARAMS: scrypt work budget".into());
             }
             let params = scrypt::Params::new(n.trailing_zeros() as u8, r as u32, p as u32, len)
@@ -1005,7 +1050,7 @@ pub(super) fn lease_sync(
                     .fetch_add(input.len() as u64, Ordering::Relaxed);
                 super::node_cipher::owned(op, k.as_slice(), input, a.len(), c.len(), &m, args)
             } else {
-                let (a, b) = if matches!(op, "pbkdf2" | "hkdf") {
+                let (a, b) = if is_kdf(op) {
                     (k.as_slice(), b)
                 } else {
                     (a, k.as_slice())
@@ -1048,7 +1093,7 @@ pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<CryptoLease>) -> Ta
         return Ok(r);
     }
     let (a, b) = if let Some(CryptoLease::Secret(k, _)) = &key {
-        if matches!(op, "pbkdf2" | "hkdf") {
+        if is_kdf(op) {
             (k.as_slice(), b)
         } else {
             (a, k.as_slice())
@@ -1057,7 +1102,7 @@ pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<CryptoLease>) -> Ta
         (a, b)
     };
     let mut result = stateless(op, &args[1], a, b, c, aad)?;
-    if matches!(op, "pbkdf2" | "hkdf") && !args[5].is_null() {
+    if is_kdf(op) && !args[5].is_null() {
         result.value = json!({"derived_key":args[5]});
     }
     Ok(result)

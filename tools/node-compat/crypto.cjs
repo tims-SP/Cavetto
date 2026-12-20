@@ -181,7 +181,16 @@ function randomFill(input,offset,size,cb){
    cb(null,input);
  },cb);
 }
-function randomUUID(options){if(options!==undefined&&(options===null||typeof options!=='object'||options.disableEntropyCache!==undefined&&typeof options.disableEntropyCache!=='boolean'))throw invalid('randomUUID options');const b=randomBytes(16);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const s=b.toString('hex');return [s.slice(0,8),s.slice(8,12),s.slice(12,16),s.slice(16,20),s.slice(20)].join('-')}
+const {randomUUID,randomUUIDv7}=require("./crypto-uuid.ts").uuidGenerator(n=>sync('random',[n]));
+const argon=require("./crypto-argon2.ts");
+function argon2Sync(algorithm,parameters){
+ return buffer(sync(...argon.parameters(algorithm,parameters,bytes)));
+}
+function argon2(algorithm,parameters,callback){
+ const args=argon.parameters(algorithm,parameters,bytes);
+ if(typeof callback!=="function")throw invalid('The "callback" argument must be of type function. Received '+received(callback));
+ asyncOp(...args).then(v=>callback(null,buffer(v)),callback);
+}
 function randomInt(min,max,cb){
  const implicit=max===undefined||typeof max==='function';
  if(implicit){cb=max;max=min;min=0}
@@ -270,6 +279,11 @@ function keyDescription(length,alg,extractable,usages){
  if(!Array.isArray(usages)||usages.length===0)throw dom('SyntaxError','Key usages must not be empty');
  const name=algo(alg)?.toUpperCase();let canonical,allowed;
  if(name==='HMAC'){const hash=webHash(alg.hash);if(!length||alg.length!==undefined&&alg.length!==length*8)throw dom('DataError','Unsupported HMAC key length');canonical={name,hash:{name:hash},length:length*8};allowed=['sign','verify']}
+ else if(argon.canonical(name)){
+  canonical={name:argon.canonical(name)};
+  if(extractable)throw dom('SyntaxError',canonical.name+' keys are not extractable');
+  allowed=['deriveBits','deriveKey'];
+ }
  else if(name==='PBKDF2'){if(extractable)throw dom('SyntaxError','PBKDF2 keys cannot be extracted');canonical={name};allowed=['deriveBits','deriveKey']}
  else if(name==='HKDF'){if(extractable)throw dom('SyntaxError','HKDF keys cannot be extracted');canonical={name};allowed=['deriveBits','deriveKey']}
  else if(name==='CHACHA20-POLY1305'){
@@ -341,6 +355,8 @@ const subtle={
  async getPublicKey(key,usages){return asymmetric.webPublic(keyInfo(key),usages)},
  async digest(a,v){return ab(await asyncOp('digest',[webHash(a)],bytes(v)))},
  async importKey(fmt,v,a,extractable,usages){if(asymmetric.isAsym(a))return asymmetric.webImport(fmt,v,a,extractable,usages);
+  const argonName=argon.canonical(algo(a));
+  if(argonName&&fmt!=='raw-secret')throw dom('NotSupportedError','Unable to import '+argonName+' using '+fmt+' format');
   if(algo(a)?.toUpperCase()==='AES-OCB'&&fmt==='raw')throw dom('NotSupportedError','Unable to import AES-OCB using raw format');
   if(fmt==='jwk'){
    const name=algo(a)?.toUpperCase();
@@ -349,14 +365,27 @@ const subtle={
    v=readSecret(v,{name,hash},extractable,usages);
   }else if(fmt!=='raw'&&fmt!=='raw-secret')throw dom('NotSupportedError','Unsupported secret key format');
   return makeKey(bytes(v),a,extractable,usages)},
- async exportKey(fmt,k){const info=keyInfo(k);if(!info.extractable)throw dom('InvalidAccessError','key is not extractable');if(info.type&&info.type!=='secret')return asymmetric.webExport(fmt,info);if(fmt==='raw'&&info.algorithm.name==='AES-OCB')throw dom('NotSupportedError','Unable to export AES-OCB secret key using raw format');
+ async exportKey(fmt,k){const info=keyInfo(k);
+  if(argon.canonical(info.algorithm.name))throw dom('NotSupportedError',info.algorithm.name+' key export is not supported');
+  if(!info.extractable)throw dom('InvalidAccessError','key is not extractable');if(info.type&&info.type!=='secret')return asymmetric.webExport(fmt,info);if(fmt==='raw'&&info.algorithm.name==='AES-OCB')throw dom('NotSupportedError','Unable to export AES-OCB secret key using raw format');
   if(fmt==='raw'||fmt==='raw-secret')return ab(sync('key.export',[info.id]));
   if(fmt==='jwk')return writeSecret(buffer(sync('key.export',[info.id])),info.algorithm,info.usages);
   throw dom('NotSupportedError','Unsupported export format')},
  async sign(a,k,v){return ab(await webSignature('sign',a,k,v))},
  async verify(a,k,s,v){return webSignature('verify',a,k,v,s)},
- async deriveBits(p,k,n){const info=usable(k,p,'deriveBits'),name=info.algorithm.name;if(name==='ECDH'||name==='X25519'||name==='X448')return asymmetric.webDeriveBits(p.public,k,n,info);if(!['PBKDF2','HKDF'].includes(name)||n%8!==0)throw dom('NotSupportedError','Unsupported derivation');return ab(await keyOp(info.id,'deriveBits',name.toLowerCase(),name==='PBKDF2'?pbkdfArgs(p.iterations,integer(n/8,1,512),webHash(p.hash)):hkdfArgs(webHash(p.hash),n/8),undefined,bytes(p.salt),name==='HKDF'?bytes(p.info??new Uint8Array()):undefined))},
- async deriveKey(p,k,a,extractable,usages){const info=usable(k,p,'deriveKey'),name=info.algorithm.name;if(name==='ECDH'||name==='X25519'||name==='X448')return asymmetric.webDeriveKey(p.public,k,a,extractable,usages,info);if(!['PBKDF2','HKDF'].includes(name))throw dom('NotSupportedError','Unsupported derivation');const n=integer(a.length,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');const description=keyDescription(n/8,a,extractable,usages);const args=name==='PBKDF2'?pbkdfArgs(p.iterations,integer(n/8,1,512),webHash(p.hash)):hkdfArgs(webHash(p.hash),n/8);const id=await keyOp(info.id,'deriveKey',name.toLowerCase(),args,undefined,bytes(p.salt),name==='HKDF'?bytes(p.info??new Uint8Array()):undefined,undefined,description.args);return adoptKey(id,description)},
+ async deriveBits(p,k,n){const info=usable(k,p,'deriveBits'),name=info.algorithm.name;
+  if(argon.canonical(name))return ab(await keyOp(info.id,'deriveBits',name.toLowerCase(),...argon.webParameters(p,n,bytes)));
+  if(name==='ECDH'||name==='X25519'||name==='X448')return asymmetric.webDeriveBits(p.public,k,n,info);if(!['PBKDF2','HKDF'].includes(name)||n%8!==0)throw dom('NotSupportedError','Unsupported derivation');return ab(await keyOp(info.id,'deriveBits',name.toLowerCase(),name==='PBKDF2'?pbkdfArgs(p.iterations,integer(n/8,1,512),webHash(p.hash)):hkdfArgs(webHash(p.hash),n/8),undefined,bytes(p.salt),name==='HKDF'?bytes(p.info??new Uint8Array()):undefined))},
+ async deriveKey(p,k,a,extractable,usages){const info=usable(k,p,'deriveKey'),name=info.algorithm.name;
+  if(argon.canonical(name)){
+   let bits=a.length;
+   if(bits===undefined&&algo(a)?.toUpperCase()==='HMAC')bits=['SHA-384','SHA-512'].includes(webHash(a.hash))?1024:512;
+   const params=argon.webParameters(p,bits,bytes);
+   const target=keyDescription(bits/8,a,extractable,usages);
+   const id=await keyOp(info.id,'deriveKey',name.toLowerCase(),...params,target.args);
+   return adoptKey(id,target);
+  }
+  if(name==='ECDH'||name==='X25519'||name==='X448')return asymmetric.webDeriveKey(p.public,k,a,extractable,usages,info);if(!['PBKDF2','HKDF'].includes(name))throw dom('NotSupportedError','Unsupported derivation');const n=integer(a.length,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');const description=keyDescription(n/8,a,extractable,usages);const args=name==='PBKDF2'?pbkdfArgs(p.iterations,integer(n/8,1,512),webHash(p.hash)):hkdfArgs(webHash(p.hash),n/8);const id=await keyOp(info.id,'deriveKey',name.toLowerCase(),args,undefined,bytes(p.salt),name==='HKDF'?bytes(p.info??new Uint8Array()):undefined,undefined,description.args);return adoptKey(id,description)},
  encrypt(a,k,v){try{return cipher('encrypt',a,k,v)}catch(e){return Promise.reject(e)}},
  decrypt(a,k,v){try{return cipher('decrypt',a,k,v)}catch(e){return Promise.reject(e)}},
  async generateKey(a,extractable,usages){if(asymmetric.isAsym(a))return asymmetric.webGenerate(a,extractable,usages);const name=algo(a)?.toUpperCase(),n=name==='CHACHA20-POLY1305'?256:a.length??(name==='HMAC'?(['SHA-384','SHA-512'].includes(webHash(a.hash))?1024:512):0);integer(n,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');return makeKey(undefined,a,extractable,usages,n/8)}
@@ -388,7 +417,7 @@ function cipher(op,a,k,v){
 }
 const webcrypto={subtle,CryptoKey,getRandomValues(v){if(!ArrayBuffer.isView(v)||v instanceof DataView||v instanceof Float32Array||v instanceof Float64Array||v.byteLength>65536)throw dom('QuotaExceededError','Integer TypedArray up to 65536 bytes required');return randomFillSync(v)},randomUUID};
 const ciphers=require("./crypto-cipher.cjs")({sync,bytes,buffer,invalid,error,secretInfo:k=>secrets.get(k)});
-module.exports={...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
+module.exports={...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
 
 // These Node convenience APIs reuse the same bounded native providers.
 function hash(algorithm, data, output = "hex") {

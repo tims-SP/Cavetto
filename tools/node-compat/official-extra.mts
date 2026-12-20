@@ -30,6 +30,7 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-bundled-subset",
   "tls-get-ca-certificates-default",
   "tls-get-ca-certificates-error",
+  "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",
@@ -231,6 +232,21 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    // These two files gate their public API assertions on the reference
+    // provider version. Probe the actual Rust-backed capability instead.
+    // Never install a synthetic process.versions.openssl in the application.
+    b.onResolve({filter:/^\.\.\/common\/crypto$/},arg=>{
+      if(/test-(crypto-argon2|webcrypto-derivebits-argon2)\.js$/.test(arg.importer))
+        return {path:"argon2",namespace:"extra-crypto-capability"};
+    });
+    b.onLoad({filter:/.*/,namespace:"extra-crypto-capability"},()=>({contents:`
+      const c=process.getBuiltinModule("crypto");
+      exports.hasOpenSSL=(major,minor)=>{
+        if(major!==3||minor!==2)throw Error("Unexpected Argon2 feature guard");
+        return typeof c.argon2==="function" && typeof c.argon2Sync==="function";
+      };
+      exports.hasFIPS=()=>c.getFips()===1;
+    `}));
     b.onResolve({filter:/^\.\.\/common\/(crypto|tls)$/},arg=>({path:resolve(checkout,"test/common",arg.path.split("/").at(-1)+".js")}));
     b.onResolve({filter:/^_http_agent$/},()=>({path:"_http_agent",namespace:"extra-agent"}));
     b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));

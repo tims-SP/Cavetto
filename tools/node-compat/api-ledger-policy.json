@@ -475,7 +475,8 @@
         "Linux 受限 RSA-PSS 生成要求 SHA-2 和相同摘要的 MGF1。导入密钥的签验支持独立的 SHA-2 MGF1，保留 SPKI 与 PKCS#8 参数，隐式盐长度验签支持声明的最小值及默认签名长度",
         "Linux 通过 RustCrypto 和 x509-parser 支持 AES-ECB、AES Key Wrap、DES-EDE3-CBC、扩展 GCM IV、PEM 证书公钥和 PKCS#1 签名恢复。privateEncrypt 和 publicDecrypt 只接受普通 RSA 的 PKCS#1 签名填充",
         "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商",
-        "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。"
+        "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。",
+        "Argon2 采用 rust-argon2 3.0 的 Argon2 v1.3，按现有 scrypt 工作预算折算为 2,000,000 KiB·轮。原生任务池调度，WASI 在当前 Worker 执行。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_crypto.rs",
@@ -497,7 +498,10 @@
         "crates/cavetto-spidermonkey/src/node_cipher/key_wrap.rs",
         "tools/node-compat/x509-legacy.ts",
         "tools/node-compat/x509-names.ts",
-        "tools/node-compat/tls-peer-interop.mts"
+        "tools/node-compat/tls-peer-interop.mts",
+        "tools/node-compat/crypto-argon2.ts",
+        "tools/node-compat/crypto-uuid.ts",
+        "tools/node-compat/argon2-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -540,7 +544,8 @@
         "Linux 上 Ed448 和 X448 生成、Ed448 签验与 JWK 回读、X448 Node 和 WebCrypto 共享秘密一致性",
         "Linux RustCrypto 受限 RSA-PSS 密钥生成、SPKI 与 PKCS#8 回读、摘要和盐长度约束及篡改拒绝",
         "Linux DER 和 IEEE P1363 签验及错误输入拒绝，另用上游 18 组 ECDSA 和 2 组 EdDSA 向量独立验证",
-        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 848 个名称与选项组合"
+        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 848 个名称与选项组合",
+        "randomUUID 和 randomUUIDv7 的版本、时间戳及缓存选项。Argon2d、Argon2i、Argon2id 的同步、回调、WebCrypto deriveBits 和 deriveKey 已对照，另验证 36 组错误。"
       ],
       "note": ""
     },

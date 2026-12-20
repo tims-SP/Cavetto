@@ -1566,7 +1566,7 @@ fn crypto_operation(
     if n > MAX_BINARY {
         return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
     }
-    let derived = if matches!(op, "pbkdf2" | "hkdf" | "asym.derive")
+    let derived = if (super::node_crypto::is_kdf(op) || op == "asym.derive")
         && req["key"].is_u64()
         && req["usage"] == "deriveKey"
     {

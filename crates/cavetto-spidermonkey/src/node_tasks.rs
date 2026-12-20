@@ -1018,6 +1018,8 @@ impl NodeTasks {
                 args[1][0].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
             } else if args[0] == "asym.generate" {
                 4096
+            } else if args[0].as_str().is_some_and(super::node_crypto::is_argon2) {
+                args[1][1].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
             } else if args[0] == "hkdf" {
                 args[1][1].as_u64().unwrap_or(0).min(64 * 255) as usize
             } else if args[0].as_str().is_some_and(super::node_crypto::is_cipher) {
