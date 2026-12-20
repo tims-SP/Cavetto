@@ -5,6 +5,7 @@ import argparse
 from contextlib import suppress
 from importlib import import_module
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,10 +22,18 @@ DOCUMENT = ('<feed xmlns="http://www.w3.org/2005/Atom"><title>本地</title>\r\n
 
 
 def status(app, expected):
+    seen = None
+
     def matches():
+        nonlocal seen
         node = app.query("pick-status")
-        return node and node["name"] == expected
-    until(matches, f"picker status {expected}", timeout=40)
+        seen = node and node["name"]
+        return seen == expected
+
+    try:
+        until(matches, f"picker status {expected}", timeout=40)
+    except TimeoutError as error:
+        raise AssertionError(f"expected picker status {expected}, observed {seen!r}") from error
 
 
 def current_chooser(app):
@@ -34,32 +43,64 @@ def current_chooser(app):
         return wid != window.wid and window.command("getwindowname", wid).startswith(TITLE)
 
 
+def chooser_closed(app):
+    # Window activation alone cannot distinguish a cancelled request from
+    # an abandoned chooser hidden behind the restored application.
+    search = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", TITLE],
+                            env=app.env, capture_output=True, timeout=10)
+    return search.returncode == 1 and not search.stdout
+
+
 def no_chooser(app):
     def active():
         with suppress(subprocess.CalledProcessError):
-            return app.window.command("getactivewindow") == app.window.wid
+            return app.window.command("getactivewindow") == app.window.wid and chooser_closed(app)
     until(active, "picker relinquished focus", timeout=35)
 
 
-def select(app, name, path, expected, *, cancel_button=False, keyboard=False):
-    if keyboard:
-        app.window.key("Tab")
+def select(app, name, path, expected, *, cancel_button=False, key=None):
+    if key:
         app.focus(BUTTON)
-        app.window.key("Return")
+        app.window.key(key)
     else:
         app.click(BUTTON)
     until(lambda: current_chooser(app), "GTK picker with verified application identity", timeout=40)
     status(app, "Choosing")
     app.expect_state(BUTTON, "enabled", False)
+    app.expect_state(BUTTON, "busy", True)
     app.record("chooser", scenario=name, recipient="org.example.notes", pending=True)
     choose(app.window, TITLE, path, cancel_button=cancel_button)
     status(app, expected)
+    no_chooser(app)
+    app.expect_state(BUTTON, "busy", False)
+    app.expect_state(BUTTON, "enabled", True)
+    # No synthetic focus or extra Tab is permitted after selecting or cancelling.
+    app.focus(BUTTON)
     if expected == "Selected":
         expected_detail = f"{len(DOCUMENT)} 个字符 · 2 行"
         until(lambda: (app.query("pick-details") or {}).get("name") == expected_detail,
               "single BOM removed, UTF-8 text and CRLF preserved")
     app.window.screenshot(app.output / (name + ".png"))
-    app.record(name, result=expected, trigger="keyboard" if keyboard else "pointer")
+    app.record(name, result=expected, trigger=key or "pointer", focus_returned=True)
+
+
+def reload_app(app, generation):
+    lease = app.control("acquire", "--ttl-secs", "30")
+    result = app.control("--lease-epoch", str(lease["lease_epoch"]), "app", "reload")
+    require(result["new_generation"] == generation, "expected " + generation)
+    no_chooser(app)
+    status(app, "Ready")
+
+
+def action_rejected(app, action, route):
+    lease = app.control("acquire", "--ttl-secs", "30")
+    reply = app.control("--lease-epoch", str(lease["lease_epoch"]), action, BUTTON, "--action", "click")
+    outcome = reply["outcome"]
+    require(outcome["route"] == route and outcome["listenerInvoked"] and outcome["routedPublicId"] == BUTTON,
+            "expected a delivered " + route + " click")
+    status(app, "DENIED")
+    no_chooser(app)
+    app.record("control-rejected", action=action, route=route, delivered=True)
 
 
 def exercise(app, temp):
@@ -70,15 +111,12 @@ def exercise(app, temp):
         debug = project_artifact(app, "debug", guide=True)
         app.record("picker-build", **debug)
         status(app, "Ready")
-        select(app, "keyboard", good, "Selected", keyboard=True)
-        for action in ("invoke", "act"):
-            lease = app.control("acquire", "--ttl-secs", "30")
-            app.control("--lease-epoch", str(lease["lease_epoch"]), action, BUTTON, "--action", "click")
-            status(app, "DENIED")
-            no_chooser(app)
-            app.record("control-rejected", action=action)
-
+        app.window.key("Tab")
+        select(app, "keyboard", good, "Selected", key="Return")
+        select(app, "space", None, "CANCELLED", cancel_button=True, key="space")
+        action_rejected(app, "invoke", "framework_invoke")
         select(app, "cancel", None, "CANCELLED", cancel_button=True)
+        action_rejected(app, "act", "host_input")
         select(app, "escape", None, "IO_ERROR")
         for name, data, code in [
             ("encoding", b"\xff\xfe\xaf", "INVALID_ENCODING"),
@@ -91,16 +129,52 @@ def exercise(app, temp):
             path = folder / (name + (".txt" if name == "extension" else ".xml"))
             path.write_bytes(data)
             select(app, name, path, code)
+        for name in ("symlink", "hard-link", "pipe"):
+            path = temp / (name + ".xml")
+            if name == "symlink":
+                path.symlink_to(good)
+            elif name == "hard-link":
+                os.link(good, path)
+            else:
+                os.mkfifo(path, mode=0o600)
+            select(app, name, path, "INVALID_FILE")
+            if name == "hard-link":
+                # Both names refer to the same ineligible inode. Verify both
+                # before restoring the original single-link fixture for reload.
+                select(app, "linked-original", good, "INVALID_FILE")
+            path.unlink()
+        require(good.stat().st_nlink == 1, "expected a single-link feed after negative cases")
+
         app.click(BUTTON)
         until(lambda: current_chooser(app), "pending chooser before reload")
         status(app, "Choosing")
-        app.control("acquire", "--ttl-secs", "30")
-        new = app.control("app", "reload")
-        require(new["new_generation"] == "gen-2", "expected a new generation")
-        no_chooser(app)
-        status(app, "Ready")
-        app.record("stale-selection-discarded", generation=new["new_generation"])
+        reload_app(app, "gen-2")
+        app.record("stale-selection-discarded", generation="gen-2")
         select(app, "fresh", good, "Selected")
+
+        # Same project and app ID. An older chooser must not survive removal
+        # of the declaration, nor may its result reach the new generation.
+        app.click(BUTTON)
+        until(lambda: current_chooser(app), "pending chooser before revocation")
+        status(app, "Choosing")
+        set_permissions(app, [])
+        app.run(["npm", "run", "build", "--", "--profile=debug"])
+        reload_app(app, "gen-3")
+        app.click(BUTTON)
+        status(app, "DENIED")
+        no_chooser(app)
+        app.record("revoked", generation="gen-3", **project_artifact(app, "debug", guide=True))
+
+        set_permissions(app, ["file.picker"])
+        app.run(["npm", "run", "build", "--", "--profile=debug"])
+        reload_app(app, "gen-4")
+        app.click(BUTTON)
+        until(lambda: current_chooser(app), "pending chooser before application exit")
+        status(app, "Choosing")
+        app.window.command("windowactivate", "--sync", app.window.wid)
+        app.window.active()
+    until(lambda: chooser_closed(app), "picker closed with its application")
+    app.record("closed-with-pending", generation="gen-4", closed=True)
     require(MARKER not in app.log.read_text() and str(good) not in app.log.read_text(),
             "private picker input in the application log")
 
