@@ -48,15 +48,35 @@ function lookupPaths(filename:string, request:string) {
   return paths.concat(searchRoots);
 }
 
+// require.resolve(id, {paths}) searches the supplied roots instead of the
+// caller's directory chain. Relative requests resolve against each root and
+// bare requests are looked up inside each root's node_modules directory.
+function resolvePaths(id:string, options:unknown, file:string):string[] {
+  if(options===undefined || options===null)return lookupPaths(file,id)??[];
+  if(typeof options!=="object" || Array.isArray(options))throw invalidType("options","object",options);
+  const paths=(options as {paths?:unknown}).paths;
+  if(paths===undefined)return lookupPaths(file,id)??[];
+  if(!Array.isArray(paths))throw Object.assign(new TypeError("The property 'options.paths' is invalid. Received "+inspect(paths)),{code:"ERR_INVALID_ARG_VALUE"});
+  const roots:string[]=[];
+  for(const entry of paths){
+    if(typeof entry!=="string")throw Object.assign(new TypeError("The \"paths\" argument must be array of strings. Received an instance of Array"),{code:"ERR_INVALID_ARG_TYPE"});
+    const resolved=posix.resolve(process.cwd(),entry);
+    if(!roots.includes(resolved))roots.push(resolved);
+  }
+  if(/^\.{1,2}(?:\/|$)/.test(id) || posix.isAbsolute(id))return roots;
+  return roots.flatMap(root=>lookupPaths(posix.join(root,"index.js"),id)??[]);
+}
+
 const cache:Record<string,Module> = Object.create(null);
 // Repeated requires from the same directory can reuse a resolved file. The
 // module cache remains authoritative when a caller explicitly deletes a key.
 const aliases=new Map<string,string>();
 const conditions=Object.freeze(["require","node","node-addons","module-sync"]);
 
-function resolveRequest(id:string,file:string,onlyResolve:boolean) {
+function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
+  const roots=options===undefined?undefined:resolvePaths(id,options,file);
   function fallback(request:string):ResolveResult {
     if(typeof request!=="string")throw invalidType("path","string",request);
     let url:string,format:string|undefined;
@@ -64,7 +84,7 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean) {
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const target=request && findJSON(request,file,lookupPaths(file,request)??[]);
+      const target=request && findJSON(request,roots??lookupPaths(file,request)??[]);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         const message="Cannot find module '"+request+"'\nRequire stack:\n- "+file;
@@ -161,7 +181,10 @@ export function createRequire(filename: string | URL) {
   parent.filename=file;
   parent.paths=lookupPaths(file,"package")??[];
   const load=(id:string)=>requireFrom(parent,file,id);
-  const resolve=(id:string)=>resolvedName(id,resolveRequest(id,file,true).url);
+  const resolve=(id:string,options?:unknown)=>{
+    if(typeof id!=="string")throw invalidType("request","string",id);
+    return resolvedName(id,resolveRequest(id,file,true,options).url);
+  };
   return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id)})});
 }
 
