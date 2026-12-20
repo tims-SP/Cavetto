@@ -15,6 +15,10 @@ pub(super) struct Delivery {
 }
 
 impl SharedWebState {
+    pub(super) fn page_frame(&self) -> u64 {
+        self.frame_seq.saturating_sub(self.delivery.frame_offset)
+    }
+
     /// A page reload or a VM replacement can reuse both a public id and
     /// a scene revision. A queued command belongs to exactly one of each.
     pub(super) fn input_origin(&self, require_paint: bool) -> Result<Value, String> {

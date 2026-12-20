@@ -3,6 +3,8 @@
 
 #[path = "cavetto-web-bridge/project.rs"]
 mod project;
+#[path = "cavetto-web-bridge/scroll.rs"]
+mod scroll;
 #[path = "cavetto-web-bridge/telemetry.rs"]
 mod telemetry;
 
@@ -446,9 +448,10 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        let (scene, bounds, frame_before, rev_before, origin, focused) = {
+        let (scene, bounds, frame_before, rev_before, origin, focused, wheel) = {
             let g = self.shared.0.lock();
-            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision(), g.input_origin(true)?, g.painted_focused)
+            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision(),
+             g.input_origin(true)?, g.painted_focused, scroll::Wheel::prepare(&g, req)?)
         };
 
         let mut geometry = Value::Null;
@@ -542,6 +545,9 @@ impl HostDriver for WebProxyHostDriver {
         let focus_from_js = data.get("focusNodeId").map(Value::as_u64);
 
         let mut g = self.shared.0.lock();
+        if let Some(wheel) = wheel {
+            wheel.confirm(&g, &data, &bounds, geometry["node"].as_u64(), resolved_point)?;
+        }
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
         let rev_after = g.scene.revision();

@@ -410,6 +410,13 @@ function prepareTelemetry() {
   };
   latestBrowserReports.crossOriginIsolated = Boolean(window.crossOriginIsolated);
   latestBrowserReports.engine = bridgeEngine;
+  // This capability belongs to the current JS/WASM pair. An older page or
+  // binding can run the app, but cannot confirm a wheel command.
+  latestBrowserReports.scrollMeasurement = Array.isArray(snap.scrollViewports) ? {
+    version: 1,
+    frame: snap.frameSeq,
+    offsets: Object.fromEntries(snap.scrollViewports.map(v => [v.node, v.offset])),
+  } : null;
 
   // Redux publishes during store construction, before the first Scene.
   // A timer or unrelated frame can flush between these two Worker messages.
@@ -1566,7 +1573,7 @@ function wheelRequest(payload, before) {
     return b && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
   });
   if (!candidates.length) throw Error("NODE_NOT_ACTIONABLE: no matching scroll viewport");
-  return {delta, candidates};
+  return {delta, candidates, beforeFrame: before.frameSeq};
 }
 
 function confirmWheel(request, after, capture) {
@@ -1575,6 +1582,9 @@ function confirmWheel(request, after, capture) {
     if (!next || !request.delta.some((d, axis) => (offset[axis] - next.offset[axis]) * d > 0)) continue;
     capture.routedNodeId = node;
     capture.routedPublicId = publicId;
+    capture.scrollReceipt = {
+      version: 1, beforeFrame: request.beforeFrame, before: offset, after: next.offset,
+    };
     capture.listenerInvoked = capture.events.some(event =>
       event.event_type === "scroll" && event.target_node_id === node);
     return true;
@@ -1815,7 +1825,8 @@ async function handleBridgeCommand(cmd) {
         routedPublicId: cap.routedPublicId,
         listenerInvoked: cap.listenerInvoked,
         focusNodeId: snap.focusedNode ?? null,
-        frameSeq: latestFrameSeq,
+        frameSeq: wheel ? snap.frameSeq : latestFrameSeq,
+        scrollReceipt: cap.scrollReceipt,
       };
     } else if (cmd_type === "dispatch_events") {
       const preDispatchFrame = latestFrameSeq;

@@ -26,6 +26,10 @@
 
 在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和当前 Rune Web 渲染路径，应用依赖的 WASI Worker 与 Rune WASM 版本须匹配。兼容范围见 [Rune 后端规范](rune-backend.md)。
 
+如果上次构建中断、生成文件为空，或更新模板后发生 WASM 版本不匹配，先退出旧的预览进程，再在仓库根目录运行 `npm run preview:web -- --rebuild-wasm`，刷新原地址。此命令需要已配置的 Rust、WASI SDK、wasm-bindgen 和 Python 3.11 以上版本。[开发启动器](../../tools/dev-preview.mjs::preparePreview)按仓库互斥构建，在私有目录核对绑定、Worker、导入图、字体与宿主 ABI，再[发布整组资源](../../tools/rune_web_assets.py::publish_binding)。Linux 使用支持目录交换的文件系统时可一次切换。其他受支持的文件系统会保留上一版目录，中断后下次启动尝试恢复。发现输出树中的符号链接时会停止。不要把源文件放进生成目录 `pkg/snippets`。使用独立 SDK 时应更新整套开发工具，避免只替换一个 WASM 或脚本。
+
+滚动命令要求页面在现有帧报告中提供 `scrollMeasurement` 版本 1。旧页面仍能继续执行其他支持的操作，尝试滚动时会收到 `UNSUPPORTED_CAPABILITY` 提示。调试桥会[比对实际帧和滚动回执](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/scroll.rs::confirm)。缺少偏移、代次已变、目标不符或画面没有沿请求方向移动时，不能报告成功。方向约定与回归步骤见[输入和场景契约](scene-and-host.md)。
+
 | 启动位置 | 原生会话文件 | Web 会话文件 |
 | --- | --- | --- |
 | 仓库根目录 | `.cavetto/runtime-ready.json` | `.cavetto/web-runtime-ready.json` |
