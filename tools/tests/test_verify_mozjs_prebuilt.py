@@ -76,9 +76,15 @@ class TestMozjsPrebuiltManifest(unittest.TestCase):
             root_lock = root / "Cargo.lock"
             isolated_lock = root / "crates/cavetto-spidermonkey/Cargo.lock"
             isolated_lock.parent.mkdir(parents=True)
-            entry = (f'[[package]]\nname = "mozjs_sys"\nversion = "{manifest["version"]}"\n'
-                     'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
-                     f'checksum = "{expected}"\n')
+            adapter = ('[[package]]\nname = "cavetto-spidermonkey"\nversion = "0.1.0"\n'
+                       'dependencies = ["mozjs", "cavetto-core"]\n')
+            binding = ('[[package]]\nname = "mozjs"\nversion = "0.29.1"\n'
+                       'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                       f'checksum = "{"a" * 64}"\ndependencies = ["mozjs_sys"]\n')
+            engine = (f'[[package]]\nname = "mozjs_sys"\nversion = "{manifest["version"]}"\n'
+                      'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                      f'checksum = "{expected}"\n')
+            entry = adapter + binding + engine
             with mock.patch.object(vmp, "REPO_ROOT", root):
                 for lock, other in ((isolated_lock, root_lock), (root_lock, isolated_lock)):
                     other.write_text(entry, encoding="utf-8")
@@ -86,9 +92,15 @@ class TestMozjsPrebuiltManifest(unittest.TestCase):
                         "", "invalid TOML", entry * 2, entry.replace(expected, "1" * 64),
                         entry.replace(manifest["version"], "1.0.0-0"),
                         entry.replace("github.com", "example.invalid"),
+                        entry.removeprefix(adapter), entry + binding,
+                        entry.replace("0.29.1", "0.29.2"), entry.replace("0.1.0", "0.1.1"),
+                        entry.replace("a" * 64, "b" * 64),
+                        entry.replace('["mozjs_sys"]', '[]'), entry.replace('["mozjs",', '['),
+                        entry.replace('["mozjs_sys"]', '"mozjs_sys"'),
+                        entry.replace('version = "0.1.0"', 'version = "0.1.0"\nsource = "git+other"'),
                     ):
                         lock.write_text(damaged, encoding="utf-8")
-                        with self.subTest(lock=lock.name), self.assertRaises(vmp.VerificationError):
+                        with self.subTest(lock=lock.relative_to(root), damaged=damaged), self.assertRaises(vmp.VerificationError):
                             vmp.load_manifest(MANIFEST_PATH)
                     lock.write_text(entry, encoding="utf-8")
                 self.assertEqual(vmp.load_manifest(MANIFEST_PATH), manifest)

@@ -50,6 +50,8 @@ cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-fea
 
 [Servo 预编译归档](https://github.com/servo/mozjs/releases/tag/mozjs-sys-v153.9.0-0) 的六个 Cavetto 目标已固定到 [tools/mozjs_prebuilt_manifest.json](../../tools/mozjs_prebuilt_manifest.json)，由 [tools/verify_mozjs_prebuilt.py](../../tools/verify_mozjs_prebuilt.py) 校验。iOS 没有对应预编译归档，继续使用 iOS-only 源码构建（见 [tools/e2e/ios_spidermonkey.py](../../tools/e2e/ios_spidermonkey.py)），清单同时固定源码 crate 的 SHA-256。
 
+校验器还检查根工作区和独立 Worker 工作区的 Cargo.lock。两者都必须从本地 cavetto-spidermonkey 经同一份 crates.io mozjs 绑定解析到固定的 mozjs_sys。允许目标特性和宿主依赖不同。锁文件只能验证构建输入，运行版本、代次和同源应用行为另由[双宿主联测](../product/features/FTR-ECO-005-independent-apps.md#one-project-from-development-to-installation)检查。
+
 | Cavetto 目标 | 来源 | 资产 / 源码 crate | SHA-256 |
 |---|---|---|---|
 | linux-x86_64 | prebuilt | `libmozjs-x86_64-unknown-linux-gnu.tar.gz` | `a8b13b584ad1ad54fa105f8dd989a9324a9cafd70d2fdd713b0d05f370e89580` |

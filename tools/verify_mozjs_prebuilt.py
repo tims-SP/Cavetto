@@ -60,6 +60,7 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _check_cargo_pins(data: dict[str, Any]) -> None:
     expected = (data["version"], "registry+https://github.com/rust-lang/crates.io-index",
                 data["targets"]["ios-aarch64"]["sha256"])
+    common = None
     for name in ("Cargo.lock", "crates/cavetto-spidermonkey/Cargo.lock"):
         try:
             with (REPO_ROOT / name).open("rb") as source:
@@ -68,10 +69,30 @@ def _check_cargo_pins(data: dict[str, Any]) -> None:
             raise VerificationError(f"cannot read {name}: {exc}") from exc
         if not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages):
             raise VerificationError(f"{name} has no Cargo package list")
-        resolved = [(p.get("version"), p.get("source"), p.get("checksum"))
-                    for p in packages if p.get("name") == "mozjs_sys"]
-        if resolved != [expected]:
+
+        def package(crate: str) -> dict[str, Any]:
+            matches = [p for p in packages if p.get("name") == crate]
+            if len(matches) != 1:
+                raise VerificationError(f"expected exactly one {crate} in {name}")
+            return matches[0]
+
+        adapter = package("cavetto-spidermonkey")
+        binding = package("mozjs")
+        engine = package("mozjs_sys")
+        if tuple(engine.get(k) for k in ("version", "source", "checksum")) != expected:
             raise VerificationError(f"expected exactly the pinned mozjs_sys version and source checksum in {name}")
+        # With one resolution per crate, Cargo.lock uses bare dependency names.
+        for owner, dependency in ((adapter, "mozjs"), (binding, "mozjs_sys")):
+            edges = owner.get("dependencies")
+            if not isinstance(edges, list) or edges.count(dependency) != 1:
+                raise VerificationError(f"missing or ambiguous {owner['name']} -> {dependency} in {name}")
+        if ("source" in adapter or binding.get("source") != expected[1]
+                or not isinstance(binding.get("checksum"), str) or not SHA256_RE.fullmatch(binding["checksum"])):
+            raise VerificationError(f"expected a local SpiderMonkey adapter and crates.io mozjs in {name}")
+        chain = (adapter.get("version"), binding.get("version"), binding["checksum"])
+        if not all(isinstance(v, str) and v for v in chain) or (common and chain != common):
+            raise VerificationError(f"SpiderMonkey adapter or mozjs resolution differs in {name}")
+        common = chain
 
 
 def load_manifest(path: Path = DEFAULT_MANIFEST) -> dict[str, Any]:
