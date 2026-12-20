@@ -63,7 +63,9 @@ class InteractivePackageTests(unittest.TestCase):
         for notice in ("LICENSE", "RELINK"):
             (pkg / f"cavetto_video.{notice}.txt").write_text(notice)
         self.binding = pkg / "cavetto_rune_web_host.js"
-        self.binding.write_text("import * as a from './snippets/rune-web-01234567/inline0.js';")
+        self.binding.write_text("import * as a from './snippets/rune-web-01234567/inline0.js';\n"
+                                "export function cavetto_web_test() {}\n"
+                                "export class CavettoCaptions {\n  constructor() {}\n  text_at() {}\n  free() {}\n}\n")
         self.snippet = pkg / "snippets" / "rune-web-01234567" / "inline0.js"
         self.snippet.parent.mkdir(parents=True)
         self.snippet.write_text("import './nested/util.js';")
@@ -129,6 +131,7 @@ class InteractivePackageTests(unittest.TestCase):
         for asset, broken, reason in (
             ("platforms/web/cavetto-video-static.js", b"", "Web runtime asset"),
             ("pkg/cavetto_video.RELINK.txt", b" ", "video notice"),
+            ("pkg/cavetto_rune_web_host.js", b"// stale binding", "Missing Web JS binding"),
             ("pkg/cavetto_video.wasm", wasm_fixture(), "Unsupported Web video decoder ABI"),
             ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(video=True), "Missing subtitle timeline ABI"),
             ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(wrong_kind=True),

@@ -59,6 +59,7 @@ function webFile(root, rel) {
 export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {}) {
   const pkg = path.resolve(root, "pkg");
   const pending = new Set(PREVIEW_ASSETS);
+  let binding = "";
   const video = requireVideo || VIDEO_ASSETS.some(name =>
     fs.lstatSync(path.join(pkg, name), { throwIfNoEntry: false }));
   if (video) for (const name of VIDEO_ASSETS) pending.add(name);
@@ -82,7 +83,9 @@ export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {
     if (!rel.endsWith(".js")) continue;
     // wasm-bindgen uses quoted relative specifiers for generated JS modules.
     const imports = /\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']/g;
-    for (const match of fs.readFileSync(file, "utf8").matchAll(imports)) {
+    const source = fs.readFileSync(file, "utf8");
+    if (rel === "cavetto_rune_web_host.js") binding = source;
+    for (const match of source.matchAll(imports)) {
       const spec = match[1] ?? "";
       const resolved = path.posix.join(path.posix.dirname(rel), spec);
       if (!spec.startsWith("./") || spec.split("/").includes("..") ||
@@ -94,7 +97,7 @@ export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {
   }
   if (video) {
     verifyWebABI(fs.readFileSync(path.join(pkg, "cavetto_rune_web_host_bg.wasm")),
-      fs.readFileSync(path.join(pkg, "cavetto_video.wasm")), runtime);
+      fs.readFileSync(path.join(pkg, "cavetto_video.wasm")), runtime, binding);
   }
 }
 

@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import sync_playwright
 
-from project_sdk import NotesProject, require, sha256, until
+from project_sdk import NotesProject, project_artifact, require, sha256, until
 
 
 class Project(NotesProject):
@@ -312,6 +312,13 @@ class Project(NotesProject):
                 if name.startswith(("pkg/", "platforms/web/")) and kit / name not in absent:
                     target = kit / name
                     target.parent.mkdir(parents=True, exist_ok=True)
+                    if name == "pkg/cavetto_spidermonkey.wasm":
+                        # The worker is read-only throughout these probes.
+                        try:
+                            target.hardlink_to(self.home / name)
+                            continue
+                        except OSError:  # Read-only or separate filesystems.
+                            pass
                     shutil.copyfile(self.home / name, target)
 
             def rejects(message):
@@ -334,13 +341,20 @@ class Project(NotesProject):
             host.write_bytes(empty_module)
             rejects("Missing subtitle timeline ABI")
             shutil.copyfile(self.home / "pkg" / host.name, host)
+            binding = kit / "pkg/cavetto_rune_web_host.js"
+            valid_js = binding.read_text()
+            for name in ("export class CavettoCaptions", "export function cavetto_web_start"):
+                binding.write_text(valid_js.replace(name, name.removeprefix("export ")))
+                rejects("Missing Web JS binding")
+            binding.write_text(valid_js)
             runtime = kit / "platforms/web/cavetto-web-runtime.js"
             runtime.write_text(runtime.read_text().replace("cavetto_web_start", "cavetto_web_removed"))
             rejects("Web Preview ABI drift")
         self.record("preflight-rejections", missing=[p.name for p in absent],
-                    blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True)
+                    blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True, js_host=True, js_captions=True)
 
     def scenario(self):
+        release = project_artifact(self, "release")
         self.media_preflight()
         text = "Cavetto-42"
         native = self.ready.with_name("native-runtime-ready.json")
@@ -350,7 +364,13 @@ class Project(NotesProject):
         original = config.read_text()
         with self.start(True):
             self.status("No saved note")
-            self.check_map()
+            debug = project_artifact(self, "debug")
+            require(all(release[key] == debug[key] for key in ("source_sha256", "config_sha256")),
+                    "debug and release came from different application sources")
+            require(self.check_map() == debug["revision"] == "rev-" + debug["bundle_sha256"][:12],
+                    "different debug bundle in the running application")
+            self.record("same-source", source_sha256=debug["source_sha256"], config_sha256=debug["config_sha256"],
+                        release_sha256=release["bundle_sha256"], debug_sha256=debug["bundle_sha256"])
             self.check_map("note-input")
             self.check_map("note-status")
             self.pointer("note-input")

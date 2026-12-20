@@ -63,10 +63,11 @@ for (const [label, file] of [["wasm host artifact", wasmPath], ["web runtime", r
 }
 
 const video = opt("video", "");
+const binding = opt("binding", "");
 let count;
 try {
   count = verifyWebABI(fs.readFileSync(wasmPath), video ? fs.readFileSync(video) : null,
-    fs.readFileSync(runtimePath, "utf8"));
+    fs.readFileSync(runtimePath, "utf8"), binding ? fs.readFileSync(binding, "utf8") : undefined);
 } catch (error) {
   console.error("FAIL: " + (error instanceof Error ? error.message : String(error)));
   process.exit(1);

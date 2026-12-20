@@ -116,6 +116,7 @@ def stage_web_assets(source: Path, root: Path) -> None:
     # require Node for desktop packaging and the browser benchmark.
     command = ["node", str(Path(__file__).resolve().with_name("verify-web-abi.mjs")),
                f"--wasm={pkg / 'cavetto_rune_web_host_bg.wasm'}",
+               f"--binding={pkg / 'cavetto_rune_web_host.js'}",
                f"--video={pkg / 'cavetto_video.wasm'}",
                f"--runtime={web / 'cavetto-web-runtime.js'}"]
     try:

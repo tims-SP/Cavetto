@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { alive, launchProject, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
-import { checkWebImports } from "../web-abi.mjs";
+import { checkWebBinding, checkWebImports } from "../web-abi.mjs";
 
 test("Runtime imports must bind exactly the functions exposed by the paired Rune host", () => {
   const host = ["cavetto_web_start_0123456789abcdef", "cavetto_web_snapshot", "other_symbol"];
@@ -25,6 +25,24 @@ test("Runtime imports must bind exactly the functions exposed by the paired Rune
   }
   assert.throws(() => checkWebImports(host, runtime.replaceAll("cavetto_rune_web_host", "unrelated")),
     /ABI drift/);
+});
+
+test("Static previews require the matching generated JS and caption class", () => {
+  const functions = ["cavetto_web_start_0123456789abcdef", "unrelated"];
+  const binding = "export function cavetto_web_start() {}\nexport class CavettoCaptions {\n" +
+    "  constructor(input) {}\n  text_at(position) {}\n  free() {}\n}\n";
+  checkWebBinding(functions, "throw Error('must never run');\n" + binding);
+  for (const stale of [
+    "const fake = `\n" + binding + "`;",
+    binding.replace("text_at(position)", "static text_at(position)"),
+    binding.replace("text_at(position)", "get text_at()"),
+    binding.replace("export function", "export default function"),
+    binding.replace("export class", "class") + "\nexport class Other { text_at() {} }",
+  ]) assert.throws(() => checkWebBinding(functions, stale), /Missing Web JS binding/);
+  for (const name of ["export class", "export function", "constructor", "text_at", "free"]) {
+    const stale = "/* " + binding + " */\n" + binding.replace(name, "missing");
+    assert.throws(() => checkWebBinding(functions, stale), /Missing Web JS binding/);
+  }
 });
 
 function project(t) {
