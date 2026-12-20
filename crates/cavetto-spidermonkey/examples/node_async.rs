@@ -86,6 +86,10 @@ fn main() -> Result<(), String> {
             commands: BTreeMap::new(),
             dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1") && (local.is_some() || env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")),
             unix_listen: env::var("BENCH_UNIX_LISTEN").ok(),
+            unix_bindings: env::var("BENCH_UNIX_BINDINGS").ok()
+                .map(|s| serde_json::from_str::<Vec<String>>(&s)).transpose()
+                .map_err(|e| e.to_string())?.unwrap_or_default().into_iter()
+                .map(|name|name.replace("{pid}", &std::process::id().to_string())).collect(),
             udp: (env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")).then(|| {
                 let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
                 (local, local)

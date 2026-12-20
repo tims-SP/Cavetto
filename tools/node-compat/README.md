@@ -103,7 +103,18 @@ The first command runs the assertion bodies of the two provider-gated upstream c
 
 ## Linux local transports
 
-The host can grant one application-private Unix socket path through `NodeConfig.unix_listen` alongside access to `node-files`. The listener pins the parent directory and socket inode. A client can connect only to the current generation's listener. Closing the listener preserves a replacement file. TCP clients can bind a loopback source of the same address family. HTTP/1.1 supports streaming a chunked upload while the client reads the response.
+Linux hosts can grant an application-private Unix socket path through `NodeConfig.unix_listen` alongside access to `node-files`. The additional `unix_bindings` list accepts exact file paths or Linux abstract names beginning with NUL. Existing Rust struct literals can set it to `Vec::new()`. The listener pins the parent directory and socket inode. A client can connect only to the current generation's listener. Closing the listener preserves a replacement file. TCP clients can bind a loopback source of the same address family. HTTP/1.1 supports streaming a chunked upload while the client reads the response.
+
+The Linux native runtime reports `linux` through both `process.platform` and `os.platform()`. A `net.BoundSocket` owns one non-listening descriptor until close or a single transfer into a socket or server. Wildcards map to authorized loopback addresses. The descriptor number returned by `fd()` does not serve as an adoption token. The reactor releases idle reservations on revocation.
+
+Run the additional upstream `net-boundsocket` file separately from the 453 files. It expects unprivileged users to be denied port 1. On Linux hosts allowing unprivileged low ports, the following command uses a private network namespace with the default threshold of 1024. Both runtimes execute the unchanged file as an ordinary user. The command requires user namespaces and iproute2.
+
+```sh
+unshare --user --map-root-user --net sh -ec '
+  ip link set lo up
+  unshare --user --map-user=1000 --map-group=1000 node tools/node-compat/official-extra.mts "$1" "$2" net-boundsocket
+' sh /workspace/node-official "$exe"
+```
 
 The official runner detects IPv6 on the test host and grants a sandbox path for upstream PIPE fixtures. It provisions the matching HTTPS identity and explicitly trusts the fixture CA or the self-signed `rsa_cert.crt`. All native connections verify the peer identity and hostname. If the host provisions a single self-signed certificate as both the trust store and the server identity of an owned local listener, rustls uses direct trust with an exact certificate pin, validity, self-signature and usage checks. Other connections use CA validation. For the upstream agent1 service the host also provisions exact SNI aliases via NodeConfig.local_tls_aliases. Only a connection to an owned loopback listener with rejectUnauthorized set to false may use an alias. The client checks the host-provisioned leaf, CA chain and reference name, preserves the requested SNI and reports the original name mismatch through authorizationError. The drain and Unix socket results measure transport with that trust setting. They do not demonstrate Node's permissive certificate mode.
 

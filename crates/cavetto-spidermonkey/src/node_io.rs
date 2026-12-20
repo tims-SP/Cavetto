@@ -504,6 +504,7 @@ async fn run_socket(
     http2: bool,
     addr: SocketAddr,
     source: Option<std::net::IpAddr>,
+    prebound: Option<socket2::Socket>,
     tls: Option<TlsTarget>,
     tls_config: Option<Arc<rustls::ClientConfig>>,
     mut commands: mpsc::Receiver<Command>,
@@ -511,7 +512,9 @@ async fn run_socket(
 ) {
     let result = async {
         let dial = async {
-            if let Some(source) = source {
+            if let Some(socket) = prebound {
+                tokio::net::TcpSocket::from_std_stream(socket.into()).connect(addr).await
+            } else if let Some(source) = source {
                 let socket = if source.is_ipv4() {
                     tokio::net::TcpSocket::new_v4()?
                 } else {
@@ -846,6 +849,7 @@ impl NodeIo {
         allow_local_alias: bool,
         ws: Option<Value>,
         proxy: Option<&Value>,
+        prebound: Option<socket2::Socket>,
         server: &super::node_server::NodeServer,
     ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
@@ -856,6 +860,9 @@ impl NodeIo {
             .map_err(|_| "ENOTSUP: DNS provider not installed")?;
         let addr = SocketAddr::new(ip, port);
         let (scope, bound) = self.authorize_peer(addr, server)?;
+        if prebound.is_some() && (bound.is_none() || local_address.is_some() || proxy.is_some()) {
+            return Err("EACCES: bound source requires an owned listener".into());
+        }
         let mut proxy = proxy.map(proxy::Proxy::parse).transpose()?;
         if let Some(proxy) = &mut proxy {
             if http2 || ws.is_some() { return Err("EINVAL: unsupported proxy transport".into()); }
@@ -904,7 +911,7 @@ impl NodeIo {
             }
         }
         self.runtime.spawn(run_socket(
-            resource, bound, ws, proxy, http2, addr, source, tls, tls_config, commands, rx,
+            resource, bound, ws, proxy, http2, addr, source, prebound, tls, tls_config, commands, rx,
         ));
         Ok(id)
     }
@@ -953,8 +960,7 @@ impl NodeIo {
     }
 
     #[cfg(target_os="linux")]
-    pub(super) fn connect_unix(&mut self,path:&str,pin:Arc<std::fs::File>,tls:Option<String>,ca:Option<&str>)->Result<u64,String>{
-        use std::os::fd::AsRawFd;
+    pub(super) fn connect_unix(&mut self,path:&str,pin:Arc<super::node_server::unix::Pin>,source:Option<super::node_server::unix::Reservation>,tls:Option<String>,ca:Option<&str>)->Result<u64,String>{
         if self.sockets.len()>=MAX_SOCKETS || self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: Unix socket budget".into());
         }
@@ -965,10 +971,20 @@ impl NodeIo {
         let roots=self.host_ca.clone();
         let direct=self.direct_identity;
         self.runtime.spawn(async move {
+            let (socket,owner)=match source {
+                Some(bound)=>(Some(bound.socket),Some(bound.source)),
+                None=>(None,None),
+            };
             let work=async {
-                // Connect via the pinned socket inode, even if the path is concurrently replaced.
-                let name=format!("/proc/self/fd/{}",pin.as_raw_fd());
-                let socket=tokio::time::timeout(Duration::from_secs(5),tokio::net::UnixStream::connect(name))
+                // Keep the source binding and destination pin until the OS has connected.
+                let name=pin.target();
+                let dial=async {
+                    match socket {
+                        Some(s)=>s.connect(name).await,
+                        None=>tokio::net::UnixStream::connect(name).await,
+                    }
+                };
+                let socket=tokio::time::timeout(Duration::from_secs(5),dial)
                     .await.map_err(|_|"Unix socket timeout")?.map_err(|e|e.to_string())?;
                 drop(pin);
                 let stream=if let Some(name)=tls {
@@ -982,6 +998,7 @@ impl NodeIo {
             let result=tokio::select! {
                 biased;
                 _=cancelled(&mut cancel)=>Err("EACCES: Unix socket revoked".into()),
+                _=async {if let Some(src)=&owner {src.cancelled().await}}, if owner.is_some()=>Err("EACCES: Unix source revoked".into()),
                 result=work=>result,
             };
             if let Err(message)=result{resource.error=message}

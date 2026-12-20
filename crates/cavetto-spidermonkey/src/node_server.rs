@@ -31,7 +31,8 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 
 #[cfg(target_os = "linux")]
-mod unix;
+pub(super) mod unix;
+mod bound;
 mod chunked;
 mod validation;
 mod field_case;
@@ -904,7 +905,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 struct Listener {
     reference: Weak<NetworkRef>,
     #[cfg(target_os = "linux")]
-    unix: Option<Weak<std::fs::File>>,
+    unix: Option<Weak<unix::Pin>>,
     tcp: Option<(SocketAddr, Weak<tokio::net::TcpListener>)>,
     grant: Arc<ListenerGrant>,
 }
@@ -919,6 +920,10 @@ pub struct NodeServer {
     metrics: Arc<Metrics>,
     dual_stack: bool,
     listener_limit: usize,
+    reserved: HashMap<u64, bound::Held<bound::TcpBinding>>,
+    released: std::collections::VecDeque<SocketAddr>,
+    #[cfg(target_os = "linux")]
+    unix_reserved: HashMap<u64, bound::Held<unix::Reservation>>,
     listeners: HashMap<u64, Listener>,
     requests: HashMap<u64, RequestSlot>,
     connections: HashMap<u64, ConnectionControl>,
@@ -953,6 +958,10 @@ impl NodeServer {
             rx,
             metrics,
             dual_stack,
+            reserved: HashMap::new(),
+            released: Default::default(),
+            #[cfg(target_os = "linux")]
+            unix_reserved: HashMap::new(),
             listener_limit: if self_dial { 16 } else { 1 },
             listeners: HashMap::new(),
             requests: HashMap::new(),
@@ -1021,6 +1030,7 @@ impl NodeServer {
         h2: bool,
         timeouts: [u64; 2],
         validation: u64,
+        reservation: Option<u64>,
     ) -> Result<Value, String> {
         let header_deadline = timeouts.into_iter().filter(|v| *v != 0)
             .map(Duration::from_millis).fold(IO_TIMEOUT, Duration::min);
@@ -1030,7 +1040,10 @@ impl NodeServer {
         let ip: std::net::IpAddr = host
             .parse()
             .map_err(|_| "EINVAL: numeric loopback listener required")?;
-        let requested = SocketAddr::new(ip, port);
+        let binding = reservation.map(|key| self.take_tcp(key)).transpose()?;
+        let requested = binding.as_ref().map_or(SocketAddr::new(ip, port), |b| b.scope);
+        let ip = requested.ip();
+        let port = requested.port();
         if port != 0 && self.own_listener(requested).is_some() {
             return Err("EADDRINUSE: listener in use".into());
         }
@@ -1067,47 +1080,27 @@ impl NodeServer {
             return Err("EMFILE: listener budget".into());
         }
         let tls = self.accept_tls(tls, raw.is_some(), h2)?;
-        let (cancel, _) = watch::channel(false);
-        let signal = cancel.clone();
-        let handle = self
-            .permissions
-            .register_host_locked_handle(
-                LISTEN_CAPABILITY,
-                &self.ctx.generation_id,
-                &scope,
-                if raw.is_some() {
-                    "tcp.listener"
-                } else {
-                    "http.listener"
-                },
-                Arc::new(move || {
-                    signal.send_replace(true);
-                }),
-            )
-            .map_err(|error| error.to_string())?;
-        let grant = Arc::new(ListenerGrant {
-            validation,
-            stop_accepting: watch::channel(false).0,
-            permissions: self.permissions.clone(),
-            handle,
-            generation: self.ctx.generation_id.clone(),
-            scope,
-            cancel,
-        });
+        let kind = if raw.is_some() { "tcp.listener" } else { "http.listener" };
+        let grant = self.tcp_grant(scope, validation, kind)?;
         // std::net::TcpListener uses a platform default backlog (128 on this
         // Linux baseline). Explicit backlog matches the audited admission cap.
         // OS may clamp it; never expands the active connection quota.
-        let socket = socket2::Socket::new(
-            socket2::Domain::for_address(requested),
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )
-        .map_err(|_| "EIO: listener socket")?;
-        socket.bind(&requested.into()).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AddrInUse => "EADDRINUSE: listener in use",
-            std::io::ErrorKind::PermissionDenied => "EACCES: listener denied",
-            _ => "EIO: listener bind failed",
-        })?;
+        let socket = if let Some(binding) = binding {
+            binding.socket
+        } else {
+            let socket = socket2::Socket::new(
+                socket2::Domain::for_address(requested),
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )
+            .map_err(|_| "EIO: listener socket")?;
+            socket.bind(&requested.into()).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AddrInUse => "EADDRINUSE: listener in use",
+                std::io::ErrorKind::PermissionDenied => "EACCES: listener denied",
+                _ => "EIO: listener bind failed",
+            })?;
+            socket
+        };
         socket
             .listen(MAX_SOCKETS as i32)
             .map_err(|_| "EIO: listener backlog")?;
@@ -1565,6 +1558,7 @@ impl NodeServer {
             .map(BodyInput::take)
     }
     pub fn drain(&mut self, out: &mut Vec<Value>) {
+        self.prune_reservations();
         let first = out.len();
         for _ in 0..EVENT_LIMIT {
             let Ok(event) = self.rx.try_recv() else { break };

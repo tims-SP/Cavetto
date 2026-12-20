@@ -2,22 +2,55 @@
 //! Spec: docs/specs/node-compat.md
 use super::super::{
     node_io::{Acceptor, SocketLease},
-    node_tasks::{FS_CAPABILITY, ioerr},
+    node_tasks::{ioerr, FS_CAPABILITY},
 };
 use super::{
-    Events, Listener, ListenerGrant, ListenerGuard, NodeServer, UNIX_LISTEN, cancelled, id,
+    cancelled, id, Events, Listener, ListenerGrant, ListenerGuard, NodeServer, UNIX_LISTEN,
 };
 use cap_std::fs::{Dir, FileTypeExt, MetadataExt};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     os::fd::AsRawFd,
     path::Path,
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
 };
-use tokio::{net::UnixListener, sync::watch};
+use tokio::{
+    net::{UnixListener, UnixSocket},
+    sync::watch,
+};
+
+pub(crate) struct Reservation {
+    pub(crate) socket: UnixSocket,
+    pub(crate) source: Source,
+    pub(super) grant: Arc<ListenerGrant>,
+}
+
+pub(crate) struct Source {
+    _file: Option<Binding>,
+    grant: Arc<ListenerGrant>,
+}
+
+impl Source {
+    pub(crate) async fn cancelled(&self) {
+        cancelled(&mut self.grant.cancel.subscribe()).await
+    }
+}
+
+pub(crate) struct Pin {
+    socket: UnixListener,
+    source: Source,
+}
+
+impl Pin {
+    pub(crate) fn target(&self) -> String {
+        match &self.source._file {
+            Some(file) => format!("/proc/self/fd/{}", file.pin.as_raw_fd()),
+            None => self.source.grant.scope.clone(),
+        }
+    }
+}
 
 struct Binding {
-    socket: UnixListener,
     pin: Arc<std::fs::File>,
     parent: Dir,
     leaf: String,
@@ -45,7 +78,7 @@ impl Drop for Binding {
 }
 
 impl NodeServer {
-    pub(crate) fn own_unix(&self, path: &str, parent: Dir) -> Result<Arc<std::fs::File>, String> {
+    pub(crate) fn own_unix(&self, path: &str, parent: Option<Dir>) -> Result<Arc<Pin>, String> {
         use std::os::unix::fs::MetadataExt as _;
         let fd = self
             .listeners
@@ -60,42 +93,49 @@ impl NodeServer {
                 entry.unix.as_ref()?.upgrade()
             })
             .ok_or("EACCES: not an owned Unix listener")?;
+        let Some(file) = &fd.source._file else {
+            return Ok(fd);
+        };
+        let parent = parent.ok_or("EINVAL: Unix socket parent")?;
         let leaf = Path::new(path).file_name().ok_or("EINVAL: socket name")?;
         let current = parent.symlink_metadata(leaf).map_err(ioerr)?;
-        let pinned = fd.metadata().map_err(ioerr)?;
+        let pinned = file.pin.metadata().map_err(ioerr)?;
         if (current.dev(), current.ino()) != (pinned.dev(), pinned.ino()) {
             return Err("EACCES: Unix socket path changed".into());
         }
         Ok(fd)
     }
 
-    pub(crate) fn listen_unix(
+    pub(crate) fn reserve_unix(
         &mut self,
         path: &str,
-        parent: Dir,
-        acceptor: Option<Acceptor>,
-        encrypted: bool,
-        deadline: u64,
-        validation: u64,
+        parent: Option<Dir>,
     ) -> Result<Value, String> {
-        if self.metrics.event_overflow.load(Ordering::Acquire) {
-            return Err("EIO: event queue failed".into());
+        if self.unix_reserved.len() >= self.listener_limit {
+            return Err("EMFILE: Unix socket reservation budget".into());
         }
-        if self
-            .listeners
-            .values()
-            .any(|entry| entry.tcp.is_none() && entry.grant.scope == path)
-        {
-            return Err("EADDRINUSE: Unix socket already bound".into());
-        }
-        if self.listeners.len() >= self.listener_limit {
-            return Err("EMFILE: listener budget".into());
-        }
-        let tls = self.accept_tls(encrypted, acceptor.is_some(), false)?;
-        let leaf = Path::new(path)
-            .file_name()
-            .and_then(|v| v.to_str())
-            .ok_or("EINVAL: socket name")?;
+        let reservation = self.bind_unix(path, parent, 0)?;
+        let key = id();
+        let fd = reservation.socket.as_raw_fd();
+        let grant = reservation.grant.clone();
+        self.unix_reserved
+            .insert(key, self.hold(reservation, grant));
+        Ok(json!({"id":key,"fd":fd,"address":path}))
+    }
+
+    pub(crate) fn take_unix(&mut self, key: u64) -> Result<Reservation, String> {
+        self.unix_reserved
+            .remove(&key)
+            .ok_or("EBADF: Unix socket reservation")?
+            .take()
+    }
+
+    fn bind_unix(
+        &self,
+        path: &str,
+        parent: Option<Dir>,
+        validation: u64,
+    ) -> Result<Reservation, String> {
         let (cancel, _) = watch::channel(false);
         let signal = cancel.clone();
         let handle = self
@@ -119,16 +159,34 @@ impl NodeServer {
             scope: path.to_owned(),
             cancel,
         });
-        // cap-std 3.4 does not implement Dir::bind_unix_listener. Pin the resolved
-        // directory and use a single filename, never the user path, in bind(2).
-        let address = format!("/proc/self/fd/{}/{}", parent.as_raw_fd(), leaf);
-        let socket = {
-            let _entered = self.runtime.enter();
-            UnixListener::bind(&address).map_err(|e| match e.kind() {
+        let socket = UnixSocket::new_stream().map_err(ioerr)?;
+        let bind = |address: &str| {
+            socket.bind(address).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AddrInUse => "EADDRINUSE: Unix socket in use".to_owned(),
                 _ => ioerr(e),
-            })?
+            })
         };
+        let Some(parent) = parent else {
+            if !path.starts_with('\0') {
+                return Err("EINVAL: missing socket parent".into());
+            }
+            bind(path)?;
+            return Ok(Reservation {
+                socket,
+                source: Source {
+                    _file: None,
+                    grant: grant.clone(),
+                },
+                grant,
+            });
+        };
+        let leaf = Path::new(path)
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or("EINVAL: socket name")?;
+        // Pin the resolved directory. Only the final filename enters bind(2).
+        let address = format!("/proc/self/fd/{}/{}", parent.as_raw_fd(), leaf);
+        bind(&address)?;
         use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt};
         let pin = Arc::new(
             std::fs::OpenOptions::new()
@@ -151,7 +209,6 @@ impl NodeServer {
             }),
         );
         let mut binding = Binding {
-            socket,
             pin,
             parent,
             leaf: leaf.into(),
@@ -163,20 +220,73 @@ impl NodeServer {
         if !grant.valid() {
             return Err("EACCES: listener revoked".into());
         }
+        Ok(Reservation {
+            socket,
+            source: Source {
+                _file: Some(binding),
+                grant: grant.clone(),
+            },
+            grant,
+        })
+    }
+
+    pub(crate) fn listen_unix(
+        &mut self,
+        path: &str,
+        parent: Option<Dir>,
+        reservation: Option<u64>,
+        acceptor: Option<Acceptor>,
+        encrypted: bool,
+        deadline: u64,
+        validation: u64,
+    ) -> Result<Value, String> {
+        if self.metrics.event_overflow.load(Ordering::Acquire) {
+            return Err("EIO: event queue failed".into());
+        }
+        if self
+            .listeners
+            .values()
+            .any(|entry| entry.tcp.is_none() && entry.grant.scope == path)
+        {
+            return Err("EADDRINUSE: Unix socket already bound".into());
+        }
+        if self.listeners.len() >= self.listener_limit {
+            return Err("EMFILE: listener budget".into());
+        }
+        let tls = self.accept_tls(encrypted, acceptor.is_some(), false)?;
+        let bound = match reservation {
+            Some(key) => self.take_unix(key)?,
+            None => self.bind_unix(path, parent, validation)?,
+        };
+        if bound.grant.scope != path {
+            return Err("EINVAL: Unix bound path mismatch".into());
+        }
+        let grant = bound.grant;
+        let socket = {
+            let _enter = self.runtime.enter();
+            bound
+                .socket
+                .listen(super::MAX_SOCKETS as u32)
+                .map_err(ioerr)?
+        };
+        let binding = Arc::new(Pin {
+            socket,
+            source: bound.source,
+        });
         let sid = id();
-        let reference=Arc::new(super::NetworkRef::new(&self.metrics));
+        let reference = Arc::new(super::NetworkRef::new(&self.metrics));
         self.listeners.insert(
             sid,
             Listener {
-                reference:Arc::downgrade(&reference),
+                reference: Arc::downgrade(&reference),
                 tcp: None,
-                unix: Some(Arc::downgrade(&binding.pin)),
+                unix: Some(Arc::downgrade(&binding)),
                 grant: grant.clone(),
             },
         );
         self.metrics.active_listeners.fetch_add(1, Ordering::AcqRel);
         let guard = ListenerGuard {
-            _reference:reference,
+            _reference: reference,
             metrics: self.metrics.clone(),
             events: self.events.clone(),
             listener: sid,
@@ -194,7 +304,7 @@ impl NodeServer {
 }
 
 async fn serve_unix(
-    binding: Binding,
+    binding: Arc<Pin>,
     guard: ListenerGuard,
     acceptor: Option<Acceptor>,
     tls: Option<tokio_rustls::TlsAcceptor>,
@@ -247,7 +357,8 @@ async fn serve_unix(
                 metrics.tls_handshakes.fetch_add(1, Ordering::Relaxed);
                 let name = stream.get_ref().1.server_name().map(str::to_owned);
                 if let Some(raw) = acceptor {
-                    let info = json!({"server":sid,"path":grant.scope,"encrypted":true,"servername":name});
+                    let info =
+                        json!({"server":sid,"path":grant.scope,"encrypted":true,"servername":name});
                     raw.serve(id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                         .await;
                 } else {
@@ -263,7 +374,8 @@ async fn serve_unix(
                     .await;
             } else {
                 super::serve(
-                    stream, false, sid, None, None, false, None, grant, events, metrics, lease, timeout,
+                    stream, false, sid, None, None, false, None, grant, events, metrics, lease,
+                    timeout,
                 )
                 .await;
             }
