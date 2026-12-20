@@ -6,6 +6,23 @@ import path from "node:path";
 import test from "node:test";
 import { previewPlan, removeOwnedReady } from "../dev-preview.mjs";
 import { projectLock } from "../project-dev.mjs";
+import { chooseLocalFile, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
+
+test("A local feed needs a gesture and a single bounded UTF-8 document", async () => {
+  assert.deepEqual(await chooseLocalFile().result, {code:"DENIED"});
+  for (const text of ["", "  ", "\x00", "\x0b", "\ufffe", "\uffff", " -----BEGIN OPENSSH PRIVATE KEY-----"]) {
+    assert.equal(validateFeedText(text), "INVALID_FILE");
+  }
+  for (const file of [new File(["<rss/>"], "private.key"), new File([Uint8Array.of(0xc0)], "x.rss")]) {
+    assert.deepEqual(await readLocalFeed(file), {ok:false, code:"INVALID_FILE"});
+  }
+  assert.deepEqual(await readLocalFeed(new File(["\ufeff<feed>阅读</feed>"], "本地.ATOM")),
+                   {ok:true, text:"<feed>阅读</feed>"});
+  assert.equal(validateFeedText("x".repeat(2 << 20)), undefined);
+  assert.deepEqual(await readLocalFeed({
+    name:"large.xml", size:(2 << 20) + 1, arrayBuffer() { assert.fail("large file was read"); },
+  }), {ok:false, code:"TOO_LARGE"});
+});
 
 test("Web Preview respects Cargo paths and separates RPC, browser and native sessions", t => {
   const previous = process.env.CARGO_TARGET_DIR;
