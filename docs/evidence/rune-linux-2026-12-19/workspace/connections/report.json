@@ -1,0 +1,370 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 960,
+  "height": 680,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "25f855ececfa86d1874b992cc613b1519867167b58427e5b6f9a399405803b8c",
+    "cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "8160f730a1d53e2821d8a95baaecb0faddf6db1a04867c75e7b5eed397fddea4",
+    "shell-deck.js": "f3fbc17c834a05c3b9ffef83b1f4fa0411fb58ee0b25ddb47accf5f17100aba9",
+    "feed-reader.js": "aec33cf9014f889ad8912f6099a2d26a476d69817d43c89ef9e722ad759a3124",
+    "staging-board.js": "20043559a20597d3fb39a832d84ff09e2f81c49a1c98a518d27df8b557ca02fb",
+    "file-manager.js": "a31c5b975a017eff084baf4992e3ee8b011a0a6897ffc1a02310c91a14669e18",
+    "home.js": "6a67607e77d51dc63b583b1fdd94738c906d1a7c42795299f7c409754facce18",
+    "images.js": "4ee93538b9f1e9177663c86f7f622c175ecc97ba687ffab447851b6aa9a54dde",
+    "books.js": "32fb920aed24d3e5a06e421329c04f3140ef741bc6f3ec9ac28c648c37c39ea9",
+    "video.js": "5c6a920d5730009b8b560b3aff8d9c18d40ccddbfaac6ec6c91767ddf55e475b"
+  },
+  "captures": {
+    "initial": "c5f19ed3c556316c46da3813ea589da9b6542d0d2f986017295950da9268b7d0",
+    "sharing-off": "830ac2ff48379d4485aea83154baef8b1757486cb7f5c628088bd4032b8c16f0",
+    "hidden": "4b4ac1ebd60ee63a7fdf2e1d85391f12fe9f30a55da9055d0df63489ee2bcf78",
+    "reader-blocked": "7dd308e391f057ef92cf63bd5b6e207c9a1f332fc0424e19c34e0ef95dfb5c2d",
+    "cancelled-review": "ea8989fac5571259dbc7524982808717ddab20f16bbfaf0e4fbd5dc52fb397de",
+    "restarted": "be7f68c20459b3496d3180d01111379a22567df2527bc27d2b01a762ef0b9e05",
+    "review-collect": "66ec64bac84138334b65bbfae643c43c3dc456e5917f204da532bc41d76697a5",
+    "sharing-on": "f1871c6de7c821d9b23931b202cd43ed4f1d6b9c363d5eaba919e596e23b0c97",
+    "saving-blocked": "f8f1f2e3db48148f70787a885614abc9f3f9a25858071220a0bd5ec6e4024ddd",
+    "review-save": "fe150b7f02b99df7e8b3993f3df3478047bc4a12dc7e4c3dbc2494308caca27f",
+    "both-on": "87dc3a26c3404e8f681500c3eea5c121ba0a66b491b74108eaddf3334a55eaa4",
+    "saved": "637080b51d38d8e5beb7a0d612696b937f40d86aef3319baa303cedd91408780",
+    "reopened": "7a733940a947674b15961fd8dd8f2a1ac95dd81655feb2f836e9569e8f8af983",
+    "preserved": "8c3fff0feea04965b54ebe701bd7b8189b3ae579fb34630dd4d94c5ce08697b3"
+  },
+  "clicks": [
+    {
+      "id": "nav-reader",
+      "point": [
+        118,
+        160
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "article-title"
+    },
+    {
+      "id": "collect",
+      "point": [
+        892,
+        218
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        374,
+        28
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "provider-collect-revoke"
+    },
+    {
+      "id": "provider-collect-revoke",
+      "point": [
+        895,
+        187
+      ],
+      "before": 6,
+      "committed": 8,
+      "observed": "provider-collect-allow"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        268,
+        28
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        118,
+        160
+      ],
+      "before": 9,
+      "committed": 10,
+      "observed": "collect-blocked"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        374,
+        28
+      ],
+      "before": 10,
+      "committed": 11,
+      "observed": "provider-save-revoke"
+    },
+    {
+      "id": "provider-save-revoke",
+      "point": [
+        895,
+        238
+      ],
+      "before": 11,
+      "committed": 13,
+      "observed": "provider-save-allow"
+    },
+    {
+      "id": "provider-collect-allow",
+      "point": [
+        872,
+        187
+      ],
+      "before": 13,
+      "committed": 15,
+      "observed": "provider-collect-cancel"
+    },
+    {
+      "id": "provider-collect-cancel",
+      "point": [
+        80,
+        298
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "provider-collect-allow"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        374,
+        28
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "provider-collect-allow"
+    },
+    {
+      "id": "provider-collect-allow",
+      "point": [
+        872,
+        187
+      ],
+      "before": 4,
+      "committed": 6,
+      "observed": "provider-collect-confirm"
+    },
+    {
+      "id": "provider-collect-confirm",
+      "point": [
+        173,
+        298
+      ],
+      "before": 6,
+      "committed": 8,
+      "observed": "provider-collect-revoke"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        268,
+        28
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        374,
+        28
+      ],
+      "before": 9,
+      "committed": 10,
+      "observed": "provider-save-allow"
+    },
+    {
+      "id": "provider-save-allow",
+      "point": [
+        872,
+        238
+      ],
+      "before": 10,
+      "committed": 12,
+      "observed": "provider-save-confirm"
+    },
+    {
+      "id": "provider-save-confirm",
+      "point": [
+        170,
+        349
+      ],
+      "before": 12,
+      "committed": 14,
+      "observed": "provider-save-revoke"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        268,
+        28
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-board",
+      "point": [
+        318,
+        160
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "board-title"
+    },
+    {
+      "id": "save-as",
+      "point": [
+        65,
+        224
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "picker-title"
+    },
+    {
+      "id": "save-documents",
+      "point": [
+        80,
+        223
+      ],
+      "before": 17,
+      "committed": 20,
+      "observed": "file-receipt-toggle"
+    },
+    {
+      "id": "file-receipt-toggle",
+      "point": [
+        204,
+        210
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "file-digest"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        374,
+        28
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "provider-save-revoke"
+    },
+    {
+      "id": "provider-save-revoke",
+      "point": [
+        895,
+        238
+      ],
+      "before": 4,
+      "committed": 6,
+      "observed": "provider-save-allow"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        268,
+        28
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-files",
+      "point": [
+        519,
+        160
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "file-receipt"
+    }
+  ],
+  "exits": [
+    0,
+    0,
+    0
+  ],
+  "clientSizes": [
+    [
+      960,
+      680
+    ],
+    [
+      960,
+      680
+    ],
+    [
+      960,
+      680
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "connections": {
+    "initial": {
+      "collect": "Allowed",
+      "save": "Allowed"
+    },
+    "sharing-off": {
+      "collect": "Not allowed",
+      "save": "Allowed"
+    },
+    "cancelled-review": {
+      "collect": "Not allowed",
+      "save": "Not allowed"
+    },
+    "restarted": {
+      "collect": "Not allowed",
+      "save": "Not allowed"
+    },
+    "sharing-on": {
+      "collect": "Allowed",
+      "save": "Not allowed"
+    },
+    "both-on": {
+      "collect": "Allowed",
+      "save": "Allowed"
+    },
+    "reopened": {
+      "collect": "Allowed",
+      "save": "Allowed"
+    }
+  },
+  "blocked": [
+    "save-as",
+    "collect",
+    "save-as",
+    "save-as"
+  ],
+  "receipt": {
+    "bytes": 193,
+    "file": "Documents/article-568220dc3deb9ba8.txt",
+    "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b",
+    "status": "saved"
+  },
+  "reopenedReceipt": {
+    "bytes": 193,
+    "file": "Documents/article-568220dc3deb9ba8.txt",
+    "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b",
+    "status": "saved"
+  }
+}

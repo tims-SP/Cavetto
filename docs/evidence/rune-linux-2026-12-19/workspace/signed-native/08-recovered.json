@@ -1,0 +1,14 @@
+{
+  "data": {
+    "captureSource": "window_frame",
+    "height": 680,
+    "width": 880,
+    "artifact": {
+      "byte_size": 52899,
+      "generation_id": "gen-2",
+      "kind": "frame_png",
+      "mime_type": "image/png",
+      "sha256": "83152fc0a85524c67727232cdfa0d8756929299f9451068ac137638be0c1ea7c"
+    }
+  }
+}

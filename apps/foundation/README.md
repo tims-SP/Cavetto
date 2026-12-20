@@ -57,9 +57,26 @@ python3 tools/e2e/run-linux-workspace.py --width 320 --height 568 \
   --feed tests/fixtures/foundation.xml --out "$reports/narrow"
 python3 tools/e2e/run-linux-workspace.py --width 960 --height 680 --scale 1.5 \
   --feed tests/fixtures/foundation.xml --out "$reports/scaled"
+python3 tools/e2e/run-linux-connections.py --out "$reports/connections"
 ```
 
 阅读测试使用默认欢迎文章，检查[分屏标题、翻页、搜索与暂存操作](../../docs/evidence/rune-linux-2026-12-19/workspace/reading/report.json)。工作台测试使用中英文夹具，检查五个主入口、设置详情、键盘搜索、最近打开、两种主题和重启恢复。进入设置底部的 **Review apps** 后，应能直接看到应用连接，与从顶部导航进入时相同。参见[窄窗操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/narrow-current/report.json)、[切页后的原图](../../docs/evidence/rune-linux-2026-12-19/workspace/narrow-current/review-apps.png)和[1.5 倍缩放记录](../../docs/evidence/rune-linux-2026-12-19/workspace/scaled-current/report.json)。窗口测试不覆盖分发安装或长期运行。
+
+连接测试在同一临时配置中启动三次。先在 Reader 收藏欢迎文章，撤销共享后检查[标题隐藏和保存禁用](../../docs/evidence/rune-linux-2026-12-19/workspace/connections/hidden.png)。再撤销保存、取消授权审核并重启。测试在窗口中分别确认两条连接，核对只恢复共享时仍无法保存。第二条授权恢复后，读取 Documents 中实际写入的 193 字节并校验[完整回执](../../docs/evidence/rune-linux-2026-12-19/workspace/connections/saved.png)。再次重启并撤销保存后，检查原文件和回执未变。[操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/connections/report.json)包含 26 次 XTEST 点击、两条连接的状态和 14 张截图摘要。
+
+### 验证工作台自身的签名升级
+
+使用上节构建的开发宿主、CLI 与 release JS。临时安装目录和测试签名密钥由脚本创建。运行过程中保持 Xvfb 和 xdotool 可用。
+
+```sh
+reports=${reports:-$(mktemp -d)}
+python3 tools/e2e/run-foundation-cli.py --signed --task --motion --profile release \
+  --feed tests/fixtures/foundation.xml --out "$reports/signed-native"
+```
+
+此流程先保存文章，随后模拟中断、外部修改和重名。它拒绝被改动的包，检查启动失败后的恢复，再升级、回退、卸载并保留数据重装。连接失效后，远程控制不能批准访问。测试在原生窗口中用 XTEST 分别审核和确认两条连接。最后卸载并删除应用数据，核对用户导出的文件仍在。
+
+[签名报告](../../docs/evidence/rune-linux-2026-12-19/workspace/signed-native/report.json)记录了 5 次有效启动、54 次 Dev CLI 操作和 4 次独立的 XTEST 点击。[输入摘要和取证范围](../../docs/evidence/rune-linux-2026-12-19/workspace/signed-native/inputs.json)注明原始 PNG 与每张图的精简元数据。这里使用中英文测试源，首次保存回执为 79 字节。另一个紧凑窗口用例使用欢迎文章，首次保存为 193 字节。
 
 ### Linux 桌面与签名应用的联动验收
 
@@ -71,6 +88,8 @@ python3 tools/e2e/run-linux-shell-apps.py \
   --sdk "$CAVETTO_SDK" --out "$CAVETTO_REPORT"
 ```
 
-测试在独立的虚拟 X11 桌面与临时用户目录运行，用两个临时发布者创建同名应用。它核对 **Apps → Details** 的完整发布者和包摘要，点击 **Open** 保存笔记，切换版本并确认另一应用看不到笔记。运行中会检查应用锁，退出后再次启动。最后在临时目录损坏一个已确认版本，检查其余应用能继续工作，通过正式 CLI 用原包和公钥修复，再卸载两个应用。只有测试夹具会被注入故障，不会改写安装记录。输出目录保留 `summary.json`、各阶段的原始窗口截图和第二个发布者的构建报告。npm 缓存已备齐时可追加 `--offline`。
+正式桌面程序可在 **Apps → Manage packages** 打开原生安装管理器。宿主需要验证本机用户手势，开发宿主的独立安装配置不会提供此入口。
+
+测试在独立的虚拟 X11 桌面与临时用户目录运行，用两个临时发布者创建同名应用。它核对 **Apps → Details** 的完整发布者和包摘要，点击 **Open** 保存笔记，切换版本并确认另一应用看不到笔记。运行中会检查应用锁，退出后再次启动。最后在临时目录损坏一个已确认版本，检查其余应用能继续工作，通过正式 CLI 用原包和公钥修复，再卸载两个应用。只有测试夹具会被注入故障，不会改写安装记录。输出目录保留 `summary.json`、各阶段的原始窗口截图和第二个发布者的构建报告。
 
 若要保留测试应用供本地复验，可加 `--keep-published`。输出目录的 `published/<应用 ID>/` 仅保留两个已签名版本和发布者公钥。签名私钥随临时发布目录清理。已有完整 Node 依赖缓存时可加 `--offline`。参考本轮[签名与桌面操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/summary.json)、[另一发布者的签名记录](../../docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/secondary/summary.json)及[批次与工具摘要](../../docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/inputs.json)。同名应用分别使用不同的 ID 和公钥。此测试使用本机文件传递公开包，远程上传与分发需独立验收。

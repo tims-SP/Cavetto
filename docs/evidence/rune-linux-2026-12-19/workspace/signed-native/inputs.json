@@ -1,0 +1,45 @@
+{
+  "platform": "Linux x86_64, private Xvfb, Rune native window, SpiderMonkey",
+  "host_build": "Development ELF dated 2026-12-20 00:15 UTC",
+  "js_source_revision": "b5301f04758185cce6317417ac132382a31995ac",
+  "command": "python3 tools/e2e/run-foundation-cli.py --signed --task --motion --profile release --feed tests/fixtures/foundation.xml --out target/reports/signed-native",
+  "exit": 0,
+  "inputs_sha256": {
+    "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+    "cavetto-dev-host": "db218bbd8cd2c74047f55880ca78b6c654eb9069f7603fe3bc31b630a239e681",
+    "dist/books.js": "32fb920aed24d3e5a06e421329c04f3140ef741bc6f3ec9ac28c648c37c39ea9",
+    "dist/feed-reader.js": "aec33cf9014f889ad8912f6099a2d26a476d69817d43c89ef9e722ad759a3124",
+    "dist/file-manager.js": "a31c5b975a017eff084baf4992e3ee8b011a0a6897ffc1a02310c91a14669e18",
+    "dist/home.js": "6a67607e77d51dc63b583b1fdd94738c906d1a7c42795299f7c409754facce18",
+    "dist/images.js": "4ee93538b9f1e9177663c86f7f622c175ecc97ba687ffab447851b6aa9a54dde",
+    "dist/shell-deck.js": "f3fbc17c834a05c3b9ffef83b1f4fa0411fb58ee0b25ddb47accf5f17100aba9",
+    "dist/shell.js": "8160f730a1d53e2821d8a95baaecb0faddf6db1a04867c75e7b5eed397fddea4",
+    "dist/staging-board.js": "82852d1730e26b107011e6ddfe737920eb03bce27b8f90a80aba719f22b504e4",
+    "dist/video.js": "5c6a920d5730009b8b560b3aff8d9c18d40ccddbfaac6ec6c91767ddf55e475b",
+    "dist/books.js.manifest.json": "88684011d560e191719ff06ab4cb1193964d6400f88101497a50d2d5a83eeb91",
+    "dist/feed-reader.js.manifest.json": "983d79c2227a0eeb4fb2f8b0a9b78fcd32ff1387e5ee74fb23891233196dbf37",
+    "dist/file-manager.js.manifest.json": "983ebf2a07b6189d1dc871175fdb5d9cd4085346a9a233538fae3e42a0a9a60b",
+    "dist/home.js.manifest.json": "e488aa6e4f9133adbb7ab80f1fd35669cb75998daa1fed6d5a1c860f654c54ff",
+    "dist/images.js.manifest.json": "d913c1c48380cb187a2fd78dba408c5051f10b7977115645ba81dadf65966f22",
+    "dist/shell-deck.js.manifest.json": "12c61ce2f8adff0da59129e9a20e91852a5a4bbbf37723a5dd5dfa2ced43f6fd",
+    "dist/shell.js.manifest.json": "a161980c03c577b1933542589aae98488b12c88b7ad24c1737e5ee2c0f4e87f8",
+    "dist/staging-board.js.manifest.json": "b69595912bc704c307aad26b8307823bc0d3a262c40acec59a2ff984ca868a9d",
+    "dist/video.js.manifest.json": "726857da58ecab342979812dd7dce6ed94ac8fe3ffbf7bb2c1b9979d0d0fcea4",
+    "tests/fixtures/foundation.xml": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c"
+  },
+  "scripts_sha256": {
+    "tools/e2e/run-foundation-cli.py": "f30b7d888c9a198d6b4ff08455bd1d0d5bd6859bada3c315836dbf9e033f9ff9",
+    "tools/e2e/foundation_access.py": "7aee3ee119dc1cc345f790c3e44d5979d94e6952fe6db38e3b564c87665cb8fa",
+    "tools/e2e/foundation_install.py": "1a3ef99c2fb95182e95459f26ee1461752a150df674ef9922a10bf7c7628f6e9",
+    "tools/e2e/foundation_task.py": "c1291815f23380c2c6c116966a5a3810e7b92cea8d804aa66025f7aae76ef72d",
+    "tools/e2e/foundation_pixels.py": "eaefb2f8bc373dcfce4e37e088413d87069c3f711b06873699dd2f28c9daceff",
+    "tools/e2e/dev_credentials.py": "8bc8cc899c881ce7200b8139ed82347d53ad832fe2355c215108e312a3a2a346"
+  },
+  "scope": [
+    "Release JS source bundles and manifests are listed before the test signs the eight-app v1, v2 trial with a startup error and valid v2 fixtures. The optional separate Deck VM is absent in signed packages.",
+    "The 79-byte Documents export is from tests/fixtures/foundation.xml. A separate 193-byte Welcome export uses the development compact flow.",
+    "The 54 Dev CLI actions and four XTEST presses on the native permission controls are distinct. The script checks the trusted installation path. It does not exercise the bundled desktop package manager.",
+    "The report, motion, Reader pixel measurements, matrix and all PNGs are unchanged. The per-frame JSON files contain only the original capture source, dimensions and artifact attributes used for offline verification. Local paths and RPC identifiers are omitted.",
+    "These frame captures do not measure display latency. No signing keys or live credentials are included."
+  ]
+}
