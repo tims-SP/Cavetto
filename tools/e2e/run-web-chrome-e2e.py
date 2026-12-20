@@ -17,6 +17,8 @@ Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
 """
 
 import argparse
+from contextlib import ExitStack
+import hashlib
 import json
 import os
 import re
@@ -29,7 +31,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 from browser_launcher import launch_browser, normalize_window, resolve_browser
-from browser_metrics import median_tree_rss_kib
+from browser_metrics import canvas_origin, median_tree_rss_kib
 from dev_credentials import control_env, session_token
 
 
@@ -66,11 +68,47 @@ def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, lease_epoch: int
     return json.loads(raw)
 
 
-def find_free_display() -> str:
-    for d in range(85, 130):
-        if not Path(f"/tmp/.X{d}-lock").exists():
-            return f":{d}"
-    return ":95"
+def bridge_ready(process, stream, timeout=20):
+    """Read one complete record without hanging on a partial line or logging its test key."""
+    deadline = time.monotonic() + timeout
+    offset = 0
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"cavetto-web-bridge exited early: rc={process.returncode}")
+        block = os.pread(stream.fileno(), 65536, offset)
+        lines = block.split(b"\n")
+        for line in lines[:-1]:
+            offset += len(line) + 1
+            if line.startswith(b"CAVETTO_WEB_BRIDGE_READY:"):
+                try:
+                    record = json.loads(line.split(b":", 1)[1])
+                except (ValueError, RecursionError):
+                    raise RuntimeError("Invalid Web Preview ready record") from None
+                if not isinstance(record, dict):
+                    raise RuntimeError("Invalid Web Preview ready record")
+                return record
+        if len(block) == 65536 and len(lines) == 1:
+            raise RuntimeError("Web Preview ready record exceeds 64 KiB")
+        time.sleep(0.05)
+    raise TimeoutError("Timed out waiting for CAVETTO_WEB_BRIDGE_READY")
+
+
+def canvas_measurement(image, geometry):
+    """Only visible application pixels count. Exclude browser chrome and the 40 px preview bar."""
+    left, top = canvas_origin(geometry)
+    right = min(image.width, round(left + float(geometry["canvasWidth"])))
+    bottom = min(image.height, round(top + float(geometry["canvasHeight"])))
+    x, y = max(0, round(left)), max(0, round(top) + 40)
+    # Ignore the window border. A title or a high-contrast toolbar alone used
+    # to satisfy the full-desktop variance test when the app was blank.
+    region = (x + 8, y + 8, right - 8, bottom - 8)
+    if right - x < 48 or bottom - y < 48:
+        raise RuntimeError("No visible application region in the browser window")
+    pixels = image.crop(region).convert("RGB")
+    spread = round(max(ImageStat.Stat(pixels).stddev), 2)
+    if spread <= 5:
+        raise RuntimeError(f"Blank Rune application inside browser, max stddev {spread}")
+    return {"region": list(region), "max_stddev": spread, "rgb_sha256": hashlib.sha256(pixels.tobytes()).hexdigest()}
 
 
 def xdotool_click_target(
@@ -114,27 +152,36 @@ def xdotool_click_target(
             prev_sig = sig
         time.sleep(0.08)
     assert geom, f"Timed out waiting for stabilized Chrome windowGeometry before clicking '{target_id}'"
-    frame_top = max(0.0, float(geom.get("outerHeight", 0.0)) - float(geom.get("innerHeight", 0.0)))
-    sx = float(geom.get("screenX", 0.0)) + float(geom.get("canvasLeft", 0.0))
-    sy = float(geom.get("screenY", 0.0)) + frame_top + float(geom.get("canvasTop", 0.0))
+    sx, sy = canvas_origin(geom)
     cx = int(round(sx + match_bounds["x"] + match_bounds["width"] / 2.0))
     cy = int(round(sy + match_bounds["y"] + match_bounds["height"] / 2.0))
+    xdotool_click_point(display_env, cx, cy)
+    return {"target_id": target_id, "click_xy": [cx, cy], "bounds": match_bounds}
 
+
+def xdotool_click_point(display_env, cx, cy):
     subprocess.check_call(
-        ["xdotool", "mousemove", "--sync", str(cx), str(cy)],
+        ["xdotool", "mousemove", str(cx), str(cy)],
         env=display_env,
+        timeout=5,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    time.sleep(0.18)
+    # A retry can be at the same location. Waiting for pointer motion would
+    # hang in that case. Check the actual position before issuing the button.
+    position = subprocess.check_output(
+        ["xdotool", "getmouselocation", "--shell"], env=display_env, timeout=5, text=True,
+    )
+    xy = dict(line.split("=", 1) for line in position.splitlines() if "=" in line)
+    assert (int(xy["X"]), int(xy["Y"])) == (cx, cy), "Target lies outside the active Xvfb display"
     subprocess.check_call(
         ["xdotool", "click", "1"],
         env=display_env,
+        timeout=5,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     time.sleep(0.12)
-    return {"target_id": target_id, "click_xy": [cx, cy], "bounds": match_bounds}
 
 
 def suite_path(directory: Path, browser: str, framework: str) -> Path:
@@ -188,20 +235,18 @@ def verify_single_target(
     assert Path("pkg/cavetto_rune_web_host_bg.wasm").exists(), "Missing pkg/cavetto_rune_web_host_bg.wasm (run wasm-bindgen)"
     assert Path("pkg/cavetto_spidermonkey.wasm").exists(), "Missing pkg/cavetto_spidermonkey.wasm (run tools/build-core-web.sh)"
 
-    display = find_free_display()
-    with tempfile.TemporaryDirectory(prefix=f"cavetto-web-wasm-{framework}-", ignore_cleanup_errors=True) as td:
+    from project_x11 import desktop
+    with ExitStack() as stack:
+        td = stack.enter_context(tempfile.TemporaryDirectory(
+            prefix=f"cavetto-web-wasm-{framework}-", ignore_cleanup_errors=True,
+        ))
         td_path = Path(td)
-        user_data = td_path / "chrome-profile"
         data_dir = td_path / "bridge-data"
         png_path = td_path / "chrome-rune.png"
 
-        xvfb = subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        env = dict(control_env(), DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1",
-                   WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1", MOZ_DISABLE_CONTENT_SANDBOX="1")
+        env = control_env()
+        env.pop("WAYLAND_SOCKET", None)
+        env = stack.enter_context(desktop(td_path, env, size=(1280, 800)))
 
         token = session_token()
         bridge_cmd = [
@@ -216,29 +261,16 @@ def verify_single_target(
         if tls:
             bridge_cmd.append("--tls")
 
+        ready_stream = stack.enter_context(tempfile.TemporaryFile(dir=td_path))
         bridge_proc = subprocess.Popen(
             bridge_cmd,
             env=control_env(token, base=env),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+            stdout=ready_stream,
+            stderr=subprocess.DEVNULL,
         )
         chrome_proc = None
         try:
-            time.sleep(0.5)
-            ready = None
-            deadline = time.time() + 20.0
-            while time.time() < deadline:
-                line = bridge_proc.stdout.readline()
-                if not line:
-                    if bridge_proc.poll() is not None:
-                        raise RuntimeError(f"cavetto-web-bridge exited early: rc={bridge_proc.returncode}")
-                    continue
-                if line.startswith("CAVETTO_WEB_BRIDGE_READY:"):
-                    ready = json.loads(line[len("CAVETTO_WEB_BRIDGE_READY:"):])
-                    break
-            assert ready, "Timed out waiting for CAVETTO_WEB_BRIDGE_READY"
+            ready = bridge_ready(bridge_proc, ready_stream)
             test_key = ready.pop("preview_test_key")
             assert ready.get("engine") == "spidermonkey-worker", f"Unexpected engine: {ready}"
 
@@ -256,21 +288,27 @@ def verify_single_target(
                 else ("save-btn" if framework == "redux" else "save-settings-btn")
             )
             ready_frame = False
-            attempts = 160 if browser == "chromium" else 460
-            for _ in range(attempts):
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline and chrome_proc.poll() is None and bridge_proc.poll() is None:
                 try:
                     q = run_cli(cli_bin, rpc_endpoint, token, None, "query", "--id", target_probe_id)
                     matches = q.get("data", {}).get("matches", [])
                     st_state = http_json(f"{web_url}bridge/state")
+                    startup = st_state.get("browserReports") or {}
+                    if st_state.get("hostErrors") and not startup.get("workerBooted"):
+                        break
                     if (
                         matches
+                        and startup.get("workerBooted")
+                        and startup.get("firstContentFrame", {}).get("revision", 0) > 0
                         and matches[0].get("bounds")
                         and matches[0]["bounds"].get("width", 0) > 0
+                        and matches[0]["bounds"].get("height", 0) > 0
                         and st_state.get("frameSeq", 0) >= 1
                     ):
                         ready_frame = True
                         break
-                except Exception:
+                except (OSError, subprocess.SubprocessError):
                     pass
                 time.sleep(0.15)
             if not ready_frame and allow_unsupported:
@@ -325,6 +363,7 @@ def verify_single_target(
             reports_before = state_before.get("browserReports") or {}
             assert reports_before.get("backend") == "rune"
             assert reports_before.get("renderer") in ("cpu", "webgpu")
+            canvas = canvas_measurement(im, reports_before["windowGeometry"])
             first_frame_ms = reports_before.get("firstFrameMs")
             assert isinstance(first_frame_ms, (int, float)) and first_frame_ms > 0, (
                 f"Expected firstFrameMs in browserReports for {framework}: {reports_before.keys()}"
@@ -346,6 +385,7 @@ def verify_single_target(
 
             clicks = []
             debug_report = None
+            compositor_pixels = None
             if framework == "solid":
                 # 1. Real OS mouse click on save-settings-btn -> fault -> retry-save-btn
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-settings-btn", env))
@@ -392,7 +432,10 @@ def verify_single_target(
                     tgt = tgt_res["data"]["targets"][0]
                     assert "spidermonkey" in tgt.get("engine", {}), f"Expected spidermonkey engine in targets: {tgt}"
                     debug_report = {
-                        "target": tgt,
+                        "target": {name: tgt[name] for name in (
+                            "backend", "build_profile", "engine", "engine_version", "execution_mode",
+                            "framework", "generation_id", "scope_debug_supported", "source_breakpoints_supported",
+                        ) if name in tgt},
                         "scopeDebugSupported": bool(tgt.get("scope_debug_supported")),
                     }
 
@@ -421,16 +464,8 @@ def verify_single_target(
                 q_stage = run_cli(cli_bin, rpc_endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
                 sb = q_stage["data"]["matches"][0]["bounds"]
                 geom = (http_json(f"{web_url}bridge/state").get("browserReports") or {}).get("windowGeometry") or {}
-                frame_top = max(0.0, float(geom.get("outerHeight", 0.0)) - float(geom.get("innerHeight", 0.0)))
-                sx = float(geom.get("screenX", 0.0)) + float(geom.get("canvasLeft", 0.0))
-                sy = float(geom.get("screenY", 0.0)) + frame_top + float(geom.get("canvasTop", 0.0))
-                subprocess.check_call(
-                    ["xdotool", "mousemove", "--sync", str(int(round(sx + sb["x"] + 45))), str(int(round(sy + sb["y"] + 22))), "click", "1"],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                time.sleep(0.15)
+                sx, sy = canvas_origin(geom)
+                xdotool_click_point(env, round(sx + sb["x"] + 45), round(sy + sb["y"] + 22))
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "compositor-rotated-btn", env))
                 assert run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
                 assert run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1")["ok"]
@@ -438,6 +473,14 @@ def verify_single_target(
                 subprocess.check_call(["import", "-window", "root", str(comp_png)], env=env)
                 comp_std = round(max(ImageStat.Stat(Image.open(comp_png).convert("RGB")).stddev), 2)
                 assert comp_std > 8.0, f"Chrome Compositor screenshot blank (stddev={comp_std})"
+                from effect_pixels import check_effect_pixels
+                boxes = {}
+                for name in ("crisp-sibling", "content-blur-auto", "backdrop-stage", "opacity-group", "transform-stage"):
+                    query = run_cli(cli_bin, rpc_endpoint, token, epoch, "query", "--id", "compositor-" + name)["data"]
+                    assert query["boundsConsistent"] and len(query["matches"]) == 1, name
+                    box = query["matches"][0]["bounds"]
+                    boxes[name] = {**box, "x": box["x"] + sx, "y": box["y"] + sy}
+                compositor_pixels = check_effect_pixels(comp_png, boxes)
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "tab-base-btn", env))
                 time.sleep(0.15)
                 mot_snap = run_cli(cli_bin, rpc_endpoint, token, epoch, "motion", "snapshot")
@@ -576,6 +619,8 @@ def verify_single_target(
                 "browser": browser,
                 "png_size": list(im.size),
                 "max_stddev": max_stddev,
+                "canvas": canvas,
+                "browser_db5_backend": db5_probe["db5Backend"],
                 "xdotool_clicks": len(clicks),
                 "fetch_gateway_verified": bool(gateway_res),
                 "db5_reload_persisted": reload_persisted,
@@ -619,6 +664,8 @@ def verify_single_target(
                 f"{json.dumps(summary.get('os_smoke'), ensure_ascii=False)}"
             )
             summary["spidermonkey_debug_info"] = debug_report
+            if compositor_pixels:
+                summary["compositor_pixels"] = compositor_pixels
             summary["fetch_gateway_verified"] = bool(gateway_res)
             summary["db5_reload_persisted"] = reload_persisted
             out_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -630,13 +677,13 @@ def verify_single_target(
                     chrome_proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     chrome_proc.kill()
+                    chrome_proc.wait(timeout=5)
             bridge_proc.terminate()
             try:
                 bridge_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 bridge_proc.kill()
-            xvfb.terminate()
-            xvfb.wait(timeout=5)
+                bridge_proc.wait(timeout=5)
 
 
 def main() -> int:

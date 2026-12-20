@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -136,6 +136,33 @@ class TestWebTrialEvidence(unittest.TestCase):
         with patch.object(sys, "path", [str(REPO_ROOT / "tools/e2e"), *sys.path]):
             cls.harness = _load("web_chrome_e2e", "tools/e2e/run-web-chrome-e2e.py")
 
+    @unittest.skipUnless(hasattr(os, "pread"), "The isolated X11 runner uses positional file reads")
+    def test_ready_waits_for_a_complete_record_and_leaves_writer_at_eof(self):
+        with tempfile.TemporaryFile(buffering=0) as stream:
+            stream.write(b'log\nCAVETTO_WEB_BRIDGE_READY:{"engine":"spider')
+            process = Mock()
+
+            def publish():
+                if process.poll.call_count == 2:
+                    stream.write(b'monkey-worker"}\n')
+                return None
+
+            process.poll.side_effect = publish
+            ready = self.harness.bridge_ready(process, stream, timeout=2)
+            self.assertEqual(ready, {"engine": "spidermonkey-worker"})
+            self.assertEqual(stream.tell(), os.fstat(stream.fileno()).st_size)
+
+    @unittest.skipUnless(hasattr(os, "pread"), "The isolated X11 runner uses positional file reads")
+    def test_ready_rejects_partial_invalid_and_oversize_records_without_echoing(self):
+        process = Mock()
+        process.poll.return_value = None
+        for suffix, reason in [(b"", TimeoutError), (b"\n", RuntimeError), (b"x" * 65536, RuntimeError)]:
+            with self.subTest(reason=reason, length=len(suffix)), tempfile.TemporaryFile(buffering=0) as stream:
+                stream.write(b'CAVETTO_WEB_BRIDGE_READY:{"preview_test_key":"private-fixture"' + suffix)
+                with self.assertRaises(reason) as error:
+                    self.harness.bridge_ready(process, stream, timeout=.1)
+                self.assertNotIn("private-fixture", str(error.exception))
+
     def test_missing_prerequisite_is_persisted_but_does_not_pass(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "9"}):
             folder = Path(td)
@@ -145,6 +172,21 @@ class TestWebTrialEvidence(unittest.TestCase):
             report = collect.collect(folder, None, None, [], "a" * 40, "9")
             self.assertEqual(report["unsupported"], [cell])
             self.assertEqual(report["cells"], [])
+
+    def test_canvas_measurement_excludes_browser_and_preview_chrome(self):
+        from PIL import Image
+        geometry = {"screenX": 0, "screenY": 0, "canvasLeft": 0, "canvasTop": 0,
+                    "outerHeight": 240, "innerHeight": 210, "canvasWidth": 320, "canvasHeight": 210}
+        image = Image.new("RGB", (320, 240), "black")
+        image.paste("white", (0, 0, 320, 70))
+        with self.assertRaisesRegex(RuntimeError, "Blank Rune"):
+            self.harness.canvas_measurement(image, geometry)
+        image.paste("white", (40, 120, 160, 152))
+        measured = self.harness.canvas_measurement(image, geometry)
+        self.assertEqual(measured["region"], [8, 78, 312, 232])
+        self.assertEqual(len(measured["rgb_sha256"]), 64)
+        with self.assertRaisesRegex(RuntimeError, "No visible"):
+            self.harness.canvas_measurement(image, {**geometry, "screenX": 512})
 
     def test_timeout_and_crash_cannot_claim_unsupported(self):
         with tempfile.TemporaryDirectory() as td:
