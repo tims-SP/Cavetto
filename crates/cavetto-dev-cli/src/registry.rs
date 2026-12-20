@@ -8,7 +8,8 @@ mod store;
 use anyhow::Result;
 use cavetto_core::app;
 use cavetto_registry_client::{
-    token, Client, Download, Release, BINARY, CATALOG, CATALOG_LIMIT, JSON, REQUEST_TIMEOUT,
+    token, Client, Download, Interrupted, Release, BINARY, CATALOG, CATALOG_LIMIT, JSON,
+    REQUEST_TIMEOUT,
 };
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
@@ -106,6 +107,18 @@ pub(super) enum Command {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+}
+
+/// Keep the existing stderr and exit-code contract. Prefix interrupted
+/// requests with a stable code so tools need not parse localized messages.
+pub(super) fn diagnostic(error: anyhow::Error) -> String {
+    let code = match error.downcast_ref::<Interrupted>() {
+        Some(Interrupted::Catalog) => "REGISTRY_CATALOG_INTERRUPTED",
+        Some(Interrupted::Download) => "REGISTRY_DOWNLOAD_INTERRUPTED",
+        Some(Interrupted::Publish) => "REGISTRY_PUBLISH_UNCONFIRMED",
+        None => return format!("{error:#}"),
+    };
+    format!("{code}: {error:#}")
 }
 
 fn run_request<T>(request: impl Future<Output = Result<T>>) -> Result<T> {

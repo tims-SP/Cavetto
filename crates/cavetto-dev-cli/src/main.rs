@@ -948,7 +948,7 @@ fn acquire_params(role: &str, ttl_secs: Option<i64>) -> Value {
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
         Cmd::Package { command } => package::run(command).map_err(|error| format!("{error:#}")),
-        Cmd::Registry { command } => registry::run(command).map_err(|error| format!("{error:#}")),
+        Cmd::Registry { command } => registry::run(command).map_err(registry::diagnostic),
         Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
             let live = discover_ready_targets(&default_ready_dir(), *prune);

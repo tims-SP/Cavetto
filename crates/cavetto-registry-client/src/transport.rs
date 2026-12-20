@@ -9,6 +9,23 @@ use cavetto_core::app;
 use reqwest::{header, redirect::Policy, StatusCode};
 use std::{fs::File, net::SocketAddr, path::Path, time::Duration};
 
+/// A registry response was interrupted. Never carry raw transport errors,
+/// request headers or remote content across the client boundary.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+pub enum Interrupted {
+    /// No complete catalog was received.
+    #[error("Registry catalog interrupted. Request the catalog again.")]
+    Catalog,
+    /// No candidate was handed to verification or installation.
+    #[error("Registry download interrupted. Retry the same release.")]
+    Download,
+    /// The registry may already have committed this exact signed release.
+    #[error(
+        "Publication unconfirmed. Retry with the identical signed package and verify the digest."
+    )]
+    Publish,
+}
+
 /// An immutable endpoint and its own private credential. Never include it
 /// in Debug, serialized state, command arguments or application data.
 pub struct Client {
@@ -68,6 +85,13 @@ impl Client {
             .context("Cannot start the registry client.")?;
         let url = format!("http://{}{path}", self.address);
         let publishing = body.is_some();
+        let interrupted = if publishing {
+            Interrupted::Publish
+        } else if path == CATALOG {
+            Interrupted::Catalog
+        } else {
+            Interrupted::Download
+        };
         let request = match body {
             Some(bytes) => {
                 ensure!(
@@ -86,10 +110,14 @@ impl Client {
             .bearer_auth(&self.credential)
             .send()
             .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "Registry unavailable or timed out. Check the service and try again."
-                )
+            .map_err(|error| {
+                if error.is_connect() {
+                    anyhow::anyhow!(
+                        "Registry unavailable or timed out. Check the service and try again."
+                    )
+                } else {
+                    interrupted.into()
+                }
             })?;
         let status = response.status();
         ensure!(
@@ -110,21 +138,14 @@ impl Client {
             .context("Missing registry response length.")?;
         ensure!(length <= limit as u64, "Registry response too large.");
         let mut bytes = Vec::with_capacity(length as usize);
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| anyhow::anyhow!("Registry download interrupted."))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|_| interrupted)? {
             ensure!(
                 chunk.len() <= length as usize - bytes.len(),
                 "Registry response too large."
             );
             bytes.extend_from_slice(&chunk);
         }
-        ensure!(
-            bytes.len() == length as usize,
-            "Incomplete registry response."
-        );
+        ensure!(bytes.len() == length as usize, interrupted);
         Ok(bytes)
     }
 

@@ -91,6 +91,16 @@ wait "$server_pid"
 
 `registry list` 中的 `verified: false` 表示客户端仅收到了目录信息。下载与安装各自独立获取并验证指定应用和版本，安装无需先执行下载命令。客户端禁用代理与重定向。下载不会覆盖旧文件，网络或校验失败时不会打开用户的安装状态。安装成功后可停止服务，后续启动使用本机固定的公钥重新验签。
 
+响应中断时，命令以状态码 1 退出，标准输出为空。自动化工具可读取标准错误中 `cavetto-dev error: ` 后的代码。以下情形都需要显式重试。
+
+| 诊断代码 | 操作 |
+|---|---|
+| `REGISTRY_CATALOG_INTERRUPTED` | 重新执行 `registry list`，确认完整目录中的应用和版本。 |
+| `REGISTRY_DOWNLOAD_INTERRUPTED` | `download` 或 `install` 未取得完整包。保留独立公钥，用原应用 ID 和版本重试。此次操作没有写入目标文件或打开安装目录。 |
+| `REGISTRY_PUBLISH_UNCONFIRMED` | 服务可能已经保存该版本。用同一份已签名文件重新发布，核对返回的 `digest`。已有版本只接受内容相同的重试。 |
+
+连接失败、服务明确拒绝、格式错误和验签失败另有诊断。先核对服务地址、访问权限或签名，避免盲目重试。
+
 在装有 Cavetto 桌面程序的 Linux 上运行 `cavetto --app "$id" --data-dir "$profile"`。输入笔记，点击 Save，待提示已保存后正常关窗。用同一命令重新打开，应显示上次内容。关窗后运行 `"$cli" package status --id "$id" --data-dir "$profile"`，首帧确认成功时 `needs_confirmation` 为 `false`。使用默认目录时，安装和启动两边都省略 `--data-dir`。
 
 ### 在 Linux 窗口里发现应用和更新

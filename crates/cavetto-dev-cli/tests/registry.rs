@@ -6,7 +6,7 @@ use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
@@ -456,13 +456,70 @@ fn untrusted_response(root: &Path, args: &[&str], headers: &str, bytes: &[u8]) -
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let mut buffer = [0u8; 2048];
-        assert!(socket.read(&mut buffer).unwrap() > 0);
+        // Drain the entire request before interrupting the response. Closing
+        // with unread POST bytes could simulate a reset before any reply.
+        let mut reader = BufReader::new(&socket);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':') {
+                if key.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+        }
+        reader.read_exact(&mut vec![0; length]).unwrap();
         socket.write_all(headers.as_bytes()).unwrap();
         socket.write_all(bytes).unwrap();
         drop(socket);
         request.join().unwrap()
     })
+}
+
+#[test]
+fn interrupted_responses_identify_the_operation_without_printing_remote_content() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    package(root, 2, "update.cavetto", "sign.pk8");
+    let catalog = &["list"][..];
+    let upload = &["publish", "--package", "update.cavetto", "--public", PUBLIC];
+    let download = &[
+        "download",
+        "--public",
+        PUBLIC,
+        "--id",
+        ID,
+        "--version",
+        "2",
+        "--out",
+        "received",
+    ];
+    for (args, mime, code) in [
+        (catalog, "application/json", "REGISTRY_CATALOG_INTERRUPTED"),
+        (upload, "application/json", "REGISTRY_PUBLISH_UNCONFIRMED"),
+        (
+            download,
+            "application/octet-stream",
+            "REGISTRY_DOWNLOAD_INTERRUPTED",
+        ),
+    ] {
+        let partial =
+            format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: 100\r\n\r\n");
+        for (headers, body) in [("", &[][..]), (partial.as_str(), &b"private-body"[..])] {
+            let output = untrusted_response(root, args, headers, body);
+            assert_eq!(output.status.code(), Some(1));
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.starts_with(&format!("cavetto-dev error: {code}: ")));
+            assert!(!error.contains("private-body") && !error.contains("127.0.0.1"));
+            rejected(output);
+            assert!(!root.join("received").exists());
+        }
+    }
 }
 
 #[test]
