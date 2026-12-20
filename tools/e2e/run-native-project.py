@@ -18,53 +18,9 @@ import time
 
 from PIL import Image, ImageChops
 
+from project_ime import compose_pinyin, pinyin
 from project_sdk import NotesProject, require, sha256, until
 from project_x11 import X11, desktop
-
-
-@contextmanager
-def pinyin(temp, env):
-    """Configure Fcitx only within the disposable desktop."""
-    profile = Path(env["XDG_CONFIG_HOME"]) / "fcitx5/profile"
-    profile.parent.mkdir(parents=True, exist_ok=True)
-    profile.write_text("""[Groups/0]
-Name=Default
-Default Layout=us
-DefaultIM=pinyin
-
-[Groups/0/Items/0]
-Name=keyboard-us
-Layout=
-
-[Groups/0/Items/1]
-Name=pinyin
-Layout=
-
-[GroupOrder]
-0=Default
-""")
-    env["XMODIFIERS"] = "@im=fcitx"
-    with (temp / "fcitx.log").open("w") as log:
-        process = subprocess.Popen(
-            ["fcitx5", "-D", "--disable=wayland,waylandim,ibusfrontend,kimpanel,notifications,notificationitem"],
-            env=env, stdout=log, stderr=subprocess.STDOUT,
-        )
-    try:
-        def started():
-            require(process.poll() is None, "Fcitx exited before XIM startup")
-            info = subprocess.check_output(["xprop", "-root", "XIM_SERVERS"], env=env, text=True, timeout=10)
-            return "@server=fcitx" in info
-
-        until(started, "Fcitx XIM", timeout=30)
-        yield
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
 
 
 def field_contrast(frame, bounds):
@@ -200,51 +156,6 @@ class NativeNotes(NotesProject):
 
         until(matches, "exact clipboard text", timeout=15)
 
-    def composition(self, before):
-        def method(name):
-            subprocess.run(["fcitx5-remote", "-s", name], env=self.env, check=True, timeout=10)
-            until(lambda: subprocess.check_output(["fcitx5-remote", "-n"], env=self.env, timeout=10,
-                                                  text=True).strip() == name, "input method " + name, timeout=15)
-
-        def candidates(visible):
-            def matches():
-                found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Fcitx5 Input Window$"],
-                                       env=self.env, capture_output=True, check=False, timeout=10)
-                require(found.returncode in (0, 1) and not found.stderr, "could not inspect Fcitx candidates")
-                return bool(found.stdout.strip()) == visible
-
-            until(matches, "Fcitx candidates " + ("shown" if visible else "hidden"), timeout=15)
-
-        def preedit(keys, expected, filename):
-            self.window.type(keys, delay=140)
-            candidates(True)
-            self.value(expected)
-            self.window.active()
-            # XIM draws a separate window. Capture the visible client rectangle on
-            # this private desktop, otherwise the candidates can be solid black.
-            subprocess.run(["import", "-screen", "-window", self.window.wid, self.output / filename],
-                           env=self.env, check=True, timeout=20)
-
-        # Rune groups adjacent deletes and IME commits as typing. Move the
-        # caret away and back so undo must revert only this composition.
-        self.window.key("Left", "Right")
-        method("pinyin")
-        preedit("nihao", before, "composing.png")
-        self.window.key("space")
-        candidates(False)
-        self.value(before + "你好")
-        preedit("zhong", before + "你好", "cancelling.png")
-        self.window.key("Escape")
-        candidates(False)
-        self.value(before + "你好")
-        method("keyboard-us")
-        self.window.key("ctrl+z")
-        self.value(before)
-        self.window.key("ctrl+shift+z")
-        self.value(before + "你好")
-        self.record("composed", language="zh-CN", cancelled_second_preedit=True, atomic_undo_redo=True)
-        return before + "你好"
-
     def edit(self):
         w = self.window
         text = "lease renewal 1942"
@@ -278,7 +189,7 @@ class NativeNotes(NotesProject):
         w.key("BackSpace")
         self.value(text)
         if self.report["ime"]:
-            text = self.composition(text)
+            text = compose_pinyin(w, self.output, text, self.value, self.record)
         w.key("ctrl+a")
         self.copy(text)
         w.key("End", "Tab")

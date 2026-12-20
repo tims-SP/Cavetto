@@ -508,6 +508,48 @@ class Project(NotesProject):
         self.record("passed")
 
 
+def ime_scenario(args, temp, playwright):
+    """Use a real Chromium editor and the same XTEST sequence as the native project."""
+    from dev_credentials import control_env
+    from project_ime import compose_pinyin, pinyin
+    from project_x11 import desktop, X11
+
+    with desktop(temp, control_env()) as env, pinyin(temp, env):
+        # Chromium uses the GTK frontend. The native Rune window uses XIM.
+        browser = playwright.chromium.launch(
+            executable_path=args.executable, headless=False, env=dict(env, GTK_IM_MODULE="fcitx"),
+            args=["--ozone-platform=x11", "--gtk-version=3"],
+        )
+        try:
+            project = Project(args, temp, browser)
+            with project.start(False):
+                project.status("No saved note")
+                project.page.bring_to_front()
+                project.pointer("note-input")
+                session = browser.new_browser_cdp_session()
+                try:
+                    processes = session.send("SystemInfo.getProcessInfo")["processInfo"]
+                    pid, = [p["id"] for p in processes if p["type"] == "browser"]
+                finally:
+                    session.detach()
+                window = X11(env, pid)
+                prefix = "Hello "
+                window.type(prefix, delay=150)
+                project.expect_value(prefix)
+                text = compose_pinyin(window, project.output, prefix, project.expect_value, project.record)
+                project.pointer("save-note")
+                project.status("Saved")
+                window.screenshot(project.output / "saved.png")
+                project.reload_button()
+                project.status("Restored")
+                project.expect_value(text)
+                window.screenshot(project.output / "restored.png")
+                project.record("ime-restored", input="X11 XTEST", ime="fcitx5-pinyin-gtk3",
+                               captures={p.name: sha256(p) for p in sorted(project.output.glob("*.png"))})
+        finally:
+            browser.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
@@ -515,10 +557,15 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--executable", help="installed Chromium executable")
     parser.add_argument("--offline", action="store_true", help="require cached npm packages")
-    parser.add_argument("--preferences", action="store_true", help="exercise the SDK reading preferences example")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--ime", action="store_true", help="run the X11 Fcitx5 GTK3 Pinyin scenario")
+    mode.add_argument("--preferences", action="store_true", help="exercise the SDK reading preferences example")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="cavetto-browser-") as scratch, sync_playwright() as playwright:
+        if args.ime:
+            ime_scenario(args, Path(scratch), playwright)
+            return
         browser = playwright.chromium.launch(executable_path=args.executable)
         try:
             project = Project(args, Path(scratch), browser)

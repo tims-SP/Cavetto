@@ -150,6 +150,19 @@ export SDK_TARBALL="$PWD/cavetto-sdk-0.1.0.tgz"
 
 在另一目录按套件内的 [README.md](../../packages/cavetto-sdk/README.md) 初始化笔记项目。只使用可信构建，校验和用于检测文件损坏。安装依赖需要 npm 镜像或缓存。调试工具仅用于本地开发，不能随桌面 Release 部署。编译器与应用代码共用同一个 npm 包，原生宿主和浏览器桥接程序各自负责窗口和 Worker。打包检查架构、动态库、WASM 接口、JS 导出与资源闭包，运行验收另用 `tools/e2e/run-native-project.py` 和 `tools/e2e/run-web-project.py`，各指定独立的 `--out` 和相同的 `--dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"`。
 
+### Linux 与 Web Preview 的拼音输入
+
+在 Linux 上使用同一开发包。按[原生窗口验收](../../packages/cavetto-sdk/README.md#linux-外部应用验收)准备 X11、Fcitx5 拼音与 XIM。浏览器另需 Python Playwright、可用 GTK 3 的 Chromium 和 Fcitx5 的 GTK 3 输入法模块。以下命令从仓库根目录运行，输出目录需为新目录。
+
+```sh
+python3 tools/e2e/run-native-project.py --ime --dev-home "$CAVETTO_DEV_HOME" \
+  --sdk "$SDK_TARBALL" --out target/reports/ime-linux
+python3 tools/e2e/run-web-project.py --ime --executable "$(command -v chromium)" \
+  --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" --out target/reports/ime-web
+```
+
+原生脚本在笔记流程中加入拼音。Web 的 `--ime` 单独运行输入场景，常规 Web 套件仍需另跑。两端分别在私有 Xvfb 中用 XTEST 左移、右移光标，为连续编辑划分撤销边界。输入 `nihao` 后按空格提交“你好”，再输入 `zhong` 并按 Esc 取消。用一次撤销和重做核对提交值，检查保存与重载。对照 `composing.png`、`cancelling.png`、`saved.png` 和 `summary.json`。候选窗独立于主窗口，合成时按主窗口范围截取屏幕。仅验证这两条输入路径，不覆盖 Wayland 输入法、高分屏或全部键盘布局。
+
 ### Linux 调试器在断线、重载和退出时恢复
 
 在已安装前端依赖的仓库根目录运行。需要上节的 X11 工具和一个解包后的 Linux 开发套件，`CAVETTO_DEV_HOME` 下要有 `bin/cavetto-dev-host` 和 `bin/cavetto-dev`。每次指定新的输出目录。
