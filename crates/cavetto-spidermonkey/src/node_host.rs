@@ -773,6 +773,7 @@ impl NodeHost {
                 a[10].as_bool() == Some(true),
                 a[11] == true,
                 if a[12].is_null() { None } else { Some(ticket_bytes(&a[12])?) },
+                a[13].as_str(),
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -849,6 +850,9 @@ impl NodeHost {
                     &self.server,
                     alpn::decode(&a[11])?,
                     a[12] == true,
+                    a[14] == true,
+                    a[13].as_str().filter(|s| s.len() == 44).map(str::to_owned),
+                    a[15].as_str(),
                 )?)
             }
             "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),

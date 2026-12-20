@@ -172,11 +172,12 @@ impl ServerCertVerifier for HostVerifier {
     }
 }
 
-fn connector(
+pub(super) fn connector(
     pem: &str,
     direct: bool,
     alias: Option<Alias>,
     protocols: Vec<Vec<u8>>,
+    version: Option<&str>,
 ) -> Result<tokio_rustls::TlsConnector, String> {
     let mut roots = RootCertStore::empty();
     let mut pinned = None;
@@ -193,7 +194,7 @@ fn connector(
         .build()
         .map_err(|e| e.to_string())?;
     let mut cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(super::tls_versions(version))
         .map_err(|e| e.to_string())?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(HostVerifier {
@@ -221,7 +222,7 @@ pub(super) async fn connect(
     let tcp: Box<dyn Incoming> = Box::new(tcp);
     let stream = tokio::time::timeout(
         Duration::from_secs(5),
-        connector(pem, direct, alias, protocols)?.connect(server, tcp),
+        connector(pem, direct, alias, protocols, None)?.connect(server, tcp),
     )
     .await
     .map_err(|_| "TLS timeout")?
@@ -252,7 +253,7 @@ mod tests {
             &name,
             UnixTime::now()
         ));
-        assert!(connector(&pair.cert.pem().repeat(2), true, None, Vec::new()).is_err());
+        assert!(connector(&pair.cert.pem().repeat(2), true, None, Vec::new(), None).is_err());
     }
 
     #[test]
@@ -264,6 +265,6 @@ mod tests {
             .unwrap();
         let host = ServerName::try_from("wrong.example").unwrap();
         assert!(!legacy_name_matches(&cert, &host));
-        assert!(connector("", false, None, Vec::new()).is_err());
+        assert!(connector("", false, None, Vec::new(), None).is_err());
     }
 }

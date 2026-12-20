@@ -1051,11 +1051,11 @@ impl NodeServer {
     }
 
     fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
-        Ok(self.accept_tls_with(tls, raw, h2, Vec::new(), None)?.0)
+        Ok(self.accept_tls_with(tls, raw, h2, Vec::new(), None, None)?.0)
     }
 
     pub(super) fn upgrade_acceptor(&self, protocols: Vec<Vec<u8>>) -> Result<TlsAcceptor, String> {
-        let (acceptor, _) = self.accept_tls_with(true, true, false, protocols, None)?;
+        let (acceptor, _) = self.accept_tls_with(true, true, false, protocols, None, None)?;
         acceptor.ok_or_else(|| "EACCES: TLS identity not installed".into())
     }
 
@@ -1070,6 +1070,7 @@ impl NodeServer {
         h2: bool,
         protocols: Vec<Vec<u8>>,
         tickets: Option<Arc<tickets::Switch>>,
+        version: Option<&str>,
     ) -> Result<(Option<TlsAcceptor>, Option<Arc<contexts::Resolver>>), String> {
         if !tls {
             return Ok((None, None));
@@ -1091,7 +1092,7 @@ impl NodeServer {
         let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
             super::node_crypto::tls_provider(),
         ))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(super::node_io::tls_versions(version))
         .map_err(|_| "EINVAL: TLS version")?
         .with_no_client_auth()
         .with_single_cert(cert, key)
@@ -1186,6 +1187,7 @@ impl NodeServer {
         callback: bool,
         trace: bool,
         ticket_keys: Option<Vec<u8>>,
+        version: Option<&str>,
     ) -> Result<Value, String> {
         if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
             return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
@@ -1248,7 +1250,7 @@ impl NodeServer {
             None
         };
         let (tls, resolver) =
-            self.accept_tls_with(tls, raw.is_some(), h2, protocols, tickets.clone())?;
+            self.accept_tls_with(tls, raw.is_some(), h2, protocols, tickets.clone(), version)?;
         let kind = if raw.is_some() { "tcp.listener" } else { "http.listener" };
         let grant = self.tcp_grant(scope, validation, kind)?;
         // std::net::TcpListener uses a platform default backlog (128 on this

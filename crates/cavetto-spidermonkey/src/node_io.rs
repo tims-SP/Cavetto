@@ -29,6 +29,7 @@ mod upgrade;
 use upgrade::Upgrade;
 pub(super) mod trace;
 mod trust;
+mod sessions;
 pub(super) use tcp::NetworkRef;
 #[cfg(target_os = "linux")]
 mod explicit_ca;
@@ -271,6 +272,7 @@ struct Socket {
 }
 enum Event {
     TlsTrace(String),
+    Session(u64, String),
     #[cfg(target_os = "linux")]
     Child(u64, Value),
     #[cfg(target_os = "linux")]
@@ -431,7 +433,7 @@ impl Acceptor {
         let result = tokio::select! {
             biased;
             _ = cancelled(&mut rx) => Err("EACCES: accepted socket revoked".into()),
-            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, &mut commands) => result,
+            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, &mut commands, None) => result,
         };
         if let Err(error) = result {
             resource.error = error;
@@ -628,7 +630,20 @@ async fn cancelled(rx: &mut watch::Receiver<bool>) {
         }
     }
 }
+pub(super) fn tls_versions(version: Option<&str>) -> &'static [&'static rustls::SupportedProtocolVersion] {
+    const V12: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS12];
+    const V13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+    match version {
+        Some("TLSv1.2") => V12,
+        Some("TLSv1.3") => V13,
+        _ => rustls::DEFAULT_VERSIONS,
+    }
+}
+
 struct TlsTarget {
+    capture: Option<Arc<sessions::Capture>>,
+    #[cfg(target_os = "linux")]
+    preconfigured: Option<bool>,
     name: String,
     protocols: Vec<Vec<u8>>,
     #[cfg(target_os = "linux")]
@@ -680,9 +695,16 @@ async fn run_socket(
         } else {
             Stream::Tcp(tcp)
         };
+        let capture = tls.as_ref().and_then(|target| target.capture.clone());
         let stream = match tls {
             #[cfg(target_os = "linux")]
-            Some(TlsTarget { name, protocols, explicit_ca: Some((ca, direct, alias)) }) => {
+            Some(TlsTarget { name, preconfigured: Some(aliased), .. }) => {
+                let stream = handshake(trace::Transport::outgoing(transport, &resource), tls_config, name).await?;
+                let Stream::Tls(tls) = stream else { return Err("EIO: expected TLS".into()) };
+                Stream::ExplicitCa(tls, aliased)
+            }
+            #[cfg(target_os = "linux")]
+            Some(TlsTarget { name, protocols, explicit_ca: Some((ca, direct, alias)), .. }) => {
                 explicit_ca::connect(trace::Transport::outgoing(transport, &resource), &name, &ca, direct, alias, protocols).await?
             }
             Some(target) => {
@@ -704,7 +726,7 @@ async fn run_socket(
                 .await
                 .map_err(|error| error.to_string());
         }
-        drive_socket(&resource, stream, Some(local), &mut commands).await
+        drive_socket(&resource, stream, Some(local), &mut commands, capture).await
     };
     let result = tokio::select! {biased;_=cancelled(&mut cancel)=>Err("EACCES: capability revoked or closed".into()),r=result=>r};
     if let Err(e) = result {
@@ -716,9 +738,12 @@ async fn drive_socket(
     stream: Stream,
     local: Option<SocketAddr>,
     commands: &mut mpsc::Receiver<Command>,
+    capture: Option<Arc<sessions::Capture>>,
 ) -> Result<(), String> {
     let id = resource.id;
-    if !matches!(stream, Stream::Accepted(_)) {
+    if let Some(capture) = capture {
+        capture.connected(stream.tls_info(), local);
+    } else if !matches!(stream, Stream::Accepted(_)) {
         resource
             .emitter
             .send(Event::Connected(id, stream.tls_info(), local));
@@ -814,6 +839,7 @@ async fn run_upgrade(
             Stream::Upgraded(Box::new(hyper_util::rt::TokioIo::new(stream))),
             None,
             &mut commands,
+            None,
         )
         .await
     };
@@ -829,6 +855,7 @@ pub struct NodeIo {
     ctx: ExecutionContext,
     endpoint: Option<SocketAddr>,
     host_trust: trust::Trust,
+    sessions: sessions::Registry,
     default_trust: Option<trust::Trust>,
     #[cfg(target_os = "linux")]
     direct_identity: bool,
@@ -883,6 +910,7 @@ impl NodeIo {
             ctx,
             endpoint,
             host_trust: trust::Trust::new(ca)?,
+            sessions: sessions::Registry::default(),
             default_trust: None,
             #[cfg(target_os = "linux")]
             local_aliases: explicit_ca::aliases(local_identity, aliases).map_err(|e| e.to_string())?,
@@ -1007,6 +1035,9 @@ impl NodeIo {
         server: &super::node_server::NodeServer,
         protocols: Vec<Vec<u8>>,
         trace: bool,
+        capture_session: bool,
+        offered: Option<String>,
+        version: Option<&str>,
     ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: event queue exhausted".into());
@@ -1044,7 +1075,10 @@ impl NodeIo {
                 return Err("EACCES: requested TLS trust roots do not match host configuration".into());
             }
         }
-        let tls = tls.map(|name| TlsTarget {
+        let mut tls = tls.map(|name| TlsTarget {
+            capture: None,
+            #[cfg(target_os = "linux")]
+            preconfigured: None,
             protocols: if http2 { Vec::new() } else { protocols },
             #[cfg(target_os = "linux")]
             // On Linux the supplied host trust bundle also applies when the
@@ -1062,7 +1096,34 @@ impl NodeIo {
             name,
         });
         let mut tls_config = trust.config.clone();
+        // Bind sessions to the already-authorized destination, trust policy,
+        // name and ALPN. Never use a handle as a connection or CA grant.
+        let mut binding = None;
+        if let Some(target) = &mut tls {
+            if capture_session && !http2 && ws.is_none() && proxy.is_none() {
+                use sha2::Digest;
+                let mut mode = (false, false, false);
+                #[cfg(target_os = "linux")]
+                if let Some((ca, direct, alias)) = target.explicit_ca.take() {
+                    mode = (true, direct, alias.is_some());
+                    target.preconfigured = Some(alias.is_some());
+                    let connector = explicit_ca::connector(&ca, direct, alias,
+                        target.protocols.clone(), version)?;
+                    tls_config = Some(connector.config().clone());
+                }
+                binding = Some(json!([scope, addr, target.name, target.protocols, mode,
+                    allow_local_alias, version, sha2::Sha256::digest(trust.bundle.as_bytes()).as_slice()]).to_string());
+            }
+        }
         let (id,resource,commands,rx)=self.outbound(TCP_CAPABILITY,&scope,"tcp")?;
+        if let (Some(binding), Some(target), Some(base)) =
+            (binding, &mut tls, tls_config.clone())
+        {
+            let (config, capture) = self.sessions.prepare(
+                binding, offered, base, id, resource.emitter.clone())?;
+            target.capture = Some(capture);
+            tls_config = Some(config);
+        }
         if http2 {
             if let Some(config) = &mut tls_config {
                 Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()];
@@ -1155,7 +1216,7 @@ impl NodeIo {
                     resource.emitter.send(Event::Connected(id, Value::Null, None));
                     Stream::Accepted(Box::new(socket))
                 };
-                drive_socket(&resource,stream,None,&mut commands).await
+                drive_socket(&resource,stream,None,&mut commands,None).await
             };
             let result=tokio::select! {
                 biased;
@@ -1480,6 +1541,11 @@ impl NodeIo {
                     // Like EOF, this terminal event outlives the resource lease.
                     if self.sockets.get(&id).is_some_and(|s| !*s.cancel.borrow()) {
                         out.push(json!(["ws_close", id, [code, reason]]));
+                    }
+                }
+                Event::Session(id, handle) => {
+                    if self.valid(id).is_some() {
+                        out.push(json!(["tls_session", id, handle]));
                     }
                 }
                 Event::Connected(id, tls, local) => {
