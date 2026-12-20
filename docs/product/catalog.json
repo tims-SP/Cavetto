@@ -17923,7 +17923,8 @@
           "23:15 联编 98ceba76、f934af09、a18fee35、9ae25ded。Scene 37+1，上一轮 Host、L4、工作台、Web 共 130 项，另用 mpv 播放真实 8 秒素材。",
           "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。",
           "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。",
-          "6fc57bbd · Linux 构建环境，verify_rune_dependencies.py 核对全目标锁定依赖图。cargo test --locked -p cavetto-scene-mutation --lib 与 -p cavetto-runtime --lib 分别通过 47、45 项，覆盖过期布局与零面积观测。未计双端 GUI 验收。"
+          "6fc57bbd · Linux 构建环境，verify_rune_dependencies.py 核对全目标锁定依赖图。cargo test --locked -p cavetto-scene-mutation --lib 与 -p cavetto-runtime --lib 分别通过 47、45 项，覆盖过期布局与零面积观测。未计双端 GUI 验收。",
+          "bae4cb89 · Linux Xvfb 本地调试窗口，UI Kit v3 共 58 次 Host 操作、12 次滚动、12 次 XTest 输入与 12 帧截图。13 次绘制待定，随后观测到同代次新帧，原回执保留。上轮 v2 关闭对话框时修订 16、17 共用第 78 帧，维持未通过。见 docs/evidence/rune-linux-2026-12-20/uikit。尚缺同修订 Web 联验。"
         ],
         "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
         "next": "在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。",
@@ -17977,7 +17978,8 @@
           "首次共享构建机负载 9–28，三次可操作分别约 30、33、56 秒。浏览器基准 120 秒超时。",
           "002b484 · 并发编译与持久化探测。Chromium 断开后点击恢复，第二个预览页没有替换当前会话。",
           "c9eeb82 · 缺少 Worker/JS 时通过临时目录重新产出并验证 wasm-bindgen、16 个 ABI 和 SDK 导入，输出与 390beef4 完全一致。",
-          "#174 · 50583506875 的 Linux Xvfb 两个场景通过，Chromium 等待 Rune 帧与 Worker 布局超时。其余四个平台被跳过。"
+          "#174 · 50583506875 的 Linux Xvfb 两个场景通过，Chromium 等待 Rune 帧与 Worker 布局超时。其余四个平台被跳过。",
+          "a2e08eb1 · Chromium CPU 调试构建，UI Kit 第 3 帧首次绘制应用内容，耗时 36,642 毫秒。完成前四次操作后，切换集合面板时新帧晚于 1,200 毫秒预算。见 docs/evidence/rune-linux-2026-12-20/uikit/web-debug。该次伴随并行编译，不能代表生产启动性能。"
         ],
         "limits": "未建立空载性能结论。",
         "next": "从独立工具包复测空目录重建，区分初始启动与已有缓存。",
@@ -18033,7 +18035,8 @@
           "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。",
           "Node 24.24.0 下 npm run ci 含全部应用构建、协议、SDK 和 TypeScript 回归通过。",
           "12-19 23:52 至 12-20 00:09 UTC · Node 24.24.0 / npm 11.21.3 的 npm run ci 和调试 bundle 全量生成通过。运行中有前端变更，需以固定提交重测。",
-          "#174 · 50583506842 首败包含 Linux library 首页计数、安装管理器拒绝错误密钥后重选、Web 动画布局与弹窗重开、重挂载。50583506800 的 select_row 首次采样没有变更。50583506835 仅文档通过。"
+          "#174 · 50583506842 首败包含 Linux library 首页计数、安装管理器拒绝错误密钥后重选、Web 动画布局与弹窗重开、重挂载。50583506800 的 select_row 首次采样没有变更。50583506835 仅文档通过。",
+          "aca62085 · Linux 本地 cargo run --locked -p cavetto-foundation-host --example library 保存及重启检查均通过。Web 调试版标准套件第二轮进入真实 TypeScript 操作，在 open-dialog-btn 失败。干净 CI、安装版与双端复验仍缺。"
         ],
         "limits": "本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。",
         "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
@@ -18743,7 +18746,8 @@
         "evidence": [
           "Node 24.24.0 台账覆盖 72 个模块、1480 个导出。Node 22.12.0 与 24.24.0 的独立 SDK 项目 Debug 与 Release 输出摘要相符。",
           "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json",
-          "草案 #175 c0579b9b 基于 main。与 #174 6023c3d4 的 git merge-tree 检出 25 处文件冲突，涉及宿主、Worker、权限、构建及台账。该分支报告的样本与 Rune 分开记账。"
+          "草案 #175 c0579b9b 基于 main。与 #174 6023c3d4 的 git merge-tree 检出 25 处文件冲突，涉及宿主、Worker、权限、构建及台账。该分支报告的样本与 Rune 分开记账。",
+          "#175 更新至 44469440，新增测试运行器能力。50590088532、50590088632、50590088635 成功，核心运行仅覆盖 Linux 与 Web，未在 Rune 上验证。与 6023c3d4 的合并冲突仍涉及 25 个文件。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
         "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
@@ -19130,7 +19134,8 @@
           "34d6938 · 预检 Web 运行时导入集合。0316 Linux 开发宿主搭 SDK 82e52492 实测独立项目、中文输入及重载。绑定脚本导出完整性与新 Preview 联测仍待验。",
           "ea5cfd9 · 0351 离线缓存创建两份独立笔记项目，Release、初次调试包摘要逐对一致。Linux X11 拼音输入、保存重启、源映射、1.5 倍缩放和 Chromium CPU 预览热更、撤权、项目隔离通过。缺失 JS 导出在构建前拒绝。见 docs/evidence/rune-linux-2026-12-19.md 的 SDK 联测。",
           "8afb7b7d · 0404 解包后 40 项内容校验通过，38 个运行与 SDK 文件与实测一致。6e788f46、5a626632 拒绝缺默认初始化、错误 URL 和未知导入。Linux 与 Chromium 的新笔记工程均通过，中文摘录项目同目录原生和 Web 操作与双构建摘要通过。见 docs/evidence/rune-linux-2026-12-19.md。",
-          "0411 开发包 · 复用已验证的 Linux 工具及 V14 WASM，在仓库根目录重新打包 SDK 和平台脚本。解包校验、同一工程的中文摘录操作、Chromium 项目完整回归通过。参见 docs/evidence/rune-linux-2026-12-19/sdk-0411。无缓存依赖安装未验。"
+          "0411 开发包 · 复用已验证的 Linux 工具及 V14 WASM，在仓库根目录重新打包 SDK 和平台脚本。解包校验、同一工程的中文摘录操作、Chromium 项目完整回归通过。参见 docs/evidence/rune-linux-2026-12-19/sdk-0411。无缓存依赖安装未验。",
+          "本地 Linux 开发套件解包核对 41 项。公开 SDK 阅读计划示例在仓库外同一工程的 Linux Xvfb 和 Chromium Web Preview 运行，调试包 bdbb3def24e1、引擎 JavaScript-C153.9.0。三处源码双向映射、选择跨年、闰日与四张图表像素复核通过。见 docs/evidence/rune-linux-2026-12-20/calendar。使用 npm 缓存，未计入正式安装分发。"
         ],
         "limits": "发布到外部 npm 未授权",
         "next": "同一发布提交重建双宿主，复测无缓存首次安装、调试会话切换、签名安装授权和受控分发。",
