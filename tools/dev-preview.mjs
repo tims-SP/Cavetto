@@ -179,6 +179,15 @@ export function removeOwnedReady(ready, session, pid) {
   if (session && current?.pid === pid && current?.session_id === session) fs.unlinkSync(ready);
 }
 
+// One edited module can be matched against the last build. Renames, missing
+// filenames and batches spanning files may change resolution across bundles.
+/** @param {string | null} previous @param {string} event @param {string} directory @param {string | null} file */
+export function previewChange(previous, event, directory, file) {
+  if (event !== "change" || !file || !/\.[cm]?[jt]sx?$/.test(file)) return "";
+  const moduleId = directory + "/" + file.replaceAll(path.sep, "/");
+  return previous === null || previous === moduleId ? moduleId : "";
+}
+
 /** @param {Extract<ReturnType<typeof previewPlan>, {ready: string}>} plan */
 async function launchBundled(plan) {
   const unlock = await projectLock(process.cwd(), "web", 0);
@@ -192,7 +201,9 @@ async function launchBundled(plan) {
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   let session = "";
-  let pending = false;
+  /** @type {string | null} */
+  let pending = null;
+  let retryAll = false;
   let rebuilding = false;
   const stop = () => {
     abort.abort();
@@ -202,10 +213,15 @@ async function launchBundled(plan) {
     if (rebuilding || !session || abort.signal.aborted) return;
     rebuilding = true;
     try {
-      while (pending && !abort.signal.aborted) {
-        pending = false;
-        await execute(process.execPath, [...debugBuild, ...plan.nodeFlags], { signal: abort.signal });
-        if (pending) continue;
+      while (pending !== null && !abort.signal.aborted) {
+        const args = [...debugBuild, ...plan.nodeFlags];
+        if (pending && !retryAll && !plan.nodeFlags.length) args.push("--changed=" + pending);
+        pending = null;
+        // A failed build can leave unpublished changes in more than one app.
+        retryAll = true;
+        await execute(process.execPath, args, { signal: abort.signal });
+        retryAll = false;
+        if (pending !== null) continue;
         if (readInfo(plan.ready)?.session_id !== session) throw Error("Web Preview session changed");
         await acquire(cli, plan.ready, abort.signal);
         const receipt = await control(cli, plan.ready, ["app", "reload"], abort.signal);
@@ -215,7 +231,7 @@ async function launchBundled(plan) {
       if (!abort.signal.aborted) console.error("[preview:web]", error instanceof Error ? error.message : "Reload failed");
     } finally {
       rebuilding = false;
-      if (pending && !abort.signal.aborted) void rebuild();
+      if (pending !== null && !abort.signal.aborted) void rebuild();
     }
   }
   process.on("SIGINT", stop);
@@ -259,8 +275,8 @@ async function launchBundled(plan) {
           if (!plan.noWatch) {
             for (const dir of ["apps", "packages/ui-kit", "renderers", "shared"]) {
               if (!fs.existsSync(dir)) continue;
-              watchers.push(fs.watch(dir, { recursive: true }, () => {
-                pending = true;
+              watchers.push(fs.watch(dir, { recursive: true }, (event, file) => {
+                pending = previewChange(pending, event, dir, file);
                 clearTimeout(timer);
                 timer = setTimeout(() => void rebuild(), 175);
               }));

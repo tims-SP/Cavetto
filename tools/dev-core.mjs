@@ -98,7 +98,7 @@ export function nativePlan(argv) {
 /** @param {string[]} argv */
 async function main(argv) {
   const plan = nativePlan(argv);
-  if (plan.buildProfile) run(process.execPath, ["tools/build.mjs", "--all", "--profile=" + plan.buildProfile, ...plan.nodeFlags]);
+  if (plan.buildProfile) run(process.execPath, ["tools/build.mjs", "--foundation", "--profile=" + plan.buildProfile, ...plan.nodeFlags]);
   else if (plan.nodeFlags?.length) run(process.execPath, ["tools/node-compat/build.cjs", "--bootstrap-only"]);
   const binaries = ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-dev-host"];
   if (plan.nodeFlags?.length) binaries.push("--features", "cavetto-dev-host/node-compat");

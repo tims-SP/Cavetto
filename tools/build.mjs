@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { nodeOptions } from "./node-options.mjs";
 import { build } from "esbuild";
 import { buildApplication } from "./app-build.mjs";
@@ -13,9 +14,11 @@ const isRelease = profileArg === "release";
 const baselineTargets = [
   ["solid", "apps/solid/main.tsx"],
 ];
+const foundationTargets = [
+  "shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video",
+].map(name => [name, `apps/foundation/${name}.tsx`]);
 const demoTargets = [
-  ...["shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"].map(name =>
-    [name, `apps/foundation/${name}.tsx`]),
+  ...foundationTargets,
   ["settings-solid", "apps/settings-solid/main.tsx"],
   ["settings-redux", "apps/settings-redux/main.tsx"],
   ["uikit-showcase", "apps/uikit-showcase/main.tsx"],
@@ -29,6 +32,29 @@ if (targetArg) {
   if (!selected.length) throw new Error(`Unknown build target '${targetArg}'`);
 } else if (includeDemos) {
   selected = [...baselineTargets, ...demoTargets];
+} else if (args.includes("--foundation")) {
+  selected = foundationTargets;
+}
+
+// Web Preview can switch applications after launch. Update every consumer
+// of an edit, including inactive apps in the menu. Unknown inputs or stale
+// manifests require the same full debug build as initial startup.
+const changed = args.find(arg => arg.startsWith("--changed="))?.slice("--changed=".length);
+if (changed && includeDemos && !targetArg && !nodeFlag && profileArg === "debug") {
+  try {
+    const affected = selected.filter(([name, entry]) => {
+      const file = "dist/" + name + ".debug.js.manifest.json";
+      const manifest = JSON.parse(readFileSync(file, "utf8"));
+      const inputs = manifest.modules.map(module => module.module_id);
+      if (manifest.artifact_id !== name + ":debug" || !inputs.includes(entry)) {
+        throw Error("Invalid build manifest for " + name);
+      }
+      return inputs.includes(changed);
+    });
+    if (affected.length) selected = affected;
+  } catch {
+    // The next build recreates missing and invalid manifests.
+  }
 }
 
 if (nodeTargets) {

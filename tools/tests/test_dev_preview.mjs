@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { previewPlan, removeOwnedReady } from "../dev-preview.mjs";
+import { previewChange, previewPlan, removeOwnedReady } from "../dev-preview.mjs";
 import { projectLock } from "../project-dev.mjs";
 import { verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
 import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
@@ -82,6 +82,19 @@ test("Web Preview respects Cargo paths and separates RPC, browser and native ses
   assert.ok(settings.bridgeArgs.includes("--tls"));
   assert.equal(settings.bridgeArgs.includes("--feed"), false);
   assert.equal(settings.noWatch, true);
+});
+
+test("only repeated changes to one source module allow a selective preview rebuild", () => {
+  const directory = "packages/ui-kit";
+  const file = path.join("src", "button.tsx");
+  const moduleId = "packages/ui-kit/src/button.tsx";
+  assert.equal(previewChange(null, "change", directory, file), moduleId);
+  assert.equal(previewChange(moduleId, "change", directory, file), moduleId);
+  assert.equal(previewChange(moduleId, "change", directory, "src/panel.tsx"), "");
+  assert.equal(previewChange(null, "rename", directory, file), "");
+  assert.equal(previewChange(null, "change", directory, null), "");
+  assert.equal(previewChange("", "change", directory, file), "");
+  assert.equal(previewChange(null, "change", "apps", "package.json"), "");
 });
 
 test("an installed shell never watches or substitutes development sources", () => {
