@@ -98,19 +98,21 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。本轮前后注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 135 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。本轮前后注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 130 个。
 
 这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，235 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
 
-- 新增的 [125 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖断言、转码、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图和函数计时等。两个运行时均通过这 125 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。
+- 新增的 [135 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖断言、转码、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时和进程内测试运行器等。两个运行时均通过这 135 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。
 - `console.table` 支持数组、对象、集合和 Map。SpiderMonkey 缺少非消耗式迭代器预览，表格会推进传入的 Map 或 Set 迭代器，二元数组值也可能被当成条目。控制台的 TTY 清屏和颜色在自定义输出流上验证。
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
-- 另行运行的 `test-util-format.js` 未通过，不计入 125 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
+- 另行运行的 `test-util-format.js` 未通过，不计入 135 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
 - Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
 - Linux 的进程和线程 CPU 时间按微秒返回。内存与进程用量包含宿主开销，`memoryUsage()` 仅提供 RSS。`getActiveResourcesInfo()` 统计已接入的计时器、文件请求、TCP 等资源，尚未覆盖全部句柄。
 - `process.env`、`title`、`umask` 只更改当前应用，文件创建仍受宿主掩码约束。`os.userInfo()` 返回当前 Linux 账户信息，应用主目录路径保持虚拟化。优先级读写仅面向当前运行线程。共享宿主默认不授权修改优先级，独占运行线程可通过 `NodeConfig.allow_thread_priority` 开启。
 - 文件 Blob 按块读取并核对元数据，watchFile 使用轮询。压缩流在关闭时统一向 Rust 任务提交数据，输入与输出各限 8 MiB，尚未实现增量处理。
 - `node:buffer` 的 `constants` 与旧名称共享数值。Buffer 上限来自 buffer 6，字符串上限来自 SpiderMonkey 的 `JS::MaxStringLength`。额外运行的 `test-buffer-constants.js` 因 V8 与 SpiderMonkey 的 RangeError 文本不同而失败。单独验证上限长度的字符串可创建，增加一个字符即抛出 RangeError。
+- `node:test` 支持进程内套件、子测试、断言注册、计划计数、条件等待、预期失败和作用域内模拟。快照通过应用文件权限读取，仅按 Node 生成的字面量格式或普通文件内容进行比对，不执行快照源码。可用 `snapshot.setResolveSnapshotPath` 指定路径。文件发现、多进程、模拟时钟、模块替换和命令行更新快照尚未接入。
+- 另行诊断的 `test-runner-mocking.js` 和 `test-runner-assert.js` 分别因私有字段访问异常文案与断言堆栈缺少源表达式而失败。两者均未计入通过数。`test-runner-aftereach-runtime-skip.js` 在 SpiderMonkey 通过，参考端显式跳过两个子测试，也未计入双端通过数。
 - `node:test/reporters` 的五个公开名称均可加载。双端冒烟用合成事件检查 JUnit 嵌套和转义、Spec 缩进与诊断、LCOV 多文件覆盖率输出。未接入 Node CLI 加载报告器和重定向输出的流程，因此未将上游 CLI 测试计为通过。TAP 仍为简化实现，Spec 覆盖率表、颜色和错误堆栈尚未对齐。
 - 原生 `node:perf_hooks` 支持手动记录资源计时，含网络阶段、响应体属性、缓冲区溢出事件与观察者。事件循环利用率按当前应用进入宿主事件循环后等待下一次输入的时长计算，应用内同步操作计为活跃时间。未接入 fetch 自动采集。常量表用于读取参考数值，不采集 V8 垃圾回收事件。
 - 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。直方图共享仅覆盖同一应用内的顶层结构化克隆，尚未覆盖嵌套对象和跨 Worker 传递。

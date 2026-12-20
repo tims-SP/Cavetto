@@ -1178,18 +1178,26 @@
       "reference_export_count": 17,
       "platform_limits": [],
       "restrictions": [
-        "仅运行已打包的进程内测试，未支持文件发现、多进程、mock 及完整生命周期",
+        "仅运行已打包的进程内测试，未支持文件发现、多进程、模块替换、模拟时钟及完整生命周期。快照限应用文件中的字面量和文本比对，未支持命令行更新。",
         "排除依赖 V8 精确覆盖率和 Inspector 的采集流程"
       ],
       "source_refs": [
-        "tools/node-compat/test-runner.ts"
+        "tools/node-compat/test-runner.ts",
+        "tools/node-compat/test-mock.ts",
+        "tools/node-compat/test-assertions.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/test-runner-interop.mts"
       ],
       "tested_surfaces": [
-        "异步 test 与嵌套子测试"
+        "异步 test 与嵌套子测试",
+        "自定义断言、计划计数、异步等待、预期失败和选项优先级",
+        "调用历史、属性读写、按次数恢复、子测试作用域清理和断言匹配器",
+        "快照字面量比对和文件快照序列化",
+        "测试上下文、完整名称、根与子测试钩子"
       ],
       "note": ""
     },
