@@ -34,6 +34,7 @@ use tokio_rustls::TlsAcceptor;
 pub(super) mod unix;
 mod bound;
 pub(super) mod contexts;
+mod tickets;
 mod chunked;
 mod validation;
 mod field_case;
@@ -950,6 +951,7 @@ struct Listener {
     /// Dynamic SNI resolver for a raw TCP TLS listener. `None` for HTTP,
     /// plaintext and Unix listeners, which keep the single-identity config.
     resolver: Option<Arc<contexts::Resolver>>,
+    tickets: Option<Arc<tickets::Switch>>,
 }
 pub struct NodeServer {
     runtime: Handle,
@@ -967,6 +969,7 @@ pub struct NodeServer {
     #[cfg(target_os = "linux")]
     unix_reserved: HashMap<u64, bound::Held<unix::Reservation>>,
     listeners: HashMap<u64, Listener>,
+    ticket_domains: tickets::Domains,
     hellos: HashMap<u64, hello::Reply>,
     raw_tls: HashMap<u64, accepted::Gate>,
     requests: HashMap<u64, RequestSlot>,
@@ -1008,6 +1011,7 @@ impl NodeServer {
             unix_reserved: HashMap::new(),
             listener_limit: if self_dial { 16 } else { 1 },
             listeners: HashMap::new(),
+            ticket_domains: tickets::Domains::default(),
             hellos: HashMap::new(),
             raw_tls: HashMap::new(),
             requests: HashMap::new(),
@@ -1047,11 +1051,11 @@ impl NodeServer {
     }
 
     fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
-        Ok(self.accept_tls_with(tls, raw, h2, Vec::new())?.0)
+        Ok(self.accept_tls_with(tls, raw, h2, Vec::new(), None)?.0)
     }
 
     pub(super) fn upgrade_acceptor(&self, protocols: Vec<Vec<u8>>) -> Result<TlsAcceptor, String> {
-        let (acceptor, _) = self.accept_tls_with(true, true, false, protocols)?;
+        let (acceptor, _) = self.accept_tls_with(true, true, false, protocols, None)?;
         acceptor.ok_or_else(|| "EACCES: TLS identity not installed".into())
     }
 
@@ -1065,6 +1069,7 @@ impl NodeServer {
         raw: bool,
         h2: bool,
         protocols: Vec<Vec<u8>>,
+        tickets: Option<Arc<tickets::Switch>>,
     ) -> Result<(Option<TlsAcceptor>, Option<Arc<contexts::Resolver>>), String> {
         if !tls {
             return Ok((None, None));
@@ -1098,6 +1103,10 @@ impl NodeServer {
         } else {
             cfg.alpn_protocols = protocols;
         }
+        if let Some(provider) = tickets {
+            cfg.ticketer = provider;
+            cfg.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+        }
         let resolver = if raw {
             let fallback = cfg.cert_resolver.clone();
             let resolver = Arc::new(contexts::Resolver::new(fallback));
@@ -1127,6 +1136,10 @@ impl NodeServer {
             .resolver
             .as_ref()
             .ok_or("EACCES: SNI contexts require a raw TCP TLS listener")?;
+        // Do not accept resumptions across a change of identity or SNI routing.
+        if let Some(switch) = &entry.tickets {
+            switch.disable();
+        }
         resolver.set(pattern, identity)
     }
 
@@ -1149,6 +1162,16 @@ impl NodeServer {
         }
     }
 
+    pub(super) fn rotate_tickets(&mut self, listener: u64, keys: &[u8]) -> Result<(), String> {
+        let switch = self
+            .listeners
+            .get(&listener)
+            .filter(|entry| entry.grant.valid() && !*entry.grant.stop_accepting.borrow())
+            .and_then(|entry| entry.tickets.as_ref())
+            .ok_or("EACCES: no active raw TLS listener")?;
+        switch.rotate(self.ticket_domains.select(keys)?)
+    }
+
     pub fn listen(
         &mut self,
         host: &str,
@@ -1162,6 +1185,7 @@ impl NodeServer {
         protocols: Vec<Vec<u8>>,
         callback: bool,
         trace: bool,
+        ticket_keys: Option<Vec<u8>>,
     ) -> Result<Value, String> {
         if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
             return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
@@ -1213,7 +1237,18 @@ impl NodeServer {
         if self.listeners.len() >= self.listener_limit {
             return Err("EMFILE: listener budget".into());
         }
-        let (tls, resolver) = self.accept_tls_with(tls, raw.is_some(), h2, protocols)?;
+        let tickets = if let Some(keys) = ticket_keys {
+            if !tls || raw.is_none() || h2 {
+                return Err("EINVAL: ticket keys require raw TLS".into());
+            }
+            Some(Arc::new(tickets::Switch::new(
+                self.ticket_domains.select(&keys)?,
+            )))
+        } else {
+            None
+        };
+        let (tls, resolver) =
+            self.accept_tls_with(tls, raw.is_some(), h2, protocols, tickets.clone())?;
         let kind = if raw.is_some() { "tcp.listener" } else { "http.listener" };
         let grant = self.tcp_grant(scope, validation, kind)?;
         // std::net::TcpListener uses a platform default backlog (128 on this
@@ -1262,6 +1297,7 @@ impl NodeServer {
                 tcp: Some((local, Arc::downgrade(&listener))),
                 grant: grant.clone(),
                 resolver,
+                tickets,
             },
         );
         let events = self.events.clone();

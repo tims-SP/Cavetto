@@ -754,6 +754,10 @@ impl NodeHost {
                 self.server.release_bound(id);
                 Value::Null
             }
+            "tls_ticket_keys" => {
+                self.server.rotate_tickets(id, &ticket_bytes(&a[1])?)?;
+                json!(true)
+            }
             "server_listen" => self.server.listen(
                 a[0].as_str().ok_or("EINVAL: host")?,
                 a[1].as_u64()
@@ -768,6 +772,7 @@ impl NodeHost {
                 alpn::decode(&a[9])?,
                 a[10].as_bool() == Some(true),
                 a[11] == true,
+                if a[12].is_null() { None } else { Some(ticket_bytes(&a[12])?) },
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -881,4 +886,15 @@ impl NodeHost {
             _ => return Err(format!("unsupported host op {op}")),
         })
     }
+}
+
+fn ticket_bytes(value: &Value) -> Result<Vec<u8>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let text = value
+        .as_str()
+        .filter(|s| s.len() == 64)
+        .ok_or("EINVAL: ticket keys")?;
+    STANDARD
+        .decode(text)
+        .map_err(|_| "EINVAL: ticket keys".into())
 }

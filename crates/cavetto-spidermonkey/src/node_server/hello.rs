@@ -56,6 +56,7 @@ pub(super) async fn accept(
         config.cert_resolver = Arc::new(resolver);
         config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
         config.send_tls13_tickets = 0;
+        config.ticketer = Arc::new(super::tickets::Switch::disabled());
     }
     start.into_stream(Arc::new(config)).await
 }
