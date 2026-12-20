@@ -1,6 +1,7 @@
 //! Spec: docs/specs/rune-backend.md. CPU content filters consume only an
 //! isolated Rune layer. The default GPU path retains its native layer blur.
 use crate::RuneView;
+use cavetto_scene_mutation::Scene;
 use rune::{
     compose::{CacheTrim, Compositor, CpuEffectSite, CpuFrame, Frame},
     effect, App, AppSpec, El,
@@ -39,12 +40,25 @@ impl Filters {
         self.requested.get().saturating_sub(self.drawn())
     }
 
-    pub(super) fn group_opacity(&self, node: u64, alpha: f32) -> f32 {
-        if alpha == ISOLATE && self.isolated.borrow().contains(&node) {
-            1.
-        } else {
-            alpha
+    pub(super) fn group_opacity(&self, scene: &Scene, node: u64, mut alpha: f32) -> f32 {
+        if alpha >= 1. || alpha <= 0. {
+            return alpha;
         }
+        let layers = self.isolated.borrow();
+        if layers.is_empty() {
+            return alpha;
+        }
+        // Rune reports the product over the painted ancestry. Undo each
+        // synthetic factor for descendants as well as the filtered node.
+        for id in std::iter::successors(Some(node), |&id| scene.node(id)?.parent).take(129) {
+            if layers.contains(&id) {
+                alpha = (alpha / ISOLATE).min(1.);
+                if alpha >= 1. {
+                    break;
+                }
+            }
+        }
+        alpha
     }
 
     pub(super) fn blur(
@@ -283,12 +297,32 @@ mod tests {
         for (id, opacity) in [(1, None), (2, Some(ISOLATE)), (3, Some(0.5))] {
             let _ = filters.blur(rune::el(), 5., true, Some(id), opacity);
         }
-        assert_eq!(filters.group_opacity(1, ISOLATE), 1.);
-        assert_eq!(filters.group_opacity(2, ISOLATE), ISOLATE);
-        assert_eq!(filters.group_opacity(3, 0.5), 0.5);
+        let mut scene = Scene::default();
+        assert_eq!(filters.group_opacity(&scene, 1, ISOLATE), 1.);
+        assert_eq!(filters.group_opacity(&scene, 2, ISOLATE), ISOLATE);
+        assert_eq!(filters.group_opacity(&scene, 3, 0.5), 0.5);
         assert_eq!(filters.omitted(), 3);
+        use serde_json::json;
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "panel", ""]),
+                json!(["create", 3, "element", "panel", ""]),
+                json!(["create", 4, "element", "panel", ""]),
+                json!(["create", 5, "element", "panel", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["insert", 1, 3, null]),
+                json!(["insert", 1, 4, null]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert_eq!(filters.group_opacity(&scene, 2, ISOLATE * ISOLATE), ISOLATE);
+        assert_eq!(filters.group_opacity(&scene, 3, ISOLATE * 0.5), 0.5);
+        assert_eq!(filters.group_opacity(&scene, 4, ISOLATE), 1.);
+        let _ = filters.blur(rune::el(), 4., true, Some(4), None);
+        assert_eq!(filters.group_opacity(&scene, 5, ISOLATE * ISOLATE), 1.);
         filters.reset();
-        assert_eq!(filters.group_opacity(1, ISOLATE), ISOLATE);
+        assert_eq!(filters.group_opacity(&scene, 1, ISOLATE), ISOLATE);
         assert_eq!(filters.omitted(), 0);
     }
 

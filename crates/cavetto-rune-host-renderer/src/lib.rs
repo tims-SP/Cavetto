@@ -333,7 +333,7 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
             focus = Some(id);
         }
         let [x, y, width, height] = el.rect;
-        let group_opacity = state.filters.group_opacity(id, el.layer_opacity);
+        let group_opacity = state.filters.group_opacity(&state.scene, id, el.layer_opacity);
         let visible =
             el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. && el.layer_opacity > 0.;
         local.insert(
