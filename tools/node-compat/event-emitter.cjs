@@ -12,9 +12,31 @@ function checked(name,value){
  return value;
 }
 function EventEmitter(options){ EventEmitter.init.call(this,options) }
+function listenerCount(type,listener){
+ const events=this._events;
+ if(events!==undefined){
+  const evlistener=events[type];
+  if(typeof evlistener==='function'){
+   if(listener!=null)return listener===evlistener||listener===evlistener.listener?1:0;
+   return 1;
+  }
+  if(evlistener!==undefined){
+   if(listener!=null){
+    let matching=0;
+    for(let i=0;i<evlistener.length;i++){
+     if(evlistener[i]===listener||evlistener[i].listener===listener)matching++;
+    }
+    return matching;
+   }
+   return evlistener.length;
+  }
+ }
+ return 0;
+}
 Object.setPrototypeOf(EventEmitter,Base);
 EventEmitter.prototype=Object.create(Object.getPrototypeOf(Base.prototype),Object.getOwnPropertyDescriptors(Base.prototype));
 EventEmitter.prototype.constructor=EventEmitter;
+EventEmitter.prototype.listenerCount=listenerCount;
 Object.assign(EventEmitter,{EventEmitter,listenerCount:Base.listenerCount,once:Base.once,usingDomains:false,
  captureRejectionSymbol:rejection,errorMonitor:monitor,kMaxEventTargetListeners:Symbol('events.maxEventTargetListeners'),
  kMaxEventTargetListenersWarned:Symbol('events.maxEventTargetListenersWarned')});
