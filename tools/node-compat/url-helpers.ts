@@ -2,10 +2,43 @@
 // Pure URL conversions only. The file provider separately enforces sandbox scope.
 import {Buffer} from "node:buffer";
 import {posix, win32} from "node:path";
+import {received} from "./argument-errors.ts";
 const {toUnicode}: typeof import("node:punycode") = require("punycode/");
 
 type PathOptions = {windows?: boolean};
-function invalid(code: string, message: string) { return Object.assign(new TypeError(message), {code}); }
+
+function invalid(code: string, message: string): TypeError {
+  return Object.assign(new TypeError(message), {code});
+}
+
+function fileUrlPathInvalid(url: URL, message: string): TypeError {
+  return Object.assign(new TypeError(message), {
+    code: "ERR_INVALID_FILE_URL_PATH",
+    input: url,
+  });
+}
+
+function validatePathInput(input: unknown): asserts input is string {
+  if (typeof input !== "string") {
+    throw invalid("ERR_INVALID_ARG_TYPE", `The "path" argument must be of type string. Received ${received(input)}`);
+  }
+}
+
+function encodeFileUrlPath(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (code > 0x7e || code <= 0x20 || "[]|~".includes(ch) || ch === "%" || ch === "#" || ch === "?" || ch === "\\" || ch === "^" ||
+        ch === "`" || ch === "{" || ch === "}" || ch === "<" || ch === ">" || ch === '"') {
+      for (const byte of Buffer.from(ch, "utf8")) {
+        out += "%" + byte.toString(16).toUpperCase().padStart(2, "0");
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
 
 export function domainToASCII(domain: string): string {
   if (!domain || /[/?#@]/.test(domain)) return "";
@@ -15,56 +48,89 @@ export function domainToASCII(domain: string): string {
     throw error;
   }
 }
-export function domainToUnicode(domain: string) { return toUnicode(domainToASCII(domain)); }
 
-export function pathToFileURL(input: string, {windows = false}: PathOptions = {}) {
-  if (typeof input !== "string") throw invalid("ERR_INVALID_ARG_TYPE", "Expected a string path");
-  const path = windows ? win32 : posix;
-  const resolved = path.resolve(input);
-  const text = windows ? resolved.replaceAll("\\", "/") : resolved;
-  const parts = text.split("/");
-  const url = new URL("file:///");
-  if (windows && text.startsWith("//")) {
-    const host = parts[2];
-    if (!host || !parts[3]) throw invalid("ERR_INVALID_ARG_VALUE", "Invalid UNC path");
-    url.hostname = host;
-    parts.splice(0, 3);
+export function domainToUnicode(domain: string): string {
+  return toUnicode(domainToASCII(domain));
+}
+
+export function pathToFileURL(input: string, options?: PathOptions | null): URL {
+  validatePathInput(input);
+  const windows = Boolean(options?.windows);
+  const pathImpl = windows ? win32 : posix;
+
+  if (windows) {
+    if (input.startsWith("\\\\?\\UNC\\")) {
+      input = "\\\\" + input.slice("\\\\?\\UNC\\".length);
+    } else if (input.startsWith("\\\\?\\")) {
+      input = input.slice(4);
+    }
   }
-  const encoded = parts.map(part => encodeURIComponent(part).replaceAll("%3A", ":").replaceAll("%40", "@")).join("/");
-  const slash = input.endsWith("/") || input.endsWith(path.sep);
-  url.pathname = slash && !encoded.endsWith("/") ? encoded + "/" : encoded;
+
+  let url = new URL("file:///");
+  let path: string;
+  if (windows && input.startsWith("\\\\")) {
+    const end = input.indexOf("\\", 2);
+    if (end <= 2) throw invalid("ERR_INVALID_ARG_VALUE", "Invalid UNC path");
+    const host = input.slice(2,end).split(/[/?#]/)[0];
+    try { url = new URL("file://" + host + "/"); }
+    catch { throw invalid("ERR_INVALID_URL", "Invalid URL"); }
+    path = win32.normalize(input.slice(end)).replaceAll("\\","/");
+  } else {
+    path = pathImpl.resolve(input);
+    if (windows) path = path.replaceAll("\\","/");
+  }
+  if (!path.endsWith("/") && (input.endsWith("/") || input.endsWith(pathImpl.sep))) path += "/";
+  url.pathname = encodeFileUrlPath(path);
   return url;
 }
 
-export function fileURLToPath(input: string | URL, {windows = false}: PathOptions = {}) {
+function filePath(input: string | URL, windows: boolean, bytes: boolean) {
   const url = typeof input === "string" ? new URL(input) : input;
-  if (!(url instanceof URL)) throw invalid("ERR_INVALID_ARG_TYPE", "Expected URL");
-  if (url.protocol !== "file:") throw invalid("ERR_INVALID_URL_SCHEME", "Expected a file URL");
-  if (/%2f/i.test(url.pathname) || (windows && /%5c/i.test(url.pathname))) {
-    throw invalid("ERR_INVALID_FILE_URL_PATH", "Encoded separator in file URL");
+  if (!url || typeof url !== "object" || !("href" in url) || !("protocol" in url) || "auth" in url) throw invalid("ERR_INVALID_ARG_TYPE", "Expected URL");
+  if (url.protocol !== "file:") throw invalid("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
+  if (!windows && url.hostname !== "") throw invalid("ERR_INVALID_FILE_URL_HOST", "File URL host must be localhost or empty");
+  if (typeof url.pathname !== "string") throw new TypeError("Expected a URL pathname");
+  if (!bytes && (/%2f/i.test(url.pathname) || (windows && /%5c/i.test(url.pathname)))) {
+    throw fileUrlPathInvalid(url, windows ? "File URL path must not include encoded \\\\ or / characters" : "File URL path must not include encoded / characters");
   }
-  const path = decodeURIComponent(url.pathname);
-  if (!windows) {
-    if (url.hostname) throw invalid("ERR_INVALID_FILE_URL_HOST", "Expected a local file");
-    return path;
-  }
+  const path = bytes ? url.pathname : decodeURIComponent(url.pathname);
+  if (!windows) return path;
   const converted = path.replaceAll("/", "\\");
   if (url.hostname) return "\\\\" + domainToUnicode(url.hostname) + converted;
-  if (!/^\/[A-Za-z]:\//.test(path)) throw invalid("ERR_INVALID_FILE_URL_PATH", "Expected absolute drive path");
+  if (!/^\/[A-Za-z]:\//.test(path)) throw fileUrlPathInvalid(url, "File URL path must be absolute");
   return converted.slice(1);
 }
 
-export function fileURLToPathBuffer(input: string | URL, options?: PathOptions) {
-  return Buffer.from(fileURLToPath(input, options));
+export function fileURLToPath(input: string | URL, options?: PathOptions | null): string {
+  return filePath(input, Boolean(options?.windows), false);
 }
 
-export function urlToHttpOptions(url: URL) {
-  const {protocol, hostname, hash, search, pathname, href} = url;
-  return Object.assign(Object.create(null), {
-    protocol, hostname: hostname.replace(/^\[|\]$/g, ""), hash, search, pathname, path: pathname + search, href,
-    ...(url.port && {port: Number(url.port)}),
-    ...((url.username || url.password) && {
-      auth: decodeURIComponent(url.username) + ":" + decodeURIComponent(url.password),
-    }),
+export function fileURLToPathBuffer(input: string | URL, options?: PathOptions | null): Buffer {
+  // Decode bytes after platform separator conversion, retaining non-UTF8 names.
+  const path = filePath(input, Boolean(options?.windows), true);
+  const {unescapeBuffer} = require("./querystring.cjs");
+  return unescapeBuffer(Buffer.from(path).toString("latin1"), false);
+}
+
+export function urlToHttpOptions(url: URL): Record<string, unknown> {
+  if (typeof url !== "object" || url === null) {
+    throw invalid("ERR_INVALID_ARG_TYPE", `The "url" argument must be of type object. Received ${received(url)}`);
+  }
+  const {protocol, hostname, hash, search, pathname, href, username, password, port} = url as Partial<URL>;
+  const options: Record<string, unknown> = Object.assign(Object.create(null), url, {
+    protocol,
+    hostname: typeof hostname === "string" ? hostname.replace(/^\[|\]$/g, "") : hostname,
+    hash,
+    search,
+    pathname,
+    path: (pathname ?? "") + (search ?? ""),
+    href,
   });
+  if (port !== "") {
+    options.port = Number(port);
+  }
+  if (username || password) {
+    options.auth = decodeURIComponent(username ?? "") + ":" + decodeURIComponent(password ?? "");
+  }
+  return options;
 }
