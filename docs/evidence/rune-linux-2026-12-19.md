@@ -8,6 +8,13 @@
 - 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
 - [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
 
+### 12 月 20 日开发套件 0411
+
+使用 `e688e004` 的新模块解析和仓库内的浏览器脚本重打[开发包与 SDK](rune-linux-2026-12-19/sdk-0411/artifacts.sha256)。复用 0404 的三个 Linux 可执行文件与 V14 生成绑定、WASM，未重编 Rust。工作区 `target/sdk-0411` 可取这两份产物。开发包内 40 份文件通过校验，回执中记录的 38 份运行文件与解包内容逐项一致。
+
+- 按 0404 的同目录流程重跑[中文摘录簿](rune-linux-2026-12-19/sdk-0411/excerpt.json)，两端都复制了“2. 水滴落进茶杯。”，滚动返回、关闭对话框后焦点恢复。[原生画面](rune-linux-2026-12-19/sdk-0411/native-pasted.png)与[预览画面](rune-linux-2026-12-19/sdk-0411/web-pasted.png)可对照查看。
+- [Chromium 笔记回归](rune-linux-2026-12-19/sdk-0411/web.json)包含显式拦截一次启动请求后的重试、错误输入、重载、存储撤权、源映射和项目隔离。单独的原生笔记输入法回执仍对应 0404。本轮未验证物理显示设备、硬件 WebGPU 或公开分发。
+
 ### 12 月 20 日双宿主开发套件 0404
 
 按[开发套件打包说明](../specs/devtools-and-ci-runbook.md#linux-开发套件和-web-preview)的 `linux --dev-kit` 入口组装，复用 0342 的 Linux 开发宿主和 V14 的 Web 资源、桥接程序。打包从已冻结的 Web 资源目录执行，通过 `CARGO_TARGET_DIR` 指定三份可执行文件。对照[产物摘要](rune-linux-2026-12-19/sdk-0404/artifacts.sha256)解包后，40 份文件通过校验。运行回执登记的 38 份文件与解包内容一致，另两份为 README 和 Linux 媒体说明。相比手工组装，打包器按导入图去掉了两个生成类型文件和四个未引用脚本。没有将 V14 记为最新源码的全量重建。
