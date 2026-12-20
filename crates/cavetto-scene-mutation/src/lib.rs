@@ -486,7 +486,13 @@ impl SceneData {
     fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
         match mutation {
             Mutation::Event { id, event, enabled }
-            | Mutation::EventV2 { id, event, enabled, .. } if event == "input" => {
+            | Mutation::EventV2 { id, event, enabled, .. }
+                if event == "input"
+                    || (event == "click" && self.nodes.get(id).is_some_and(|node| {
+                        contract::NodeCategory::from_node(&node.kind, &node.name)
+                            == contract::NodeCategory::Button
+                    })) =>
+            {
                 if *enabled {
                     self.input_bindings.insert(*id, Arc::new(()));
                 } else {

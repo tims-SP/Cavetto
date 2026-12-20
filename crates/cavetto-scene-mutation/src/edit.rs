@@ -12,6 +12,26 @@ impl Scene {
     /// Whether a field is still connected to the exact same input listener.
     /// Numeric node IDs may be reused across mounts or after a rebind.
     pub fn same_input_binding(&self, other: &Self, id: u64) -> bool {
+        self.has_listener(id, "input")
+            && other.has_listener(id, "input")
+            && self.same_binding(other, id)
+    }
+
+    /// A clickable button on the same mount. This checks identity only.
+    /// The caller must also check generation, visibility and focus policy.
+    /// It never permits replaying or retargeting a click.
+    pub fn same_button_binding(&self, other: &Self, id: u64) -> bool {
+        let button = |scene: &Scene| {
+            scene.has_listener(id, "click")
+                && scene.node(id).is_some_and(|node| {
+                    crate::contract::NodeCategory::from_node(&node.kind, &node.name)
+                        == crate::contract::NodeCategory::Button
+                })
+        };
+        button(self) && button(other) && self.same_binding(other, id)
+    }
+
+    fn same_binding(&self, other: &Self, id: u64) -> bool {
         Arc::ptr_eq(&self.data.producer, &other.data.producer)
             && self
                 .data
@@ -90,7 +110,9 @@ impl Scene {
                 if !self.same_input_binding(origin, node_id)
                     || event.scene_revision != origin.revision()
                     || event.target_node_id != node_id
-                    || event.origin_node_id.is_some_and(|origin| origin != id || id == node_id)
+                    || event
+                        .origin_node_id
+                        .is_some_and(|origin| origin != id || id == node_id)
                     || event.public_id != public
                     || event.event_type != "input"
                     || event.phase != expected_phase
@@ -221,6 +243,49 @@ mod tests {
         let mut events = edit(&original, 3);
         events.pop();
         assert!(!next.accept_local_edit(&original, &mut events));
+    }
+
+    #[test]
+    fn button_focus_cannot_follow_a_replacement_provider_or_a_rebound_listener() {
+        let mut shell = Scene::default();
+        shell
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "column", ""]),
+                json!(["attr", 2, "id", "slot"]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let provider = || {
+            let mut app = Scene::default();
+            app.apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["attr", 2, "id", "save"]),
+                json!(["event", 2, "click", true]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+            app
+        };
+        let mut a = provider();
+        let mounted = |scene: &Scene| shell.mount_surfaces(&[("slot", scene, 1)], 10).unwrap();
+        let first = mounted(&a);
+        let id = (1 << 32) | 2;
+        a.apply_batch(&[
+            json!(["attr", 2, "busy", true]),
+            json!(["attr", 2, "disabled", true]),
+        ])
+        .unwrap();
+        assert!(mounted(&a).same_button_binding(&first, id));
+        assert!(!mounted(&a).same_input_binding(&first, id));
+        assert!(!mounted(&provider()).same_button_binding(&first, id));
+        a.apply_batch(&[
+            json!(["event", 2, "click", false]),
+            json!(["event", 2, "click", true]),
+        ])
+        .unwrap();
+        assert!(!mounted(&a).same_button_binding(&first, id));
     }
 
     #[test]
