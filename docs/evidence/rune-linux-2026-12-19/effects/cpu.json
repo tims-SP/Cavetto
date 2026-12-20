@@ -1,0 +1,217 @@
+{
+  "boxes": {
+    "transform-stage": {
+      "coordinateSpace": "window-logical",
+      "height": 136.0,
+      "scaleFactor": 1.0,
+      "width": 240.0,
+      "x": 30.0,
+      "y": 421.25
+    },
+    "crisp-sibling": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 30.0,
+      "y": 198.5
+    },
+    "content-blur-auto": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 158.0,
+      "y": 198.5
+    },
+    "backdrop-stage": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 30.0,
+      "y": 277.5
+    },
+    "opacity-group": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 158.0,
+      "y": 277.5
+    },
+    "rotated-btn": {
+      "coordinateSpace": "window-logical",
+      "height": 95.0,
+      "scaleFactor": 1.0,
+      "width": 37.5,
+      "x": 142.5,
+      "y": 451.25
+    }
+  },
+  "render": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 1,
+    "drawn_content_blur_nodes": 1,
+    "drawn_frames": 6,
+    "drawn_group_opacity_nodes": 3,
+    "drawn_nodes": 97,
+    "first_frame_ms": 5214.604517,
+    "generation": 1,
+    "last_paint_gap_us": 1975728,
+    "motion_gaps": 0,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 1,
+      "drawn_live_proxies": 0,
+      "omitted_content_blurs": 0,
+      "renderer": "cpu",
+      "tier": "SoftwareCpu"
+    },
+    "revision": 2,
+    "virtual_lists": [],
+    "visible_scene_nodes": 95
+  },
+  "samples": {
+    "reference_edge": 224.0,
+    "filtered_edges": {
+      "content-blur-auto": {
+        "near": 78.67,
+        "far": 224.0
+      },
+      "backdrop-stage": {
+        "near": 94.33,
+        "far": 223.0
+      }
+    },
+    "rotation": {
+      "background": [
+        27,
+        28,
+        26
+      ],
+      "original": [
+        27,
+        28,
+        26
+      ],
+      "transformed": [
+        130,
+        157,
+        137
+      ]
+    },
+    "group_opacity": {
+      "red": [
+        146.0,
+        20.0,
+        19.0
+      ],
+      "overlap": [
+        19.0,
+        20.0,
+        146.0
+      ],
+      "blue": [
+        19.0,
+        20.0,
+        146.0
+      ]
+    }
+  },
+  "after_samples": {
+    "reference_edge": 224.0,
+    "filtered_edges": {
+      "content-blur-auto": {
+        "near": 78.67,
+        "far": 224.0
+      },
+      "backdrop-stage": {
+        "near": 94.33,
+        "far": 223.0
+      }
+    },
+    "rotation": {
+      "background": [
+        27,
+        28,
+        26
+      ],
+      "original": [
+        27,
+        28,
+        26
+      ],
+      "transformed": [
+        130,
+        157,
+        137
+      ]
+    },
+    "group_opacity": {
+      "red": [
+        146.0,
+        20.0,
+        19.0
+      ],
+      "overlap": [
+        19.0,
+        20.0,
+        146.0
+      ],
+      "blue": [
+        19.0,
+        20.0,
+        146.0
+      ]
+    }
+  },
+  "input": {
+    "start": {
+      "stage_misses": 0,
+      "rotated_clicks": 0
+    },
+    "decoy_client": [
+      75,
+      443
+    ],
+    "rotated_client": [
+      161,
+      499
+    ],
+    "finish": {
+      "stage_misses": 1,
+      "rotated_clicks": 1
+    }
+  },
+  "artifacts": {
+    "before": "2323f413c7ee748780af4d446e9c69e625c72110b9134ad093b9fc2050d5f112",
+    "after": "a53bb5beadc73930955deef7b8e89b7d5ad72c8fb4360c3c7745f4249ef60c4f"
+  },
+  "measurement": {
+    "scope": "X11 client pixels and XTEST hit testing",
+    "hardware": "Debian 13 x86_64, Xvfb + xfwm4, 4 shared CPU cores",
+    "capture": "960x680 at 1x before and after two XTEST clicks",
+    "method": "Mean RGB over 3x5 regions, 3px and 28px from each edge. Compare the rotated target with its original region and the opacity overlap with solid blue.",
+    "environment": {
+      "RUNE_CPU_FIRST": "only",
+      "VK_DRIVER_FILES": "/dev/null"
+    },
+    "observed_minute_utc": "2026-12-19T23:52Z",
+    "sha256": {
+      "cavetto-dev-host": "92867ac76450fd09b9a7cc4354e3e0de3053cf0663ae33f81f9070730eb019cd",
+      "cavetto-dev": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+      "uikit-showcase.debug.js": "bd5995736b73f7fe878980b66c1dbe3275a0ed052e2317300924f45dcce02b56",
+      "uikit-showcase.debug.js.manifest.json": "1ba3d43987eb970b586fad091e679fa88725718874cb657c9059c8ff509ac09b",
+      "effect_pixels.py": "c96ff0fcbbafd414caf8f048b0e9635d1b746be998b6845fb7c60f1c383e11d4",
+      "project_x11.py": "6167122cc24265eb124973a0b2a0371f64af3ce4fa985437b789749371d6cea9"
+    },
+    "limitations": [
+      "debug ELF",
+      "software renderer",
+      "concurrent builds",
+      "independent of the full 20-action suite",
+      "no physical GPU or presentation timing measurement"
+    ]
+  }
+}
