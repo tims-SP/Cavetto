@@ -134,10 +134,12 @@ export function stagePreviewBinding(plan, staging) {
     run("wasm-bindgen", ["--target", "web", "--out-dir", pkg, plan.wasm]);
   }
   run(process.execPath, ["tools/verify-web-abi.mjs", "--stage-fonts-only=" + pkg]);
-  verifyPreviewBinding(staging);
+  const video = path.join(pkg, "cavetto_video.wasm");
+  run(python, ["tools/build_media.py", "wasm", "--out", video]);
+  verifyPreviewBinding(staging, {requireVideo:true});
   if (!WebAssembly.validate(fs.readFileSync(path.join(pkg, worker)))) throw Error("Invalid WASI Worker");
   run(process.execPath, ["--check", path.join(pkg, host + ".js")]);
-  run(process.execPath, ["tools/verify-web-abi.mjs", "--wasm=" + path.join(pkg, host + "_bg.wasm")]);
+  run(process.execPath, ["tools/verify-web-abi.mjs", "--wasm=" + path.join(pkg, host + "_bg.wasm"), "--video=" + video]);
 }
 
 /** @param {ReturnType<typeof previewPlan>} plan */
