@@ -21,16 +21,27 @@ export function cipherInfo(id?:string) {
 }
 
 // Applications can name an installed identity. Only the host installs keys.
+// The digest of a validated identity is remembered so a SecureContext created
+// from the same key/cert pair can be registered with addContext().
+const identityDigests=new WeakMap<object,string>();
+function identityDigest(input:unknown,createHash:typeof import("node:crypto").createHash) {
+  if(typeof input!=="string" && !(input instanceof Uint8Array)) return null;
+  return createHash("sha256").update(input).digest("hex");
+}
 export function serverOptions(options:Options,createHash:typeof import("node:crypto").createHash) {
   if(!options?.key && !options?.cert && !options?.pfx) return options;
   const denied=()=>Object.assign(new Error("TLS identity must be installed by the host"),{code:"EACCES"});
-  const digest=(input:unknown)=>{
-    if(typeof input!=="string" && !(input instanceof Uint8Array)) throw denied();
-    return createHash("sha256").update(input).digest("hex");
-  };
+  const certDigest=identityDigest(options.cert,createHash);
+  const keyDigest=identityDigest(options.key,createHash);
+  if(options.pfx || certDigest===null || keyDigest===null) throw denied();
+  const digest=certDigest+":"+keyDigest;
+  if(!rpc("tls_identity",digest)) throw denied();
   const {key,cert,...rest}=options;
-  if(options.pfx || !rpc("tls_identity",digest(cert)+":"+digest(key))) throw denied();
   return rest;
+}
+// Digest of the identity carried by a server options object, if any.
+export function serverIdentity(options:Options) {
+  return identityDigests.get(options) ?? contextIdentity(createSecureContext(options));
 }
 
 export function inventory({suites,compression}:Inventory) {
@@ -114,7 +125,17 @@ export function createSecureContext(options:Options={}) {
   validate(options);
   const result=new SecureContext();
   if(options.ca!=null) authorities.set(result,Array.isArray(options.ca)?options.ca.map(copyCA):copyCA(options.ca));
+  if(options.key!=null || options.cert!=null) {
+    const {createHash}=require("./crypto.cjs") as typeof import("node:crypto");
+    const certDigest=identityDigest(options.cert,createHash);
+    const keyDigest=identityDigest(options.key,createHash);
+    if(certDigest!==null && keyDigest!==null) identityDigests.set(result,certDigest+":"+keyDigest);
+  }
   return result;
+}
+// Digest of the identity carried by a SecureContext, if any.
+export function contextIdentity(context:object) {
+  return identityDigests.get(context);
 }
 export function clientOptions(options:Options) {
   if("checkServerIdentity" in options && typeof options.checkServerIdentity!=="function")

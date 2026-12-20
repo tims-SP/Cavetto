@@ -83,7 +83,7 @@ fn main() -> Result<(), String> {
     let mut core = Runtime::new(data, Duration::from_secs(30))?;
     report!("engine={}", core.engine_version());
     let start = Instant::now();
-    let target = core.activate_node_compat(
+    let target = core.activate_node_with_contexts(
         Bundle::from_trusted_manifest(&manifest.to_string(), source)?,
         NodeConfig {
             bootstrap,
@@ -117,6 +117,11 @@ fn main() -> Result<(), String> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .collect(),
+        },
+        None,
+        match (env::var("BENCH_SNI_CERT"), env::var("BENCH_SNI_KEY")) {
+            (Ok(cert), Ok(key)) => vec![(cert, key)],
+            _ => Vec::new(),
         },
     )?;
     let observer = core.node_observer(target)?;

@@ -122,6 +122,11 @@ pub(super) struct NodeHost {
     pub io: NodeIo,
     pub tasks: NodeTasks,
     pub server: NodeServer,
+    /// Host-supplied additional TLS identities for SNI selection on raw TCP
+    /// listeners only. Each entry is (certificate PEM, private key PEM).
+    /// Applications never install keys; they may only select an installed
+    /// identity by digest through `tls_context_set`.
+    pub server_contexts: Vec<(String, String)>,
     pub crypto: super::node_crypto::CryptoTable,
     start: Instant,
     loop_start: Option<Instant>,
@@ -153,6 +158,7 @@ impl NodeHost {
             io,
             tasks,
             server,
+            server_contexts: Vec::new(),
             start: Instant::now(),
             loop_start: None,
             idle: Duration::ZERO,
@@ -450,6 +456,39 @@ impl NodeHost {
                     bool::from(expected.as_bytes().ct_eq(a[0].as_str().unwrap_or("").as_bytes()))
                 });
                 json!(matches)
+            }
+            // Report whether a digest names an identity the operator installed
+            // for this generation. The digest is public; no key material leaves
+            // the host. Comparison is constant time over every installed entry.
+            "tls_context_check" => {
+                use sha2::{Digest, Sha256};
+                use subtle::ConstantTimeEq;
+                let digest = a[0].as_str().unwrap_or("");
+                let mut matched = false;
+                for (cert, key) in self.config.server_identity.iter().chain(self.server_contexts.iter()) {
+                    let expected = format!("{:x}:{:x}", Sha256::digest(cert), Sha256::digest(key));
+                    matched |= bool::from(expected.as_bytes().ct_eq(digest.as_bytes()));
+                }
+                json!(matched)
+            }
+            // Select an installed identity for one raw TCP TLS listener. The
+            // application supplies only a digest; the host resolves it against
+            // its own configuration, so a forged digest cannot install a key.
+            "tls_context_set" => {
+                let listener = a[0].as_u64().ok_or("EINVAL: listener id")?;
+                let pattern = match a[1].as_str() {
+                    Some(value) => Some(value),
+                    None if a[1].is_null() => None,
+                    None => return Err("EINVAL: SNI pattern".into()),
+                };
+                let digest = a[2].as_str().ok_or("EINVAL: identity digest")?;
+                let identity = super::node_server::contexts::resolve_identity(
+                    &self.config.server_identity,
+                    &self.server_contexts,
+                    digest,
+                )?;
+                self.server.set_tls_context(listener, pattern, identity)?;
+                json!(true)
             }
             #[cfg(target_os = "linux")]
             "unix_listen" | "unix_connect" | "bind_unix" => {

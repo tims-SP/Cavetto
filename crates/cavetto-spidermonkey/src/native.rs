@@ -354,6 +354,19 @@ impl Runtime {
         config: NodeConfig,
         sandbox_dir: Option<PathBuf>,
     ) -> Result<Target, String> {
+        self.activate_node_with_contexts(bundle, config, sandbox_dir, Vec::new())
+    }
+
+    /// Like `activate_node_in_sandbox`, but also installs host-supplied
+    /// additional TLS identities for SNI selection on raw TCP listeners.
+    #[cfg(feature = "node-compat")]
+    pub fn activate_node_with_contexts(
+        &mut self,
+        bundle: Bundle,
+        config: NodeConfig,
+        sandbox_dir: Option<PathBuf>,
+        server_contexts: Vec<(String, String)>,
+    ) -> Result<Target, String> {
         let target = Target {
             instance: self.next_instance,
             generation: 1,
@@ -367,7 +380,7 @@ impl Runtime {
             bundle,
             &["os.health", "storage.app"],
             sandbox_dir,
-            Some(config),
+            Some((config, server_contexts)),
         )
     }
 
@@ -392,7 +405,7 @@ impl Runtime {
             bundle,
             &["os.health", "storage.app"],
             Some(sandbox_dir),
-            Some(config),
+            Some((config, Vec::new())),
         )
     }
 
@@ -510,7 +523,10 @@ impl Runtime {
                     .node_apps
                     .as_ref()
                     .ok_or("Node compatibility disabled by host")?;
-                Some((host.configure)(&bundle).ok_or("Node application denied by host policy")?)
+                Some((
+                    (host.configure)(&bundle).ok_or("Node application denied by host policy")?,
+                    Vec::new(),
+                ))
             } else {
                 None
             };
@@ -531,7 +547,7 @@ impl Runtime {
         bundle: Bundle,
         declarations: &[&str],
         sandbox_override: Option<PathBuf>,
-        #[cfg(feature = "node-compat")] node_config: Option<NodeConfig>,
+        #[cfg(feature = "node-compat")] node_config: Option<(NodeConfig, Vec<(String, String)>)>,
     ) -> Result<Target, String> {
         let previous = self
             .instances
@@ -547,7 +563,7 @@ impl Runtime {
             declarations,
         )?;
         #[cfg(feature = "node-compat")]
-        let (node, node_observer) = if let Some(config) = node_config {
+        let (node, node_observer) = if let Some((config, server_contexts)) = node_config {
             if self.reactor.is_none() {
                 self.reactor = Some(
                     tokio::runtime::Builder::new_multi_thread()
@@ -769,7 +785,8 @@ impl Runtime {
                 io.metrics.clone(),
             )
             .map_err(|error| error.to_string())?;
-            let node = NodeHost::new(config, io, tasks, server, threads);
+            let mut node = NodeHost::new(config, io, tasks, server, threads);
+            node.server_contexts = server_contexts;
             (Some(std::cell::RefCell::new(node)), Some(observer))
         } else {
             (None, None)

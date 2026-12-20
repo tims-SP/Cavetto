@@ -33,6 +33,7 @@ use tokio_rustls::TlsAcceptor;
 #[cfg(target_os = "linux")]
 pub(super) mod unix;
 mod bound;
+pub(super) mod contexts;
 mod chunked;
 mod validation;
 mod field_case;
@@ -940,6 +941,9 @@ struct Listener {
     unix: Option<Weak<unix::Pin>>,
     tcp: Option<(SocketAddr, Weak<tokio::net::TcpListener>)>,
     grant: Arc<ListenerGrant>,
+    /// Dynamic SNI resolver for a raw TCP TLS listener. `None` for HTTP,
+    /// plaintext and Unix listeners, which keep the single-identity config.
+    resolver: Option<Arc<contexts::Resolver>>,
 }
 pub struct NodeServer {
     runtime: Handle,
@@ -1019,38 +1023,79 @@ impl NodeServer {
     }
 
     fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
-        Ok(if tls {
-            let (cert, key) = self
-                .identity
-                .as_ref()
-                .ok_or("EACCES: trusted TLS identity not installed")?;
-            let cert = rustls_pemfile::certs(&mut std::io::BufReader::new(cert.as_bytes()))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| "EINVAL: certificate")?;
-            let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key.as_bytes()))
-                .map_err(|_| "EINVAL: key")?
-                .ok_or("EINVAL: private key")?;
-            // Keep the upstream security preference ranking. The TLS trace
-            // experiment showed P-384 causes a HelloRetryRequest for clients
-            // offering only an initial X25519 share; reordering kx_groups
-            // does not override rustls 0.23.49 NamedGroup::rank().
-            let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-                super::node_crypto::tls_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| "EINVAL: TLS version")?
-            .with_no_client_auth()
-            .with_single_cert(cert, key)
-            .map_err(|_| "EINVAL: TLS identity")?;
-            if h2 {
-                cfg.alpn_protocols = vec![b"h2".to_vec()];
-            } else if !raw {
-                cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-            }
-            Some(TlsAcceptor::from(Arc::new(cfg)))
+        Ok(self.accept_tls_with(tls, raw, h2)?.0)
+    }
+
+    /// Build the TLS acceptor and, for a raw TCP listener, the dynamic SNI
+    /// resolver handle that `tls_context_set` mutates. The resolver keeps the
+    /// original single-identity configuration as its fallback, so a listener
+    /// with no installed contexts behaves exactly as before.
+    fn accept_tls_with(
+        &self,
+        tls: bool,
+        raw: bool,
+        h2: bool,
+    ) -> Result<(Option<TlsAcceptor>, Option<Arc<contexts::Resolver>>), String> {
+        if !tls {
+            return Ok((None, None));
+        }
+        let (cert, key) = self
+            .identity
+            .as_ref()
+            .ok_or("EACCES: trusted TLS identity not installed")?;
+        let cert = rustls_pemfile::certs(&mut std::io::BufReader::new(cert.as_bytes()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "EINVAL: certificate")?;
+        let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key.as_bytes()))
+            .map_err(|_| "EINVAL: key")?
+            .ok_or("EINVAL: private key")?;
+        // Keep the upstream security preference ranking. The TLS trace
+        // experiment showed P-384 causes a HelloRetryRequest for clients
+        // offering only an initial X25519 share; reordering kx_groups
+        // does not override rustls 0.23.49 NamedGroup::rank().
+        let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+            super::node_crypto::tls_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "EINVAL: TLS version")?
+        .with_no_client_auth()
+        .with_single_cert(cert, key)
+        .map_err(|_| "EINVAL: TLS identity")?;
+        if h2 {
+            cfg.alpn_protocols = vec![b"h2".to_vec()];
+        } else if !raw {
+            cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        }
+        let resolver = if raw {
+            let fallback = cfg.cert_resolver.clone();
+            let resolver = Arc::new(contexts::Resolver::new(fallback));
+            cfg.cert_resolver = resolver.clone();
+            Some(resolver)
         } else {
             None
-        })
+        };
+        Ok((Some(TlsAcceptor::from(Arc::new(cfg))), resolver))
+    }
+
+    /// Install or clear one SNI context on a raw TCP TLS listener. Only the
+    /// host-resolved identity reaches this method; the application supplies a
+    /// digest that `resolve_identity` already matched against host config.
+    pub(super) fn set_tls_context(
+        &self,
+        listener: u64,
+        pattern: Option<&str>,
+        identity: Arc<rustls::sign::CertifiedKey>,
+    ) -> Result<(), String> {
+        let entry = self
+            .listeners
+            .get(&listener)
+            .filter(|entry| entry.grant.valid() && !*entry.grant.stop_accepting.borrow())
+            .ok_or("EACCES: listener unavailable")?;
+        let resolver = entry
+            .resolver
+            .as_ref()
+            .ok_or("EACCES: SNI contexts require a raw TCP TLS listener")?;
+        resolver.set(pattern, identity)
     }
 
     pub fn listen(
@@ -1111,7 +1156,7 @@ impl NodeServer {
         if self.listeners.len() >= self.listener_limit {
             return Err("EMFILE: listener budget".into());
         }
-        let tls = self.accept_tls(tls, raw.is_some(), h2)?;
+        let (tls, resolver) = self.accept_tls_with(tls, raw.is_some(), h2)?;
         let kind = if raw.is_some() { "tcp.listener" } else { "http.listener" };
         let grant = self.tcp_grant(scope, validation, kind)?;
         // std::net::TcpListener uses a platform default backlog (128 on this
@@ -1159,6 +1204,7 @@ impl NodeServer {
                 unix: None,
                 tcp: Some((local, Arc::downgrade(&listener))),
                 grant: grant.clone(),
+                resolver,
             },
         );
         let events = self.events.clone();
@@ -1197,7 +1243,7 @@ impl NodeServer {
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
                         let handshake_started=std::time::Instant::now();
-                        let stream=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),tls.accept(stream))=>match r{Ok(Ok(s))=>s,_=>return}};
+                        let (stream, leaf)=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),contexts::with_leaf(tls.accept(stream)))=>match r{Ok((Ok(s),leaf))=>(s,leaf),_=>return}};
                         if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") { return; }
                         let handshake_ns=handshake_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
@@ -1208,6 +1254,10 @@ impl NodeServer {
                                 let mut info = metadata();
                                 let tls = stream.get_ref().1;
                                 info["servername"] = json!(tls.server_name());
+                                if let Some(leaf) = leaf {
+                                    use base64::{engine::general_purpose::STANDARD, Engine};
+                                    info["localLeaf"] = json!(STANDARD.encode(leaf.as_ref()));
+                                }
                                 super::node_io::describe_tls(&mut info, tls);
                                 acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
                             }

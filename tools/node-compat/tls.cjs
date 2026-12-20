@@ -2,6 +2,7 @@ const {getCACertificates,setDefaultCACertificates,hasDefaultOverride}=require(".
 const peer=require("./tls-peer.ts");
 const {X509Certificate,createHash}=require("./crypto.cjs");
 const tlsContext=require("./tls-context.ts");
+const tlsSni=require("./tls-sni.ts");
 const fragment=require("./tls-fragment.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 class TLSSocket extends Socket{
@@ -72,7 +73,7 @@ class TLSSocket extends Socket{
  }
  getX509Certificate(){
   if(!this.destroyed && this._tlsInfo?.server){
-   const leaf=b.rpc("tls_local_certificate");
+   const leaf=this._tlsInfo.localLeaf??b.rpc("tls_local_certificate");
    if(leaf)return new X509Certificate(Buffer.from(leaf,"base64"));
   }
  }
@@ -161,6 +162,17 @@ class Server extends TcpServer{
   super(options);
   this._tls=true;
   if(listener)this.on('secureConnection',listener);
+ }
+ addContext(servername,context){
+  return tlsSni.addContext(this,servername,context);
+ }
+ setSecureContext(options){
+  return tlsSni.setSecureContext(this,options);
+ }
+ listen(...args){
+  const result=super.listen(...args);
+  if(this._id!==null)tlsSni.syncContexts(this);
+  return result;
  }
  _socket(){return new TLSSocket(this.options)}
 }

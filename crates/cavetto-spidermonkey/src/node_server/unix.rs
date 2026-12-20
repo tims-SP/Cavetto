@@ -282,6 +282,7 @@ impl NodeServer {
                 tcp: None,
                 unix: Some(Arc::downgrade(&binding)),
                 grant: grant.clone(),
+                resolver: None,
             },
         );
         self.metrics.active_listeners.fetch_add(1, Ordering::AcqRel);
