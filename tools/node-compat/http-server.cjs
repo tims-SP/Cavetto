@@ -311,7 +311,10 @@ module.exports=function install(http){
     },Math.max(1,Math.min(this.connectionsCheckingInterval,2147483647))).unref();
    }catch(e){b.rpc('server_close',a.id);throw e}
    this._id=a.id;this._address=a.path??{address:a.address,port:a.port,family:a.family};this.listening=true;b.servers.set(a.id,this);
-   if(callback)this.once('listening',callback);queueMicrotask(()=>{if(this.listening)this.emit('listening')});return this
+   if(callback)this.once('listening',callback);queueMicrotask(()=>{if(this.listening){
+    if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
+    this.emit('listening');
+   }});return this
   }
   setTimeout(ms,cb){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid server timeout');
@@ -434,5 +437,7 @@ module.exports=function install(http){
    if(!this.emit('request',req,res)){res.statusCode=404;res.end()}
   }
  }
- return {Server,ServerResponse,createServer:(options,listener)=>new Server(options,listener)}
+ const callable=new Proxy(Server,{apply(target,_receiver,args){return Reflect.construct(target,args)}});
+ Object.defineProperty(Server.prototype,'constructor',{value:callable,writable:true,configurable:true});
+ return {Server:callable,ServerResponse,createServer:(options,listener)=>new Server(options,listener)}
 };

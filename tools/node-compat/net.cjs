@@ -45,6 +45,9 @@ function onReadableStreamEnd(){
 class Socket extends Duplex{
  constructor(opts={}){
   super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
+  if(b.clusterEvents.has(0) && Number.isInteger(opts.fd) && opts.fd>=4){
+   return require('./cluster-pipe.ts').openPipe(0,opts.fd);
+  }
   this._scope=context.snapshot();
   this._id=null;
   this.connecting=false;
@@ -379,7 +382,10 @@ class Server extends EventEmitter{
   this._listening=true;
   b.servers.set(this._id,this);
   if(callback)this.once('listening',callback);
-  queueMicrotask(()=>{if(this.listening)this.emit('listening')});
+  queueMicrotask(()=>{if(this.listening){
+    if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
+    this.emit('listening');
+   }});
   return this;
  }
  _socket(){return new Socket(this.options)}

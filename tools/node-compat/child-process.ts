@@ -28,11 +28,11 @@ export class ChildProcess extends EventEmitter {
   #id: number | undefined;
   #complete = false;
 
-  constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback) {
+  constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback, clusterId?: number) {
     super();
     if(arguments.length) {
       if(typeof file!=="string") throw Object.assign(new TypeError("Expected file"),{code:"ERR_INVALID_ARG_TYPE"});
-      this.#start(file,args,options,callback);
+      this.#start(file,args,options,callback,clusterId);
     }
   }
   spawn(options:Options & {file:string,args?:string[],envPairs?:string[]}) {
@@ -46,7 +46,7 @@ export class ChildProcess extends EventEmitter {
     // ChildProcess.spawn receives the low-level argv, including argv[0].
     return this.#start(file,args.slice(1),opts);
   }
-  #start(file:string,args:string[],options:Options,callback?:Callback) {
+  #start(file:string,args:string[],options:Options,callback?:Callback,clusterId?:number) {
     const entry=file===process.execPath;
     const {argv,options:opts}=normalize(entry?"cavetto":file,args,options,entry);
     options=opts;
@@ -89,13 +89,16 @@ export class ChildProcess extends EventEmitter {
     try {
       const timeout=options.timeout || 5000;
       const limit=options.maxBuffer ?? 262144;
-      const launch:{id:number,pid:number}=entry ? rpc("entry_spawn",argv,timeout,limit,entryEnvironment(opts))
+      const launch:{id:number,pid:number}=clusterId!==undefined
+        ? rpc("cluster_spawn",argv,timeout,limit,entryEnvironment(opts),clusterId)
+        : entry ? rpc("entry_spawn",argv,timeout,limit,entryEnvironment(opts))
         : rpc("child_spawn",file,argv,timeout,limit);
       this.#id=launch.id;
       launchId=launch.id;
       launchPid=launch.pid;
       this.pid=launch.pid;
       launched(launch.pid, launch.id);
+      if(clusterId!==undefined) require("./cluster-channel.ts").attachCluster(this,launch.id);
     } catch (error) {
       const code = (error as {code?:string}).code ?? "EIO";
       queueMicrotask(() => finish({error:code}));

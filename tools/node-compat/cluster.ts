@@ -1,8 +1,7 @@
 // Spec: docs/specs/node-compat.md
-// The Linux adapter currently provides primary-side state and Worker wrappers.
-// Creating an isolated process with an IPC channel is a separate host feature.
+// Linux bundled-process adapter for the primary-side cluster API.
 import {EventEmitter} from "node:events";
-
+import {spawnCluster,installClusterChild,disconnectWorker} from "./cluster-channel.ts";
 type Channel=EventEmitter & {
   connected:boolean;
   exitCode:number|null;
@@ -32,10 +31,18 @@ class ClusterWorker extends EventEmitter {
   send(...args:unknown[]){return this.process.send(...args);}
   disconnect(){
     this.exitedAfterDisconnect=true;
-    if(this.isConnected()) this.process.disconnect();
+    if(this.isConnected()) disconnectWorker(this.process);
+    if(cluster.isPrimary && cluster.workers[this.id]===this) delete cluster.workers[this.id];
     return this;
   }
   destroy(signal="SIGTERM"){
+    if(cluster.isPrimary && cluster.workers[this.id]===this) {this.process.kill(signal);return;}
+    if(cluster.isWorker && this.process===process as unknown as Channel) {
+      if(!this.isConnected()){process.exit(0);return;}
+      this.process.once("disconnect",()=>process.exit(0));
+      this.disconnect();
+      return;
+    }
     if(this.isDead()) return;
     if(!this.isConnected()) {this.process.kill(signal);return;}
     this.process.once("disconnect",()=>this.process.kill(signal));
@@ -49,12 +56,48 @@ const Worker=new Proxy(ClusterWorker,{
 Object.defineProperty(ClusterWorker,"name",{value:"Worker",configurable:true});
 Object.defineProperty(ClusterWorker.prototype,"constructor",{value:Worker,writable:true,configurable:true});
 
-type Settings={exec?:string|undefined,args?:string[],execArgv?:string[],silent?:boolean};
+type Settings={exec?:string|undefined,args?:string[],execArgv?:string[],silent?:boolean,stdio?:string[]};
+let nextId=1;
 function setupPrimary(options:Settings={}) {
   const settings={args:process.argv.slice(2),exec:process.argv[1],execArgv:process.execArgv,
     silent:false,...cluster.settings,...options};
   cluster.settings=settings;
   process.nextTick(()=>cluster.emit("setup",settings));
+}
+function fork(env?:NodeJS.ProcessEnv) {
+  setupPrimary();
+  const settings=cluster.settings;
+  const file=settings.exec as string;
+  const args=settings.args||[];
+  const silent=settings.silent===true;
+  if(Array.isArray(settings.stdio)){
+    if(!settings.stdio.includes("ipc")) throw Object.assign(new Error("Forked processes must have an IPC channel"),{code:"ERR_CHILD_PROCESS_IPC_REQUIRED"});
+    if(settings.stdio.length>16 || settings.stdio.indexOf("ipc")!==3) throw Object.assign(new RangeError("Unsupported cluster stdio layout"),{code:"ENOTSUP"});
+  }
+  const childEnv:NodeJS.ProcessEnv={...process.env,...env};
+  const id=nextId++;
+  const child=spawnCluster(id,file,args,childEnv,silent,Array.isArray(settings.stdio)?settings.stdio:undefined) as unknown as Channel;
+  const worker=new ClusterWorker({id,state:"none",process:child});
+  cluster.workers[String(id)]=worker;
+  process.nextTick(()=>cluster.emit("fork",worker));
+  child.on("voluntaryDisconnect",()=>{worker.exitedAfterDisconnect=true;});
+  child.on("listening",address=>{
+    worker.state="listening";
+    worker.emit("listening",address);
+    cluster.emit("listening",worker,address);
+  });
+  child.on("online",()=>{worker.state="online";worker.emit("online");cluster.emit("online",worker);});
+  worker.on("message",(...args:unknown[])=>{cluster.emit("message",worker,...args);});
+  child.on("disconnect",()=>{worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;worker.state="disconnected";worker.emit("disconnect");cluster.emit("disconnect",worker);});
+  child.prependListener("error",()=>{if(!child.connected)delete cluster.workers[id];});
+  child.on("exit",(code:number|null,signal:string|null)=>{
+    worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;
+    worker.state="dead";
+    delete cluster.workers[String(id)];
+    worker.emit("exit",code,signal);
+    cluster.emit("exit",worker,code,signal);
+  });
+  return worker;
 }
 function disconnect(callback?:()=>void) {
   const workers=Object.values(cluster.workers);
@@ -71,9 +114,21 @@ function disconnect(callback?:()=>void) {
   }
 }
 
+const childId=installClusterChild();
 export const cluster=Object.assign(new EventEmitter(),{
-  Worker,isWorker:false,isMaster:true,isPrimary:true,
+  Worker,isWorker:childId>0,isMaster:childId===0,isPrimary:childId===0,
   settings:{} as Settings,workers:{} as Record<string,ClusterWorker>,
   SCHED_NONE:1,SCHED_RR:2,schedulingPolicy:process.env.NODE_CLUSTER_SCHED_POLICY==="none"?1:2,
-  setupPrimary,setupMaster:setupPrimary,disconnect,
+  setupPrimary,setupMaster:setupPrimary,fork,disconnect,
 });
+if(childId>0) {
+  const worker=new ClusterWorker({id:childId,state:"online",process:process as unknown as Channel});
+  for(const key of ["workers","SCHED_NONE","SCHED_RR","schedulingPolicy","setupPrimary","setupMaster","fork","disconnect"]) {
+    Reflect.deleteProperty(cluster,key);
+  }
+  Object.assign(cluster,{worker});
+  process.on("disconnect",()=>{
+    worker.state="disconnected";
+    worker.emit("disconnect");
+  });
+}

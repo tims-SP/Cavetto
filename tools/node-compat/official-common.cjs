@@ -45,6 +45,9 @@ function expectWarning(type,message,code){
 const allowedGlobals = new Set();
 let checkGlobals = false;
 const common={
+ isAlive(pid){
+  try {process.kill(pid,'SIGCONT');return true} catch {return false}
+ },
  localhostIPv4:"127.0.0.1",
  get inFreeBSDJail(){return platform==="freebsd"?unsupported("inFreeBSDJail"):false},
  skipIfSQLiteMissing(){if(!process.getBuiltinModule("node:sqlite")?.DatabaseSync) common.skip("missing SQLite")},
@@ -129,7 +132,10 @@ function finish(code=0,worker=false){
  if(checkGlobals)for(const key of Object.keys(globalThis)){
   assert(allowedGlobals.has(globalThis[key]),"Unexpected global: "+key);
  }
- assert.strictEqual(code,0);
+ // The primary asserts each cluster worker's actual status (including
+ // intentional nonzero exit codes). Counters and exit listeners above
+ // still run in every worker.
+ if(!process.getBuiltinModule('cluster')?.isWorker)assert.strictEqual(code,0);
  if(!worker)state({status:'PASS',verdict:'PASS',must_calls:counters.length});
 }
 function fail(e){if(e?.code==='HARNESS_SKIP')state({status:'PASS',verdict:'SKIP',reason:String(e)});else state({status:'FAIL',verdict:e?.code==='HARNESS_UNSUPPORTED'?'HARNESS_UNSUPPORTED':'FAIL',error:String(e),stack:e?.stack})}

@@ -30,6 +30,7 @@ function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=
 const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
 const {timer, clear, fire, activeTimers}=require("./timer-handles.ts").createTimers(rpc, () => next++);
 const workerEvents = new Map();
+const clusterEvents=new Map();
 const childEvents=new Map();
 const iterations=new Set();
 const {dispatchUncaught} = require("./exception-capture.ts");
@@ -41,6 +42,7 @@ function pump(){
  for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}
  for(const [kind,id,value,local] of events){
  try {
+ if(kind==='cluster'){clusterEvents.get(id)?.(value);continue}
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
@@ -114,4 +116,4 @@ function activeResources() {
  for(const worker of workerEvents.values())if(worker.referenced)active.push('Worker');
  return active.concat(activeTimers());
 }
-module.exports={iterations,activeResources,childEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
