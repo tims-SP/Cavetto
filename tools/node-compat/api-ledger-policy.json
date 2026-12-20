@@ -1079,7 +1079,8 @@
         "JavaScript 仍需静态打包。同步加载支持内建模块、应用私有文件系统中的 JSON 与钩子提供的 JSON，不执行运行时提供的 JavaScript。",
         "不要求生成或读取 V8 编译缓存格式",
         "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、异步加载钩子或 CLI 子进程的模块解析。",
-        "JSON 包解析支持包内 main 和 index.json，未接入 exports 条件。"
+        "JSON 包解析支持包内 main 和 index.json，未接入 exports 条件。",
+        "名称取自 Node 24.24.0 快照，限已注册内置模块，不提供运行时源码加载。"
       ],
       "source_refs": [
         "tools/node-compat/module.ts",
@@ -1102,14 +1103,17 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/module-interop.mts",
         "tools/node-compat/module-hooks-interop.mts",
-        "tools/node-compat/module-resolution-interop.mts"
+        "tools/node-compat/module-resolution-interop.mts",
+        "tools/node-compat/esm-interop.mts",
+        "tools/node-compat/web-esm.mjs"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
         "Module 的子模块关系及内置模块引用、CommonJS 包装字符串、SourceMap 正向查找",
         "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置",
         "registerHooks 同步链及注销、内建模块重定向、虚拟 JSON、Module.load 的 JSON 分支、缓存失效及加载失败后的恢复",
-        "JSON 包入口与回退、搜索目录、清单错误、钩子顺序和缓存复用"
+        "JSON 包入口与回退、搜索目录、清单错误、钩子顺序和缓存复用",
+        "syncBuiltinESMExports 刷新预打包的内置模块命名绑定、命名空间、删除及新增属性"
       ],
       "note": ""
     },
@@ -1737,7 +1741,8 @@
         "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。",
         "详细对端证书只从宿主提供的 extra 补全本地根。服务端密钥和证书须与宿主安装的身份一致。",
         "rustls 禁止传统重协商，未接入 TLS 1.2 成功重协商。",
-        "发送分片上限为 512 至 16384 字节，作用于后续写入。"
+        "发送分片上限为 512 至 16384 字节，作用于后续写入。",
+        "仅在已建立的原生 TLS 连接调用 rustls，标签最多 249 字节，上下文最多 65535 字节，输出受协议和宿主限制。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -1757,7 +1762,8 @@
         "tools/node-compat/x509.ts",
         "tools/node-compat/tls-peer.ts",
         "tools/node-compat/tls-peer-interop.mts",
-        "tools/node-compat/tls-fragment.ts"
+        "tools/node-compat/tls-fragment.ts",
+        "tools/node-compat/tls-export.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1770,7 +1776,8 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/tls-ca-interop.mts",
         "tools/node-compat/tls-control-interop.mts",
-        "tools/node-compat/tls-fragment-interop.mts"
+        "tools/node-compat/tls-fragment-interop.mts",
+        "tools/node-compat/tls-export-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -1784,7 +1791,8 @@
         "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝",
         "Rustls 回环连接的本地与对端证书、两级及三级证书链、协商套件和临时密钥信息，另对照握手前与关闭后的返回值。",
         "握手前设置 SNI、服务端拒绝修改、TLS 1.3 重协商错误与回调时序",
-        "TLS 发送分片的整数边界、应用消息内容、写回调和收到 EOF 后立即销毁"
+        "TLS 发送分片的整数边界、应用消息内容、写回调和收到 EOF 后立即销毁",
+        "TLSSocket.exportKeyingMaterial 的双端一致性、标签、视图、长度、握手前与关闭后的错误"
       ],
       "note": ""
     },
@@ -1998,7 +2006,8 @@
         "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
         "SHARE_ENV 限同一应用实例。Linux 工作线程仅支持同步启动经宿主授权的应用入口，不支持任意命令、异步子进程或 IPC。",
         "工作线程标准流共用服务帧，每路待发送数据上限为 1 MiB。",
-        "线程 CPU 统计只在 Linux 原生端验证，采样在子线程处理请求时发生。"
+        "线程 CPU 统计只在 Linux 原生端验证，采样在子线程处理请求时发生。",
+        "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。"
       ],
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
@@ -2051,7 +2060,9 @@
         "tools/node-compat/worker-stdio-interop.mts",
         "tools/node-compat/worker-stdio-fixture.cjs",
         "tools/node-compat/worker-cpu-interop.mts",
-        "tools/node-compat/worker-cpu-fixture.cjs"
+        "tools/node-compat/worker-cpu-fixture.cjs",
+        "tools/node-compat/worker-limits-interop.mts",
+        "tools/node-compat/worker-limits-fixture.cjs"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -2066,7 +2077,8 @@
         "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
         "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
         "预打包 Worker 的标准输入、二进制输出、错误流、默认转发与跨帧写入",
-        "Worker.cpuUsage 的累计与差值、同步校验、并发请求和退出后的拒绝"
+        "Worker.cpuUsage 的累计与差值、同步校验、并发请求和退出后的拒绝",
+        "父子线程的 resourceLimits.stackSizeMb、默认值、显式设置、快照和退出后状态"
       ],
       "note": ""
     },
