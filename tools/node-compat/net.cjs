@@ -362,7 +362,8 @@ class Server extends EventEmitter{
   let endpoint;
   try{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
-    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback,!!this._trace);
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback,!!this._trace,
+      this._tls&&typeof this.getTicketKeys==='function'?this.getTicketKeys().toString('base64'):undefined);
    if(binding)bound.consumed(this);
   }catch(e){
    bound.release(this);

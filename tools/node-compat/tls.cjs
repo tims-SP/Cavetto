@@ -1,6 +1,6 @@
 const {getCACertificates,setDefaultCACertificates,hasDefaultOverride}=require("./tls-ca.ts");
 const peer=require("./tls-peer.ts");
-const {X509Certificate,createHash}=require("./crypto.cjs");
+const {X509Certificate,createHash,randomBytes}=require("./crypto.cjs");
 const tlsContext=require("./tls-context.ts");
 const tlsSni=require("./tls-sni.ts");
 const fragment=require("./tls-fragment.ts");
@@ -236,15 +236,25 @@ function connect(...args){
  if(cb)s.once('secureConnect',cb);
  return dial(s,o);
 }
+function copyTicketKeys(keys){
+ if(!ArrayBuffer.isView(keys))throw Object.assign(TypeError('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(keys)),{code:'ERR_INVALID_ARG_TYPE'});
+ if(keys.byteLength!==48)throw Object.assign(Error('Session ticket keys must be a 48-byte buffer'),{code:'ERR_INTERNAL_ASSERTION'});
+ return Buffer.from(new Uint8Array(keys.buffer,keys.byteOffset,keys.byteLength));
+}
 class Server extends TcpServer{
+ #ticketKeys;
  constructor(options,listener){
   if(typeof options==='function'){listener=options;options={}}
   const protocols=tlsContext.validate(options??{},true);
+  const initialTicketKeys=!options?.ticketKeys
+   ?randomBytes(48)
+   :copyTicketKeys(options.ticketKeys);
   options=tlsContext.serverOptions(options,createHash);
   if(options?.requestCert){
    throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
   }
   super(options);
+  this.#ticketKeys=initialTicketKeys;
   const {ALPNProtocols,ALPNCallback}=options??{};
   if(ALPNCallback!==undefined){
    if(typeof ALPNCallback!=='function')throw Object.assign(TypeError('Expected an ALPN callback'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -349,6 +359,16 @@ class Server extends TcpServer{
  }
  setSecureContext(options){
   return tlsSni.setSecureContext(this,options);
+ }
+ getTicketKeys(){
+  return Buffer.from(this.#ticketKeys);
+ }
+ setTicketKeys(keys){
+  const copy=copyTicketKeys(keys);
+  if(this._id!==null && typeof this.address()!=="string"){
+   if(!b.rpc("tls_ticket_keys",this._id,copy.toString("base64")))throw Object.assign(Error('Session ticket keys update rejected'),{code:'ERR_TLS_INVALID_STATE'});
+  }
+  this.#ticketKeys=copy;
  }
  listen(...args){
   const result=super.listen(...args);

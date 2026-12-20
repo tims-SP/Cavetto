@@ -95,7 +95,7 @@ export function validate(options:Options,server=false) {
       throw Object.assign(new RangeError('The value of "options.sessionTimeout" is out of range. It must be '+range+". Received "+sessionTimeout),{code:"ERR_OUT_OF_RANGE"});
     }
   }
-  if(ticketKeys!=null) {
+  if(server ? ticketKeys : ticketKeys!=null) {
     if(!ArrayBuffer.isView(ticketKeys)) invalid("options.ticketKeys","an instance of Buffer, TypedArray, or DataView",ticketKeys);
     if(ticketKeys.byteLength!==48) fail("ERR_INVALID_ARG_VALUE","The property 'options.ticketKeys' must be exactly 48 bytes. Received "+ticketKeys.byteLength);
   }
