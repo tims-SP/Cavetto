@@ -94,6 +94,136 @@ class DesktopInstallerTests(unittest.TestCase):
         self.install(self.v1, failure="Another file owns")
         self.assertEqual(os.readlink(self.launcher), "other")
 
+    def test_repair_recovers_only_missing_entries_and_preserves_rollback(self):
+        self.install(self.v1)
+        self.install(self.package("two"))
+        before = self.invoke(self.manage, "--status")
+        self.desktop.unlink()
+        self.invoke(self.manage, "--status", failure="--repair")
+        self.invoke(self.manage, "--repair")
+        self.assertTrue(self.desktop.is_file())
+        self.assertEqual(self.invoke(self.manage), before)
+        for link in self.manager.links:
+            link.unlink()
+        for target in (self.manager.current, self.manager.previous):
+            (target / desktop.installer.ENTRY).unlink()
+        self.invoke(self.v1 / "install", "--repair")
+        self.assertEqual(self.invoke(self.manage), before)
+        self.assertEqual(self.invoke(self.launcher), "two")
+        self.assertTrue(all(path.is_file() for path in self.manager.links))
+        self.invoke(self.manage, "--rollback")
+        self.assertEqual(self.invoke(self.launcher), "one")
+        self.assertTrue(self.desktop.is_file())
+        self.assertEqual(self.note.read_text(), "keep me")
+
+    def test_repair_refuses_replaced_launchers_entries_or_content(self):
+        self.install(self.v1)
+        self.desktop.unlink()
+        self.desktop.write_text("my launcher")
+        self.invoke(self.manage, "--repair", failure="Another file owns")
+        self.assertEqual(self.desktop.read_text(), "my launcher")
+        self.desktop.unlink()
+        generated = self.manager.current / desktop.installer.ENTRY
+        generated.write_text("custom")
+        self.invoke(self.manage, "--repair", failure="Unexpected desktop entry")
+        self.assertEqual(generated.read_text(), "custom")
+        generated.unlink()
+        generated.symlink_to(self.note)
+        self.invoke(self.manage, "--repair", failure="Unexpected desktop entry")
+        self.assertEqual(self.note.read_text(), "keep me")
+        generated.unlink()
+        (self.manager.current / "cavetto.svg").write_text("damaged")
+        self.invoke(self.manage, "--repair", failure="Checksum mismatch")
+        self.assertFalse(generated.exists())
+        self.assertFalse(os.path.lexists(self.desktop))
+
+    def test_reinstall_with_missing_generated_entry_validates_the_download_first(self):
+        self.install(self.v1)
+        generated = self.manager.current / desktop.installer.ENTRY
+        generated.unlink()
+        damaged = self.package("two")
+        (damaged / "README.txt").write_text("bad file")
+        self.install(damaged, failure="Checksum mismatch")
+        self.assertFalse(generated.exists())
+        self.install(self.v1)
+        self.assertTrue(self.desktop.is_file())
+        self.assertEqual(self.invoke(self.launcher), "one")
+
+    def test_staging_recovery_after_kill_does_not_block_uninstall_and_reinstall(self):
+        self.install(self.v1)
+        second = self.package("two")
+        code = """
+import os, runpy, sys
+from pathlib import Path
+os.umask(0o077)
+installation = runpy.run_path(sys.argv[1])["Installation"]
+scope = installation.stage.__globals__
+copy = scope["shutil"].copyfile
+def interrupted(source, destination, **kwargs):
+    copy(source, destination, **kwargs)
+    os._exit(75)
+scope["shutil"].copyfile = interrupted
+installation().run("install", Path(sys.argv[1]).parent)
+"""
+        result = subprocess.run([sys.executable, "-I", "-c", code, second / "install"],
+                                cwd=self.work, env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        pending = self.root / os.readlink(self.manager.preparing)
+        self.assertTrue((pending / "payload/cavetto").is_file())
+        self.assertEqual(self.invoke(self.launcher), "one")
+        self.invoke(self.manage, "--status")
+        self.assertFalse(pending.exists())
+        self.assertFalse(os.path.lexists(self.manager.preparing))
+        self.install(second)
+        self.invoke(self.manage, "--uninstall")
+        self.assertFalse(self.root.exists())
+        self.install(self.v1)
+        self.assertEqual(self.invoke(self.launcher), "one")
+        self.assertEqual(self.note.read_text(), "keep me")
+
+    def test_stage_recovery_never_follows_links_or_removes_unrecognized_files(self):
+        self.install(self.v1)
+        marker = self.manager.preparing
+        marker.symlink_to(self.note.parent)
+        self.invoke(self.manage, "--status", failure="Conflicting Cavetto staging")
+        marker.unlink()
+        target = self.root / (".stage-" + "a" * 32)
+        marker.symlink_to(target.name)
+        target.symlink_to(self.note.parent)
+        self.invoke(self.manage, "--uninstall", failure="Conflicting Cavetto staging")
+        target.unlink()
+        target.mkdir(mode=0o700)
+        self.invoke(self.manage, "--status", failure="Conflicting Cavetto staging")
+        self.assertTrue(target.is_dir())
+        (target / "payload").mkdir(mode=0o700)
+        self.invoke(self.manage, "--status", failure="Conflicting Cavetto staging")
+        self.assertTrue((target / "payload").is_dir())
+        os.link(self.manager.marker, target / desktop.installer.MARKER)
+        target = target / "payload"
+        (target / "cavetto").write_text("partial")
+        (target / "cavetto").chmod(0o600)
+        (target / "unrelated").write_text("mine")
+        self.invoke(self.manage, "--repair", failure="Conflicting Cavetto staging")
+        self.assertEqual((target / "unrelated").read_text(), "mine")
+        (target / "unrelated").unlink()
+        (target / "install").symlink_to(self.note)
+        self.invoke(self.manage, "--status", failure="Conflicting Cavetto staging")
+        self.assertEqual((target / "cavetto").read_text(), "partial")
+        self.assertEqual(self.note.read_text(), "keep me")
+        self.assertEqual(self.invoke(self.launcher), "one")
+
+    def test_untracked_legacy_temporary_files_survive_uninstall_and_allow_reinstall(self):
+        self.install(self.v1)
+        legacy = self.root / ".stage-z008ad1e"
+        legacy.mkdir(mode=0o700)
+        file = legacy / "cavetto"
+        file.write_text("unknown")
+        self.assertIn("Other files remain", self.invoke(self.manage, "--uninstall"))
+        self.assertTrue(self.manager.marker.is_file())
+        self.install(self.v1)
+        self.assertEqual(file.read_text(), "unknown")
+        self.assertEqual(self.note.read_text(), "keep me")
+
     def test_tampering_and_failure_to_start_leave_the_current_build_active(self):
         self.install(self.v1)
         bad = self.package("bad", code=1)

@@ -8,6 +8,8 @@ Cavetto runs Solid applications in SpiderMonkey and draws the resulting Scene wi
 
 The [Linux guide](platforms/linux/README.txt) covers the Debian package, the per-user installer, rollback and removal. Open **Cavetto** from the applications menu. The desktop contains the workspace and welcome feed, runs without the checkout or Node, and starts no control server. Locally generated archives have checksums but no distribution signature. Other platform packages still require separate acceptance.
 
+If a per-user menu entry, icon or launch command disappears, close Cavetto and run `~/.local/bin/cavetto-manage --repair`. If the manager is missing or too old, use `./install --repair` from a verified download. Repair checks the installed files, keeps the selected build and rollback choice, and refuses to replace unrelated files.
+
 To build both formats on Linux, install the [native build prerequisites](docs/specs/devtools-and-ci-runbook.md), Python 3.11 or later, `binutils`, `desktop-file-utils` and `dpkg-dev`. Run these commands in the checkout. Omit `--deb` for the portable archive alone. Rune supports CPU rendering without Vulkan. The CPU path handles right-angle rotations and bounded blur effects. A working Vulkan driver enables a wider range of transforms and filters. See the [Linux window measurements](docs/evidence/rune-linux-2026-12-19/effects/README.md) for the tested cases.
 
 ```sh
@@ -19,7 +21,14 @@ python3 tools/package_core.py linux --release --deb --out target/linux-desktop
 
 The dependency check verifies the pinned upstream commit across Cargo targets. The packaging command builds release JavaScript and the locked Rust desktop, checks the embedded scripts, manifests and welcome feed against those inputs, then starts the extracted binary in resource-check mode with an empty profile.
 
-The [Linux installation check](.github/workflows/cavetto-linux-desktop.yml) uses a private X11 session with Vulkan drivers disabled. It installs both packages under disposable directories, opens the portable desktop entry and saves a story through Reader and Board. It checks Files after restart and verifies the saved bytes after each uninstall. Hardware graphics, Wayland and system-wide desktop registration require separate testing.
+The [Linux installation check](.github/workflows/cavetto-linux-desktop.yml) uses private X11 and headless Wayland sessions. It installs both formats in disposable directories, opens the portable desktop entry and saves a story through Reader and Board. It checks Files after restart, verifies the saved bytes after each uninstall and exercises the signed app manager. Hardware graphics and system-wide desktop registration require separate testing.
+
+For an independent upgrade check, set `PREVIOUS_DIR` and `CURRENT_DIR` to two trusted, extracted portable packages with distinct desktop binaries. Use a current installer that supports repair. The [upgrade test](tools/e2e/run-portable-upgrade.py) runs as an ordinary user with the X11 dependencies from the Linux workflow. It saves an article, rejects a truncated update, interrupts a real installer copy and retries. It then repairs the menu, opens the desktop again, rolls back and checks the saved file through removal and reinstallation. Use a fresh output directory each time.
+
+```sh
+python3 tools/e2e/run-portable-upgrade.py --previous "$PREVIOUS_DIR" \
+  --current "$CURRENT_DIR" --out target/reports/portable-upgrade
+```
 
 ## Run Cavetto from source
 

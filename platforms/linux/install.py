@@ -101,6 +101,7 @@ class Installation:
         self.previous = self.base / "previous"
         self.marker = self.base / MARKER
         self.journal = self.base / ".activation-v1"
+        self.preparing = self.base / ".preparing-v1"
         self.links = {
             self.command: self.current / "cavetto",
             local / "bin" / "cavetto-manage": self.current / "install",
@@ -118,34 +119,101 @@ class Installation:
     def entry(self, directory):
         return desktop((directory / "cavetto.desktop.in").read_text("utf-8"), self.command)
 
-    def validate_release(self, name):
+    def validate_release(self, name, *, missing=None):
         require(DIGEST.fullmatch(name), "Invalid installed version pointer")
         directory = self.base / name
         require(stat.S_ISDIR(directory.lstat().st_mode), f"Not a version directory: {directory}")
         require(verify(directory) == name, "Installed files do not match this version")
-        entry = directory / ENTRY
-        require(stat.S_ISREG(entry.lstat().st_mode) and entry.read_text("utf-8") == self.entry(directory),
-                f"Unexpected desktop entry in {directory}")
         names = {p.name for p in directory.iterdir()}
-        require(names == set(PAYLOAD) | {SUMS, ENTRY}, f"Unrecognized files in {directory}")
+        entry = directory / ENTRY
+        if ENTRY not in names:
+            require(names == set(PAYLOAD) | {SUMS}, f"Unrecognized files in {directory}")
+            require(missing is not None, "Missing desktop entry. Run cavetto-manage --repair or ./install --repair.")
+            missing.append(directory)
+        else:
+            require(stat.S_ISREG(entry.lstat().st_mode) and entry.read_text("utf-8") == self.entry(directory),
+                    f"Unexpected desktop entry in {directory}")
+            require(names == set(PAYLOAD) | {SUMS, ENTRY}, f"Unrecognized files in {directory}")
         return directory
 
-    def selected(self, link):
+    def selected(self, link, *, missing=None):
         if not os.path.lexists(link):
             return None
         require(link.is_symlink(), f"Refusing to replace {link}")
         name = os.readlink(link)
-        self.validate_release(name)
+        self.validate_release(name, missing=missing)
         return name
 
-    def stage(self, source):
-        digest = verify(source)
+    def restore_entry(self, directory):
+        # Link only into a vacant slot. Never overwrite a replacement, even
+        # when another process created it after validation.
+        with tempfile.NamedTemporaryFile(dir=self.base, prefix=".entry-") as tmp:
+            tmp.write(self.entry(directory).encode("utf-8"))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.link(tmp.name, directory / ENTRY)
+            directory_sync(directory)
+
+    def discard_stage(self):
+        """Recover a killed copy, without treating arbitrary .stage-* files as ours."""
+        if not os.path.lexists(self.preparing):
+            return
+        message = "Conflicting Cavetto staging record. Staged files were left untouched."
+        require(self.preparing.is_symlink(), message)
+        name = os.readlink(self.preparing)
+        require(re.fullmatch(r"\.stage-[0-9a-f]{32}", name), message)
+        directory = self.base / name
+        if os.path.lexists(directory):
+            info = directory.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                    message)
+            # The pointer is not proof of ownership. The staging folder
+            # must also hold a hard link to this installation's marker.
+            owner = directory / MARKER
+            contents = directory / "payload"
+            entries = set(directory.iterdir())
+            require(owner in entries and entries <= {owner, contents}
+                    and stat.S_ISREG(owner.lstat().st_mode) and owner.samefile(self.marker), message)
+            files = []
+            if contents in entries:
+                info = contents.lstat()
+                require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                        message)
+                files = list(contents.iterdir())
+            for path in files:
+                info = path.lstat()
+                require(path.name in (*PAYLOAD, SUMS, ENTRY) and stat.S_ISREG(info.st_mode)
+                        and info.st_nlink == 1 and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                        message)
+            for path in files:
+                path.unlink()
+            if contents in entries:
+                contents.rmdir()
+            # Keep proof of ownership until all partial data is gone and
+            # recovery is no longer necessary. Never remove an unmarked
+            # directory, even if it happens to be empty.
+            self.preparing.unlink()
+            directory_sync(self.base)
+            owner.unlink()
+            directory.rmdir()
+        else:
+            self.preparing.unlink()
+        directory_sync(self.base)
+
+    def stage(self, source, digest):
         destination = self.base / digest
         if os.path.lexists(destination):
             self.validate_release(digest)
             return digest, False
-        with tempfile.TemporaryDirectory(prefix=".stage-", dir=self.base) as tmp:
-            directory = Path(tmp)
+        staging = self.base / f".stage-{uuid.uuid4().hex}"
+        staging.mkdir(mode=0o700)
+        os.link(self.marker, staging / MARKER, follow_symlinks=False)
+        directory_sync(staging)
+        self.preparing.symlink_to(staging.name)
+        try:
+            directory_sync(self.base)
+            directory = staging / "payload"
+            directory.mkdir(mode=0o700)
             for name in (*PAYLOAD, SUMS):
                 path = directory / name
                 shutil.copyfile(source / name, path, follow_symlinks=False)
@@ -159,6 +227,8 @@ class Installation:
             directory_sync(directory)
             directory.rename(destination)
             directory_sync(self.base)
+        finally:
+            self.discard_stage()
         return digest, True
 
     def remove_release(self, name):
@@ -265,13 +335,19 @@ class Installation:
         self.previous.unlink(missing_ok=True)
         for name in versions:
             self.remove_release(name)
-        self.marker.unlink()
-        if not any(self.base.iterdir()):
+        # Older interrupted installers could leave unjournalled temporary
+        # files. Preserve those, and the directory identity needed to install
+        # again. Never adopt or recursively delete an unmarked directory.
+        if set(self.base.iterdir()) == {self.marker}:
+            self.marker.unlink()
             self.base.rmdir()
+        else:
+            print(f"Other files remain in {self.base}. They were kept along with the installation marker.")
         print("Cavetto has been uninstalled. Your applications, settings and files were kept.")
 
     def run(self, action, source):
         if action == "install":
+            digest = verify(source)
             self.check_links()
             self.base.mkdir(parents=True, mode=0o700, exist_ok=True)
         require(self.base.exists(), "Cavetto is not installed for this user")
@@ -293,19 +369,29 @@ class Installation:
                     and self.marker.read_text("utf-8") == self.identity,
                     "Use the same HOME and XDG_DATA_HOME as when you installed Cavetto")
             self.check_links()
-            old = self.selected(self.current)
-            previous = self.recover_switch(old, self.selected(self.previous))
+            missing = [] if action in ("install", "repair") else None
+            old = self.selected(self.current, missing=missing)
+            previous = self.recover_switch(old, self.selected(self.previous, missing=missing))
             require(previous is None or (old is not None and previous != old),
                     "Conflicting installed version pointers")
+            self.discard_stage()
+            for directory in missing or ():
+                if directory.name in (old, previous) and not os.path.lexists(directory / ENTRY):
+                    self.restore_entry(directory)
             if action == "uninstall":
                 self.uninstall()
             elif action == "status":
+                require(old is None or all(link.is_symlink() for link in self.links),
+                        "Missing launcher or icon. Run cavetto-manage --repair or ./install --repair.")
                 print(f"Current: {old or 'none'}\nPrevious: {previous or 'none'}")
+            elif action == "repair":
+                require(old, "No active desktop to repair. Run ./install from a verified download.")
+                self.activate(old, old, previous)
             elif action == "rollback":
                 require(previous and previous != old, "No previous version to restore")
                 self.activate(previous, old, previous)
             else:
-                digest, created = self.stage(source)
+                digest, created = self.stage(source, digest)
                 try:
                     self.activate(digest, old, previous, staged=created)
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -324,7 +410,7 @@ class Installation:
 def main():
     parser = argparse.ArgumentParser(description="Install Cavetto locally without administrator access.")
     actions = parser.add_mutually_exclusive_group()
-    for name in ("status", "rollback", "uninstall"):
+    for name in ("status", "repair", "rollback", "uninstall"):
         actions.add_argument("--" + name, dest="action", action="store_const", const=name)
     action = parser.parse_args().action
     os.umask(0o077)

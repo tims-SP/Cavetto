@@ -20,8 +20,8 @@ Display and runtime
   supports right-angle rotations and common blur effects. Some transforms
   and large blur effects may be omitted. If graphics startup fails, try
     RUNE_CPU_FIRST=only cavetto
-  The automated installation check uses X11 on a virtual display. It
-  cannot verify Wayland or graphics hardware on your machine.
+  The automated installation checks use virtual displays. They cannot
+  verify your machine's compositor, input devices or graphics hardware.
   Install fonts-noto-cjk for Chinese, mpv for local video playback, and
   zenity for graphical startup errors. File import uses a desktop portal
   with a FileChooser provider. Credentials need a working Secret Service.
@@ -41,11 +41,26 @@ Portable archive
     ~/.local/bin/cavetto-manage --status
     ~/.local/bin/cavetto-manage --rollback
 
+  If the menu entry, icon or launch command disappears, close Cavetto
+  and restore its launchers without changing the active or previous build
+    ~/.local/bin/cavetto-manage --repair
+
+  If the manager itself is missing or predates this option, use the
+  installer from a verified download that supports repair
+    ./install --repair
+
+  Repair checks the installed files and recreates missing shortcuts.
+  It stops if another file has replaced a shortcut, if packaged files have
+  changed, or if the current build cannot be identified. Keep any custom
+  files and investigate the reported conflict before retrying.
+
   If an update or rollback was interrupted, run --status first. The manager
   uses the active version to finish or undo the switch and restores the
   matching rollback choice. If the version pointers conflict with the
   update record, keep the installation directory intact for diagnosis.
-  For an interrupted first installation, run ./install again.
+  If the first installation or the copy of a new download was interrupted,
+  run ./install from the verified download again. The installer discards
+  an identified partial copy. It leaves unrecognized files in place.
 
   To remove the desktop files without removing your data, run
     ~/.local/bin/cavetto-manage --uninstall
