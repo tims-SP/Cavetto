@@ -133,5 +133,5 @@ function finish(code=0,worker=false){
  if(!worker)state({status:'PASS',verdict:'PASS',must_calls:counters.length});
 }
 function fail(e){if(e?.code==='HARNESS_SKIP')state({status:'PASS',verdict:'SKIP',reason:String(e)});else state({status:'FAIL',verdict:e?.code==='HARNESS_UNSUPPORTED'?'HARNESS_UNSUPPORTED':'FAIL',error:String(e),stack:e?.stack})}
-function bodyDone(){globalThis.__cavettoReceive=()=>process.exit();if(checkGlobals)allowedGlobals.add(globalThis.__cavettoReceive);state({status:'OFFICIAL_BODY_DONE'})}
+function bodyDone(){globalThis.__cavettoReceive=require("./standalone-entry.ts").onIdle;if(checkGlobals)allowedGlobals.add(globalThis.__cavettoReceive);state({status:'OFFICIAL_BODY_DONE'})}
 module.exports={common:strict,init,bodyDone,fail,finish};

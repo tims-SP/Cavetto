@@ -166,12 +166,17 @@ fn main() -> Result<(), String> {
                     official_quiet = 0;
                 }
                 if official_quiet >= 2 {
-                    // A standalone Node script exits when its last referenced
-                    // handle finishes. Let the instance run its exit listeners
-                    // before checking resource counters, including open FDs.
-                    if let Err(error) = core.message(target, &json!({"finishOfficial":true})) {
-                        if core.node_exit_code(target)?.is_none() {
-                            return Err(error);
+                    // A standalone entry may schedule more work in beforeExit.
+                    // The message checkpoint also drains nextTicks and Promise
+                    // jobs. Only referenced handles extend the script lifetime.
+                    official_quiet = 0;
+                    for message in [json!({"beforeExit":true}), json!({"finishOfficial":true})] {
+                        let result = core.message(target, &message);
+                        if core.node_exit_code(target)?.is_some() {
+                            break;
+                        }
+                        if result?["scheduled"] == true || !idle(&observer.snapshot()) {
+                            break;
                         }
                     }
                 }

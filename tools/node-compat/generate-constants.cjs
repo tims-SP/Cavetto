@@ -13,7 +13,11 @@ const os = require('node:os').constants;
 const constants = require('node:constants');
 const included = {...fs.constants, ...os.errno, ...os.signals, ...os.dlopen, ...os.priority};
 const extra = Object.fromEntries(Object.entries(numbers(constants)).filter(([k]) => !(k in included)));
+// Node counts aliases more than once in size and forEach, but not values().
+const allowedNodeEnvironmentFlags = [];
+process.allowedNodeEnvironmentFlags.forEach(flag => allowedNodeEnvironmentFlags.push(flag));
 const spec = {
+  allowedNodeEnvironmentFlags,
   http2: {...require("node:http2").constants},
   sqlite: numbers(require("node:sqlite").constants),
   fs: numbers(fs.constants), os, extra,

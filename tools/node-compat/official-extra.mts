@@ -165,7 +165,8 @@ const cases = selection.length ? selection : [
   "domain-enter-exit", "domain-intercept", "querystring-escape", "querystring-maxKeys-non-finite",
   "querystring-multichar-separator", "sea-assets-not-in-sea", "sea-get-asset-keys", "util-parse-env",
   "process-available-memory", "process-constrained-memory",
-  "process-release", "process-cpuUsage",
+  "process-beforeexit", "process-exit-from-before-exit", "timers-unrefed-in-beforeexit", "beforeexit-event-exit",
+  "process-env-allowed-flags", "process-release", "process-cpuUsage",
   "process-threadCpuUsage-main-thread", "resource-usage",
   "process-getactiveresources", "process-getactiveresources-track-interval-lifetime",
   "process-getactiveresources-track-multiple-timers", "process-getactiveresources-track-timer-lifetime",
@@ -362,7 +363,7 @@ try {
         BENCH_DNS_HOSTS:test.startsWith("net-") ? "localhost" : process.env.BENCH_DNS_HOSTS,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:(test.startsWith("dgram-") || test==="net-boundsocket") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(tls.BENCH_SERVER_CERT || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(tls.BENCH_SERVER_CERT || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

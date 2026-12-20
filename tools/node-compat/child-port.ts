@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {installFinalization} from "./process-finalization.ts";
 import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
@@ -51,6 +52,7 @@ function transmit(kind:"post"|"service",text:string) {
   size+=text.length;
 }
 Object.setPrototypeOf(process,EventEmitter.prototype);
+installFinalization(process);
 connect(threadId,frame=>transmit("service",encodeMessage(frame)));
 setupNet(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService=frame=>{
