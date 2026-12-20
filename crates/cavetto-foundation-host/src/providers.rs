@@ -1015,6 +1015,10 @@ pub struct VideosState {
     #[serde(skip)]
     playing: bool,
     subtitles: BTreeMap<String, String>,
+    /// Older builds accepted arbitrary UTF-8 containing an arrow. Keep the
+    /// original text private until the user clears or replaces that track.
+    #[serde(skip)]
+    invalid_subtitles: BTreeSet<String>,
     #[serde(skip)]
     pub status: String,
     receipt: Option<Value>,
@@ -1022,7 +1026,7 @@ pub struct VideosState {
 
 impl VideosState {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let state: Self = load_state(dir, "videos.json")?;
+        let mut state: Self = load_state(dir, "videos.json")?;
         validate_selection(
             state.playlist.iter().map(|item| item.id.as_str()),
             state.current.as_deref(),
@@ -1042,9 +1046,29 @@ impl VideosState {
         }
         for (id, captions) in &state.subtitles {
             state.record(id)?;
-            cavetto_host_video::captions(captions.as_bytes().to_vec())?;
+            if captions.len() > cavetto_host_video::CAPTION_LIMIT as usize {
+                return Err("subtitle exceeds 512 KiB".into());
+            }
+            if cavetto_host_video::TimedCaptions::parse(captions).is_err() {
+                state.invalid_subtitles.insert(id.clone());
+            }
         }
         Ok(state)
+    }
+
+    pub(super) fn invalid_subtitle(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|id| self.invalid_subtitles.contains(id))
+    }
+
+    /// Only validated subtitles may reach the player.
+    pub(super) fn active_subtitle(&self) -> Option<&str> {
+        let id = self.current.as_ref()?;
+        if self.invalid_subtitles.contains(id) {
+            return None;
+        }
+        self.subtitles.get(id).map(String::as_str)
     }
 
     fn save(&self, dir: &Path) -> Result<(), String> {
@@ -1059,12 +1083,15 @@ impl VideosState {
             current: self.current.clone(),
             positions: self.positions.clone(),
             subtitles: self.subtitles.clone(),
+            invalid_subtitles: self.invalid_subtitles.clone(),
             ..Self::default()
         }
     }
 
     fn commit(&mut self, business: &Path, mut next: Self) -> Result<(), String> {
         next.save(business)?;
+        next.invalid_subtitles
+            .retain(|id| next.subtitles.contains_key(id));
         if next.current == self.current {
             next.session = self.session.take();
             next.playing = self.playing;
@@ -1161,6 +1188,7 @@ impl VideosState {
             return Err("subtitle exceeds 512 KiB".into());
         }
         let mut next = self.draft();
+        next.invalid_subtitles.remove(&id);
         next.subtitles.insert(id, parsed);
         next.status = "Subtitles loaded".into();
         self.commit(business, next)?;
@@ -1209,6 +1237,7 @@ impl VideosState {
             "opening":self.opening(),
             "pausing":self.pausing(),
             "subtitle_loaded":subtitle_loaded,
+            "subtitle_invalid":self.invalid_subtitle(),
             "status":self.status,
             "receipt":self.receipt,
         })
@@ -1673,6 +1702,75 @@ mod tests {
         assert_eq!(restored.payload(&home)["subtitle_loaded"], true);
         assert!(!restored.has_player());
         assert!(home.join("b.mp4").is_file());
+    }
+
+    #[test]
+    fn invalid_legacy_subtitles_do_not_lock_the_playlist_or_reach_playback() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("home");
+        let business = temp.path().join("business");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&business).unwrap();
+        let mut state = VideosState::default();
+        let good = "1\n00:00:01,000 --> 00:00:02,000\nHello";
+        let legacy = "private text --> without timestamps";
+        for name in ["one.mp4", "two.webm"] {
+            fs::write(root.join(name), b"video reference").unwrap();
+            state.import(&business, &root, name).unwrap();
+        }
+        let first = short(b"one.mp4");
+        let second = short(b"two.webm");
+        state.subtitle(&business, good).unwrap();
+        state.select(&business, &first).unwrap();
+        state.subtitles.insert(first.clone(), legacy.into());
+        state.save(&business).unwrap();
+        let index = business.join("videos.json");
+        let before = fs::read(&index).unwrap();
+
+        let mut state = VideosState::load(&business).unwrap();
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert!(state.invalid_subtitle());
+        assert!(state.active_subtitle().is_none());
+        let payload = state.payload(&root);
+        assert_eq!(payload["subtitle_loaded"], true);
+        assert_eq!(payload["subtitle_invalid"], true);
+        assert!(!payload.to_string().contains(legacy));
+
+        // Failed writes and malformed replacements leave the original intact.
+        assert!(state.subtitle(&business, "malformed").is_err());
+        assert!(state.subtitle(&index, good).is_err());
+        assert!(state.clear_subtitle(&index).is_err());
+        assert!(state.invalid_subtitle());
+        assert_eq!(fs::read(&index).unwrap(), before);
+        state.select(&business, &second).unwrap();
+        assert_eq!(state.active_subtitle(), Some(good));
+        assert!(!state.invalid_subtitle());
+        let mut restored = VideosState::load(&business).unwrap();
+        assert_eq!(restored.subtitles[&first], legacy);
+        restored.select(&business, &first).unwrap();
+        restored.subtitle(&business, good).unwrap();
+        assert_eq!(restored.active_subtitle(), Some(good));
+        assert!(!restored.invalid_subtitle());
+        assert_eq!(
+            VideosState::load(&business).unwrap().active_subtitle(),
+            Some(good)
+        );
+
+        // Restore a legacy fixture to exercise explicit removal independently.
+        restored.subtitles.insert(first.clone(), legacy.into());
+        restored.save(&business).unwrap();
+        let mut restored = VideosState::load(&business).unwrap();
+        restored.clear_subtitle(&business).unwrap();
+        assert!(!restored.invalid_subtitle());
+        let mut restored = VideosState::load(&business).unwrap();
+        assert!(!restored.subtitles.contains_key(&first));
+        assert_eq!(restored.subtitles[&second], good);
+        restored.subtitles.insert(
+            first,
+            "a".repeat(cavetto_host_video::CAPTION_LIMIT as usize + 1),
+        );
+        restored.save(&business).unwrap();
+        assert!(VideosState::load(&business).is_err());
     }
 
     #[test]

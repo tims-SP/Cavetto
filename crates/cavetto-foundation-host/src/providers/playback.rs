@@ -114,7 +114,7 @@ impl VideosState {
                 next_sample: now,
                 next_position: now,
                 last_checkpoint: now,
-                captions_pending: self.subtitles.contains_key(id),
+                captions_pending: self.active_subtitle().is_some(),
                 awaiting_frame: true,
                 pending_pause: None,
             });
@@ -237,7 +237,11 @@ impl VideosState {
                     }
                 }
             }
-            if let Some(text) = self.subtitles.get(id) {
+            if let Some(text) = self
+                .subtitles
+                .get(id)
+                .filter(|_| !self.invalid_subtitles.contains(id))
+            {
                 session.player.send(json!([
                     "sub-add",
                     format!("memory://{text}"),
