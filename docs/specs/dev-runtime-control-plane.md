@@ -24,6 +24,8 @@
 
 ### 1.1 Linux 与 Web Preview 并行开发
 
+若 [Web Preview 启动页](../../platforms/web/cavetto-web-runtime.html)提示连接失败，请先确认本地预览进程仍在运行。提示 JavaScript 模块、Rune WebAssembly、SpiderMonkey WebAssembly 或 Worker 加载失败时，请检查开发包文件是否完整且版本匹配。修复后在原地址选择 **Try again**。同一地址只能有一个活动控制页，先关闭占用它的标签页再重试。页面出现背景或空画布时应用可能仍在启动，须等到应用内容绘制、预览控件启用后再操作。
+
 在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认地址为 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复订阅、收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和当前 Rune Web 渲染路径，应用依赖的 WASI Worker 与 Rune WASM 版本须匹配。兼容范围见 [Rune 后端规范](rune-backend.md)。
 
 首次打开 Reader 会显示欢迎文章。依次选择 **Reader → Source → Open feed**，用浏览器文件选择器提供一个 UTF-8 的 `.xml`、`.rss` 或 `.atom` 文件。文件最大 2 MiB，需含 1 至 64 篇不同的文章，每篇导出后最大 256 KiB。[选择器](../../platforms/web/cavetto-local-file.js::chooseLocalFile)要求直接在页面操作。CLI 点击和回放没有文件授权。预览页将这次选择的内容交给同源的[本机解析器](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/feed.rs)，不传路径、不访问订阅链接。浏览器在 Reader 的业务目录中保存文章副本，重启后直接读取副本。取消或解析失败会保留上次的内容。清除网站数据将删除此副本。

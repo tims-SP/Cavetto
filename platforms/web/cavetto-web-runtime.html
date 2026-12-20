@@ -374,7 +374,7 @@
 <div id="cavetto-startup">
   <section aria-labelledby="cavetto-startup-title">
     <h1 id="cavetto-startup-title">Cavetto Web Preview</h1>
-    <p id="cavetto-startup-status" role="status">Loading the browser modules…</p>
+    <p id="cavetto-startup-status" role="status">Loading the browser modules… If loading stalls, check the preview kit and reload.</p>
     <noscript><p>Enable JavaScript to open this preview.</p></noscript>
     <a href="">Reload preview</a>
   </section>
@@ -427,6 +427,25 @@
   <div id="cavetto-insp-body"></div>
 </aside>
 
-<script type="module" src="/platforms/web/cavetto-web-runtime.js"></script>
+<script type="module">
+// Static imports fail before any of the runtime's own error handling can run.
+// Keep this entry independent of the host bindings and the controller lock.
+async function start() {
+  const runtime = await import("/platforms/web/cavetto-web-runtime.js").catch(cause => {
+    throw Error("Could not load the JavaScript modules. Check the Web Preview kit and try again.", {cause});
+  });
+  await runtime.startPreview();
+}
+
+start().catch(error => {
+  console.error("cavetto-web-runtime fatal error:", error);
+  const panel = document.getElementById("cavetto-startup");
+  panel.hidden = false;
+  document.getElementById("cavetto-preview-hud").inert = true;
+  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
+  document.getElementById("cavetto-startup-status").textContent = error?.message || String(error);
+  panel.querySelector("a").textContent = "Try again";
+});
+</script>
 </body>
 </html>

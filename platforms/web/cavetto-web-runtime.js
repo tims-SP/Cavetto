@@ -1259,7 +1259,9 @@ function bootWorker(bundleUrl) {
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
     runtimeWorker.onerror = (err) => {
-      const msg = err?.message || "Runtime Worker crashed";
+      const msg = err?.message || (settledReady
+        ? "Runtime Worker crashed"
+        : "Could not start the SpiderMonkey Worker. Check the Web Preview kit and try again.");
       recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
@@ -2159,7 +2161,14 @@ async function main() {
   // The diagnostics database is separate from the application's storage.
   // Compile both modules while the browser opens it, before booting Workers.
   const [modulesReady, storage] = await Promise.all([
-    Promise.all([initWasm(), prepareEngine()]).then(() => performance.now()),
+    Promise.all([
+      initWasm().catch(cause => {
+        throw Error("Could not initialize Rune WebAssembly. Check the Web Preview kit and try again.", {cause});
+      }),
+      prepareEngine().catch(cause => {
+        throw Error("Could not compile SpiderMonkey WebAssembly. Check the Web Preview kit and try again.", {cause});
+      }),
+    ]).then(() => performance.now()),
     probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
   ]);
   latestBrowserReports.db5Probe = storage.probe;
@@ -2234,11 +2243,9 @@ async function launchPreview() {
     await main();
   } catch (error) {
     const detail = String(error?.message || error).slice(0, 1024);
-    const message = !latestBrowserReports.pageBootId
-      ? "Check that the local preview host is running. " + detail
-      : !latestFrameSeq && error instanceof TypeError
-        ? "Check the Rune and SpiderMonkey runtime files. " + detail
-        : detail;
+    const message = latestBrowserReports.pageBootId
+      ? detail
+      : "Check that the local preview host is running. " + detail;
     // Only the page holding the controller lock may report a failed boot.
     // Before WASM is ready there is no Scene to poll or frame to acknowledge.
     if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
@@ -2260,18 +2267,15 @@ async function launchPreview() {
 
 // One controller loop per origin. Otherwise two tabs can consume each
 // other's input or reload a generation that the other tab still displays.
-const start = navigator.locks
-  ? navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
-    if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
-    return launchPreview();
-  })
-  : launchPreview();
-start.catch((err) => {
-  startupFailed = true;
-  console.error("cavetto-web-runtime fatal error:", err);
-  startupPanel.hidden = false;
-  previewHud.inert = true;
-  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
-  startupStatus.textContent = err?.message || String(err);
-  startupPanel.querySelector("a").textContent = "Try again";
-});
+export async function startPreview() {
+  try {
+    if (!navigator.locks) return await launchPreview();
+    await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
+      if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
+      return launchPreview();
+    });
+  } catch (error) {
+    startupFailed = true;
+    throw error;
+  }
+}

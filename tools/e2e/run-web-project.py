@@ -127,19 +127,24 @@ class Project(NotesProject):
             require(self.url.startswith("http://127.0.0.1:"), "unexpected preview origin")
             self.check_boundaries()
             if watch:
-                # A broken connection must never turn into a blank page or a
-                # fabricated first frame. Retry on the same local host.
+                # Catch failures both before the runtime can execute and
+                # after it has acquired the controller lock.
+                self.page.route("**/cavetto-local-file.js", lambda route: route.abort())
                 self.page.route("**/bridge/state", lambda route: route.abort())
-                self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
-                self.page.get_by_text("Preview could not start", exact=True).wait_for()
-                require("local preview host" in self.page.locator("#cavetto-startup-status").inner_text(),
-                        "missing actionable connection error")
-                require(not self.state()["frameSeq"], "disconnected page reported a frame")
-                self.page.unroute("**/bridge/state")
-                with self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
-                    self.page.get_by_role("link", name="Try again").click()
-            else:
-                self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+            self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+            if watch:
+                for pattern, hint in (("**/cavetto-local-file.js", "JavaScript modules"),
+                                      ("**/bridge/state", "local preview host")):
+                    self.page.get_by_text("Preview could not start", exact=True).wait_for()
+                    require(hint in self.page.locator("#cavetto-startup-status").inner_text(),
+                            f"missing startup guidance for {pattern}")
+                    require(not self.state()["frameSeq"] and not self.page.workers,
+                            "failed startup produced a frame or Worker")
+                    require(self.page.locator("#cavetto-preview-hud").evaluate("e => e.inert"),
+                            "failed startup enabled the preview controls")
+                    self.page.unroute(pattern)
+                    with self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+                        self.page.get_by_role("link", name="Try again").click()
             state = self.wait_page(control=control)
             require(self.page.locator("#cavetto-startup").is_hidden(), "startup status obscures the first frame")
             require(not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert"), "HUD inactive")
@@ -155,7 +160,7 @@ class Project(NotesProject):
                 finally:
                     second.close()
                     self.page.bring_to_front()
-                self.record("startup-retried", extra_tab_blocked=True)
+                self.record("startup-retried", missing_module=True, disconnected=True, extra_tab_blocked=True)
             self.record("started", watch=watch, **self.engine_observation(state),
                         fallback=state["browserReports"].get("gpuFallback"))
             yield
