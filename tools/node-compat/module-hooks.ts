@@ -3,7 +3,7 @@ import {invalidType} from "./module-errors.ts";
 import {received} from "./argument-errors.ts";
 
 interface ResolveContext {
-  parentURL:string;
+  parentURL:string|undefined;
   importAttributes?:Record<string,string>|undefined;
   conditions:readonly string[];
 }
