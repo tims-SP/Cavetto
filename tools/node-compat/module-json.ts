@@ -83,7 +83,11 @@ export function parseJSON(name:string,source:LoadResult["source"]):unknown {
     Buffer.from(source).toString("utf8");
   try{return JSON.parse(text.replace(/^\uFEFF/,""))}
   catch(error){
-    if(error instanceof SyntaxError)error.message=name+": "+error.message;
+    if(error instanceof SyntaxError){
+      const message=error.message.startsWith("JSON.parse: unexpected end of data at ")
+        ? "Unexpected end of JSON input" : error.message;
+      error.message=name+": "+message;
+    }
     throw error;
   }
 }

@@ -169,7 +169,8 @@ function initialize(mod:Module,filename:string,resolution:ResolveResult) {
   mod.loaded=true;
 }
 
-export function runMain(main:string=process.argv[1]!):undefined {
+export function runMain(main:unknown=process.argv[1]):void {
+  if(typeof main!=="string")throw invalidType("paths[0]","string",main);
   const resolution=resolveRequest(main,posix.resolve("index.js"),false,undefined,true);
   if(resolution.url.startsWith("node:")){
     loadRequest(resolution);
@@ -189,6 +190,8 @@ export function runMain(main:string=process.argv[1]!):undefined {
   }
   return undefined;
 }
+
+Object.defineProperty(runMain,"name",{value:"executeUserEntryPoint",configurable:true});
 
 export function createRequire(filename: string | URL) {
   let file=typeof filename==="string"?filename:filename instanceof URL?filename.href:"";
@@ -306,11 +309,11 @@ export class Module {
   loaded = false;
   declare paths?:string[];
   readonly children: Module[] = [];
-  #parent: Module | undefined;
+  #parent: Module | null | undefined;
   constructor(id = "", parent?: Module | null) {
     this.id = id;
     this.path = posix.dirname(id);
-    this.#parent = parent ?? undefined;
+    this.#parent = parent;
     parent?.children.push(this);
   }
   get parent() {return this.#parent;}

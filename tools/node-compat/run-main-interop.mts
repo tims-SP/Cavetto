@@ -13,7 +13,7 @@ const script = String.raw`'use strict';
 const m=process.getBuiltinModule('module'),fs=process.getBuiltinModule('fs'),path=process.getBuiltinModule('path');
 const root=path.join(process.cwd(),"fixtures");
 function save(name,text){const file=path.join(root,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text)}
-function local(name){return typeof name==='string'?name.replace(root,'<root>'):name}
+function local(name){return typeof name==='string'&&!name.startsWith('.')?name.replace(root,'<root>'):name}
 function observe(run){
   try {return {ok:run()===undefined}}
   catch(e){return {name:e.name,code:e.code,message:local(e.message),stack:e.requireStack}}

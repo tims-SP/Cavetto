@@ -25,7 +25,7 @@ P1,crypto,顶层,setEngine,提供方依赖,已补齐名称,核验非 FIPS 构建
 P2,fs,原型,Dir.processReadResult,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误
 P2,fs,原型,Dir.readSyncRecursive,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误
 P2,module,原型,Module.load,加载器,已补齐名称,核对文件名、搜索路径、loaded 状态以及加载失败后的缓存清理
-P2,module,顶层,runMain,加载器,尚缺名称,按包入口分别执行 CJS 与 ESM，核对缺失入口、主模块身份与执行次数
+P2,module,顶层,runMain,加载器,已补齐名称,按包入口分别执行 CJS 与 ESM，核对缺失入口、主模块身份与执行次数
 P2,module,顶层,syncBuiltinESMExports,加载器,已补齐名称,内置模块修改前后对照已导入的命名绑定，核对删除及新增属性的可见性
 P2,module,顶层,register,加载器,尚缺名称,核对父 URL、初始化数据、异步钩子顺序及初始化错误
 P2,module,顶层,registerHooks,加载器,已补齐名称,核对同步 resolve 与 load 链的注册顺序、短路、传递及注销
