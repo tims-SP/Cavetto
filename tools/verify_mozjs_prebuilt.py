@@ -4,7 +4,7 @@
 The manifest is the single source of truth for the pinned mozjs_sys release.
 This tool performs three independent checks without modifying source crates:
 
-* manifest validation (targets, asset names, SHA-256 syntax);
+* manifest validation (target triples, source checksum, release and both Cargo locks);
 * local archive verification (streaming SHA-256, no extraction);
 * optional remote release verification (compare manifest against GitHub digests).
 
@@ -20,22 +20,28 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
+import tomllib
 from typing import Any
 from urllib.request import Request, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = REPO_ROOT / "tools" / "mozjs_prebuilt_manifest.json"
 SCHEMA = "cavetto-mozjs-prebuilt/v1"
-REQUIRED_TARGETS = (
-    "linux-x86_64",
-    "windows-x86_64",
-    "macos-aarch64",
-    "android-aarch64",
-    "ios-aarch64",
-    "web-wasm32",
-)
+RELEASES = "https://github.com/servo/mozjs/releases"
+# These are the supported *inputs*. iOS consumes the locked source crate
+# to disable JIT, so it must never be substituted with a prebuilt binary.
+TARGET_TRIPLES = {
+    "linux-x86_64": "x86_64-unknown-linux-gnu",
+    "windows-x86_64": "x86_64-pc-windows-msvc",
+    "macos-aarch64": "aarch64-apple-darwin",
+    "android-aarch64": "aarch64-linux-android",
+    "ios-aarch64": None,
+    "web-wasm32": "wasm32-wasip1",
+}
+REQUIRED_TARGETS = tuple(TARGET_TRIPLES)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ASSET_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
 
@@ -44,12 +50,37 @@ class VerificationError(ValueError):
     """Raised when manifest or artifact verification fails."""
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise VerificationError("duplicate JSON field")
+    return fields
+
+
+def _check_cargo_pins(data: dict[str, Any]) -> None:
+    expected = (data["version"], "registry+https://github.com/rust-lang/crates.io-index",
+                data["targets"]["ios-aarch64"]["sha256"])
+    for name in ("Cargo.lock", "crates/cavetto-spidermonkey/Cargo.lock"):
+        try:
+            with (REPO_ROOT / name).open("rb") as source:
+                packages = tomllib.load(source).get("package")
+        except (OSError, ValueError) as exc:
+            raise VerificationError(f"cannot read {name}: {exc}") from exc
+        if not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages):
+            raise VerificationError(f"{name} has no Cargo package list")
+        resolved = [(p.get("version"), p.get("source"), p.get("checksum"))
+                    for p in packages if p.get("name") == "mozjs_sys"]
+        if resolved != [expected]:
+            raise VerificationError(f"expected exactly the pinned mozjs_sys version and source checksum in {name}")
+
+
 def load_manifest(path: Path = DEFAULT_MANIFEST) -> dict[str, Any]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise VerificationError(f"cannot read manifest {path}: {exc}") from exc
     validate_manifest(data)
+    _check_cargo_pins(data)
     return data
 
 
@@ -70,10 +101,13 @@ def validate_manifest(data: dict[str, Any]) -> None:
     for key in ("release_url", "download_base"):
         if not str(data[key]).startswith("https://"):
             raise VerificationError(f"manifest '{key}' must use https://")
-    if not str(data["download_base"]).endswith("/"):
-        raise VerificationError("manifest 'download_base' must end with '/'")
-    if not str(data["release_url"]).rstrip("/").endswith("/" + str(data["release_tag"])):
-        raise VerificationError("manifest 'release_url' must end with the release tag")
+    tag = "mozjs-sys-v" + data["version"]
+    if data["crate"] != "mozjs_sys" or data["release_tag"] != tag:
+        raise VerificationError("manifest must select the mozjs_sys release tag for its version")
+    if data["release_url"] != f"{RELEASES}/tag/{tag}":
+        raise VerificationError("manifest 'release_url' must match the Servo mozjs release tag")
+    if data["download_base"] != f"{RELEASES}/download/{tag}/":
+        raise VerificationError("manifest 'download_base' must match the Servo mozjs release tag")
     targets = data["targets"]
     if not isinstance(targets, dict):
         raise VerificationError("manifest 'targets' must be an object")
@@ -88,8 +122,10 @@ def validate_manifest(data: dict[str, Any]) -> None:
         entry = targets[name]
         if not isinstance(entry, dict) or set(entry) != {"kind", "asset", "sha256"}:
             raise VerificationError(f"target {name}: entry must have exact keys kind/asset/sha256")
-        if entry["kind"] not in ("prebuilt", "source"):
-            raise VerificationError(f"target {name}: kind must be 'prebuilt' or 'source'")
+        triple = TARGET_TRIPLES[name]
+        kind = "prebuilt" if triple else "source"
+        if entry["kind"] != kind:
+            raise VerificationError(f"target {name}: expected {kind}")
         asset = entry["asset"]
         if not isinstance(asset, str) or not ASSET_RE.fullmatch(asset):
             raise VerificationError(f"target {name}: unsafe asset name {asset!r}")
@@ -100,9 +136,13 @@ def validate_manifest(data: dict[str, Any]) -> None:
             if asset in seen_assets:
                 raise VerificationError(f"duplicate prebuilt asset {asset!r}")
             seen_assets.add(asset)
+        pinned_asset = f"libmozjs-{triple}.tar.gz" if triple else f"mozjs_sys-{data['version']}.crate"
+        if asset != pinned_asset:
+            raise VerificationError(f"target {name}: expected {pinned_asset}")
 
 
 def select_targets(manifest: dict[str, Any], requested: list[str] | None) -> list[str]:
+    validate_manifest(manifest)
     if not requested:
         return list(REQUIRED_TARGETS)
     unknown = sorted(set(requested) - set(manifest["targets"]))
@@ -111,12 +151,31 @@ def select_targets(manifest: dict[str, Any], requested: list[str] | None) -> lis
     return list(dict.fromkeys(requested))
 
 
-def sha256_file(path: Path) -> str:
+def _archive(path: Path) -> tuple[str, int] | None:
+    """Return the digest and size of the same regular file. Only absence is optional."""
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(before.st_mode)
+            or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise VerificationError(f"expected a regular archive: {path}")
+
+    def open_regular(name, flags):
+        return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
+    with open(path, "rb", opener=open_regular) as handle:
+        info = os.fstat(handle.fileno())
+        if not os.path.samestat(before, info):
+            raise VerificationError(f"archive replaced before reading: {path}")
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        after = path.lstat()
+        if (not os.path.samestat(info, after) or info.st_size != after.st_size
+                or info.st_mtime_ns != after.st_mtime_ns):
+            raise VerificationError(f"archive changed during verification: {path}")
+    return digest.hexdigest(), info.st_size
 
 
 def verify_archives(
@@ -133,7 +192,13 @@ def verify_archives(
     for name in selected:
         entry = manifest["targets"][name]
         path = directory / entry["asset"]
-        if not path.is_file():
+        try:
+            archive = _archive(path)
+        except (OSError, VerificationError) as exc:
+            results[name] = {"status": "error", "asset": entry["asset"], "error": str(exc)}
+            errors.append(str(exc))
+            continue
+        if archive is None:
             optional_source = allow_source_missing and entry["kind"] == "source"
             if allow_missing or optional_source:
                 results[name] = {"status": "missing", "asset": entry["asset"], "path": str(path)}
@@ -142,7 +207,7 @@ def verify_archives(
             results[name] = {"status": "error", "asset": entry["asset"], "error": message}
             errors.append(message)
             continue
-        actual = sha256_file(path)
+        actual, size = archive
         if actual != entry["sha256"]:
             message = (
                 f"sha256 mismatch for {name} ({path}): expected {entry['sha256']}, got {actual}"
@@ -155,14 +220,14 @@ def verify_archives(
             continue
         results[name] = {
             "status": "verified", "kind": entry["kind"], "asset": entry["asset"],
-            "path": str(path), "sha256": actual, "bytes": path.stat().st_size,
+            "path": str(path), "sha256": actual, "bytes": size,
         }
     return {"ok": not errors, "directory": str(directory), "targets": results, "errors": errors}
 
 
 def _download_to(url: str, destination: Path, *, timeout: float = 120.0) -> None:
     request = Request(url, headers={"User-Agent": "cavetto-mozjs-prebuilt-verifier/1"})
-    with urlopen(request, timeout=timeout) as response, destination.open("wb") as out:
+    with urlopen(request, timeout=timeout) as response, destination.open("xb") as out:
         while True:
             chunk = response.read(1024 * 1024)
             if not chunk:
@@ -184,37 +249,34 @@ def fetch_archives(
     for name in selected:
         entry = manifest["targets"][name]
         destination = directory / entry["asset"]
-        if entry["kind"] == "source":
-            if allow_source_missing and not destination.is_file():
-                continue
-            if destination.is_file():
-                actual = sha256_file(destination)
-                if actual != entry["sha256"]:
-                    raise VerificationError(f"existing source archive hash mismatch: {destination}")
-                continue
-            continue
-        if destination.is_file():
-            if sha256_file(destination) == entry["sha256"]:
-                continue
-            raise VerificationError(
-                f"existing archive hash mismatch for {name}: {destination} (refusing overwrite)"
-            )
-        url = str(manifest["download_base"]) + entry["asset"]
-        fd, part_name = tempfile.mkstemp(prefix=f".{entry['asset']}.", suffix=".part", dir=directory)
-        os.close(fd)
-        part = Path(part_name)
-        try:
-            _download_to(url, part)
-            actual = sha256_file(part)
-            if actual != entry["sha256"]:
+        existing = _archive(destination)
+        if existing is not None:
+            if existing[0] != entry["sha256"]:
                 raise VerificationError(
-                    f"downloaded archive hash mismatch for {name}: expected {entry['sha256']}, got {actual}"
+                    f"existing archive hash mismatch for {name}: {destination} (refusing overwrite)"
                 )
-            os.replace(part, destination)
-        finally:
-            if part.exists():
-                part.unlink()
-        downloaded.append(name)
+            continue
+        if entry["kind"] == "source":
+            continue  # The iOS builder sources this crate via Cargo.
+        url = str(manifest["download_base"]) + entry["asset"]
+        with tempfile.TemporaryDirectory(dir=directory, suffix=".part") as staging:
+            part = Path(staging) / entry["asset"]
+            _download_to(url, part)
+            archive = _archive(part)
+            if archive is None or archive[0] != entry["sha256"]:
+                raise VerificationError(
+                    f"downloaded archive hash mismatch for {name}: expected {entry['sha256']}"
+                )
+            # Atomic no-clobber publication. Another build may have filled
+            # this cache entry while we were downloading the same release.
+            try:
+                os.link(part, destination)
+            except FileExistsError:
+                winner = _archive(destination)
+                if winner is None or winner[0] != entry["sha256"]:
+                    raise VerificationError(f"conflicting archive for {name} (refusing overwrite)") from None
+            else:
+                downloaded.append(name)
     result = verify_archives(
         manifest, directory, targets=targets, allow_source_missing=allow_source_missing
     )
@@ -226,6 +288,7 @@ def check_remote_manifest(
     manifest: dict[str, Any], *, timeout: float = 30.0
 ) -> dict[str, Any]:
     """Compare manifest prebuilt digests with GitHub's release asset digests."""
+    validate_manifest(manifest)
     api_url = (
         "https://api.github.com/repos/servo/mozjs/releases/tags/"
         + str(manifest["release_tag"])
@@ -234,17 +297,27 @@ def check_remote_manifest(
         "Accept": "application/vnd.github+json",
         "User-Agent": "cavetto-mozjs-prebuilt-verifier/1",
     }
+    request = Request(api_url, headers=headers)
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
-        headers["Authorization"] = f"Bearer {token}"
-    request = Request(api_url, headers=headers)
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urlopen(request, timeout=timeout) as response:
-        release = json.loads(response.read().decode("utf-8"))
+        try:
+            release = json.loads(response.read(), object_pairs_hook=_unique_fields)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise VerificationError("invalid release metadata") from exc
+    if not isinstance(release, dict) or release.get("tag_name") != manifest["release_tag"]:
+        raise VerificationError("remote release tag differs from the pinned release")
+    if not isinstance(release.get("assets"), list):
+        raise VerificationError("remote release has no asset list")
     assets: dict[str, str] = {}
-    for asset in release.get("assets", []):
+    for asset in release["assets"]:
+        if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
+            raise VerificationError("remote release contains an invalid asset")
+        if asset["name"] in assets:
+            raise VerificationError("remote release contains a duplicate asset")
         digest = asset.get("digest")
-        if isinstance(digest, str) and digest.startswith("sha256:"):
-            assets[asset["name"]] = digest.removeprefix("sha256:")
+        assets[asset["name"]] = digest[7:] if isinstance(digest, str) and digest.startswith("sha256:") else ""
     results: dict[str, Any] = {}
     errors: list[str] = []
     for name in REQUIRED_TARGETS:
