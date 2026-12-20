@@ -13,9 +13,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 if sys.platform == "linux":
+    from PIL import Image
+
     tools = Path(__file__).resolve().parents[1]
     with patch.object(sys, "path", [str(tools), str(tools / "e2e"), *sys.path]):
         isolated = importlib.import_module("run-linux-isolated")
+        desktop = importlib.import_module("run-linux-desktop")
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux namespaces and package driver")
@@ -234,3 +237,66 @@ sys.exit(23)
         with patch.object(Path, "read_text", side_effect=AssertionError("FIFO read")), \
                 self.assertRaisesRegex(AssertionError, "Invalid package file list"):
             isolated.linux_packages.checksums(self.temp)
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux installation reports")
+class InstallationEvidenceTests(unittest.TestCase):
+    def test_archived_installation_preserves_build_identity_exports_and_frames(self):
+        # Offline consistency only. Do not treat this historic package as a
+        # pass for a different ELF or today's production feature policy.
+        root = tools.parent / "docs/evidence/rune-linux-2026-12-19/installation-0115"
+        def read(name):
+            return json.loads((root / name).read_bytes())
+
+        build = read("build.json")
+        package = read("packaging.json")
+        summary = read("summary.json")
+        assembly = summary["assembly"]
+        self.assertEqual(build["source"]["source_digest_list_sha256"], isolated.sha256(root / "source-digests.json"))
+        self.assertEqual(build["source"]["assets"], package["inputs"])
+        self.assertEqual(build["runtime_elf"]["sha256"], package["elf_sha256"])
+        self.assertEqual(assembly["raw_elf_sha256"], package["elf_sha256"])
+        self.assertEqual(assembly["gnu_build_id"], build["runtime_elf"]["build_id"])
+        self.assertIn(assembly["gnu_build_id"], package["readelf_notes"])
+        self.assertEqual(read("cargo-check.json")["cavetto_spidermonkey"]["features"], ["devtools"])
+        outer = read("isolation.json")
+        self.assertEqual(outer["isolated"], dict.fromkeys(("mnt", "pid", "net", "ipc", "uts"), True))
+        self.assertEqual(outer["packages"], assembly["package_files"])
+        self.assertEqual(outer["status"], "passed")
+        self.assertEqual(outer["exit"], 0)
+        self.assertEqual(list(outer["dpkg"]), ["I", "R"])
+        self.assertEqual(outer["report_sha256"], isolated.sha256(root / "installed/report.json"))
+        report = read("installed/report.json")
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["packages"], outer["packages"])
+        self.assertEqual(report["elf_sha256"], assembly["installed_elf_sha256"])
+        self.assertGreater(outer["uid"], 0)
+        for stage, credentials in [("ui", report["isolation"]), *outer["dpkg"].items()]:
+            self.assertEqual(credentials["uid"], outer["uid"] if stage == "ui" else 0)
+            self.assertEqual(credentials["readonly_installation"], stage == "ui")
+            self.assertEqual(credentials["cap_eff"], 0)
+            self.assertEqual(credentials["no_new_privs"], 1)
+            self.assertIs(credentials["nested_userns_denied"], True)
+        self.assertEqual([entry["entry"] for entry in report["launches"]],
+                         ["gio-launch", "portable-restart", "dpkg-private-root", "dpkg-x11-fallback"])
+        for entry in report["launches"]:
+            self.assertEqual((entry["exit"], entry["exit_status"]), ("Alt+F4", 0))
+        self.assertEqual([(item["after"], item["bytes"], item["sha256"]) for item in report["retained"]],
+                         [(stage, *desktop.WELCOME_EXPORT) for stage in ("portable uninstall", "dpkg remove")])
+        frames = report["frames"]
+        self.assertEqual([f.get("click") for f in frames],
+                         ["Reader", "Add to board", "Save as", "Documents", None] + ["Files", None] * 3)
+        installed = root / "installed"
+        self.assertEqual({f["image"] for f in frames}, {p.name for p in installed.glob("*.png")})
+        for row in frames:
+            path = installed / row["image"]
+            self.assertEqual(isolated.sha256(path), row["sha256"])
+            with Image.open(path) as image:
+                if "click" in row:
+                    x, y = row["point"]
+                    self.assertTrue(0 <= x < image.width and 0 <= y < image.height)
+                image.verify()
+        self.assertEqual(desktop.wayland_evidence(installed / "wayland", report["elf_sha256"]), report["wayland"])
+        failure = summary["rejected_attempt"]
+        self.assertEqual(isolated.sha256(root / failure["file"]), failure["sha256"])
+        self.assertNotEqual(isolated.sha256(root / failure["new_frame"]), failure["sha256"])

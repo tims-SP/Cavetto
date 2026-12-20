@@ -1,0 +1,68 @@
+{
+  "status": "passed",
+  "uid": 1000,
+  "wayland": true,
+  "bwrap": "bubblewrap 0.12.0",
+  "packages": {
+    "Cavetto-0.1.0-linux-x86_64.tar.gz": "4868eb6f3435ae2c3f43cc16a96a78354987e54aea1447ee1b32a4ed0020a6fb",
+    "cavetto_0.1.0+local1797729021.4868eb6f34_amd64.deb": "295a6e0343bf711d17a922ddfa5fe74fa6ff255c4bc0f883b37cdb2c2fe3f843"
+  },
+  "driver": {
+    "bin/Xvfb": "16667b1eaafbe0b09527c2152e45f81b4b8e977012281062fc2fb2427afa66ce",
+    "bin/grim": "d9b8f82d72ee3cb16138c416df957fdd0f22d680edabba9fa67066df42f128ce",
+    "bin/sway": "3215708678fc8552ef097c85d21560ab1811846a1a419646174b04279237a49c",
+    "bin/swaymsg": "632bcd4560fa20f40625f425c97b709f902bf600aea54adb02155f162630dec2",
+    "bin/xdotool": "2fcee924be08b180f4b1bea93eddedbaa8b0ea4b0886f6cbf77a113e8b8a130f",
+    "bin/xvfb-run": "97e86a102eee7212bfa3bf87d452b27dd4f16ef6e68658eeae20bca63db2ceee",
+    "lib/libGLESv2.so.2": "a705c66de30ca4e883120c70acae0f1011d7c3f97605eef331e03493beae3812",
+    "lib/libliftoff.so.0": "126c79cf22226e6d82f9993a17cf23d2132ac73bdda1142dace726f6c4eb48ef",
+    "lib/libseat.so.1": "df65ce42829c8b65d3d151287662c1423591e479b6f946dca752202a09f8cd96",
+    "lib/libwlroots-0.18.so": "3e3d751ea69ff9a5f6237a5a720e0d7683049bd259ecb1dd1208397a0659441b",
+    "lib/libxcb-errors.so.0": "f0fd6c24dcb0fded8696608998caaa1f387fbe8610af4b30f23ad0fe5066bcf5",
+    "lib/libxcb-ewmh.so.2": "6946c82016eb98d884972c497454a002e6e4e1fabaa7b85b4bed59624b84eb12",
+    "lib/libxdo.so.3": "24f78cafbd38a06bb68e179df88aaeebf7b0576c1c449f98e75148575b741242",
+    "platforms/linux/install.py": "1c1935bb99fefbc65aef1c8a7f2890d065e27cf04f1ee40ba7b1cac54f8a9dca",
+    "tools/e2e/android_elf.py": "f953878e35f5b2ea6663cab6f4e5106ae34f84c184db22ecf8c0d50756a1fcbb",
+    "tools/e2e/dev_credentials.py": "8bc8cc899c881ce7200b8139ed82347d53ad832fe2355c215108e312a3a2a346",
+    "tools/e2e/foundation_exports.py": "392f649bb602f9230d6cceeb2e63a1922312b2347e34a5de1b20afabc19987f3",
+    "tools/e2e/linux_dpkg.py": "a92d1c83a95b240f9fe47ba2fb4a11bf346c9435d6c1d41a8e7871f0ae18cb04",
+    "tools/e2e/linux_packages.py": "ca2ab31edcee06db0e381e5d1e067b453083a38a68571a15ae355a14277c645e",
+    "tools/e2e/manager_x11.py": "f92c5fd6aabdcd0b2590568f0910cf15ec7ceeeb2cfb4352057cb2bd8da5a323",
+    "tools/e2e/project_sdk.py": "d8f01c2a486540ddb9f21397a9cbea54c40047c0af7340193bc84534509439bf",
+    "tools/e2e/project_x11.py": "aa561795107e7293269df0eccea8883263fdbbcc87d81969a36dc947ee565df4",
+    "tools/e2e/run-linux-desktop.py": "139dfa0ced1d84726c4273e42d0695b47df3f481f63e17e0e1eec2d084956f5b",
+    "tools/e2e/run-linux-wayland.py": "f6a5e3ad3c010c223ac04759913ffe85d6e7f247a2ca25bb2dd9a0321e291edf",
+    "tools/e2e/wayland_socket.py": "ec14913cbe6a41d281fee95e863e6ede714f0324cfbfe2ce9a78ff74f7d4ceea",
+    "tools/linux_desktop.py": "16e02927d00d160ed43f78b13070b7798aac6c152b4ce09b099f4b885f7abc4d",
+    "tools/verify_mozjs_prebuilt.py": "50819df5c523015b6ae6bb05804cf11a393201db99f24cd993d670ac9285e4d2",
+    "tools/verify_package.py": "1089faa444319223296d9838ad1a53995d1843f64a6bd9d66c07d6f09db0603c"
+  },
+  "dpkg_status_sha256": "eba981a0e1dd82d7c700cfee48a75c80052f27b9f485cacd91458abf9d66f174",
+  "dpkg": {
+    "I": {
+      "uid": 0,
+      "gid": 0,
+      "cap_eff": 0,
+      "no_new_privs": 1,
+      "readonly_installation": false,
+      "nested_userns_denied": true
+    },
+    "R": {
+      "uid": 0,
+      "gid": 0,
+      "cap_eff": 0,
+      "no_new_privs": 1,
+      "readonly_installation": false,
+      "nested_userns_denied": true
+    }
+  },
+  "exit": 0,
+  "isolated": {
+    "mnt": true,
+    "pid": true,
+    "net": true,
+    "ipc": true,
+    "uts": true
+  },
+  "report_sha256": "e99078cf9d42894e991b7aa797cf065cb80db921ed4130888c833bc1238922d2"
+}

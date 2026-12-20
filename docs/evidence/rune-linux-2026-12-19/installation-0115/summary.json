@@ -1,0 +1,72 @@
+{
+  "date_utc": "2026-12-20",
+  "scope": "0115 本地候选构建的独立安装、文件留存和恢复。新版本与正式发布另行验收。",
+  "source_reconstruction": {
+    "base": "e4e6084ed3d30611bf1165fdbe196c70ae83647b",
+    "archive_excludes": [
+      "docs",
+      "benchmarks/results"
+    ],
+    "overlay_source": "22d0c3aad96a1e937be7db49e796fe6b3742c509",
+    "overlay_paths": [
+      "crates/cavetto-dev-host/src/bin/cavetto.rs",
+      "tools/e2e/run-linux-desktop.py",
+      "tools/e2e/run-linux-wayland.py",
+      "tools/e2e/wayland_socket.py"
+    ],
+    "method": "从基线 git archive 排除这两个目录，按路径从 overlay_source 取四个文件覆盖。源码清单在构建期间和结束时各验证一次，776 个文件逐项一致。以 build.json 中的摘要和 source-digests.json 为准。",
+    "notes": "首轮 npm ci 在冻结源码上构建，Cargo --offline --locked 使用现有本地依赖缓存。644 项是九份清单中模块条目的总和，包含重复引用。19 个内嵌文件含九份 JS、九份清单和一份初始订阅。"
+  },
+  "assembly": {
+    "input_receipt": "packaging.json",
+    "raw_elf_sha256": "7706c4bdb708e3fab4bfca2baa41a25b937b6180948e20efb8bc0190009b28f7",
+    "installed_elf_sha256": "25878af665347750618fcccbafb92c4cf97494de0d9a8df02e0d633426ce1abf",
+    "gnu_build_id": "63d040e42d4a8c1843ef62d4a816628ba1595933",
+    "operation": "已编译的原始 ELF 和冻结源码只读挂载。先核对 Cargo 输出、嵌入字节和清单，再调用冻结版 tools/linux_desktop.py 的 _assemble(out, True, verified_bundle, platform.machine(), binary)。打包时 strip --strip-unneeded 改变 ELF 摘要，GNU Build ID 相同。安装前后复核压缩包和 Debian 包中的 ELF 一致。",
+    "limitations": "首轮按阶段调用打包函数，尚未用统一的 tools/package_core.py linux --release --deb 命令重建。后续 Cargo JSON 的同一缓存产物经 1c37df1 核对宿主配置通过。适配器仍带 devtools，未通过后续最小依赖检查，见 cargo-check.json。",
+    "package_files": {
+      "Cavetto-0.1.0-linux-x86_64.tar.gz": "4868eb6f3435ae2c3f43cc16a96a78354987e54aea1447ee1b32a4ed0020a6fb",
+      "cavetto_0.1.0+local1797729021.4868eb6f34_amd64.deb": "295a6e0343bf711d17a922ddfa5fe74fa6ff255c4bc0f883b37cdb2c2fe3f843"
+    },
+    "deb_fields": [
+      "Version: 0.1.0+local1797729021.4868eb6f34",
+      "Architecture: amd64",
+      "Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libstdc++6 (>= 12), zlib1g (>= 1:1.1.4), libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcb1, libfontconfig1, libfreetype6, fonts-dejavu-core | fonts-liberation",
+      "Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-noto-cjk, mpv, zenity, gnome-keyring, xdg-utils, xdg-desktop-portal"
+    ]
+  },
+  "driver": {
+    "revision": "63db98b621cec2166dd08bf2cd420dbbd6f50bf7",
+    "working_tree_files_differing_from_revision": {
+      "tools/e2e/manager_x11.py": "f92c5fd6aabdcd0b2590568f0910cf15ec7ceeeb2cfb4352057cb2bd8da5a323",
+      "tools/linux_desktop.py": "16e02927d00d160ed43f78b13070b7798aac6c152b4ce09b099f4b885f7abc4d"
+    },
+    "method": "测量使用该版本的隔离驱动及同时在工作树中的两个工具文件，逐项摘要见 isolation.json。验收工具与被测构建分别锁定。",
+    "command": "/usr/bin/python3 -u tools/e2e/run-linux-isolated.py --packages target/linux-desktop-0115 --out \"$NEW_DIR\" --wayland --tools-prefix \"$X11_TOOLS\" --tools-prefix \"$SWAY_TOOLS\"",
+    "prerequisites": "见 docs/specs/devtools-and-ci-runbook.md 的无源码独立安装复验。这里只额外提供受信任的 Debian X11 与 Sway 测试工具。系统已具备相同工具时可省略两个 --tools-prefix。"
+  },
+  "verification": {
+    "isolation": "桌面用户 1000，私有安装根只读。仅在独立的安装和移除进程中将单个非特权调用用户映射为 0，均无有效能力，禁止提权和嵌套用户命名空间。宿主 dpkg 库只用于复制元数据。",
+    "x11": "GIO 桌面启动后点击 Reader、Add to board、Save as、Documents 并真实写入。便携版重启、便携版卸载、Debian 私有根安装、不可用 Wayland 回退至 X11、移除 Debian 包后逐字节核对导出。四次 Alt+F4 均正常退出。",
+    "wayland": "Sway 禁用 Xwayland，使用 seat0 光标和单独用户目录，通过安装后同一 ELF 保存文件、模拟合成器意外中止、重连读回、无效 DISPLAY 与继承套接字启动。五次退出码分别为 0、1、0、0、0，第二次明确报告 Wayland 中断。",
+    "retained": {
+      "file": "article-568220dc3deb9ba8.txt",
+      "bytes": 193,
+      "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    },
+    "x11_frames": 11,
+    "wayland_frames": 13,
+    "manager": "同一便携安装版另见 ../release-manager/README.md 的签名应用验证。"
+  },
+  "rejected_attempt": {
+    "file": "occluded-label.png",
+    "sha256": "acbed662060fbb61082929d9c7bc1ec1b45ca37772418880aeeb5ace8a268de8",
+    "reason": "上一次 Sway 运行在点击 Save as 后，软件指针遮住 Documents，OCR 识别为 Doguments，等满 90 秒后失败。保留原始失败截图。修正后仅在鼠标松开后把光标移到窗口内空白边距，保持原有按钮识别和超时。",
+    "new_frame": "installed/wayland/picker.png"
+  },
+  "limits": [
+    "Debian 13 x86_64 的隔离测试共享系统库与内核。未修改宿主系统，也没有在物理独立设备上做全局安装。",
+    "X11 明确禁用 Vulkan。Wayland 使用 Xvfb 上的 Sway 和 Pixman。未测量硬件呈现延迟，首窗时间受并行编译影响。",
+    "仅此份候选构建的结果。未覆盖后续注册表浏览、文件选择权限、动效回收和开发特性收敛改动。"
+  ]
+}
