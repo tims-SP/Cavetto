@@ -132,9 +132,9 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 21 个。
 
-这份差异表保留混合模块的引擎相关名称。已找到的导出中，14 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
+这份差异表保留混合模块的引擎相关名称。已找到的导出中，13 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 52 个名称，12 项按引擎范围排除，余下 23 项包括 13 个顶层名称和 10 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 53 个名称，12 项按引擎范围排除，余下 22 项包括 13 个顶层名称和 9 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。两个 DH 构造函数现在可以直接扫描。`DiffieHellman` 的 8 个原型成员和 `DiffieHellmanGroup` 的 6 个原型成员均已找到。当前没有等待顶层导出的原型路径。P1 名称已齐，密钥封装仍有算法及 WebCrypto 行为待补。
 
@@ -167,7 +167,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [SPKAC 对照](../../tools/node-compat/certificate-interop.mts) 对比新生成的 RSA、P-256、P-384、Ed25519 请求、公钥导出及篡改后的验证结果。旧算法的验证仅用于 SPKAC，TLS 信任和签名策略保持原样。宿主未配置专用安全堆，secureHeapUsed 返回 Node 默认统计，未实现安全堆命令行选项。
 - UUID v4 和 v7 使用 Rust 随机源。Argon2d、Argon2i、Argon2id 通过 Rust 库处理二进制输入。[跨端对照](../../tools/node-compat/argon2-interop.mts) 验证同步、回调、WebCrypto 派生、调用后修改输入和错误行为。两个上游 Argon2 文件的提供方版本判断在测试适配器中改为查询实际 API，应用不声明 OpenSSL 版本。Argon2 与 scrypt 使用同一工作量预算，按 KiB 计算的内存乘轮数上限为 2,000,000，输入和输出分别沿用 8 MiB 桥接限制。
 - [TLS 服务端上下文对照](../../tools/node-compat/tls-sni-interop.mts) 在 Linux 使用两条独立证书链，比对 Server.addContext、Server.setSecureContext 的监听前注册、覆盖顺序、已有连接、握手选中的本地和对端证书以及空名称错误。原生 TCP 仅允许选择宿主启动时安装的身份，每个监听器最多 64 个命名上下文。单标签通配匹配另有 Rust 单测。未实现完整的 TLS 参数热切换，Unix 套接字不支持选择其他身份。
-- `TLSSocket.getSharedSigalgs()` 在原生 rustls 原始 TCP TLS 监听器上按服务端固定偏好顺序返回客户端 ClientHello 请求且提供方支持的公开签名算法名称，连接销毁后返回 `null`，未请求的客户端和未连接套接字返回空数组。暂不支持其他监听类型与协商后的算法子集。
+- `TLSSocket.getSharedSigalgs()` 在使用 rustls 的原生 TCP 监听器上按服务端固定偏好顺序返回客户端 ClientHello 请求且提供方支持的公开签名算法名称，连接销毁后返回 `null`，未请求的客户端和未连接套接字返回空数组。[握手对照](../../tools/node-compat/tls-sigalgs-interop.mts) 在 TLS 1.2 和 1.3 下分别反转客户端的算法顺序，检查返回值和副本隔离。其他监听类型未支持。
 - [TLS 导出对照](../../tools/node-compat/tls-export-interop.mts) 在 Linux 对真实连接两端调用 rustls 的公开导出接口。核对标签、上下文、视图、长度、握手前与关闭后的错误，记录布尔结果，导出字节仅在夹具内比较。宿主请求上限为 1 MiB，标签最多 249 字节、上下文最多 65535 字节，实际输出还受协商的协议和提供方约束。
 - [TLS 分片对照](../../tools/node-compat/tls-fragment-interop.mts) 在两次回环连接核对 `TLSSocket.setMaxSendFragment` 的参数、边界、重复设置及写回调。按连接限制每次交给 rustls 的明文字节数。读端一次消费一个缓冲片段，避免合并多个 TLS 记录。收到 EOF 后在 `end` 内销毁的空闲 TLS 连接先回送关闭通知。两条连接各传输并逐字节核对 10,000 字节。
 - [TLS 连接控制对照](../../tools/node-compat/tls-control-interop.mts) 使用实际证书链验证握手前设置服务器名、服务端拒绝修改、传输正文和 TLS 1.3 重协商回调时序。直接构造的 `TLSSocket` 和 `tls.connect` 共用宿主证书及主机名验证。rustls 始终禁用传统重协商，重复禁用不改变状态。TLS 1.2 的成功重协商未实现。
