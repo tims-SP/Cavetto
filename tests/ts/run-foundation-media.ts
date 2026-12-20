@@ -4,8 +4,7 @@
  * Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
+import { debugBundle } from "./foundation-bundle.js";
 import vm from "node:vm";
 import { themes } from "../../packages/ui-kit/tokens.js";
 
@@ -16,10 +15,7 @@ interface AppContext {
 }
 
 function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board") {
-  const file = "dist/" + app + ".debug.js";
-  if (!fs.existsSync(file)) {
-    execFileSync(process.execPath, ["tools/build.mjs", "--target=" + app, "--profile=debug"]);
-  }
+  const { file, source } = debugBundle(app);
   const batches: string[] = [];
   const warnings: string[] = [];
   const ctx: AppContext & Record<string, unknown> = {
@@ -27,7 +23,7 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
     setTimeout, clearTimeout, queueMicrotask,
     cavettoEmit: (batch: string) => batches.push(batch),
   };
-  vm.runInNewContext(fs.readFileSync(file, "utf8"), ctx, { filename: file });
+  vm.runInNewContext(source, ctx, { filename: file });
   const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = ctx;
   assert.ok(receive && dispatch && tick, app + " missing public controls");
   return {

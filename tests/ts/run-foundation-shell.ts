@@ -4,8 +4,8 @@
  * authority are tested separately by the native host.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { debugBundle } from "./foundation-bundle.js";
 import vm from "node:vm";
 
 interface ProviderContext {
@@ -15,10 +15,7 @@ interface ProviderContext {
 }
 
 function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-board" | "home" | "file-manager") {
-  const path = `dist/${bundle}.debug.js`;
-  if (!existsSync(path)) {
-    execFileSync(process.execPath, ["tools/build.mjs", "--target=" + bundle, "--profile=debug"]);
-  }
+  const { file, source } = debugBundle(bundle);
   const warnings: string[] = [];
   const operations: unknown[][] = [];
   const context: ProviderContext & Record<string, unknown> = {
@@ -33,7 +30,7 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
       operations.push(...decoded);
     },
   };
-  vm.runInNewContext(readFileSync(path, "utf8"), context, { filename: path });
+  vm.runInNewContext(source, context, { filename: file });
   const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = context;
   assert.ok(receive && dispatch && tick, bundle);
   const update = (value: Record<string, unknown>) => {
