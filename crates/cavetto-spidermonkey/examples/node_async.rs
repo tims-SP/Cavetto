@@ -140,6 +140,8 @@ fn main() -> Result<(), String> {
     let mut final_result = None;
     let mut pre_blocked = None;
     let mut official_quiet = 0;
+    let report_listening = env::var("BENCH_REPORT_LISTEN").as_deref() == Ok("1");
+    let mut listening_reported = false;
     let mut official = serde_json::from_str::<serde_json::Value>(&core.scene(target)?.text_content(1))
         .is_ok_and(|v| v["status"] == "OFFICIAL_BODY_DONE");
     let idle = |snap: &serde_json::Value| {
@@ -205,6 +207,10 @@ fn main() -> Result<(), String> {
                         }
                     }
                 }
+            }
+            if report_listening && !listening_reported && v["status"] == "LISTENING" {
+                listening_reported = true;
+                report!("listening={}", v["port"].as_u64().ok_or("port required")?);
             }
             if v["status"] == "P0_READY_REVOKE" && !revoked {
                 core.revoke_node_capability(target, "storage.app.files")?;
