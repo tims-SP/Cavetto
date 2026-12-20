@@ -6,6 +6,14 @@ import {allowedNodeEnvironmentFlags as flags} from "./linux-constants.json";
 const canonical = new Set(flags);
 const unprefixed = new Set(flags.map(flag=>flag.replace(/^--?/,"")));
 class NodeEnvironmentFlagsSet extends Set<string> {
+  constructor() {
+    super();
+    // Node exposes all three iterators as the same function, even after freezing.
+    Object.defineProperties(this, {
+      keys: {value: this.values},
+      [Symbol.iterator]: {value: this.values},
+    });
+  }
   override add() { return this; }
   override clear() {}
   override delete() { return false; }
@@ -21,11 +29,6 @@ class NodeEnvironmentFlagsSet extends Set<string> {
     for(const flag of flags) Reflect.apply(callback,thisArg,[flag,flag,this]);
   }
 }
-const proto=NodeEnvironmentFlagsSet.prototype;
-Object.defineProperties(proto,{
-  keys:{value:proto.values},[Symbol.iterator]:{value:proto.values},
-});
-Object.freeze(proto);
 Object.defineProperty(NodeEnvironmentFlagsSet,"name",{value:"NodeEnvironmentFlagsSet"});
 
 export function installCapabilities(proc:NodeJS.Process, arch:string, names:string[]) {

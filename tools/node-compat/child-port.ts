@@ -70,12 +70,18 @@ class ParentPort extends EventEmitter {
 }
 export const parentPort = new ParentPort();
 host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
+let checkingExit = false;
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
-  if (idle()) process.emit("beforeExit",0);
-  const done=idle();
-  if(done) process.emit("exit",0);
-  return JSON.stringify({done, messages: []});
+  const idle = (closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
+  if (idle && !checkingExit) {
+    checkingExit = true;
+    process.emit("beforeExit", 0);
+    // Return to SpiderMonkey so promise jobs can install listeners or start services.
+    return JSON.stringify({done: false, checkpoint: true, messages: []});
+  }
+  checkingExit = false;
+  if (idle) process.emit("exit", 0);
+  return JSON.stringify({done: idle, messages: []});
 };

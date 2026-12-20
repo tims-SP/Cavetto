@@ -355,6 +355,7 @@ fn run_child(
     };
     send(json!(["online", null]))?;
     call(c"__cavettoThreadStart", data)?;
+    let mut checking_exit = false;
     while !stopped.load(Ordering::Acquire) {
         let result = call(c"__cavettoThreadTake", "null".into())?;
         if result.len() > 1 << 20 {
@@ -370,6 +371,15 @@ fn run_child(
         if batch["done"] == true {
             break;
         }
+        // Give beforeExit jobs one checkpoint before blocking on a new message.
+        if batch["checkpoint"] == true {
+            if checking_exit {
+                bail!("repeated worker exit checkpoint");
+            }
+            checking_exit = true;
+            continue;
+        }
+        checking_exit = false;
         let Ok(message) = incoming.recv() else { break };
         match message {
             Inbox::Message(value) => call(c"__cavettoThreadReceive", value)?,
