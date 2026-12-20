@@ -832,15 +832,20 @@ pub(super) fn run(
                 Ok(String::new())
             }
             #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
-            Input::PickerEvents(payload) => state.picker.dispatch(|| {
-                call(
-                    cx,
-                    global,
-                    c"__cavettoDispatchEvent",
-                    &payload,
-                    result.handle_mut(),
-                )
-            }),
+            Input::PickerEvents(payload) => {
+                // A failed listener can leave partially updated state and an
+                // outstanding Promise. Retire this VM exactly as for Events.
+                let reply = state.picker.dispatch(|| {
+                    call(
+                        cx,
+                        global,
+                        c"__cavettoDispatchEvent",
+                        &payload,
+                        result.handle_mut(),
+                    )
+                })?;
+                Ok(reply)
+            }
             Input::Events(payload) => {
                 call(
                     cx,

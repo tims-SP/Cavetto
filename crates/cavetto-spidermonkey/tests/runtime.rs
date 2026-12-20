@@ -99,8 +99,12 @@ fn picker_requires_a_direct_and_live_activation(
             ["insert", 1, 2, null],
             ["event", 2, "click", true]
         ]));
-        globalThis.__cavettoDispatchEvent = () => {
+        globalThis.__cavettoDispatchEvent = ([ev]) => {
             log.push(request().status, request().status);
+            if (ev.text === "throw-after-request") {
+                if (log.at(-2) !== "pending") throw Error("missing activation");
+                throw Error("handler failed after requesting a picker");
+            }
             Promise.resolve().then(() => log.push(request().status));
             return JSON.stringify({picker:{requestId:999}});
         };
@@ -141,8 +145,28 @@ fn picker_requires_a_direct_and_live_activation(
         ));
     }
     assert_eq!(core.message(next, &json!(null))?, json!(["denied"]));
+
+    // A callback may have mutated JS state and started a Promise before
+    // throwing. Never retain that VM, nor open a chooser on its behalf.
+    let crashed = core.subject(next)?.clone();
+    let failed =
+        core.dispatch_with_picker(next, &[click("throw-after-request")], &missing, |_| Ok(()));
+    assert!(
+        matches!(failed, Err(error) if error.contains("handler failed after requesting a picker"))
+    );
+    assert!(!crashed.is_live());
+    assert!(core.scene(next).is_err());
+    let recovered = core.reload(next, bundle("org.demo.granted", SOURCE), &["file.picker"])?;
+    let new_request = core
+        .dispatch_with_picker(recovered, &[click("")], &missing, |_| Ok(()))?
+        .ok_or("reloaded picker was still busy")?;
+    assert_eq!(new_request.id(), 1);
+    assert_eq!(
+        core.message(denied, &json!(null))?,
+        json!(["denied", "denied", "denied", "denied"])
+    );
     core.close(denied)?;
-    core.close(next)?;
+    core.close(recovered)?;
     Ok(())
 }
 
