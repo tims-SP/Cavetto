@@ -1,0 +1,208 @@
+{
+  "requested": "default",
+  "inputs": {
+    "cavetto-web-bridge": "3928e680830b6088a2ee47704caa3aae2131a8c9963fd09c26342ae363228638",
+    "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+    "uikit-showcase.debug.js": "9d1e5832f80b706ebaf614b9240c08b1c67902cda3c4e85a3cfb70532a2e1040",
+    "uikit-showcase.debug.js.manifest.json": "bf947cb30e1bc7bd97cc60e5a8c97fbd485656d3321dc8e97ec3f8f31b46a047",
+    "cavetto-foundation.js": "00af06f20669d2692e5ba63b859fecd23c67098337f6f2962eb3ef393d112e14",
+    "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+    "cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+    "cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "cavetto-web-runtime.js": "2c47b5c680d099fea4a043197eb0c371078883bd18f0c5912dade9eccb69c825",
+    "cavetto_rune_web_host_bg.wasm": "390beef4a3d85182b260f640a1c01855cae30d66ed4d6f2f710e646646eb7ba8",
+    "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "cavetto_rune_web_host.js": "dcf4514c29b8ed153f7f4d0d392934380415039f846f83be3b1d42a1c88d17e8",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2"
+  },
+  "browser": "156.0.8078.79",
+  "initial": {
+    "renderer": "cpu",
+    "gpuFallback": true,
+    "firstFrameMs": 26344.385,
+    "firstInteractiveMs": 26514.895,
+    "stats": {
+      "backend": "rune",
+      "drawn_backdrop_blur_nodes": 0,
+      "drawn_content_blur_nodes": 0,
+      "drawn_frames": 8,
+      "drawn_group_opacity_nodes": 0,
+      "generation": 1,
+      "memory": null,
+      "ok": true,
+      "presentedAt": null,
+      "render_path": {
+        "adapted_transforms": 0,
+        "cpu_content_blurs": 0,
+        "drawn_live_proxies": 0,
+        "omitted_content_blurs": 0,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      "revision": 1,
+      "visible_scene_nodes": 146
+    }
+  },
+  "clicks": [
+    {
+      "target": "tab-compositor-btn",
+      "point": [
+        165.0703125,
+        148.625
+      ]
+    },
+    {
+      "target": "tab-base-btn",
+      "point": [
+        32.796875,
+        116.875
+      ]
+    }
+  ],
+  "bounds": {
+    "crisp-sibling": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 30.0,
+      "y": 238.5
+    },
+    "content-blur-auto": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 158.0,
+      "y": 238.5
+    },
+    "backdrop-stage": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 30.0,
+      "y": 317.5
+    },
+    "opacity-group": {
+      "coordinateSpace": "window-logical",
+      "height": 48.0,
+      "scaleFactor": 1.0,
+      "width": 112.0,
+      "x": 158.0,
+      "y": 317.5
+    },
+    "transform-stage": {
+      "coordinateSpace": "window-logical",
+      "height": 136.0,
+      "scaleFactor": 1.0,
+      "width": 240.0,
+      "x": 30.0,
+      "y": 461.25
+    }
+  },
+  "compositor": {
+    "renderer": "cpu",
+    "gpuFallback": true,
+    "firstFrameMs": 26344.385,
+    "firstInteractiveMs": 26514.895,
+    "stats": {
+      "backend": "rune",
+      "drawn_backdrop_blur_nodes": 1,
+      "drawn_content_blur_nodes": 1,
+      "drawn_frames": 10,
+      "drawn_group_opacity_nodes": 3,
+      "generation": 1,
+      "memory": null,
+      "ok": true,
+      "presentedAt": null,
+      "render_path": {
+        "adapted_transforms": 0,
+        "cpu_content_blurs": 1,
+        "drawn_live_proxies": 0,
+        "omitted_content_blurs": 0,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      "revision": 2,
+      "visible_scene_nodes": 101
+    }
+  },
+  "hud": {
+    "renderer": "Rune · CPU",
+    "note": "WebGPU is unavailable. This preview uses the CPU."
+  },
+  "samples": {
+    "reference_edge": 224.0,
+    "filtered_edges": {
+      "content-blur-auto": {
+        "near": 78.67,
+        "far": 224.0
+      },
+      "backdrop-stage": {
+        "near": 94.33,
+        "far": 223.0
+      }
+    },
+    "rotation": {
+      "background": [
+        27,
+        28,
+        26
+      ],
+      "original": [
+        27,
+        28,
+        26
+      ],
+      "transformed": [
+        130,
+        157,
+        137
+      ]
+    },
+    "group_opacity": {
+      "red": [
+        146.0,
+        20.0,
+        19.0
+      ],
+      "overlap": [
+        19.0,
+        20.0,
+        146.0
+      ],
+      "blue": [
+        19.0,
+        20.0,
+        146.0
+      ]
+    }
+  },
+  "result": "effects_verified",
+  "captures": {
+    "compositor.png": "beeb5bcce983eda1a4dbe065d0b7f3b4165f3bf4b717d92281f737186f680b73",
+    "hud.png": "abaa4008c84244b84993b1ee9d7d2f66fbe7c8a5cd436fed700647fba304f0d7"
+  }
+}

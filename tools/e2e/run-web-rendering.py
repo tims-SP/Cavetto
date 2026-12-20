@@ -64,8 +64,10 @@ def measure(page, ready, args, report):
     path = stats["render_path"]
     require(stats["drawn_frames"] > initial["stats"]["drawn_frames"]
             and stats["revision"] > initial["stats"]["revision"], "Stale compositor frame")
-    require(stats["drawn_backdrop_blur_nodes"] > 0 and stats["drawn_group_opacity_nodes"] > 0,
-            "Missing backdrop blur or group opacity")
+    # Only the half-opacity parent and its two children have reduced effective
+    # group opacity. A CPU blur's internal isolation must not affect this count.
+    require(stats["drawn_backdrop_blur_nodes"] == 1 and stats["drawn_group_opacity_nodes"] == 3,
+            "Unexpected effective group opacity or backdrop blur count")
     image = args.out / "compositor.png"
     page.screenshot(path=image)
     pill = page.locator("#cavetto-hud-pill")
