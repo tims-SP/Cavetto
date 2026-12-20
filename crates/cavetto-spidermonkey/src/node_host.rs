@@ -1,5 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod credentials;
 use super::node_io::{Metrics, NodeIo, Wake};
 use super::node_server::NodeServer;
 use super::node_tasks::NodeTasks;
@@ -16,6 +18,11 @@ use std::{
 /// Optional re-entry for a dedicated Linux host implementing the bundled
 /// child protocol. Only the operator can select the bundle and exact argv.
 pub enum NodeEntry {
+    /// Dedicated Linux process owned by one application. Grants changes
+    /// to the credentials of the entire process, including its I/O threads.
+    /// Never use in a shared application host.
+    #[cfg(target_os = "linux")]
+    IsolatedCredentials,
     Parent { argv: Vec<String>, source: String },
     Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
 }
@@ -242,6 +249,8 @@ impl NodeHost {
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
+                #[cfg(target_os = "linux")]
+                Some(NodeEntry::IsolatedCredentials) => json!([]),
                 None => json!([]),
             },
             #[cfg(target_os = "linux")]
@@ -330,6 +339,13 @@ impl NodeHost {
                     "freemem": stats.freeram as u64 * unit,
                     "loadavg": loads,
                 })
+            }
+            #[cfg(target_os = "linux")]
+            "process_credential" => {
+                if !matches!(&self.config.entry, Some(NodeEntry::IsolatedCredentials)) {
+                    return Err("EACCES: process credentials require a dedicated host".into());
+                }
+                credentials::apply(a[0].as_str().unwrap_or(""), &a[1])?
             }
             #[cfg(target_os = "linux")]
             "process_ids" => {

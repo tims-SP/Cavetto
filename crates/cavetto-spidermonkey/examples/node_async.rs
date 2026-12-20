@@ -27,6 +27,8 @@ fn main() -> Result<(), String> {
             return Err("regular output required".into());
         }
         Some(NodeEntry::Child { argv, stdout: std::sync::Arc::new(file) })
+    } else if env::var("BENCH_CREDENTIALS").as_deref() == Ok("1") {
+        Some(NodeEntry::IsolatedCredentials)
     } else if let Ok(json) = env::var("BENCH_NODE_ENTRY_ARGV") {
         let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         Some(NodeEntry::Parent { argv, source: source.clone() })
