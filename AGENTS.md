@@ -14,6 +14,8 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 
 ## 宏观架构
 
+架构与技术选型在现有[交付队列](docs/product/catalog.json#/delivery)内评审。先评估可静态嵌入原生程序与 WebAssembly 的共享实现，说明不适用时的约束、取舍和替代方案。每个任务引用适用的选型，共享同一份契约，逐端写明 Windows、macOS、Linux、Android、iOS、Web 的落地路径、宿主适配与未验证项。Linux 可先行验证，结果标为 Linux 验证。Web Preview 的证据只属于预览。平台专属实现留在对应宿主。变更时更新来源并生成[六端选型与验收](docs/product/feature-catalog.md#六端选型与验收)。
+
 应用拥有业务，Core 协调生命周期，宿主提供平台能力。Shell / Skin 组织呈现，Surface 允许跨应用组合与交互。挂载只改变呈现关系，基础应用、第三方应用和 Skin 仍按各自主体授权。
 
 ### 核心执行流与边界不变式

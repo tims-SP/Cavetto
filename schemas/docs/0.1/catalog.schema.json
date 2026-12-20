@@ -68,6 +68,8 @@
         "objective",
         "baseline",
         "resume",
+        "principle",
+        "decisions",
         "tasks"
       ],
       "properties": {
@@ -88,6 +90,20 @@
           "minItems": 1,
           "items": {
             "$ref": "#/$defs/deliveryTask"
+          }
+        },
+        "principle": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decisions": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/deliveryDecision"
           }
         }
       }
@@ -715,7 +731,8 @@
         "status",
         "dependencies",
         "evidence",
-        "limits"
+        "limits",
+        "decisions"
       ],
       "properties": {
         "title": {
@@ -789,6 +806,133 @@
         },
         "limits": {
           "type": "string"
+        },
+        "decisions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "deliveryDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "contract",
+        "targets"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contract": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "Windows",
+            "macOS",
+            "Linux",
+            "Android",
+            "iOS",
+            "Web"
+          ],
+          "properties": {
+            "Windows": {
+              "$ref": "#/$defs/deliveryRoute"
+            },
+            "macOS": {
+              "$ref": "#/$defs/deliveryRoute"
+            },
+            "Linux": {
+              "$ref": "#/$defs/deliveryRoute"
+            },
+            "Android": {
+              "$ref": "#/$defs/deliveryRoute"
+            },
+            "iOS": {
+              "$ref": "#/$defs/deliveryRoute"
+            },
+            "Web": {
+              "$ref": "#/$defs/deliveryRoute"
+            }
+          }
+        }
+      }
+    },
+    "deliveryRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "adapter",
+        "remaining"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remaining": {
+          "type": "string"
+        },
+        "verification": {
+          "$ref": "#/$defs/deliveryVerification"
+        }
+      }
+    },
+    "deliveryVerification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "level",
+        "result",
+        "evidence"
+      ],
+      "properties": {
+        "scope": {
+          "enum": [
+            "Windows",
+            "macOS",
+            "Linux",
+            "Android",
+            "iOS",
+            "Web",
+            "Web Preview"
+          ]
+        },
+        "level": {
+          "enum": [
+            "runtime",
+            "production"
+          ]
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^docs/evidence/.+"
+          }
         }
       }
     }

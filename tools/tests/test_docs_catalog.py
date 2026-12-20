@@ -82,6 +82,9 @@ class TestDocsCatalog(unittest.TestCase):
             ({"dependencies": ["M1-UNKNOWN"]}, "unknown delivery"),
             ({"dependencies": [template["id"]]}, "dependency cycle"),
             ({"priority": "P9"}, "priority"),
+            ({"decisions": []}, "decisions"),
+            ({"decisions": ["video", "video"]}, "duplicate delivery decision"),
+            ({"decisions": ["unknown"]}, "unknown or duplicate"),
         ]:
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
                 catalog["delivery"]["tasks"] = [{**template, **change}]
@@ -89,6 +92,70 @@ class TestDocsCatalog(unittest.TestCase):
         catalog["delivery"]["tasks"] = [template, template]
         with self.assertRaisesRegex(ValueError, "duplicate"):
             docs_catalog.delivery_queue(catalog)
+
+    def test_decision_requires_every_host_and_scoped_evidence(self):
+        catalog = self._load_repo_catalog()
+        targets = catalog["delivery"]["decisions"]["video"]["targets"]
+        original = copy.deepcopy(targets)
+        for target in docs_catalog.DELIVERY_TARGETS:
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "one route per"):
+                del targets[target]
+                try:
+                    docs_catalog.delivery_queue(catalog)
+                finally:
+                    targets[target] = copy.deepcopy(original[target])
+        for key in ("path", "adapter", "remaining"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                targets["Linux"] = {**original["Linux"], key: " "}
+                docs_catalog.delivery_queue(catalog)
+        targets.update(copy.deepcopy(original))
+        proof = targets["Linux"]["verification"]
+        for where, change, error in [
+            ("Windows", {}, "different platform"),
+            ("Web", {"scope": "Web Preview", "level": "production"}, "preview"),
+            ("Linux", {"level": "production"}, "outstanding checks"),
+            ("Linux", {"evidence": ["docs/evidence/missing-proof"]}, "missing verification"),
+            ("Linux", {"evidence": ["docs/evidence/../../README.md"]}, "missing verification"),
+            ("Linux", {"evidence": []}, "evidence"),
+            ("Linux", {"evidence": proof["evidence"] * 2}, "duplicate verification"),
+        ]:
+            targets.update(copy.deepcopy(original))
+            with self.subTest(where=where, error=error), self.assertRaisesRegex(ValueError, error):
+                targets[where]["verification"] = {**proof, **change}
+                if where == "Web":
+                    targets[where]["remaining"] = ""
+                docs_catalog.delivery_queue(catalog, REPO_ROOT)
+
+    def test_product_and_six_platform_gates_do_not_inherit_linux_or_preview(self):
+        catalog = self._load_repo_catalog()
+        delivery = catalog["delivery"]
+        gates = {t["id"]: t for t in delivery["tasks"]}
+        for key in ("M7-RELEASE", "M9-FINAL", "M4-VIDEO"):
+            gates[key].update(status="已验证", evidence=["test fixture"], dependencies=[])
+        for decision in delivery["decisions"].values():
+            route = decision["targets"]["Linux"]
+            route.update(remaining="", verification=dict(scope="Linux", level="production",
+                         result="test fixture", evidence=["docs/evidence/test-fixture.json"]))
+        delivery["tasks"] = [gates["M7-RELEASE"]]
+        self.assertEqual(docs_catalog.delivery_queue(catalog)["tasks"], [])
+        delivery["tasks"] = [gates["M9-FINAL"]]
+        with self.assertRaisesRegex(ValueError, "production verification missing"):
+            docs_catalog.delivery_queue(catalog)
+        delivery["tasks"][0]["decisions"].remove("video")
+        with self.assertRaisesRegex(ValueError, "missing product decisions.*video"):
+            docs_catalog.delivery_queue(catalog)
+        delivery["tasks"] = [gates["M4-VIDEO"]]
+        for platform, route in delivery["decisions"]["video"]["targets"].items():
+            if platform == "Web":
+                route.update(remaining="product", verification=dict(scope="Web Preview", level="runtime",
+                             result="test fixture", evidence=["docs/evidence/test-fixture.json"]))
+            else:
+                route.update(remaining="more tests", verification=dict(scope=platform, level="runtime",
+                             result="test fixture", evidence=["docs/evidence/test-fixture.json"]))
+        with self.assertRaisesRegex(ValueError, "platform verification missing for video/Web"):
+            docs_catalog.delivery_queue(catalog)
+        delivery["decisions"]["video"]["targets"]["Web"]["verification"]["scope"] = "Web"
+        self.assertEqual(docs_catalog.delivery_queue(catalog)["tasks"], [])
 
     def test_repo_catalog_and_markdown_links_are_valid_and_fresh(self):
         exit_code = docs_catalog.main(["--repo-root", str(REPO_ROOT), "--check"])

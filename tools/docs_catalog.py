@@ -332,16 +332,75 @@ DELIVERY_STATES = {
     "待分析", "待开发", "开发中", "待集成", "待验证", "部分完成",
     "验收失败", "已验证", "已阻塞", "已废弃", "已被替代",
 }
+DELIVERY_TARGETS = ("Windows", "macOS", "Linux", "Android", "iOS", "Web")
+PRODUCT_GATES = {
+    "M7-RELEASE": ("Linux",),
+    **{f"M8-{target.upper()}": (target,) for target in DELIVERY_TARGETS if target != "Linux"},
+    "M8-PORTS": DELIVERY_TARGETS,
+    "M9-FINAL": DELIVERY_TARGETS,
+}
 
 
-def delivery_queue(catalog: dict) -> dict:
+def _delivery_decisions(delivery: dict, repo_root: Path | None) -> dict:
+    choices = delivery["decisions"]
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError("delivery.decisions must be a non-empty object")
+    for name, choice in choices.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or not isinstance(choice, dict):
+            raise ValueError(f"invalid delivery decision {name!r}")
+        _check_exact_keys(choice, {"title", "contract", "targets"}, name)
+        for field in ("title", "contract"):
+            _require_non_empty_str(choice, field, name)
+        if not isinstance(choice["targets"], dict) or set(choice["targets"]) != set(DELIVERY_TARGETS):
+            raise ValueError(f"{name}: expected one route per product platform")
+        for target, route in choice["targets"].items():
+            ctx = f"{name}/{target}"
+            if not isinstance(route, dict):
+                raise ValueError(f"{ctx}: expected a platform route")
+            _check_allowed_keys(route, {"path", "adapter", "remaining"}, {"verification"}, ctx)
+            for field in ("path", "adapter"):
+                _require_non_empty_str(route, field, ctx)
+            if "verification" not in route:
+                _require_non_empty_str(route, "remaining", ctx)
+                continue
+            proof = route["verification"]
+            if not isinstance(proof, dict):
+                raise ValueError(f"{ctx}: invalid verification")
+            _check_exact_keys(proof, {"scope", "level", "result", "evidence"}, ctx)
+            preview = proof["scope"] == "Web Preview" and target == "Web"
+            if proof["scope"] != target and not preview:
+                raise ValueError(f"{ctx}: evidence belongs to a different platform")
+            if proof["level"] == "production":
+                if preview or route["remaining"] != "":
+                    raise ValueError(f"{ctx}: preview or outstanding checks cannot pass production")
+            elif proof["level"] == "runtime":
+                _require_non_empty_str(route, "remaining", ctx)
+            else:
+                raise ValueError(f"{ctx}: invalid verification level")
+            _require_non_empty_str(proof, "result", ctx)
+            refs = _require_str_list(proof, "evidence", ctx, allow_empty=False)
+            if len(refs) != len(set(refs)):
+                raise ValueError(f"{ctx}: duplicate verification evidence")
+            for ref in refs:
+                path = Path(ref)
+                if (path.parts[:2] != ("docs", "evidence") or ".." in path.parts
+                        or path.as_posix() != ref or "\\" in ref or "#" in ref
+                        or (repo_root is not None and (
+                            not (repo_root / path).is_file()
+                            or (repo_root / path).resolve() != repo_root.resolve() / path))):
+                    raise ValueError(f"{ctx}: missing verification evidence {ref!r}")
+    return choices
+
+
+def delivery_queue(catalog: dict, repo_root: Path | None = None) -> dict:
     """Validate release work separately from the catalog's feature decisions."""
     delivery = catalog.get("delivery")
     if not isinstance(delivery, dict):
         raise ValueError("delivery must be an object")
-    _check_exact_keys(delivery, {"objective", "baseline", "resume", "tasks"}, "delivery")
-    for field in ("objective", "baseline", "resume"):
+    _check_exact_keys(delivery, {"objective", "baseline", "resume", "principle", "decisions", "tasks"}, "delivery")
+    for field in ("objective", "baseline", "resume", "principle"):
         _require_non_empty_str(delivery, field, "delivery")
+    choices = _delivery_decisions(delivery, repo_root)
     features = {f["id"] for f in catalog["features"]}
     tasks = delivery["tasks"]
     if not isinstance(tasks, list) or not tasks:
@@ -353,7 +412,7 @@ def delivery_queue(catalog: dict) -> dict:
             raise ValueError(f"{ctx}: expected an object")
         fields = {"id", "title", "source", "feature", "value", "platforms", "priority",
                   "status", "requirement", "acceptance", "next"}
-        _check_exact_keys(task, fields | {"dependencies", "evidence", "limits"}, ctx)
+        _check_exact_keys(task, fields | {"dependencies", "evidence", "limits", "decisions"}, ctx)
         for field in fields:
             _require_non_empty_str(task, field, ctx)
         key = task["id"]
@@ -367,6 +426,26 @@ def delivery_queue(catalog: dict) -> dict:
             raise ValueError(f"{key}: specify the actual blocker in limits")
         _require_str_list(task, "dependencies", key)
         _require_str_list(task, "evidence", key, allow_empty=task["status"] not in {"已验证", "已废弃", "已被替代"})
+        refs = _require_str_list(task, "decisions", key, allow_empty=False)
+        if set(refs) - choices.keys() or len(refs) != len(set(refs)):
+            raise ValueError(f"{key}: unknown or duplicate delivery decision")
+        # Node compatibility is an opt-in SDK surface. Shipping a product
+        # cannot silently shed a required decision by removing its reference.
+        if key in PRODUCT_GATES and (missing := choices.keys() - {"node"} - set(refs)):
+            raise ValueError(f"{key}: missing product decisions {sorted(missing)}")
+        if task["status"] == "已验证":
+            # A feature experiment can close within its stated scope. Product
+            # gates require independent runs for every relevant target.
+            if key in PRODUCT_GATES:
+                for name in refs:
+                    for target in PRODUCT_GATES[key]:
+                        if choices[name]["targets"][target].get("verification", {}).get("level") != "production":
+                            raise ValueError(f"{key}: production verification missing for {name}/{target}")
+            elif task["platforms"] == "六端":
+                for name in refs:
+                    for target, route in choices[name]["targets"].items():
+                        if route.get("verification", {}).get("scope") != target:
+                            raise ValueError(f"{key}: platform verification missing for {name}/{target}")
         by_id[key] = task
     for key, task in by_id.items():
         missing = set(task["dependencies"]) - by_id.keys()
@@ -731,7 +810,7 @@ def validate_catalog(catalog: dict, repo_root: Path, *, verified: _VerifiedSymbo
         _visit(ftr_id, [])
 
     if "delivery" in catalog:
-        delivery_queue(catalog)
+        delivery_queue(catalog, repo_root)
 
     # 6. Concepts (optional in test fixtures, full dictionary in repo catalog)
     concepts_raw = catalog.get("concepts", [])
@@ -1325,6 +1404,28 @@ def check_code_doc_citations(repo_root: Path, catalog: dict, arch: dict) -> int:
     return cited_entries
 
 
+def _platform_choices(delivery: dict) -> list[str]:
+    """Present the routes of each decision once, alongside its owning tasks."""
+    lines = ["## 六端选型与验收", "", delivery["principle"], "",
+             "以下路径含待实施的适配方案。运行记录只覆盖表中列出的场景。", ""]
+    for name, choice in delivery["decisions"].items():
+        owners = (task["id"] for task in delivery["tasks"] if name in task["decisions"])
+        lines.extend([f"### {choice['title']}", "", choice["contract"], "",
+                      "关联任务 " + "、".join(f"`{key}`" for key in owners), "",
+                      "| 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |", "| --- | --- | --- | --- | --- |"])
+        for target in DELIVERY_TARGETS:
+            route = choice["targets"][target]
+            result = "待验证"
+            if proof := route.get("verification"):
+                level = "生产验收" if proof["level"] == "production" else "验证"
+                refs = " ".join(f"[记录 {i}](../../{p})" for i, p in enumerate(proof["evidence"], 1))
+                result = f"{proof['scope']} {level} · {proof['result']} {refs}"
+            cells = (target, route["path"], route["adapter"], result, route["remaining"] or "—")
+            lines.append("| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells) + " |")
+        lines.append("")
+    return lines
+
+
 def render_feature_catalog_markdown(catalog: dict) -> str:
     domains = catalog["domains"]
     components = {c["id"]: c for c in catalog["components"]}
@@ -1396,9 +1497,10 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         f"- **Concepts (名字词典):** {len(concepts)}",
         f"- **PR & Commit History:** {len(history)}",
         "",
-        "## Domains & Features",
-        "",
     ]
+    if "delivery" in catalog:
+        lines.extend(_platform_choices(catalog["delivery"]))
+    lines.extend(["## Domains & Features", ""])
 
     features_by_domain: dict[str, list[dict]] = {d["id"]: [] for d in domains}
     for f in features:
@@ -2221,7 +2323,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.generate or args.check:
             parser.error("query options cannot be combined with --generate or --check")
         if args.queue:
-            result = delivery_queue(catalog)
+            result = delivery_queue(catalog, repo_root)
         elif args.context:
             result = query_context(catalog, args.context)
         elif args.impact:

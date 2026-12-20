@@ -8,6 +8,12 @@
 - 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
 - [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
 
+### 12 月 20 日安装和媒体补测
+
+- [0115 冻结安装验证](rune-linux-2026-12-19/installation-0115/summary.json)覆盖便携包、隔离 Debian 安装、桌面入口、数据留存与嵌套 Wayland。该版本仍带有调试脚本依赖。安装后签名应用的更新、回退和剩余状态分别查[标准窗口](rune-linux-2026-12-19/release-manager/standard/summary.json)和[紧凑窗口](rune-linux-2026-12-19/release-manager/compact/summary.json)。
+- [文件选择](rune-linux-2026-12-19/picker/picker.json)与[图片库](rune-linux-2026-12-19/images/summary.json)是单独的开发构建。结果按各自报告内的摘要核对。
+- [外部播放器基线](rune-linux-2026-12-19/media-before/report.json)在 X11 开发宿主观察独立 mpv 窗口的画面变化、定位与进度恢复。它只用于迁移回归比对。嵌入式播放还须在无系统播放器的安装环境验证同窗口画面、声音、字幕、定位和停止。
+
 ## 工作台和文件
 
 21:46 起在源码目录外运行调试构建的 `cavetto --data-dir "$profile"`，配置目录含中文及空格。使用 Rune 默认渲染选择，环境提供 Mesa 软件适配器。ELF SHA-256 为 `d1720f262e3b353ea4939aaaa79fc77b17e58522d3888cb5bf5248d92b03744b`。
