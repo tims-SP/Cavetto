@@ -19,6 +19,7 @@ if sys.platform == "linux":
     with patch.object(sys, "path", [str(tools), str(tools / "e2e"), *sys.path]):
         import linux_desktop as desktop
         import linux_packages as packages
+        from package_core import verified_bundle
         installed = importlib.import_module("run-linux-desktop")
 
 
@@ -34,6 +35,74 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(data)
         return path
+
+    def release_files(self):
+        self.file("apps/foundation/welcome.xml", b"<feed/>")
+        shared = self.file("node_modules/ui/node_modules/dep/index.js", b"export default 1")
+        for role in ("shell", "images"):
+            source = self.file(f"dist/{role}.js", b"bundled")
+            entry = self.file(f"apps/foundation/{role}.tsx", b"source")
+            manifest = {
+                "framework": role, "artifact_id": role + ":release", "build_profile": "release",
+                "artifact_format": "source_js", "artifact_digest": desktop.digest_file(source),
+                "modules": [{"module_id": p.relative_to(self.root).as_posix(), "digest": desktop.digest_file(p)}
+                            for p in (entry, shared)],
+            }
+            self.file(f"dist/{role}.js.manifest.json", json.dumps(manifest).encode())
+        return shared
+
+    def desktop_inputs(self):
+        with patch.object(desktop, "ROOT", self.root), patch.object(desktop, "ROLES", ("shell", "images")):
+            return desktop.verify_inputs(verified_bundle)
+
+    def test_desktop_rechecks_source_even_when_the_compiled_bundle_is_unchanged(self):
+        shared = self.release_files()
+        self.assertEqual(len(self.desktop_inputs()), 5)
+        shared.write_bytes(b"export default 2")
+        with self.assertRaisesRegex(ValueError, "Stale release module in shell"):
+            self.desktop_inputs()
+        shared.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing release input"):
+            self.desktop_inputs()
+
+    def test_every_role_requires_its_own_entry_and_agrees_on_shared_inputs(self):
+        self.release_files()
+        path = self.root / "dist/images.js.manifest.json"
+        manifest = json.loads(path.read_text())
+        entry, shared = manifest["modules"]
+        for modules in (None, [], [shared], [entry, entry], [entry, None],
+                        [entry, {"module_id": []}], [entry, {**shared, "digest": "0" * 64}]):
+            path.write_text(json.dumps({**manifest, "modules": modules}))
+            with self.subTest(modules=modules), self.assertRaises(ValueError):
+                self.desktop_inputs()
+
+    def test_desktop_rejects_path_aliases_and_linked_directories(self):
+        shared = self.release_files()
+        with patch.object(desktop, "ROOT", self.root):
+            for name in (str(shared), "C:/dist/shell.js", "./dist/shell.js", "dist//shell.js",
+                         "dist/../dist/shell.js", "dist\\shell.js", "dist", "dist/shell.js\0"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    desktop.release_input(name)
+        for name in ("dist", "apps/foundation/welcome.xml", "node_modules/ui", "dist/shell.js.manifest.json"):
+            path = self.root / name
+            target = path.rename(path.with_name("original"))
+            path.symlink_to(target)
+            with self.subTest(link=name), self.assertRaisesRegex(ValueError, "Redirected release input"):
+                self.desktop_inputs()
+            path.unlink()
+            target.rename(path)
+
+    def test_target_directory_uses_cargo_working_directory(self):
+        project = self.root / "nested" / "checkout"
+        for configured in (None, "cache/build", str(self.root / "outside")):
+            env = {"CARGO_TARGET_DIR": configured} if configured else {}
+            with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
+                  patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
+                  patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
+                  patch.object(subprocess, "run") as run):
+                binary = desktop.build("x86_64", verified_bundle)
+                self.assertEqual(run.call_args.kwargs["cwd"], project)
+                self.assertEqual(binary, project / (configured or "target") / "release/cavetto")
 
     def test_packaged_binary_matches_both_script_and_manifest(self):
         script = self.file("shell.js", b"export default 1")

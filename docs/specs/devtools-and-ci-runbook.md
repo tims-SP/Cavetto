@@ -143,6 +143,8 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 ### Linux 安装包和第三方应用联验
 
+在固定的源码检出目录内完成 `npm ci`，再运行 `python3 tools/package_core.py linux --release --deb --out target/linux-desktop`。九个内置角色的[构建清单](../../tools/app-build.mjs)记录每个输入模块编译前的 SHA-256。[桌面打包器](../../tools/linux_desktop.py)在编译前和封装时复查入口、共享模块和嵌套 npm 依赖。请保留同一份源码和依赖直至打包完成。遇到 `Stale release module` 时先核对报错的角色和相对路径，再从同一版本恢复依赖并重新构建。绝对路径、越界路径和经过符号链接的输入会中止桌面打包。此检查只用于仓库内的 Linux 桌面构建。
+
 在未安装 Cavetto 的 Linux 机器上以普通用户运行。除上述窗口和开发依赖外，还要准备 `dpkg`、`desktop-file-validate`、`gio` 和 `xprop`。将同一构建的 portable 压缩包、Debian 包与 `SHA256SUMS` 放入单独目录。[Linux 安装工作流](../../.github/workflows/cavetto-linux-desktop.yml)从仓库构建发布版 CLI 和 SDK。已有产物时，可直接指定路径。
 
 ```sh
@@ -150,7 +152,7 @@ python3 tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
   --out target/reports/installed --wayland --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"
 ```
 
-[验收脚本](../../tools/e2e/run-linux-desktop.py)先从桌面入口启动、保存文章、重启，再用独立的 dpkg 根目录安装并复核保留内容。只传入 `--packages` 与 `--out` 时执行这三次启动。同时传入两者后，脚本重新安装同一个 portable 构建，分别以独立的用户目录跑 GTK 选择器全流程和窄窗预选流程，最后再卸载并核对最初保存的文章。两个管理器窗口都使用隔离的 X11 登录环境，保留默认渲染选项，不继承构建环境的开发令牌、动态库路径或调试参数。管理器参数支持 `--offline` 和 `--portal-prefix`。
+[验收脚本](../../tools/e2e/run-linux-desktop.py)先从桌面入口启动、保存文章、重启，再用独立的 dpkg 根目录安装并复核保留内容。只传入 `--packages` 与 `--out` 时执行这三次启动。额外传入 `--dev-home` 和 `--sdk` 后，脚本重新安装同一个 portable 构建，分别以独立的用户目录跑 GTK 选择器全流程和窄窗预选流程，最后再卸载并核对最初保存的文章。两个管理器窗口都使用隔离的 X11 登录环境，保留默认渲染选项，不继承构建环境的开发令牌、动态库路径或调试参数。管理器参数支持 `--offline` 和 `--portal-prefix`。
 
 加入 `--wayland` 需要 `sway`、`swaymsg` 和 `grim`。安装工作流在私有 dpkg 根目录中对同一可执行文件加跑三次[原生 Wayland 会话](../../tools/e2e/run-linux-wayland.py)。Xvfb 只承载私有合成器，受测进程不继承 `DISPLAY`，Sway 禁用 Xwayland。验证进程、应用 ID、`xdg_shell`、焦点和可见按钮后，分别测试保存并正常关闭、重启读回后显示服务中断，以及重新连接新会话时的文件完整性。`wayland/summary.json` 单列三个进程的退出状态和截图摘要。该项可用 `python3 tools/e2e/run-linux-wayland.py --desktop "$DESKTOP" --out "$NEW_DIR"` 单独复测。
 

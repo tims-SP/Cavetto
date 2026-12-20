@@ -44,18 +44,56 @@ def sums(directory, names):
     return "".join(f"{digest_file(directory / name)}  {name}\n" for name in sorted(names))
 
 
+def release_input(name):
+    """Accept canonical project-relative files, including nested npm dependencies."""
+    if not isinstance(name, str) or not name or re.search(r"[:\\\x00-\x1f\x7f]", name):
+        raise ValueError(f"Invalid release input path: {name!r}")
+    relative = Path(name)
+    if relative.is_absolute() or relative.as_posix() != name or ".." in relative.parts:
+        raise ValueError(f"Non-canonical release input path: {name!r}")
+    path = ROOT
+    for part in relative.parts:
+        path /= part
+        if path.is_symlink():
+            raise ValueError(f"Redirected release input: {name}")
+    if not path.is_file():
+        raise ValueError(f"Missing release input: {name}")
+    return path
+
+
+def verify_modules(role, modules, digests):
+    """Check the original source bytes that app-build.mjs hashed before transformation."""
+    if not isinstance(modules, list) or not modules:
+        raise ValueError(f"Missing release modules for {role}")
+    seen = set()
+    for module in modules:
+        name = module.get("module_id") if isinstance(module, dict) else None
+        if not isinstance(name, str) or name in seen:
+            raise ValueError(f"Invalid or duplicate release module in {role}: {name!r}")
+        seen.add(name)
+        if name not in digests:
+            digests[name] = digest_file(release_input(name))
+        if module.get("digest") != digests[name]:
+            raise ValueError(f"Stale release module in {role}: {name}. Rebuild the desktop assets.")
+    if f"apps/foundation/{role}.tsx" not in seen:
+        raise ValueError(f"Missing release entry module for {role}")
+
+
 def verify_inputs(verified_bundle):
-    assets = [ROOT / "apps/foundation/welcome.xml"]
+    assets = [release_input("apps/foundation/welcome.xml")]
+    digests = {}
     for role in ROLES:
-        source = ROOT / "dist" / (role + ".js")
+        source = release_input(f"dist/{role}.js")
+        expected_manifest = release_input(f"dist/{role}.js.manifest.json")
         manifest, info = verified_bundle(source)
+        if manifest != expected_manifest:
+            raise ValueError(f"Unexpected release manifest for {role}")
         for key, expected in (("build_profile", "release"), ("artifact_id", role + ":release"),
                               ("framework", role), ("artifact_format", "source_js"),
                               ("sourcemap_file", None), ("sourcemap_digest", None)):
             if info.get(key) != expected:
                 raise ValueError(f"Invalid {key} in {manifest}")
-        if source.is_symlink() or manifest.is_symlink():
-            raise ValueError(f"Redirected release input: {source}")
+        verify_modules(role, info.get("modules"), digests)
         assets.extend((source, manifest))
     return assets
 
@@ -71,7 +109,8 @@ def verify_embedded(binary, assets):
 
 def build(arch, verified_bundle):
     env = os.environ.copy()
-    target = Path(env.get("CARGO_TARGET_DIR", "target")).resolve()
+    # Both Cargo and the asset build run from ROOT, even when invoked from a subdirectory.
+    target = (ROOT / env.get("CARGO_TARGET_DIR", "target")).resolve()
     pin = "linux-" + arch
     manifest = mozjs.load_manifest()
     if pin in manifest["targets"]:
