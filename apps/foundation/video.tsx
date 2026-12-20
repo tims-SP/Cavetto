@@ -81,6 +81,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       <row id="video-desk" gap={18} minWidth={0} align="start" flexWrap={true}>
         <Show when={current()}>
           <column width={392} flexGrow={4} flexShrink={1} minWidth={236} gap={10}>
+            {/* The painted input check requires transport and details to be consecutive siblings. */}
             <row id="video-transport" flexWrap={true} align="center" gap={8}>
               <Show when={canPlay() && transition()}>
                 <label width={78} color={theme().muted}>{transition()}</label>
@@ -104,32 +105,30 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
               </Show>
             </row>
-            <Show when={canPlay() && state().surface}>
-              <media_surface id="video-output" surfaceId="video-output" width="full"
-                aspectRatio={16 / 9} minHeight={144} maxHeight={360} flexShrink={0} background="#08080A" />
-            </Show>
-            <column minWidth={0} padding={14} gap={12} background={theme().group} radius={12}>
+            <column id="video-details" gap={8} minWidth={0}>
+              <Show when={canPlay() && state().surface}>
+                <media_surface id="video-output" surfaceId="video-output" width="full"
+                  aspectRatio={16 / 9} minHeight={144} maxHeight={360} flexShrink={0} background="#08080A" />
+              </Show>
               <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
                 {"Current · " + current()?.name}
               </label>
-              <column id="video-details" gap={8} minWidth={0}>
-                <label id="video-position" color={theme().ink} fontWeight="medium" fontSize={18}>
-                  {state().position.toFixed(1) + "s · " + playbackStatus()}
+              <label id="video-position" color={theme().ink} fontWeight="medium" fontSize={18}>
+                {state().position.toFixed(1) + "s · " + playbackStatus()}
+              </label>
+              <Show when={canPlay() && !state().surface}>
+                <label id="video-device" color={theme().muted} fontSize={14}>
+                  Leaving this page saves the position and stops playback.
                 </label>
-                <Show when={canPlay() && !state().surface}>
-                  <label id="video-device" color={theme().muted} fontSize={14}>
-                    Leaving this page saves the position and stops playback.
-                  </label>
+              </Show>
+              <Show when={canPlay() && state().surface}>
+                <Show when={state().caption}>
+                  <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
                 </Show>
-                <Show when={canPlay() && state().surface}>
-                  <Show when={state().caption}>
-                    <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
-                  </Show>
-                  <Show when={state().audio_missing}>
-                    <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
-                  </Show>
+                <Show when={state().audio_missing}>
+                  <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
                 </Show>
-              </column>
+              </Show>
             </column>
             <Show when={canPlay() && state().subtitle_capable === true}>
               <column gap={9} minWidth={0}>

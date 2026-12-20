@@ -15,6 +15,7 @@ import tempfile
 from PIL import Image, ImageChops, ImageStat
 
 from media_scenario import check_preview, exercise_libraries, start_playlist, trim_playlist, verify_libraries
+from video_window import make_clip, surface
 from web_canvas import Canvas, canvas_parser, foundation, run_canvas
 
 SEED = r"""
@@ -499,6 +500,52 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
     canvas.finish("WEB_MEDIA_PASS")
 
 
+def desktop_window(options, browser, clip, *, host, cli, boots, **_):
+    """Repeat the installed desktop's no-scroll transport check on Web Preview."""
+    view = media_canvas(options, browser, cli, boots)
+    view.report["clip_sha256"] = hashlib.sha256(clip).hexdigest()
+
+    def observe(name, color):
+        def visible():
+            view.snapshot(name, rect)
+            with Image.open(options.out / (name + ".png")) as image:
+                assert image.size == (960, 680), image.size
+                return surface(image, color)
+
+        return foundation.until(visible, 20)
+
+    with host():
+        canvas = view.page.locator("canvas[data-rune-canvas]").bounding_box()
+        hud = view.page.locator("#cavetto-preview-hud").bounding_box()
+        assert canvas and hud and hud["y"] == canvas["y"], (canvas, hud)
+        rect = dict(canvas, y=canvas["y"] + hud["height"], height=canvas["height"] - hud["height"])
+        assert (rect["width"], rect["height"]) == (960, 680), rect
+        view.report.update(canvas=canvas, toolbar=hud, content=rect)
+        view.click("nav-files", "files-import")
+        view.click("files-import", "files-import-status", "Imported", files={
+            "name": "colors.mp4", "mimeType": "video/mp4", "buffer": clip,
+        })
+        view.click("nav-video", "video-candidate", "colors.mp4")
+        view.click("video-import", "video-current", "colors.mp4")
+        view.snapshot("ready", rect)
+        view.click("video-play", "video-pause")
+        red = observe("red", "red")
+        blue = observe("blue", "blue")
+        assert red == blue, (red, blue)
+        view.click("video-pause", "video-play")
+        paused = float(view.node("video-position", "Paused")[0]["name"].split("s")[0])
+        assert paused > 0
+        view.snapshot("paused", rect)
+        with Image.open(options.out / "paused.png") as image:
+            color = next(c for c in ("red", "blue") if surface(image, c) == red)
+        view.click("video-play", "video-pause")
+        assert observe("resumed", "blue" if color == "red" else "red") == red
+        foundation.until(lambda: float(view.node("video-position", "Playing")[0]["name"].split("s")[0]) > paused, 15)
+        assert any(w.url.endswith("/cavetto-video-worker.js") for w in view.page.workers)
+        view.report.update(bounds=red, paused=paused)
+    view.finish("WEB_DESKTOP_VIDEO_PASS")
+
+
 def main():
     parser = canvas_parser(__doc__)
     parser.add_argument("--packaged-start", action="store_true",
@@ -512,6 +559,8 @@ def main():
                         help="Replace SRT with WebVTT, reject a malformed file and verify a paused seek.")
     parser.add_argument("--reload-playing", action="store_true",
                         help="Retire the playing generation with app reload, restore progress and resume explicitly.")
+    parser.add_argument("--desktop-window", action="store_true",
+                        help="Match the installed Linux player at 960 by 680 without scrolling.")
     parser.add_argument("--seek-limits", action="store_true",
                         help="Run an isolated static decoder regression with short and audio-tail movies.")
     parser.add_argument("--expect-unsupported", action="store_true", help="Require a genuinely unsupported video host.")
@@ -528,7 +577,7 @@ def main():
             if exe.is_symlink() or not exe.is_file() or not os.access(exe, os.X_OK):
                 parser.error(f"Missing packaged executable: {exe}")
     options.engine = "static" if Path("pkg/cavetto_video.wasm").is_file() else "browser"
-    if options.require_static or options.without_audio_output or options.seek_limits:
+    if options.require_static or options.without_audio_output or options.seek_limits or options.desktop_window:
         if options.expect_unsupported:
             parser.error("Static playback cannot be combined with --expect-unsupported")
         for suffix in (".wasm", ".LICENSE.txt", ".RELINK.txt"):
@@ -541,6 +590,15 @@ def main():
     if options.replace_captions and options.expect_unsupported:
         parser.error("Subtitle replacement needs playback support")
     with tempfile.TemporaryDirectory(prefix="cavetto-web-media-") as temporary:
+        if options.desktop_window:
+            if (options.video or options.seek_limits or options.without_audio_output or options.video_only
+                    or options.reload_playing or options.replace_captions or options.without_frame_callback):
+                parser.error("--desktop-window uses its own fixture and playback scenario")
+            clip = Path(temporary) / "colors.mp4"
+            make_clip(clip)
+            # Rune reserves a top inset within the canvas for the preview toolbar.
+            run_canvas(options, desktop_window, clip.read_bytes(), viewport=(960, 720))
+            return
         if options.seek_limits:
             if options.video or options.replace_captions or options.without_audio_output or options.without_frame_callback:
                 parser.error("--seek-limits generates its own inputs and requires normal browser APIs")

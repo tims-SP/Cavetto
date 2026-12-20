@@ -75,12 +75,12 @@ def browser_context(playwright, options, temp, real_visibility):
             process.wait(timeout=5)
 
 
-def run_canvas(options, driver, *args, real_visibility=False):
+def run_canvas(options, driver, *args, real_visibility=False, viewport=(1152, 1040)):
     if not __debug__:
         raise RuntimeError("Canvas checks require Python assertions")
     options.android_serial = options.ios_udid = None
     options.signed = False
-    options.width, options.height = 1152, 1040
+    options.width, options.height = viewport
     env = dict(os.environ)
     with tempfile.TemporaryDirectory(prefix="cavetto-web-") as temp, sync_playwright() as playwright:
         with browser_context(playwright, options, Path(temp), real_visibility) as context:

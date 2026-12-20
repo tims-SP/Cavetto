@@ -53,6 +53,32 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
       await tick();
       assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
     },
+    checkTransportLayout() {
+      // PaintedVideo::transport accepts a clock or subtitle tick only when
+      // the painted controls precede the changing details in the same panel.
+      const ops: unknown[][] = batches.flatMap(batch => {
+        const decoded: unknown = JSON.parse(batch);
+        assert.ok(Array.isArray(decoded) && decoded.every(Array.isArray));
+        return decoded;
+      });
+      const id = (name: string) => {
+        const node = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === name)?.[1];
+        assert.equal(typeof node, "number", name);
+        return node;
+      };
+      const inserted = ops.filter(op => op[0] === "insert");
+      const parent = (child: unknown) => inserted.find(op => op[2] === child)?.[1];
+      const row = id("video-transport");
+      const details = id("video-details");
+      const owner = parent(row);
+      assert.equal(typeof owner, "number");
+      const children = inserted.filter(op => op[1] === owner).map(op => op[2]);
+      assert.equal(children[children.indexOf(row) + 1], details);
+      assert.equal(parent(id("video-pause")), row);
+      for (const name of ["video-position", "video-caption-text", "video-output"]) {
+        assert.equal(parent(id(name)), details, name);
+      }
+    },
     rendered(value: string) {
       assert.ok(batches.some(batch => batch.includes(value)), "Expected a Scene mutation for " + value);
     },
@@ -266,6 +292,10 @@ async function verifyVideo() {
   const a = { id: "a", name: "a.mp4", title: "A" };
   const b = { id: "b", name: "b.mp4", title: "B" };
   const state = { available, position: 0, playing: false, playback: "local", subtitle_capable: true, subtitle_files: ["a.srt", "b.vtt"] };
+  const active = open("video");
+  await active.load({ ...state, playlist: [a], current: a.id, surface: true, caption: "字幕", playing: true });
+  active.checkTransportLayout();
+  active.clean();
   await video.click("video-play");
   await video.load({ ...state, playlist: [b], current: b.id, opening: true });
   video.rendered("Opening…");

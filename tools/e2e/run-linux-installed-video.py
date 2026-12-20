@@ -9,31 +9,18 @@ from importlib import import_module
 import json
 import os
 from pathlib import Path
-import subprocess
 import tempfile
+import time
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 from audio_probe import capture_audio
 from linux_packages import user_env
 from project_sdk import require, sha256, until
 from project_x11 import desktop
+from video_window import make_clip, surface
 
 installed = import_module("run-linux-desktop")
-
-
-def surface(image, color):
-    """Look for a large, solid 16:9 area, excluding icons and transport controls."""
-    red, green, blue = image.convert("RGB").split()
-    primary, other = (red, blue) if color == "red" else (blue, red)
-    mask = ImageChops.subtract(primary, ImageChops.lighter(green, other)).point(lambda p: 255 if p > 195 else 0)
-    bounds = mask.getbbox()
-    if bounds:
-        x, y, end, edge = bounds
-        width, height = end - x, edge - y
-        if (width >= 150 and abs(width / height - 16 / 9) < 0.05
-                and mask.histogram()[255] > width * height * 0.96):
-            return bounds
 
 
 def exercise(binary, work, out, report):
@@ -42,11 +29,7 @@ def exercise(binary, work, out, report):
         home = Path(env["XDG_DATA_HOME"]) / "cavetto/apps/foundation"
         home.mkdir(parents=True)
         clip = home / "colors.mp4"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-filter_threads", "1",
-                        "-f", "lavfi", "-i", "color=red:s=160x90:r=15",
-                        "-f", "lavfi", "-i", "sine=frequency=440", "-t", "60",
-                        "-vf", "drawbox=color=blue:t=fill:enable='gte(mod(t,4),2)'",
-                        "-threads", "1", "-c:v", "mpeg4", "-c:a", "aac", clip], check=True, timeout=90)
+        make_clip(clip)
         report.update(clip_sha256=sha256(clip), display="Xvfb + xfwm4", input="XTEST",
                       audio_target="ALSA null + FIFO", frames=[])
         with capture_audio(env, work) as audio:
@@ -72,10 +55,33 @@ def exercise(binary, work, out, report):
                 require(red == blue, "video surface moved during playback")
                 until(lambda: audio.snapshot()["nonzero_samples"] >= 4800, "decoded audio", timeout=15)
                 installed.frame(window, out, report, "playing", click="Pause")
-                installed.frame(window, out, report, "paused", click="Play")
+                started = time.monotonic()
+                paused = out / "paused.png"
+
+                def stopped():
+                    window.active()
+                    window.screenshot(paused)
+                    with Image.open(paused) as image:
+                        color = next((c for c in ("red", "blue") if surface(image, c) == red), None)
+                        if color and installed.button(image.convert("RGB"), "Play", session):
+                            return color
+
+                color = until(stopped, "paused picture with Play control", timeout=10)
+                report["frames"].append(dict(image=paused.name, sha256=sha256(paused), bounds=red))
+                report["pause_seconds"] = time.monotonic() - started
+                require(report["pause_seconds"] < 10, "pause was not acknowledged promptly")
                 before = audio.snapshot()["nonzero_samples"]
+                # Observe a full fixture color period, well before the natural end of the clip.
+                start = time.monotonic()
+                until(lambda: time.monotonic() - start >= 2.1, "pause observation", timeout=5)
+                report["paused_samples"] = audio.snapshot()["nonzero_samples"] - before
+                require(report["paused_samples"] == 0, "audio kept playing after pause")
+                installed.frame(window, out, report, "resume", click="Play")
+                with Image.open(out / "resume.png") as image:
+                    require(surface(image, color) == red, "paused movie changed or disappeared")
                 until(lambda: audio.snapshot()["nonzero_samples"] >= before + 4800, "resumed audio", timeout=15)
-                observe("red", "resumed")
+                require(observe("blue" if color == "red" else "red", "resumed") == red,
+                        "resume did not restore the movie")
             report["audio"] = audio.snapshot()
             require(not report["audio"]["invalid_samples"], "invalid PCM")
         require(sha256(clip) == report["clip_sha256"], "playback changed the original video")
