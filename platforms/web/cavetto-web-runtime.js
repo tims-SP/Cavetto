@@ -291,6 +291,7 @@ let inspectorOpen = false;
 let inspectorTab = "tree";
 let inspectorTimer = null;
 let inspectorRequest = null;
+let sourceRequest = null;
 const inspectorNodes = new Map();
 let latestInspectorData = null;
 let selectedNodeId = null;
@@ -649,7 +650,58 @@ function collectNodes(node, revision) {
   for (const child of node.children || []) collectNodes(child, revision);
 }
 
+function clearInspectorSource() {
+  sourceRequest?.abort();
+  sourceRequest = null;
+  const panel = document.getElementById("cavetto-insp-source");
+  if (!panel) return;
+  panel.hidden = true;
+  panel.replaceChildren();
+}
+
+/** Query the mounted owner on selection only. Polling the scene never needs a source query.
+ * @param {number} nodeId
+ * @param {{generationId: string, sceneRevision: number}} snapshot
+ */
+async function showInspectorSource(nodeId, {generationId, sceneRevision}) {
+  const panel = document.getElementById("cavetto-insp-source");
+  if (!panel) return;
+  const request = sourceRequest = new AbortController();
+  panel.textContent = "Locating source…";
+  panel.hidden = false;
+  try {
+    const response = await previewRequest("/bridge/project/inspect-source", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({nodeId, generationId, sceneRevision, pageBootId: latestBrowserReports.pageBootId}),
+      signal: request.signal,
+    });
+    if (!response.ok) throw new Error(`Source HTTP ${response.status}`);
+    const data = await response.json();
+    if (sourceRequest !== request) return;
+    const frame = frameSnapshot();
+    if (generationId !== `gen-${frame.generation}` || sceneRevision !== frame.sceneRevision ||
+        sceneRevision !== latestPaintedRev) {
+      clearInspectorSource();
+      return;
+    }
+    if (data.status !== "resolved") {
+      panel.textContent = data.status === "stale" ? "Scene changed. Select the node again." : "Source unavailable";
+      return;
+    }
+    panel.textContent = `Source · ${data.revision}`;
+    const location = document.createElement("code");
+    location.textContent = `${data.path}:${data.line}`;
+    panel.appendChild(location);
+  } catch (error) {
+    if (sourceRequest === request) panel.textContent = "Source lookup failed. Select the node again.";
+  } finally {
+    if (sourceRequest === request) sourceRequest = null;
+  }
+}
+
 function clearInspector() {
+  clearInspectorSource();
   hoveredNodeId = selectedNodeId = latestInspectorData = null;
   collapsedNodeIds.clear();
   inspectorNodes.clear();
@@ -737,6 +789,7 @@ function renderInspectorTreeNode(node, depth, container) {
 }
 
 function renderInspectorBody() {
+  clearInspectorSource();
   const body = document.getElementById("cavetto-insp-body");
   if (!body) return;
   const focusedId = body.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
@@ -765,6 +818,7 @@ function renderInspectorBody() {
     body.appendChild(treeWrap);
 
     if (selectedNodeId !== null && selectedNodeId !== undefined && inspectorNodes.has(selectedNodeId)) {
+      if (data.projectSource) void showInspectorSource(selectedNodeId, data);
       const sel = inspectorNodes.get(selectedNodeId);
       const card = document.createElement("div");
       card.className = "cavetto-insp-card";
@@ -1190,6 +1244,10 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
+  if (inspectorOpen && latestInspectorData && latestInspectorData.sceneRevision !== latestPaintedRev) {
+    clearInspector();
+    renderInspectorBody();
+  }
   latestFrameAt = performance.now();
   // A media plane needs the same revision and clip as the painted canvas.
   // Run after Rune releases the drawing borrow, before the browser composes.
@@ -1901,6 +1959,11 @@ async function handleBridgeCommand(cmd) {
         sourceUrl: sourceUrl(target), candidate:payload?.candidate, prepareUntilMs:payload?.prepareUntilMs,
       }, 33000);
       committed = true;
+      if (inspectorOpen) {
+        inspectorRequest?.abort();
+        clearInspector();
+        renderInspectorBody();
+      }
       latestBrowserReports.spiderMonkeyProof = reloadRes.proof;
       dirtyBrowserReports = true;
       if (payload?.generation) {

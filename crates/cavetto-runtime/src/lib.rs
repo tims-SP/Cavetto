@@ -4105,12 +4105,16 @@ impl CavettoRuntime {
 
             // ── R5 & DT4/DT5: Deep UI Inspector, Hit-Test, Annotated Capture, Diagnostics, Perf & Flight ──
             "ui.inspect_node" => {
+                let _code_change = self.code_change.lock();
                 let snap = self.host.coherent_observation();
                 let motion_snap = self.host.motion_snapshot().ok();
                 let active_rev = self.update_manager.active_code_revision();
                 let nid = p.get("nodeId").and_then(Value::as_u64);
                 let pid = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str);
-                let res = inspect_node_detail(
+                // The first inspection after a mount must see the same owners as
+                // source.lookup. Keep geometry available even when paused.
+                let ownership = self.sync_source_ownership(&active_rev, &snap);
+                let mut res = inspect_node_detail(
                     &snap.rendered_scene,
                     &snap.bounds,
                     snap.focused_node,
@@ -4121,6 +4125,13 @@ impl CavettoRuntime {
                     pid,
                 )
                 .map_err(|e| ("NOT_FOUND", e, false))?;
+                if let Err((code, _, retryable)) = ownership {
+                    res["source"] = json!({
+                        "status":"unavailable", "reason":code, "retryable":retryable,
+                        "activeCodeRevision":active_rev, "matches":[],
+                    });
+                }
+                res["sceneRevision"] = json!(snap.rendered_scene.revision());
                 Ok((
                     format!("inspected node {}", res["identity"]["nodeId"]),
                     res,
@@ -5720,6 +5731,14 @@ mod tests {
             result["data"]["matches"][0]["components"].clone()
         };
         host.ownership.lock().push_back(owner("Initial", 2));
+        assert_eq!(call("debug.pause", json!({}))["ok"], true);
+        let paused = call("ui.inspect_node", json!({"publicId":"save-btn"}));
+        assert_eq!(paused["data"]["identity"]["nodeId"], 2);
+        assert!(paused["data"]["boxModel"].is_object());
+        assert_eq!(paused["data"]["source"]["reason"], "DEBUG_BUSY");
+        assert_eq!(call("debug.detach", json!({}))["data"]["detached"], true);
+        let first = call("ui.inspect_node", json!({"publicId":"save-btn"}));
+        assert_eq!(first["data"]["source"]["matches"][0]["components"][0]["component_name"], "Initial");
         assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
         assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
         let before = host.snapshot_scene();

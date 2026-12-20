@@ -337,6 +337,21 @@
     border-bottom-color: #E0E0E4;
     background: rgba(225, 225, 230, 0.08);
   }
+  #cavetto-insp-source {
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(173, 174, 181, 0.2);
+    color: #ADAEB5;
+    font: 11px/1.5 ui-monospace, SFMono-Regular, monospace;
+    overflow-wrap: anywhere;
+    overflow: auto;
+    max-height: 25%;
+    user-select: text;
+  }
+  #cavetto-insp-source code {
+    display: block;
+    font-size: 12px;
+    color: #FAFAFA;
+  }
   #cavetto-insp-body {
     flex: 1;
     overflow: auto;
@@ -443,6 +458,7 @@
     <button class="cavetto-insp-tab" data-tab="trace" aria-controls="cavetto-insp-body" aria-pressed="false" type="button">Trace &amp; Diags</button>
     <button class="cavetto-insp-tab" data-tab="state" aria-controls="cavetto-insp-body" aria-pressed="false" type="button">State &amp; Debug</button>
   </div>
+  <div id="cavetto-insp-source" role="status" hidden></div>
   <div id="cavetto-insp-body"></div>
 </aside>
 

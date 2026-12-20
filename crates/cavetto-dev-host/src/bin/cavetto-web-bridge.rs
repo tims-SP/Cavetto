@@ -3,6 +3,8 @@
 
 #[path = "cavetto-web-bridge/feed.rs"]
 mod feed;
+#[path = "cavetto-web-bridge/inspect_source.rs"]
+mod inspect_source;
 #[path = "cavetto-web-bridge/project.rs"]
 mod project;
 #[path = "cavetto-web-bridge/scroll.rs"]
@@ -1539,7 +1541,11 @@ async fn handle_web_conn(
     if method == "POST" && path_only.starts_with("/bridge/project/") {
         let route = path_only.to_owned();
         let result = tokio::task::spawn_blocking(move || {
-            access.project.as_ref().ok_or("no active SDK project")?.request(&rt_core, &route, &body)
+            let project = access.project.as_ref().ok_or("no active SDK project")?;
+            if route == inspect_source::ROUTE {
+                return inspect_source::resolve(&rt_core, project, &shared.0, &body);
+            }
+            project.request(&rt_core, &route, &body)
         }).await;
         match result {
             Ok(Ok(data)) => send_response(&mut stream, "200 OK", "application/json", data.to_string().as_bytes(), coop_coep, "Cache-Control: no-store\r\n").await,
@@ -1685,6 +1691,7 @@ async fn handle_web_conn(
         let payload = serde_json::to_vec(&json!({
             "ok": true,
             "readOnly": true,
+            "projectSource": access.project.is_some(),
             "engine": WORKER_ENGINE,
             "crossOriginIsolated": cross_origin_isolated,
             "telemetryCount": telemetry_count,

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import time
 
-from dev_credentials import control_env
+from dev_credentials import control_env, session_token
 
 
 def until(check, label, timeout=90):
@@ -234,7 +234,7 @@ def project_artifact(project, profile, app_id="org.example.notes", *, guide=Fals
                 bundle_sha256=fingerprint, revision=manifest["code_revision"])
 
 
-def run_guide(description, control, exercise):
+def run_guide(description, control, exercise, *, observer=False):
     """Compile one published SDK example and use its controls on both real hosts."""
     import argparse
     from importlib import import_module
@@ -266,6 +266,8 @@ def run_guide(description, control, exercise):
         original_env = native.env
         with desktop(temp, native.env) as env:
             native.env = env
+            if observer:
+                native.env["CAVETTO_DEV_OBSERVER_TOKEN"] = session_token()
             with native.start("native", 1, False, controls=(control,)):
                 exercise(native, native.click, native.window.key, native.window.screenshot)
         native.env = original_env
@@ -276,6 +278,8 @@ def run_guide(description, control, exercise):
             browser = pw.chromium.launch(executable_path=args.executable)
             try:
                 web = import_module("run-web-project").Project(args, temp, browser, existing=native)
+                if observer:
+                    web.env["CAVETTO_DEV_OBSERVER_TOKEN"] = session_token()
                 with web.start(False, control=control):
                     exercise(web, web.pointer, web.page.keyboard.press,
                              lambda path: web.page.screenshot(path=path))

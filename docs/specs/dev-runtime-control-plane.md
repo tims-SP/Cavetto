@@ -86,6 +86,10 @@ ready=.cavetto/web-runtime-ready.json
 
 SDK 工程使用当前构建清单的源映射。查询源码可直接使用 `source --id save-note`。手动加载时先 `acquire`，再使用 `source --load-map ./dist/app.debug.js.map`。CLI 本地读取普通文件，远端的 `debug.sourcemap.load` 仅接受 `mapJson` 文本，需要 Controller 租约。若目标已绑定构建摘要，必须匹配当前映射。解析失败保留原映射，显式无映射的区间不指向相邻源码。单个映射上限 16 MiB，传输还受整个 RPC 请求 16 MiB 上限约束。
 
+Agent 可以直接调用 MCP `ui.inspect_node`，例如传入 `{"publicId":"save-note"}`。CLI 对应 `inspect-node --id save-note`。两者在第一次检查时就读取当前组件归属。核对 `sceneRevision`、`source.activeCodeRevision` 和 `source.status` 后，读取 `source.matches[].projectSource`。其中 `path` 是 SDK 工程内的相对路径，`line` 从 1 开始，`ownerIndex` 是同一条结果内 `components` 的数组下标，从 0 开始。运行时从近到远查找 `src/` 下的 JS、JSX、TS 或 TSX 调用位置。没有合适的映射时该字段为 null。调试暂停且没有当前归属时仍可检查布局，此时 `source.reason` 为 `DEBUG_BUSY`。源码位置只用于导航，读取文件仍需独立授权。
+
+`source.lookup` 和 CLI 的 `source` 在按节点查找时返回相同的 `matches`。用 `sourceFile` 和 `line` 反查，确认当前挂载的节点。重新打开弹窗后应重新查询节点，再通过有控制权的会话执行 `host.input` 并读回业务状态。只读观察者可检查位置和命中候选。Web Preview 的 SDK 工程也可在 Inspector 的 Tree 里选择控件，核对同一构建的路径与行号。可用[双端源码定位测试](../../tools/e2e/run-project-sources.py)复验。
+
 调试组合控件时，`source --id zoom` 的 `components` 先列出直接创建控件的组件，再按距离列出父组件。可从中找到应用里调用 Slider 的 JSX。反向查询 `source --file src/main.tsx --line 24` 时，请把行号换成该 JSX 所在行。`instances` 只列出命中的组件，`sceneNodes` 还包括子组件创建的节点。两种查询都只关联当前应用仍挂载的节点。父链去重，最多追踪 128 层，遇到重复实例标识不猜测归属。版本过期时返回 `stale`，不把旧组件关联到新节点。详见[源码映射实现](../../crates/cavetto-runtime/src/sourcemap.rs)。
 
 动态弹窗和列表可能在同一份源码中卸载并重新创建控件。首次查询已加载映射的 Scene 时，运行时按需读取应用当前的组件归属。后续查询仅复用同一份不可变 Scene 的结果。空的组件列表会替换旧内容。手动通过 `debug.sourcemap.load` 提供 `ownership` 时，以该表为准，直到重新加载映射或应用。切换过程中若视图尚未追上应用状态，或读取时应用又改变了界面，查询返回 `STALE_SCENE`，可等待目标绘制完成后重试。若暂停的目标尚未缓存当前组件表，先恢复执行再查。

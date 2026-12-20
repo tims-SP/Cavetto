@@ -93,10 +93,10 @@ class Project(NotesProject):
             require(key.lower() not in raw.lower(), "secret exposed in descriptor")
         rejected = {}
         for name in ("bridge/source", "bridge/poll", "bridge/preview-inspector", "bridge/project/storage",
-                     "bridge/project/picker", "bridge/feed/parse", "bridge/reload",
+                     "bridge/project/picker", "bridge/project/inspect-source", "bridge/feed/parse", "bridge/reload",
                      "bridge/queue-cmd", "cavetto.json", "dist/app.debug.js"):
             post = name in ("bridge/project/storage", "bridge/project/picker", "bridge/feed/parse",
-                            "bridge/reload", "bridge/queue-cmd")
+                            "bridge/project/inspect-source", "bridge/reload", "bridge/queue-cmd")
             request = Request(self.url + name, data=b"{}" if post else None,
                               headers={"Content-Type": "application/json"})
             try:
@@ -201,14 +201,45 @@ class Project(NotesProject):
             return item and item.get("value") == text
         until(matches, "complete text accepted by the application", timeout=25)
 
-    def next_generation(self, previous, *, control="save-note"):
+    def next_generation(self, previous, *, control="save-note", inspect_reload=False):
         until(lambda: self.state()["generation"] == previous + 1, "a single generation change")
         self.node(control)
+        if inspect_reload:
+            toggle = self.page.locator("#cavetto-hud-inspector-btn")
+            require(toggle.get_attribute("aria-expanded") == "true", "drawer closed before hot reload")
+            revision = json.loads(Path(str(self.bundle) + ".manifest.json").read_text())["code_revision"]
+            detail = self.control("inspect-node", "--id", control)
+            require(detail["source"]["activeCodeRevision"] == revision, "inspector retained the old build")
+            self.check_inspector_source(revision)
         self.check_map(control)
         self.check_worker(replaced=True)
         state = self.state()
         require(state["generation"] == previous + 1, "generation changed while inspecting reload")
         self.record("reloaded", worker_replaced=True, **self.engine_observation(state))
+
+    def check_inspector_source(self, revision, *, keep_open=False):
+        """Check the selected application location against the current JSX declaration."""
+        toggle = self.page.locator("#cavetto-hud-inspector-btn")
+        panel = self.page.locator("#cavetto-insp-source")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        require(panel.is_hidden() and not panel.text_content(), "stale inspector source")
+        row = self.page.locator(".cavetto-tree-row").filter(has_text="#save-note")
+        row.click(timeout=8000)
+        self.page.locator("#cavetto-bounds-overlay.selected").wait_for(timeout=5000)
+        lines = [i for i, line in enumerate(self.source.read_text().splitlines(), 1) if 'id="save-note"' in line]
+        require(len(lines) == 1, "ambiguous save button declaration")
+        code = panel.locator("code")
+        code.wait_for(timeout=8000)
+        require(code.inner_text() == f"src/main.tsx:{lines[0]}" and revision in panel.inner_text(),
+                "wrong project, line or active revision in inspector")
+        capture = self.output / f"inspect-{revision}.png"
+        self.page.screenshot(path=capture)
+        self.record("inspector-source", id="save-note", revision=revision, line=lines[0],
+                    screenshot_sha256=sha256(capture))
+        if not keep_open:
+            toggle.click()
+            require(panel.is_hidden() and not panel.text_content(), "source persisted after closing inspector")
 
     def check_watch_feedback(self, stage=None):
         """Verify the visible HUD independently from terminal and Worker diagnostics."""
@@ -427,6 +458,7 @@ class Project(NotesProject):
             debug = project_artifact(self, "debug")
             require(all(release[key] == debug[key] for key in ("source_sha256", "config_sha256")),
                     "debug and release came from different application sources")
+            self.check_inspector_source(debug["revision"])
             require(self.check_map() == debug["revision"] == "rev-" + debug["bundle_sha256"][:12],
                     "different debug bundle in the running application")
             self.record("same-source", source_sha256=debug["source_sha256"], config_sha256=debug["config_sha256"],
