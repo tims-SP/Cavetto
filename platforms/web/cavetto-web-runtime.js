@@ -1703,12 +1703,23 @@ async function handleBridgeCommand(cmd) {
             dispatchKeyName("Escape");
           }
         } else if (action === "scroll") {
-          const [dx, dy] = Array.isArray(payload?.scrollDelta) ? payload.scrollDelta : [0, -40];
+          if (payload.scrollDelta != null && payload.value != null) {
+            throw Error("INVALID_ARGUMENT: provide one scroll delta");
+          }
+          const amount = payload.scrollDelta ?? payload.value ?? [0, -40];
+          const delta = typeof amount === "number" ? [0, amount] : amount;
+          if (!Array.isArray(delta) || delta.length !== 2 || !delta.every(Number.isFinite)
+              || delta.every(value => value === 0)) {
+            throw Error("INVALID_ARGUMENT: expected a nonzero finite scroll delta");
+          }
+          // rune-window sends the wheel delta at the *last pointer position*.
+          // It negates DOM pixel deltas to obtain Rune's direction convention.
+          dispatchPointer("pointermove", "mousemove", 0, 0);
           canvas.dispatchEvent(
             new WheelEvent("wheel", {
               ...evInitBase,
-              deltaX: Number(dx),
-              deltaY: Number(dy),
+              deltaX: -delta[0],
+              deltaY: -delta[1],
               deltaMode: 0,
             })
           );
