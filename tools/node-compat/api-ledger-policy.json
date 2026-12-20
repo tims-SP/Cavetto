@@ -727,7 +727,8 @@
         "tools/node-compat/event-target-limits.ts",
         "tools/node-compat/message-events.ts",
         "tools/node-compat/abort.ts",
-        "tools/node-compat/thread-services.ts"
+        "tools/node-compat/thread-services.ts",
+        "tools/node-compat/listener-limit.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -740,7 +741,8 @@
         "tools/node-compat/events-once-interop.mts",
         "tools/node-compat/event-limits-interop.mts",
         "tools/node-compat/custom-event-interop.mts",
-        "tools/node-compat/event-registration-interop.mts"
+        "tools/node-compat/event-registration-interop.mts",
+        "tools/node-compat/event-warning-interop.mts"
       ],
       "tested_surfaces": [
         "listenerCount 按函数身份统计重复、一次性和符号监听器",
@@ -750,7 +752,8 @@
         "带 captureRejections 的构造与 domain 错误转发",
         "异步事件监听器拒绝转为 error 事件",
         "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查",
-        "原生 CustomEvent 的 detail、构造错误与分发，EventTarget 的注册、重复、捕获、移除、取消及接收者校验"
+        "原生 CustomEvent 的 detail、构造错误与分发，EventTarget 的注册、重复、捕获、移除、取消及接收者校验",
+        "EventEmitter、EventTarget 和 AbortSignal 的超限警告，覆盖异步通知、对象身份、去重、重置、符号事件及移除顺序"
       ],
       "note": ""
     },
