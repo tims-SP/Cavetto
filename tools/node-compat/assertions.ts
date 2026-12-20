@@ -1,4 +1,6 @@
 // Spec: docs/specs/node-compat.md
+import {inspect} from "node:util";
+import {installMatchValidation} from "./assert-match.ts";
 import {installStrictMessages} from "./assert-messages.ts";
 import {installErrorAssertions} from "./assert-error.ts";
 import {installAsyncAssertions} from "./assert-promises.ts";
@@ -158,7 +160,7 @@ export function installAssertions(strictEqual: Compare) {
   function Assert(this: object, config?: {strict?: boolean; diff?: string; skipPrototype?: boolean}) {
     if (!new.target) throw Object.assign(new TypeError("Use new Assert()"), {code:"ERR_CONSTRUCT_CALL_REQUIRED"});
     const {diff = "simple", strict = true, skipPrototype = false} = config ?? {};
-    if (diff !== "simple" && diff !== "full") throw Object.assign(new TypeError("Invalid diff"), {code:"ERR_INVALID_ARG_VALUE"});
+    if (diff !== "simple" && diff !== "full") throw Object.assign(new TypeError("The property 'options.diff' must be one of: 'simple', 'full'. Received "+inspect(diff)), {code:"ERR_INVALID_ARG_VALUE"});
     options.set(this,{diff,skipPrototype});
     Object.assign(this,{AssertionError: assert.AssertionError});
     if (strict) for (const [alias,key] of Object.entries({equal:"strictEqual",notEqual:"notStrictEqual",deepEqual:"deepStrictEqual",notDeepEqual:"notDeepStrictEqual"}))
@@ -166,6 +168,7 @@ export function installAssertions(strictEqual: Compare) {
   }
   for (const api of [assert,assert.strict]) Object.assign(api,{Assert,CallTracker,partialDeepStrictEqual});
   installStrictMessages();
+  installMatchValidation();
   for (const [key,method] of Object.entries(assert)) {
     if (["strict","Assert","AssertionError","CallTracker"].includes(key) || typeof method !== "function") continue;
     Object.defineProperty(Assert.prototype,key,{writable:true,configurable:true,value:function(this: object,...args:unknown[]) {
