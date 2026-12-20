@@ -215,6 +215,7 @@ class ClientRequest extends OutgoingMessage {
   }
  }
  #connection;
+ #connectedState;
  get path(){return this._path}
  set path(value){this._path=value}
  clearTimeout(cb){return this.setTimeout(0,cb)}
@@ -244,20 +245,24 @@ class ClientRequest extends OutgoingMessage {
   const socket=this.socket;
   if(!socket||socket.destroyed)return cb(error('ECONNRESET','socket closed'));
   socket.write(chunk.length.toString(16)+'\r\n');
-  for(let offset=0;offset<chunk.length;offset+=65536)socket.write(chunk.subarray(offset,offset+65536));
+  // net.Socket sends one bounded native slice at a time and retains the
+  // original view until completion. Do not copy or queue every slice here.
+  socket.write(chunk);
   socket.write('\r\n',cb);
  }
  _write(chunk,encoding,cb){
    if(!chunk.length)return cb();
    if(this.#dispatch&&!this.#chunked)return cb(error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch'));
    this.length+=chunk.length;
-   if(this.length>MAX_BODY)return cb(error('EFBIG','request body limit'));
-   if(!this.hasHeader('content-length')&&(!['GET','HEAD','DELETE','OPTIONS','TRACE','CONNECT'].includes(this.method)||this.hasHeader('transfer-encoding'))){
+   // An actual streamed body needs framing even on a method that normally
+   // has no payload. With no body, GET still sends neither TE nor length.
+   if(!this.hasHeader('content-length')){
      this.#chunked=true;
      this.#dispatch??=this.start();
      this.#dispatch.then(()=>this.#sendChunk(chunk,cb),cb);
      return;
    }
+   if(this.length>MAX_BODY)return cb(error('EFBIG','buffered request body limit'));
    this.chunks.push(Buffer.from(chunk));
    // A request with a fixed length is complete on the wire before end().
    // Keep the writable side open for a later empty end(), but never resend.
@@ -326,11 +331,13 @@ class ClientRequest extends OutgoingMessage {
    socket.once('error',earlyError);
    socket.once('close',earlyClose);
    if(!pooled)await Promise.resolve();
+   this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose};
    if(!this.destroyed)this.emit('socket',socket);
-   return {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose};
+   return this.#connectedState;
  }
  async start(){
-   const state=await this.#connection;
+   const state=this.#connectedState??await this.#connection;
+   this.#connectedState=undefined;
    if(!state||this.destroyed)return;
    const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose}=state;
    socket.removeListener('error',earlyError);
@@ -379,6 +386,7 @@ class ClientRequest extends OutgoingMessage {
       res.once('end',()=>{
         if(!done||!parser)return;
         const reusable=pooled&&info.shouldKeepAlive&&this.writableFinished&&!socket.destroyed&&
+          !socket.writableLength&&!socket.writableNeedDrain&&
           String(this.getHeader('connection')).toLowerCase()!=='close'&&parser.state==='RESPONSE_LINE'&&!parser.line;
         cleanup();
         this.destroyed=true;

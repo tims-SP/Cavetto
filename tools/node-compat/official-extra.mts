@@ -16,6 +16,7 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "report-config", "http-agent-reuse-drained-socket-only",
   "http-agent-abort-controller", "http-agent-close", "http-agent-destroyed-socket",
   "http-agent-error-on-idle", "http-agent-false",
   "http-agent-getname", "http-agent-keep-alive-timeout-buffer",
@@ -179,14 +180,21 @@ let failures = 0;
 try {
   for (const test of cases) {
     if (!/^[a-z0-9_-]+$/i.test(test)) throw Error("Invalid case");
-    const folder = resolve(checkout,"test",test.startsWith("wasi-") ? "wasi" : "parallel");
+    const folder = resolve(checkout,"test",test.startsWith("wasi-") ? "wasi" : test.startsWith("report-") ? "report" : "parallel");
     const esm = !existsSync(join(folder,"test-"+test+".js"));
     const name = "test-"+test+(esm ? ".mjs" : ".js");
     const source = join(folder,name);
     const text = readFileSync(source,"utf8");
     const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
-    // These two reference flags do not enable any engine API in the bundle.
-    if (flags.some(flag=>!["--no-warnings","--expose-internals"].includes(flag))) throw Error("Unsupported flags: "+name);
+    // The embedded application has no Node CLI. Translate diagnostic
+    // startup flags to their public setters before running the test body.
+    const reports = new Map([
+      ["--report-on-fatalerror","reportOnFatalError"],["--report-on-signal","reportOnSignal"],
+      ["--report-uncaught-exception","reportOnUncaughtException"],["--report-compact","compact"],
+      ["--report-exclude-env","excludeEnv"],["--report-exclude-network","excludeNetwork"],
+    ]);
+    const reportSettings = flags.flatMap(flag=>reports.has(flag)?[reports.get(flag)!]:[]);
+    if (flags.some(flag=>!reports.has(flag)&&!["--no-warnings","--expose-internals"].includes(flag))) throw Error("Unsupported flags: "+name);
     // Pipes themselves add a PipeWrap to getActiveResourcesInfo. Redirect
     // output to a regular file so that the reference sees no extra handles.
     const log = join(dir,name+".log");
@@ -233,6 +241,7 @@ try {
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))});
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/official-fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
+        for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
         ${entry}
         h.bodyDone();
       } catch(e) {h.fail(e)}`;

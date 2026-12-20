@@ -1,12 +1,13 @@
 //! Fixed loopback peers use OS-connected sockets. In instance-local mode
 //! each send and receive is checked against the owning NodeIo registry.
 use super::{
-    cancelled, Command, Event, NodeIo, Resource, Socket, SocketLease, MAX_QUEUE, UDP_CAPABILITY,
+    cancelled, Command, Event, NodeIo, Payload, Resource, Socket, SocketLease, MAX_QUEUE, UDP_CAPABILITY,
 };
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     net::SocketAddr,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 use tokio::{
     net::UdpSocket,
@@ -14,6 +15,46 @@ use tokio::{
 };
 
 pub(super) const MAX_PAYLOAD: usize = 65_507;
+
+// The OS can deliver a loopback packet after its sender has completed
+// send() and closed. A per-destination record ties the packet to the exact
+// bytes accepted from this generation, even if the source port is reused.
+pub(super) struct LocalPeer {
+    pub(super) socket: Arc<UdpSocket>,
+    pending: Mutex<VecDeque<(SocketAddr, Payload)>>,
+}
+
+impl LocalPeer {
+    async fn send(&self, source: &UdpSocket, payload: Payload) -> std::io::Result<usize> {
+        let from = source.local_addr()?;
+        let to = self.socket.local_addr()?;
+        loop {
+            source.writable().await?;
+            // Publish the record atomically with a nonblocking send. Never
+            // hold the lock across await or allocate another payload copy.
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            match source.try_send_to(&payload.data, to) {
+                Ok(n) => {
+                    // Bound undelivered datagrams, including empty ones.
+                    // Payload retains the existing aggregate byte charge.
+                    if pending.len() == MAX_QUEUE {
+                        pending.pop_front();
+                    }
+                    pending.push_back((from, payload));
+                    return Ok(n);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    pub(super) fn take(&self, from: SocketAddr, data: &[u8]) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let at = pending.iter().position(|(addr, bytes)| *addr == from && bytes.data == data);
+        at.and_then(|index| pending.remove(index)).is_some()
+    }
+}
 
 pub(crate) fn scope(local: SocketAddr, peer: SocketAddr) -> String {
     format!("{local}>{peer}")
@@ -30,7 +71,7 @@ impl NodeIo {
         let socket = if self.udp_id == Some(id) {
             self.fixed_udp.upgrade()
         } else {
-            self.local_udp.get(&id).cloned()
+            self.local_udp.get(&id).map(|peer| peer.socket.clone())
         }.ok_or("EBADF: expected a bound datagram socket")?;
         let sock = socket2::SockRef::from(socket.as_ref());
         let ipv6 = socket.local_addr().map_err(|_| "EBADF: socket address")?.is_ipv6();
@@ -65,7 +106,7 @@ impl NodeIo {
         use std::io::{Error, ErrorKind};
         let denied = || Error::from(ErrorKind::PermissionDenied);
         if local.port() != 0 && self.local_udp.iter().any(|(id, socket)| {
-            self.valid(*id).is_some() && socket.local_addr().ok() == Some(local)
+            self.valid(*id).is_some() && socket.socket.local_addr().ok() == Some(local)
         }) {
             return Err(ErrorKind::AddrInUse.into());
         }
@@ -108,7 +149,7 @@ impl NodeIo {
         let id = self.next;
         self.next += 1;
         let resource = Resource {
-            _lease: lease,
+            lease: Some(lease),
             id,
             handle: handle.clone(),
             generation: self.ctx.generation_id.clone(),
@@ -139,7 +180,10 @@ impl NodeIo {
             },
         );
         if local_only {
-            self.local_udp.insert(id, socket.clone());
+            self.local_udp.insert(id, Arc::new(LocalPeer {
+                socket: socket.clone(),
+                pending: Mutex::new(VecDeque::new()),
+            }));
         } else {
             self.udp_id = Some(id);
             self.fixed_udp = Arc::downgrade(&socket);
@@ -167,8 +211,7 @@ async fn drive(
                 command = commands.recv() => match command {
                     Some(Command::Resume) => reading = true,
                     Some(Command::Datagram(cb, bytes, peer)) if local_only => {
-                        let dest = peer.local_addr().map_err(|_| "EIO: peer address")?;
-                        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), socket.send_to(&bytes.data, dest))
+                        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), peer.send(&socket, bytes))
                             .await.map_err(|_| "ETIMEDOUT: datagram send")?
                             .map_err(|_| "EIO: datagram send")?;
                         resource.metrics.written.fetch_add(sent as u64, Ordering::Relaxed);
@@ -205,5 +248,35 @@ async fn drive(
     };
     if let Err(error) = result {
         resource.error = error.into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node_io::Metrics;
+
+    #[test]
+    fn delivery_survives_sender_close_and_is_consumed_once() -> std::io::Result<()> {
+        tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+            let peer = LocalPeer {
+                socket: Arc::new(UdpSocket::bind("127.0.0.1:0").await?),
+                pending: Mutex::new(VecDeque::new()),
+            };
+            let sender = UdpSocket::bind("127.0.0.1:0").await?;
+            let from = sender.local_addr()?;
+            let metrics = Arc::new(Metrics::default());
+            let data = b"packet".to_vec();
+            metrics.queued.store(data.len(), Ordering::Release);
+            let sent = peer.send(&sender, Payload { data, metrics: metrics.clone() }).await?;
+            drop(sender);
+            assert_eq!(sent, 6);
+            assert!(!peer.take(peer.socket.local_addr()?, b"packet"));
+            assert!(!peer.take(from, b"other"));
+            assert!(peer.take(from, b"packet"));
+            assert!(!peer.take(from, b"packet"));
+            assert_eq!(metrics.queued.load(Ordering::Acquire), 0);
+            Ok(())
+        })
     }
 }

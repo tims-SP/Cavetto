@@ -23,6 +23,7 @@ node tools/node-compat/events-interop.mts "$exe" > events-interop.json
 node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
 node tools/node-compat/module-interop.mts "$exe" > module-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
+node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
 node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
@@ -45,7 +46,11 @@ The native SQLite session bindings need libclang and Clang headers at build time
 
 The HTTP interoperability probe sends two POST requests over one loopback connection. It compares socket reuse, interim status 102, and declared request and response trailers with stock Node. Hyper requires TE and Trailer negotiation for outgoing trailers. HTTP/1.1 agents queue per origin and support FIFO and LIFO scheduling. Proxy connections bypass the pool. On complete HTTP/1 response heads, the native writer restores the spelling of application field names across partial writes. Hyper still controls field order. Trailer negotiation and raw trailer casing differ. The native HTTP/1.1 server allows up to 100 ms for outstanding replies to drain after peer EOF. A Duplex passed to the server through the connection event accepts one ordinary request with a 1 MiB body limit. It does not handle protocol upgrades or pipelining. The HTTPS IncomingMessage test grants only the pinned agent1 identity and ca1 trust anchor to the loopback host.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 339-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+The diagnostic report probe checks configuration, errors, environment and network exclusions, CPU and memory fields, and JSON writes in private storage. The Linux runtime uses its existing Rust metrics. Its handle list describes application sockets and timers. V8 heap statistics, native stacks and shared library lists are unavailable. Signal handling is local to the application. Fatal error configuration does not install a host crash handler. The report configuration fixture maps startup flags to public setters before running the unmodified test.
+
+For uploads without an explicit length, the client streams chunked bodies over bounded native socket writes. A connection with pending writes is ineligible for reuse even if the peer has sent a complete response.
+
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 341-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
 
@@ -65,11 +70,11 @@ The histogram comparison checks byte-for-byte CBOR exports and cross-runtime imp
 
 The standalone Linux runner uses a dedicated thread and enables `NodeConfig.allow_thread_priority` for the OS tests. Keep it disabled for shared runtime threads, since a priority change persists beyond the realm. The active TCP handle case uses an ephemeral loopback listener. Reference stdout and stderr go to a regular file to avoid a test-runner pipe changing the active handles.
 
-The suite includes original REPL, WASI validation and resource timing tests. Include `test/wasi` in the upstream sparse checkout. The separate `repl-custom-eval` probe passed on SpiderMonkey but timed out on the reference runtime.
+The suite includes original REPL, WASI validation and resource timing tests. Include `test/report` and `test/wasi` in the upstream sparse checkout. The separate `repl-custom-eval` probe passed on SpiderMonkey but timed out on the reference runtime.
 
 The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 339-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 341-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Linux hosts implementing the child entry protocol can also grant asynchronous spawn and child_process.fork of one exact application bundle and argument list. The child receives its own file root. Output is delivered on completion. IPC and cluster.fork remain unavailable. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 
@@ -125,7 +130,7 @@ Six-target CI runs desktop native tests, targets Android/iOS simulators with the
 
 The standalone official driver checks referenced timers and queued work before finishing a script. An unreferenced timer does not keep it alive. The instance runs exit assertions and releases remaining file descriptors before the driver samples resource counts. Embedded applications remain under host lifecycle control. A failing or unfinished top-level `node:test` case fails the script.
 
-A host may authorize a fixed loopback UDP peer or set both endpoints to the same loopback address with port zero for sockets within one instance. When both endpoints are 127.0.0.1:0 and dual_stack_loopback is enabled, the instance can also use [::1]:0. The two address families have separate destinations even if a port number is reused. A wildcard UDP bind remains scoped to the instance’s loopback interface. The socket options for broadcast and multicast do not grant new destinations. DNS wire queries use the granted datagram transport. Setting a resolver address grants no additional access. The resolver has no TCP fallback or implicit system server.
+A host may authorize a fixed loopback UDP peer or set both endpoints to the same loopback address with port zero for sockets within one instance. When both endpoints are 127.0.0.1:0 and dual_stack_loopback is enabled, the instance can also use [::1]:0. The two address families have separate destinations even if a port number is reused. A wildcard UDP bind remains scoped to the instance’s loopback interface. Each instance-local receiver retains up to 32 pending sends against the existing byte budget. It matches the source address and payload once per datagram, even if the sender has closed. The oldest record expires when the queue fills. The socket options for broadcast and multicast do not grant new destinations. DNS wire queries use the granted datagram transport. Setting a resolver address grants no additional access. The resolver has no TCP fallback or implicit system server.
 
 ## P0 HTTP, filesystem, DNS and compression
 

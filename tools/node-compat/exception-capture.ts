@@ -2,6 +2,9 @@
 type Capture = (error:unknown)=>void;
 let callback:Capture|null = null;
 let domainOrigin:string|undefined;
+let reporter:Capture|undefined;
+
+export function installReporter(write:Capture) { reporter=write; }
 
 export function hasUncaughtExceptionCaptureCallback() { return callback !== null; }
 function received(value:unknown) {
@@ -43,5 +46,9 @@ export function loadDomain() {
 export function dispatchUncaught(error:unknown) {
   process.emit("uncaughtExceptionMonitor",error as Error,"uncaughtException");
   if (callback) callback(error);
-  else if (!process.emit("uncaughtException",error as Error,"uncaughtException")) throw error;
+  else if (!process.emit("uncaughtException",error as Error,"uncaughtException")) {
+    try { reporter?.(error); }
+    catch { /* Report I/O must never replace the original exception. */ }
+    throw error;
+  }
 }

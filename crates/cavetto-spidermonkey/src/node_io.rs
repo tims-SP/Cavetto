@@ -202,7 +202,7 @@ mod proxy;
 enum Command {
     Http2(Value, tokio::sync::OwnedSemaphorePermit),
     Write(u64, Payload),
-    Datagram(u64, Payload, Arc<tokio::net::UdpSocket>),
+    Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
     Upgrade(String),
     End,
@@ -278,7 +278,7 @@ impl Emitter {
     }
 }
 struct Resource {
-    _lease: Arc<SocketLease>,
+    lease: Option<Arc<SocketLease>>,
     id: u64,
     handle: String,
     generation: String,
@@ -291,6 +291,9 @@ impl Drop for Resource {
     fn drop(&mut self) {
         self.permissions
             .release_generation_handle(&self.handle, &self.generation);
+        // A close callback can immediately inspect the budget or open a
+        // replacement. Release this actor's lease before waking the host.
+        drop(self.lease.take());
         self.emitter
             .send(Event::Closed(self.id, std::mem::take(&mut self.error)));
     }
@@ -333,7 +336,7 @@ impl Acceptor {
         };
         let (tx, mut commands) = mpsc::channel(MAX_QUEUE);
         let mut resource = Resource {
-            _lease: lease,
+            lease: Some(lease),
             id,
             handle: handle.clone(),
             generation: self.generation,
@@ -663,7 +666,7 @@ pub struct NodeIo {
     sockets: HashMap<u64, Socket>,
     udp_id: Option<u64>,
     fixed_udp: std::sync::Weak<tokio::net::UdpSocket>,
-    local_udp: HashMap<u64, Arc<tokio::net::UdpSocket>>,
+    local_udp: HashMap<u64, Arc<datagram::LocalPeer>>,
     #[cfg(target_os = "linux")]
     children: HashMap<u64, process::Running>,
     timers: HashMap<u64, Timer>,
@@ -900,7 +903,7 @@ impl NodeIo {
         self.next += 1;
         let (tx, commands) = mpsc::channel(MAX_QUEUE);
         let resource = Resource {
-            _lease: lease,
+            lease: Some(lease),
             id,
             handle: handle.clone(),
             generation: self.ctx.generation_id.clone(),
@@ -999,7 +1002,7 @@ impl NodeIo {
             .map_err(|error| error.to_string())?;
         let (tx, commands) = mpsc::channel(MAX_QUEUE);
         let resource = Resource {
-            _lease: lease,
+            lease: Some(lease),
             id,
             handle: handle.clone(),
             generation: self.ctx.generation_id.clone(),
@@ -1030,11 +1033,11 @@ impl NodeIo {
         let peer = match (self.local_udp.contains_key(&id), port) {
             (true, Some(port)) => {
                 // Equal ephemeral ports can exist in both address families.
-                let Some(source) = self.local_udp.get(&id).and_then(|s| s.local_addr().ok()) else {
+                let Some(source) = self.local_udp.get(&id).and_then(|s| s.socket.local_addr().ok()) else {
                     return false;
                 };
                 let Some((_, socket)) = self.local_udp.iter().find(|(other, socket)| {
-                    socket.local_addr().is_ok_and(|a| a.port() == port && a.ip() == source.ip())
+                    socket.socket.local_addr().is_ok_and(|a| a.port() == port && a.ip() == source.ip())
                         && self.valid(**other).is_some()
                 }) else { return false };
                 Some(socket.clone())
@@ -1199,10 +1202,10 @@ impl NodeIo {
                 }
                 Event::Packet(id, bytes, source) => {
                     if self.valid(id).is_none() { continue; }
-                    self.sockets.get_mut(&id).unwrap().read_credit = false;
-                    if self.local_udp.iter().any(|(other, s)| {
-                        s.local_addr().ok() == Some(source) && self.valid(*other).is_some()
-                    }) {
+                    if let Some(receiver) = self.sockets.get_mut(&id) {
+                        receiver.read_credit = false;
+                    }
+                    if self.local_udp.get(&id).is_some_and(|peer| peer.take(source, &bytes)) {
                         let n = bytes.len();
                         self.read_data.insert(id, bytes);
                         out.push(json!(["packet", id, [n, source.port()]]));

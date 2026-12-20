@@ -71,11 +71,17 @@ struct Events {
 }
 impl Events {
     fn send(&self, e: Event) -> Result<(), Event> {
-        if let Err(e) = self.tx.try_send(e) {
-            self.metrics.event_overflow.store(true, Ordering::Release);
-            self.overflow.send_replace(true);
-            self.wake.notify();
-            return Err(e.into_inner());
+        match self.tx.try_send(e) {
+            Ok(()) => {}
+            // Listener and request guards can outlive the application when
+            // process.exit() drops its receiver. No live queue is full then.
+            Err(mpsc::error::TrySendError::Closed(event)) => return Err(event),
+            Err(mpsc::error::TrySendError::Full(event)) => {
+                self.metrics.event_overflow.store(true, Ordering::Release);
+                self.overflow.send_replace(true);
+                self.wake.notify();
+                return Err(event);
+            }
         }
         self.metrics.events.fetch_add(1, Ordering::Relaxed);
         self.wake.notify();
@@ -1472,6 +1478,36 @@ impl Drop for NodeServer {
         }
         for (_, request) in self.requests.drain() {
             request.abort.send_replace(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn teardown_and_overflow_are_distinct() {
+        for closed in [false, true] {
+            let (tx, mut rx) = mpsc::channel(1);
+            let events = Events {
+                tx,
+                wake: Arc::new(Wake::default()),
+                metrics: Arc::new(Metrics::default()),
+                overflow: watch::channel(false).0,
+            };
+            if closed {
+                rx.close();
+            } else {
+                assert!(events.send(Event::ListenerClosed(1)).is_ok());
+            }
+            assert!(matches!(
+                events.send(Event::ListenerClosed(2)),
+                Err(Event::ListenerClosed(2))
+            ));
+            assert_eq!(events.metrics.event_overflow.load(Ordering::Acquire), !closed);
+            assert_eq!(*events.overflow.borrow(), !closed);
+            assert_eq!(events.metrics.events.load(Ordering::Relaxed), u64::from(!closed));
         }
     }
 }

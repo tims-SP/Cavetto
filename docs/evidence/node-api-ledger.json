@@ -634,13 +634,15 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围，尚不支持加入组播组。"
+        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围，尚不支持加入组播组。",
+        "每个本地接收端最多保留 32 条未交付记录，超限淘汰最早的记录，内容计入现有字节配额。"
       ],
       "source_refs": [
         "tools/node-compat/dgram.ts",
         "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
         "tools/node-compat/net-address.ts",
-        "crates/cavetto-spidermonkey/src/node_host.rs"
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -651,7 +653,8 @@
       "tested_surfaces": [
         "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
         "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文",
-        "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离"
+        "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离",
+        "本地 UDP 发送方在回调中关闭后仍可接收已提交的数据报，按来源和内容匹配，每条记录只交付一次"
       ],
       "note": ""
     },
@@ -1001,7 +1004,8 @@
         "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道",
         "HTTP 响应解析器空闲上限及重复请求、WebSocket 全局构造器、子协议、文本、Blob、跨块二进制和双向关闭",
         "HTTP/1.1 Agent 排队、连接替换、复用时的异步上下文与调度，取消信号、重复字段、分块尾字段、临时响应与关闭空闲连接",
-        "stream.finished 的关闭时序、双工流写失败回调、空闲连接关闭与保留部分请求头、管线化请求中响应字段校验"
+        "stream.finished 的关闭时序、双工流写失败回调、空闲连接关闭与保留部分请求头、管线化请求中响应字段校验",
+        "客户端上传流使用有界原生分片。响应提早结束时，仍有待写数据的连接不进入空闲池。"
       ],
       "note": ""
     },
@@ -1501,7 +1505,8 @@
         "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。",
         "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
         "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。",
-        "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。"
+        "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。",
+        "诊断报告只枚举应用连接和定时器，未提供 V8 堆、原生栈和共享库清单。信号使用应用内事件，reportOnFatalError 仅保留配置，未接入宿主崩溃处理。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1518,7 +1523,8 @@
         "crates/cavetto-spidermonkey/src/node_io/process.rs",
         "tools/node-compat/exception-capture.ts",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/source-map-cache.ts"
+        "tools/node-compat/source-map-cache.ts",
+        "tools/node-compat/process-report.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1527,7 +1533,8 @@
         "tools/node-compat/official-extra.mts",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/events-interop.mts",
-        "tools/node-compat/module-interop.mts"
+        "tools/node-compat/module-interop.mts",
+        "tools/node-compat/report-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1536,7 +1543,8 @@
         "CPU 与线程用量、内存限制与 RSS、环境属性、工作目录、umask、事件与活跃资源",
         "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
         "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退",
-        "sourceMapsEnabled 与 setSourceMapsEnabled、应用入口启动选项和 module 共享状态"
+        "sourceMapsEnabled 与 setSourceMapsEnabled、应用入口启动选项和 module 共享状态",
+        "Linux process.report 配置校验、报告快照和应用目录内 JSON 写入、隐藏环境和网络接口、单行错误栈"
       ],
       "note": ""
     },

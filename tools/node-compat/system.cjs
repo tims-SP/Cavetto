@@ -18,6 +18,9 @@ module.exports=function install(os,proc) {
  const {machineInfo,processMetrics}=require('./process-metrics.ts');
  Object.assign(os,machineInfo);
  Object.assign(proc,processMetrics);
+ const {api:report,uncaught}=require('./process-report.ts').createReport();
+ require('./exception-capture.ts').installReporter(uncaught);
+ Object.defineProperty(proc,'report',{configurable:true,enumerable:true,get:()=>report});
  for(const name of ['pid','ppid'])Object.defineProperty(proc,name,{value:info[name],enumerable:true,configurable:true});
  for(const name of ['euid','gid','egid','groups'])proc['get'+name]=()=>rpc('process_ids')[name];
  for(const name of ['machine','type','release','version'])os[name]=()=>info[name];
