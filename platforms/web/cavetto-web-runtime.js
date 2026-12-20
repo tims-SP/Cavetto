@@ -297,11 +297,12 @@ let selectedNodeId = null;
 let hoveredNodeId = null;
 const collapsedNodeIds = new Set();
 
-function showHostErrorBanner(message) {
+function showHostErrorBanner(message, source = "host") {
   const banner = document.getElementById("cavetto-host-error-banner");
   const text = document.getElementById("cavetto-host-error-text");
   if (!banner || !text) return;
   text.textContent = `[Cavetto Web Preview Error] ${message}`;
+  banner.dataset.source = source;
   banner.classList.add("visible");
 }
 
@@ -583,6 +584,23 @@ function updateRenderInfo() {
     if (note.textContent !== text) note.textContent = text;
     note.hidden = !text;
   });
+}
+
+// The watcher can reject a save while the running Worker is still healthy.
+// Keep its status separate from VM errors and the pause indicator.
+/** @param {unknown} stage */
+function updateWatchFeedback(stage) {
+  const badge = document.getElementById("cavetto-hud-watch");
+  const help = document.getElementById("cavetto-hud-watch-help");
+  if (!badge || !help) return;
+  const label = stage === "build" ? " · Build failed" : stage === "reload" ? " · Reload failed" : "";
+  if (badge.textContent === label) return;
+  badge.textContent = label;
+  badge.hidden = !label;
+  help.textContent = stage === "build"
+    ? "Still showing the previous build. Check the terminal, fix the error and save again."
+    : label ? "The last save could not reload automatically. Check the terminal and save again." : "";
+  help.hidden = !label;
 }
 
 function updatePreviewHud(snapOverride = null) {
@@ -1042,9 +1060,12 @@ function initPreviewHud() {
           body: "{}",
         });
         const result = await response.json();
+        if (result.error?.code === "LEASE_CONFLICT") {
+          throw Error("Another controller holds the lease. Wait for it to expire and try Reload again.");
+        }
         if (!result.ok) throw Error(result.error?.message || result.message || "Reload failed");
       } catch (error) {
-        showHostErrorBanner(String(error));
+        showHostErrorBanner(String(error), "reload");
       } finally {
         reloadBtn.disabled = false;
       }
@@ -1887,6 +1908,8 @@ async function handleBridgeCommand(cmd) {
       }
       const snap = await waitForPaintedFrame(preReloadFrame, true, 2000, reloadRes.proof.revision, payload?.generation);
       await pushTelemetryNow();
+      // Clear only the previous reload notice after the new frame was acknowledged.
+      document.querySelector('#cavetto-host-error-banner[data-source="reload"]')?.classList.remove("visible");
       updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
     } else if (cmd_type === "debug_set_breakpoint") {
@@ -2082,7 +2105,7 @@ async function handleBridgeCommand(cmd) {
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
-    if (cmd_type === "hot_reload") showHostErrorBanner(String(err));
+    if (cmd_type === "hot_reload") showHostErrorBanner(String(err), "reload");
     await sendBridgeCmdResult(cmd_id, false, {committed}, String(err));
   }
 }
@@ -2231,6 +2254,7 @@ async function main() {
       pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
+        updateWatchFeedback(msg?.watchFailure);
         if (msg && msg.command) {
           void handleBridgeCommand(msg.command);
         }

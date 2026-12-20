@@ -7,6 +7,7 @@ or prepared profiles.
 """
 
 import argparse
+from datetime import datetime, timezone
 from importlib import import_module
 import json
 from pathlib import Path
@@ -79,9 +80,11 @@ def develop(native, web):
             native.status("No saved note")
             web.expect_value(browser_note)
             web.status("Saved")
-            native.record("both-builds-rejected")
+            web.check_watch_feedback("build")
+            native.record("both-builds-rejected", visible_warning=True)
             native.source.write_text(changed_template(original))
             web.next_generation(generation)
+            web.check_watch_feedback()
             web.status("Restored locally")
             web.expect_value(browser_note)
             until(lambda: "Reloaded native application" in native.log.read_text(), "Linux reload")
@@ -106,6 +109,12 @@ def develop(native, web):
             web.page.screenshot(path=web.output / "web-validation.png")
             native.record("validated-both", saved_in_native=True)
         require(web.ready.is_file(), "Linux shutdown stopped Web Preview")
+        # A fast run can reach the button while the last save still owns the
+        # short controller lease. Wait for its actual expiry before changing owners.
+        expiry = web.control("status")["session"].get("lease_expires_at")
+        if expiry:
+            deadline = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+            until(lambda: datetime.now(timezone.utc) > deadline, "watcher lease expiry", timeout=8)
         web.reload_button()
         web.status("Restored locally")
         web.expect_value(browser_note)
@@ -246,7 +255,7 @@ def deliver(project, executable, build, portal_prefix):
     verify_downloads(files, project.report["events"], project.cli)
     manager.install_downloads(distribution, portal_prefix)
     captures = {name: sha256(project.output / (name + ".png")) for name in
-                ("linux", "linux-saved", "linux-reopened", "web-validation", "web-restored")}
+                ("linux", "linux-saved", "linux-reopened", "web-build-failed", "web-validation", "web-restored")}
     receipt = dict(debug_revision=build["revision"], first_signed_sha256=first[0]["signed_sha256"],
                    recipients=["cli", "desktop"], developer_captures=captures)
     verify_handoff([*project.report["events"], dict(event="ecosystem-complete", target=project.target, **receipt)])

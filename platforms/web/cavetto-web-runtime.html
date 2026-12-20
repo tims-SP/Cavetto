@@ -98,6 +98,14 @@
     gap: 10px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   }
+  #cavetto-host-error-dismiss { flex: none; }
+  #cavetto-host-error-banner[data-source="reload"] {
+    top: auto;
+    bottom: 8px;
+    max-height: 35vh;
+    overflow: auto;
+    z-index: 10004;
+  }
   #cavetto-host-error-banner.visible {
     display: flex;
   }
@@ -176,6 +184,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  #cavetto-hud-watch {
+    color: #ffbd91;
+  }
+  #cavetto-hud-watch:not([hidden]) ~ #cavetto-hud-path,
+  #cavetto-hud-watch:not([hidden]) ~ #cavetto-hud-details {
+    display: none;
+  }
   @media (max-width: 640px) {
     #cavetto-hud-details { display: none; }
   }
@@ -225,7 +240,7 @@
   #cavetto-hud-panel.open {
     display: block;
   }
-  #cavetto-hud-render-info {
+  #cavetto-hud-watch-help, #cavetto-hud-render-info {
     margin: 4px 0 9px;
     padding: 7px 9px;
     border-left: 2px solid #adaeb5;
@@ -393,11 +408,12 @@
   <div id="cavetto-hud-bar">
     <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD" aria-expanded="false" aria-controls="cavetto-hud-panel">
       <span id="cavetto-hud-dot"></span>
-      <span id="cavetto-hud-summary"><span id="cavetto-hud-brand">Cavetto Web </span>Preview<span id="cavetto-hud-path"></span><span id="cavetto-hud-details"> · init</span></span>
+      <span id="cavetto-hud-summary"><span id="cavetto-hud-brand">Cavetto Web </span>Preview<span id="cavetto-hud-watch" role="status" hidden></span><span id="cavetto-hud-path"></span><span id="cavetto-hud-details"> · init</span></span>
     </button>
     <button id="cavetto-hud-inspector-btn" type="button" title="Toggle Read-Only Cavetto Preview Inspector" aria-expanded="false" aria-controls="cavetto-inspector-drawer">Inspector</button>
   </div>
   <div id="cavetto-hud-panel">
+    <p id="cavetto-hud-watch-help" hidden></p>
     <div class="cavetto-hud-row">
       <label for="cavetto-hud-bundle">Target</label>
       <select id="cavetto-hud-bundle" class="cavetto-hud-select">

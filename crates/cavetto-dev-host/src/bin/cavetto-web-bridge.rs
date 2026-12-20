@@ -1406,7 +1406,11 @@ async fn handle_web_conn(
             }
             command
         };
-        let payload = serde_json::to_vec(&json!({ "command": cmd })).unwrap();
+        let mut reply = json!({ "command": cmd });
+        if let Some(stage) = access.project.as_ref().and_then(|p| p.watch_failure()) {
+            reply["watchFailure"] = stage.into();
+        }
+        let payload = serde_json::to_vec(&reply).unwrap();
         send_response(&mut stream, "200 OK", "application/json", &payload, coop_coep, "").await;
         return;
     }
@@ -1950,6 +1954,14 @@ async fn main() {
     }
     if let Some(key) = &access.tests {
         ready["preview_test_key"] = key.clone().into();
+    }
+    if let Some(project) = &access.project {
+        if std::env::var_os("CAVETTO_PREVIEW_WATCH").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            match project.start_feedback() {
+                Ok(()) => ready["watch_feedback"] = true.into(),
+                Err(error) => eprintln!("Preview feedback unavailable ({})", error.kind()),
+            }
+        }
     }
     ready["web_url"] = web_url.into();
     ready["coop_coep"] = true.into();

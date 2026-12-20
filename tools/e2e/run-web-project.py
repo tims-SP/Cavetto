@@ -210,12 +210,40 @@ class Project(NotesProject):
         require(state["generation"] == previous + 1, "generation changed while inspecting reload")
         self.record("reloaded", worker_replaced=True, **self.engine_observation(state))
 
+    def check_watch_feedback(self, stage=None):
+        """Verify the visible HUD independently from terminal and Worker diagnostics."""
+        badge = self.page.locator("#cavetto-hud-watch")
+        if stage is None:
+            badge.wait_for(state="hidden", timeout=10000)
+            require(not badge.text_content(), "stale failed save status")
+            self.page.locator('#cavetto-host-error-banner[data-source="reload"]').wait_for(state="hidden")
+            return
+        label, explanation = {
+            "build": ("Build failed", "previous build"),
+            "reload": ("Reload failed", "could not reload automatically"),
+        }[stage]
+        badge.filter(has_text=label).wait_for(state="visible", timeout=50000)
+        pill = self.page.locator("#cavetto-hud-pill")
+        pill.click()
+        help_text = self.page.locator("#cavetto-hud-watch-help")
+        help_text.wait_for(state="visible")
+        require(explanation in help_text.inner_text(), "missing failed save explanation")
+        require(help_text.evaluate("""el => {
+            const box = el.getBoundingClientRect();
+            return document.elementFromPoint(box.left + 16, box.top + 14) === el;
+        }"""), "another overlay covered the failed save explanation")
+        self.page.screenshot(path=self.output / f"web-{stage}-failed.png")
+        pill.click()
+
     def reload_button(self, *, busy=False):
         before = self.state()["generation"]
         self.page.locator("#cavetto-hud-pill").click()
         with self.page.expect_response(lambda res: res.url == self.url + "bridge/reload", timeout=50000) as reply:
             self.page.locator("#cavetto-hud-reload").click()
         require(reply.value.status == 200, "reload button did not reach runtime control")
+        result = reply.value.json()
+        require(result.get("ok") is (not busy), "unexpected reload outcome: " +
+                str((result.get("error") or {}).get("code", "missing result")))
         self.page.wait_for_function("!document.getElementById('cavetto-hud-reload').disabled")
         self.page.locator("#cavetto-hud-pill").click()
         if busy:
@@ -430,11 +458,23 @@ class Project(NotesProject):
             until(lambda: "Debug build failed" in self.log.read_text(), "rejected compilation")
             self.status("Restored")
             require(self.state()["generation"] == generation, "failed build replaced a running VM")
-            self.record("build-rejected", generation=generation)
+            self.check_watch_feedback("build")
+            self.record("build-rejected", generation=generation, visible_warning=True,
+                        screenshot_sha256=sha256(self.output / "web-build-failed.png"))
+            broken = previous.replace("mount(Notes);", 'throw new Error("Test candidate rejected");')
+            require(broken != previous, "unknown notes entry point")
+            self.source.write_text(broken)
+            self.check_watch_feedback("reload")
+            require(self.state()["generation"] == generation, "bad candidate displaced the active Worker")
+            self.status("Restored")
+            self.expect_value(text)
+            self.record("reload-rejected", generation=generation,
+                        screenshot_sha256=sha256(self.output / "web-reload-failed.png"))
             updated = previous.replace('"Restored"', '"Restored v2"')
             require(updated != previous, "unknown notes template")
             self.source.write_text(updated)
             self.next_generation(generation)
+            self.check_watch_feedback()
             self.status("Restored v2")
             config.write_text(json.dumps({**json.loads(original), "permissions":[]}))
             self.next_generation(generation + 1)
