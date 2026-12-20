@@ -45,6 +45,7 @@ impl Running {
 
 struct Group {
     child: Child,
+    stdout_file: Option<std::fs::File>,
     _directory: tempfile::TempDir,
 }
 impl Group {
@@ -90,10 +91,30 @@ async fn run(
 ) -> Value {
     let pid = group.child.id();
     let work = async {
-        let stdout = group.child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let stdout = group.child.stdout.take();
         let stderr = group.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let (out, err) = tokio::try_join!(read(stdout, limit), read(stderr, limit))?;
+        let (out, err) = tokio::try_join!(
+            async {
+                match stdout {
+                    Some(pipe) => read(pipe, limit).await,
+                    None => Ok(Vec::new()),
+                }
+            },
+            read(stderr, limit)
+        )?;
         let status = group.child.wait().await?;
+        let out = if let Some(mut file) = group.stdout_file.take() {
+            use std::io::{Read, Seek};
+            file.rewind()?;
+            let mut bytes = Vec::new();
+            file.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+            if bytes.len() > limit {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            bytes
+        } else {
+            out
+        };
         Ok::<_, io::Error>(
             json!({"code":status.code(), "signal":status.signal(), "stdout":STANDARD.encode(out), "stderr":STANDARD.encode(err)}),
         )
@@ -176,10 +197,68 @@ impl NodeIo {
         if magic != *b"\x7fELF" {
             return Err(denied());
         }
+        let mut command = Command::new(&path);
+        command.args(args);
+        self.launch(command, None, timeout, limit, synchronous)
+    }
+
+    /// Re-enter this already running host, never an app-provided executable.
+    /// The fresh generation has no child command or network grant. Stage
+    /// stdout in a regular file so fsync works, then deliver bounded output
+    /// only after checking the parent's generation handle.
+    pub(crate) fn spawn_entry(
+        &mut self,
+        bootstrap: &str,
+        source: &str,
+        argv: &[String],
+        timeout: u64,
+        limit: usize,
+    ) -> io::Result<Value> {
+        if self.children.len() >= MAX_CHILDREN
+            || !self
+                .permissions
+                .evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false)
+                .allowed
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let command = Command::new("/proc/self/exe");
+        self.launch(
+            command,
+            Some((bootstrap, source, argv)),
+            timeout,
+            limit,
+            true,
+        )
+    }
+
+    fn launch(
+        &mut self,
+        mut command: Command,
+        entry: Option<(&str, &str, &[String])>,
+        timeout: u64,
+        limit: usize,
+        synchronous: bool,
+    ) -> io::Result<Value> {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
         let directory = tempfile::Builder::new()
             .prefix("cavetto-command-")
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()?;
+        command.env_clear();
+        let stdout_file = if let Some((bootstrap, source, argv)) = entry {
+            std::fs::write(directory.path().join("bootstrap.js"), bootstrap)?;
+            std::fs::write(directory.path().join("entry.js"), source)?;
+            let out = tempfile::tempfile()?;
+            command
+                .args(["bootstrap.js", "entry.js", "state", "--node-compat-child"])
+                .arg(serde_json::to_string(argv)?)
+                .stdout(Stdio::from(out.try_clone()?));
+            Some(out)
+        } else {
+            command.stdout(Stdio::piped());
+            None
+        };
         let (signal, rx) = watch::channel(None);
         let (signals, commands) = mpsc::channel(8);
         let handle = self
@@ -194,13 +273,10 @@ impl NodeIo {
             )
             .map_err(|_| denied())?;
         let _entered = self.runtime.enter();
-        let child = Command::new(&path)
-            .args(args)
-            .env_clear()
+        let child = command
             .current_dir(directory.path())
             .process_group(0)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn();
@@ -220,6 +296,7 @@ impl NodeIo {
         };
         let group = Group {
             child,
+            stdout_file,
             _directory: directory,
         };
         let work = run(

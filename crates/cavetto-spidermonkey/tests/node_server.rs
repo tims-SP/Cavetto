@@ -22,6 +22,7 @@ fn config(allowed: bool) -> NodeConfig {
         app_files: false,
         dns_hosts: vec![],
         listen: allowed.then(|| "127.0.0.1:0".parse().unwrap()),
+        entry: None,
         commands: BTreeMap::new(),
         dual_stack_loopback: false,
         unix_listen: None,
@@ -754,6 +755,7 @@ fn scoped_child_process() {
       });
       (async()=>{
         const message = ['cavetto $HOME'];
+        assert.equal(spawnSync(process.execPath,['/unapproved.js']).error.code,'EACCES');
         const sync = spawnSync('greet',message);
         const echo = await exec('greet',message);
         if (process.env.DENIED) {
@@ -770,6 +772,18 @@ fn scoped_child_process() {
         assert.ok(Buffer.isBuffer(sync.stdout));
         assert.deepEqual(sync.output,[null,sync.stdout,sync.stderr]);
         assert.equal(sync.stdout.toString(),echo.out);
+        const fs = __cavettoNodeModules.fs;
+        const outputFd = fs.openSync('/stdout','w');
+        const stdio = ['ignore',outputFd,'pipe'];
+        try {
+          assert.equal(spawnSync('greet',['unexpected'],{stdio}).error.code,'EACCES');
+          assert.equal(fs.fstatSync(outputFd).size,0);
+          const redirected=spawnSync('greet',message,{stdio});
+          assert.equal(redirected.status,0);
+          assert.equal(redirected.stdout,null);
+          assert.equal(fs.readFileSync('/stdout','utf8'),echo.out);
+        } finally { fs.closeSync(outputFd); }
+        assert.equal(spawnSync('greet',message,{stdio}).error.code,'EBADF');
         assert.equal(execFileSync('greet',message,{encoding:'utf8'}),echo.out);
         assert.equal(execSync("greet 'cavetto $HOME'",{encoding:'utf8'}),echo.out);
         assert.throws(()=>execSync('greet ; environment'),{code:'EACCES'});
@@ -830,9 +844,14 @@ fn scoped_child_process() {
     "#;
     for denied in [true, false] {
         let mut cfg = config(false);
+        cfg.app_files = true;
         if denied {
             cfg.env.insert("DENIED".into(), "1".into());
         } else {
+            cfg.entry = Some(cavetto_spidermonkey::NodeEntry::Parent {
+                argv: vec!["/approved.js".into()],
+                source: source.to_string(),
+            });
             cfg.commands = BTreeMap::from([
                 (
                     "greet".into(),

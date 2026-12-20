@@ -45,6 +45,12 @@ const cases = selection.length ? selection : [
   "cluster-setup-primary-argv", "cluster-setup-primary-cumulative",
   "cluster-setup-primary-emit", "cluster-setup-primary-multiple",
   "cluster-worker-constructor", "cluster-disconnect-with-no-workers",
+  "fastutf8stream-destroy", "fastutf8stream-end", "fastutf8stream-flush-mocks",
+  "fastutf8stream-flush-sync", "fastutf8stream-flush", "fastutf8stream-fsync",
+  "fastutf8stream-full-write-utf8", "fastutf8stream-minlength", "fastutf8stream-mode",
+  "fastutf8stream-partial-write-utf8", "fastutf8stream-periodicflush", "fastutf8stream-reopen",
+  "fastutf8stream-retry", "fastutf8stream-sync", "fastutf8stream-write-arraybufferview",
+  "fastutf8stream-write-buffer", "fastutf8stream-write",
   "fs-chown-negative-one", "fs-chown-type-check", "fs-fchown-negative-one",
   "fs-fchown", "fs-lchown-negative-one", "fs-lchown",
   "fs-link", "fs-readlink-type-check", "fs-symlink-buffer-path",
@@ -140,6 +146,7 @@ try {
       plugins:[harness,config.app]});
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):undefined,
         BENCH_OFFICIAL_LISTEN:(test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];

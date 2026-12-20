@@ -9,7 +9,7 @@ const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(messag
 const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v!=='number'&&typeof v!=='string')throw fail('invalid file mode');if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
-const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||v<3)throw fail('invalid file descriptor','EBADF');return v};
+const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
 const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
 const wrap=(start,cb,unpack)=>{mustCallback(cb);start().then(v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
@@ -23,7 +23,9 @@ function readArgs(buffer,offset,length,position){
  const bytes=view(buffer);offset=offset??0;length=Number(length??bytes.length-offset);checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
 }
 function writeArgs(data,offset,length,position){
- if(typeof data==='string'){const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
+ if(typeof data==='string'){
+  if(typeof offset==='string')offset=undefined;
+  const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
  if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
  const bytes=view(data);offset=offset??0;length=length??bytes.length-offset;checkRange(bytes,offset,length);return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }

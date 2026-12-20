@@ -7,7 +7,20 @@ const rpc=(op,...args)=>result(control(JSON.stringify([op,args])));
 const tasks=new Map();
 function decodeTask(id,r){const v=result(r);if(v.bytes===null)return v.value;const data=read(id,v.bytes,true);if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});return data;}
 function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()));}
-function taskAsync(op,args,input){const id=next++;return new Promise((resolve,reject)=>{try{result(task(JSON.stringify({id,op,args,async:true}),input||new Uint8Array()));tasks.set(id,{resolve,reject,op});}catch(e){reject(e)}});}
+const fileQueue=new (require("./file-queue.ts").FileQueue)();
+function taskAsync(op,args,input){
+ const id=next++;
+ return new Promise((resolve,reject)=>{
+  const header=JSON.stringify({id,op,args,async:true});
+  const bytes=input||new Uint8Array();
+  function start(header,bytes){
+    result(task(header,bytes));
+    tasks.set(id,{resolve,reject,op});
+  }
+  if(op.startsWith("fs."))fileQueue.submit({header,bytes,start,reject});
+  else start(header,bytes);
+ });
+}
 
 const zero=new Uint8Array();
 function cryptoSync(op,args=[],a=zero,b=zero,c=zero,d=zero){const r=crypto(JSON.stringify({op,args}),a,b,c,d);return r instanceof Uint8Array?r:result(r)}
@@ -28,7 +41,7 @@ function pump(){
  for(const [kind,id,value] of events){
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
- if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}}continue}
+ if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete()}}continue}
  if(kind==='timer'){fire(id);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}
@@ -64,7 +77,7 @@ function startWorker(id,filename,input,ids,buffers){
  return result(control(JSON.stringify(['worker_start',[id,filename,input,ids]]),buffers));
 }
 function activeResources() {
- const active=[];
+ const active=Array(fileQueue.pending).fill('FSReqCallback');
  for(const {op} of tasks.values()) {
   if(op?.startsWith('fs.'))active.push('FSReqCallback');
   else if(op?.startsWith('dns.'))active.push(op==='dns.lookup'?'GetAddrInfoReqWrap':'GetNameInfoReqWrap');

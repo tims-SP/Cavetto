@@ -339,7 +339,8 @@
       ],
       "restrictions": [
         "仅宿主固定程序别名及参数，需要 process.exec.fixed。每代并发至多 4 个，最长 5 秒，stdout 与 stderr 每路 256 KiB，完成后交付。禁止 shell、动态参数、继承环境与 stdin",
-        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。无进程间通信和 fork。"
+        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。无进程间通信和 fork。",
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。"
       ],
       "source_refs": [
         "tools/node-compat/child-process.ts",
@@ -347,15 +348,19 @@
         "tools/node-compat/command-sync.ts",
         "tools/node-compat/command-options.ts",
         "tools/node-compat/bridge.cjs",
-        "crates/cavetto-spidermonkey/src/node_io.rs"
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/process.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "crates/cavetto-spidermonkey/tests/node_server.rs"
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "Linux 固定命令 spawn/execFile，默认拒绝、参数和路径拒绝、输出配额、超时与运行中撤权",
-        "固定命令的 spawnSync、execFileSync、exec、execSync 与 Promise 结果、ref 和 unref、退出码及信号"
+        "固定命令的 spawnSync、execFileSync、exec、execSync 与 Promise 结果、ref 和 unref、退出码及信号",
+        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符"
       ],
       "note": ""
     },
@@ -674,7 +679,8 @@
         "statfs 当前为 Linux，元数据修改针对授权目录下的普通文件和子目录，chmod 只更改所有者权限。",
         "watchFile 定时检查授权路径。文件 Blob 每次分块读取前后检查描述符和元数据。",
         "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
-        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。"
+        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
+        "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -690,7 +696,11 @@
         "tools/node-compat/fs-tree.ts",
         "tools/node-compat/fs-metadata.ts",
         "tools/node-compat/file-blob.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/links.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
+        "tools/node-compat/vendor/node/fast-utf8-stream.js",
+        "tools/node-compat/utf8-stream.ts",
+        "tools/node-compat/file-queue.ts",
+        "tools/node-compat/bridge.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -716,7 +726,8 @@
         "openAsBlob 文件修改检测与切片，watchFile 添加删除、引用状态与监听器管理",
         "验证应用掩码对同步写入、异步打开和目录创建的作用",
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
-        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数"
+        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
+        "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭"
       ],
       "note": ""
     },
@@ -1155,7 +1166,8 @@
         "原生 cwd 与 chdir 使用应用私有路径，不更改宿主工作目录",
         "原生 process.exit 只终止当前应用实例，宿主可读取退出码和最终场景。排除 V8 版本、调试端口与堆诊断契约",
         "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
-        "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。"
+        "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。",
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1166,19 +1178,24 @@
         "tools/node-compat/process-metrics.ts",
         "tools/node-compat/process-env.ts",
         "tools/node-compat/bridge.cjs",
-        "crates/cavetto-spidermonkey/src/node_host/linux.rs"
+        "crates/cavetto-spidermonkey/src/node_host/linux.rs",
+        "tools/node-compat/command-sync.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io/process.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "crates/cavetto-spidermonkey/tests/node_application.rs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "crates/cavetto-spidermonkey/tests/node_server.rs"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
         "原生应用实例的 exitCode、exit 事件、退出后停止调度、实例隔离及重载",
         "非交互标准输出和错误流的文件描述符，输出使用宿主日志",
-        "CPU 与线程用量、内存限制与 RSS、环境属性、工作目录、umask、事件与活跃资源"
+        "CPU 与线程用量、内存限制与 RSS、环境属性、工作目录、umask、事件与活跃资源",
+        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符"
       ],
       "note": ""
     },

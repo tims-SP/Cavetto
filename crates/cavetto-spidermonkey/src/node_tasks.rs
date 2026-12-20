@@ -351,6 +351,7 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
     body(out)
 }
 struct Authority {
+    stdout: Option<std::sync::Mutex<Arc<std::fs::File>>>,
     root: Option<Dir>,
     files: FileTable,
     metrics: Arc<Metrics>,
@@ -388,7 +389,26 @@ impl Authority {
             return Err("EACCES: capability not granted".into());
         }
         let input_len = input.len();
-        let result = if op.starts_with("fs.fd.") {
+        let result = if op.starts_with("fs.fd.") && args[0].as_u64() == Some(1) {
+            // Only an explicitly redirected child receives stdout. Do not
+            // expose the host descriptor table or allow reads, seeks or chmod.
+            let guard = self.stdout.as_ref().ok_or("EBADF: stdout unavailable")?
+                .lock().map_err(|_|"EIO: stdout lock")?;
+            let mut out = guard.as_ref();
+            match op {
+                "fs.fd.write" if args[1].is_null() => {
+                    if out.metadata().map_err(ioerr)?.len() + input_len as u64 > 262144 {
+                        return Err("EFBIG: child output limit".into());
+                    }
+                    empty(json!(out.write(&input).map_err(ioerr)?))
+                }
+                "fs.fd.sync" => {
+                    out.sync_all().map_err(ioerr)?;
+                    empty(Value::Null)
+                }
+                _ => Err("EBADF: unsupported stdout operation".into()),
+            }
+        } else if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {
             super::node_crypto::task(args, input, key)
@@ -800,6 +820,7 @@ impl NodeTasks {
 
     pub fn new(
         root: Option<&Path>,
+        stdout: Option<Arc<std::fs::File>>,
         permissions: Arc<DynamicPermissionEngine>,
         ctx: ExecutionContext,
         runtime: Handle,
@@ -816,6 +837,7 @@ impl NodeTasks {
         Ok(Self {
             databases: sqlite::Databases::default(),
             authority: Arc::new(Authority {
+                stdout: stdout.map(std::sync::Mutex::new),
                 root,
                 files: FileTable::new(
                     permissions.clone(),

@@ -20,6 +20,22 @@ function makeBoot(web) {
           if (!args.importer.endsWith("/node-fetch/lib/index.js")) return;
           return {path:path.join(here,args.path==="zlib"?"zlib-native.cjs":args.path+".cjs")};
         });
+        // Only the pinned Node stream module sees these internal bindings.
+        const utf8=path.join(here,"vendor/node/fast-utf8-stream.js");
+        build.onLoad({filter:/fast-utf8-stream[.]js$/}, args => {
+          if(args.path!==utf8)return;
+          const notice=fs.readFileSync(path.join(here,"vendor/node/LICENSE"),"utf8");
+          const source="/*! "+notice+" */\n"+fs.readFileSync(utf8,"utf8");
+          return {contents:source.replace("'use strict';",`'use strict';
+            const {primordials}=require("../../utf8-stream.ts");`),loader:"js"};
+        });
+        build.onResolve({filter:/^(?:internal\/|fs$|timers$)/}, args=>{
+          if(args.importer!==utf8)return;
+          if(args.path==="fs"||args.path==="timers")return {path:path.join(here,args.path+".cjs")};
+          if(["internal/util","internal/util/types","internal/errors","internal/validators"].includes(args.path)){
+            return {path:path.join(here,"utf8-stream.ts")};
+          }
+        });
         build.onResolve({filter: /^node:http$/}, () => ({path: path.join(here, "http.cjs")}));
       }
       build.onResolve({filter: /^(?:node:)?[a-z_-]+(?:\/promises)?\/?$/}, args => {
@@ -61,7 +77,7 @@ async function buildBootstrap(web = false) {
   fs.mkdirSync(path.join(here, "dist"), {recursive: true});
   await esbuild.build({...base, entryPoints: ["bootstrap.cjs"], outfile: web ? "dist/bootstrap-web.js" : "dist/bootstrap.js",
     define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
-    plugins: [codecBudgets, makeBoot(web)], minify: true});
+    plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
 // Worker inputs are compiled separately and covered by the parent bundle digest.
 // They run in isolated SpiderMonkey realms without ambient host callbacks.

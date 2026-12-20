@@ -265,3 +265,5 @@ fs.glob=(pattern,options,callback)=>{
   return files;
  },callback);
 };
+fs.Utf8Stream=require("./vendor/node/fast-utf8-stream.js");
+Object.defineProperty(fs.Utf8Stream,"name",{value:"Utf8Stream",configurable:true});

@@ -7,7 +7,7 @@ export type Options = {
   maxBuffer?:number;
   signal?:AbortSignal;
   encoding?:BufferEncoding | "buffer" | null;
-  stdio?:"ignore" | "pipe";
+  stdio?:"ignore" | "pipe" | ["ignore",number,"pipe"];
   shell?:false;
 };
 export type Result = {pid?:number, error?:string, code?:number|null, signal?:number|null, stdout?:string, stderr?:string};

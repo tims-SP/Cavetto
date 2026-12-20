@@ -2,7 +2,7 @@
 //! No UI thread is blocked; the coordinator waits for real event readiness.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 fn main() -> Result<(), String> {
-    use cavetto_spidermonkey::{Bundle, NodeConfig, Runtime};
+    use cavetto_spidermonkey::{Bundle, NodeConfig, NodeEntry, Runtime};
     use sha2::{Digest, Sha256};
     use std::{
         collections::BTreeMap,
@@ -16,6 +16,27 @@ fn main() -> Result<(), String> {
     let source = fs::read_to_string(args.next().ok_or("driver bundle required")?)
         .map_err(|e| e.to_string())?;
     let data = PathBuf::from(args.next().ok_or("data root required")?);
+    #[cfg(target_os = "linux")]
+    let entry = if args.next().as_deref() == Some("--node-compat-child") {
+        use std::os::fd::AsFd;
+        let argv = serde_json::from_str(&args.next().ok_or("child argv required")?)
+            .map_err(|e| e.to_string())?;
+        let fd = std::io::stdout().as_fd().try_clone_to_owned().map_err(|e| e.to_string())?;
+        let file = fs::File::from(fd);
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("regular output required".into());
+        }
+        Some(NodeEntry::Child { argv, stdout: std::sync::Arc::new(file) })
+    } else if let Ok(json) = env::var("BENCH_NODE_ENTRY_ARGV") {
+        let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        Some(NodeEntry::Parent { argv, source: source.clone() })
+    } else { None };
+    #[cfg(not(target_os = "linux"))]
+    let entry = None;
+    let child = matches!(&entry, Some(NodeEntry::Child { .. }));
+    macro_rules! report {
+        ($($arg:tt)*) => { if !child { println!($($arg)*); } }
+    }
     let fixture: BTreeMap<String, String> = [
         "BENCH_DRIVER",
         "BENCH_PORT",
@@ -32,7 +53,7 @@ fn main() -> Result<(), String> {
     .collect();
     let local = (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
         .then_some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
-    let endpoint = if env::var("BENCH_DENY").as_deref() == Ok("1") {
+    let endpoint = if child || env::var("BENCH_DENY").as_deref() == Ok("1") {
         local
     } else {
         Some(
@@ -47,7 +68,7 @@ fn main() -> Result<(), String> {
     let ca_pem = env::var("BENCH_HOST_CA").unwrap_or_default();
     let manifest = json!({"artifact_id":"node-async-probe","artifact_digest":format!("{:x}",Sha256::digest(source.as_bytes()))});
     let mut core = Runtime::new(data, Duration::from_secs(30))?;
-    println!("engine={}", core.engine_version());
+    report!("engine={}", core.engine_version());
     let start = Instant::now();
     let target = core.activate_node_compat(
         Bundle::from_trusted_manifest(&manifest.to_string(), source)?,
@@ -56,8 +77,9 @@ fn main() -> Result<(), String> {
             endpoint,
             ca_pem,
             env: fixture,
-            app_files: env::var("BENCH_APP_FILES").as_deref() == Ok("1"),
+            app_files: child || env::var("BENCH_APP_FILES").as_deref() == Ok("1"),
             listen: local,
+            entry,
             commands: BTreeMap::new(),
             dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1") && local.is_some(),
             unix_listen: env::var("BENCH_UNIX_LISTEN").ok(),
@@ -112,7 +134,7 @@ fn main() -> Result<(), String> {
             let message = core.scene(target)?.text_content(1);
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&message) {
                 if value["status"] == "FAIL" {
-                    println!("result={value}");
+                    report!("result={value}");
                 }
             }
             return Err(format!("application exited with code {code}"));
@@ -155,7 +177,7 @@ fn main() -> Result<(), String> {
                         return Err("blocking requests not sent".into());
                     }
                 }
-                println!("before_revoke={snap}");
+                report!("before_revoke={snap}");
                 core.revoke_node_network(target)?;
                 revoked = true;
                 // Check native cancellation without allowing another JS turn.
@@ -165,7 +187,7 @@ fn main() -> Result<(), String> {
                 {
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                println!(
+                report!(
                     "revoke_ms={:.3} {}",
                     t.elapsed().as_secs_f64() * 1000.,
                     observer.snapshot()
@@ -181,7 +203,7 @@ fn main() -> Result<(), String> {
         }
     }
     let result = final_result.ok_or("driver timeout")?;
-    println!("result={result}");
+    report!("result={result}");
     let active = |m: &serde_json::Value| {
         [
             "active_sockets",
@@ -215,7 +237,7 @@ fn main() -> Result<(), String> {
         }
     }
     let before_close = observer.snapshot();
-    println!(
+    report!(
         "drain_ms={:.3} before_close={before_close}",
         drain_start.elapsed().as_secs_f64() * 1000.
     );
@@ -225,7 +247,7 @@ fn main() -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let end = observer.snapshot();
-    println!("after_close={end}");
+    report!("after_close={end}");
     if quiet < 2
         || active(&before_close)
         || active(&end)

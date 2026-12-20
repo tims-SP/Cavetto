@@ -39,7 +39,7 @@ mod node_tasks;
 mod node_threads;
 mod spidermonkey;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-pub use node_host::{NodeConfig, NodeObserver};
+pub use node_host::{NodeConfig, NodeEntry, NodeObserver};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;

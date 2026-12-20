@@ -100,6 +100,26 @@ async function main(){
  await assert.rejects(pipeline(Readable.from([packed]),zlib.createGunzip({maxOutputLength:65536}),new Writable({write(b,_e,cb){output+=b.length;cb()}})),e=>e.code==='ERR_BUFFER_TOO_LARGE');
  assert(output<=65536,'codec output budget');
 
+ // Burst past the simultaneous Rust job limit. The queue snapshots
+ // submitted views even when the same JS buffer is immediately reused.
+ const batch=await fsp.open(p+'/batch','w+');
+ try{
+  const byte=Buffer.alloc(1);
+  const writes=[];
+  for(let i=0;i<32;i++){
+    byte[0]=i;
+    writes.push(batch.write(byte,0,1,i));
+  }
+  byte[0]=255;
+  await Promise.all(writes);
+  assert.deepStrictEqual([...fs.readFileSync(p+'/batch')],Array.from({length:32},(_,i)=>i));
+ }finally{await batch.close();}
+ assert.strictEqual(fs.Utf8Stream.name,'Utf8Stream');
+ assert.strictEqual(fs.Utf8Stream.length,0);
+ assert.throws(()=>new fs.Utf8Stream({fd:1,contentMode:"other"}),{code:'ERR_INVALID_ARG_VALUE'});
+ assert.throws(()=>new fs.Utf8Stream({fd:1,maxLength:-1}),{code:'ERR_OUT_OF_RANGE'});
+ assert.throws(()=>fs.writeSync(1,'blocked'),{code:'EBADF'});
+
  const fd=await new Promise((res,rej)=>graceful.open(p+'/small','w+',(e,n)=>e?rej(e):res(n)));
  assert(Number.isInteger(fd));
  assert.strictEqual(fs.writeSync(fd,Buffer.from('abcdef'),0,6,null),6);

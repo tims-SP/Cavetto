@@ -11,6 +11,13 @@ use std::{
     sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
+/// Optional re-entry for a dedicated Linux host implementing the bundled
+/// child protocol. Only the operator can select the bundle and exact argv.
+pub enum NodeEntry {
+    Parent { argv: Vec<String>, source: String },
+    Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
+}
+
 pub struct NodeConfig {
     /// Trusted, host-supplied module bundle; not an app-controlled input.
     pub bootstrap: String,
@@ -32,6 +39,7 @@ pub struct NodeConfig {
     /// A fixed peer, or two identical loopback addresses with port zero
     /// to restrict datagrams to ephemeral sockets owned by this instance.
     pub udp: Option<(SocketAddr, SocketAddr)>,
+    pub entry: Option<NodeEntry>,
     /// Linux only. Host-reviewed executable and fixed arguments by logical name.
     /// Use only non-interactive, non-daemonizing commands whose complete output
     /// may be disclosed to this application. No shell or user-supplied options.
@@ -55,6 +63,7 @@ impl NodeConfig {
             app_files: true,
             dns_hosts: Vec::new(),
             listen: None,
+            entry: None,
             commands: BTreeMap::new(),
             dual_stack_loopback: false,
             unix_listen: None,
@@ -158,6 +167,24 @@ impl NodeHost {
         let id = a[0].as_u64().unwrap_or(0);
         Ok(match op {
             "env" => json!(self.config.env),
+            "entry_argv" => match &self.config.entry {
+                Some(NodeEntry::Child { argv, .. }) => json!(argv),
+                Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
+                None => json!([]),
+            },
+            #[cfg(target_os = "linux")]
+            "entry_spawn_sync" => {
+                let Some(NodeEntry::Parent { argv, source }) = &self.config.entry else {
+                    return Err("EACCES: application re-entry not granted".into());
+                };
+                if argv.is_empty() || json!(argv) != a[0] {
+                    return Err("EACCES: child arguments not granted".into());
+                }
+                let timeout = a[1].as_u64().unwrap_or(5000);
+                let limit = a[2].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(262144);
+                self.io.spawn_entry(&self.config.bootstrap, source, argv, timeout, limit)
+                    .map_err(|_| "EACCES: cannot start child application")?
+            }
             "native_crypto_extensions" => json!(cfg!(target_os = "linux")),
             #[cfg(target_os = "linux")]
             "uid" => json!(rustix::process::getuid().as_raw()),
@@ -417,6 +444,12 @@ impl NodeHost {
                     .command(id, a[1].as_str().unwrap_or(""), a[2].as_str().unwrap_or("")))
             }
             "immediate" => json!(self.io.timer(id, 0, false)),
+            // SpiderMonkey does not permit Atomics.wait on the application
+            // thread. Only synchronous Utf8Stream EAGAIN/EBUSY retries wait.
+            "fs_retry_delay" => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                Value::Null
+            }
             "timer" => json!(self.io.timer(
                 id,
                 a[1].as_u64().unwrap_or(1).min(2147483647),

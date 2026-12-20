@@ -76,6 +76,7 @@ fn native_http_fs_dns_zlib_npm() -> Result<(), String> {
                 app_files: true,
                 dns_hosts: vec!["localhost".into()],
                 listen: None,
+                entry: None,
                 commands: BTreeMap::new(),
                 dual_stack_loopback: false,
                 unix_listen: None,

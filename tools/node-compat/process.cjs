@@ -73,7 +73,7 @@ function getBuiltinModule(id) {
 let directory = "/";
 const proc = Object.assign(new EventEmitter(), {
   features: Object.freeze({tls: true, rustCryptoExtensions: rpc("native_crypto_extensions")}),
-  env: require("./process-env.ts").environment(rpc("env")), argv: ["cavetto"], argv0: "cavetto", execArgv: [], platform: "cavetto",
+  env: require("./process-env.ts").environment(rpc("env")), execPath: "/cavetto", argv: ["/cavetto",...rpc("entry_argv")], argv0: "cavetto", execArgv: [], platform: "cavetto",
   title: "cavetto",
   release: {name:"node",lts:"Krypton",
     sourceUrl:"https://nodejs.org/download/release/v24.24.0/node-v24.24.0.tar.gz",

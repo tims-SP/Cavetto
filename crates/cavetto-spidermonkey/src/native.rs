@@ -643,7 +643,7 @@ impl Runtime {
                 );
             }
             #[cfg(target_os = "linux")]
-            if !config.commands.is_empty() {
+            if !config.commands.is_empty() || matches!(&config.entry, Some(super::node_host::NodeEntry::Parent { .. })) {
                 permissions.register_capability(
                     CapabilityDescriptor {
                         id: PROCESS_CAPABILITY.into(),
@@ -734,6 +734,10 @@ impl Runtime {
             let node_files_root = sandbox_dir.join("storage").join("node-files");
             let tasks = NodeTasks::new(
                 config.app_files.then_some(node_files_root.as_path()),
+                match &config.entry {
+                    Some(super::node_host::NodeEntry::Child { stdout, .. }) => Some(stdout.clone()),
+                    _ => None,
+                },
                 permissions.clone(),
                 context.clone(),
                 reactor_handle.clone(),
