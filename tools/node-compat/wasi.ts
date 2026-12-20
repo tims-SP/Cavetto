@@ -187,30 +187,30 @@ export class WASI {
     }
   }
   getImportObject() { return {[this.#namespace]:this.wasiImport}; }
-  #bind(instance: Instance) {
+  finalizeBindings(instance: Instance, {memory = instance?.exports?.memory}: {memory?: WebAssembly.Memory} = {}) {
     if (this.#memory) {
       throw Object.assign(new Error("WASI instance has already started"),{code:"ERR_WASI_ALREADY_STARTED"});
     }
     object("instance",instance);
     const exports = instance.exports;
     object("instance.exports",exports);
-    const memory = exports.memory;
     if (!(memory instanceof WebAssembly.Memory)) {
       throw Object.assign(new TypeError('"instance.exports.memory" property must be a WebAssembly.Memory object'),
         {code:"ERR_INVALID_ARG_TYPE"});
     }
     this.#memory = memory;
-    return exports;
   }
   start(instance: Instance) {
-    const {_start,_initialize} = this.#bind(instance);
+    this.finalizeBindings(instance);
+    const {_start,_initialize} = instance.exports;
     if (typeof _start !== "function") invalid("instance.exports._start","function");
     if (_initialize !== undefined) invalid("instance.exports._initialize","undefined");
     try { _start(); } catch (error) { if (error !== this.#exit) throw error; }
     return this.#code;
   }
   initialize(instance: Instance) {
-    const {_start,_initialize} = this.#bind(instance);
+    this.finalizeBindings(instance);
+    const {_start,_initialize} = instance.exports;
     if (_start !== undefined) invalid("instance.exports._start","undefined");
     if (_initialize !== undefined && typeof _initialize !== "function") invalid("instance.exports._initialize","function");
     _initialize?.();

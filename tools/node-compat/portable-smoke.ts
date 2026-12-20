@@ -343,10 +343,30 @@ function wasiImports() {
   let initialized = false;
   reactor.initialize({exports:{memory,_initialize(){ initialized = true; }}});
   assert.ok(initialized);
+  const custom = new WASI({version:"preview1",args:["ok"]}) as InstanceType<typeof WASI> & {
+    finalizeBindings(instance:{exports:object}, options:{memory:WebAssembly.Memory}):void;
+  };
+  custom.finalizeBindings({exports:{}},{memory});
+  assert.equal(custom.wasiImport.args_sizes_get(0,4),0);
+  assert.equal(new DataView(memory.buffer).getUint32(0,true),1);
 }
 
 async function commonRuntime() {
   wasiImports();
+  const binary = process.getBuiltinModule("buffer");
+  assert.equal(binary.constants.MAX_LENGTH,binary.kMaxLength);
+  assert.equal(binary.constants.MAX_STRING_LENGTH,binary.kStringMaxLength);
+  assert.equal(Object.getOwnPropertyDescriptor(binary.constants,"MAX_LENGTH")?.writable,false);
+  assert.throws(()=>" ".repeat(binary.kStringMaxLength + 1), RangeError);
+  const repl = process.getBuiltinModule("repl") as typeof import("node:repl") & {
+    isValidSyntax(source:string): boolean;
+  };
+  for (const expression of ["function(){}", "const a=42", "await a()", "throw Error('never run')"]) {
+    assert.equal(repl.isValidSyntax(expression),true);
+  }
+  for (const invalid of ["function f(", "let a; let a;", "const a =", "return 1", "import a from 'b'"]) {
+    assert.equal(repl.isValidSyntax(invalid),false);
+  }
   const mod = require("node:module") as typeof import("node:module");
   const source = new mod.SourceMap({version:3, file:"a.js", sources:["file.ts"], names:["f"],
     mappings:"AAAAA,CACE",sourcesContent:["let a = 0;"],sourceRoot:""});

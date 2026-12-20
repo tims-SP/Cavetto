@@ -40,10 +40,10 @@ class LineReader extends EventEmitter {
     this.#crlfDelay = Math.max(100, setup.crlfDelay ?? 100);
     this.#signal = setup.signal;
     if (this.#signal?.aborted) {
-      process.nextTick(this.close);
+      process.nextTick(this.#onClose);
       return;
     }
-    this.#signal?.addEventListener("abort", this.close, {once: true});
+    this.#signal?.addEventListener("abort", this.#onClose, {once: true});
     this.input.on("error", this.#fail);
     this.input.on("end", this.#end);
     this.input.on("data", this.#data);
@@ -72,7 +72,7 @@ class LineReader extends EventEmitter {
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.#closed; i++) {
       if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
-        if (text[i] === "\x04" && !this.line) { this.close(); return; }
+        if (text[i] === "\x04") { this.endInput(); return; }
         if (text[i] === "\x7f" || text[i] === "\b") {
           if (this.line) {
             this.line = Array.from(this.line).slice(0,-1).join("");
@@ -102,19 +102,21 @@ class LineReader extends EventEmitter {
     }
     if (!this.#closed) this.line += text.slice(start);
   };
-  close = () => {
+  protected endInput() { if (!this.line) this.close(); }
+  #onClose = () => this.close();
+  close() {
     if (this.#closed) return;
     this.#closed = true;
     this.input.pause();
     this.input.removeListener("error", this.#fail);
     this.input.removeListener("end", this.#end);
     this.input.removeListener("data", this.#data);
-    this.#signal?.removeEventListener("abort", this.close);
+    this.#signal?.removeEventListener("abort", this.#onClose);
     this.#question?.cleanup();
     this.#question?.cancel?.(new Error("readline closed"));
     this.#question = undefined;
     this.emit("close");
-  };
+  }
   [Symbol.dispose]() { this.close(); }
   setPrompt(prompt: string) { this.#prompt = prompt; }
   getPrompt() { return this.#prompt; }

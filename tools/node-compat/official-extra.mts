@@ -52,7 +52,7 @@ const cases = selection.length ? selection : [
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
   "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
-  "wasi-options-validation",
+  "repl-tab-complete-on-editor-mode", "wasi-options-validation",
 ];
 const harness: Plugin = {
   name: "extra-upstream-helpers",

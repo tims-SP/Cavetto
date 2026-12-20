@@ -638,6 +638,7 @@ pub(super) fn run(
                 1,
             ),
             (c"__cavettoNodeExit", node_exit, 1),
+            (c"__cavettoNodeSyntax", node_syntax, 1),
             (c"__cavettoNodeWrite", node_write, 3),
             (c"__cavettoNodeRead", node_read, 3),
             (c"__cavettoNodeTask", node_task, 2),
@@ -1066,6 +1067,26 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
     // SAFETY: JSAPI calls this native function with a live context, argv
     // pointer, and argument count valid for the duration of the call.
     unsafe { callback(cx, argc, vp, handler) }
+}
+
+/// The REPL only receives a boolean. No script is instantiated, cached,
+/// executed or exposed to JS, including on a failed parse.
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_syntax(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    fn handle(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+        let source = string_arg(cx, args, 0)?;
+        let valid = crate::stencil::compile_stencil(cx, "repl", &source, |cx| {
+            // SAFETY: This is the current realm's live context. Clear the
+            // parse error without invoking user-defined Error.toString.
+            unsafe { api::JS_ClearPendingException(cx) };
+            String::new()
+        })
+        .is_ok();
+        args.rval().set(mozjs::jsval::BooleanValue(valid));
+        Ok(())
+    }
+    // SAFETY: The native call frame is live and callback catches panics.
+    unsafe { callback(cx, argc, vp, handle) }
 }
 
 // SAFETY: Registered only on the native Node application global. JSAPI

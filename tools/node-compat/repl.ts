@@ -3,6 +3,23 @@ import {EventEmitter} from "node:events";
 import {inspect} from "node:util";
 import {Interface} from "./readline.ts";
 
+declare const __cavettoNodeSyntax: (source: string) => boolean;
+const parses = __cavettoNodeSyntax;
+Reflect.deleteProperty(globalThis,"__cavettoNodeSyntax");
+
+// The native parser drops its stencil immediately. No evaluation or access
+// to the REPL's context is needed, even for anonymous function expressions.
+export function isValidSyntax(input: unknown) {
+  let source: string;
+  try { source = String(input); } catch { return false; }
+  if (parses(source) || parses("_=" + source)) return true;
+  // A classic script cannot parse top-level await. Use an async function
+  // body only for await forms, keeping top-level returns invalid.
+  return /\bawait\b/.test(source) && !/\breturn\b/.test(source) &&
+    parses("async () => {\n" + source + "\n}");
+}
+
+type Completion = (error: Error | null, result?: [string[],string]) => void;
 export const REPL_MODE_SLOPPY = Symbol("repl-sloppy");
 export const REPL_MODE_STRICT = Symbol("repl-strict");
 export const writer = (value: unknown) => inspect(value);
@@ -34,6 +51,7 @@ export class REPLServer extends Interface {
   readonly eval: Evaluate;
   readonly writer: typeof writer;
   context: Context;
+  editorMode = false;
   #buffer = "";
   #sequence = 0;
   #historyPath?: string;
@@ -64,10 +82,19 @@ export class REPLServer extends Interface {
       if (!this.useGlobal) this.resetContext();
       this.displayPrompt();
     }});
+    if (this.terminal) this.defineCommand("editor", {help:"Enter editor mode", action(){
+      this.editorMode = true;
+      this.output?.write("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)\n");
+    }});
+    this.on("SIGINT", () => {
+      this.editorMode = false;
+      this.clearBufferedCommand();
+      this.displayPrompt();
+    });
     this.defineCommand("exit", {help:"Exit the REPL", action(){this.close();}});
     this.defineCommand("help", {help:"Print this help message", action(){
       const names = Object.keys(this.commands).sort();
-      const width = Math.max(...names.map(name=>name.length)) + 4;
+      const width = Math.max(...names.map(name=>name.length)) + 3;
       for (const name of names) {
         const help = this.commands[name]?.help;
         this.output?.write("." + (help ? name.padEnd(width) + help : name) + "\n");
@@ -92,6 +119,7 @@ export class REPLServer extends Interface {
         this.emit("history", this.history);
         if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
       }
+      if (this.editorMode) { this.#buffer += line + "\n"; return; }
       const cmd = /^\s*\.([^\s\d]\S*)\s*(.*)$/.exec(line);
       if (!cmd) return this.#evaluate(line);
       const command = this.commands[cmd[1]!];
@@ -141,10 +169,62 @@ export class REPLServer extends Interface {
     if (this.#buffer) this.output?.write("... ");
     else this.prompt();
   }
-  complete(line:string, callback: (error: null, result:[string[],string])=>void) {
+  override write(data: string | Buffer | null, key?: {name: string; ctrl?: boolean}) {
+    if (key?.name === "tab" && this.terminal) {
+      this.completer(this.line, (error,result) => {
+        if (error || !result) return;
+        const [items,token] = result;
+        if (items.length === 1 && items[0]?.startsWith(token)) super.write(items[0].slice(token.length));
+      });
+    } else if (key?.ctrl && key.name === "d") this.endInput();
+    else if (data !== null) super.write(data);
+  }
+  protected override endInput() {
+    if (!this.editorMode) return super.endInput();
+    this.editorMode = false;
+    const code = this.#buffer + this.line;
+    this.line = "";
+    this.clearBufferedCommand();
+    this.#evaluate(code.replace(/\n$/, ""));
+  }
+  completeOnEditorMode(callback: Completion): Completion {
+    return (error,result) => {
+      if (error || !result) return callback(error);
+      const [items, token = ""] = result;
+      const matches = items.filter(Boolean);
+      if (!token || !matches.length) return callback(null,[matches,token]);
+      let prefix = matches[0]!;
+      for (const match of matches) while (!match.startsWith(prefix)) prefix = prefix.slice(0,-1);
+      callback(null,[[prefix],token]);
+    };
+  }
+  completer(line: string, callback: Completion) {
+    this.complete(line, this.editorMode ? this.completeOnEditorMode(callback) : callback);
+  }
+  complete(line:string, callback: Completion) {
     const token = /[.\w$]*$/.exec(line)?.[0] ?? "";
-    const keys = token.startsWith(".") ? Object.keys(this.commands).map(name=>"."+name) : Object.keys(this.context);
-    callback(null, [keys.filter(key=>key.startsWith(token)).sort(),token]);
+    const keys = new Set<string>();
+    if (token.startsWith(".")) {
+      for (const name of Object.keys(this.commands)) keys.add("." + name);
+    } else {
+      const parts = token.split(".");
+      parts.pop();
+      const prefix = parts.length ? parts.join(".") + "." : "";
+      let target: unknown = this.context;
+      for (const part of parts) {
+        // Never invoke accessors during tab completion.
+        if (target == null) break;
+        target = Object.getOwnPropertyDescriptor(target,part)?.value;
+      }
+      if (!prefix) for (const name of Object.getOwnPropertyNames(globalThis)) keys.add(name);
+      const seen = new Set<unknown>();
+      while (target != null && !seen.has(target)) {
+        seen.add(target);
+        for (const name of Object.getOwnPropertyNames(target)) keys.add(prefix+name);
+        target = Object.getPrototypeOf(target);
+      }
+    }
+    callback(null, [[...keys].filter(key=>key.startsWith(token)).sort(),token]);
   }
   defineCommand(keyword: string, cmd: Command | Action) {
     const command = typeof cmd === "function" ? {action:cmd} : cmd;

@@ -4,6 +4,13 @@ globalThis.global = globalThis;
 globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("./process.cjs");
 if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
 const buffer = require("buffer");
+// buffer@6 enforces its own typed-array cap. The string bound comes from
+// JS::MaxStringLength in SpiderMonkey 153 (js/public/String.h).
+buffer.kStringMaxLength = 2 ** 30 - 2;
+Object.defineProperty(buffer,"constants",{enumerable:true,value:Object.defineProperties({},{
+  MAX_LENGTH:{value:buffer.kMaxLength,enumerable:true},
+  MAX_STRING_LENGTH:{value:buffer.kStringMaxLength,enumerable:true},
+})});
 const globals = require("./host-globals.cjs");
 globals.installEncoding();
 const abort = require("./abort.ts");
@@ -121,13 +128,28 @@ if (!__CAVETTO_WEB__) {
     net: require("./net.cjs"), tls: require("./tls.cjs"),
     constants, fs, "fs/promises": fs.promises,
     http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
-    repl: require("./repl.ts"),
+    repl: {...require("./repl.ts")},
     wasi: require("./wasi.ts"),
     child_process: require("./child-process.ts"),
     cluster: require("./cluster.ts").cluster,
     dgram: require("./dgram.ts"), dns, "dns/promises": dns.promises,
     "node:sqlite": require("./sqlite.ts"), worker_threads: require("./worker-threads.ts"),
   });
+  let replBuiltins = modules.module.builtinModules.filter(name=>!name.startsWith("node:")).sort();
+  for (const [key,code] of [["builtinModules","DEP0191"],["_builtinLibs","DEP0142"]]) {
+    let warned = false;
+    Object.defineProperty(modules.repl,key,{
+      configurable:true,
+      get(){
+        if (!warned) {
+          warned = true;
+          process.emitWarning("repl."+key+" is deprecated. Check module.builtinModules instead","DeprecationWarning",code);
+        }
+        return replBuiltins;
+      },
+      set(value){ replBuiltins = value; },
+    });
+  }
   const {MessageChannel,MessagePort}=modules.worker_threads;
   const fetch=require("node-fetch/lib/index.js");
   Object.assign(globalThis,{MessageChannel,MessagePort,fetch,Headers:fetch.Headers,Request:fetch.Request,Response:fetch.Response});
