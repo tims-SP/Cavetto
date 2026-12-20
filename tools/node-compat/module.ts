@@ -2,7 +2,7 @@
 // JavaScript is bundled ahead of time. Synchronous hooks can redirect a
 // request to a registered builtin or supply JSON data.
 import {mainEntry} from "./module-main.ts";
-import {findJSON,parseJSON,readJSON} from "./module-json.ts";
+import {findModuleFile,parseJSON,readJSON} from "./module-json.ts";
 import {hasHooks,resolveHooks,loadHooks,type ResolveResult,type LoadResult} from "./module-hooks.ts";
 export {registerHooks} from "./module-hooks.ts";
 export {stripTypeScriptTypes} from "./strip-types.ts";
@@ -86,17 +86,14 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const direct=posix.isAbsolute(request) || /^\.{1,2}\//.test(request)
-        ? posix.resolve(posix.dirname(file),request) : undefined;
-      const compiled=direct ? mainEntry(direct) : undefined;
-      const target=compiled ? direct : request && findJSON(request,roots??lookupPaths(file,request)??[]);
-      if(compiled)format=compiled.format;
+      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[]);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
         if(!isMain)message+=("\nRequire stack:\n- "+file);
         throw Object.assign(new Error(message),{code:"MODULE_NOT_FOUND",requireStack:isMain?[]:[file]});
       }
+      format=mainEntry(target)?.format;
       url=pathToFileURL(target).href;
     }
     return Object.setPrototypeOf({url,format,importAttributes:undefined},null);

@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
-// Files come exclusively from the application filesystem, never the build host.
+// Resolve only application files and functions already compiled into this bundle.
+import {mainEntry} from "./module-main.ts";
 import {Buffer} from "node:buffer";
 import {posix} from "node:path";
 import {fileURLToPath} from "./url-helpers.ts";
@@ -39,6 +40,7 @@ function packageEntry(fs:FS, dir:string):string|undefined {
     if(typeof main==="string" && main.length>0){
       const target=posix.resolve(dir,main);
       if(target!==dir && (target+"/").startsWith(dir+"/")){
+        if(mainEntry(target))return target;
         const direct=target.endsWith(".json")?target:target+".json";
         if(isFile(fs,direct))return fs.realpathSync(direct);
         if(isDirectory(fs,target)){
@@ -57,12 +59,13 @@ function resolvePath(fs:FS, path:string):string|undefined {
   if(isFile(fs,file))return fs.realpathSync(file);
   if(isDirectory(fs,path))return packageEntry(fs,path);
 }
-export function findJSON(id:string, roots:string[]) {
+export function findModuleFile(id:string, roots:string[]) {
   const fs=process.getBuiltinModule("fs");
   if(!fs || id.startsWith("node:"))return;
   const bases=posix.isAbsolute(id)?["/"]:roots;
   for(const base of bases){
     const path=posix.resolve(base,id);
+    if(mainEntry(path))return path;
     const found=resolvePath(fs,path);
     if(found)return found;
   }
