@@ -49,19 +49,45 @@ def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test
         return json.loads(resp.read().decode("utf-8"))
 
 
-def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
+def cli_process(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str):
     cmd = [cli_bin, "--endpoint", endpoint]
     if lease_epoch is not None:
         cmd.extend(["--lease-epoch", str(lease_epoch)])
     cmd.extend(args)
     try:
-        proc = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
+        return subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
     except subprocess.TimeoutExpired:
         raise subprocess.SubprocessError(f"cavetto-dev {args[0]} timed out") from None
+
+
+def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
+    proc = cli_process(cli_bin, endpoint, token, lease_epoch, *args)
     if proc.returncode:
         # Keep startup probes retryable without printing command arguments.
         raise subprocess.SubprocessError(str(control_failure(args[0], proc)))
     return json.loads(proc.stdout)
+
+
+def check_web_debug(cli_bin, endpoint, token, epoch, target, generation):
+    """WASI must reject frame operations explicitly, even when no pause exists."""
+    if (target.get("engine") != "spidermonkey" or target.get("execution_mode") != "web-wasi-worker"
+            or target.get("backend") != "rune" or target.get("generation_id") != generation
+            or target.get("scope_debug_supported") is not False
+            or target.get("source_breakpoints_supported") is not False):
+        raise AssertionError("Unexpected WASI debugger capabilities")
+    receipts = {}
+    for args in [("snapshot",), ("set-variable", "absent", "x", "1"),
+                 ("eval-frame", "absent", "0", "x"), ("breakpoint", "app.js", "1")]:
+        proc = cli_process(cli_bin, endpoint, token, epoch, "debug", *args)
+        try:
+            reply = json.loads(proc.stdout)
+            code = reply["error"]["code"]
+            if proc.returncode != 2 or reply["ok"] is not False or code != "UNSUPPORTED_CAPABILITY":
+                raise AssertionError(f"Unexpected WASI debugger result for {args[0]}")
+        except (TypeError, ValueError, KeyError, RecursionError):
+            raise AssertionError(f"Missing WASI debugger receipt for {args[0]}") from None
+        receipts[args[0]] = code
+    return receipts
 
 
 def bridge_ready(process, stream, timeout=20):
@@ -439,13 +465,15 @@ def verify_single_target(
                 if full_suite:
                     tgt_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "targets")
                     tgt = tgt_res["data"]["targets"][0]
-                    assert "spidermonkey" in tgt.get("engine", {}), f"Expected spidermonkey engine in targets: {tgt}"
                     debug_report = {
                         "target": {name: tgt[name] for name in (
                             "backend", "build_profile", "engine", "engine_version", "execution_mode",
                             "framework", "generation_id", "scope_debug_supported", "source_breakpoints_supported",
                         ) if name in tgt},
-                        "scopeDebugSupported": bool(tgt.get("scope_debug_supported")),
+                        "scopeDebugSupported": tgt.get("scope_debug_supported"),
+                        "unsupportedCommands": check_web_debug(
+                            cli_bin, rpc_endpoint, token, epoch, tgt, rel["data"]["new_generation"],
+                        ),
                     }
 
                 # 7. Capability registry + trace checks

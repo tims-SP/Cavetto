@@ -477,6 +477,35 @@ impl CavettoRuntime {
         None
     }
 
+    fn validate_debug_frame(
+        &self,
+        pause_id: &str,
+        generation_id: &str,
+        frame_index: u32,
+    ) -> Result<(), (&'static str, String, bool)> {
+        // A target without scope debugging cannot issue a valid pause ID.
+        // Callers check the controller lease and requested revision first.
+        if !self.host.target_descriptor().scope_debug_supported {
+            return Err((
+                "UNSUPPORTED_CAPABILITY",
+                "target does not support paused frame operations".into(),
+                false,
+            ));
+        }
+        let snapshot = self
+            .debugger
+            .validate_active_pause(pause_id, generation_id)
+            .map_err(|err| ("STALE_PAUSE", err, false))?;
+        if frame_index as usize >= snapshot.frames.len() {
+            return Err((
+                "INVALID_ARGUMENT",
+                format!("frameIndex {frame_index} out of bounds"),
+                false,
+            ));
+        }
+        Ok(())
+    }
+
     fn sync_expired_interventions(&self, ctx: &cavetto_evidence_store::ExecutionContext) {
         if let Ok(expired) = self.intervention.expire_stale(ctx) {
             for rec in expired {
@@ -2879,11 +2908,7 @@ impl CavettoRuntime {
                         ));
                     }
                 }
-                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
-                    .map_err(|e| ("STALE_PAUSE", e, false))?;
-                if (frame_index as usize) >= snap.frames.len() {
-                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
-                }
+                self.validate_debug_frame(pause_id, &s.generation_id, frame_index)?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_set_variable_in_frame(frame_index, name, value)
                     .map_err(|e| {
@@ -2946,11 +2971,7 @@ impl CavettoRuntime {
                         ));
                     }
                 }
-                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
-                    .map_err(|e| ("STALE_PAUSE", e, false))?;
-                if (frame_index as usize) >= snap.frames.len() {
-                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
-                }
+                self.validate_debug_frame(pause_id, &s.generation_id, frame_index)?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_eval_in_frame(frame_index, expr)
                     .map_err(|e| {
@@ -7023,6 +7044,31 @@ mod tests {
             });
             assert_eq!(bp_res["ok"], false, "{bp_res}");
             assert_eq!(bp_res["error"]["code"], "UNSUPPORTED_CAPABILITY", "{bp_res}");
+            for (method, params) in [
+                (
+                    "debug.eval_frame",
+                    json!({"pauseId": "absent", "frameIndex": 0, "expression": "x"}),
+                ),
+                (
+                    "debug.set_variable",
+                    json!({"pauseId": "absent", "frameIndex": 0, "name": "x", "value": 1}),
+                ),
+            ] {
+                for (principal, expected) in [
+                    ("observer", "PERMISSION_DENIED"),
+                    ("min-agent", "UNSUPPORTED_CAPABILITY"),
+                ] {
+                    let reply = rt_web.handle_request(RuntimeRequest {
+                        request_id: format!("min-{method}-{expected}"),
+                        principal_id: principal.into(),
+                        lease_epoch: Some(ep_web),
+                        method: method.into(),
+                        params: params.clone(),
+                    });
+                    assert_eq!(reply["ok"], false, "{reply}");
+                    assert_eq!(reply["error"]["code"], expected, "{reply}");
+                }
+            }
         }
 
         // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4
