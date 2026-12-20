@@ -11,6 +11,7 @@ use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
 mod custom_paint;
+mod inline;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
@@ -38,8 +39,8 @@ impl Type {
         TextStyle::new(self.size, self.weight)
     }
 
-    pub(super) fn text(self, value: &str) -> El {
-        text(value.to_owned())
+    pub(super) fn text(self, value: impl Into<String>) -> El {
+        text(value.into())
             .font(self.style())
             .color(self.color)
             .wrap()
@@ -150,17 +151,24 @@ fn element(
         |d| d == DirectionProp::Row,
     );
     let label = |key: &str| node.attrs.get(key).and_then(Value::as_str);
-    let mut el = match category {
-        NodeCategory::Image => {
+    let run = match category {
+        NodeCategory::Text
+        | NodeCategory::Button
+        | NodeCategory::Checkbox
+        | NodeCategory::Switch => inline::plain(&view.scene, node),
+        _ => None,
+    };
+    let mut el = match (category, run) {
+        (NodeCategory::Image, _) => {
             let mut frame = view.images.element(&view.scene, node, font);
             if layout.width.is_none() && layout.height.is_none() {
                 frame = frame.w(40.).h(40.);
             }
             frame
         }
-        NodeCategory::CustomPaint => custom_paint::element(node, &visual, font),
-        NodeCategory::VirtualList => super::virtual_list::list(view, node, font, depth),
-        NodeCategory::Input | NodeCategory::Textarea => input::field(
+        (NodeCategory::CustomPaint, _) => custom_paint::element(node, &visual, font),
+        (NodeCategory::VirtualList, _) => super::virtual_list::list(view, node, font, depth),
+        (NodeCategory::Input | NodeCategory::Textarea, _) => input::field(
             view,
             node,
             font.style(),
@@ -168,12 +176,13 @@ fn element(
             visual.background.map(srgb),
         )
         .color(font.color),
-        NodeCategory::Text if node.children.is_empty() => font.text(
+        (NodeCategory::Text, Some(content)) => font.text(content),
+        (NodeCategory::Text, None) if node.children.is_empty() => font.text(
             label("text")
                 .or_else(|| label("label"))
                 .unwrap_or(&node.data),
         ),
-        _ => {
+        (_, run) => {
             let mut container = if matches!(category, NodeCategory::Checkbox | NodeCategory::Switch)
             {
                 row().gap(8.).items_center().child(input::toggle(node))
@@ -193,9 +202,13 @@ fn element(
                     }
                 }
             }
-            for &child in &node.children {
-                if let Some(item) = element(view, child, font, depth + 1, projecting) {
-                    container = container.child(item);
+            if let Some(content) = run {
+                container = container.child(font.text(content));
+            } else {
+                for &child in &node.children {
+                    if let Some(item) = element(view, child, font, depth + 1, projecting) {
+                        container = container.child(item);
+                    }
                 }
             }
             container

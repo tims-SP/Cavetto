@@ -983,3 +983,79 @@ fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
     key(&mut rt, Key::Tab);
     assert_eq!(rt.state.inputs.focused, Some(2));
 }
+
+#[test]
+fn a_dynamic_label_shapes_one_run_and_keeps_its_own_name_and_layout() {
+    let (mut rt, _) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "label", ""]),
+                json!(["attr", 4, "name", "Reading progress"]),
+                json!(["attr", 4, "width", 224]),
+                json!(["attr", 4, "fontSize", 16]),
+                json!(["insert", 1, 4, null]),
+                json!(["create", 5, "text", "", "Progress:"]),
+                json!(["create", 6, "text", "", " "]),
+                json!(["create", 7, "comment", "", "conditional boundary"]),
+                json!(["create", 8, "text", "", "65"]),
+                json!(["create", 9, "text", "", "%"]),
+                json!(["insert", 4, 5, null]),
+                json!(["insert", 4, 6, null]),
+                json!(["insert", 4, 7, null]),
+                json!(["insert", 4, 8, null]),
+                json!(["insert", 4, 9, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    let read = |rt: &Runtime<RuneView>| {
+        let elements = rt.elements();
+        let title = elements
+            .iter()
+            .find(|item| item.key.as_deref() == Some(&node_key(1, 4)))
+            .unwrap();
+        assert_eq!(title.role, "text");
+        assert_eq!(title.accessible_name.as_deref(), Some("Reading progress"));
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|item| item.accessible_name.as_deref() == Some("Reading progress"))
+                .count(),
+            1
+        );
+        (title.text.clone().unwrap(), title.rect)
+    };
+    let (text, first) = read(&rt);
+    assert_eq!(text, "Progress: 65%");
+    assert_eq!(first[2], 224.);
+    assert!(
+        first[3] >= 14. && first[3] < 32.,
+        "expected one line: {first:?}"
+    );
+    let change = |rt: &mut Runtime<RuneView>, ops: &[serde_json::Value]| {
+        rt.update(|view, _| {
+            view.shared.0.lock().scene.apply_batch(ops).unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        read(rt)
+    };
+    let (value, updated) = change(&mut rt, &[json!(["text", 8, "70"])]);
+    assert_eq!(value, "Progress: 70%");
+    assert_eq!(updated, first);
+    let (value, narrow) = change(&mut rt, &[json!(["attr", 4, "width", 80])]);
+    assert_eq!(value, "Progress: 70%");
+    assert!(narrow[3] > first[3]);
+    let (value, explicit) = change(
+        &mut rt,
+        &[json!(["attr", 4, "width", 224]), json!(["text", 6, "\n  "])],
+    );
+    assert_eq!(value, "Progress:\n  70%");
+    assert!(explicit[3] > first[3]);
+    assert_eq!(rt.state.scene.text_content(4), value);
+}
