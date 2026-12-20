@@ -42,6 +42,42 @@ class TestPreviewAssets(unittest.TestCase):
     def publish(self):
         assets.publish_binding(self.root, self.stage, assets.RUNE_UNUSED_REVISION)
 
+    def test_video_and_redistribution_notices_are_an_indivisible_set(self):
+        reactor, license_file, relink = assets.VIDEO
+        files = {reactor: b"\0asm\1\0\0\0", license_file: b"license", relink: b"instructions"}
+        for name, data in files.items():
+            (self.candidate / name).write_bytes(data)
+        for name, data in files.items():
+            for content in (None, b" ", b""):
+                with self.subTest(name=name, content=content):
+                    path = self.candidate / name
+                    if content is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(content)
+                    with self.assertRaises(ValueError):
+                        self.publish()
+                    with self.assertRaises(ValueError):
+                        assets.copy_rune_assets(self.candidate, self.root / "incomplete")
+                    self.assertEqual(snapshot(self.live), self.original)
+                    path.write_bytes(data)
+        self.publish()
+        packed = self.root / "kit/pkg"
+        assets.copy_rune_assets(self.live, packed)
+        for name, data in files.items():
+            self.assertEqual((packed / name).read_bytes(), data)
+        (packed / license_file).unlink()
+        (packed / license_file).symlink_to(self.live / license_file)
+        with self.assertRaises(ValueError):
+            assets.video_assets(packed)
+
+    def test_missing_decoder_cannot_silently_switch_the_active_engine(self):
+        (self.live / assets.VIDEO[0]).write_bytes(b"\0asm\1\0\0\0")
+        previous = snapshot(self.live)
+        with self.assertRaisesRegex(ValueError, "Rebuild the video"):
+            self.publish()
+        self.assertEqual(snapshot(self.live), previous)
+
     def test_real_directory_replacement_preserves_other_files_and_open_handles(self):
         with (self.live / assets.FONTS[0]).open("rb") as opened:
             self.publish()

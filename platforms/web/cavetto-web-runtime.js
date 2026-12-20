@@ -1,5 +1,6 @@
 import { prepareEngine, previewRequest, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
+import * as runeHost from "/pkg/cavetto_rune_web_host.js";
 import initWasm, {
   cavetto_web_start,
   cavetto_web_capture_frame,
@@ -1168,6 +1169,9 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
   latestFrameAt = performance.now();
+  // A media plane needs the same revision and clip as the painted canvas.
+  // Run after Rune releases the drawing borrow, before the browser composes.
+  if (runtimeWorker) queueMicrotask(() => runtimeWorker.mediaFrame());
   // Leave Rune's draw callback before reading its snapshot. Resolve in the
   // same event-loop turn, ahead of background throttling and slow timers.
   if (frameWaiters.size) queueMicrotask(() => {
@@ -1241,6 +1245,14 @@ function bootWorker(bundleUrl) {
   sharedU8 = new Uint8Array(sharedBuffer);
   runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
     cavetto_web_validate_batches(JSON.stringify(batches), reset);
+  }, {
+    supported:Array.isArray(frameSnapshot().mediaSlots),
+    captions:runeHost.CavettoCaptions,
+    report(info) {
+      latestBrowserReports.videoPlayback = info;
+      dirtyBrowserReports = true;
+    },
+    frame:() => ({snapshot:frameSnapshot(), canvas:inputCanvas()?.getBoundingClientRect()}),
   });
 
   return new Promise((resolveReady, rejectReady) => {
@@ -1279,6 +1291,7 @@ function bootWorker(bundleUrl) {
 
       if (msg.type === "reset_scene") {
         cavetto_web_reset_scene();
+        delete latestBrowserReports.videoPlayback;
         latestPaintedRev = 0;
         needSceneReset = true;
         pendingInspector = Object.create(null);
@@ -2208,6 +2221,7 @@ async function main() {
       }
     } catch (error) {
       pollFailures++;
+      if ([401,403,410].includes(error.status)) runtimeWorker.revokeMedia();
       if (pollFailures === 3) showHostErrorBanner("Web Preview lost its host. " + error.message);
     }
     await sleep(Math.min(2000, 50 * 2 ** Math.min(pollFailures, 6)));

@@ -1,5 +1,10 @@
 // Platform adapter for the eight trusted providers. Only this coordinator can
 // select a destination or access origin-private storage. No JS VM gets a path.
+import {
+  CAPTION_EXTENSIONS, CAPTION_LIMIT, VIDEO_EXTENSIONS, VIDEO_LIMIT,
+  createBrowserPlayer,
+} from "./cavetto-video.js";
+
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
@@ -517,6 +522,8 @@ async function importFile(library, extensions, file, cancelled) {
   if (!name.includes(".") || !extensions.includes(name.split(".").pop().toLowerCase())) {
     return "Unsupported format. Choose a photo, text or HTML book, or video.";
   }
+  const caption = CAPTION_EXTENSIONS.includes(name.split(".").pop().toLowerCase());
+  if (caption && (!file.size || file.size > CAPTION_LIMIT)) return "Choose nonempty subtitles up to 512 KiB.";
   if (!file.size || file.size > IMPORT_LIMIT) return "Choose a nonempty file up to 32 MiB.";
   const destination = "Imports/" + name;
   const bytes = await file.arrayBuffer();
@@ -663,14 +670,14 @@ export async function openLibrary(installation) {
         return cleanupReceipt(plan, "OPFS:" + name, bytes, files);
       });
     };
-    const readHome = async (relative, limit = Infinity) => {
+    const homeBlob = async (relative, limit = Infinity) => {
       const parts = relativeParts(relative);
       const dir = await directoryPath(home, parts.slice(0, -1), false);
       const handle = await existing(dir, parts[parts.length - 1]);
       if (!handle || handle.kind !== "file") throw Error("Library file not found");
       const file = await handle.getFile();
       if (file.size > limit) throw Error("Library file exceeds the size limit");
-      return file.arrayBuffer();
+      return file;
     };
     const writeHome = async (relative, bytes) => {
       const parts = relativeParts(relative);
@@ -705,7 +712,8 @@ export async function openLibrary(installation) {
     return {
       backend:"OPFS",
       lock,
-      readHome,
+      homeBlob,
+      async readHome(relative, limit) { return (await homeBlob(relative, limit)).arrayBuffer(); },
       writeHome,
       scanHome,
       async contents(key, size) {
@@ -829,6 +837,9 @@ export async function openLibrary(installation) {
   return {
     backend:"IndexedDB",
     lock,
+    async homeBlob(relative, limit) {
+      return new Blob([await this.readHome(relative, limit)]);
+    },
     async readHome(relative, limit = Infinity) {
       const key = relativeParts(relative).join("/");
       const data = await read("files", key);
@@ -964,7 +975,7 @@ function validMediaIndex(key, value) {
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
 }
 
-export async function foundation(boot, open, wake, validate, request, localFiles) {
+export async function foundation(boot, open, wake, validate, request, localFiles, media) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
     throw Error("Unexpected shell artifact");
@@ -992,13 +1003,14 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
   let importTask = null, importStatus = "", importChanged = false;
-  let closed = false;
+  let closed = false, player;
   const close = () => {
     if (closed) return;
     closed = true;
     task?.stop(sequence);
     importTask?.cancel();
     feedTask?.cancel();
+    player?.close();
     vms.forEach(vm => vm.close());
     library.close?.();
   };
@@ -1088,8 +1100,8 @@ export async function foundation(boot, open, wake, validate, request, localFiles
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
-  const VIDEO_EXT = ["mp4", "webm", "mkv"];
-  const importExtensions = [...IMAGE_EXT, ...BOOK_EXT.filter(ext => ext !== "epub"), ...VIDEO_EXT];
+  const importExtensions = [...IMAGE_EXT, ...BOOK_EXT.filter(ext => ext !== "epub"),
+    ...VIDEO_EXTENSIONS, ...CAPTION_EXTENSIONS];
   function defaultHome() {
     return {
       version:1, next_id:3,
@@ -1174,6 +1186,59 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   let images = await loadMedia(indexes.images);
   let books = await loadMedia(indexes.books);
   let videos = await loadMedia(indexes.video);
+  let videoCatalog, playbackChanged = false;
+  player = createBrowserPlayer({media, engine:boot.videoEngine, owner:7, wake, async open(item) {
+    const extension = item.path.split(".").pop().toLowerCase();
+    if (!VIDEO_EXTENSIONS.includes(extension) || relativeParts(item.path).length > 4 ||
+        (await digest(new TextEncoder().encode(item.path))).slice(0, 16) !== item.id) {
+      throw Error("Choose a video in Home");
+    }
+    // Use the OPFS File as a bounded, seekable Blob. No full movie copy is
+    // needed on the main thread. The fallback wraps the stored IDB value.
+    return library.homeBlob(item.path, VIDEO_LIMIT);
+  }});
+
+  // Older records only needed an arrow in the text. A malformed legacy
+  // track remains available to clear or replace, but must not block the
+  // movie or invalidate unrelated records. Validate the selected track once.
+  let checkedTrack;
+  function invalidTrack(state, id) {
+    const text = state.subtitles[id];
+    if (!player.captions || text === undefined) {
+      checkedTrack = null;
+      return false;
+    }
+    if (checkedTrack?.text !== text) {
+      try {
+        player.checkedCaptions(text);
+        checkedTrack = {text, invalid:false};
+      } catch {
+        checkedTrack = {text, invalid:true};
+      }
+    }
+    return checkedTrack.invalid;
+  }
+
+  async function consumePlayback(previous) {
+    const sample = player.take();
+    if (!sample || sample.id !== previous.current) return previous;
+    const next = {...previous, receipt:null, status:sample.status,
+      positions:{...previous.positions, [sample.id]:sample.position}};
+    if (sample.save) {
+      try {
+        await library.store(indexes.video, player.active ? {...next, status:"Paused"} : next,
+          MEDIA_LIMITS[indexes.video]);
+      } catch {
+        next.status = "Could not save the viewing position. Check the browser’s storage.";
+      }
+    }
+    return next;
+  }
+
+  async function checkpointVideo() {
+    player.checkpoint();
+    videos = await consumePlayback(videos);
+  }
 
   // One ephemeral preview. Do not serialize it into the application index.
   let cachedPreview;
@@ -1258,7 +1323,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return updateReader();
   }
   async function poll() {
-    if (!feedTask?.outcome) return observe() ? publish() : null;
+    const videoChanged = playbackChanged || player.pending;
+    playbackChanged = false;
+    if (videoChanged) videos = await consumePlayback(videos);
+    if (!feedTask?.outcome) return observe() || (videoChanged && section === "home" && active === 7)
+      ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
       try {
@@ -1299,6 +1368,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   function observe() {
     const changed = importChanged;
     importChanged = false;
+    if (changed) videoCatalog = null;
     if (!task || task.snapshot === snapshot) return changed;
     snapshot = task.snapshot;
     if (task.result) {
@@ -1397,11 +1467,19 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   async function videoPayload() {
     if (unavailable.has("videos.json")) return {...videos, available:[], position:0, playback:"unsupported"};
     const current = videos.current;
+    // A playback update should not re-read the entire IndexedDB library.
+    // Refresh when returning from Files, and validate each selected file.
+    videoCatalog ??= {
+      available:await library.scanHome(VIDEO_EXTENSIONS, VIDEO_LIMIT),
+      subtitle_files:player.captions ? await library.scanHome(CAPTION_EXTENSIONS, CAPTION_LIMIT) : [],
+    };
     return {
       playlist:videos.playlist.map(item => ({id:item.id, name:item.name, title:item.title})),
-      available:await library.scanHome(VIDEO_EXT, 512 * 1024 * 1024),
-      current, position:videos.positions[current] || 0, playing:false, playback:"unsupported",
-      subtitle_loaded:Boolean(current && videos.subtitles[current]), status:videos.status, receipt:videos.receipt,
+      ...videoCatalog, current, position:videos.positions[current] || 0, ...player.state,
+      playback:player.supported ? "browser" : "unsupported", surface:player.supported,
+      subtitle_capable:player.captions,
+      subtitle_loaded:Boolean(current && Object.hasOwn(videos.subtitles, current)),
+      subtitle_invalid:invalidTrack(videos, current), status:videos.status, receipt:videos.receipt,
     };
   }
   async function providerPayload(index, layout) {
@@ -1438,6 +1516,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     const aux = companionFor(active, layout);
     const shellOnly = section !== "home";
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    if (!mounted.includes(7)) {
+      videoCatalog = null;
+      player.stop();
+      if (player.pending) videos = await consumePlayback(videos);
+    }
     const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
     if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
     const failed = failedProviders();
@@ -1651,7 +1734,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     } else if (owner === 6) {
       books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
-      videos = await updateMedia("videos.json", videos, applyVideos, request);
+      videos = await updateMedia("videos.json", videos, applyVideos, {...request, gesture});
     } else {
       throw Error("Operation denied for this provider or task state");
     }
@@ -1810,11 +1893,36 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return persistMedia("books.json", previous, books);
   }
 
-  async function applyVideos(previous, {action, path, id, position, text}) {
+  async function applyVideos(previous, {action, path, id, position, text, gesture}) {
+    const current = previous.playlist.find(item => item.id === previous.current);
+    if (action === "video_play") {
+      if (!current) throw Error("Select a video first.");
+      const subtitles = invalidTrack(previous, current.id) ? null : previous.subtitles[current.id];
+      player.start(current, previous.positions[current.id] || 0, subtitles, gesture);
+      return consumePlayback(previous);
+    }
+    if (action === "video_pause") {
+      player.pause();
+      return consumePlayback(previous);
+    }
+    if (action === "video_import") {
+      if (previous.playlist.length >= 64) throw Error("Playlist supports up to 64 videos");
+      await chooseFile(path, VIDEO_EXTENSIONS, VIDEO_LIMIT);
+      if (previous.playlist.some(item => item.path === path)) {
+        return {...previous, status:"Video already in playlist"};
+      }
+    }
+    if (action === "video_select" && !previous.playlist.some(item => item.id === id)) {
+      throw Error("Video unavailable");
+    }
+    if (action === "video_select" && id === previous.current) return previous;
+    if (["video_import", "video_select", "video_next", "video_previous"].includes(action) ||
+        (action === "video_remove" && current?.id === id)) {
+      player.stop();
+      previous = await consumePlayback(previous);
+    }
     const videos = {...previous, playlist:[...previous.playlist], positions:{...previous.positions}, subtitles:{...previous.subtitles}, playing:false, receipt:null};
     if (action === "video_import") {
-      if (videos.playlist.length >= 64) throw new Error("Playlist supports up to 64 videos");
-      await chooseFile(path, VIDEO_EXT, 512 * 1024 * 1024);
       const idv = (await digest(new TextEncoder().encode(path))).slice(0, 16);
       if (!videos.playlist.some(item => item.id === idv)) {
         videos.playlist.push({id:idv, name:path, path, title:path.split("/").pop()});
@@ -1822,14 +1930,12 @@ export async function foundation(boot, open, wake, validate, request, localFiles
         videos.status = "Video added";
       } else videos.status = "Video already in playlist";
     } else if (action === "video_select") {
-      if (!videos.playlist.some(item => item.id === id)) throw Error("video unavailable");
       videos.current = id; videos.positions[id] ??= 0; videos.playing = false;
       videos.status = "Video selected";
-    } else if (["video_play", "video_pause", "video_subtitle_file", "video_subtitle_clear"].includes(action)) {
-      throw new Error("UNSUPPORTED_CAPABILITY · Video playback is unavailable in Web Preview");
     } else if (action === "video_seek") {
       if (!videos.current) throw Error("select a video first");
       if (typeof position !== "number" || !Number.isFinite(position) || position < 0 || position > 86400) throw Error("seek position must be a finite non-negative number");
+      if (player.seek(position)) return previous;
       videos.positions[videos.current] = position; videos.status = `Seek ${position.toFixed(1)}s`;
     } else if (["video_next","video_previous"].includes(action)) {
       if (!videos.current) throw Error("select a video first");
@@ -1838,10 +1944,23 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       const next = (idx + step + videos.playlist.length) % videos.playlist.length;
       videos.current = videos.playlist[next].id;
       videos.positions[videos.current] ??= 0; videos.playing = false; videos.status = "Video selected";
-    } else if (action === "video_subtitle") {
-      if (!videos.current) throw Error("select a video first");
-      if (typeof text !== "string" || text.length > 512 * 1024 || !text.includes("-->")) throw Error("Use text subtitles up to 512 KiB");
-      videos.subtitles[videos.current] = text; videos.status = "Subtitles loaded";
+    } else if (["video_subtitle", "video_subtitle_file", "video_subtitle_clear"].includes(action)) {
+      if (!current) throw Error("Select a video first.");
+      if (!player.captions) throw Error("UNSUPPORTED_CAPABILITY · Subtitles are unavailable.");
+      if (action === "video_subtitle_clear") {
+        delete videos.subtitles[current.id];
+        videos.status = "Subtitles cleared";
+      } else {
+        if (action === "video_subtitle_file") {
+          await chooseFile(path, CAPTION_EXTENSIONS, CAPTION_LIMIT);
+          text = await library.readHome(path, CAPTION_LIMIT);
+        }
+        videos.subtitles[current.id] = player.checkedCaptions(text);
+        videos.status = "Subtitles loaded";
+      }
+      const saved = await persistMedia("videos.json", previous, videos);
+      if (saved === videos) player.setCaptions(videos.subtitles[current.id]);
+      return saved;
     } else if (action === "video_remove") {
       const idx = videos.playlist.findIndex(item => item.id === id);
       if (idx < 0) throw Error("video unavailable");
@@ -1887,6 +2006,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
           first.public_id !== (reader ? "reader-open-feed" : "files-import")) {
         throw Error("File selection requires a direct action on the file button");
       }
+    }
+    if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== "video-play")) {
+      gesture = undefined;
     }
     const opened = action && await apply(owner, action, gesture);
     const turn = await publish();
@@ -1941,6 +2065,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     await updateReader();
     return {
       initial:await publish(), close, dispatch,
+      checkpoint:checkpointVideo,
+      mediaFrame:() => { if (player.active) player.place(); },
+      revokeMedia:() => { playbackChanged = true; player.revoke(); },
       saving:() => Boolean(task || importTask || feedTask),
       poll,
       storageUsage:() => library.stats(),

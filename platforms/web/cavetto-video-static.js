@@ -1,0 +1,249 @@
+// A private reactor per playing movie. Decode traffic is never posted to the
+// application Worker or Scene. The AudioContext clock is in seconds; reactor
+// timestamps and the shared captions interface are in integer microseconds.
+const RATE = 48000;
+const US = 1000000;
+const QUEUE_LIMIT = 32 << 20;
+const SOUND_LIMIT = 2 << 20;
+const failure = "Cannot decode this video. Check the file and supported codecs.";
+const engineError = "Could not start the built-in video decoder. Repair the Web package.";
+
+export function staticAvailable() {
+  return typeof Worker === "function" && typeof WebAssembly.compileStreaming === "function";
+}
+
+export function staticDecoder(canvas, sink) {
+  const ctx = canvas.getContext("2d");
+  const worker = new Worker(new URL("./cavetto-video-worker.js", import.meta.url), {type:"module"});
+  let audio, meter, levels;
+  function releaseAudio() {
+    meter?.disconnect();
+    void audio?.close().catch(() => {});
+    audio = meter = levels = null;
+  }
+  try {
+    audio = new AudioContext({sampleRate:RATE, latencyHint:"interactive"});
+    meter = audio.createAnalyser();
+    meter.fftSize = 256;
+    levels = new Float32Array(meter.fftSize);
+    meter.connect(audio.destination);
+  } catch {
+    // A device without audio output can still present all video frames.
+    // The source declares whether the missing output matters for this clip.
+    releaseAudio();
+  }
+
+  const frames = [], sound = [], scheduled = new Set();
+  let epoch = 0, received = false, done = false, reading = false, closed = false;
+  let paused = false, pendingFrame = false, anchor, cursor = 0, duration = -1, raf;
+  let bytes = 0, soundBytes = 0, soundUntil = 0, hasAudio = false, lastVideo = -1;
+  let decoded = 0, presented = 0, dropped = 0, samples = 0, peak = 0;
+  const clock = () => audio?.currentTime ?? performance.now() / 1000;
+  const mediaTime = () => !anchor || paused ? cursor :
+    Math.max(cursor, Math.round(anchor.pts + (clock() - anchor.at) * US));
+
+  function pull() {
+    if (reading || closed || done || !received || (paused && !pendingFrame) ||
+        frames.length >= 8 || bytes >= QUEUE_LIMIT ||
+        (audio && anchor && soundUntil - audio.currentTime > 1)) return;
+    reading = true;
+    worker.postMessage({type:"pull", epoch});
+  }
+  function silence() {
+    for (const item of scheduled) {
+      item.onended = null;
+      item.stop();
+      item.disconnect();
+    }
+    scheduled.clear();
+    soundUntil = 0;
+  }
+  function reset() {
+    cancelAnimationFrame(raf);
+    silence();
+    anchor = null;
+    frames.length = sound.length = 0;
+    lastVideo = -1;
+    bytes = soundBytes = 0;
+    done = reading = false;
+    pendingFrame = true;
+  }
+  function schedule(packet) {
+    // One transferable packet contains interleaved f32 L,R pairs. Schedule
+    // against the shared origin, trimming already elapsed samples on a stall.
+    const pcm = new Float32Array(packet.bytes);
+    const at = anchor.at + (packet.pts - anchor.pts) / US;
+    const elapsed = Math.max(0, audio.currentTime - at);
+    const count = pcm.length / 2;
+    if (elapsed >= count / RATE) return;
+    if (at - audio.currentTime > 5 || scheduled.size >= 256) throw Error(failure);
+    const buffer = audio.createBuffer(2, count, RATE);
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+    for (let i = 0; i < count; i++) {
+      const l = pcm[i * 2], r = pcm[i * 2 + 1];
+      if (!Number.isFinite(l) || !Number.isFinite(r)) throw Error(failure);
+      left[i] = Math.max(-1, Math.min(1, l));
+      right[i] = Math.max(-1, Math.min(1, r));
+    }
+    const item = audio.createBufferSource();
+    item.buffer = buffer;
+    item.connect(meter);
+    const release = () => {
+      item.disconnect();
+      scheduled.delete(item);
+    };
+    item.onended = release;
+    item.start(Math.max(at, audio.currentTime), elapsed);
+    scheduled.add(item);
+    soundUntil = Math.max(soundUntil, at + buffer.duration);
+    samples += count;
+  }
+  function draw(frame) {
+    const {width, height, pts} = frame;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.bytes), width, height), 0, 0);
+    cursor = pts;
+    lastVideo = pts;
+    pendingFrame = false;
+    presented++;
+    sink.frame(pts);
+  }
+  function tick() {
+    if (closed || (paused && !pendingFrame)) return;
+    try {
+      if (audio && audio.state !== "running") {
+        // Resume may be denied or the output device may disappear. Take
+        // one clock sample before retiring the entire audio graph.
+        const pts = mediaTime();
+        silence();
+        releaseAudio();
+        if (anchor) anchor = {pts, at:clock()};
+      }
+      if (!anchor && frames.length) {
+        anchor = {pts:frames[0].pts, at:clock() + (audio ? .05 : 0)};
+        if (!paused && audio) for (const packet of sound) schedule(packet);
+        sound.length = 0;
+        soundBytes = 0;
+      }
+      if (anchor) {
+        const now = mediaTime();
+        let next;
+        while (frames.length && ((!next && pendingFrame) || frames[0].pts <= now)) {
+          if (next) dropped++;
+          next = frames.shift();
+          bytes -= next.bytes.byteLength;
+        }
+        if (next) draw(next);
+        if (paused) return;
+        if (audio && hasAudio) {
+          meter.getFloatTimeDomainData(levels);
+          for (const level of levels) peak = Math.max(peak, Math.abs(level));
+        }
+        if (done && !frames.length && !scheduled.size && now >= lastVideo) {
+          sink.ended();
+          return;
+        }
+      } else if (done && !frames.length) {
+        if (presented && cursor > 0) sink.ended();
+        else sink.failed(failure);
+        return;
+      }
+      pull();
+      raf = requestAnimationFrame(tick);
+    } catch {
+      sink.failed(failure);
+    }
+  }
+  function receive({data}) {
+    if (closed || data.epoch !== epoch) return;
+    reading = false;
+    try {
+      if (data.type === "ready") {
+        received = true;
+        duration = data.duration;
+        hasAudio = data.audio;
+      } else if (data.type === "video") {
+        decoded++;
+        frames.push(data);
+        bytes += data.bytes.byteLength;
+      } else if (data.type === "audio") {
+        if (audio && anchor && !paused) schedule(data);
+        else if (audio && !paused) {
+          // A long audio-only prefix cannot grow the input queue forever.
+          while (sound.length >= 128 || soundBytes + data.bytes.byteLength > SOUND_LIMIT) {
+            soundBytes -= sound.shift().bytes.byteLength;
+          }
+          soundBytes += data.bytes.byteLength;
+          sound.push(data);
+        }
+      } else if (data.type === "eof") {
+        done = true;
+      } else if (data.type !== "continue") {
+        sink.failed(data.phase === "engine" ? engineError : failure);
+        return;
+      }
+      pull();
+    } catch {
+      sink.failed(failure);
+    }
+  }
+  worker.onmessage = receive;
+  worker.onerror = event => {
+    event.preventDefault();
+    if (!closed) sink.failed(engineError);
+  };
+  worker.onmessageerror = () => { if (!closed) sink.failed(failure); };
+
+  function request(offset, blob) {
+    reset();
+    cursor = Math.max(0, Math.round(offset * US));
+    if (duration > 0 && cursor >= duration) {
+      sink.ended();
+      return;
+    }
+    epoch++;
+    reading = true;
+    worker.postMessage({type:blob ? "open" : "seek", target:cursor, epoch, blob});
+    raf = requestAnimationFrame(tick);
+  }
+  return {
+    async play(blob, offset) {
+      paused = false;
+      if (audio && audio.state !== "running") {
+        let timer;
+        try {
+          await Promise.race([audio.resume(), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
+        } catch {
+          releaseAudio();
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (!closed) request(offset, blob);
+    },
+    pause() {
+      const time = mediaTime();
+      paused = true;
+      reset();
+      pendingFrame = false;
+      cursor = time;
+      sink.paused(cursor);
+    },
+    seek(offset) { request(offset); },
+    position() { return mediaTime() / US; },
+    get audioMissing() { return hasAudio && !audio; },
+    stats() { return {decoded, presented, dropped, samples, peak, hasAudio, audioMissing:this.audioMissing}; },
+    close() {
+      closed = true;
+      reset();
+      releaseAudio();
+      worker.onmessage = null;
+      worker.postMessage({type:"close"});
+      // A synchronous malformed stream may not reach the next message.
+      setTimeout(() => worker.terminate(), 250);
+    },
+  };
+}

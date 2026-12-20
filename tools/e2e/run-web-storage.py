@@ -148,11 +148,16 @@ def main():
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     source = ADAPTER.read_bytes()
-    report = {"adapter_sha256": hashlib.sha256(source).hexdigest(), "cases": []}
+    media = {name: ADAPTER.with_name(name).read_bytes()
+             for name in ("cavetto-video.js", "cavetto-video-static.js")}
+    report = {"adapter_sha256": hashlib.sha256(source).hexdigest(),
+              "video_sha256": {n:hashlib.sha256(data).hexdigest() for n,data in media.items()}, "cases": []}
 
     def serve(route):
         if route.request.url.endswith("/library.js"):
             route.fulfill(content_type="text/javascript", body=source)
+        elif (key := route.request.url.rsplit("/", 1)[-1]) in media:
+            route.fulfill(content_type="text/javascript", body=media[key])
         else:
             route.fulfill(content_type="text/html", body="<!doctype html><title>Web storage</title>")
 

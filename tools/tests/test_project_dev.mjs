@@ -61,7 +61,7 @@ test("ready descriptors require a process and session, malformed contents stay p
   assert.throws(() => readInfo(file), error => error.message === "Invalid ready descriptor " + file);
 });
 
-test("Web preflight requires the isolated file chooser before building or starting", async t => {
+test("Web preflight requires the isolated chooser and media adapters before building or starting", async t => {
   const root = project(t);
   const web = path.join(root, "platforms", "web");
   mkdirSync(web, { recursive: true });
@@ -72,8 +72,15 @@ test("Web preflight requires the isolated file chooser before building or starti
     writeFileSync(path.join(web, "cavetto-" + name + ".js"), "export {}");
   }
   writeFileSync(path.join(web, "cavetto-web-runtime.html"), "<!doctype html>");
-  await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
-    error => error.code === "ENOENT" && path.basename(error.path) === "cavetto-local-file.js");
+  for (const name of ["local-file", "video", "video-static", "video-worker"]) {
+    const file = "cavetto-" + name + ".js";
+    await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
+      error => error.code === "ENOENT" && path.basename(error.path) === file);
+    writeFileSync(path.join(web, file), "");
+    await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
+      /empty Web asset/);
+    writeFileSync(path.join(web, file), "export {}");
+  }
   assert(!existsSync(path.join(root, ".cavetto")));
 });
 
@@ -105,6 +112,16 @@ test("Web preflight follows only reachable imports, tolerates cycles and rejects
   write("snippets/rune-1/nested.js", "export {}");
   write("cavetto_rune_web_host_bg.wasm", "not a module");
   assert.throws(() => verifyPreviewBinding(root), /Invalid WASM header/);
+});
+
+test("The static media kit must include both redistribution notices and the reactor", t => {
+  const { root, write } = assets(t);
+  write("cavetto_video.RELINK.txt", "relink instructions");
+  assert.throws(() => verifyPreviewBinding(root), /cavetto_video\.wasm/);
+  write("cavetto_video.wasm", Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  assert.throws(() => verifyPreviewBinding(root), /cavetto_video\.LICENSE/);
+  write("cavetto_video.LICENSE.txt", "license");
+  verifyPreviewBinding(root);
 });
 
 test("Web preflight rejects relative imports outside the generated subtree", t => {

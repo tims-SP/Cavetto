@@ -1,0 +1,368 @@
+// One host-owned surface for video.playback@1. The application gets a
+// playback state, never a browser object, byte buffer, path or decoder URL.
+import { staticAvailable, staticDecoder } from "./cavetto-video-static.js";
+
+export const CAPTION_LIMIT = 512 * 1024;
+export const CAPTION_EXTENSIONS = ["srt", "vtt"];
+export const VIDEO_LIMIT = 512 * 1024 * 1024;
+export const VIDEO_EXTENSIONS = ["mp4", "webm", "mkv"];
+const formats = {mp4:"video/mp4", webm:"video/webm", mkv:"video/x-matroska"};
+const seconds = value => Number.isFinite(value) && value >= 0 && value <= 86400;
+const invalidCaption = "Choose UTF-8 SRT or WebVTT subtitles up to 512 KiB with timed text.";
+const unsupported = "UNSUPPORTED_CAPABILITY · Video playback is unavailable in Web Preview";
+const failed = "Cannot play this video. Check the file and decoder support.";
+const US = 1000000;
+
+// Rune uses window-logical units. Never size a video to just the visible
+// portion of its panel: scrolling clips the image without rescaling it.
+function placeVideo(plane, frame, generation, owner) {
+  const {snapshot, canvas} = frame;
+  const slots = snapshot?.mediaSlots?.filter(slot =>
+    slot.surface === owner && slot.surfaceId === "video-output" &&
+    Math.floor(slot.node / 2 ** 32) === owner);
+  if (!canvas || generation !== snapshot?.generation || slots?.length !== 1) return false;
+  const {bounds, clip} = slots[0];
+  const valid = rect => rect?.coordinateSpace === "window-logical" &&
+    [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) && rect.width > 0 && rect.height > 0;
+  if (!valid(bounds) || !valid(clip)) return false;
+  const left = Math.max(0, clip.x - bounds.x);
+  const top = Math.max(0, clip.y - bounds.y);
+  const right = Math.max(0, bounds.x + bounds.width - (clip.x + clip.width));
+  const bottom = Math.max(0, bounds.y + bounds.height - (clip.y + clip.height));
+  if (left + right >= bounds.width || top + bottom >= bounds.height) return false;
+  Object.assign(plane.style, {
+    left:(canvas.left + bounds.x) + "px", top:(canvas.top + bounds.y) + "px",
+    width:bounds.width + "px", height:bounds.height + "px",
+    clipPath:"inset(" + [top, right, bottom, left].map(x => x + "px").join(" ") + ")",
+  });
+  return true;
+}
+
+function makePlane(engine) {
+  const plane = document.createElement("div");
+  plane.inert = true;
+  plane.setAttribute("aria-hidden", "true");
+  Object.assign(plane.style, {position:"fixed", pointerEvents:"none", zIndex:"1", overflow:"hidden",
+    background:"#08080a"});
+  const canvas = document.createElement("canvas");
+  canvas.dataset.cavettoVideo = engine;
+  Object.assign(canvas.style, {display:"block", width:"100%", height:"100%", objectFit:"contain"});
+  const text = document.createElement("div");
+  text.setAttribute("data-cavetto-captions", "");
+  Object.assign(text.style, {position:"absolute", left:"50%", bottom:"5%", transform:"translateX(-50%)",
+    boxSizing:"border-box", maxWidth:"93%", maxHeight:"90%", whiteSpace:"pre-line", overflow:"hidden",
+    overflowWrap:"anywhere", padding:"2px 6px", color:"white", backgroundColor:"rgba(0,0,0,.8)",
+    textAlign:"center", font:"500 16px/1.25 system-ui, sans-serif"});
+  text.hidden = true;
+  plane.append(canvas, text);
+  return {plane, canvas, text};
+}
+
+// Keep the native browser decoder as an explicit alternative for a kit built
+// without the reactor. Both engines present frames into the same clipped
+// canvas. A native video layer above Rune would also cover modal controls.
+function browserDecoder(canvas, sink) {
+  const ctx = canvas.getContext("2d");
+  const video = document.createElement("video");
+  const lifetime = new AbortController();
+  let url, callback, presented = 0;
+  video.disableRemotePlayback = true;
+  video.disablePictureInPicture = true;
+  video.playsInline = true;
+  video.tabIndex = -1;
+  video.inert = true;
+  Object.assign(video.style, {position:"absolute", width:"1px", height:"1px", left:"0", top:"0", opacity:"0"});
+  canvas.parentElement.appendChild(video);
+
+  function observe() {
+    if (callback == null && !lifetime.signal.aborted) {
+      callback = video.requestVideoFrameCallback(draw);
+    }
+  }
+  function paint(time) {
+    if (lifetime.signal.aborted) return;
+    const width = video.videoWidth, height = video.videoHeight;
+    if (!video.seeking && video.readyState >= 2 && width && height && Number.isFinite(time)) {
+      try {
+        if (width * height > 16 * 1024 * 1024) throw Error(failed);
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        ctx.drawImage(video, 0, 0);
+        presented++;
+        sink.frame(Math.round(time * US));
+      } catch {
+        sink.failed(failed);
+        return;
+      }
+    }
+  }
+  function draw(_, metadata) {
+    callback = null;
+    if (metadata.presentedFrames && !video.paused) paint(metadata.mediaTime);
+    if (!video.paused && !video.ended) observe();
+  }
+  const listen = (name, fn) => video.addEventListener(name, event => {
+    if (event.isTrusted) fn();
+  }, {signal:lifetime.signal});
+  listen("playing", observe);
+  listen("seeked", () => {
+    // No compositor callback is guaranteed for a paused element. seeked
+    // with HAVE_CURRENT_DATA grants a decoded frame to drawImage().
+    if (video.paused && !video.ended) paint(video.currentTime);
+    else observe();
+  });
+  listen("pause", () => {
+    if (video.paused && !video.ended) sink.paused(Math.round(video.currentTime * US));
+  });
+  listen("ended", sink.ended);
+  listen("error", () => sink.failed(failed));
+  return {
+    async play(blob, offset) {
+      if (blob) {
+        url = URL.createObjectURL(blob);
+        listen("loadedmetadata", () => {
+          if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) {
+            sink.failed(failed);
+          } else if (offset > 0 && offset < video.duration) {
+            video.currentTime = offset;
+          }
+        });
+        video.src = url;
+      }
+      await video.play();
+      observe();
+    },
+    pause:() => video.pause(),
+    seek(seconds) {
+      if (seconds >= video.duration) sink.ended();
+      else video.currentTime = seconds;
+    },
+    position:() => video.currentTime,
+    stats:() => ({presented, decoded:video.getVideoPlaybackQuality?.().totalVideoFrames,
+      decodedAudio:video.webkitAudioDecodedByteCount}),
+    close() {
+      lifetime.abort();
+      if (callback != null) video.cancelVideoFrameCallback(callback);
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      video.remove();
+      if (url) URL.revokeObjectURL(url);
+    },
+  };
+}
+
+// One controller per workspace generation. DOM callbacks and decoder messages
+// only queue observations. The serialized host loop owns persistence and the
+// next application turn, including retries and synchronous navigation.
+export function createBrowserPlayer({media, engine, owner, wake, open}) {
+  const lifetime = new AbortController();
+  const probe = document.createElement("video");
+  const compatible = engine === "static" ? staticAvailable() : engine === "browser" &&
+    typeof probe.requestVideoFrameCallback === "function" &&
+    typeof probe.cancelVideoFrameCallback === "function" && typeof probe.play === "function" &&
+    typeof URL.createObjectURL === "function" && typeof URL.revokeObjectURL === "function";
+  const Decoder = engine === "static" ? staticDecoder : browserDecoder;
+  const Captions = media?.captions;
+  let session = null, pending = null, denied = false;
+
+  function supported() {
+    return Boolean(compatible && media?.supported && !denied && !lifetime.signal.aborted);
+  }
+  function position(s) {
+    const time = s.decoder.position();
+    return s.confirmed && !s.seeking && seconds(time) ? time : s.position;
+  }
+  function publish(s, status, save = false) {
+    const now = performance.now();
+    if (save) s.saved = now;
+    s.published = now;
+    pending = {id:s.id, status, position:s.position, save:save || !!pending?.save};
+    media.report({engine, phase:s === session ? s.phase : "closed", position:s.position, ...s.decoder.stats()});
+    wake();
+  }
+  function timeout(s, ms, reason) {
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => { if (s === session) stop(reason); }, ms);
+  }
+  function stop(status = "Paused", ended = false) {
+    const s = session;
+    if (!s) return;
+    session = null;
+    s.position = ended ? 0 : position(s);
+    clearTimeout(s.timer);
+    if (!lifetime.signal.aborted) publish(s, status, true);
+    s.decoder.close();
+    s.captions?.free();
+    s.plane.remove();
+  }
+  function place() {
+    const s = session;
+    if (s) s.plane.hidden = !placeVideo(s.plane, media.frame(), s.generation, owner);
+  }
+  function displayCaption(s, pts) {
+    const value = s.captions?.text_at(pts) ?? "";
+    if (s.text.textContent !== value) {
+      s.text.textContent = value;
+      s.text.hidden = !value;
+    }
+  }
+  function sinkFor(s) {
+    return {
+      frame(pts) {
+        if (session !== s || !Number.isSafeInteger(pts) || !seconds(pts / US)) return;
+        displayCaption(s, pts);
+        if (s.phase === "pausing") return;
+        // A successful play(), file-open or seek never counts as a frame.
+        // Both decoders reach this point only after writing canvas pixels.
+        const opening = s.phase === "opening";
+        const seeking = s.seeking;
+        if (!opening && !seeking && (s.phase !== "playing" || performance.now() - s.published < 1000)) return;
+        clearTimeout(s.timer);
+        s.confirmed = true;
+        s.seeking = false;
+        s.position = pts / US;
+        if (opening) s.phase = "playing";
+        publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
+      },
+      paused(pts) {
+        if (session !== s || !s.confirmed) return;
+        clearTimeout(s.timer);
+        s.phase = "paused";
+        s.position = seconds(pts / US) ? pts / US : s.position;
+        publish(s, "Paused", true);
+      },
+      failed(message) { if (session === s) stop(message); },
+      ended() { if (session === s) stop("Video finished", true); },
+    };
+  }
+  async function resume(s) {
+    s.phase = "opening";
+    timeout(s, 45000, "Video took too long to open.");
+    publish(s, "Opening video…");
+    try {
+      let blob;
+      if (!s.opened) {
+        const source = await open(s.item);
+        if (session !== s) return;
+        const type = formats[s.item.path.split(".").pop().toLowerCase()];
+        if (!(source instanceof Blob) || !source.size || source.size > VIDEO_LIMIT || !type) {
+          throw Error(failed);
+        }
+        blob = source.slice(0, source.size, type);
+        s.opened = true;
+      }
+      await s.decoder.play(blob, s.position);
+    } catch (error) {
+      if (session === s) stop(error.name === "NotAllowedError"
+        ? "Browser blocked playback. Select Play again in this tab." : failed);
+    }
+  }
+  function start(item, offset, subtitles, gesture) {
+    if (!supported()) throw Error(unsupported);
+    if (!gesture?.() || document.hidden) throw Error("Select Play directly in this browser tab to allow playback.");
+    if (session && session.id === item.id && session.phase === "paused") {
+      void resume(session);
+      return;
+    }
+    if (session) throw Error("A playback command is in progress.");
+    const surface = makePlane(engine);
+    const frame = media.frame();
+    const generation = frame.snapshot.generation;
+    if (!placeVideo(surface.plane, frame, generation, owner)) {
+      throw Error("Scroll the video panel into view and select Play.");
+    }
+    const s = {...surface, generation, id:item.id, item, position:offset, saved:performance.now()};
+    if (subtitles && Captions) {
+      try { s.captions = new Captions(subtitles); }
+      catch { throw Error("Clear the saved subtitles or choose a valid SRT or WebVTT file."); }
+    }
+    try {
+      s.decoder = Decoder(s.canvas, sinkFor(s));
+    } catch {
+      s.captions?.free();
+      throw Error("Unable to start the selected decoder. Check the Web package and browser.");
+    }
+    session = s;
+    document.body.appendChild(s.plane);
+    void resume(s);
+  }
+
+  const background = () => stop("Playback stopped when the preview was hidden.");
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) background();
+  }, {signal:lifetime.signal});
+  document.addEventListener("freeze", background, {signal:lifetime.signal});
+  window.addEventListener("pagehide", background, {signal:lifetime.signal});
+  return {
+    get supported() { return supported(); },
+    get captions() { return Boolean(supported() && Captions); },
+    get active() { return Boolean(session); },
+    get pending() { return Boolean(pending); },
+    get state() {
+      return {playing:session?.phase === "playing", pausing:session?.phase === "pausing",
+        opening:session?.phase === "opening", audio_missing:Boolean(session?.decoder.audioMissing)};
+    },
+    start, stop, place,
+    pause() {
+      if (!supported()) throw Error(unsupported);
+      const s = session;
+      if (s?.phase !== "playing") throw Error("No video is playing.");
+      s.phase = "pausing";
+      timeout(s, 10000, "The decoder did not pause playback.");
+      publish(s, "Pausing…");
+      s.decoder.pause();
+    },
+    seek(seconds) {
+      const s = session;
+      if (!s) return false;
+      if (!s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
+      s.seeking = true;
+      timeout(s, 10000, "Could not seek to the requested position.");
+      s.decoder.seek(seconds);
+      return true;
+    },
+    checkedCaptions(input) {
+      let text;
+      try {
+        text = typeof input === "string" ? input : new TextDecoder("utf-8", {fatal:true}).decode(input);
+        new Captions(text).free();
+      } catch {
+        throw Error(invalidCaption);
+      }
+      return text;
+    },
+    setCaptions(text) {
+      if (!supported() || !Captions) throw Error("UNSUPPORTED_CAPABILITY · Subtitles are unavailable.");
+      if (session) {
+        const next = text ? new Captions(text) : null;
+        session.captions?.free();
+        session.captions = next;
+        displayCaption(session, Math.round(position(session) * US));
+      }
+    },
+    checkpoint() {
+      if (session?.confirmed) {
+        session.position = position(session);
+        publish(session, session.phase === "playing" ? "Playing" : "Paused", true);
+      }
+    },
+    take() {
+      const result = pending;
+      pending = null;
+      return result;
+    },
+    revoke() {
+      denied = true;
+      stop("Playback access was revoked.");
+      wake();
+    },
+    close() {
+      lifetime.abort();
+      stop();
+      pending = null;
+    },
+  };
+}

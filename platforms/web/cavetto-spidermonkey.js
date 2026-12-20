@@ -18,7 +18,9 @@ export async function previewRequest(path, options = {}) {
   const response = await fetch(url, {...options, headers, redirect:"error"});
   if (!response.ok) {
     const message = (await response.text()).slice(0, 300);
-    throw Error("Web Preview request rejected (" + response.status + ") " + message);
+    const error = Error("Web Preview request rejected (" + response.status + ") " + message);
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -34,7 +36,7 @@ export function prepareEngine() {
   return engine;
 }
 
-async function prepare(url, deadline, wake, validate, candidate) {
+async function prepare(url, deadline, wake, validate, candidate, media) {
   const remaining = Math.ceil(deadline - performance.now());
   if (remaining <= 0) throw Error("Preview preparation expired in the Worker queue");
   const boot = candidate ?? await (await previewRequest(url, {
@@ -46,7 +48,7 @@ async function prepare(url, deadline, wake, validate, candidate) {
     // after startup is a separate operation with its own bounded turn.
     let starting = true;
     const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, true);
-    const workspace = await foundation(boot, open, wake, validate, previewRequest, localFiles);
+    const workspace = await foundation(boot, open, wake, validate, previewRequest, localFiles, media);
     starting = false;
     return workspace;
   }
@@ -202,9 +204,21 @@ export class SpiderMonkeyWorker {
   #queued = 0;
   #pending;
   #validate;
+  #media;
 
-  constructor(validate) {
+  constructor(validate, media) {
     this.#validate = validate;
+    this.#media = media;
+  }
+
+  mediaFrame() {
+    this.#vm?.mediaFrame?.();
+  }
+
+  revokeMedia() {
+    if (!this.#media?.supported) return;
+    this.#media.supported = false;
+    this.#vm?.revokeMedia?.();
   }
 
   // Reuse the command queue so a progress update never races a VM turn.
@@ -260,7 +274,8 @@ export class SpiderMonkeyWorker {
     let payloadData;
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
-      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate, command.candidate);
+      await this.#vm?.checkpoint?.();
+      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate, command.candidate, this.#media);
       try {
         this.#validate(next.initial.batches, true);
         if (type === "hot_reload" && performance.now() > expires) {

@@ -11,6 +11,7 @@ from pathlib import Path
 HOST = "cavetto_rune_web_host"
 BENCH = "cavetto_bench_web"
 FONTS = ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt")
+VIDEO = ("cavetto_video.wasm", "cavetto_video.LICENSE.txt", "cavetto_video.RELINK.txt")
 # wasm-bindgen emits ES imports with the source path in a quoted literal.
 IMPORT = re.compile(r"""\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']""")
 
@@ -75,11 +76,23 @@ def generated_module(root: Path, relative: Path, imported: set[Path], revision: 
     return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
 
 
+def video_assets(root: Path) -> tuple[Path, ...]:
+    """Legacy browser-only kits have none. A static decoder always ships with its notices."""
+    if not any((root / name).exists() or (root / name).is_symlink() for name in VIDEO):
+        return ()
+    for name in VIDEO:
+        path = _asset(root, Path(name))
+        if name.endswith(".txt") and not path.read_text(encoding="utf-8").strip():
+            raise ValueError(f"Missing video notice: {name}")
+    return tuple(map(Path, VIDEO))
+
+
 def copy_rune_assets(source: Path, dest: Path, binding: str = HOST) -> None:
     """Stage the same checked host, modules, full fonts and license in each package."""
     required = [Path(f"{binding}.js"), Path(f"{binding}_bg.wasm"), *map(Path, FONTS)]
     if binding == HOST:
         required.append(Path("cavetto_spidermonkey.wasm"))
+        required.extend(video_assets(source))
     for rel in (*required, *sorted(snippets(source, binding))):
         asset = _asset(source, rel)
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +102,7 @@ def copy_rune_assets(source: Path, dest: Path, binding: str = HOST) -> None:
 # Only the repository developer launcher publishes whole directories. Kits
 # consume the same files through copy_rune_assets and never run a compiler.
 GENERATED = {HOST + suffix for suffix in (".js", ".d.ts", "_bg.wasm", "_bg.wasm.d.ts")}
-GENERATED.update((*FONTS, "cavetto_spidermonkey.wasm", "snippets"))
+GENERATED.update((*FONTS, *VIDEO, "cavetto_spidermonkey.wasm", "snippets"))
 
 
 def _files(root: Path):
@@ -109,6 +122,7 @@ def _files(root: Path):
 
 def verify_binding(root: Path, revision: str) -> None:
     files = {path.relative_to(root) for path in _files(root)}
+    video_assets(root)
     for name in (HOST + ".js", HOST + "_bg.wasm", "cavetto_spidermonkey.wasm", *FONTS):
         _asset(root, Path(name))
     imports = snippets(root)
@@ -168,6 +182,8 @@ def publish_binding(root: Path, staging: Path, revision: str) -> None:
     if not live.exists():
         candidate.rename(live)
         return
+    if not (candidate / VIDEO[0]).exists() and any((live / entry).exists() for entry in VIDEO):
+        raise ValueError("Rebuild the video decoder before replacing the active Web Preview")
     # pkg/ can also hold user files. Preserve them and reject foreign code
     # instead of deleting it, importing it, or following a link into it.
     for entry in live.iterdir():

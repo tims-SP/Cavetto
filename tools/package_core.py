@@ -9,12 +9,13 @@ import tempfile
 import zipfile
 
 if __package__:
-    from .rune_web_assets import copy_rune_assets
+    from .rune_web_assets import copy_rune_assets, video_assets
 else:
-    from rune_web_assets import copy_rune_assets
+    from rune_web_assets import copy_rune_assets, video_assets
 
 DESKTOP = ("windows", "linux", "macos")
-WEB_ASSETS = ("foundation.js", "local-file.js", "web-runtime.html", "web-runtime.js", "spidermonkey.js",
+WEB_ASSETS = ("foundation.js", "local-file.js", "video.js", "video-static.js", "video-worker.js",
+              "web-runtime.html", "web-runtime.js", "spidermonkey.js",
               "spidermonkey-worker.js", "wasi.js")
 
 
@@ -93,6 +94,10 @@ exec ./bin/{host} --listen 127.0.0.1:0 --ready-file "$data/ready.json" --data-di
 
 
 def stage(root, target):
+    if target == "web" and not video_assets(Path("pkg")):
+        raise ValueError("Missing Web video reactor. Run python3 tools/build_media.py wasm "
+                         "--out pkg/cavetto_video.wasm before packaging")
+
     def copy(source, dest=None):
         path = root / (dest if dest else source)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +125,9 @@ def stage(root, target):
         path = root / name
         path.write_bytes(text.encode())
         path.chmod(0o755)
-    hint = ("After startup open http://127.0.0.1:8788/ in a local browser. Keep the Linux x86_64 bridge running."
+    hint = ("After startup open http://127.0.0.1:8788/ in a local browser. Keep the Linux x86_64 bridge running.\n"
+            "In Files, import a local movie and optional SRT or VTT. Open Video, add it and select Play.\n"
+            "The video decoder uses FFmpeg. See pkg/cavetto_video.LICENSE.txt and pkg/cavetto_video.RELINK.txt."
             if target == "web" else "Use the motion launcher for the UI Kit and animation lab.")
     (root / "README.txt").write_text(
         f"Cavetto Core  |  SpiderMonkey  |  {target} development build\n\n"

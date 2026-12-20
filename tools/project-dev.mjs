@@ -13,6 +13,9 @@ const execute = promisify(execFile);
 const WEB_FILES = [
   "platforms/web/cavetto-foundation.js",
   "platforms/web/cavetto-local-file.js",
+  "platforms/web/cavetto-video.js",
+  "platforms/web/cavetto-video-static.js",
+  "platforms/web/cavetto-video-worker.js",
   "platforms/web/cavetto-spidermonkey-worker.js",
   "platforms/web/cavetto-spidermonkey.js",
   "platforms/web/cavetto-wasi.js",
@@ -28,7 +31,21 @@ const PREVIEW_ASSETS = [
   "Inter-SemiBold.ttf",
   "Inter-LICENSE.txt",
 ];
+const VIDEO_ASSETS = ["cavetto_video.wasm", "cavetto_video.LICENSE.txt", "cavetto_video.RELINK.txt"];
 const WASM_HEADER = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+
+/** @param {string} root @param {string} rel */
+function webFile(root, rel) {
+  let file = root;
+  for (const part of ["", ...rel.split("/")]) {
+    file = path.join(file, part);
+    if (fs.lstatSync(file).isSymbolicLink()) throw new Error("Symbolic link in Web asset " + file);
+  }
+  const stat = fs.statSync(file);
+  if (!stat.isFile() || stat.size === 0) throw new Error("Missing or empty Web asset " + file);
+  fs.accessSync(file, fs.constants.R_OK);
+  return file;
+}
 
 /**
  * Verify exactly the generated Rune binding and its reachable snippets. The
@@ -39,15 +56,11 @@ const WASM_HEADER = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
 export function verifyPreviewBinding(root) {
   const pkg = path.resolve(root, "pkg");
   const pending = new Set(PREVIEW_ASSETS);
+  if (VIDEO_ASSETS.some(name => fs.lstatSync(path.join(pkg, name), { throwIfNoEntry: false }))) {
+    for (const name of VIDEO_ASSETS) pending.add(name);
+  }
   for (const rel of pending) {
-    let file = pkg;
-    for (const part of ["", ...rel.split("/")]) {
-      file = path.join(file, part);
-      if (fs.lstatSync(file).isSymbolicLink()) throw new Error("Symbolic link in Web asset " + file);
-    }
-    const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size === 0) throw new Error("Missing or empty Web asset " + file);
-    fs.accessSync(file, fs.constants.R_OK);
+    const file = webFile(pkg, rel);
     if (rel.endsWith(".wasm")) {
       const fd = fs.openSync(file, "r");
       try {
@@ -251,7 +264,7 @@ export async function launchProject(options) {
   const cli = path.resolve(binDir, "cavetto-dev" + suffix);
   for (const binary of [host, cli]) fs.accessSync(binary, fs.constants.X_OK);
   if (web) {
-    for (const file of WEB_FILES) fs.accessSync(path.resolve(webRoot, file), fs.constants.R_OK);
+    for (const file of WEB_FILES) webFile(path.resolve(webRoot), file);
     verifyPreviewBinding(webRoot);
   }
 

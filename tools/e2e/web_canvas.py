@@ -1,12 +1,14 @@
 """Real Web Preview input against a built workspace or unpacked kit."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 from playwright.sync_api import sync_playwright
@@ -26,7 +28,54 @@ def canvas_parser(description, feed="apps/foundation/welcome.xml"):
     return parser
 
 
-def run_canvas(options, driver, *args):
+@contextmanager
+def browser_context(playwright, options, temp, real_visibility):
+    viewport = {"width":options.width, "height":options.height}
+    if not real_visibility:
+        browser = playwright.chromium.launch(executable_path=options.executable)
+        try:
+            yield browser.new_context(viewport=viewport)
+        finally:
+            browser.close()
+        return
+
+    # Playwright normally forces every tab to be focused and visible, even
+    # when navigating between real tabs. Attach to a private, loopback-only
+    # Chromium with no default overrides to exercise its visibility policy.
+    from browser_launcher import CHROMIUM_FLAGS
+    profile = temp / "visibility-profile"
+    profile.mkdir(mode=0o700)
+    process = subprocess.Popen([
+        options.executable or playwright.chromium.executable_path, *CHROMIUM_FLAGS,
+        "--headless=new", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+        f"--user-data-dir={profile}", "about:blank"
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def ready():
+            if process.poll() is not None:
+                raise RuntimeError("Chromium stopped during startup")
+            marker = profile / "DevToolsActivePort"
+            lines = marker.read_text().splitlines() if marker.exists() else []
+            return int(lines[0]) if len(lines) >= 2 else None
+
+        port = foundation.until(ready, 20)
+        browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", no_defaults=True)
+        try:
+            context = browser.contexts[0]
+            context.on("page", lambda page: page.set_viewport_size(viewport))
+            yield context
+        finally:
+            browser.close()
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def run_canvas(options, driver, *args, real_visibility=False):
     if not __debug__:
         raise RuntimeError("Canvas checks require Python assertions")
     options.android_serial = options.ios_udid = None
@@ -34,15 +83,11 @@ def run_canvas(options, driver, *args):
     options.width, options.height = 1152, 1040
     env = dict(os.environ)
     with tempfile.TemporaryDirectory(prefix="cavetto-web-") as temp, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=options.executable)
-        try:
-            context = browser.new_context(viewport={"width": options.width, "height": options.height})
+        with browser_context(playwright, options, Path(temp), real_visibility) as context:
             if options.storage == "IndexedDB":
                 context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
             foundation.verify(options, env, Path(temp), context,
                               driver=lambda **kw: driver(options, context, *args, **kw))
-        finally:
-            browser.close()
 
 
 class Canvas:
@@ -55,6 +100,7 @@ class Canvas:
         suffix = ".js" if options.profile == "release" else ".debug.js"
         apps = ("shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video")
         paths = [Path(options.web_bridge), Path(options.cli), options.feed,
+                 *sorted(Path("pkg").glob("cavetto_video.*")),
                  *sorted(Path("platforms/web").glob("cavetto-*.*")),
                  *sorted(Path("pkg").glob("Inter-*.ttf")),
                  *sorted(Path("pkg/snippets").rglob("*.js")),

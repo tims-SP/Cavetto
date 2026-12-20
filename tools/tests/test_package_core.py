@@ -1,5 +1,6 @@
 """Local release and debug artifacts must be complete before staging."""
 import hashlib
+from contextlib import chdir
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,16 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.package_core import launcher, verified_bundle
+from tools.package_core import launcher, stage, verified_bundle
+
+
+class WebPackageTests(unittest.TestCase):
+    def test_missing_reactor_cannot_create_an_unannounced_browser_only_package(self):
+        with tempfile.TemporaryDirectory() as temp, chdir(temp):
+            out = Path("package")
+            with self.assertRaisesRegex(ValueError, "Missing Web video reactor"):
+                stage(out, "web")
+            self.assertFalse(out.exists())
 
 
 @unittest.skipUnless(os.name == "posix", "Web preview archive includes a POSIX launcher")
