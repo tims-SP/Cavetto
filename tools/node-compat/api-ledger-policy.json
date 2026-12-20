@@ -1788,7 +1788,8 @@
         "原生 TCP 每个监听器最多 64 个命名上下文，仅切换宿主已安装的证书与密钥对，未覆盖全部安全上下文参数。",
         "getSharedSigalgs 限原生 TCP 服务端，返回与 Rustls 支持集合的交集，不保证完整提供方一致性。",
         "仅原生 TCP 握手回调可切换宿主已安装的身份。服务端升级仅限首次读取前的原生 TCP，使用宿主默认身份，暂不支持 ALPNCallback 或客户端证书请求。上游 agent2 的 X.509 v1 身份未通过当前提供方校验。",
-        "跟踪仅输出记录头元数据和明文首个握手消息的类型。队列紧张时丢弃诊断，不提供完整报文、会话内容或密钥。"
+        "跟踪仅输出记录头元数据和明文首个握手消息的类型。队列紧张时丢弃诊断，不提供完整报文、会话内容或密钥。",
+        "TLS 监听器的原始连接提供端点、归属和销毁控制。应用数据读写由加密套接字处理。未开放明文旁路。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -1816,7 +1817,8 @@
         "crates/cavetto-spidermonkey/src/node_server/hello.rs",
         "crates/cavetto-spidermonkey/src/node_io/records.rs",
         "crates/cavetto-spidermonkey/src/node_io/trace.rs",
-        "crates/cavetto-spidermonkey/src/node_io/upgrade.rs"
+        "crates/cavetto-spidermonkey/src/node_io/upgrade.rs",
+        "crates/cavetto-spidermonkey/src/node_server/accepted.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1838,7 +1840,8 @@
         "tools/node-compat/tls-trace-interop.mts",
         "tools/node-compat/tls-constructor-interop.mts",
         "tools/node-compat/tls-wrap-interop.mts",
-        "tools/node-compat/tls-handshake-write-interop.mts"
+        "tools/node-compat/tls-handshake-write-interop.mts",
+        "tools/node-compat/tls-connection-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -1860,7 +1863,8 @@
         "ALPNCallback 内的 setKeyCert 选择已安装身份，核对同一套接字、两种输入、默认身份恢复和并发连接隔离",
         "enableTrace 的握手前开关、握手后重复调用、关闭后返回值及诊断输出范围",
         "通过 TLSSocket 包装已接受的 TCP 连接，核对原始选项、SecureContext、ALPN、secure 事件顺序、身份拒绝和双端关闭",
-        "ALPNCallback 内同步 write 与 end 延迟至握手完成后发送，核对数据顺序、异步回调、正常结束和连接身份"
+        "ALPNCallback 内同步 write 与 end 延迟至握手完成后发送，核对数据顺序、异步回调、正常结束和连接身份",
+        "原生 TCP 在 connection 事件后才开始 TLS 握手。对比端点、服务器归属、ALPN 和 secureConnection 顺序、提前关闭监听器及同步拒绝连接。"
       ],
       "note": ""
     },

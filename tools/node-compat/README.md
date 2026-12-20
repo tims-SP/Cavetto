@@ -29,7 +29,7 @@ node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official 
 node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
 node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
 node tools/node-compat/esm-interop.mts "$exe" /workspace/node-official > esm-interop.json
-for probe in tls-alpn tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
+for probe in tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
   node "tools/node-compat/$probe-interop.mts" "$exe" /workspace/node-official > "$probe-interop.json"
 done
 node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls-sni-interop.json
@@ -55,7 +55,7 @@ node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
 for probe in custom-event event-registration events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
   node "tools/node-compat/$probe-interop.mts" "$exe" > "$probe.json"
 done
-node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end > tls-wrap.jsonl
+node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end tls-server-connection-server > tls-wrap.jsonl
 node tools/node-compat/official-extra.mts node-official "$exe" events-once events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > input-events.jsonl
 node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > diagnostics-channel.jsonl
 node tools/node-compat/assert-location-test.mts
