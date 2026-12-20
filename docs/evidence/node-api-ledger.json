@@ -309,17 +309,20 @@
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/assertions.ts",
-        "tools/node-compat/assert-error.ts"
+        "tools/node-compat/assert-error.ts",
+        "tools/node-compat/assert-promises.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-p0-local-baseline.json",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/assert-async-interop.mts"
       ],
       "tested_surfaces": [
         "官方样本中可由纯 JS shim 执行的基础断言",
         "CallTracker 计数、错误报告及 Assert 解构行为",
-        "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记"
+        "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
+        "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序"
       ],
       "note": ""
     },
@@ -338,17 +341,20 @@
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/assertions.ts",
-        "tools/node-compat/assert-error.ts"
+        "tools/node-compat/assert-error.ts",
+        "tools/node-compat/assert-promises.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/assert-async-interop.mts"
       ],
       "tested_surfaces": [
         "strict 断言、throw 和异步 reject",
         "严格断言与扩展比较在同一应用实例共存",
-        "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记"
+        "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
+        "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序"
       ],
       "note": ""
     },

@@ -36,9 +36,10 @@ node tools/node-compat/official-extra.mts /workspace/node-official "$exe" punyco
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" string-decoder
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" timers-promises-scheduler timers-promises buffer-compare-offset buffer-compare buffer-copy buffer-equals
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" assert-checktag assert-deep-with-error buffer-arraybuffer
+node tools/node-compat/official-extra.mts /workspace/node-official "$exe" assert-async assert-class-destructuring assert-calltracker-calls assert-calltracker-report assert-calltracker-verify
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" readline-async-iterators-backpressure readline-async-iterators-destroy readline-async-iterators readline-carriage-return-between-chunks readline-input-onerror readline-interface-escapecodetimeout
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" tls-ticket-invalid-arg tls-secure-session tls-session-timeout-errors
-for probe in buffer-arraybuffer event-watermarks timer-promises child-stdio punycode inspect-getters url-convert url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
+for probe in assert-async buffer-arraybuffer event-watermarks timer-promises child-stdio punycode inspect-getters url-convert url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
   node "tools/node-compat/$probe-interop.mts" "$exe" /workspace/node-official > "$probe-interop.json"
 done
 node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls-sni-interop.json
