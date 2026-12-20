@@ -95,7 +95,7 @@ npm run test:node:engine
 - **网络拦截**。TCP 客户端和服务端、UDP 连接、发送与接收分别应用地址规则。宿主授权检查仍然独立。对端没有发送数据便关闭连接时，在空读缓冲区推进 EOF，保留尚未读取的数据。
 - **异步资源**。AsyncLocalStorage 的名称、EventEmitterAsyncResource 的资源引用和 Domain 的成员属性与 Node 的原型描述符对照。执行监听器时切换到创建资源的上下文，调用结束后恢复原上下文。
 - **取消信号转移**。在同一上下文通过 structuredClone 或本地消息端口转移已标记的 AbortSignal。已取消的信号立即复制原因，后续取消异步通知接收方。[双端对照](../../tools/node-compat/events-interop.mts) 检查循环引用、重复引用、Map、Set 和原因副本。未支持跨线程转移。
-- **异常捕获**。nextTick 和宿主事件批次中逸出的同步异常先通知 uncaughtExceptionMonitor，再交给捕获回调或 uncaughtException。首次加载 domain 与设置回调互斥。反向加载诊断 `test-domain-set-uncaught-exception-capture-after-load.js` 在调用位置断言失败，SpiderMonkey 报告打包脚本位置和自身的堆栈格式。入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项未接入。
+- **异常捕获**。nextTick 和宿主事件批次中逸出的同步异常先通知 uncaughtExceptionMonitor，再交给捕获回调或 uncaughtException。首次加载 domain 与设置回调互斥。反向加载冲突 `ERR_DOMAIN_CANNOT_SET_UNCAUGHT_EXCEPTION_CAPTURE` 在 `test-domain-set-uncaught-exception-capture-after-load.js` 中定位到首个命名加载函数；启用 sourcemap 时报告原始用户位置。整段原始堆栈与 Node 不完全相同。入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项未接入。
 - **字节与文本**。Buffer 支持 ASCII、Latin‑1、UTF‑8、UCS‑2、十六进制、Base64 和 Base64URL 的分段读写。StringDecoder 跨块保存未完成的字节。两端运行同一份 [编码对照脚本](../../tools/node-compat/encoding-interop.mts)，比较短写、越界、非法输入、代理对、BOM、File 属性与本地消息端口的 ArrayBuffer 转移。跨线程转移与嵌套 File 尚未验证。
 - **内存条件**。SpiderMonkey 上下文的堆上限为 64 或 128 MiB。上游 `test-string-decoder.js` 的常规分支单独验证，未执行需要超过 1.75 GiB 可用内存的超长字符串分支。该文件不计入扩展通过数。
 - **SQLite**。只打开内存数据库。应用主线程和每个预打包 Worker 各自按需启动一个独立线程管理最多 64 个内存数据库，主库页合计至多 64 MiB，每库最多 8 MiB 和 64 个会话。会话从创建时起跟踪主键变更。应用变更集时遇到冲突会先回滚，再根据 JavaScript 回调的决定重放，回调内部修改目标库的行为尚未对齐。Worker 内支持同名表隔离、序列化、反序列化和 SQL 函数回调，不共享主线程的连接、文件权限或备份目录。主线程备份先生成主库快照，进度按页数分批通知，最终由文件适配器写入授权的应用目录。活跃写事务中的备份、附加库、原生扩展和文件数据库尚不支持。反序列化要求先关闭会话并结束事务。官方文件锁测试 `test-sqlite-timeout.js` 需要跨连接打开同一个文件，尚未通过，不计入扩展回归。

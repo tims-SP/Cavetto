@@ -165,10 +165,11 @@ jobs:
           node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
-          for probe in strip-types tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
+          for probe in strip-types domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
           node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" domain-set-uncaught-exception-capture-after-load > results/node-compat/domain-capture.jsonl
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'
         run: |
