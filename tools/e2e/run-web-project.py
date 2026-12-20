@@ -27,7 +27,10 @@ class Project(NotesProject):
         super().__init__(args, temp, "web", [
             "bin/cavetto-web-bridge", "bin/cavetto-dev", "pkg/cavetto_spidermonkey.wasm",
             "pkg/cavetto_rune_web_host_bg.wasm", "pkg/cavetto_rune_web_host.js",
-            "pkg/Inter-Regular.ttf", "pkg/Inter-Medium.ttf", "pkg/Inter-SemiBold.ttf",
+            "pkg/Inter-Regular.ttf", "pkg/Inter-Medium.ttf", "pkg/Inter-SemiBold.ttf", "pkg/Inter-LICENSE.txt",
+            "pkg/cavetto_video.wasm", "pkg/cavetto_video.LICENSE.txt", "pkg/cavetto_video.RELINK.txt",
+            "platforms/web/cavetto-foundation.js", "platforms/web/cavetto-video.js",
+            "platforms/web/cavetto-video-static.js", "platforms/web/cavetto-video-worker.js",
             *(str(p.relative_to(args.dev_home)) for p in sorted((args.dev_home / "pkg/snippets").rglob("*.js"))),
             "platforms/web/cavetto-web-runtime.html", "platforms/web/cavetto-web-runtime.js",
             "platforms/web/cavetto-local-file.js", "platforms/web/cavetto-wasi.js",
@@ -61,6 +64,9 @@ class Project(NotesProject):
         workers = [worker.url for worker in self.page.workers]
         require(len(workers) == 1 and workers[0].endswith("/cavetto-spidermonkey-worker.js"),
                 f"unexpected live Workers {workers}")
+        require(self.page.evaluate("""!performance.getEntriesByType('resource').some(
+            entry => new URL(entry.name).pathname.endsWith('/cavetto_video.wasm'))"""),
+            "unexpected video reactor fetch in an ordinary SDK application")
         self.node(control)
         return ready
 
@@ -286,7 +292,52 @@ class Project(NotesProject):
                         drag_preview=True, escape_cancelled=True, drag_committed=True, tabs=True, remounted=True)
         self.record("passed", scenario="preferences")
 
+    def media_preflight(self):
+        # Test the installed CLI without writing to any file in the supplied kit.
+        # Use a separate empty working directory so a broken preflight cannot
+        # start a host or execute application code.
+        with tempfile.TemporaryDirectory(dir=self.temp, prefix="incomplete web ") as local:
+            kit = Path(local)
+            (kit / "bin").symlink_to(self.home / "bin", target_is_directory=True)
+            env = dict(self.env, CAVETTO_DEV_HOME=str(kit))
+            probe = kit / "probe"
+            probe.mkdir()
+            cli = self.root / "node_modules/.bin/cavetto-app"
+            decoder = kit / "pkg/cavetto_video.wasm"
+            license_file = kit / "pkg/cavetto_video.LICENSE.txt"
+            relink = kit / "pkg/cavetto_video.RELINK.txt"
+            host = kit / "pkg/cavetto_rune_web_host_bg.wasm"
+            absent = [decoder, license_file, relink]
+            for name in self.report["versions"]:
+                if name.startswith(("pkg/", "platforms/web/")) and kit / name not in absent:
+                    target = kit / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.home / name, target)
+
+            def rejects(message):
+                trial = subprocess.run([cli, "dev", "--web", "--no-watch"], cwd=probe, env=env,
+                                       text=True, capture_output=True, timeout=30)
+                require(trial.returncode != 0 and message in trial.stderr,
+                        "missing preflight rejection for " + message)
+                require(not (probe / ".cavetto").exists(), "invalid kit reached project initialization")
+
+            for path in absent:
+                rejects(path.name)
+                shutil.copyfile(self.home / "pkg" / path.name, path)
+            relink.write_text("  ")
+            rejects("Empty redistribution notice")
+            shutil.copyfile(self.home / "pkg" / relink.name, relink)
+            empty_module = b"\x00asm\x01\x00\x00\x00"
+            decoder.write_bytes(empty_module)
+            rejects("Unsupported Web video decoder ABI")
+            shutil.copyfile(self.home / "pkg" / decoder.name, decoder)
+            host.write_bytes(empty_module)
+            rejects("Missing subtitle timeline ABI")
+        self.record("preflight-rejections", missing=[p.name for p in absent],
+                    blank_relink=True, decoder_abi=True, caption_abi=True)
+
     def scenario(self):
+        self.media_preflight()
         text = "Cavetto-42"
         native = self.ready.with_name("native-runtime-ready.json")
         native.parent.mkdir(mode=0o700, exist_ok=True)
