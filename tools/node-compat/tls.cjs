@@ -163,6 +163,12 @@ class TLSSocket extends Socket{
   return peer.ephemeralKey(this._tlsInfo?.group);
  }
  getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
+ getFinished(){
+  return this.destroyed?null:this._tlsInfo?.finished?Buffer.from(this._tlsInfo.finished,'base64'):undefined;
+ }
+ getPeerFinished(){
+  return this.destroyed?null:this._tlsInfo?.peerFinished?Buffer.from(this._tlsInfo.peerFinished,'base64'):undefined;
+ }
  getSession(){
   if(this.destroyed)return null;
   return this.#session===null?undefined:Buffer.from(this.#session);
