@@ -234,7 +234,9 @@
         "tools/node-compat/assertions.ts",
         "tools/node-compat/assert-error.ts",
         "tools/node-compat/assert-promises.ts",
-        "tools/node-compat/assert-failure.ts"
+        "tools/node-compat/assert-failure.ts",
+        "tools/node-compat/assert-ok.ts",
+        "tools/node-compat/build.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -242,6 +244,8 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/assert-async-interop.mts",
         "tools/node-compat/assert-failure-interop.mts",
+        "tools/node-compat/assert-cycle-interop.mts",
+        "tools/node-compat/assert-ok-interop.mts",
         "tools/node-compat/inspect-typed-interop.mts"
       ],
       "tested_surfaces": [
@@ -250,7 +254,8 @@
         "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
         "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
         "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
-        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
+        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
@@ -268,7 +273,9 @@
         "tools/node-compat/assertions.ts",
         "tools/node-compat/assert-error.ts",
         "tools/node-compat/assert-promises.ts",
-        "tools/node-compat/assert-failure.ts"
+        "tools/node-compat/assert-failure.ts",
+        "tools/node-compat/assert-ok.ts",
+        "tools/node-compat/build.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -276,6 +283,8 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/assert-async-interop.mts",
         "tools/node-compat/assert-failure-interop.mts",
+        "tools/node-compat/assert-cycle-interop.mts",
+        "tools/node-compat/assert-ok-interop.mts",
         "tools/node-compat/inspect-typed-interop.mts"
       ],
       "tested_surfaces": [
@@ -284,7 +293,8 @@
         "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
         "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
         "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
-        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
+        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
@@ -1811,7 +1821,8 @@
         "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
         "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
         "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
-        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
+        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
@@ -2126,7 +2137,8 @@
         "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
         "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
         "伪造 Date 原型与普通对象的分行显示",
-        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
+        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
