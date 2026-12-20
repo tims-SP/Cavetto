@@ -15,6 +15,8 @@ const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf
 const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const cases = selection.length ? selection : [
+  "sqlite-transactions", "sqlite-statement-sync-columns", "sqlite-typed-array-and-data-view",
+  "sqlite-named-parameters", "sqlite-data-types",
   "assert-calltracker-calls", "assert-calltracker-report", "assert-calltracker-verify", "assert-class-destructuring",
   "whatwg-webstreams-compression", "webstreams-compression-bad-chunks",
   "webstreams-compression-buffer-source", "webstreams-decompression-reject-trailing",

@@ -34,6 +34,7 @@ const MAX_TASKS: usize = 8;
 const MAX_CRYPTO_TASKS: usize = 4096;
 const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
 const CRYPTO: &str = "compute.crypto";
+const SQLITE: &str = "compute.sqlite";
 const HISTOGRAM: &str = "compute.histogram";
 const TRANSCODE: &str = "compute.transcode";
 const CODEC: &str = "compute.zlib";
@@ -363,6 +364,7 @@ impl Authority {
     fn allowed(&self, scope: &Scope) -> bool {
         !self.closed.load(Ordering::Acquire)
             && (scope.0 == CODEC
+                || scope.0 == SQLITE
                 || scope.0 == HISTOGRAM
                 || scope.0 == TRANSCODE
                 || scope.0 == CRYPTO
@@ -935,8 +937,8 @@ impl NodeTasks {
             if async_job || self.authority.closed.load(Ordering::Acquire) {
                 return Err("ERR_INVALID_STATE: synchronous database unavailable".into());
             }
-            let value = self.databases.call(&op, &args).map_err(sqlite::message)?;
-            return Ok(json!({"value":value,"bytes":null}));
+            let result = self.databases.call(op, args, input);
+            return self.deliver(id, (SQLITE.into(), None), result);
         }
         self.submit_inner(id, op, args, input, async_job, None)
     }

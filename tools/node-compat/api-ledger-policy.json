@@ -1825,18 +1825,25 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "仅内存 DatabaseSync 和 StatementSync，不允许文件、ATTACH 或扩展，每代至多四个库，各主库 8 MiB，查询结果上限 4096 行和 1 MiB"
+        "只打开内存数据库。禁止 ATTACH 和原生扩展。每代最多八个连接，每库 8 MiB，每次返回至多 4096 行和 1 MiB 查询数据。",
+        "备份将主库快照写入应用文件区，不支持附加数据库或增量文件锁。活跃写事务中不能备份，反序列化要求没有打开的会话或事务。",
+        "每个库最多 64 个会话。冲突决策通过回滚后重放应用，回调中修改目标库可能影响结果。变更集和镜像各限 8 MiB。仍缺自定义函数、聚合函数及用户授权回调。"
       ],
       "source_refs": [
         "tools/node-compat/sqlite.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/sqlite.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/sqlite.rs",
+        "tools/node-compat/linux-constants.json"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "crates/cavetto-spidermonkey/tests/node_fs.rs"
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
+        "tools/node-compat/sqlite-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "内存数据库、绑定、查询及禁止磁盘与扩展"
+        "内存数据库、绑定、查询及禁止磁盘与扩展",
+        "事务、列来源、命名参数、布尔值、TypedArray、DataView 和共享缓冲区绑定",
+        "与 Node.js 双向交换数据库镜像、变更集和补丁集，核对筛选、冲突回滚、标签模板、备份进度与文件完整性"
       ],
       "note": ""
     },

@@ -14,6 +14,7 @@ const constants = require('node:constants');
 const included = {...fs.constants, ...os.errno, ...os.signals, ...os.dlopen, ...os.priority};
 const extra = Object.fromEntries(Object.entries(numbers(constants)).filter(([k]) => !(k in included)));
 const spec = {
+  sqlite: numbers(require("node:sqlite").constants),
   fs: numbers(fs.constants), os, extra,
   performance: {...require("node:perf_hooks").constants},
   systemErrors: [...require('node:util').getSystemErrorMap()],
