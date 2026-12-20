@@ -17,7 +17,7 @@ contracts = ["CTR-SPIDERMONKEY-RUNTIME", "CTR-REMOTE-DEBUG", "CTR-DEV-RUNTIME-DE
 concepts = ["CON-SPIDERMONKEY-RUNTIME", "CON-WASI-WORKER", "CON-STENCIL-CACHE", "CON-SCOPE-DEBUGGER", "CON-NODE-COMPAT"]
 [features]
 devtools = []
-node-compat = ["dep:anyhow","dep:nix","dep:rustix","dep:tempfile","dep:rusqlite","dep:brotli","dep:zstd","dep:tokio","dep:tokio-rustls","dep:ocb3","dep:des","dep:aes-kw","dep:x509-parser","dep:dsa","dep:der","dep:superboring","dep:ed448-goldilocks-plus","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:cap-std","dep:cap-primitives","dep:dns-lookup","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:http-body-util","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
+node-compat = ["dep:anyhow","dep:minicbor","dep:statrs","dep:nix","dep:rustix","dep:tempfile","dep:rusqlite","dep:brotli","dep:zstd","dep:tokio","dep:tokio-rustls","dep:ocb3","dep:des","dep:aes-kw","dep:x509-parser","dep:dsa","dep:der","dep:superboring","dep:ed448-goldilocks-plus","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:cap-std","dep:cap-primitives","dep:dns-lookup","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:http-body-util","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
 node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
 node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs"]
 
@@ -26,6 +26,8 @@ resolver = "2"
 
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 anyhow = { version = "1", optional = true }
+minicbor = { version = "=2.2.2", features = ["std"], optional = true }
+statrs = { version = "0.18", default-features = false, optional = true }
 cavetto-core = { path = "../cavetto-core" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }

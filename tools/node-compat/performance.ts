@@ -1,5 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {EventTarget} from "event-target-shim";
+export {createHistogram,importHistogram,createSlidingWindowHistogram,monitorEventLoopDelay} from "./histogram.ts";
+import {isRecordable} from "./histogram.ts";
 import {inspect} from "node:util";
 import {rpc} from "./bridge.cjs";
 import {recordPerformance} from "./trace-events.ts";
@@ -221,10 +223,19 @@ function resolveMark(mark: string | number) {
   throw Object.assign(new Error("Unknown performance mark: " + mark), {name: "SyntaxError"});
 }
 
-export function timerify<T extends unknown[], R>(fn: (...args: T) => R) {
+export function timerify<T extends unknown[], R>(fn: (...args: T) => R, {histogram}: {histogram?:unknown}={}) {
+  if (typeof fn!=="function" || (histogram!==undefined && !isRecordable(histogram))) {
+    throw Object.assign(new TypeError("Invalid function or histogram"),{code:"ERR_INVALID_ARG_TYPE"});
+  }
   return function(this: unknown, ...args: T) {
     const start = now();
-    const finish = () => record(new PerformanceEntry(createEntry,"function", fn.name, start, now() - start, args));
+    const finish = () => {
+      const elapsed=now()-start;
+      if (histogram) histogram.record(Math.max(1,Math.floor(elapsed*1e6)));
+      const entry=new PerformanceEntry(createEntry,"function",fn.name,start,elapsed,args);
+      Object.defineProperty(entry,"detail",{value:args,enumerable:true});
+      record(entry);
+    };
     const result = Reflect.apply(fn, this, args);
     if (result instanceof Promise) return result.finally(finish);
     finish();

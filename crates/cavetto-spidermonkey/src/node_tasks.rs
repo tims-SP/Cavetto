@@ -33,6 +33,7 @@ const MAX_TASKS: usize = 8;
 const MAX_CRYPTO_TASKS: usize = 4096;
 const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
 const CRYPTO: &str = "compute.crypto";
+const HISTOGRAM: &str = "compute.histogram";
 const TRANSCODE: &str = "compute.transcode";
 const CODEC: &str = "compute.zlib";
 const FILE_CLEANUP: &str = "storage.app.files.cleanup";
@@ -354,6 +355,7 @@ impl Authority {
     fn allowed(&self, scope: &Scope) -> bool {
         !self.closed.load(Ordering::Acquire)
             && (scope.0 == CODEC
+                || scope.0 == HISTOGRAM
                 || scope.0 == TRANSCODE
                 || scope.0 == CRYPTO
                 || scope.0 == FILE_CLEANUP
@@ -383,6 +385,8 @@ impl Authority {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {
             super::node_crypto::task(args, input, key)
+        } else if op.starts_with("histogram.") {
+            super::node_histogram::run(op, args, &input)
         } else if op == "buffer.transcode" {
             transcode::convert(args, &input)
         } else if op.starts_with("zlib.") {
@@ -835,6 +839,8 @@ impl NodeTasks {
             Ok((DNS_CAPABILITY.into(), Some(host.to_string())))
         } else if op == "crypto.execute" {
             Ok((CRYPTO.into(), None))
+        } else if matches!(op, "histogram.import" | "histogram.export" | "histogram.stats") {
+            Ok((HISTOGRAM.into(), None))
         } else if op == "buffer.transcode" {
             Ok((TRANSCODE.into(), None))
         } else if op.starts_with("zlib.") {

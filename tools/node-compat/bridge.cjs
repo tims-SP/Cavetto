@@ -18,7 +18,9 @@ const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
 const {timer, clear, fire, activeTimers}=require("./timer-handles.ts").createTimers(rpc, () => next++);
 const workerEvents = new Map();
 const childEvents=new Map();
+const iterations=new Set();
 function pump(){
+ for(const sample of iterations)sample();
  const events=rpc('poll');
  // Rust has already removed terminal request slots while building the
  // batch. Do not allow an earlier write ack to start a new write on one.
@@ -73,4 +75,4 @@ function activeResources() {
  for(const worker of workerEvents.values())if(worker.referenced)active.push('Worker');
  return active.concat(activeTimers());
 }
-module.exports={activeResources,childEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,childEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};

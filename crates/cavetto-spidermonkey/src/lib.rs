@@ -26,6 +26,8 @@ mod node_files;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_host;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_histogram;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_io;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_server;

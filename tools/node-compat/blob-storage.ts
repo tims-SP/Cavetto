@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {cloneHistogram} from "./histogram.ts";
 // Keep the file read capability private, including when Blobs are sliced.
 import {DomError} from "./dom-exception";
 import {checkGraph,checkTransfer} from "./clone-policy";
@@ -14,6 +15,11 @@ export function installBlobClone() {
   globalThis.structuredClone = function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
     checkTransfer(options?.transfer??[]);
     checkGraph(value);
+    const histogram=cloneHistogram(value);
+    if (histogram) {
+      if (options?.transfer?.length) clone(null,options);
+      return histogram as T;
+    }
     if(DomError.branded(value)) {
       if(options?.transfer?.length) clone(null,options);
       const copy=new DomError(value.message,value.name);

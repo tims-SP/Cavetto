@@ -51,6 +51,8 @@ const cases = selection.length ? selection : [
   "domexception-cause", "domexception-subclass",
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
+  "perf-hooks-histogram", "perf-hooks-histogram-diff", "perf-hooks-histogram-import",
+  "perf-hooks-histogram-snapshot", "perf-hooks-sliding-window-histogram",
   "perf-hooks-resourcetiming", "perf-hooks-resourcetiming-attributes",
   "performance-resourcetimingbuffersize", "performance-resourcetimingbufferfull",
   "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
