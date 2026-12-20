@@ -106,6 +106,21 @@ function native() {
     run(resolve(exe!), [join(here, "dist/bootstrap.js"), outfile, join(dir, "app")]),
   );
 }
+function hostOutcome(source: string) {
+  writeFileSync(outfile, source);
+  const result = spawnSync(
+    resolve(exe!),
+    [join(here, "dist/bootstrap.js"), outfile, join(dir, "main")],
+    { cwd: dir, encoding: "utf8", timeout: 15000, env: { BENCH_DENY: "1" } },
+  );
+  assert.equal(result.signal, null);
+  assert.equal(
+    result.status,
+    1,
+    result.error?.message ?? (result.stderr + result.stdout).slice(-750),
+  );
+  return result;
+}
 
 try {
   writeFileSync(outfile, fixture);
@@ -118,6 +133,11 @@ try {
     close: [null, "SIGABRT"],
     order: ["exit", "close"],
   });
+
+  const abortOutcome = hostOutcome("process.abort();");
+  assert.match(abortOutcome.stderr, /application aborted with signal SIGABRT/);
+  const exitOutcome = hostOutcome("process.reallyExit(134);");
+  assert.match(exitOutcome.stderr, /application exited with code 134/);
   console.log(JSON.stringify({ status: "PASS", actual }));
 } finally {
   rmSync(dir, { recursive: true, force: true });
