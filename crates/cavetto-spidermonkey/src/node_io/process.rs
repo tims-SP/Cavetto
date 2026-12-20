@@ -213,6 +213,7 @@ impl NodeIo {
         argv: &[String],
         timeout: u64,
         limit: usize,
+        synchronous: bool,
     ) -> io::Result<Value> {
         if self.children.len() >= MAX_CHILDREN
             || !self
@@ -228,7 +229,7 @@ impl NodeIo {
             Some((bootstrap, source, argv)),
             timeout,
             limit,
-            true,
+            synchronous,
         )
     }
 

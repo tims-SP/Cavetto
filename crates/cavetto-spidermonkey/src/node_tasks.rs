@@ -232,6 +232,10 @@ pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
         result["ino"] = json!(m.ino());
         result["dev"] = json!(m.dev());
         result["nlink"] = json!(m.nlink());
+        result["blksize"] = json!(m.blksize());
+        result["blocks"] = json!(m.blocks());
+        result["rdev"] = json!(m.rdev());
+        result["ctimeMs"] = json!(m.ctime() as f64 * 1000. + m.ctime_nsec() as f64 / 1e6);
     }
     result
 }

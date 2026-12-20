@@ -22,6 +22,7 @@ node tools/node-compat/encoding-interop.mts "$exe" > encoding-interop.json
 node tools/node-compat/events-interop.mts "$exe" > events-interop.json
 node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
 node tools/node-compat/module-interop.mts "$exe" > module-interop.json
+node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
 node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
 node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
@@ -41,9 +42,11 @@ The encoding probe compares byte ranges, partial writes, incremental decoder sta
 
 The native SQLite session bindings need libclang and Clang headers at build time. The SQLite interoperability probe exchanges main-database images, changesets and patchsets with Node 24, checks rollback and table filtering, and opens the application backup with stock Node for an integrity check. Eleven upstream SQLite files cover transactions, column metadata, binding, functions, aggregates, authorizers, reentrant calls, configuration and limits. The ESM runner bundles imports and top-level await before executing the entry in an async scope. File-backed connections and host extensions remain unavailable. The separate sqlite-timeout probe needs shared file locks and fails before acquiring one.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 262-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 292-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
+
+The directory and stream probes cover concurrent directory reads and close, aborted stat, read-only directory descriptors, lazy dates, inherited stream options, custom filesystem callbacks, FileHandle lifetimes, vector writes, flush and close. The fork probe provisions the same virtual temporary directory in a fresh child instance. It checks the real child exit status.
 
 The filesystem checks cover hard links, relative and virtual absolute symbolic links, dangling targets, directory junctions and Linux ownership calls. Absolute targets are stored relative to the app root and may break after moves between directory levels. The descriptor smoke test verifies inode sharing and unlink behavior. The sandbox test verifies that preexisting external symlinks do not expose host paths.
 
@@ -63,9 +66,9 @@ The suite includes original REPL, WASI validation and resource timing tests. Inc
 
 The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 262-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 292-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
-Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Process fork and IPC are still missing. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
+Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Linux hosts implementing the child entry protocol can also grant asynchronous spawn and child_process.fork of one exact application bundle and argument list. The child receives its own file root. Output is delivered on completion. IPC and cluster.fork remain unavailable. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 
 ### Supplemental signature interop
 

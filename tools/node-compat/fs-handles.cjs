@@ -32,6 +32,11 @@ function writeArgs(data,offset,length,position){
 function sync(op,fd,args=[],bytes){return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
 function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes)}
 function install(fs,promises,Stats,name,decorate,output,gather,abort){
+ // The realm has virtual standard streams. Never query host fd 0/1/2.
+ function standardStats(fd){
+   if(fd!==0&&fd!==1&&fd!==2)return;
+   return new Stats(0,fd===0?0o010400:0o010200,1,0,0,0,4096,fd+1);
+ }
  function openS(p,flags='r',m){p=name(p);try{return taskSync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
  async function openA(p,flags='r',m){p=name(p);try{return await taskAsync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
  function readS(fd,r){const data=sync('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return data.length}
@@ -45,13 +50,11 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writevBytes(buffers){const {views,length}=readvBuf(buffers);return Buffer.concat(views,length)}
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
  async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
- const RAW_READ=Symbol("Cavetto internal stream read");
  class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=new Set();
    constructor(fd){super();this.#fd=id(fd)}
    get fd(){return this.#fd}
    #run(f){if(this.#fd<0)return Promise.reject(fail('file handle closed','EBADF'));let p;try{p=Promise.resolve(f(this.#fd))}catch(e){return Promise.reject(e)}this.#pending.add(p);p.then(()=>this.#pending.delete(p),()=>this.#pending.delete(p));return p}
-   [RAW_READ](length,position){return this.#run(async fd=>{const bytes=await call('read',fd,[length,pos(position)]);return Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)})}
    read(buffer=Buffer.alloc(16384),offset,length,position){return this.#run(fd=>readA(fd,readArgs(buffer,offset,length,position)))}
    write(data,offset,length,position){return this.#run(fd=>writeA(fd,writeArgs(data,offset,length,position)))}
    readv(buffers,p){return this.#run(fd=>readvA(fd,buffers,p))}
@@ -70,6 +73,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(this.#closePromise)return this.#closePromise;
      const fd=this.#fd;this.#fd=-1;
      this.#closePromise=(async()=>{await Promise.allSettled([...this.#pending]);await call('close',fd);this.emit('close')})();
+     this.emit(closing);
      return this.#closePromise;
    }
    createReadStream(o){return new ReadStream(null,{...o,fd:this})}
@@ -113,7 +117,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      descriptor(fd);const times=[timestamp(at),timestamp(mt)];
      wrapVoid(()=>call('utimes',fd,times),cb);
    },
-   fstatSync(fd){return new Stats(sync('stat',fd))},fstat(fd,o,cb){if(typeof o==='function')cb=o;wrap(()=>call('stat',fd).then(m=>new Stats(m)),cb)},
+   fstatSync(fd){return standardStats(fd)??new Stats(sync('stat',fd))},
+   fstat(fd,o,cb){
+     if(typeof o==='function')cb=o;
+     const standard=standardStats(fd);
+     if(!standard)id(fd);
+     wrap(()=>standard?Promise.resolve(standard):call('stat',fd).then(m=>new Stats(m)),cb);
+   },
    ftruncateSync(fd,n=0){sync('truncate',fd,[n])},ftruncate(fd,n,cb){if(typeof n==='function'){cb=n;n=0}wrapVoid(()=>call('truncate',fd,[n]),cb)},
    fsyncSync(fd){sync('sync',fd)},fsync(fd,cb){wrapVoid(()=>call('sync',fd),cb)},
    fdatasyncSync(fd){sync('datasync',fd)},fdatasync(fd,cb){wrapVoid(()=>call('datasync',fd),cb)},
@@ -131,26 +141,86 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  fs.readFile=(p,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrap(()=>typeof p==='number'?call('readFile',p).then(v=>output(v,o)):promises.readFile(p,o),cb)};
  fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
  fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
- function streamHandle(owner,p,o,flags){
-   const existing=o.fd;if(existing!==undefined&&existing!==null){
-     owner.handle=existing instanceof FileHandle?existing:new FileHandle(existing);owner.fd=owner.handle.fd;
-     return Promise.resolve(owner.handle)
+ // Stream adapters use the public callback hooks when replaced by the app.
+ // Keep the direct Rust-owned buffer path for unmodified reads.
+ const nativeRead=fs.read;
+ const closing=Symbol('file handle closing');
+ function invoke(io,method,...args){
+   return new Promise((resolve,reject)=>io[method](...args,(err,value)=>err?reject(err):resolve(value)));
+ }
+ function streamOptions(o,reading){
+   if(o==null)o={};
+   if(typeof o==='string')o={encoding:o};
+   if(typeof o!=='object')throw fail('Expected stream options');
+   if(o.signal!==undefined&&!(o.signal instanceof AbortSignal))throw fail('Invalid signal');
+   if(!reading&&o.flush!=null&&typeof o.flush!=='boolean')throw fail('Invalid flush');
+   if(o.fs){
+     const methods=reading?['read']:typeof o.fs.writev==='function'?[]:['write'];
+     if(o.fd==null)methods.push('open');
+     if(o.autoClose!==false)methods.push('close');
+     if(o.flush)methods.push('fsync');
+     for(const method of methods)if(typeof o.fs[method]!=='function')throw fail('Expected fs.'+method);
    }
-   owner.pending=true;return promises.open(p,o.flags||flags,o.mode).then(h=>{owner.pending=false;owner.handle=h;owner.fd=h.fd;owner.emit('open',h.fd);owner.emit('ready');return h},e=>{owner.pending=false;throw e});
+   return o;
+ }
+ function offset(n,field){
+   if(typeof n!=='number')throw fail('Invalid '+field);
+   if(!Number.isSafeInteger(n)||n<0)throw Object.assign(RangeError('Invalid '+field),{code:'ERR_OUT_OF_RANGE'});
+   return n;
+ }
+ function streamHandle(owner,p,o,flags){
+   const existing=o.fd;
+   owner.options={autoClose:o.autoClose,flush:o.flush};
+   owner.io=o.fs||fs;
+   owner.flags=o.flags||flags;
+   owner.mode=o.mode??0o666;
+   owner.start=o.start;
+   if(existing!=null){
+     owner.fd=existing instanceof FileHandle?existing.fd:existing;
+     if(existing instanceof FileHandle){
+       if(o.fs)throw Object.assign(Error('The FileHandle with fs method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+       owner.handle=existing;
+       existing.once(closing,()=>owner.destroy());
+     }
+     return Promise.resolve(owner.handle);
+   }
+   owner.path=typeof p==='object'&&p?.protocol==='file:'?name(p):p;
+   if(!o.fs)name(p);
+   return new Promise((resolve,reject)=>process.nextTick(()=>{
+     if(owner.open!==readOpen&&owner.open!==writeOpen){
+       owner.once('open',fd=>{owner.fd=fd;resolve()});
+       owner.once('error',reject);
+       try{owner.open()}catch(e){reject(e)}
+       return;
+     }
+     invoke(owner.io,'open',owner.path,owner.flags,owner.mode).then(fd=>{
+       owner.fd=fd;resolve();owner.emit('open',fd);owner.emit('ready');
+     },reject);
+   }));
  }
  async function closeStream(owner,o){
    try{await owner.opening}catch{return}
-   if(owner.handle&&o.autoClose!==false){await owner.handle.close();owner.fd=null}
+   if(owner.fd==null)return;
+   try{
+     if(o.flush)await invoke(owner.io,'fsync',owner.fd);
+   }finally{
+     try{
+       if(owner.handle)await owner.handle.close();
+       else await invoke(owner.io,'close',owner.fd);
+     }finally{owner.fd=null}
+   }
  }
+ function readOpen(){process.emitWarning('ReadStream.prototype.open() is deprecated','DeprecationWarning','DEP0135')}
+ function writeOpen(){process.emitWarning('WriteStream.prototype.open() is deprecated','DeprecationWarning','DEP0135')}
  function ReadStream(p,o={}){
      if(!(this instanceof ReadStream))return new ReadStream(p,o);
-     if(typeof o==='string')o={encoding:o};
-     if(o.fs)throw fail('custom stream filesystem unsupported','ENOTSUP');
+     o=streamOptions(o,true);
      Readable.call(this,{highWaterMark:o.highWaterMark??65536,autoDestroy:o.autoClose!==false,emitClose:o.emitClose!==false,encoding:o.encoding,signal:o.signal});
-     this.options={...o};this.path=p;this.fd=null;this.pending=false;this.bytesRead=0;this.position=o.start===undefined?null:pos(o.start);
-     this.end=o.end===undefined?Infinity:pos(o.end);if(this.end===null||this.end<this.position)throw fail('invalid stream range','ERR_OUT_OF_RANGE');
+     this.fd=null;this.bytesRead=0;this.position=o.start===undefined?null:offset(o.start,'start');
+     this.end=o.end===undefined||o.end===Infinity?Infinity:offset(o.end,'end');
+     if(this.end<this.position)throw Object.assign(RangeError('The value of "start" is out of range. It must be <= "end" (here: '+this.end+'). Received '+this.position),{code:'ERR_OUT_OF_RANGE'});
      if(this.position===null&&this.end!==Infinity)this.position=0;
-     this.opening=streamHandle(this,p,this.options,'r');this.opening.catch(e=>this.destroy(e));
+     this.opening=streamHandle(this,p,o,'r');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(ReadStream.prototype,Readable.prototype);
  ReadStream.prototype._read=function(size){
@@ -161,30 +231,91 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        if(count<=0){this.reading=false;this.push(null);return}
        // The stream owns its output; unlike fs.read(callerBuffer), it can
        // consume the Rust-owned external ArrayBuffer without a second copy.
-       const data=await h[RAW_READ](count,this.position);const bytesRead=data.length;
+       let data;
+       if(h){
+         const buffer=Buffer.alloc(count);
+         const {bytesRead}=await h.read(buffer,0,count,this.position);
+         data=buffer.subarray(0,bytesRead);
+       }
+       else if(this.io===fs&&fs.read===nativeRead){
+         const bytes=await call('read',this.fd,[count,pos(this.position)]);
+         data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+       }
+       else{
+         const buffer=Buffer.alloc(count);
+         const n=await invoke(this.io,'read',this.fd,buffer,0,count,this.position);
+         data=buffer.subarray(0,n);
+       }
+       const bytesRead=data.length;
        this.reading=false;if(this.destroyed)return;
        if(!bytesRead){this.push(null);return}
        this.bytesRead+=bytesRead;if(this.position!==null)this.position+=bytesRead;
        this.push(data);
-     })().catch(e=>{this.reading=false;this.destroy(e)});
+     })().catch(e=>{this.reading=false;if(this.autoClose)this.destroy(e);else this.emit("error",e)});
  };
  ReadStream.prototype._destroy=function(e,cb){closeStream(this,this.options).then(()=>cb(e),err=>cb(e||err))};
  ReadStream.prototype.close=function(cb){if(cb)this.once('close',cb);this.options.autoClose=true;this.destroy()};
  function WriteStream(p,o={}){
      if(!(this instanceof WriteStream))return new WriteStream(p,o);
-     if(typeof o==='string')o={encoding:o};
-     if(o.fs)throw fail('custom stream filesystem unsupported','ENOTSUP');
+     o=streamOptions(o,false);
      Writable.call(this,{highWaterMark:o.highWaterMark??65536,autoDestroy:o.autoClose!==false,emitClose:o.emitClose!==false,defaultEncoding:o.encoding,signal:o.signal});
-     this.options={...o};this.path=p;this.fd=null;this.pending=false;this.bytesWritten=0;this.position=o.start===undefined?null:pos(o.start);
-     this.opening=streamHandle(this,p,this.options,'w');this.opening.catch(e=>this.destroy(e));
+     this.fd=null;this.bytesWritten=0;this.position=o.start===undefined?null:offset(o.start,'start');
+     this.opening=streamHandle(this,p,o,'w');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(WriteStream.prototype,Writable.prototype);
+ async function writeChunks(owner,chunks,vector){
+   const handle=await owner.opening;
+   const io=owner.io;
+   let index=0;
+   while(index<chunks.length){
+     if(owner.destroyed)throw fail('stream destroyed','ABORT_ERR');
+     const chunk=chunks[index],size=Math.min(MAX,chunk.length);
+     let requested=size;
+     let written;
+     if(handle)written=(await handle.write(chunk,0,size,owner.position)).bytesWritten;
+     else if((vector&&io.writev)||!io.write){
+       const batch=[];
+       let left=MAX;
+       for(let i=index;i<chunks.length;i++){
+         const piece=chunks[i].subarray(0,left);
+         batch.push(piece);
+         left-=piece.length;
+         if(left<=0)break;
+       }
+       requested=MAX-left;
+       written=await invoke(io,'writev',owner.fd,batch,owner.position);
+     }else written=await invoke(io,'write',owner.fd,chunk,0,size,owner.position);
+     if(!Number.isSafeInteger(written)||written<=0||written>requested)throw fail('invalid write count','EIO');
+     owner.bytesWritten+=written;
+     if(owner.position!==null)owner.position+=written;
+     while(index<chunks.length&&written>=chunks[index].length)written-=chunks[index++].length;
+     if(written&&index<chunks.length)chunks[index]=chunks[index].subarray(written);
+   }
+ }
  WriteStream.prototype._write=function(chunk,encoding,cb){
-     (async()=>{const h=await this.opening;let at=0;while(at<chunk.length){if(this.destroyed)throw fail('stream destroyed','ABORT_ERR');const n=Math.min(chunk.length-at,MAX);const {bytesWritten}=await h.write(chunk,at,n,this.position);if(!bytesWritten)throw fail('zero progress writing file','EIO');at+=bytesWritten;this.bytesWritten+=bytesWritten;if(this.position!==null)this.position+=bytesWritten;}})().then(()=>cb(),cb);
+   writeChunks(this,chunk.length?[chunk]:[],false).then(()=>cb(),cb);
  };
+ WriteStream.prototype._writev=function(batch,cb){
+   writeChunks(this,batch.map(item=>item.chunk).filter(buf=>buf.length),true).then(()=>cb(),cb);
+ };
+ ReadStream.prototype.open=readOpen;
+ WriteStream.prototype.open=writeOpen;
  WriteStream.prototype._final=function(cb){this.opening.then(()=>cb(),cb)};
  WriteStream.prototype._destroy=function(e,cb){closeStream(this,this.options).then(()=>cb(e),err=>cb(e||err))};
- WriteStream.prototype.close=function(cb){if(cb)this.once('close',cb);this.options.autoClose=true;if(this.writableFinished)this.destroy();else{this.once('finish',()=>this.destroy());this.end()}};
- Object.assign(fs,{ReadStream,WriteStream,createReadStream:(p,o)=>new ReadStream(p,o),createWriteStream:(p,o)=>new WriteStream(p,o)});
+ WriteStream.prototype.close=function(cb){if(this.closed){if(cb)process.nextTick(cb);return}if(cb)this.once('close',cb);this.options.autoClose=true;if(this.writableFinished)this.destroy();else{this.once('finish',()=>this.destroy());this.end()}};
+ for(const [Class,key] of [[ReadStream,'_readableState'],[WriteStream,'_writableState']]){
+   Object.defineProperties(Class.prototype,{
+     pending:{configurable:true,get(){return this.fd===null}},
+     autoClose:{get(){
+       if(!this[key])throw fail('Expected a file stream','ERR_INVALID_THIS');
+       return this[key].autoDestroy;
+     },set(value){
+       if(!this[key])throw fail('Expected a file stream','ERR_INVALID_THIS');
+       this.options.autoClose=this[key].autoDestroy=!!value;
+     }},
+   });
+ }
+ WriteStream.prototype.destroySoon=WriteStream.prototype.end;
+ Object.assign(fs,{ReadStream,WriteStream,createReadStream:function(p,o){return new ReadStream(p,o)},createWriteStream:function(p,o){return new WriteStream(p,o)}});
 }
 module.exports=install;

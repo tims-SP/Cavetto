@@ -16,6 +16,16 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
+  "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
+  "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
+  "fs-read-stream-patch-open", "fs-read-stream-pos", "fs-read-stream-resume",
+  "fs-read-stream-throw-type-error", "fs-read-stream", "fs-stat-abort-test",
+  "fs-stat", "fs-write-stream-autoclose-option", "fs-write-stream-change-open",
+  "fs-write-stream-close-without-callback", "fs-write-stream-double-close", "fs-write-stream-encoding",
+  "fs-write-stream-end", "fs-write-stream-err", "fs-write-stream-file-handle-2",
+  "fs-write-stream-file-handle", "fs-write-stream-flush", "fs-write-stream-fs",
+  "fs-write-stream-patch-open", "fs-write-stream-throw-type-error", "fs-write-stream",
   "module-globalpaths-nodepath", "module-setsourcemapssupport", "process-setsourcemapsenabled",
   "dgram-bind-sync", "dgram-connect-sync", "dgram-setTTL", "dgram-multicast-setTTL",
   "dgram-setBroadcast", "dgram-multicast-loopback", "dgram-createSocket-type", "dgram-sendto",
@@ -123,7 +133,7 @@ const harness: Plugin = {
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
       resolveDir:here,loader:"js",
       contents:args.path.endsWith("/tmpdir") ?
-        'const path="/official-tmp";module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
+        'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
         ? 'module.exports={fixturesDir:"/official-fixtures",fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/official-fixtures",...names)),path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
@@ -164,6 +174,11 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
+    for (const file of ["elipses.txt","loop.js","empty.txt","x.txt"]) {
+      if (text.includes("fixtures.path('"+file+"')")) {
+        Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+      }
+    }
     const outfile = join(dir,name);
     const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const contents = `const h=require("./official-common.cjs");
@@ -196,7 +211,8 @@ try {
     } else await build(bundle);
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
-        BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):undefined,
+        BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
+          test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
         BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,

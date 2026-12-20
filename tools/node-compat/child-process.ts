@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { childEvents, rpc } from "./bridge.cjs";
 import { bind } from "./async-context.cjs";
 
+import {fileURLToPath} from "./url-helpers.ts";
 import {promisify} from "node:util";
 import {commandLine,decode,failure,normalize,signalName,type Options,type Result} from "./command-options";
 export {spawnSync,execSync,execFileSync} from "./command-sync";
@@ -45,7 +46,8 @@ export class ChildProcess extends EventEmitter {
     return this.#start(file,args.slice(1),opts);
   }
   #start(file:string,args:string[],options:Options,callback?:Callback) {
-    const {argv,options:opts}=normalize(file,args,options);
+    const entry=file===process.execPath;
+    const {argv,options:opts}=normalize(entry?"cavetto":file,args,options);
     options=opts;
     const {signal,encoding="utf8",stdio}=options;
     const output=(data:Buffer)=>decode(data,encoding);
@@ -54,6 +56,7 @@ export class ChildProcess extends EventEmitter {
     this.stdout=stdio==="ignore"?null:new Readable({read() {}});
     this.stderr=stdio==="ignore"?null:new Readable({read() {}});
     this.stdio=[this.stdin,this.stdout,this.stderr];
+    const out=this.stdout, err=this.stderr;
     const abort = () => this.kill();
     const finish = bind((result: Result) => {
       if (this.#complete) return;
@@ -61,10 +64,10 @@ export class ChildProcess extends EventEmitter {
       signal?.removeEventListener("abort", abort);
       const stdout = Buffer.from(result.stdout ?? "", "base64");
       const stderr = Buffer.from(result.stderr ?? "", "base64");
-      if (stdout.length) this.stdout?.push(stdout);
-      if (stderr.length) this.stderr?.push(stderr);
-      this.stdout?.push(null);
-      this.stderr?.push(null);
+      if (stdout.length) out?.push(stdout);
+      if (stderr.length) err?.push(stderr);
+      out?.push(null);
+      err?.push(null);
       this.exitCode = result.code ?? null;
       this.signalCode=signalName(result.signal);
       const reason = signal?.aborted ? "ABORT_ERR" : result.error;
@@ -78,7 +81,10 @@ export class ChildProcess extends EventEmitter {
     });
     if (signal?.aborted) { queueMicrotask(() => finish({error:"ABORT_ERR"})); return -require("./linux-constants.json").os.errno.ECANCELED; }
     try {
-      const launch:{id:number,pid:number}=rpc("child_spawn",file,argv,options.timeout || 5000,options.maxBuffer ?? 262144);
+      const timeout=options.timeout || 5000;
+      const limit=options.maxBuffer ?? 262144;
+      const launch:{id:number,pid:number}=entry ? rpc("entry_spawn",argv,timeout,limit)
+        : rpc("child_spawn",file,argv,timeout,limit);
       this.#id=launch.id;
       this.pid=launch.pid;
     } catch (error) {
@@ -145,3 +151,22 @@ Object.defineProperty(execFile,promisify.custom,{value:(file:string,args?:string
   withOutput(cb=>execFile(file,args,opts,cb))});
 Object.defineProperty(exec,promisify.custom,{value:(command:string,options?:Options)=>
   withOutput(cb=>exec(command,options,cb))});
+
+// Fork the host-authorized bundle and argv in an isolated application.
+// This transport delivers output on completion and has no IPC channel.
+type ForkOptions = Omit<Options,"stdio"> & {stdio?:"inherit"|"ignore"|"pipe"; silent?:boolean};
+export function fork(modulePath:string|URL, args:string[]|ForkOptions=[], options:ForkOptions={}) {
+  const file=modulePath instanceof URL ? fileURLToPath(modulePath) : modulePath;
+  if (typeof file!=="string") throw Object.assign(new TypeError("Expected modulePath"),{code:"ERR_INVALID_ARG_TYPE"});
+  if (!Array.isArray(args)) {options=args; args=[];}
+  const {silent=false,stdio=silent?"pipe":"inherit",...rest}=options;
+  const child=new ChildProcess(process.execPath,[file,...args],{...rest,stdio:stdio==="inherit"?"pipe":stdio});
+  if (stdio==="inherit") {
+    child.stdout?.pipe(process.stdout,{end:false});
+    child.stderr?.pipe(process.stderr,{end:false});
+    child.stdout=null;
+    child.stderr=null;
+    child.stdio=[null,null,null];
+  }
+  return child;
+}

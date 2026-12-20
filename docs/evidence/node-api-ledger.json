@@ -434,8 +434,8 @@
       ],
       "restrictions": [
         "仅宿主固定程序别名及参数，需要 process.exec.fixed。每代并发至多 4 个，最长 5 秒，stdout 与 stderr 每路 256 KiB，完成后交付。禁止 shell、动态参数、继承环境与 stdin",
-        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。无进程间通信和 fork。",
-        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。"
+        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。尚无进程间通信。",
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。"
       ],
       "source_refs": [
         "tools/node-compat/child-process.ts",
@@ -450,12 +450,14 @@
       "evidence": [
         "docs/specs/node-compat.md",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/fork-entry.mts"
       ],
       "tested_surfaces": [
         "Linux 固定命令 spawn/execFile，默认拒绝、参数和路径拒绝、输出配额、超时与运行中撤权",
         "固定命令的 spawnSync、execFileSync、exec、execSync 与 Promise 结果、ref 和 unref、退出码及信号",
-        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符"
+        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
+        "由 Linux 宿主授权预打包应用入口及完整参数，异步 fork 子进程并观察退出状态"
       ],
       "note": ""
     },
@@ -821,7 +823,8 @@
         "watchFile 定时检查授权路径。文件 Blob 每次分块读取前后检查描述符和元数据。",
         "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
-        "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。"
+        "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。",
+        "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道，不读取宿主标准流。文件状态尚未覆盖 bigint 模式。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -868,7 +871,8 @@
         "验证应用掩码对同步写入、异步打开和目录创建的作用",
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
-        "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭"
+        "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭",
+        "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘"
       ],
       "note": ""
     },
@@ -920,7 +924,8 @@
         "cp 异步过滤与 glob 迭代器",
         "statfs、utimes、FileHandle.chmod 和 FileHandle.utimes",
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
-        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数"
+        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
+        "目录异步读取、迭代中止和关闭，FileHandle 关闭通知、读流取消与写入结束"
       ],
       "note": ""
     },
@@ -1483,7 +1488,7 @@
         "原生 process.exit 只终止当前应用实例，宿主可读取退出码和最终场景。排除 V8 版本、调试端口与堆诊断契约",
         "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
         "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。",
-        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
         "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。",
         "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。"
       ],

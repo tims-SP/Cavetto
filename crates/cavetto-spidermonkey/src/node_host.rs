@@ -203,7 +203,7 @@ impl NodeHost {
                 None => json!([]),
             },
             #[cfg(target_os = "linux")]
-            "entry_spawn_sync" => {
+            "entry_spawn_sync" | "entry_spawn" => {
                 let Some(NodeEntry::Parent { argv, source }) = &self.config.entry else {
                     return Err("EACCES: application re-entry not granted".into());
                 };
@@ -212,7 +212,7 @@ impl NodeHost {
                 }
                 let timeout = a[1].as_u64().unwrap_or(5000);
                 let limit = a[2].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(262144);
-                self.io.spawn_entry(&self.config.bootstrap, source, argv, timeout, limit)
+                self.io.spawn_entry(&self.config.bootstrap, source, argv, timeout, limit, op == "entry_spawn_sync")
                     .map_err(|_| "EACCES: cannot start child application")?
             }
             "native_crypto_extensions" => json!(cfg!(target_os = "linux")),

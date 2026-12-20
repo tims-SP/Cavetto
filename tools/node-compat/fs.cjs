@@ -1,6 +1,6 @@
 // All file paths are virtual paths under the operator-granted app directory.
 const {Buffer}=require('buffer');
-const {Dir}=require('./fs-directory.ts');
+const {Dir,dirOptions}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 const {received}=require('./argument-errors.ts');
@@ -28,12 +28,34 @@ class Stats {
    m.file=(m.mode&0o170000)===0o100000;
    m.directory=(m.mode&0o170000)===0o040000;
    m.symlink=(m.mode&0o170000)===0o120000;
-   this.ctime=new Date(m.ctimeMs);
+
   }
-  Object.assign(this,m);this.mtime=new Date(m.mtimeMs||0);this.atime=new Date(m.atimeMs||0);this.birthtime=new Date(m.birthtimeMs||0);this.mode=m.mode??(m.directory?0o40700:m.file?0o100600:0);}
+  Object.assign(this,m);this.mode=m.mode??(m.directory?0o40700:m.file?0o100600:0);}
  isFile(){return this.file}isDirectory(){return this.directory}isSymbolicLink(){return this.symlink}
- isBlockDevice(){return false}isCharacterDevice(){return false}isFIFO(){return false}isSocket(){return this.socket===true||(Number(this.mode)&0o170000)===0o140000}
+ isBlockDevice(){return (Number(this.mode)&0o170000)===0o060000}
+ isCharacterDevice(){return (Number(this.mode)&0o170000)===0o020000}
+ isFIFO(){return (Number(this.mode)&0o170000)===0o010000}
+ isSocket(){return this.socket===true||(Number(this.mode)&0o170000)===0o140000}
 }
+// Dates are materialized on first access. Assigning one earlier must
+// preserve that value and leave the numeric timestamp untouched.
+for(const key of ['atime','mtime','ctime','birthtime']){
+ function cache(value){
+   Object.defineProperty(this,key,{value,enumerable:true,writable:true,configurable:true});
+   return value;
+ }
+ Object.defineProperty(Stats.prototype,key,{enumerable:true,configurable:true,
+   get(){return cache.call(this,new Date(Number(this[key+'Ms'])))},set:cache});
+}
+let statsWarned=false;
+function LegacyStats(...args){
+ if(!statsWarned){
+   statsWarned=true;
+   process.emitWarning('fs.Stats constructor is deprecated.','DeprecationWarning','DEP0180');
+ }
+ return new Stats(...(args.length?args:[0]));
+}
+LegacyStats.prototype=Stats.prototype;
 class Dirent extends Stats {
  constructor(m, parentPath, filename) {
   super(m);
@@ -53,6 +75,17 @@ function listing(base, entries, options) {
   const parent=entry.prefix ? base.replace(/\/$/,'') + '/' + entry.prefix : base;
   return new Dirent(entry,parent,encoded(entry.name, options));
  });
+}
+async function statAsync(op,p,options){
+ abort(options?.signal);
+ try{
+   const metadata=await a(op,p);
+   abort(options?.signal);
+   return new Stats(metadata);
+ }catch(e){
+   if(options?.throwIfNoEntry===false&&e.code==='ENOENT')return undefined;
+   throw e;
+ }
 }
 function statOptions(run, options) {
  try {return new Stats(run())} catch(e) {
@@ -119,7 +152,7 @@ const fs={
  lutimesSync(p,at,mt){s('lutimes',p,timestamp(at),timestamp(mt))},
  chmodSync(p,mode){s('chmod',p,permissions(mode))},
  constants:Object.freeze({...require('./linux-constants.json').fs,...require('./fs-flags.ts').flags}),
- Stats,Dirent,Dir,
+ Stats:LegacyStats,Dirent,Dir,
  readFileSync(p,o){return output(s('read',p),o)},
  writeFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'w',creationMode(o?.mode,0o666)],toBytes(d,o))},
  appendFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'a',creationMode(o?.mode,0o666)],toBytes(d,o))},
@@ -127,7 +160,7 @@ const fs={
  lstatSync(p,o){return statOptions(()=>s('lstat',p),o)},
  mkdirSync(p,o){return s('mkdir',p,o?.recursive===true,dirMode(o))??undefined},
  readdirSync(p,o){return listing(name(p),s('readdir',p,o?.recursive===true),o)},
- opendirSync(p,o){return new Dir(name(p),fs.readdirSync(p,{...o,withFileTypes:true}))},
+ opendirSync(p,o){return new Dir(rawPath(p),fs.readdirSync(p,dirOptions(o)))},
  realpathSync(p,o){return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
@@ -156,10 +189,10 @@ const promises={
  async readFile(p,o){abort(o?.signal);const v=await a('read',p);abort(o?.signal);return output(v,o)},
  async writeFile(p,d,o){p=name(p);const data=await gather(d,o);abort(o?.signal);try{await taskAsync('fs.write',[p,o?.flag||'w',creationMode(o?.mode,0o666)],data)}catch(e){throw decorate(e,'write',p)}abort(o?.signal)},
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag||'a'})},
- async stat(p){return new Stats(await a('stat',p))},async lstat(p){return new Stats(await a('lstat',p))},
+ stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',p,o?.recursive===true,dirMode(o)))??undefined},
  async readdir(p,o){return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
- async opendir(p,o){return new Dir(name(p),await promises.readdir(p,{...o,withFileTypes:true}))},
+ async opendir(p,o){return new Dir(rawPath(p),await promises.readdir(p,dirOptions(o)))},
  async realpath(p,o){return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){await a('rm',p,o?.recursive===true,o?.force===true)},
@@ -182,7 +215,11 @@ const promises={
   }
  }
 };
-for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(k==='readdir'||k==='statfs')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
+for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(k==='opendir'){
+   if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
+   name(args[0]);
+  }
+  if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
 // The Linux reference exposes undefined callback/sync lchmod properties.
 promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
 for(const op of ['chown','lchown'])fs[op]=(path,uid,gid,cb)=>{

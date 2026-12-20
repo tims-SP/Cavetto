@@ -324,7 +324,14 @@ impl FileTable {
             if slot.cancelled.load(Ordering::Acquire) {
                 return Err("EACCES: file grant revoked".into());
             }
-            let file = open_regular_mode(root, &path, &mut options, synchronous)?;
+            // A read-only directory descriptor shares the generation and
+            // permission lifetime of a regular fd. Resolve it under the same
+            // directory capability, without exposing an ambient OS fd.
+            let file = if flag.as_u64() == Some(0) && root.metadata(&path).is_ok_and(|m| m.is_dir()) {
+                File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
+            } else {
+                open_regular_mode(root, &path, &mut options, synchronous)?
+            };
             let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
             if slot.cancelled.load(Ordering::Acquire) {
                 return Err("EACCES: file grant revoked".into());
