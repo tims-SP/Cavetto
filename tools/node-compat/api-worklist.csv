@@ -57,8 +57,8 @@ P3,process,顶层,setuid,宿主身份,尚缺名称,隔离进程核对用户名�
 P3,process,顶层,binding,引擎或原生绑定，排除,按范围排除,内部绑定和 Inspector
 P3,process,顶层,debugPort,引擎或原生绑定，排除,按范围排除,内部绑定和 Inspector
 P3,process,顶层,dlopen,原生扩展边界,尚缺名称,核对 Node-API 示例扩展、路径与标志错误，排除 V8 专属扩展
-P4,tls,原型,Server.addContext,证书与上下文,尚缺名称,以两个证书核对 SNI 精确名称、通配符、默认回退和无效上下文
-P4,tls,原型,Server.setSecureContext,证书与上下文,尚缺名称,替换服务端上下文，核对既有连接和新握手使用的证书
+P4,tls,原型,Server.addContext,证书与上下文,已补齐名称,以两个证书核对 SNI 精确名称、通配符、默认回退和无效上下文
+P4,tls,原型,Server.setSecureContext,证书与上下文,已补齐名称,替换服务端上下文，核对既有连接和新握手使用的证书
 P4,tls,原型,TLSSocket.setKeyCert,证书与上下文,尚缺名称,核对握手前选择证书、无效参数和握手完成后的行为
 P4,tls,原型,TLSSocket.setServername,证书与上下文,已补齐名称,核对客户端握手前的服务器名称、服务端误用及实际 SNI
 P4,tls,原型,Server.getTicketKeys,会话与票据,尚缺名称,核对票据密钥长度、返回副本与上下文隔离，不记录密钥

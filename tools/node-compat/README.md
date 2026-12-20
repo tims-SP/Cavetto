@@ -29,6 +29,8 @@ node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official 
 node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
 node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
 node tools/node-compat/esm-interop.mts "$exe" /workspace/node-official > esm-interop.json
+node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls-sni-interop.json
+node tools/node-compat/format-interop.mts "$exe" /workspace/node-official > format-interop.json
 node tools/node-compat/worker-limits-interop.mts "$exe" /workspace/node-official > worker-limits-interop.json
 node tools/node-compat/tls-export-interop.mts "$exe" /workspace/node-official > tls-export-interop.json
 node tools/node-compat/worker-cpu-interop.mts "$exe" /workspace/node-official > worker-cpu-interop.json
