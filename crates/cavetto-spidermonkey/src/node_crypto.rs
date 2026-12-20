@@ -623,6 +623,7 @@ impl CryptoTable {
                 }
                 stateless("hkdf", &args[1], k.bytes.as_slice(), a, b, &[])
             }
+            "spkac.verify" | "spkac.public" | "spkac.challenge" => node_asymmetric::spkac::run(op, a),
             "asym.import" => self.insert_asym(node_asymmetric::import(args, a)?, args),
             "asym.generate" => self.generated_pair(args, &node_asymmetric::generate(args)?),
             "asym.web_public" => {

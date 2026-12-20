@@ -4,7 +4,7 @@ P1,crypto,顶层,argon2,公开接口,已补齐名称,上游文件及 RFC 9106，
 P1,crypto,顶层,argon2Sync,公开接口,已补齐名称,上游文件及 RFC 9106，验证同步、异步与 WebCrypto
 P1,crypto,顶层,createMac,公开接口,尚缺名称,按 Rust 实际提供方逐个对照算法、流式输入和错误
 P1,crypto,顶层,getMacs,公开接口,尚缺名称,按 Rust 实际提供方逐个对照算法、流式输入和错误
-P1,crypto,顶层,Certificate,证书与容器,尚缺名称,核验 SPKAC、证书链、密钥导入及格式错误
+P1,crypto,顶层,Certificate,证书与容器,已补齐名称,核验 SPKAC、证书链、密钥导入及格式错误
 P1,crypto,顶层,parsePKCS12,证书与容器,尚缺名称,核验 SPKAC、证书链、密钥导入及格式错误
 P1,crypto,顶层,checkPrime,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
 P1,crypto,顶层,checkPrimeSync,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
@@ -19,7 +19,7 @@ P1,crypto,顶层,getDiffieHellman,公开接口,尚缺名称,按组对照 Node �
 P1,crypto,顶层,encapsulate,公开接口,尚缺名称,使用提供方支持的 KEM 做双向互操作
 P1,crypto,顶层,decapsulate,公开接口,尚缺名称,使用提供方支持的 KEM 做双向互操作
 P1,crypto,顶层,fips,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
-P1,crypto,顶层,secureHeapUsed,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P1,crypto,顶层,secureHeapUsed,提供方依赖,已补齐名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
 P1,crypto,顶层,setFips,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
 P1,crypto,顶层,setEngine,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
 P2,fs,原型,Dir.processReadResult,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误

@@ -181,6 +181,21 @@ function randomFill(input,offset,size,cb){
    cb(null,input);
  },cb);
 }
+// A callable constructor is part of the legacy Certificate API.
+function Certificate(){if(!(this instanceof Certificate))return new Certificate()}
+function spkac(op,value,encoding){
+ const data=bytes(value,encoding);
+ integer(typedLength(data),0,0x7fffffff);
+ const result=sync(op,[],data);
+ return result instanceof Uint8Array?buffer(result):result;
+}
+function verifySpkac(value,encoding){return spkac("spkac.verify",value,encoding)}
+function exportPublicKey(value,encoding){return spkac("spkac.public",value,encoding)}
+function exportChallenge(value,encoding){return spkac("spkac.challenge",value,encoding)}
+Object.assign(Certificate.prototype,{verifySpkac,exportPublicKey,exportChallenge});
+Object.assign(Certificate,{exportChallenge,exportPublicKey,verifySpkac});
+// The Rust host has no dedicated secure-heap pool. Match Node without --secure-heap.
+function secureHeapUsed(){return {total:0,used:0,utilization:NaN,min:2}}
 const {randomUUID,randomUUIDv7}=require("./crypto-uuid.ts").uuidGenerator(n=>sync('random',[n]));
 const argon=require("./crypto-argon2.ts");
 function argon2Sync(algorithm,parameters){
@@ -417,7 +432,7 @@ function cipher(op,a,k,v){
 }
 const webcrypto={subtle,CryptoKey,getRandomValues(v){if(!ArrayBuffer.isView(v)||v instanceof DataView||v instanceof Float32Array||v instanceof Float64Array||v.byteLength>65536)throw dom('QuotaExceededError','Integer TypedArray up to 65536 bytes required');return randomFillSync(v)},randomUUID};
 const ciphers=require("./crypto-cipher.cjs")({sync,bytes,buffer,invalid,error,secretInfo:k=>secrets.get(k)});
-module.exports={...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
+module.exports={Certificate,secureHeapUsed,...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
 
 // These Node convenience APIs reuse the same bounded native providers.
 function hash(algorithm, data, output = "hex") {

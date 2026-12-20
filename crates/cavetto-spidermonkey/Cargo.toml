@@ -17,8 +17,8 @@ contracts = ["CTR-SPIDERMONKEY-RUNTIME", "CTR-REMOTE-DEBUG", "CTR-DEV-RUNTIME-DE
 concepts = ["CON-SPIDERMONKEY-RUNTIME", "CON-WASI-WORKER", "CON-STENCIL-CACHE", "CON-SCOPE-DEBUGGER", "CON-NODE-COMPAT"]
 [features]
 devtools = []
-node-compat = ["dep:simoom-hpack","dep:httparse","dep:tokio-tungstenite","dep:futures-util","dep:anyhow","dep:minicbor","dep:statrs","dep:nix","dep:rustix","dep:tempfile","dep:rusqlite","dep:self_cell","dep:scoped-tls","dep:brotli","dep:zstd","dep:tokio","dep:tokio-rustls","dep:ocb3","dep:des","dep:aes-kw","dep:x509-parser","dep:dsa","dep:der","dep:superboring","dep:ed448-goldilocks-plus","dep:rustls","dep:rustls-pemfile","dep:webpki-root-certs","dep:ring","dep:sha1","dep:md-5","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:rust-argon2","dep:cap-std","dep:cap-primitives","dep:dns-lookup","dep:flate2","dep:libc","dep:h2","dep:hyper","dep:hyper-util","dep:http-body","dep:http-body-util","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
-node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:rust-argon2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
+node-compat = ["dep:simoom-hpack","dep:httparse","dep:tokio-tungstenite","dep:futures-util","dep:anyhow","dep:minicbor","dep:statrs","dep:nix","dep:rustix","dep:tempfile","dep:rusqlite","dep:self_cell","dep:scoped-tls","dep:brotli","dep:zstd","dep:tokio","dep:tokio-rustls","dep:ocb3","dep:des","dep:aes-kw","dep:x509-parser","dep:dsa","dep:der","dep:superboring","dep:ed448-goldilocks-plus","dep:rustls","dep:rustls-pemfile","dep:webpki-root-certs","dep:ring","dep:sha1","dep:md-5","dep:md5_11","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:rust-argon2","dep:cap-std","dep:cap-primitives","dep:dns-lookup","dep:flate2","dep:libc","dep:h2","dep:hyper","dep:hyper-util","dep:http-body","dep:http-body-util","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
+node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:md5_11","dep:sha3","dep:hmac","dep:hkdf","dep:whirlpool","dep:pbkdf2","dep:scrypt","dep:rust-argon2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:k256","dep:bp256","dep:p256","dep:p384","dep:p521","dep:x25519-dalek","dep:rsa","dep:sha1_11","dep:sha3_12","dep:getrandom","dep:base64","dep:aes","dep:aes-gcm","dep:xts-mode","dep:cbc","dep:ctr","dep:cipher"]
 node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs"]
 
 [workspace]
@@ -106,6 +106,7 @@ ctr = {version="0.9",features=["zeroize"],optional=true}
 cipher = {version="0.4",features=["block-padding"],optional=true}
 ring = {version="0.17",optional=true}
 sha1 = {version="0.10",optional=true}
+md5_11 = {package="md-5",version="0.11",features=["oid"],optional=true}
 md-5 = {version="0.10",optional=true}
 sha3 = {version="0.10",optional=true}
 hmac = {version="0.12",optional=true}

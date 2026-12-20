@@ -30,7 +30,7 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-bundled-subset",
   "tls-get-ca-certificates-default",
   "tls-get-ca-certificates-error",
-  "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
+  "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",

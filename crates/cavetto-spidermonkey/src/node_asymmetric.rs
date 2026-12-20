@@ -44,6 +44,7 @@ const P521: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
 const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 #[cfg(target_os = "linux")]
 mod dsa_keys;
+pub(super) mod spkac;
 #[cfg(target_os = "linux")]
 mod okp448;
 #[cfg(target_os = "linux")]
