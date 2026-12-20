@@ -2,6 +2,8 @@
 import {EventEmitter} from "node:events";
 
 import type {Request} from "./thread-services.ts";
+import type {Returned} from "./thread-net-protocol.ts";
+import {postBindings,prepareBindings,restore} from "./thread-net-host.ts";
 import {service,disconnect} from "./thread-hub.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 export {BroadcastChannel};
@@ -154,13 +156,23 @@ export class Worker extends EventEmitter {
     if(options.name!=null && typeof options.name!=="string")
       throw Object.assign(new TypeError("Expected a worker name"),{code:"ERR_INVALID_ARG_TYPE"});
     this.#name=options.name?.trim() || "WorkerThread";
-    const {data, buffers, ids} = packWorkerData(options.workerData ?? null);
+    const value=options.workerData ?? null;
+    const list=options.transferList;
+    const startup=list?.length ? prepareBindings(value,list) : undefined;
+    const {data, buffers, ids} = startup ?? packWorkerData(value);
     const input = encodeMessage({
       id: this.#id, name:this.#name, data, environment: Array.from(environment),
-    }, options.transferList);
+      ...(startup ? {tickets:startup.frame.tickets} : {}),
+    });
+    startup?.validate();
     startWorker(this.#id, filename, input, ids, buffers);
+    startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
-      if (kind === "service") return service(this.#id,value as Request);
+      if (kind === "service") {
+        const frame=value as Request|Returned;
+        if(frame.kind==="returnBindings") return this.emit("message",restore(this.#id,frame));
+        return service(this.#id,frame);
+      }
       if (kind === "exit") {
         disconnect(this.#id);
         workerEvents.delete(this.#id);
@@ -181,7 +193,9 @@ export class Worker extends EventEmitter {
   get threadName(){return this.#id===-1 ? null : this.#name;}
   get threadId() { return this.#id; }
   postMessage(value: unknown, transferList: readonly unknown[] = []) {
-    if (!this.#stopping && this.#id !== -1) rpc("worker_post", this.#id, encodeMessage(value, transferList));
+    if (this.#stopping || this.#id===-1) return;
+    if (transferList.length) postBindings(this.#id,value,transferList);
+    else rpc("worker_post", this.#id, encodeMessage(value));
   }
   async terminate(): Promise<number> {
     if (this.#id === -1) return 0;

@@ -6,6 +6,9 @@ import {LockHub} from "./web-locks.ts";
 import {rpc,workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
 
+import {SocketHub} from "./thread-net-host.ts";
+import type {NetRequest,NetReply} from "./thread-net-protocol.ts";
+
 const subscriptions=new Map<number,Map<number,string>>();
 const pending=new Map<string,{from:number;to:number;id:number}>();
 // The native inbox has 16 slots. Defer a short burst without blocking the
@@ -31,8 +34,8 @@ function flush(to:number,queue:Backlog) {
   }
   backlog.delete(to);
 }
-function reply(to:number,frame:Reply):boolean {
-  if (to===0) { deliver(frame);return true; }
+function reply(to:number,frame:Reply|NetReply):boolean {
+  if (to===0) { if(frame.kind==="net")return false; deliver(frame);return true; }
   if (!workerEvents.has(to)) return false;
   let text:string;
   try { text=encodeMessage(frame); }
@@ -56,8 +59,10 @@ function reply(to:number,frame:Reply):boolean {
   return true;
 }
 const locks=new LockHub(reply);
-export function service(from:number,frame:Request) {
+const sockets=new SocketHub(reply);
+export function service(from:number,frame:Request|NetRequest) {
   switch(frame.kind) {
+    case "net": return sockets.accept(from,frame);
     case "join": {
       const channels=subscriptions.get(from)??new Map<number,string>();
       channels.set(frame.id,frame.name);
@@ -95,6 +100,7 @@ export function service(from:number,frame:Request) {
   }
 }
 export function disconnect(id:number) {
+  sockets.disconnect(id);
   subscriptions.delete(id);
   backlog.delete(id);
   locks.remove(id);

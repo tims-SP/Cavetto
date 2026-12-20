@@ -78,6 +78,14 @@ export function transfer(handle:BoundSocket,owner:object) {
   attach(owner,binding);
   return binding;
 }
+// Keep the reservation in the host realm during a worker transfer. The
+// original wrapper is invalidated only after the native inbox accepts it.
+export function handoff(handle:BoundSocket) {
+  const owner=Object.create(BoundSocket.prototype) as BoundSocket;
+  const binding=transfer(handle,owner);
+  if(typeof binding.address==="string") pipes.add(owner);
+  return owner;
+}
 export function reserved(owner:object) {return bindings.get(owner);}
 export function consumed(owner:object) {
   cleanup.unregister(owner);

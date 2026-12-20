@@ -26,6 +26,7 @@ const headerListeners=new Set([
   "http2-single-headers-validation-disabled",
 ]);
 const cases = selection.length ? selection : [
+  "net-boundsocket-transfer-worker",
   "net-socket-tos", "net-connect-reset", "net-connect-reset-after-destroy",
   "net-connect-reset-before-connected", "net-connect-reset-until-connected", "net-server-reset",
   "net-socket-reset-send", "net-socket-reset-twice", "net-server-unref",

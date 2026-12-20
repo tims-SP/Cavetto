@@ -87,6 +87,7 @@ async function buildBootstrap(web = false) {
 async function workerSource(entry, {plugins = [], define = {}, after = ""} = {}) {
   const workerPort = {name: "worker-port", setup(build) {
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
+    build.onResolve({filter: /^(node:)?net$/}, () => ({path: path.join(here, "worker-net.ts")}));
     build.onResolve({filter: /^(node:)?worker_threads$/}, () => ({path: path.join(here, "child-port.ts")}));
   }};
   const start = `

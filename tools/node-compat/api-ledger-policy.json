@@ -1067,7 +1067,8 @@
         "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径和 Linux 抽象名称，客户端只连接本代监听的套接字",
         "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
         "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。",
-        "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。"
+        "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。",
+        "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -1081,7 +1082,14 @@
         "crates/cavetto-spidermonkey/src/node_io/tcp.rs",
         "tools/node-compat/net-bound.ts",
         "crates/cavetto-spidermonkey/src/node_server/bound.rs",
-        "crates/cavetto-spidermonkey/src/native.rs"
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "tools/node-compat/thread-net-protocol.ts",
+        "tools/node-compat/thread-net-host.ts",
+        "tools/node-compat/child-net-channel.ts",
+        "tools/node-compat/worker-net.ts",
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "tools/node-compat/worker-data.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1090,7 +1098,9 @@
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/events-interop.mts",
-        "tools/node-compat/socket-interop.mts"
+        "tools/node-compat/socket-interop.mts",
+        "tools/node-compat/worker-net-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TCP/TLS 客户端连接",
@@ -1102,7 +1112,8 @@
         "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截",
         "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件",
         "Linux TCP 流量类别读写、连接前后重置、重复重置，以及监听器和带超时连接的 ref/unref 生命周期",
-        "Linux BoundSocket 同步预绑定、端口复用、服务端与客户端移交、Unix 源地址、抽象套接字、重连、重复移交和撤权释放"
+        "Linux BoundSocket 同步预绑定、端口复用、服务端与客户端移交、Unix 源地址、抽象套接字、重连、重复移交和撤权释放",
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口"
       ],
       "note": ""
     },
@@ -1854,7 +1865,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。跨线程后续消息限 JSON，未实现跨线程 transferList。",
+        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
         "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker、SHARE_ENV 和跨线程端口转移。"
@@ -1876,7 +1887,12 @@
         "tools/node-compat/message-events.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "tools/node-compat/blob-storage.ts",
-        "tools/node-compat/signal-transfer.ts"
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/thread-net-protocol.ts",
+        "tools/node-compat/thread-net-host.ts",
+        "tools/node-compat/child-net-channel.ts",
+        "tools/node-compat/worker-net.ts",
+        "tools/node-compat/net-bound.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1887,7 +1903,8 @@
         "tools/node-compat/worker-services-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/encoding-interop.mts",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/worker-net-fixture.cjs"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -1897,7 +1914,8 @@
         "共享锁、独占锁、队列顺序、取消、抢占、查询及诊断事件",
         "消息端口的事件类型与目标",
         "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据",
-        "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知"
+        "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知",
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口"
       ],
       "note": ""
     },
