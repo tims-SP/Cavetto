@@ -55,6 +55,7 @@
 ## 3. 几何投影、语义查询与 GCP 边界
 
 - **内嵌媒体绑定**。应用只声明 `media_surface` 的布局和同名 `id`、`surfaceId`。受信宿主先校验主体、资源权限和当前挂载，再在每次场景发布时调用 [`UiHostState::bind_media`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiHostState::bind_media)。当前每个宿主状态最多绑定一个显示槽。首次绑定确定代次、应用生产者、挂载命名空间和槽名，未合成的独立应用使用命名空间零。槽名在所属根内必须唯一。同名的其他应用、旧代和只含 Scene 的离屏渲染均不能取得帧。换源、重新开播或换代需新建流，停播或撤权时立即解除绑定并停止生产。
+- **原生进度与单击**。工作区轮询更新进度时，画面可能还停在前一版。只有原生窗口刚绘制、同一代的单个暂停、快进或后退按钮，在画面绑定未换、时钟文本变化且只相差一次发布时，才允许把原点击送给同一目标一次。仍检查原命中或焦点、上下文和监听器，禁止转移用户手势授权。CLI、RPC、冒泡、跨应用、字幕变化和多次发布仍走原有过期保护。
 - **原生媒体撤权**。宿主持有 [`UiMediaStream::revoke_on_drop`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiMediaStream::revoke_on_drop) 返回的守卫，生命周期与本次媒体授权相同。释放守卫会同步清空最后一帧、停用当前显示槽，并拒绝旧生产者、延迟订阅和再次绑定。显示适配器收到退役通知后须丢弃已在途的帧。撤权后重新播放须重新审查权限并创建新流。此守卫仅控制画面，宿主还须同步发出解码、音频的取消请求。回归入口见[媒体绑定测试](../../crates/cavetto-scene-mutation/src/ui_backend/media/tests.rs)。
 - **视频画面**。[`UiMediaStream`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiMediaStream) 只保留最新完整帧。输入为自上而下紧密排列的直通 alpha、sRGB RGBA8，每边 1–8192 像素，总像素不超过 3840 × 2160。拒绝的帧保留上一幅有效画面。使用 [Rune 媒体适配器](../../crates/cavetto-rune-host-renderer/src/media.rs) 的窗口通过 `Pixels::set_shared` 直接更新纹理，按完整布局等比居中，随后服从祖先裁剪。日常界面刷新复用纹理，解除绑定或释放最后一个生产者时清空画面。帧不随 Mutation、Scene 或状态查询传输。真实窗口截图仍可包含可见画面。成功接收一帧只说明输入有效，解码、窗口绘制、显示和声音各自验收。
 

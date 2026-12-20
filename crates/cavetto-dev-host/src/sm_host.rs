@@ -1,6 +1,7 @@
 //! Connect the regular Rune and Dev Runtime control paths to an actual Runtime instance.
 mod desktop;
 mod picker;
+mod media_tick;
 use desktop::Desktop;
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
@@ -189,7 +190,7 @@ struct WorkspacePoll {
 impl WorkspacePoll {
     const SAVE_INTERVAL: Duration = Duration::from_millis(10);
     const MEDIA_INTERVAL: Duration = Duration::from_millis(150);
-    // Even a hidden/minimized window must eventually reap its external player.
+    // Even a hidden/minimized window must eventually reap its playback worker.
     const MAX_MEDIA_DELAY: Duration = Duration::from_millis(1500);
 
     fn wait(&mut self, now: Instant, saving: bool, painted: bool) -> Option<Duration> {
@@ -238,6 +239,7 @@ struct App {
     desktop: Desktop,
     picker: picker::Picker,
     poll: WorkspacePoll,
+    media_tick: Option<media_tick::PaintedVideo>,
     input_observer: Option<cavetto_runtime::HostInputObserver>,
     data_root: PathBuf,
     generation: u64,
@@ -328,6 +330,7 @@ impl App {
     fn poll_workspace(&mut self, desktop: Option<Duration>) -> Option<Duration> {
         let Some(workspace) = self.workspace.as_mut().filter(|w| w.needs_poll()) else {
             self.poll = WorkspacePoll::default();
+            self.media_tick = None;
             return desktop;
         };
         let saving = workspace.saving();
@@ -340,8 +343,10 @@ impl App {
             return Some(desktop.map_or(wait, |other| other.min(wait)));
         }
         self.poll = WorkspacePoll::default();
+        let painted_video = media_tick::PaintedVideo::capture(&self.shared.0.lock(), workspace.scene());
         match workspace.poll(&mut self.core) {
             Ok(true) => {
+                self.media_tick = painted_video;
                 if let Err(error) = self.publish(None) {
                     self.record_publish_error(error);
                 }
@@ -500,7 +505,20 @@ impl App {
                             let trusted = native && reply.is_none()
                                 && events.first().is_some_and(|e| e.event_type == "click")
                                 && crate::desktop::matches_visible_click(&self.shared.0.lock(), workspace.scene(), generation, &events);
-                            let result = self.desktop.dispatch(workspace, &mut self.core, &events, trusted);
+                            // A decoder clock update can be queued between the painted
+                            // button and this turn. Never transfer gesture authority.
+                            let transport = if native && reply.is_none() && !trusted {
+                                self.media_tick.as_ref().and_then(|tick| {
+                                    tick.transport(&self.shared.0.lock(), workspace.scene(), &events)
+                                })
+                            } else {
+                                None
+                            };
+                            if transport.is_some() {
+                                self.media_tick = None;
+                            }
+                            let routed = transport.as_ref().map(std::slice::from_ref).unwrap_or(&events);
+                            let result = self.desktop.dispatch(workspace, &mut self.core, routed, trusted);
                             changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
                             self.bind_target(target).and(result)
@@ -819,6 +837,7 @@ pub(super) fn spawn(
                     desktop,
                     picker,
                     poll: WorkspacePoll::default(),
+                    media_tick: None,
                     input_observer: services.input_observer,
                     data_root,
                     generation: 1,
