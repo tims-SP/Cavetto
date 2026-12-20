@@ -1,9 +1,42 @@
 """Generate signed samples in a private directory using only the published SDK and CLI."""
+import argparse
 import json
+from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from project_sdk import NotesProject, require, sha256
+
+
+def window_check(description, check):
+    """Run a fresh signed-app test with isolated publisher and GUI account."""
+    from manager_x11 import portal_services
+
+    parser = argparse.ArgumentParser(description=description)
+    for name in ("desktop", "dev-home", "sdk", "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--portal-prefix", type=Path, default=Path("/usr"))
+    parser.add_argument("--offline", action="store_true", help="Use a prefilled npm cache")
+    args = parser.parse_args()
+    try:
+        portal_services(args.portal_prefix.resolve())
+        args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    except AssertionError as error:
+        parser.error(str(error))
+    except OSError:
+        parser.error("Provide a fresh output directory")
+    try:
+        with tempfile.TemporaryDirectory(prefix="cv-publish-") as work, \
+             tempfile.TemporaryDirectory(prefix="cv-recipient-") as root:
+            check(args, Path(work), Path(root))
+    except Exception as error:
+        # Do not emit subprocess command lines, private locations or user input.
+        summary = args.out / "summary.json"
+        report = json.loads(summary.read_text()) if summary.exists() else {"events": []}
+        report["events"].append({"event": "failure", "kind": type(error).__name__})
+        summary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        raise SystemExit("Signed application check failed. See the last recorded action.") from None
 
 
 def package(cli, cwd, env, operation, *arguments):

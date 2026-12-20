@@ -32,6 +32,11 @@ KEY_PICKER = "Select the publisher"
 
 
 class Manager:
+    app_id = "org.example.notes"
+
+    def expected_capabilities(self, version):
+        return ["storage.app"]
+
     def __init__(self, project, desktop, files, env, *, versions=(1, 2)):
         self.project = project
         self.desktop = desktop
@@ -47,8 +52,9 @@ class Manager:
         self.versions = {}
         for version in versions:
             info = self.fetch("verify", "--package", self.archive(version), "--public", self.keys)
-            require(info["id"] == "org.example.notes" and info["version"] == version
-                    and info["publisher"] == self.publisher and info["capabilities"] == ["storage.app"],
+            require(info["id"] == self.app_id and info["version"] == version
+                    and info["publisher"] == self.publisher
+                    and info["capabilities"] == self.expected_capabilities(version),
                     "Unexpected signed SDK release")
             self.versions[version] = info
         self.highest = 0
@@ -74,7 +80,7 @@ class Manager:
             return
         require(len(items) == 1, "Expected only the SDK sample")
         item = items[0]
-        require(item["id"] == "org.example.notes" and item["publisher"] == self.publisher,
+        require(item["id"] == self.app_id and item["publisher"] == self.publisher,
                 "Unexpected package identity")
         self.highest = max(self.highest, version or 0)
         expected = dict(highest=self.highest, version=version, installed=bool(version), enabled=bool(version and enabled),
@@ -151,7 +157,7 @@ class Manager:
             self.pick("Choose package", PACKAGE_PICKER, None)
             self.read("cancelled", "Choose package", missing=("Verify package",))
         self.pick_archive(self.archive(version))
-        self.read(stage + "-chosen", "Choose public key", conditions=(f"Journal {version}",))
+        self.read(stage + "-chosen", "Choose public key", conditions=(self.archive(version).stem,))
         if stage == "install":
             self.pick("Choose public key", KEY_PICKER, self.files / "other.pub")
             self.read("wrong-key", "Verify package", conditions=("other pub",))
@@ -215,15 +221,20 @@ class Manager:
             self.screen.read(app, stage + "-saved", note=True, conditions=(edit, "Saved locally"))
             self.record("saved", version=version)
 
-    def open(self, stage, version, *, note=None, edit=None, previous=None):
+    @contextmanager
+    def launch(self, stage, version, *, previous=None):
         self.click("Open")
         with app_child(self.window, self.desktop) as app:
             info = self.versions[version]
             selected_command(int(app.command("getwindowpid", app.wid)), info["id"], info["digest"])
             self.record("opened-selection", id=info["id"], version=version, digest=info["digest"])
-            self.observe_note(app, stage, version, note=note, edit=edit)
+            yield app
         self.read(stage + "-closed", "Open", "Manage", "Install or update", conditions=("App closed",))
         self.state(version, previous=previous)
+
+    def open(self, stage, version, *, note=None, edit=None, previous=None):
+        with self.launch(stage, version, previous=previous) as app:
+            self.observe_note(app, stage, version, note=note, edit=edit)
 
     def change(self, stage, action, warning, result, *, cancel_first=False, under=None):
         self.click("Manage", under=under)
