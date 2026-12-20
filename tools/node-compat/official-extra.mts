@@ -32,6 +32,8 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-error",
   "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
+  "crypto-pqc-keygen-ml-kem",
+  "crypto-pqc-key-objects-ml-kem",
   "mark-promise-handled",
   "crypto-dh-constructor", "crypto-dh-generate-keys", "crypto-dh-errors", "crypto-dh-group-setters",
   "crypto-dh-known-groups", "crypto-dh-padding", "crypto-dh-shared", "crypto-dh-modp2",
@@ -242,6 +244,8 @@ const harness: Plugin = {
     // provider version. Probe the actual Rust-backed capability instead.
     // Never install a synthetic process.versions.openssl in the application.
     b.onResolve({filter:/^\.\.\/common\/crypto$/},arg=>{
+      if(/test-crypto-pqc-(keygen|key-objects)-ml-kem\.js$/.test(arg.importer))
+        return {path:"ml-kem",namespace:"extra-crypto-capability"};
       if(/test-crypto-dh(-(errors|known-groups|odd-key|curves))?\.js$/.test(arg.importer))
         return {path:"dh",namespace:"extra-crypto-capability"};
       if(arg.importer.endsWith("/test-crypto-pkcs12.js"))
@@ -256,6 +260,10 @@ const harness: Plugin = {
       // Run the stricter legacy-format rejection assertion on the Rust provider.
       if(${args.path==="pkcs12"})exports.hasOpenSSL3=typeof c.parsePKCS12==="function";
       exports.hasOpenSSL=(major,minor)=>{
+        if(${args.path==="ml-kem"}){
+          if(major!==3||minor!==5)throw Error("Unexpected ML-KEM feature guard");
+          return c.generateKeyPairSync("ml-kem-768").publicKey.asymmetricKeyType==="ml-kem-768";
+        }
         if(${args.path==="dh"}){
           if(major!==3||minor!==undefined)throw Error("Unexpected DH feature guard");
           return typeof c.getDiffieHellman==="function"&&typeof c.createDiffieHellman==="function";
@@ -347,6 +355,15 @@ try {
     for (const match of text.matchAll(/fixtures\.readKey\(['"]([\w.-]+)['"]/g)) {
       const file = "keys/"+match[1];
       Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
+    if(test==="crypto-pqc-key-objects-ml-kem"){
+      for(const size of [512,768,1024]){
+        const names=["public","private","private_seed_only","private_priv_only"]
+          .map(suffix=>"ml_kem_"+size+"_"+suffix+".pem");
+        for(const file of [...names,"ml-kem-"+size+".json"]){
+          Object.assign(fixtures,{["keys/"+file]:readFileSync(join(checkout,"test/fixtures/keys",file),"base64")});
+        }
+      }
     }
     // PKCS#12 tests also pass fixture names indirectly via option objects.
     if (test === "crypto-pkcs12") {

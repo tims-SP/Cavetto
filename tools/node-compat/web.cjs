@@ -36,6 +36,12 @@ check(require("path") === require("node:path"), "WASI alias");
  check(invalidPfx==="ERR_CRYPTO_OPERATION_FAILED","WASI PKCS#12 validation");
  const prime=crypto.generatePrimeSync(32,{bigint:true,add:12n,rem:11n});
  check(prime%12n===11n&&crypto.checkPrimeSync(prime)&&!crypto.checkPrimeSync(1n),'WASI prime checks');
+ for(const variant of ['x25519','ml-kem-768']){
+  const {publicKey,privateKey}=crypto.generateKeyPairSync(variant,{});
+  const {sharedKey,ciphertext}=crypto.encapsulate(publicKey);
+  const opened=await new Promise((resolve,reject)=>crypto.decapsulate(privateKey,ciphertext,(error,key)=>error?reject(error):resolve(key)));
+  check(opened.equals(sharedKey),'WASI KEM '+variant);
+ }
  const dhPeer=crypto.getDiffieHellman('modp14');
  const dhLocal=crypto.createDiffieHellman(dhPeer.getPrime(),dhPeer.getGenerator());
  const dhPublic=dhLocal.generateKeys('base64');

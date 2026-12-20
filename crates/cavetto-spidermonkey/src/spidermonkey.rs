@@ -1579,6 +1579,7 @@ fn crypto_operation(
     let lease = if matches!(
         op,
         "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive"
+            | "asym.encapsulate" | "asym.decapsulate"
     ) {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
         Some(super::node_crypto::CryptoLease::Asym(table.asym_key(

@@ -1,7 +1,7 @@
 // Node/WebCrypto argument and format adaptation. Private keys are Rust handles.
 const {Writable}=require('stream');
 const {received}=require('./argument-errors.ts');
-module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash,keyInfo,integer,algo,keyDescription}){
+module.exports=function makeAsymmetric({KeyObject,isCryptoKey,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash,keyInfo,integer,algo,keyDescription}){
  const records=new WeakMap();
  const constants=Object.freeze({DH_CHECK_P_NOT_PRIME:1,DH_CHECK_P_NOT_SAFE_PRIME:2,DH_UNABLE_TO_CHECK_GENERATOR:4,DH_NOT_SUITABLE_GENERATOR:8,RSA_PKCS1_PADDING:1,RSA_NO_PADDING:3,RSA_PKCS1_OAEP_PADDING:4,RSA_PKCS1_PSS_PADDING:6,RSA_PSS_SALTLEN_DIGEST:-1,RSA_PSS_SALTLEN_AUTO:-2,RSA_PSS_SALTLEN_MAX_SIGN:-2});
  // Node's legacy error properties remain part of the public API.
@@ -21,8 +21,13 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   export(options){
    if(!options||typeof options!=='object')throw invalid('The "options" argument must be of type object. Received '+require('util').inspect(options));
    const {format,type}=options;
+   if(format==='raw-seed'){
+    if(this.type!=='private'||!mlKemKinds.has(this.asymmetricKeyType))throw invalidKeyOption('format',format);
+    return exportKey({id:info(this).id,format:'der',type:'raw-seed'});
+   }
    if(format==='raw-private'||format==='raw-public'){
     if(format!=='raw-'+this.type||!rawKinds.has(this.asymmetricKeyType))throw invalidKeyOption('format',format);
+    if(format==='raw-private'&&mlKemKinds.has(this.asymmetricKeyType))throw error('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS','Private key cannot be exported in raw format');
     if(options.cipher!==undefined||options.passphrase!==undefined)throw error('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS','Raw keys do not support encryption.');
     return buffer(sync('asym.export',{id:info(this).id,format:'der',type:'raw'}));
    }
@@ -49,15 +54,23 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
     spec.cipher=options.cipher.toLowerCase();
     spec.passphraseB64=buffer(bytes(options.passphrase)).toString("base64");
    }
-   const v=buffer(sync('asym.export',spec));
+   const v=exportKey(spec);
    return format==='jwk'?JSON.parse(v.toString('utf8')):format==='pem'?v.toString('utf8'):v;
   }
   equals(other){if(!(other instanceof KeyObject))return super.equals(other);const d=info(other);if(!d||this.type!==d.type||this.asymmetricKeyType!==d.kind)return false;return sync('asym.equals',[info(this).id,d.id])}
  }
- const rawKinds=new Set(['ec','ed25519','ed448','x25519','x448']);
+ const mlKemKinds=new Set(['ml-kem-512','ml-kem-768','ml-kem-1024']);
+ const rawKinds=new Set([...mlKemKinds,'ec','ed25519','ed448','x25519','x448']);
  function invalidKeyOption(name,value,path='key'){
   const message=`The property '${path}.${name}' is invalid. Received ${require('util').inspect(value)}`;
   return Object.assign(TypeError(message),{code:'ERR_INVALID_ARG_VALUE'});
+ }
+ function exportKey(spec){
+  try{return buffer(sync('asym.export',spec))}
+  catch(e){
+   if(e.code==='ERR_CRYPTO_OPERATION_FAILED')e.message=e.message.replace(/^ERR_CRYPTO_OPERATION_FAILED: /,'');
+   throw e;
+  }
  }
  function keyOptions(input){
   return input!==null&&typeof input==='object'&&!info(input)&&!ArrayBuffer.isView(input)&&!(input instanceof ArrayBuffer);
@@ -74,6 +87,12 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   let key=input,format='pem',encoding,passphrase;
   if(keyOptions(input)){
    ({key,format='pem',encoding,passphrase}=input);
+   if(format==='raw-seed'){
+    const curve=input.asymmetricKeyType;
+    if(type!=='private'||!mlKemKinds.has(curve))throw invalidKeyOption('format',format,path);
+    const data=bytes(key,encoding);
+    return ()=>new AsymmetricKey(sync('asym.import',{...nodeSpec(type,format),curve},data));
+   }
    if(format==='raw-private'||format==='raw-public'){
     if(format!=='raw-'+type)throw invalidKeyOption('format',format,path);
     const kind=input.asymmetricKeyType;
@@ -99,6 +118,8 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
    const kinds=type==='private'?'CryptoKey, or URL':'or CryptoKey';
    throw invalid(`The ${label} must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, ${kinds}. Received ${received(key)}`);
   }
+  if(format==='jwk'&&key.kty==='AKP'&&type==='private'&&key.priv===undefined)
+   throw error('ERR_CRYPTO_INVALID_JWK','JWK does not contain private key material');
   const data=format==='jwk'?bytes(JSON.stringify(key)):bytes(key,encoding);
   let spec=nodeSpec(type,format);
   if(passphrase!==undefined)spec.passphraseB64=buffer(bytes(passphrase)).toString("base64");
@@ -300,6 +321,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   return {modulusLength:bits,publicExponent:pe};
  }
  function nodeGen(type,opts){
+  if(mlKemKinds.has(type))return {...nodeSpec('any','pkcs8'),curve:type};
   if(type==='rsa-pss'){
    const spec={...nodeSpec('any','pkcs8'),...rsaParams(opts?.modulusLength,opts?.publicExponent)};
    const hash=hashName(opts.hashAlgorithm),mgf=hashName(opts.mgf1HashAlgorithm??hash);
@@ -481,6 +503,22 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   try{id=await keyOp(info.id,'deriveKey','asym.derive',{curve:curveName(info),length:bits/8},peer,undefined,undefined,undefined,description.args)}catch(e){throw dom('OperationError',e.message)}
   return adoptKey(id,description);
  }
+ function resolveKey(input,privateOnly){
+  let key=keyOptions(input)&&'key' in input?input.key:input;
+  if(isCryptoKey(key))key=KeyObject.from(key);
+  if(key instanceof KeyObject){
+   if(key.type==='secret'||(privateOnly&&key.type!=='private')){
+    const expected=privateOnly?'private':'private or public';
+    throw Object.assign(new TypeError('Invalid key object type '+key.type+', expected '+expected+'.'),{code:'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE'});
+   }
+  }else{
+   key=privateOnly?createPrivateKey(input):createPublicKey(input);
+  }
+  const record=info(key);
+  if(!record)throw invalid('Expected asymmetric key');
+  return record.id;
+ }
+ const kem=require('./crypto-kem.ts').kemProvider({sync,keyOp,bytes,resolveKey});
  const ecdh=require('./crypto-ecdh.ts').ecdhProvider({sync,bytes,keyClean});
  function diffieHellman(options,cb){
   if(!options||typeof options!=='object')throw invalid('options must be an object');
@@ -496,5 +534,5 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  class Sign extends Signature {constructor(hash,options){super(hash,true,options)}}
  class Verify extends Signature {constructor(hash,options){super(hash,false,options)}}
  const {callable}=require('./crypto-options.ts');
- return {adoptNodeKey:d=>new AsymmetricKey(d),workerId:k=>info(k)?.id,workerAdopt:(d,s)=>s.algorithm==='NODE'?new AsymmetricKey(d):webAdopt(d,s),isAsym,webImport,webExport,webPublic,webParams,webSign,webVerify,webGenerate,webDeriveBits,webDeriveKey,node:{createPrivateKey,createPublicKey,Sign:callable(Sign),Verify:callable(Verify),createSign:(h,o)=>new Sign(h,o),createVerify:(h,o)=>new Verify(h,o),sign,verify,publicEncrypt,privateDecrypt,privateEncrypt,publicDecrypt,generateKeyPair,generateKeyPairSync,...ecdh,diffieHellman,constants}};
+ return {adoptNodeKey:d=>new AsymmetricKey(d),workerId:k=>info(k)?.id,workerAdopt:(d,s)=>s.algorithm==='NODE'?new AsymmetricKey(d):webAdopt(d,s),isAsym,webImport,webExport,webPublic,webParams,webSign,webVerify,webGenerate,webDeriveBits,webDeriveKey,node:{createPrivateKey,createPublicKey,Sign:callable(Sign),Verify:callable(Verify),createSign:(h,o)=>new Sign(h,o),createVerify:(h,o)=>new Verify(h,o),sign,verify,publicEncrypt,privateDecrypt,privateEncrypt,publicDecrypt,generateKeyPair,generateKeyPairSync,...ecdh,...kem,diffieHellman,constants}};
 };

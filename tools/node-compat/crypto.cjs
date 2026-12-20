@@ -331,7 +331,7 @@ function makeKey(raw,alg,extractable,usages,generatedLength){
 
 function usable(k,a,usage){const info=keyInfo(k);if(info.algorithm.name.toUpperCase()!==algo(a)?.toUpperCase())throw dom('InvalidAccessError','Key algorithm mismatch');
  if(!info.usages.includes(usage))throw dom('InvalidAccessError','Unable to use this key to '+usage);return info}
-const asymmetric=require("./crypto-asymmetric.cjs")({KeyObject,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash,keyInfo,integer,algo,keyDescription});
+const asymmetric=require("./crypto-asymmetric.cjs")({KeyObject,isCryptoKey:key=>keys.has(key),bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash,keyInfo,integer,algo,keyDescription});
 require('./worker-data.ts').registerWorkerKeys({
  id(value){
   const record=keys.get(value);

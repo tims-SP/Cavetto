@@ -73,6 +73,8 @@ The [API worklist](api-worklist.csv) retains all 87 original name differences fr
 
 Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. The runner also executes the complete upstream prime file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs and cancels outstanding callbacks at explicit exit.
 
+Run `node tools/node-compat/kem-interop.mts "$exe"` using Node 24.24.0 to exchange encapsulations in both directions for P-256, P-384, P-521, X25519 and all three ML-KEM sizes. This checks synchronous and callback forms, input snapshots, key roles, invalid ciphertext lengths and separate output buffers. X448, RSA-KEM and WebCrypto encapsulation are outside this check.
+
 Run `node tools/node-compat/dh-interop.mts "$exe"` to check MODP14 through MODP18 between Node and SpiderMonkey. Each peer generates its own keys. The test exchanges public values and compares the digests of the resulting secrets. The public MODP parameters are checked by `node tools/node-compat/generate-constants.cjs --check`.
 
 Run `node tools/node-compat/ecdh-interop.mts "$exe"` to compare five curves in compressed, hybrid and uncompressed encodings, generated pairs, imported keys and invalid-point handling.

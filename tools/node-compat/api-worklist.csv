@@ -16,8 +16,8 @@ P1,crypto,顶层,ECDH,公开接口,已补齐名称,按组对照 Node 密钥导�
 P1,crypto,顶层,createDiffieHellman,公开接口,已补齐名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,createDiffieHellmanGroup,公开接口,已补齐名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,getDiffieHellman,公开接口,已补齐名称,按组对照 Node 密钥导入、公开格式和双方协商
-P1,crypto,顶层,encapsulate,公开接口,尚缺名称,核对公钥与私钥输入、同步结果的 sharedKey 和 ciphertext、回调及跨端解封装
-P1,crypto,顶层,decapsulate,公开接口,尚缺名称,核对私钥输入、密文字节视图、同步及回调结果与 Node 生成的封装互通
+P1,crypto,顶层,encapsulate,公开接口,已补齐名称,核对公钥与私钥输入、同步结果的 sharedKey 和 ciphertext、回调及跨端解封装
+P1,crypto,顶层,decapsulate,公开接口,已补齐名称,核对私钥输入、密文字节视图、同步及回调结果与 Node 生成的封装互通
 P1,crypto,顶层,fips,提供方依赖,已补齐名称,核验非 FIPS 构建状态、弃用警告、Worker 错误及不支持外部引擎时的错误
 P1,crypto,顶层,secureHeapUsed,提供方依赖,已补齐名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
 P1,crypto,顶层,setFips,提供方依赖,已补齐名称,核验非 FIPS 构建状态、弃用警告、Worker 错误及不支持外部引擎时的错误

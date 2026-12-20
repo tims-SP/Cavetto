@@ -502,6 +502,8 @@ impl CryptoTable {
             "asym.verify" => "verify",
             "asym.encrypt" => "encrypt",
             "asym.decrypt" => "decrypt",
+            "asym.encapsulate" => "encapsulateBits",
+            "asym.decapsulate" => "decapsulateBits",
             "asym.derive" => "deriveBits",
             _ => return Err("EINVAL: asymmetric operation".into()),
         };
@@ -727,7 +729,8 @@ impl CryptoTable {
                     args["passphraseB64"].as_str(),
                 )
             }
-            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive" => self
+            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive"
+            | "asym.encapsulate" | "asym.decapsulate" => self
                 .asym_key(
                     args["id"].as_u64().unwrap_or(0),
                     op,
@@ -736,6 +739,8 @@ impl CryptoTable {
                         "asym.sign" => "sign",
                         "asym.verify" => "verify",
                         "asym.encrypt" => "encrypt",
+                        "asym.encapsulate" => "encapsulateBits",
+                        "asym.decapsulate" => "decapsulateBits",
                         "asym.derive" => "deriveBits",
                         _ => "decrypt",
                     },
