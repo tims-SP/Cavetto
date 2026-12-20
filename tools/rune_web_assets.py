@@ -1,6 +1,7 @@
 """Resolve wasm-bindgen's generated browser modules without packaging stale builds."""
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 from pathlib import Path
@@ -41,6 +42,35 @@ def snippets(root: Path, binding: str = HOST) -> set[Path]:
                 seen.add(rel)
                 pending.append(rel)
     return seen
+
+
+# wasm-bindgen also emits modules for Rust features removed by dead-code
+# elimination. These are the exact bytes in the corresponding upstream crates.
+# Unreachable files are never added to the package's import graph.
+RUNE_UNUSED_REVISION = "dbc123fea7ed079d32b496bfdcfea5623bf8735a"
+RUNE_UNUSED_MODULES = {
+    "rune/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "rune-image/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "rune-image/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "rune-text-fonts/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+}
+
+
+def generated_module(root: Path, relative: Path, imported: set[Path], revision: str) -> bool:
+    """Admit linked modules and verified siblings of this exact binding only."""
+    if relative in imported:
+        return True
+    if (revision != RUNE_UNUSED_REVISION or len(relative.parts) < 3 or relative.parts[0] != "snippets"
+            or not any(path.parts[:2] == relative.parts[:2] for path in imported)):
+        return False
+    crate, separator, suffix = relative.parts[1].rpartition("-")
+    if not separator or not re.fullmatch("[0-9a-f]{16}", suffix):
+        return False
+    digest = RUNE_UNUSED_MODULES.get("/".join((crate, *relative.parts[2:])))
+    if not digest or any((root / path).is_symlink() for path in (*relative.parents, relative)):
+        return False
+    path = root / relative
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
 
 
 def copy_rune_assets(source: Path, dest: Path, binding: str = HOST) -> None:
