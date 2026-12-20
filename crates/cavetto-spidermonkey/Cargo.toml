@@ -24,6 +24,11 @@ node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs"]
 [workspace]
 resolver = "2"
 
+# This workspace builds the WASI Worker separately. Match the root dev
+# profile for integrity checks on SDK bundles with inline source maps.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 cavetto-core = { path = "../cavetto-core" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }

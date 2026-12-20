@@ -14,6 +14,6 @@ self.onmessage = async ({data: {module, input}}) => {
     });
     postMessage({turns: output.trim().split("\n").map(line => JSON.parse(line))});
   } catch (e) {
-    postMessage({error: e.message, diagnostic});
+    postMessage({error: e.message, diagnostic, wroteOutput: output.length > 0});
   }
 };
