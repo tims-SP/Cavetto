@@ -79,5 +79,5 @@ export function getCallSites(frameCount:unknown = 10, options?:unknown) {
 
 export function getDomainFrames() {
   if (!capture) throw new Error("Missing native stack capture");
-  return mapFrames(capture(10), true, true);
+  return mapFrames(capture(10), !!entry?.maps.getSourceMapsSupport().enabled, true);
 }

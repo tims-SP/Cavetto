@@ -434,19 +434,18 @@ try {
       const [file] = outputFiles;
       if (!file || outputFiles.length !== 1) throw Error("Expected a single bundled entry");
       writeFileSync(outfile, "(async () => {\n"+file.text+"\n})();");
-    } else {
-      if (!sourceMaps) await build(bundle);
-      else {
-        const {outputFiles} = await build({...bundle,write:false,sourcemap:"inline",sourcesContent:false});
-        const [file] = outputFiles;
-        if (!file || outputFiles.length !== 1) throw Error("Expected a single bundled entry");
-        const match = file.text.match(/\/\/# sourceMappingURL=data:application\/json;base64,([^\s]+)\s*$/);
-        if (!match) throw Error("Expected an inline source map");
-        const map = JSON.parse(Buffer.from(match[1]!, "base64").toString("utf8"));
-        map.sources = map.sources.map((src:string)=>resolve(dirname(outfile),src)===resolve(source)?filename:src);
-        writeFileSync(outfile,file.text.slice(0,match.index)+"//# sourceMappingURL=data:application/json;base64,"+Buffer.from(JSON.stringify(map)).toString("base64")+"\n");
-      }
-    }
+    } else if (sourceMaps) {
+      // Keep stack locations consistent with the guest's virtual __filename.
+      // Only the upstream entry changes identity. Retain all generated mappings.
+      const {outputFiles} = await build({...bundle,write:false,sourcemap:"external",sourcesContent:false});
+      const js = outputFiles.find(file=>file.path===outfile);
+      const data = outputFiles.find(file=>file.path===outfile+".map");
+      if (!js || !data) throw Error("Expected a bundled entry and source map");
+      const map = JSON.parse(data.text) as {sources:string[]};
+      map.sources = map.sources.map(src=>resolve(dirname(outfile),src)===resolve(source)?filename:src);
+      const payload = Buffer.from(JSON.stringify(map)).toString("base64");
+      writeFileSync(outfile,js.text+"\n//# sourceMappingURL=data:application/json;base64,"+payload+"\n");
+    } else await build(bundle);
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_SOURCE_MAPS:sourceMaps?"1":undefined,
