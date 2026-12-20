@@ -5,6 +5,8 @@ import importlib
 import json
 from pathlib import Path
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -52,10 +54,32 @@ class WaylandTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaises(AssertionError):
                 wayland.check_disconnect(status, reason)
 
-    def test_wayland_receipt_requires_original_binary_file_frames_and_all_three_launches(self):
+    def test_launcher_hands_the_client_a_connected_fd_without_a_display_name(self):
+        with tempfile.TemporaryDirectory() as d, socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(Path(d) / "wayland-test"))
+            listener.listen()
+            listener.settimeout(5)
+            script = tools / "e2e/wayland_socket.py"
+            client = ("import os, socket\n"
+                      "assert 'DISPLAY' not in os.environ and 'WAYLAND_DISPLAY' not in os.environ\n"
+                      "with socket.socket(fileno=int(os.environ['WAYLAND_SOCKET'])) as connection:\n"
+                      "    connection.sendall(b'client')\n")
+            cmd = [sys.executable, "-I", script, sys.executable, "-I", "-c", client]
+            env = dict(XDG_RUNTIME_DIR=d, WAYLAND_DISPLAY="wayland-test")
+            subprocess.run(cmd, env=env, check=True, timeout=10)
+            connection, _ = listener.accept()
+            with connection:
+                self.assertEqual(connection.recv(32), b"client")
+            for name in ("DISPLAY", "WAYLAND_SOCKET"):
+                rejected = subprocess.run(cmd, env=dict(env, **{name: "stale"}), timeout=10,
+                                          capture_output=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn(b"isolated Wayland session", rejected.stderr)
+
+    def test_wayland_receipt_requires_original_binary_file_frames_and_all_five_launches(self):
         # The fixture only exercises offline validation. The originating
         # live session, its rendering path and limitations are documented.
-        source = tools.parent / "docs/evidence/rune-linux-2026-12-19/wayland-native"
+        source = tools.parent / "docs/evidence/rune-linux-2026-12-19/wayland-inherited"
         data = json.loads((source / "summary.json").read_bytes())
         elf = data["desktop_sha256"]
         validate = wayland.installed.wayland_evidence
@@ -71,6 +95,9 @@ class WaylandTests(unittest.TestCase):
                 ("launches", 1, "exit", 0),
                 ("launches", 1, "error", "Could not open the application window"),
                 ("launches", 2, "export", {"bytes": 193, "sha256": "0" * 64}),
+                ("launches", 3, "shell", "xwayland"),
+                ("launches", 4, "stage", "reopen"),
+                ("launches", 4, None, None),
                 ("frames", 0, "click", "Files"),
                 ("frames", 2, "point", [-1, 7]),
                 ("frames", 3, "image", "../foreign.png"),

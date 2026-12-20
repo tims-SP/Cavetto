@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 
 from project_sdk import require, sha256, until
@@ -157,7 +158,7 @@ def run(binary, out, temp, session):
     report = {"desktop_sha256": sha256(binary), "protocol": "xdg_shell", "input": "Sway seat0 cursor",
               "display": "nested Sway with Xvfb and Pixman", "size": SIZE, "physical_present": None,
               "sway": tool(session, "sway", "--version").strip(), "frames": [], "launches": []}
-    for stage in ("save", "disconnect", "reopen"):
+    for stage in ("save", "disconnect", "reopen", "mixed", "inherited"):
         runtime = temp / stage
         runtime.mkdir(mode=0o700)
         env = dict(session, XDG_RUNTIME_DIR=str(runtime), WLR_BACKENDS="x11", WLR_RENDERER="pixman",
@@ -168,7 +169,13 @@ def run(binary, out, temp, session):
         with child(["sway", "-c", config], env, temp, runtime / "sway.log") as server:
             wm = Compositor(server, env)
             args = [binary, "--data-dir", profile]
-            with child(args, client_environment(env), temp, log) as process:
+            client = client_environment(env)
+            if stage == "mixed":
+                # An unusable X11 endpoint must not mask a valid compositor.
+                client["DISPLAY"] = ":cavetto-missing"
+            elif stage == "inherited":
+                args = [sys.executable, "-I", Path(__file__).with_name("wayland_socket.py").resolve(), *args]
+            with child(args, client, temp, log) as process:
                 window = Window(wm, process, binary)
                 launch = {"stage": stage, "app_id": window.node["app_id"], "shell": window.node["shell"]}
                 if stage == "save":

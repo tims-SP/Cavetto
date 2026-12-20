@@ -91,7 +91,13 @@ fn profile_dir(choice: Option<PathBuf>) -> Result<PathBuf> {
 
 fn run(args: Args) -> Result<()> {
     #[cfg(target_os = "linux")]
-    if !args.check && env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+    // A compositor may have connected the client already. In that case
+    // libwayland consumes WAYLAND_SOCKET and neither display name is needed.
+    if !args.check
+        && !["WAYLAND_SOCKET", "WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
+    {
         bail!("A running Wayland or X11 session is required");
     }
     if args.apps || args.install.is_some() {

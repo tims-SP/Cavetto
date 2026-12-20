@@ -234,3 +234,13 @@ python3 -m unittest discover -s tools/tests -p test_ecosystem.py
 ### 桌面程序升级被中断
 
 [复测过程](rune-linux-2026-12-19/portable-upgrade/README.md)与[逐项结果](rune-linux-2026-12-19/portable-upgrade/summary.json)覆盖两份剥离符号的调试构建、三个 GIO 启动的窗口和九张画面。复制到 2,949,120 / 167,775,472 字节时终止升级。随后核对重试、入口修复、保护用户文件、回退读回和卸载后重装。这里中断的是桌面程序安装器，第三方应用更新另有独立验证。
+
+### 继承已连接的 Wayland 套接字
+
+在没有 `DISPLAY`、`WAYLAND_DISPLAY` 的会话中，启动器能用 `WAYLAND_SOCKET` 传入已经连接的套接字。旧版 `48da84bb…` 在创建窗口前就错误地退出，提示缺少图形会话。新调试版本 `78672d6f…` 同时检查三种入口，并把空值当作未配置，连接仍由 Rune 负责。
+
+[五次真实启动记录](rune-linux-2026-12-19/wayland-inherited/summary.json)包含 13 张画面。前三次在没有 X11 的客户端中依次完成保存、断开合成器和重启读回。随后一次附加无效的 X11 显示名，另一次通过套接字启动，均能从首页点击 Files 并读回同一个 193 字节文件。仅第二次的服务中断退出 1，另外四次退出 0。测试使用 Xvfb 上的嵌套 Sway，未验证物理显示输出。[复测说明](../specs/devtools-and-ci-runbook.md)还要求安装后的程序在 Wayland 已失效且 X11 仍可用时完成读回。
+
+### 公开组件的次键操作
+
+[字号示例](rune-linux-2026-12-19/context/context.json)在两个独立 SDK 安装中核对示例源码、发行构建和双端调试包。Linux 与浏览器实测主键、右键移出取消、打开菜单、Esc、Shift+F10、显式入口及返回焦点。Linux 另测菜单键。长按触控仍需设备验证。

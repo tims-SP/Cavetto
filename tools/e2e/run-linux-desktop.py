@@ -241,13 +241,14 @@ def installed_managers(binary, work, out, report, options):
 
 
 def wayland_evidence(folder, elf):
-    """Validate the independent Wayland process, including both restarts."""
+    """Validate the Wayland lifecycle, including mixed and inherited displays."""
     data = json.loads((folder / "summary.json").read_bytes())
     require(data["desktop_sha256"] == elf and data["protocol"] == "xdg_shell",
             "Unexpected Wayland executable or protocol")
     launches = data["launches"]
     require([(row["stage"], row["exit"]) for row in launches]
-            == [("save", 0), ("disconnect", 1), ("reopen", 0)], "Incomplete Wayland lifecycle")
+            == [("save", 0), ("disconnect", 1), ("reopen", 0), ("mixed", 0), ("inherited", 0)],
+            "Incomplete Wayland lifecycle")
     for row in launches:
         require(row["app_id"] == packages.desktop.installer.APP and row["shell"] == "xdg_shell"
                 and (row["export"]["bytes"], row["export"]["sha256"]) == WELCOME_EXPORT,
@@ -255,8 +256,9 @@ def wayland_evidence(folder, elf):
     require("The application window closed unexpectedly" in launches[1]["error"]
             and "Wayland display" in launches[1]["error"], "Missing display loss diagnosis")
     controls = [("home", "Reader"), ("reader", "Add to board"), ("board", "Save as"),
-                ("picker", "Documents"), ("saved", None), ("disconnect-home", "Files"),
-                ("disconnect-files", None), ("reopen-home", "Files"), ("reopen-files", None)]
+                ("picker", "Documents"), ("saved", None)]
+    for stage in ("disconnect", "reopen", "mixed", "inherited"):
+        controls.extend([(stage + "-home", "Files"), (stage + "-files", None)])
     require([(row["image"], row.get("click")) for row in data["frames"]]
             == [(stage + ".png", action) for stage, action in controls],
             "Missing or reordered Wayland actions")
@@ -287,12 +289,16 @@ def exercise(release, deb, work, out, report, *, manager=None, wayland=False):
         binary, entry = packages.portable(release, work, env)
         require(not profile.exists(), "The installer created or reused a user profile")
 
-        def run(label, executable, launcher=None):
+        def run(label, executable, launcher=None, *, stale_wayland=False):
             outcome = {"entry": label, "cpu_first": env.get("RUNE_CPU_FIRST", "default"),
                        "vulkan_driver_files": env.get("VK_DRIVER_FILES", "default")}
             report["launches"].append(outcome)
             started = time.monotonic()
-            with launch(executable, launcher, work, session, env, outcome) as window:
+            login = env
+            if stale_wayland:
+                login = dict(env, WAYLAND_DISPLAY="cavetto-missing")
+                outcome["wayland"] = "unavailable"
+            with launch(executable, launcher, work, session, login, outcome) as window:
                 visible_ms = round((time.monotonic() - started) * 1000, 1)
                 wm_class = subprocess.check_output(["xprop", "-id", window.wid, "WM_CLASS"],
                                                    env=session, text=True, timeout=15).strip()
@@ -317,6 +323,7 @@ def exercise(release, deb, work, out, report, *, manager=None, wayland=False):
         installed, arguments = packages.dpkg(deb, release, work, env)
         run("dpkg-private-root", installed)
         if wayland:
+            run("dpkg-x11-fallback", installed, stale_wayland=True)
             folder = out / "wayland"
             subprocess.run([sys.executable, Path(__file__).with_name("run-linux-wayland.py").resolve(),
                             "--desktop", installed, "--out", folder], cwd=work, stdin=subprocess.DEVNULL,

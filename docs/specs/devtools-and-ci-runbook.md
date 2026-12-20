@@ -154,7 +154,7 @@ python3 tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
 
 [验收脚本](../../tools/e2e/run-linux-desktop.py)先从桌面入口启动、保存文章、重启，再用独立的 dpkg 根目录安装并复核保留内容。只传入 `--packages` 与 `--out` 时执行这三次启动。额外传入 `--dev-home` 和 `--sdk` 后，脚本重新安装同一个 portable 构建，分别以独立的用户目录跑 GTK 选择器全流程和窄窗预选流程，最后再卸载并核对最初保存的文章。两个管理器窗口都使用隔离的 X11 登录环境，保留默认渲染选项，不继承构建环境的开发令牌、动态库路径或调试参数。管理器参数支持 `--offline` 和 `--portal-prefix`。
 
-加入 `--wayland` 需要 `sway`、`swaymsg` 和 `grim`。安装工作流在私有 dpkg 根目录中对同一可执行文件加跑三次[原生 Wayland 会话](../../tools/e2e/run-linux-wayland.py)。Xvfb 只承载私有合成器，受测进程不继承 `DISPLAY`，Sway 禁用 Xwayland。验证进程、应用 ID、`xdg_shell`、焦点和可见按钮后，分别测试保存并正常关闭、重启读回后显示服务中断，以及重新连接新会话时的文件完整性。`wayland/summary.json` 单列三个进程的退出状态和截图摘要。该项可用 `python3 tools/e2e/run-linux-wayland.py --desktop "$DESKTOP" --out "$NEW_DIR"` 单独复测。
+加入 `--wayland` 需要 `sway`、`swaymsg` 和 `grim`。在私有 dpkg 根中先让无效的 `WAYLAND_DISPLAY` 与可用的 X11 共存，确认同一个程序能启动并读回文件。随后运行五次[原生 Wayland 会话](../../tools/e2e/run-linux-wayland.py)。Xvfb 只承载私有合成器，Sway 禁用 Xwayland。前三次客户端只获得 Wayland 显示名，分别核对保存并关闭、重启读回后显示服务中断，以及重新连接后的文件完整性。第四次额外设置失效的 `DISPLAY`。最后一次由[启动器](../../tools/e2e/wayland_socket.py)先连接合成器，只向应用传入 `WAYLAND_SOCKET`，两个显示名均未设置。验收检查进程、应用 ID、`xdg_shell`、焦点和可见按钮。`wayland/summary.json` 收录五次退出状态及截图摘要。单独复测用 `python3 tools/e2e/run-linux-wayland.py --desktop "$DESKTOP" --out "$NEW_DIR"`。
 
 在输出目录中查看 `report.json`、`linux-manager/summary.json` 和 `linux-manager-compact/summary.json`。所有已启用的报告应指向同一桌面可执行文件摘要。报告还核对 CLI、SDK、签名版本与打开版本的摘要，保留独立窗口截图。该工作流使用虚拟显示器、临时发布者和私有 dpkg 根目录，不涵盖系统全局安装和物理机显示设备。
 
