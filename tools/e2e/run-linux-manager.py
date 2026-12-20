@@ -21,7 +21,7 @@ from dev_credentials import control_env
 from manager_publisher import Publisher, package
 from manager_x11 import Screen, app_child, choose, fingerprint, portal_desktop, portal_services, running, scroll_actions
 from project_sdk import require, sha256
-from project_x11 import X11
+from project_x11 import X11, desktop_env
 from shell_x11 import selected_command
 
 
@@ -37,6 +37,7 @@ class Manager:
         self.files = files
         self.profile = files / "profile"
         self.env = env
+        self.desktop_env = desktop_env(env)
         self.record = project.record
         self.prefix = ""
         self.screen = Screen(files / "latest.png", env, self.save)
@@ -50,7 +51,8 @@ class Manager:
                     "Unexpected signed SDK release")
             self.versions[version] = info
         self.highest = 0
-        self.record("verified", publisher_sha256=self.publisher, versions=list(versions))
+        self.record("verified", publisher_sha256=self.publisher, versions=list(versions),
+                    desktop_environment="isolated-x11", rendering="default")
 
     def fetch(self, operation, *args):
         return package(self.project.cli, self.files, self.env, operation, *args)
@@ -257,7 +259,7 @@ class Manager:
     @contextmanager
     def session(self, prefix=""):
         self.prefix = prefix
-        with running([self.desktop, "--data-dir", self.profile], self.files, self.env) as host:
+        with running([self.desktop, "--data-dir", self.profile], self.files, self.desktop_env) as host:
             shell = self.enter(host)
             with app_child(shell, self.desktop) as self.window:
                 require(self.window.command("getwindowname", self.window.wid).startswith("Manage apps"),

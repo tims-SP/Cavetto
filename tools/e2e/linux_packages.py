@@ -13,6 +13,7 @@ import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import linux_desktop as desktop
 from project_sdk import require, sha256
+from project_x11 import desktop_env
 
 ENTRY = Path("share/applications") / desktop.installer.ENTRY
 ICON = Path("share/icons/hicolor/scalable/apps") / (desktop.installer.APP + ".svg")
@@ -56,12 +57,8 @@ def artifacts(packages, work, files):
 
 
 def user_env(session):
-    """Do not pass the build environment, dev tokens, executable or dynamic library paths."""
-    allowed = ("HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
-               "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-               "XDG_CACHE_HOME", "WINIT_X11_SCALE_FACTOR")
-    return dict({key: session[key] for key in allowed}, PATH="/usr/bin:/bin", LANG="C.UTF-8",
-                RUNE_CPU_FIRST="only", VK_DRIVER_FILES="/dev/null")
+    """Exercise the desktop installer's CPU path on an isolated login session."""
+    return dict(desktop_env(session), RUNE_CPU_FIRST="only", VK_DRIVER_FILES="/dev/null")
 
 
 def command(arguments, work, env):

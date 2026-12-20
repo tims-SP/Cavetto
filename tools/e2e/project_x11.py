@@ -11,6 +11,18 @@ from PIL import Image
 from project_sdk import require, until
 
 
+def desktop_env(session):
+    """Pass just the isolated X11 login session to a user-facing application.
+
+    The driver may require private tool paths, dynamic libraries, or diagnostics.
+    None of them belong in a desktop install or its child applications.
+    """
+    allowed = ("HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+               "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+               "XDG_CACHE_HOME", "WINIT_X11_SCALE_FACTOR")
+    return dict({key: session[key] for key in allowed}, PATH="/usr/bin:/bin", LANG="C.UTF-8")
+
+
 def ocr(image, env, mode=6, *, options=()):
     """Recognize text on a captured client image without changing the evidence file."""
     data = io.BytesIO()

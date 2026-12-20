@@ -68,7 +68,7 @@ def compact(driver, first_note):
     for stage in ("initial", "reinstall"):
         first = stage == "initial"
         driver.prefix = stage + "-"
-        with running(command, driver.files, driver.env) as host:
+        with running(command, driver.files, driver.desktop_env) as host:
             driver.window = X11(driver.env, host.pid)
             verify(driver, 0 if first else None)
             driver.open("application", 1, edit=first_note if first else None)

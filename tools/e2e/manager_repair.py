@@ -69,7 +69,7 @@ def prepare(driver, app_id):
     require(current(driver, app_id)["needs_confirmation"], "Expected an initial launch trial")
     command = [driver.desktop, "--data-dir", driver.profile, "--app", app_id,
                "--expect-digest", info["digest"]]
-    with running(command, driver.files, driver.env) as process:
+    with running(command, driver.files, driver.desktop_env) as process:
         app = X11(driver.env, process.pid)
         driver.observe_note(app, app_id, 1, edit=NOTES[app_id])
         app.close()
@@ -178,7 +178,7 @@ def repair(driver, *, oversized=False):
     # Only the single-link regular archive with this exact digest in the new
     # temporary profile is changed. No installation or app records are edited.
     path, damaged = inject_fault(driver, primary["digest"], evidence, oversized=oversized)
-    with running([driver.desktop, "--data-dir", driver.profile, "--apps"], driver.files, driver.env) as host:
+    with running([driver.desktop, "--data-dir", driver.profile, "--apps"], driver.files, driver.desktop_env) as host:
         driver.window = X11(driver.env, host.pid)
         driver.read("isolated", "Install, update or repair", "Open",
                     conditions=("Unavailable installations", "Pocket Scribe", "original signed package"))

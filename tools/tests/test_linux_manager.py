@@ -9,7 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -172,6 +172,33 @@ class ManagerScreenTest(unittest.TestCase):
 
 
 class InstallationStateTest(unittest.TestCase):
+    def test_desktop_gets_a_clean_login_environment_but_driver_keeps_its_tools(self):
+        keys = ("HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+                "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                "XDG_CACHE_HOME", "WINIT_X11_SCALE_FACTOR")
+        session = dict.fromkeys(keys, "test")
+        raw = dict(session, PATH="/build/bin", LANG="bad", LD_LIBRARY_PATH="/build/lib",
+                   LD_PRELOAD="helper", CAVETTO_DEV_HOME="/kit", CAVETTO_DEV_RUNTIME_TOKEN="secret",
+                   RUNE_CPU_FIRST="only", VK_DRIVER_FILES="/dev/null", XDG_DATA_DIRS="/launcher")
+        with tempfile.TemporaryDirectory() as root:
+            files = Path(root)
+            (files / "publisher.pub").write_bytes(b"public test fixture")
+            receipt = dict(id="org.example.notes", version=1, publisher=manager.sha256(files / "publisher.pub"),
+                           capabilities=["storage.app"])
+            with patch.object(manager.Manager, "fetch", return_value=receipt):
+                driver = manager.Manager(Mock(), files / "cavetto", files, raw, versions=(1,))
+            self.assertEqual(driver.desktop_env, dict(session, PATH="/usr/bin:/bin", LANG="C.UTF-8"))
+            self.assertEqual(driver.screen.env["PATH"], "/build/bin")
+            self.assertEqual(driver.screen.env["LD_LIBRARY_PATH"], "/build/lib")
+            process = MagicMock()
+            process.__enter__.return_value.wait.return_value = 0
+            with (patch.object(manager, "running", return_value=process) as launch,
+                  patch.object(driver, "enter"), patch.object(manager, "app_child") as child):
+                child.return_value.__enter__.return_value.command.return_value = "Manage apps"
+                with driver.session():
+                    self.assertEqual(launch.call_args.args[2], driver.desktop_env)
+            self.assertNotIn("CAVETTO_DEV_RUNTIME_TOKEN", driver.desktop_env)
+
     def test_preselection_needs_no_chooser_service_and_is_separate_from_repair(self):
         with tempfile.TemporaryDirectory() as root:
             out = Path(root) / "evidence"
