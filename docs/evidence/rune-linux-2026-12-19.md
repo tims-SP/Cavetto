@@ -244,3 +244,19 @@ python3 -m unittest discover -s tools/tests -p test_ecosystem.py
 ### 公开组件的次键操作
 
 [字号示例](rune-linux-2026-12-19/context/context.json)在两个独立 SDK 安装中核对示例源码、发行构建和双端调试包。Linux 与浏览器实测主键、右键移出取消、打开菜单、Esc、Shift+F10、显式入口及返回焦点。Linux 另测菜单键。长按触控仍需设备验证。
+
+### 调试器断线和恢复
+
+[调试记录](rune-linux-2026-12-19/debugger/summary.json)使用 Linux 开发宿主 `1cc9c27c…`、CLI `77d912a3…` 和 Settings Solid 调试包。XTEST 点击触发 `dispatchHostEvent` 断点，控制端停止发送命令。五秒租约到期后，无需发出继续命令，[窗口原样](rune-linux-2026-12-19/debugger/before.png)到[切换主题](rune-linux-2026-12-19/debugger/after.png)之间有 568,315 个像素超过亮度差阈值，场景从 3 提交到 4。从申请短租约到观测到重绘共 7.342 秒。重新连接、单步、热重载、拒绝旧暂停编号和暂停中关窗均通过，最后退出码为 0。该轮使用 Xvfb 和 xfwm4，复测方法见[手册](../specs/devtools-and-ci-runbook.md)。
+
+### 修复审核标题后重跑完整交付流程
+
+[第二轮记录](rune-linux-2026-12-19/ecosystem-verified/summary.json)保留 169 条事件与 63 张原始画面，沿用从空目录开始的公开工具流程。开发端两次修改后的调试包分别由浏览器和原生窗口共同运行。浏览器重新加载和 Linux 新进程各自恢复本端笔记。两条独立接收路径验证同一个签名包，桌面用户把已下载的包交给工作台审批。在 `78672d6f…` 调试桌面上，对第 1 和第 3 版从首次可见起分别采样 188 和 183 帧，持续超过 4 秒。两字宽度在首末帧均为 18、19 像素，未检测到方框。更新后重启读回、拒绝错误版本和撤销安装并清空应用私有数据均有记录。先前的首绘失败记录仍保留。
+
+### 从管理窗口选择版本与断网恢复
+
+[独立的受控仓库测试](rune-linux-2026-12-19/registry-window/README.md)使用带仓库入口的后续调试构建。用户通过系统选择器读取邀请与发布者公钥，完成版本选择、拒绝错误密钥、取消审核、下载中断、离线打开、更新和回退。该轮保存了 56 帧的摘要和 18 张关键画面。服务运行于本机，未对外发布。
+
+### 键盘切换和授权窗口
+
+[工作台](rune-linux-2026-12-19/workspace/shortcut/workspace/report.json)在输入查询时再次按 Ctrl+K，检查已输入内容和焦点，随后用 Esc 恢复首页导航焦点。[授权窗口](rune-linux-2026-12-19/workspace/shortcut/connections/report.json)检查同一快捷键不会替用户提交权限，取消后再次启动核对状态。两组共五次正常退出。

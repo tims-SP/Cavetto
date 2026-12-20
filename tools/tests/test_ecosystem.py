@@ -9,9 +9,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from PIL import Image
+
 TOOLS = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(TOOLS / "e2e"), *sys.path]):
     suite = importlib.import_module("run-ecosystem")
+    from manager_title import glyphs, readable
     from project_sdk import NotesProject, project_artifact, sha256
 
 
@@ -109,17 +112,56 @@ class ReceiptChecks(unittest.TestCase):
         self.root = TOOLS.parent / "docs/evidence/rune-linux-2026-12-19/ecosystem"
         self.events = json.loads((self.root / "summary.json").read_text())["events"]
 
-    def test_every_recorded_frame_matches_its_receipt(self):
-        suite.verify_recipients(self.events)
+    def check_frames(self, root, events):
+        suite.verify_recipients(events)
         seen = set()
-        for row in self.events:
+        for row in events:
             name = "blank-trial.png" if row["event"] == "trial-timeout" else row.get("image")
             if name:
                 self.assertEqual(Path(name).name, name)
                 self.assertNotIn(name, seen)
                 seen.add(name)
-                self.assertEqual(sha256(self.root / name), row.get("screenshot_sha256", row.get("sha256")))
-        self.assertEqual(len(seen), 54)
+                self.assertEqual(sha256(root / name), row.get("screenshot_sha256", row.get("sha256")))
+        return seen
+
+    def test_every_recorded_frame_matches_its_receipt(self):
+        self.assertEqual(len(self.check_frames(self.root, self.events)), 54)
+
+    def test_cold_review_titles_and_every_developer_and_recipient_capture(self):
+        # Preserve the earlier first-frame failure above as a separate run.
+        root = self.root.with_name("ecosystem-verified")
+        events = json.loads((root / "summary.json").read_bytes())["events"]
+        captures = self.check_frames(root, events)
+        self.assertEqual(len(captures), 58)
+        titles = [row for row in events if row["event"] == "title-rendering"]
+        self.assertEqual([item["version"] for item in titles], [1, 3])
+        for record, prefix in zip(titles, ("recipient-1-download", "recipient-2-update")):
+            self.assertIsNone(record["invalid_at_ms"])
+            self.assertGreaterEqual(record["span_ms"], 4000)
+            self.assertGreater(record["frames"], 1)
+            for stage in ("first", "last"):
+                name = f"{prefix}-title-{stage}.png"
+                self.assertIn(name, captures)
+                with Image.open(root / name) as image:
+                    rgb = image.convert("RGB")
+                    self.assertTrue(readable(rgb))
+                    self.assertEqual(glyphs(rgb), record[stage + "_widths"])
+        complete = events[-1]
+        self.assertEqual(complete["event"], "ecosystem-complete")
+        revisions = [row for row in events if row["event"] == "shared-revision"]
+        self.assertEqual(len(revisions), 2)
+        self.assertEqual(revisions[0]["config_sha256"], revisions[1]["config_sha256"])
+        self.assertNotEqual(revisions[0]["source_sha256"], revisions[1]["source_sha256"])
+        self.assertNotEqual(revisions[0]["bundle_sha256"], revisions[1]["bundle_sha256"])
+        self.assertEqual(revisions[1]["revision"], complete["debug_revision"])
+        developer = complete["developer_captures"]
+        self.assertEqual(set(developer), {"linux", "linux-saved", "linux-reopened",
+                                         "web-validation", "web-restored"})
+        for stem, digest in developer.items():
+            name = stem + ".png"
+            self.assertEqual(sha256(root / name), digest)
+            captures.add(name)
+        self.assertEqual({p.name for p in root.glob("*.png")}, captures)
 
     def test_rejects_wrong_key_duplicated_download_changed_package_and_missing_shutdown(self):
         for event, field in (("trusted-fingerprint", "sha256"), ("download-verified", "signed_sha256"),

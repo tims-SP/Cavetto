@@ -99,6 +99,20 @@ python3 tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer gpu \
 
 CPU 组合限定 Rune 软件绘制，并隔离 Vulkan 驱动。GPU 组合要求 Vulkan，使用 Lavapipe 时仍需单独验收物理显卡。两组都检查实际绘制后端、旋转命中与原位置未命中、内容及背景模糊、分组透明度和双向滚动。[标准套件](../../tests/ts/run-runtime-suite.ts) 在重载后另行验证每次点击的事件序号、提交版本及独立画面。确认帧缺失、动作结果未知或超时都要保留原始失败记录，在新会话重测。禁止重发可能已经执行的点击。
 
+### Linux 调试器在断线、重载和退出时恢复
+
+在已安装前端依赖的仓库根目录运行。需要上节的 X11 工具和一个解包后的 Linux 开发套件，`CAVETTO_DEV_HOME` 下要有 `bin/cavetto-dev-host` 和 `bin/cavetto-dev`。每次指定新的输出目录。
+
+```sh
+node tools/build.mjs --target=settings-solid --profile=debug
+python3 tools/e2e/run-linux-debugger.py --dev-home "$CAVETTO_DEV_HOME" \
+  --bundle dist/settings-solid.debug.js --out target/reports/debugger-recovery
+```
+
+[驱动](../../tools/e2e/run-linux-debugger.py)用独立的 Xvfb、xfwm4 和 XTEST 点击主题按钮，先检查调用栈、局部变量修改和单步，再让一次点击停在断点上。控制端停止发命令，等待五秒租约到期。窗口必须自行切换主题。只有观察到大面积重绘才重新获取控制权，核对场景版本、过期暂停编号、重连后的第二次点击以及热重载后的调用栈。最后在暂停中关闭窗口，检查进程正常退出。
+
+`summary.json` 记录输入哈希、重绘像素、租约和观测时间、应用代次与退出码。结合 `before.png` 和 `after.png` 复查。观测时间含获取控制权、点击和取样，不能直接当成恢复延迟。临时会话凭据不写入验收目录。
+
 ### Linux 原生签名应用管理（`FTR-ECO-005`）
 
 准备包含工作台的 Linux `cavetto` 可执行文件、带 `bin/cavetto-dev` 的开发套件和可独立安装的 SDK npm 包。把三个路径分别赋给 `CAVETTO_DESKTOP`、`CAVETTO_DEV_HOME` 和 `SDK_TARBALL`。安装开发套件要求的 Node.js、npm、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick 的 `import`、D-Bus、`gdbus`、xdg-desktop-portal、xdg-desktop-portal-gtk、Tesseract 和英语识别数据。需可读取本用户的 Linux `/proc` 进程元数据。
