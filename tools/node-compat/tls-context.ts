@@ -2,7 +2,7 @@
 import {Buffer} from "node:buffer";
 import {rpc} from "./bridge.cjs";
 import {received} from "./argument-errors.ts";
-import {convertALPNProtocols} from "./alpn.ts";
+import {alpnWire} from "./alpn.ts";
 
 type Options=Record<string,unknown>;
 type Inventory={suites:string[];compression:string[]};
@@ -99,7 +99,7 @@ export function validate(options:Options,server=false) {
     if(!ArrayBuffer.isView(ticketKeys)) invalid("options.ticketKeys","an instance of Buffer, TypedArray, or DataView",ticketKeys);
     if(ticketKeys.byteLength!==48) fail("ERR_INVALID_ARG_VALUE","The property 'options.ticketKeys' must be exactly 48 bytes. Received "+ticketKeys.byteLength);
   }
-  if(options.ALPNProtocols!=null) convertALPNProtocols(options.ALPNProtocols,{});
+  return alpnWire(options.ALPNProtocols);
 }
 
 function copyCA(input:unknown):string {

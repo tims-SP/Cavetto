@@ -45,21 +45,24 @@ writeFileSync(probe,String.raw`{
     const serverOptions={cert,key};
     if(current.server) serverOptions.ALPNProtocols=current.server;
     const server=tls.createServer(serverOptions);
+    if(Buffer.isBuffer(current.server))current.server.fill(0);
     server.on("error",no);
     server.on("secureConnection",s=>{
       s.on("error",fail("server socket"));
-      serverEvents.push({event:"secureConnection",alpn:typeof s.alpnProtocol==="string"?s.alpnProtocol:false});
-      s.on("secure",()=>serverEvents.push({event:"secure",alpn:typeof s.alpnProtocol==="string"?s.alpnProtocol:false}));
+      serverEvents.push({event:"secureConnection",alpn:s.alpnProtocol});
+      s.on("secure",()=>serverEvents.push({event:"secure",alpn:s.alpnProtocol}));
     });
     server.listen(0,"127.0.0.1",()=>{
       const clientOptions={host:"127.0.0.1",port:server.address().port,ca,servername:"localhost"};
       if(current.offer!==undefined) clientOptions.ALPNProtocols=current.offer;
       const client=tls.connect(clientOptions,()=>{
-        clientEvents.push({event:"secureConnect",alpn:typeof client.alpnProtocol==="string"?client.alpnProtocol:false});
-        client.on("secure",()=>clientEvents.push({event:"secure",alpn:typeof client.alpnProtocol==="string"?client.alpnProtocol:false}));
+        clientEvents.push({event:"secureConnect",alpn:client.alpnProtocol});
+        client.on("secure",()=>clientEvents.push({event:"secure",alpn:client.alpnProtocol}));
         client.resume();
         client.end();
       });
+      if(client.alpnProtocol!==null)no(new Error("client ALPN set before handshake"));
+      if(Buffer.isBuffer(current.offer))current.offer.fill(0);
       client.on("error",no);
       client.on("close",()=>{
         server.close(()=>ok({name:current.name,server:serverEvents,client:clientEvents}));
@@ -70,7 +73,14 @@ writeFileSync(probe,String.raw`{
     try{
       const results=[];
       for(const current of cases) results.push(await runCase(current));
-      finish(results);
+      const errors=[];
+      for(const ALPNProtocols of [[""],["x".repeat(256)],Buffer.from([2,104]),Buffer.from([0])]){
+        for(const op of [()=>tls.createServer({ALPNProtocols}),()=>tls.connect({host:"127.0.0.1",port:1,ALPNProtocols})]){
+          try{const endpoint=op();endpoint.on("error",()=>{});endpoint.destroy?.();errors.push("accepted")}
+          catch(e){errors.push([e.name,e.code])}
+        }
+      }
+      finish({results,errors});
     }catch(e){finish({error:String(e&&e.stack||e)})}
   })();
 }`);
@@ -82,7 +92,7 @@ function run(command:string,args:string[]) {
       BENCH_SERVER_CERT:defaultCert,BENCH_SERVER_KEY:read(defaultKeyPath)}});
   const line=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
   assert.ok(r.status===0 && line,r.error?.message??(r.stdout+r.stderr).slice(-650));
-  return JSON.parse(JSON.parse(line).payload) as Row[];
+  return JSON.parse(JSON.parse(line).payload) as {results:Row[];errors:[string,string][]};
 }
 const expected:Record<string,string|false>={
   "overlap-server-pref":"http/1.1",
@@ -106,8 +116,9 @@ function check(rows:Row[]){
 }
 try {
   const ref=run(process.execPath,[probe]);
-  check(ref);
+  check(ref.results);
+  assert.deepEqual(ref.errors.map(x=>x[1]),["ERR_INVALID_ARG_VALUE","ERR_OUT_OF_RANGE","ERR_INVALID_ARG_VALUE","ERR_INVALID_ARG_VALUE"].flatMap(code=>[code,code]));
   const actual=run(resolve(exe!),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")]);
   assert.deepEqual(actual,ref);
-  console.log(JSON.stringify({status:"PASS",cases:ref.length}));
+  console.log(JSON.stringify({status:"PASS",cases:ref.results.length,errors:ref.errors.length}));
 } finally {rmSync(dir,{recursive:true,force:true})}

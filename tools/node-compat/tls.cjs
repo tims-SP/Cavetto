@@ -118,6 +118,7 @@ class TLSSocket extends Socket{
 // Shared dial path for tls.connect() and TLSSocket#connect(). The optional
 // override carries a servername set with setServername() before connecting.
 function dial(s,o,override){
+ const protocols=o.path===undefined && !o.socket ? require('./alpn.ts').alpnWire(o.ALPNProtocols) : null;
  try{
   // Verification is mandatory. A request for a permissive policy still uses
   // the same host-controlled trust store and hostname checks as every dial.
@@ -131,9 +132,9 @@ function dial(s,o,override){
     throw Object.assign(TypeError('Invalid CA certificate'),{code:'ERR_INVALID_ARG_TYPE'});
    }).join('\n');
    if(!ca.trim()||ca.length>256*1024)throw Object.assign(Error('Invalid CA bundle'),{code:'ERR_INVALID_ARG_VALUE'});
-   return s._connect(o,name,ca);
+   return s._connect(o,name,ca,protocols);
   }
-  if(!o.socket)return s._connect(o,name);
+  if(!o.socket)return s._connect(o,name,undefined,protocols);
   const old=o.socket;
   s._scope=context.snapshot();
   s.connecting=true;
@@ -158,13 +159,14 @@ function connect(...args){
 class Server extends TcpServer{
  constructor(options,listener){
   if(typeof options==='function'){listener=options;options={}}
-  tlsContext.validate(options??{},true);
+  const protocols=tlsContext.validate(options??{},true);
   options=tlsContext.serverOptions(options,createHash);
   if(options?.requestCert){
    throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
   }
   super(options);
   this._tls=true;
+  this._alpnProtocols=protocols;
   if(listener)this.on('secureConnection',listener);
  }
  addContext(servername,context){

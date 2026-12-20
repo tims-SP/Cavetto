@@ -7,7 +7,6 @@ const {route}=require('./http-proxy.ts');
 const fragment=require('./tls-fragment.ts');
 const addresses=require('./net-address.ts');
 const bound=require('./net-bound.ts');
-const alpn=require('./alpn.ts');
 const {BoundSocket}=bound;
 const dns=require('./dns.cjs').promises;
 function error(reason,code){
@@ -81,8 +80,7 @@ class Socket extends Duplex{
   if(cb)this.once('connect',cb);
   return this._connect(o,null);
  }
- _connect(o,name,ca){
-  const alpnProtocols=alpn.alpnWire(o.ALPNProtocols);
+ _connect(o,name,ca,alpnProtocols=null){
   const reservation=bound.reserved(this);
   if(reservation){
    if(o.localPort!==undefined||o.localAddress!==undefined)
@@ -350,7 +348,6 @@ class Server extends EventEmitter{
  }
  listen(port=0,host,backlog,callback){
   if(this._id!==null)throw error('server already listening','ERR_SERVER_ALREADY_LISTEN');
-  const alpnProtocols=this._tls?alpn.alpnWire(this.options?.ALPNProtocols):null;
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
   if(typeof port==='function'){callback=port;port=0}
@@ -362,7 +359,7 @@ class Server extends EventEmitter{
   let endpoint;
   try{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
-    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,alpnProtocols);
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null);
    if(binding)bound.consumed(this);
   }catch(e){bound.release(this);throw e}
   this._id=endpoint.id;
