@@ -44,7 +44,7 @@ P3,worker_threads,原型,Worker.getHeapStatistics,引擎专有，排除,按范�
 P3,worker_threads,原型,Worker.startCpuProfile,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
 P3,worker_threads,原型,Worker.startHeapProfile,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
 P3,cluster,顶层,fork,宿主进程,尚缺名称,在隔离进程核对环境覆盖、IPC、worker 注册、断连和退出事件
-P3,process,顶层,abort,宿主进程,尚缺名称,仅在隔离子进程验证终止状态、信号以及退出事件差异
+P3,process,顶层,abort,宿主进程,已补齐名称,仅在隔离子进程验证终止状态、信号以及退出事件差异
 P3,process,顶层,execve,宿主进程,尚缺名称,隔离进程核对参数校验、环境传递、入口替换与目标不存在错误
 P3,process,顶层,kill,宿主进程,已补齐名称,仅使用自建子进程核对默认 SIGTERM、信号 0、无效信号与不存在的 PID
 P3,process,顶层,reallyExit,宿主进程,已补齐名称,隔离进程核对退出码、退出事件及与 exit 的区别

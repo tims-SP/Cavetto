@@ -164,6 +164,7 @@ jobs:
           node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
           node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
+          (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
           for probe in tls-sni really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done

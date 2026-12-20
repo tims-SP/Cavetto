@@ -48,7 +48,9 @@
 
 ### 原生实例退出
 
-`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。`process.abort()` 仅在原生应用主线程上按实例标记中止（`Metrics.aborted`，经 `abort_instance` 设置）并终止该实例（退出码 134），不触发 `exit` 监听、不抛出可捕获异常，也不在核心或普通宿主中调用 OS abort/kill；宿主不终止其他实例或继续运行。在隔离的子入口（`NodeEntry::Child`）中，宿主观察到中止标志后以 SIGABRT 终止该子进程；共享运行时与普通应用宿主只上报 `application aborted with signal SIGABRT`。
+`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
+
+[异常终止对照](../../tools/node-compat/process-abort-interop.mts) 验证 Linux 下的 `process.abort()`。原生主线程只标记并终止当前应用实例，跳过退出监听器、异常捕获和后续任务。宿主通过 `NodeObserver::aborted()` 区分中止与普通退出码 134。只有以 `NodeEntry::Child` 启动的独立测试进程向自身发送 SIGABRT。父进程依次收到 exit 和 close，两个事件的退出码均为 null，信号均为 SIGABRT。
 
 ## 2. 阶段策略与密码学选型（R8–R13）
 
@@ -128,11 +130,11 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 23 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 22 个。
 
 这份差异表保留混合模块的引擎相关名称。已找到的导出中，14 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 50 个名称，12 项按引擎范围排除，余下 25 项包括 15 个顶层名称和 10 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 51 个名称，12 项按引擎范围排除，余下 24 项包括 14 个顶层名称和 10 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。两个 DH 构造函数现在可以直接扫描。`DiffieHellman` 的 8 个原型成员和 `DiffieHellmanGroup` 的 6 个原型成员均已找到。当前没有等待顶层导出的原型路径。P1 名称已齐，密钥封装仍有算法及 WebCrypto 行为待补。
 
