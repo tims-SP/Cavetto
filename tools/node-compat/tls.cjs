@@ -1,3 +1,4 @@
+const tlsContext=require("./tls-context.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 class TLSSocket extends Socket{
  #hasCA;#rejectUnauthorized;
@@ -32,7 +33,7 @@ function connect(...args){
  const cb=typeof args.at(-1)==='function'?args.pop():undefined;
  const port=args.shift();
  const host=typeof args[0]==='string'?args.shift():undefined;
- const o=typeof port==='object'?port:{port,host,...args[0]};
+ const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
  const s=new TLSSocket(o);
  if(cb)s.once('secureConnect',cb);
  try{
@@ -66,6 +67,7 @@ function connect(...args){
 class Server extends TcpServer{
  constructor(options,listener){
   if(typeof options==='function'){listener=options;options={}}
+  tlsContext.validate(options??{},true);
   if(options?.key||options?.cert||options?.pfx||options?.requestCert){
    throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
   }
@@ -75,4 +77,11 @@ class Server extends TcpServer{
  }
  _socket(){return new TLSSocket(this.options)}
 }
-module.exports={convertALPNProtocols:require('./alpn.ts').convertALPNProtocols,connect,TLSSocket,Server,createServer:(...args)=>new Server(...args),createSecureContext:o=>Object.freeze({...o}),rootCertificates:[]};
+module.exports={
+ ...tlsContext.inventory(b.rpc("tls_capabilities")),
+ checkServerIdentity:require("./tls-identity.ts").checkServerIdentity,
+ convertALPNProtocols:require('./alpn.ts').convertALPNProtocols,
+ connect,TLSSocket,Server,createServer:(...args)=>new Server(...args),
+ SecureContext:tlsContext.SecureContext,createSecureContext:tlsContext.createSecureContext,
+ rootCertificates:[],
+};

@@ -221,6 +221,14 @@ impl NodeHost {
                 self.io.spawn_entry(&self.config.bootstrap, source, argv, a, op == "entry_spawn_sync")
                     .map_err(|_| "EACCES: cannot start child application")?
             }
+            "tls_capabilities" => {
+                let provider = super::node_crypto::tls_provider();
+                let suites: Vec<_> = provider.cipher_suites.iter()
+                    .filter_map(|suite| suite.suite().as_str()).collect();
+                let compression: Vec<_> = rustls::compress::default_cert_compressors().iter()
+                    .filter_map(|codec| codec.algorithm().as_str()).collect();
+                json!({"suites":suites, "compression":compression})
+            }
             "native_crypto_extensions" => json!(cfg!(target_os = "linux")),
             #[cfg(target_os = "linux")]
             "uid" => json!(rustix::process::getuid().as_raw()),

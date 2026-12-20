@@ -143,6 +143,9 @@ if (!__CAVETTO_WEB__) {
     Object.setPrototypeOf(stream,modules.net.Socket);
     Object.setPrototypeOf(stream.prototype,modules.net.Socket.prototype);
   }
+  const defaults = modules.tls.DEFAULT_CIPHERS;
+  constants.defaultCipherList = constants.defaultCoreCipherList = defaults;
+  if(crypto.constants) crypto.constants = Object.freeze({...crypto.constants,defaultCoreCipherList:defaults});
   globalThis.WebSocket=modules.http.WebSocket;
   let replBuiltins = modules.module.builtinModules.filter(name=>!name.startsWith("node:")).sort();
   for (const [key,code] of [["builtinModules","DEP0191"],["_builtinLibs","DEP0142"]]) {

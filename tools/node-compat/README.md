@@ -20,6 +20,7 @@ node tools/node-compat/histogram-interop.mts "$exe" > histogram-interop.json
 node tools/node-compat/sqlite-interop.mts "$exe" > sqlite-interop.json
 node tools/node-compat/encoding-interop.mts "$exe" > encoding-interop.json
 node tools/node-compat/events-interop.mts "$exe" > events-interop.json
+node tools/node-compat/tls-interop.mts "$exe" > tls-interop.json
 node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
 node tools/node-compat/module-interop.mts "$exe" > module-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
@@ -59,7 +60,11 @@ The extended group includes 20 upstream tests for these transports, backpressure
 
 Rust h2 validates messages. The simoom-hpack decoder tracks name order and never-indexed flags across HEADERS and CONTINUATION frames. It retains up to 128 pending metadata records per connection, with a 64 KiB compressed block budget and a 32 KiB field list limit. Over-budget or unsynchronized metadata may lose order or flags. On output, the adapter reorders fields only in a single frame of at most 16 KiB when dynamic-table insertions and references keep their order.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 456-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
+The TLS probe compares 414 combinations of hostnames, certificate alternative names and common names on Node and SpiderMonkey. It checks error fields, context construction and protocol defaults. The cipher and certificate compression lists describe the actual Rustls provider. The default ring build exposes nine suites and no certificate compression codecs. A client can supply an authorized CA through a SecureContext. Per-connection cipher selection, protocol limits, curves and session tickets are only partially wired. The standalone identity helper does not replace the provider's handshake checks.
+
+The inventory loads the public TLS entry before the private modules. Loading `_tls_common` first on the pinned Node version leaves two circular exports undefined. The public entry exposes both `SecureContext` and `createSecureContext` as functions.
+
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 460-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
 
@@ -89,7 +94,7 @@ The separate `buffer-constants` probe fails on the V8-specific RangeError messag
 
 On Linux, the TCP tests check traffic class on the live socket, reset during and after connection, and event loop references across re-listens and socket timeouts. The runner allows localhost DNS for the net files. Removing a reference keeps the socket in the admission count until its transport closes. The HTTP/2 tests cover invalid fields and status codes, empty header names, and session destruction with requests in flight.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 456-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 460-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Linux hosts implementing the child entry protocol can also grant asynchronous spawn and child_process.fork of one exact application bundle and argument list. The child receives its own file root. Output is delivered on completion. IPC and cluster.fork remain unavailable. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 
@@ -113,7 +118,7 @@ The Linux native runtime reports `linux` through both `process.platform` and `os
 
 List a bound handle in the Worker constructor’s `transferList`, or pass it in the transfer list of `worker.postMessage` or `parentPort.postMessage`. The child can return an unused handle, close it or start a server with it. The host routes each request to the sending thread’s own reservations and connections. Read and write requests use chunks up to 24 KiB. Workers cannot bind or dial independently. The worker services probe checks a 131,173-byte echo, aliases, transfer errors, return to the parent, and port reuse after thread exit. The upstream suite includes `net-boundsocket-transfer-worker`.
 
-Run the additional upstream `net-boundsocket` file separately from the 456 files. It expects unprivileged users to be denied port 1. On Linux hosts allowing unprivileged low ports, the following command uses a private network namespace with the default threshold of 1024. Both runtimes execute the unchanged file as an ordinary user. The command requires user namespaces and iproute2.
+Run the additional upstream `net-boundsocket` file separately from the 460 files. It expects unprivileged users to be denied port 1. On Linux hosts allowing unprivileged low ports, the following command uses a private network namespace with the default threshold of 1024. Both runtimes execute the unchanged file as an ordinary user. The command requires user namespaces and iproute2.
 
 ```sh
 unshare --user --map-root-user --net sh -ec '
