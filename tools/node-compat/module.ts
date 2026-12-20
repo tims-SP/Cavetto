@@ -190,9 +190,88 @@ export function createRequire(filename: string | URL) {
 
 import {posix} from "node:path";
 export {SourceMap} from "./source-map.ts";
+import {call as callCompileCacheHost} from "./compile-cache-host.ts";
 export const constants = Object.assign(Object.create(null), {
   compileCacheStatus:Object.assign(Object.create(null), {FAILED:0, ENABLED:1, ALREADY_ENABLED:2, DISABLED:3}),
 });
+
+// Compile cache state is realm-local. The native bridge owns the on-disk
+// cache; this module validates options and forwards the virtual directory.
+const COMPILE_CACHE_STATUS = constants.compileCacheStatus;
+let compileCacheDir: string | undefined;
+
+type CompileCacheResult = {
+  status: number;
+  message?: string;
+  directory?: string;
+};
+
+function compileCacheDisabled(): boolean {
+  return process.env.NODE_DISABLE_COMPILE_CACHE === "1";
+}
+
+function compileCacheDirectoryValue(value: unknown): string {
+  if (typeof value !== "string") {
+    throw Object.assign(new TypeError("cacheDir should be a string"), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  return value;
+}
+
+function compileCacheOptions(options: unknown): string | undefined {
+  if (options === undefined) return undefined;
+  if (typeof options === "string") return options;
+  if (typeof options !== "object" || options === null) {
+    throw Object.assign(new TypeError("cacheDir should be a string"), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  const record = options as {directory?: unknown};
+  return record.directory === undefined ? undefined : compileCacheDirectoryValue(record.directory);
+}
+
+export function enableCompileCache(options?: unknown): CompileCacheResult {
+  if (compileCacheDir !== undefined) {
+    return {status: COMPILE_CACHE_STATUS.ALREADY_ENABLED, directory: compileCacheDir};
+  }
+  if (compileCacheDisabled()) {
+    return {status: COMPILE_CACHE_STATUS.DISABLED, message: "Disabled by NODE_DISABLE_COMPILE_CACHE"};
+  }
+  const directory = compileCacheOptions(options);
+  let requested = directory;
+  if (requested === undefined || requested.length === 0) {
+    const env = process.env.NODE_COMPILE_CACHE;
+    if (typeof env === "string" && env.length > 0) requested = env;
+  }
+  if (requested === undefined || requested.length === 0) requested = "/tmp/node-compile-cache";
+  const resolvedBase = posix.resolve(process.cwd(), requested);
+  const versioned = posix.join(resolvedBase, "v24.24.0-" + process.arch + "-spidermonkey");
+  try {
+    const fs = process.getBuiltinModule("fs");
+    if (!fs) throw Object.assign(new Error("Filesystem is not available"), {code: "ERR_COMPILE_CACHE_UNAVAILABLE"});
+    const existing = fs.statSync(resolvedBase, {throwIfNoEntry: false});
+    if (existing !== undefined && !existing.isDirectory()) {
+      throw Object.assign(new Error("Cannot create cache directory: not a directory"), {code: "ENOTDIR"});
+    }
+    fs.mkdirSync(versioned, {recursive: true});
+    callCompileCacheHost("compile_cache_enable", versioned);
+  } catch (error) {
+    const code = (error as {code?: unknown}).code;
+    const message = code === "ENOTDIR"
+      ? "Cannot create cache directory: not a directory"
+      : error instanceof Error ? error.message : String(error);
+    return {status: COMPILE_CACHE_STATUS.FAILED, message};
+  }
+  compileCacheDir = versioned;
+  return {status: COMPILE_CACHE_STATUS.ENABLED, directory: resolvedBase};
+}
+
+export function flushCompileCache(): void {
+  if (compileCacheDir === undefined) return;
+  callCompileCacheHost("compile_cache_flush");
+}
+
+export function getCompileCacheDir(): string | undefined {
+  return compileCacheDir;
+}
+
 // Build tools use the CommonJS wrapper as data. No runtime evaluation is involved.
 export const wrapper = ["(function (exports, require, module, __filename, __dirname) { ","\n});"];
 export function wrap(source: string) {return wrapper[0]+source+wrapper[1];}

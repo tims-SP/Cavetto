@@ -128,11 +128,21 @@ pub(super) struct NodeHost {
     /// identity by digest through `tls_context_set`.
     pub server_contexts: Vec<(String, String)>,
     pub crypto: super::node_crypto::CryptoTable,
+    /// Shared host-owned compile cache root, present only when app files are
+    /// granted. The active namespace is derived from it on demand.
+    pub cache: Option<Arc<super::stencil::StencilCache>>,
+    /// Application identity used to scope the compile cache namespace.
+    pub artifact_id: String,
+    /// Active compile cache namespace for this generation, if enabled.
+    pub active_cache: Option<Arc<super::stencil::StencilCache>>,
     start: Instant,
     loop_start: Option<Instant>,
     idle: Duration,
     bootstrap_complete: Option<Duration>,
     entry_name: Option<String>,
+    /// Retained entry script cache name for post-bootstrap compile cache
+    /// mirroring. Never consumed by guest-visible RPCs.
+    entry_cache_name: Option<String>,
     entry_map: Option<Value>,
 }
 impl NodeHost {
@@ -159,11 +169,15 @@ impl NodeHost {
             tasks,
             server,
             server_contexts: Vec::new(),
+            cache: None,
+            artifact_id: String::new(),
+            active_cache: None,
             start: Instant::now(),
             loop_start: None,
             idle: Duration::ZERO,
             bootstrap_complete: None,
             entry_name: None,
+            entry_cache_name: None,
             entry_map: None,
         }
     }
@@ -171,6 +185,7 @@ impl NodeHost {
     // Pass metadata as data through the bootstrap channel, never as JS source.
     pub(super) fn prepare_entry_map(&mut self, name: &str, source: &str) {
         self.entry_name = Some(name.to_owned());
+        self.entry_cache_name = Some(name.to_owned());
         let Some(options) = self.config.env.get("NODE_OPTIONS") else { return };
         if !options.split_ascii_whitespace().any(|flag| flag == "--enable-source-maps") {
             return;
@@ -331,6 +346,52 @@ impl NodeHost {
                 })
             }
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),
+            "compile_cache_enable" => {
+                if !self.config.app_files {
+                    return Err("EACCES: compile cache requires app files".into());
+                }
+                if self.config.env.get("NODE_DISABLE_COMPILE_CACHE").map(String::as_str) == Some("1") {
+                    return Err("EACCES: compile cache disabled".into());
+                }
+                if self.active_cache.is_some() {
+                    return Err("ERR_INVALID_STATE: compile cache already enabled".into());
+                }
+                let virtual_dir = a[0]
+                    .as_str()
+                    .filter(|dir| {
+                        dir.starts_with('/')
+                            && dir.len() > 1
+                            && !dir.ends_with('/')
+                            && !dir.contains('\0')
+                    })
+                    .ok_or("EINVAL: compile cache directory")?;
+                let root = self
+                    .cache
+                    .as_ref()
+                    .ok_or("EACCES: compile cache unavailable")?;
+                let namespace = root
+                    .node_namespace(&self.artifact_id, virtual_dir)
+                    .map_err(|_| "EINVAL: compile cache directory".to_string())?;
+                let namespace = Arc::new(namespace);
+                // Enabling after bootstrap mirrors the already-trusted primary
+                // entry for this application into the namespace. The copy is a
+                // host-owned file snapshot; it never invalidates the source.
+                if self.bootstrap_complete.is_some() {
+                    if let Some(name) = self.entry_cache_name.as_deref() {
+                        namespace
+                            .mirror_from(root, name)
+                            .map_err(|_| "EIO: cannot mirror compile cache entry".to_string())?;
+                    }
+                }
+                self.active_cache = Some(namespace);
+                json!(true)
+            }
+            "compile_cache_flush" => {
+                if let Some(cache) = &self.active_cache {
+                    cache.flush().map_err(|_| "EIO: cannot flush compile cache".to_string())?;
+                }
+                json!(true)
+            }
             "worker_env" | "worker_start" | "worker_post" | "worker_service" | "worker_stop" | "worker_ref"
             | "broadcast_ref" => self
                 .threads

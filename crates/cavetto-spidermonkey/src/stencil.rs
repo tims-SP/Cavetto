@@ -311,6 +311,93 @@ impl StencilCache {
         self.dir.join(format!("{hex}.stencil"))
     }
 
+    /// Derive a scoped subdirectory for one application's Node compile cache.
+    /// The virtual directory is hashed into a single safe path component; no
+    /// guest-supplied string ever reaches the filesystem as a path.
+    pub(crate) fn node_namespace(&self, artifact_id: &str, virtual_dir: &str) -> Result<Self, String> {
+        if artifact_id.is_empty() || artifact_id.len() > 512 {
+            return Err("EINVAL: compile cache artifact identity".into());
+        }
+        if virtual_dir.is_empty() || virtual_dir.len() > 4096 {
+            return Err("EINVAL: compile cache directory".into());
+        }
+        let mut h = Sha256::new();
+        h.update(b"cavetto-node-compile-cache-v1\0");
+        h.update(artifact_id.as_bytes());
+        h.update(b"\0");
+        h.update(virtual_dir.as_bytes());
+        let hex = format!("{:x}", h.finalize());
+        let dir = self.dir.join(format!("node-{hex}"));
+        fs::create_dir_all(&dir).map_err(|_| "EIO: cannot create compile cache directory".to_string())?;
+        Ok(Self {
+            dir,
+            engine_tag: self.engine_tag,
+        })
+    }
+
+    /// Copy an already host-trusted entry from another cache into this
+    /// namespace without touching the source cache. The source bytes are
+    /// read only from the host-owned primary path for `name`; a missing or
+    /// invalid source is left untouched (never invalidated here) and yields
+    /// `Ok(false)`. The copy is written through a unique temp file and an
+    /// atomic rename so no partial entry is ever visible.
+    pub(crate) fn mirror_from(&self, source: &StencilCache, name: &str) -> Result<bool, String> {
+        let source_path = source.path_for(name);
+        let bytes = match fs::read(&source_path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !Self::valid_header(&bytes, &self.engine_tag) {
+            return Ok(false);
+        }
+        self.write_bytes_atomic(name, &bytes)?;
+        Ok(true)
+    }
+
+    /// Flush every cached entry in the active namespace to stable storage by
+    /// syncing each entry file descriptor, then the directory metadata. A
+    /// missing directory is treated as already flushed.
+    pub(crate) fn flush(&self) -> Result<(), String> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err("EIO: cannot read compile cache directory".to_string()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| "EIO: cannot read compile cache directory".to_string())?;
+            let path = entry.path();
+            let is_file = path
+                .extension()
+                .is_some_and(|ext| ext == "stencil");
+            if !is_file {
+                continue;
+            }
+            let file = fs::File::open(&path)
+                .map_err(|_| "EIO: cannot open compile cache entry".to_string())?;
+            file.sync_data()
+                .map_err(|_| "EIO: cannot flush compile cache entry".to_string())?;
+        }
+        let dir = fs::File::open(&self.dir)
+            .map_err(|_| "EIO: cannot open compile cache directory".to_string())?;
+        dir.sync_data()
+            .map_err(|_| "EIO: cannot flush compile cache directory".to_string())?;
+        Ok(())
+    }
+
+    fn valid_header(bytes: &[u8], engine_tag: &[u8; 32]) -> bool {
+        if bytes.len() < 112 || &bytes[0..8] != MAGIC || &bytes[8..40] != engine_tag {
+            return false;
+        }
+        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap()) as usize;
+        if payload_len == 0 || bytes.len() != 112 + payload_len {
+            return false;
+        }
+        let payload = &bytes[112..];
+        let actual_payload_sha: [u8; 32] = Sha256::digest(payload).into();
+        actual_payload_sha == bytes[72..104]
+    }
+
     fn source_hash(source: &str) -> [u8; 32] {
         Sha256::digest(source.as_bytes()).into()
     }
@@ -357,21 +444,32 @@ impl StencilCache {
     }
 
     pub(crate) fn write_atomic(&self, name: &str, source: &str, payload: &[u8]) -> Result<(), String> {
+        let mut framed = Vec::with_capacity(112 + payload.len());
+        let source_sha = Self::source_hash(source);
+        let payload_sha: [u8; 32] = Sha256::digest(payload).into();
+        framed.extend_from_slice(MAGIC);
+        framed.extend_from_slice(&self.engine_tag);
+        framed.extend_from_slice(&source_sha);
+        framed.extend_from_slice(&payload_sha);
+        framed.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        framed.extend_from_slice(payload);
+        self.write_bytes_atomic(name, &framed)
+    }
+
+    fn write_bytes_atomic(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let path = self.path_for(name);
         let pid = std::process::id();
         let seq = WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_path = self.dir.join(format!(".stencil-{pid}-{seq}.tmp"));
-        let mut tmp = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
-        let source_sha = Self::source_hash(source);
-        let payload_sha: [u8; 32] = Sha256::digest(payload).into();
+        let mut tmp = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|e| e.to_string())?;
         let write_res = (|| -> std::io::Result<()> {
-            tmp.write_all(MAGIC)?;
-            tmp.write_all(&self.engine_tag)?;
-            tmp.write_all(&source_sha)?;
-            tmp.write_all(&payload_sha)?;
-            tmp.write_all(&(payload.len() as u64).to_le_bytes())?;
-            tmp.write_all(payload)?;
+            tmp.write_all(bytes)?;
+            tmp.sync_data()?;
             tmp.flush()
         })();
         drop(tmp);
