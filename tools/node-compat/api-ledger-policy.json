@@ -311,13 +311,15 @@
         "tools/node-compat/transcode.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/transcode.rs",
         "tools/node-compat/blob-storage.ts",
-        "tools/node-compat/dom-exception.ts"
+        "tools/node-compat/dom-exception.ts",
+        "tools/node-compat/buffer-codecs.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
       "tested_surfaces": [
         "isUtf8、isAscii、Blob 不可变性和 stream",
@@ -326,7 +328,8 @@
         "UTF-8、UTF-16LE、Latin-1、ASCII 间转码和奇数字节输入",
         "文件 Blob、跨分段 UTF-8 解码、流读取与组合",
         "atob、btoa 和 DOMException 错误，顶层 DOMException 结构化克隆与继承",
-        "Buffer 常量描述符与字符串长度越界异常"
+        "Buffer 常量描述符与字符串长度越界异常",
+        "七种字节编解码器、BigUint64 别名、视图借用、File 属性与单独克隆"
       ],
       "note": ""
     },
@@ -1383,23 +1386,26 @@
       "target_phase": "R11.2",
       "platform_limits": [],
       "restrictions": [
-        "web-streams-polyfill 与编码流，不含 CompressionStream、DecompressionStream",
+        "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
         "原生压缩流在关闭时提交有界 Rust 任务，单次输入和输出各不超过 8 MiB。暂不支持边写边读压缩结果。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
         "tools/node-compat/web-codec.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/web_codec.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/web_codec.rs",
+        "tools/node-compat/text-encoding.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
       "tested_surfaces": [
         "ReadableStream 与普通 Readable 互转",
-        "CompressionStream 和 DecompressionStream 的 gzip、deflate、deflate-raw 及 Brotli 往返、错误输入和尾随数据校验"
+        "CompressionStream 和 DecompressionStream 的 gzip、deflate、deflate-raw 及 Brotli 往返、错误输入和尾随数据校验",
+        "文本编码流拆分代理对，解码流拆分 BOM 与多字节字符"
       ],
       "note": ""
     },
@@ -1409,15 +1415,20 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "纯 JS string_decoder 1.3.0 shim；有限编码/边界验证"
+        "上游 test-string-decoder.js 的超长字符串分支要求超过 1.75 GiB 可用内存。受引擎堆上限影响，该文件仅作独立诊断。"
       ],
       "source_refs": [
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/string-decoder.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "增量解码、截断序列、缓冲字节、end 重置及上游随机分片"
+      ],
       "note": ""
     },
     "sys": {
@@ -1623,19 +1634,22 @@
         "tools/node-compat/rate-limit.ts",
         "tools/node-compat/util-format.ts",
         "tools/node-compat/util-diff.ts",
-        "tools/node-compat/abort.ts"
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/text-encoding.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-p0-local-baseline.json",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/diff-interop.mts"
+        "tools/node-compat/diff-interop.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
         "部分比较、格式转义、Unicode 替换、系统错误表、debounce 合并和取消、throttle 并发和时间窗口",
-        "formatWithOptions 数字与颜色、格式占位符、JSON 循环和异常，字符串与数组 diff，aborted 监听和参数校验"
+        "formatWithOptions 数字与颜色、格式占位符、JSON 循环和异常，字符串与数组 diff，aborted 监听和参数校验",
+        "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区"
       ],
       "note": ""
     },
@@ -1723,7 +1737,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息限 JSON，未实现 transferList",
+        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。跨线程后续消息限 JSON，未实现跨线程 transferList。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
         "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker、SHARE_ENV 和跨线程端口转移。"
@@ -1743,7 +1757,8 @@
         "tools/node-compat/web-locks.ts",
         "tools/node-compat/broadcast.ts",
         "tools/node-compat/message-events.ts",
-        "crates/cavetto-spidermonkey/src/node_host.rs"
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "tools/node-compat/blob-storage.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1752,7 +1767,8 @@
         "crates/cavetto-spidermonkey/tests/node_application.rs",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/worker-services-interop.mts",
-        "tools/node-compat/worker-services-fixture.cjs"
+        "tools/node-compat/worker-services-fixture.cjs",
+        "tools/node-compat/encoding-interop.mts"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -1760,7 +1776,8 @@
         "广播顺序、关闭和同步取消息，跨线程广播往返",
         "定向消息回执、目标无监听器、监听器抛错与超时",
         "共享锁、独占锁、队列顺序、取消、抢占、查询及诊断事件",
-        "消息端口的事件类型与目标"
+        "消息端口的事件类型与目标",
+        "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据"
       ],
       "note": ""
     },

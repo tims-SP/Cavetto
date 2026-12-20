@@ -11,26 +11,45 @@ export const storage = new WeakMap<object, Segment[]>();
 export function installBlobClone(cloneHistogram: typeof import("./histogram.ts").cloneHistogram) {
   const clone = globalThis.structuredClone;
   if (!clone) return;
+  const transfer = Reflect.get(ArrayBuffer.prototype,"transfer") as ((this:ArrayBuffer)=>ArrayBuffer) | undefined;
   globalThis.structuredClone = function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
-    checkTransfer(options?.transfer??[]);
+    const list = Array.from(options?.transfer ?? []);
+    checkTransfer(list);
+    const buffers = new Set<ArrayBuffer>();
+    for (const item of list) {
+      if (!(item instanceof ArrayBuffer) || buffers.has(item) || !transfer) {
+        throw new DomError("Invalid transfer list","DataCloneError");
+      }
+      try { new Uint8Array(item,0,0); }
+      catch { throw new DomError("Detached ArrayBuffer","DataCloneError"); }
+      buffers.add(item);
+    }
     checkGraph(value);
+    // Clone first so failed serialization leaves the source buffers intact.
+    const finish = (result:T) => {
+      for (const buffer of buffers) transfer?.call(buffer);
+      return result;
+    };
     const histogram=cloneHistogram(value);
     if (histogram) {
-      if (options?.transfer?.length) clone(null,options);
-      return histogram as T;
+      return finish(histogram as T);
     }
     if(DomError.branded(value)) {
-      if(options?.transfer?.length) clone(null,options);
       const copy=new DomError(value.message,value.name);
       Object.defineProperty(copy,"stack",{value:value.stack,configurable:true,writable:true});
-      return copy as T;
+      return finish(copy as T);
     }
     if (value instanceof Blob && storage.has(value)) {
       if (storage.get(value)?.some(part=>part.file))
         throw Object.assign(new Error("Invalid state: File-backed Blobs are not cloneable"), {code:"ERR_INVALID_STATE"});
-      if (options !== undefined) clone(null,options);
-      return value.slice(0,value.size,value.type) as T;
+      if (value instanceof File) {
+        return finish(new File([value],value.name,{type:value.type,lastModified:value.lastModified}) as T);
+      }
+      return finish(value.slice(0,value.size,value.type) as T);
     }
-    return clone(value,options);
+    if (value instanceof ArrayBuffer && buffers.size === 1 && buffers.has(value) && transfer) {
+      return transfer.call(value) as T;
+    }
+    return finish(clone(value));
   };
 }

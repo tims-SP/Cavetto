@@ -33,7 +33,7 @@ path.win32.matchesGlob=matchesGlob(true);
 path.matchesGlob=path.posix.matchesGlob;
 const resolvePath = path.resolve;
 path.resolve = (...parts) => resolvePath(globalThis.process.cwd(), ...parts);
-const {TextEncoderStream, TextDecoderStream} = require("@exodus/bytes/encoding-lite.js");
+const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
 const web = {...require("web-streams-polyfill"), TextEncoderStream, TextDecoderStream};
 const binary = require("./binary.ts");
 Object.assign(globalThis, web, {Blob: binary.Blob, File: binary.File});
@@ -93,7 +93,7 @@ const modules = {
   tty: require("./tty.ts"), trace_events: {createTracing, getEnabledCategories},
   buffer, events, stream, "stream/promises": require("stream/promises"),
   "stream/web": web, "stream/consumers": require("./stream-consumers.ts"),
-  string_decoder: require("string_decoder"),
+  string_decoder: require("./string-decoder.ts"),
   path, "path/posix": path.posix, "path/win32": path.win32, punycode: require("punycode/"),
   util, "util/types": util.types, sys: util, assert, "assert/strict": assert.strict,
   process: globalThis.process, crypto, url: {...require("url"), ...url, URLPattern:require("./url-pattern.cjs"), ...require("./url-helpers.ts")},

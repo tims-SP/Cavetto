@@ -58,7 +58,19 @@ const common={
  mustCall:must,mustCallAtLeast:(fn,n)=>must(fn,n,true),
  mustNotCall:(msg)=>()=>{throw Error(msg||'mustNotCall callback invoked')},
  mustSucceed:(fn,n)=>must(function(e,...args){assert.ifError(e);return fn?.apply(this,args)},n),
- expectsError:(expected)=>must(e=>assert.throws(()=>{throw e},expected)),
+ expectsError:(expected)=>must(e=>{assert.throws(()=>{throw e},expected);return true}),
+ getArrayBufferViews({buffer,byteOffset,byteLength}){
+  const types=[Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,
+    globalThis.Float16Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array,DataView];
+  return types.filter(t=>t&&byteLength%(t.BYTES_PER_ELEMENT||1)===0)
+    .map(t=>new t(buffer,byteOffset,byteLength/(t.BYTES_PER_ELEMENT||1)));
+ },
+ // SpiderMonkey contexts have 64 or 128 MiB heaps. The large-memory
+ // branch in the upstream helper requires more than 1.75 GiB.
+ get enoughTestMem(){
+  const contextLimit=128*1024*1024; // upper bound in spidermonkey.rs::JS_NewContext
+  return Math.min(contextLimit,process.getBuiltinModule("os").totalmem())>0x70000000;
+ },
  skip:reason=>{throw Object.assign(Error(String(reason)),{code:'HARNESS_SKIP'})},
  canCreateSymLink(){
   const fs=process.getBuiltinModule('fs');

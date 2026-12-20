@@ -4,6 +4,10 @@ import {ReadableStream} from "web-streams-polyfill";
 
 type Part = string | ArrayBuffer | ArrayBufferView | Blob;
 function view(part: ArrayBuffer | ArrayBufferView): Uint8Array {
+  // A detached backing store is an empty input for the buffer validators.
+  if (part instanceof ArrayBuffer || ArrayBuffer.isView(part)) {
+    if (!part.byteLength) return new Uint8Array();
+  }
   if (part instanceof ArrayBuffer) return new Uint8Array(part);
   if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
   throw Object.assign(new TypeError("Expected a binary view"), {code: "ERR_INVALID_ARG_TYPE"});
@@ -116,12 +120,22 @@ export class Blob {
 }
 
 export class File extends Blob {
-  readonly name: string;
-  readonly lastModified: number;
+  readonly #name: string;
+  readonly #lastModified: number;
   constructor(parts: Iterable<Part>, name: string, options: {type?: string; lastModified?: number} = {}) {
+    if (arguments.length < 2) throw Object.assign(new TypeError('The "fileBits" and "fileName" arguments must be specified'), {code:"ERR_MISSING_ARGS"});
     super(parts, options);
-    this.name = String(name);
-    this.lastModified = options.lastModified === undefined ? Date.now() : Number(options.lastModified);
+    this.#name = `${name}`.replace(/[\uD800-\uDFFF]/gu,"\uFFFD");
+    const modified = options.lastModified;
+    this.#lastModified = modified === undefined ? Date.now() : +modified || 0;
   }
+  get name() { return this.#name; }
+  get lastModified() { return this.#lastModified; }
   override get [Symbol.toStringTag]() { return "File"; }
+  [Symbol.for("nodejs.util.inspect.custom")](depth:number, options:object, inspect:(arg:unknown,opts:object)=>string) {
+    if (depth < 0) return "[File]";
+    return "File " + inspect({size:this.size, type:this.type, name:this.name, lastModified:this.lastModified},options);
+  }
 }
+for (const key of ["name","lastModified"]) Object.defineProperty(File.prototype,key,{enumerable:true});
+for (const [name,cls] of Object.entries({File,Blob})) Object.defineProperty(cls,"name",{value:name});

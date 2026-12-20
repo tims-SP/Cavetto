@@ -8,7 +8,6 @@ export {BroadcastChannel};
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
 import {notifyPort,type MessageEvent} from "./message-events.ts";
-import {checkTransfer} from "./clone-policy";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 export const isMainThread = true;
 export const isInternalThread = false;
@@ -56,14 +55,13 @@ class Port extends EventEmitter {
     });
   }
   postMessage(message: unknown, transferList: readonly unknown[] = []) {
-    checkTransfer(transferList);
-    if (transferList.length) throw Object.assign(new Error("Port transfers unsupported"), {code: "ENOTSUP"});
+    const transfer = Array.from(transferList) as Transferable[];
     const peer = this.#peer;
     if (!peer) return;
     const queue = queues.get(peer);
     if (!queue) return;
     if (queue.length >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
-    queue.push({message: structuredClone(message)});
+    queue.push({message: structuredClone(message,{transfer})});
     peer.#schedule();
   }
   #schedule() {

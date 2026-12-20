@@ -15,6 +15,17 @@ const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf
 const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const cases = selection.length ? selection : [
+  "buffer-ascii", "buffer-badhex", "buffer-bigint64", "buffer-write", "buffer-tostring",
+  "buffer-tostring-range", "buffer-isencoding", "buffer-isascii", "buffer-isutf8",
+  "buffer-slice", "buffer-sharedarraybuffer", "buffer-swap", "buffer-generic-methods",
+  "string-decoder-end", "string-decoder-fuzz", "file", "whatwg-encoding-custom-api-basics",
+  "whatwg-encoding-custom-fatal-streaming",
+  "whatwg-encoding-custom-textdecoder-api-invalid-label",
+  "whatwg-encoding-custom-textdecoder-fatal", "whatwg-encoding-custom-textdecoder-ignorebom",
+  "whatwg-encoding-custom-textdecoder-invalid-arg",
+  "whatwg-encoding-custom-textdecoder-streaming",
+  "whatwg-encoding-custom-textdecoder-utf16-surrogates", "util-text-decoder",
+  "whatwg-encoding-custom-interop", "whatwg-encoding-custom-textdecoder",
   "sqlite-transactions", "sqlite-statement-sync-columns", "sqlite-typed-array-and-data-view",
   "sqlite-named-parameters", "sqlite-data-types", "sqlite-limits", "sqlite-config",
   "sqlite-custom-functions", "sqlite-aggregate-function", "sqlite-authz", "sqlite-udf-close",
@@ -86,6 +97,10 @@ const cases = selection.length ? selection : [
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));
+    b.onLoad({filter:/.*/,namespace:"extra-inspect"}, () => ({
+      contents:'module.exports={customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
+    }));
     b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
       ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
