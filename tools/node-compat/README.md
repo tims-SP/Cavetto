@@ -46,6 +46,7 @@ node tools/node-compat/worker-limits-interop.mts "$exe" /workspace/node-official
 node tools/node-compat/tls-export-interop.mts "$exe" /workspace/node-official > tls-export-interop.json
 node tools/node-compat/worker-cpu-interop.mts "$exe" /workspace/node-official > worker-cpu-interop.json
 node tools/node-compat/tls-fragment-interop.mts "$exe" /workspace/node-official > tls-fragment-interop.json
+node tools/node-compat/module-register-interop.mts "$exe" > module-register-interop.json
 node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
 node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
@@ -115,7 +116,9 @@ The [API worklist](api-worklist.csv) retains all 87 original name differences fr
 
 Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. The runner also executes the complete upstream prime file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs and cancels outstanding callbacks at explicit exit.
 
-The synchronous `module.registerHooks` chain runs on calls through the application loader and `createRequire`. It supports builtin redirects and JSON supplied by hooks or the private application filesystem. Direct `Module.load` handles JSON without populating the shared require cache. Static imports in the build output bypass runtime hooks. Runtime JavaScript compilation, asynchronous hooks and full package resolution remain unsupported.
+For one native Node target, repeat `--node-loader=./hooks.mjs` to package loader hooks before calling `module.register`. This adds an internal worker and rewrites dynamic imports in application JS and TS files handled by the loader plugin. Static imports and JSX handled by other build plugins bypass these hooks. Loader initialization has a 750 ms deadline. The worker accepts JSON-compatible messages within the existing worker budget. Hook-provided JSON, builtin modules and prebundled module entries can be imported. See the [loader contract](../../docs/specs/node-compat.md).
+
+The synchronous `module.registerHooks` chain runs on calls through the application loader and `createRequire`. It supports builtin redirects and JSON supplied by hooks or the private application filesystem. Direct `Module.load` handles JSON without populating the shared require cache. Static imports in the build output bypass runtime hooks. Runtime JavaScript compilation and full package resolution remain unsupported.
 
 Run `node tools/node-compat/call-sites-interop.mts "$exe"` with Node 24.24.0 to compare structured call sites with and without source maps. The native binding reads SpiderMonkey SavedFrame metadata. The test compares a packaged entry, both public aliases, column positions, frame limits and argument errors. It does not cover the Node CLI TypeScript loader or dynamically compiled code.
 
