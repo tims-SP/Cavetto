@@ -51,6 +51,9 @@ const cases = selection.length ? selection : [
   "domexception-cause", "domexception-subclass",
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
+  "runner-aliases", "runner-custom-assertions", "runner-get-test-context",
+  "runner-option-precedence", "runner-option-validation", "runner-root-after-with-refed-handles",
+  "runner-subtest-after-hook", "runner-test-fullname", "runner-typechecking", "runner-wait-for",
   "perf-hooks-histogram", "perf-hooks-histogram-diff", "perf-hooks-histogram-import",
   "perf-hooks-histogram-qrde", "perf-hooks-histogram-qrde-oracle",
   "perf-hooks-histogram-snapshot", "perf-hooks-sliding-window-histogram",
@@ -123,7 +126,7 @@ try {
       plugins:[harness,config.app]});
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
-        BENCH_OFFICIAL_LISTEN:(test === "process-getactiveresources-track-active-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

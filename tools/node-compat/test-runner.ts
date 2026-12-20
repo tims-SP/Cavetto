@@ -1,11 +1,12 @@
 // Spec: docs/specs/node-compat.md
 // Run already-bundled tests in the current realm. No file discovery or process spawning.
-import {strict as assert} from "node:assert";
+import {MockTracker,integer,invalid} from "./test-mock.ts";
+import {assertions,createAssertions,snapshot} from "./test-assertions.ts";
 import {AsyncLocalStorage} from "./async-hooks.cjs";
 
 declare const __CAVETTO_WEB__: boolean;
 
-type Options = {concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
+type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type Hook = (context: TestContext) => unknown;
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
 type Input = string | Options | Callback;
@@ -21,26 +22,104 @@ function parse(args: Input[]): Description {
   const name = args.find(arg => typeof arg === "string") || callback?.name || "<anonymous>";
   const options = args.find(arg => typeof arg === "object") ?? {};
   for (const key of Object.keys(options)) {
-    if (!["skip", "todo", "timeout", "signal", "concurrency"].includes(key)) unsupported(key);
+    if (!["name", "fn", "plan", "skip", "todo", "only", "expectFailure", "timeout", "signal", "concurrency"].includes(key)) unsupported(key);
   }
   const limit = options.concurrency;
-  if (limit !== undefined && typeof limit !== "boolean" && !(Number.isInteger(limit) && limit > 0)) {
-    throw Object.assign(new RangeError("Invalid concurrency"), {code:"ERR_OUT_OF_RANGE"});
+  if (limit != null && typeof limit !== "boolean") {
+    integer(limit,"options.concurrency",1);
+    if (limit>0xffffffff) range("options.concurrency");
   }
-  return {callback, name, options};
+  if (options.timeout!=null && options.timeout!==Infinity) delay(options.timeout,"options.timeout");
+  if (options.fn!==undefined && typeof options.fn!=="function") invalid("options.fn","of type function",options.fn);
+  if (options.plan!==undefined) integer(options.plan,"options.plan",0);
+  return {callback:options.fn ?? callback, name:options.name ?? name, options};
+}
+
+function range(name:string):never {
+  throw Object.assign(new RangeError("The value of "+name+" is out of range"),{code:"ERR_OUT_OF_RANGE"});
+}
+function delay(value:number,name:string) {
+  if (typeof value!=="number") invalid(name,"of type number",value);
+  if (!Number.isFinite(value) || value<0 || value>0x7fffffff) range(name);
 }
 
 const current = new AsyncLocalStorage();
 const globals: Record<HookKind, Hook[]> = {before: [], after: [], beforeEach: [], afterEach: []};
 let topLevel: Promise<void> = Promise.resolve();
 let pending = 0;
+let onlyTopLevel = false;
 let registered = false;
 let failure: {name: string, error: unknown} | undefined;
 
 class TestContext {
   readonly name: string;
   readonly fullName: string;
-  readonly assert = assert;
+  readonly attempt=0;
+  passed=false;
+  waitFor<T>(condition:()=>T|Promise<T>,options:{interval?:number;timeout?:number}={}) {
+    if (typeof condition!=="function") invalid("condition","of type function",condition);
+    if (!options || typeof options!=="object" || Array.isArray(options)) invalid("options","of type object",options);
+    const {interval=50,timeout=1000}=options;
+    delay(interval,"options.interval");
+    delay(timeout,"options.timeout");
+    return new Promise<T>((resolve,reject)=>{
+      let stopped=false;
+      let last:ErrorOptions|undefined;
+      let retry:ReturnType<typeof setTimeout>|undefined;
+      const deadline=setTimeout(()=>{
+        stopped=true;
+        if (retry!==undefined) clearTimeout(retry);
+        reject(new Error("waitFor() timed out",last));
+      },timeout);
+      const attempt=async()=>{
+        try {
+          const result=await condition();
+          clearTimeout(deadline);
+          resolve(result);
+        } catch(cause) {
+          last={cause};
+          if (!stopped) retry=setTimeout(attempt,interval);
+        }
+      };
+      void attempt();
+    });
+  }
+  readonly filePath = process.argv?.[1];
+  readonly mock = new MockTracker();
+  readonly assert: ReturnType<typeof createAssertions>;
+  #count=0;
+  #plan?: {count:number;wait:boolean|number};
+  #done:(()=>void)|undefined;
+  onlyChildren=false;
+  plan(count:number, options:{wait?:number|boolean}={}) {
+    if (this.#plan) throw Object.assign(new Error("cannot set plan more than once"),{code:"ERR_TEST_FAILURE"});
+    integer(count,"count",0);
+    if (!options || typeof options!=="object" || Array.isArray(options)) invalid("options","of type object",options);
+    const {wait=false}=options;
+    if (typeof wait!=="number" && typeof wait!=="boolean") invalid("options.wait","one of type boolean or number",wait);
+    this.#plan={count,wait};
+  }
+  countAssertion() {
+    if (!this.#plan) return;
+    if (++this.#count>=this.#plan.count) this.#done?.();
+  }
+  async verifyPlan() {
+    if (!this.#plan) return;
+    const {count,wait}=this.#plan;
+    if (this.#count<count && wait) {
+      let timer: ReturnType<typeof setTimeout>|undefined;
+      try {
+        await new Promise<void>(resolve=>{
+          this.#done=resolve;
+          if (typeof wait==="number") timer=setTimeout(resolve,wait);
+        });
+      } finally {
+        if (timer!==undefined) clearTimeout(timer);
+        this.#done=undefined;
+      }
+    }
+    if (this.#count!==count) throw Object.assign(new Error(`plan expected ${count} assertions but received ${this.#count}`),{code:"ERR_TEST_FAILURE"});
+  }
   readonly controller = new AbortController();
   readonly signal = this.controller.signal;
   readonly hooks: Record<HookKind, Hook[]> = {before: [], after: [], beforeEach: [], afterEach: []};
@@ -51,6 +130,7 @@ class TestContext {
   todoMode = false;
   constructor(name: string, suite: boolean, parent?: TestContext) {
     this.name = name;
+    this.assert = createAssertions(this,()=>this.countAssertion());
     this.suite = suite;
     this.fullName = parent ? parent.fullName + " > " + name : name;
   }
@@ -73,7 +153,7 @@ async function invoke(body: Callback, context: TestContext, options: Options) {
       abort = () => reject(Object.assign(new Error("Test cancelled"), {code: "ABORT_ERR"}));
       if (signal?.aborted) { abort(); return; }
       signal?.addEventListener("abort", abort, {once: true});
-      if (options.timeout !== undefined && options.timeout !== Infinity) {
+      if (options.timeout != null && options.timeout !== Infinity) {
         timeout = setTimeout(() => reject(new Error("Test timed out")), options.timeout);
       }
       const callback = body.length >= 2;
@@ -98,16 +178,18 @@ async function runHooks(hooks: Hook[], context: TestContext) {
 async function execute(description: Description, suite: boolean, parent?: TestContext) {
   const {callback, name, options} = description;
   const context = new TestContext(name, suite, parent);
-  if (options.skip || !callback) {
+  if (options.skip || ((parent?.onlyChildren ?? onlyTopLevel) && !options.only)) {
     console.log("SKIP " + context.fullName);
     return;
   }
+  if (options.plan!==undefined) context.plan(options.plan);
   const hooks = parent?.hooks ?? globals;
+  let unexpectedPass=false;
   try {
     await current.run(context, async () => {
       try {
-        if (!suite) await runHooks(hooks.beforeEach, context);
-        await invoke(callback, context, options);
+        if (!suite) await current.run(parent,()=>runHooks(hooks.beforeEach, context));
+        if (callback) await invoke(callback, context, options);
         await runHooks(context.hooks.before, context);
         const limit = options.concurrency === true ? context.planned.length : options.concurrency || 1;
         const queue = context.planned.values();
@@ -115,25 +197,43 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         const results = await Promise.allSettled(Array.from({length: Math.min(limit,context.planned.length)},run));
         for (const result of results) if (result.status === "rejected") throw result.reason;
         await Promise.all(context.children);
+        await context.verifyPlan();
+        context.passed=!options.expectFailure;
       } finally {
         context.controller.abort();
         await runHooks(context.hooks.after, context);
-        if (!suite) await runHooks(hooks.afterEach, context);
+        if (!suite) await current.run(parent,()=>runHooks(hooks.afterEach, context));
       }
     });
+    if (options.expectFailure && !context.skipped) {
+      unexpectedPass=true;
+      throw Object.assign(new Error("Expected test to fail"),{code:"ERR_TEST_FAILURE"});
+    }
     const status = context.skipped ? "SKIP" : context.todoMode || options.todo ? "TODO" : "PASS";
     console.log(status + " " + context.fullName);
   } catch (error) {
+    if (options.expectFailure && !unexpectedPass) {
+      console.log("PASS " + context.fullName + " # EXPECTED FAILURE");
+      return;
+    }
     if (context.todoMode || options.todo) {
       console.log("TODO " + context.fullName);
       return;
     }
     console.error("FAIL " + context.fullName, String(error));
     throw error;
+  } finally {
+    context.mock.reset();
   }
 }
 
+let rootContext:TestContext|undefined;
 function schedule(description: Description, suite: boolean, parent?: TestContext): Promise<void> {
+  if (description.options.only) {
+    if (parent) parent.onlyChildren=true;
+    else onlyTopLevel=true;
+  }
+  parent?.countAssertion();
   const work = () => execute(description, suite, parent);
   if (parent?.suite) {
     parent.planned.push(work);
@@ -153,8 +253,13 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
   }
   pending++;
   const done = topLevel.then(async () => {
-    await runHooks(globals.before.splice(0), new TestContext("root", true));
-    await work();
+    const root=rootContext ??= new TestContext("<root>",true);
+    try {
+      await runHooks(globals.before.splice(0), root);
+      await work();
+    } finally {
+      if (pending===1) await runHooks(globals.after.splice(0),root);
+    }
   });
   topLevel = done.then(
     () => { pending--; },
@@ -172,8 +277,10 @@ function define(suite: boolean) {
   return Object.assign(start, {
     skip: (...args: Input[]) => startWith("skip", args),
     todo: (...args: Input[]) => startWith("todo", args),
+    only: (...args: Input[]) => startWith("only", args),
+    expectFailure: (...args: Input[]) => startWith("expectFailure", args),
   });
-  function startWith(key: "skip" | "todo", args: Input[]) {
+  function startWith(key: "skip" | "todo" | "only" | "expectFailure", args: Input[]) {
     const item = parse(args);
     item.options = {...item.options, [key]: true};
     return schedule(item, suite, getTestContext());
@@ -184,7 +291,6 @@ function getTestContext(): TestContext | undefined { return current.getStore(); 
 function register(kind: HookKind) {
   return (fn: Hook) => {
     const parent = getTestContext();
-    if (!parent && kind === "after") unsupported("process-level after");
     (parent?.hooks ?? globals)[kind].push(fn);
   };
 }
@@ -192,6 +298,7 @@ const test = define(false);
 const suite = define(true);
 export const runner = Object.assign(test, {
   test, it: test, suite, describe: suite, getTestContext,
+  mock: new MockTracker(), assert: assertions, snapshot,
   before: register("before"), beforeEach: register("beforeEach"),
   after: register("after"), afterEach: register("afterEach"),
   run: () => unsupported("file discovery"),
