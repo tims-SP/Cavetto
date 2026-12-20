@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md. The host binds to one authorized peer.
+import {channel} from "./diagnostics.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
@@ -6,6 +7,7 @@ import {BlockList,SocketAddress,isIP} from "./net-address.ts";
 import {rpc, sockets, write, nextId} from "./bridge.cjs";
 import {snapshot, bind} from "./async-context.cjs";
 
+const udpSocketChannel = channel("udp.socket");
 type Family = "udp4" | "udp6";
 type Options = {type: Family, signal?: AbortSignal, recvBufferSize?: number, sendBufferSize?: number, sendBlockList?: BlockList, receiveBlockList?: BlockList};
 type Endpoint = {address: string, port: number, family: "IPv4" | "IPv6"};
@@ -92,6 +94,9 @@ export class Socket extends EventEmitter {
         signal.addEventListener("abort", abort, {once: true});
         this.once("close", () => signal.removeEventListener("abort", abort));
       }
+    }
+    if (udpSocketChannel.hasSubscribers) {
+      udpSocketChannel.publish({socket: this});
     }
   }
 

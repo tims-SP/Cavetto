@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {channel} from "./diagnostics.ts";
 import {EventEmitter} from "node:events";
 
 import type {CpuReply,Request} from "./thread-services.ts";
@@ -13,6 +14,7 @@ import {notifyPort,type MessageEvent} from "./message-events.ts";
 import {Readable,Writable} from "node:stream";
 import {workerStdio} from "./worker-stdio.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
+const workerThreadsChannel = channel("worker_threads");
 export const isMainThread = true;
 export const isInternalThread = false;
 export const threadName = "";
@@ -143,7 +145,7 @@ import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
-import {nextId, rpc, startWorker, workerEvents} from "./bridge.cjs";
+import {rpc, startWorker, workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
 
 interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean; resourceLimits?: unknown }
@@ -222,9 +224,12 @@ function codedError<T extends Error>(error: T, code: string): T {
   return error;
 }
 
+// Worker IDs are scoped to this parent and shared with its child ports and message hub.
+let nextThreadId = 1;
+
 /** Executes only entries packaged by the host build. Never accepts source text. */
 export class Worker extends EventEmitter {
-  #id = nextId();
+  #id = nextThreadId++;
   #stopping = false;
   readonly #name: string;
   readonly #stdin: WorkerStdin | null;
@@ -303,6 +308,10 @@ export class Worker extends EventEmitter {
       }
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
     },{referenced:true}));
+    process.nextTick(() => process.emit("worker", this));
+    if (workerThreadsChannel.hasSubscribers) {
+      workerThreadsChannel.publish({worker: this});
+    }
   }
   /** Forward a worker output stream to an application stream without ending it. */
   #forward(source: WorkerOutput, target: NodeJS.WritableStream) {
