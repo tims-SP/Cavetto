@@ -16,6 +16,7 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const headerListeners=new Set([
+  "diagnostics-channel-net",
   "diagnostics-channel-http2-client-stream-body-multiple-buffers",
   "diagnostics-channel-http2-client-stream-body-multiple-buffers-and-strings",
   "diagnostics-channel-http2-client-stream-body-no-chunks",

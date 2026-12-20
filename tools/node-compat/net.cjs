@@ -5,6 +5,10 @@ const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
 const {route}=require('./http-proxy.ts');
 const fragment=require('./tls-fragment.ts');
+const dc=require('./diagnostics.ts');
+const netClientSocketChannel=dc.channel('net.client.socket');
+const netServerSocketChannel=dc.channel('net.server.socket');
+const netServerListen=dc.tracingChannel('net.server.listen');
 const addresses=require('./net-address.ts');
 const bound=require('./net-bound.ts');
 const {BoundSocket}=bound;
@@ -84,6 +88,7 @@ class Socket extends Duplex{
   return this._connect(o,null);
  }
  _connect(o,name,ca,alpnProtocols=null,session=null){
+  if(netClientSocketChannel.hasSubscribers){ netClientSocketChannel.publish({socket:this}); }
   const reservation=bound.reserved(this);
   if(reservation){
    if(o.localPort!==undefined||o.localAddress!==undefined)
@@ -356,6 +361,7 @@ class Server extends EventEmitter{
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
   if(typeof port==='function'){callback=port;port=0}
+  if(netServerListen.hasSubscribers){ netServerListen.asyncStart.publish({server:this,options:typeof port==="object"?port:{port,host,backlog}}); }
   const binding=port instanceof BoundSocket ? bound.transfer(port,this) : undefined;
   if(binding)port=typeof binding.address==='string'?{path:binding.address}:{host:binding.address.address,port:binding.address.port};
   const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
@@ -369,12 +375,16 @@ class Server extends EventEmitter{
    if(binding)bound.consumed(this);
   }catch(e){
    bound.release(this);
-   if(e.code!=='EADDRINUSE')throw e;
+   if(e.code!=='EADDRINUSE'){
+    if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
+    throw e;
+   }
    const address=path??host??'127.0.0.1';
    const where=path??(address+':'+port);
    Object.assign(e,{syscall:'listen',address,errno:-98,
     message:'listen EADDRINUSE: address already in use '+where});
    if(path===undefined)e.port=Number(port);
+   if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
    process.nextTick(()=>this.emit('error',e));
    return this;
   }
@@ -385,6 +395,7 @@ class Server extends EventEmitter{
   this._listening=true;
   b.servers.set(this._id,this);
   if(callback)this.once('listening',callback);
+  if(netServerListen.hasSubscribers)netServerListen.asyncEnd.publish({server:this});
   queueMicrotask(()=>{if(this.listening){
     if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
     this.emit('listening');
@@ -424,6 +435,7 @@ class Server extends EventEmitter{
   socket.once('close',()=>{this._connections.delete(socket);this._finishClose()});
   context.scope(this._scope,()=>{
    if(!this.emit(this._tls?'secureConnection':'connection',socket))socket.destroy();
+   if(netServerSocketChannel.hasSubscribers){ netServerSocketChannel.publish({socket}); }
    // Start a bounded read for a FIN even if the peer never sends data.
    if(!socket.destroyed&&!socket.isPaused())socket.read(0);
   },undefined,[]);
