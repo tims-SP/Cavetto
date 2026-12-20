@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {inspect} from "node:util";
 import {rpc} from "./bridge.cjs";
 import {invalidType, moduleError} from "./module-errors.ts";
 
@@ -15,7 +16,7 @@ export function stripTypeScriptTypes(
   if (mode !== "strip" && mode !== "transform")
     throw moduleError(
       "ERR_INVALID_ARG_VALUE",
-      "The property 'options.mode' must be one of: 'strip', 'transform'. Received " + JSON.stringify(mode),
+      "The property 'options.mode' must be one of: 'strip', 'transform'. Received " + inspect(mode),
     );
   if (mode === "strip" && sourceMap)
     throw moduleError(

@@ -2,12 +2,13 @@
 //! Node `module.stripTypeScriptTypes` text transform backed by SWC.
 //! Only returns JavaScript text and an optional map; nothing is compiled or evaluated.
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 
 const STACK: usize = 16 * 1024 * 1024;
 
 fn run(code: String, transform: bool, source_map: bool) -> Value {
     use swc_common::{
-        errors::{Handler, HANDLER},
+        errors::{DiagnosticBuilder, Emitter, Handler, HANDLER},
         sync::Lrc,
         Globals, SourceMap, GLOBALS,
     };
@@ -20,9 +21,29 @@ fn run(code: String, transform: bool, source_map: bool) -> Value {
             return json!({"error": "ERR_INVALID_TYPESCRIPT_SYNTAX", "message": error.to_string()})
         }
     };
+    #[derive(Clone, Default)]
+    struct FirstDiagnostic(Arc<Mutex<Option<String>>>);
+
+    impl Emitter for FirstDiagnostic {
+        fn emit(&mut self, db: &mut DiagnosticBuilder<'_>) {
+            let message = db
+                .message
+                .iter()
+                .map(|m| m.0.as_str())
+                .collect::<String>();
+            if let Ok(mut first) = self.0.lock() {
+                if first.is_none() {
+                    *first = Some(message);
+                }
+            }
+        }
+    }
+
     GLOBALS.set(&Globals::new(), || {
         let cm: Lrc<SourceMap> = Default::default();
-        let handler = Handler::with_emitter_writer(Box::new(std::io::sink()), Some(cm.clone()));
+        let first = FirstDiagnostic::default();
+        let emitter_first = first.0.clone();
+        let handler = Handler::with_emitter(true, false, Box::new(first));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             HANDLER.set(&handler, || {
                 swc_ts_fast_strip::operate(&cm, &handler, code, options)
@@ -31,12 +52,17 @@ fn run(code: String, transform: bool, source_map: bool) -> Value {
         match result {
             Ok(Ok(output)) => json!({"code": output.code, "map": output.map}),
             Ok(Err(error)) => {
+                let message = emitter_first
+                    .lock()
+                    .ok()
+                    .and_then(|first| first.clone())
+                    .unwrap_or(error.message);
                 let code = match error.code {
                     swc_ts_fast_strip::ErrorCode::UnsupportedSyntax => "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX",
                     swc_ts_fast_strip::ErrorCode::InvalidSyntax => "ERR_INVALID_TYPESCRIPT_SYNTAX",
                     _ => "ERR_INVALID_TYPESCRIPT_SYNTAX",
                 };
-                json!({"error": code, "message": error.message})
+                json!({"error": code, "message": message})
             }
             Err(_) => json!({"error": "ERR_INVALID_TYPESCRIPT_SYNTAX", "message": "TypeScript parser stack exhausted"}),
         }
