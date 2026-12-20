@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, For, Show } from "solid-js";
 import { Action, Heading, theme } from "./app.tsx";
-import { Apps } from "./workspace-apps.tsx";
+import { Apps, type AppsProps } from "./workspace-apps.tsx";
 import { Settings } from "./workspace-settings.tsx";
 import { Box, providerVersion, runtimeLabel, sections, type Mounted, type PaneProps, type Task } from "./workspace-ui.tsx";
 
@@ -194,7 +194,7 @@ function Control(props: PaneProps) {
   );
 }
 
-export function WorkspaceSection(props: PaneProps) {
+export function WorkspaceSection(props: AppsProps) {
   // Rune stores scroll by the mounted node. A page change needs its own
   // scroll container. Fresh activity, permission or theme data does not.
   return (
@@ -215,7 +215,8 @@ export function WorkspaceSection(props: PaneProps) {
             </Show>
           </row>
           <Show when={section === "apps"}>
-            <Apps state={props.state} request={props.request} />
+            <Apps state={props.state} request={props.request}
+              installedSearch={props.installedSearch} clearSearch={props.clearSearch} />
           </Show>
           <Show when={section === "activity"}><Activity state={props.state} request={props.request} /></Show>
           <Show when={section === "control"}><Control state={props.state} request={props.request} /></Show>

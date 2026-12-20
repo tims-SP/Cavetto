@@ -1,11 +1,16 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, DestinationAction, Heading, theme } from "./app.tsx";
 import { Box, providerVersion, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
-function InstalledApps(props: PaneProps) {
-  const [query, setQuery] = createSignal("");
+export interface AppsProps extends PaneProps {
+  installedSearch: { term: string } | null;
+  clearSearch: () => void;
+}
+
+function InstalledApps(props: PaneProps & { initialQuery?: string }) {
+  const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ""));
   const [details, setDetails] = createSignal("");
   const installed = () => props.state.workspace?.installed ?? [];
   const matching = createMemo(() => {
@@ -233,13 +238,24 @@ function BuiltInApps(props: PaneProps) {
   );
 }
 
-export function Apps(props: PaneProps) {
+export function Apps(props: AppsProps) {
   return (
-    <>
-      <Show when={props.state.workspace?.access}>
-        <Connections state={props.state} request={props.request} />
-      </Show>
-      <BuiltInApps state={props.state} request={props.request} />
-    </>
+    <Show when={props.state.workspace?.managerAvailable && props.installedSearch} keyed fallback={
+      <>
+        <Show when={props.state.workspace?.access}>
+          <Connections state={props.state} request={props.request} />
+        </Show>
+        <BuiltInApps state={props.state} request={props.request} />
+      </>
+    }>
+      {search => (
+        <column gap={12} minWidth={0} flexShrink={0}>
+          <row>
+            <Action id="apps-show-all" compact onClick={props.clearSearch}>Show all apps</Action>
+          </row>
+          <InstalledApps state={props.state} request={props.request} initialQuery={search.term} />
+        </column>
+      )}
+    </Show>
   );
 }

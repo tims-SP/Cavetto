@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
@@ -135,7 +135,7 @@ function Canvas(props: ShellProps) {
   );
 }
 
-function Footer(props: ShellProps) {
+function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void }) {
   return (
     <row id="shell-footer" gap={6} align="center" flexWrap={true} flexShrink={0}>
       <column minWidth={0} flex={1} gap={2}>
@@ -151,7 +151,7 @@ function Footer(props: ShellProps) {
           {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
         </Action>
       </Show>
-      <WorkspaceFind state={props.state} request={props.request} />
+      <WorkspaceFind state={props.state} request={props.request} onInstalledSearch={props.onInstalledSearch} />
       <Action id="skin-switch" quiet compact onClick={() => props.deck
         ? props.request("switch_skin", { skin: "columns" })
         : props.request("switch_skin")}>
@@ -168,7 +168,22 @@ function Footer(props: ShellProps) {
 }
 
 export function startWorkspace(deck: boolean) {
-  start<ShellState>({ rail: false, skin: deck ? "deck" : "columns", selected: "home" }, (state, request) => {
+  start<ShellState>({ rail: false, skin: deck ? "deck" : "columns", selected: "home" }, (state, send) => {
+    // Keep the term local to Shell. Only the existing Apps navigation
+    // request crosses to the Host, which owns catalog visibility and launch.
+    const [search, setSearch] = createSignal<{ term: string } | null>(previous => {
+      const workspace = state().workspace;
+      return workspace?.section === "apps" && workspace.managerAvailable ? previous ?? null : null;
+    });
+    const searchInstalled = (term: string) => {
+      // A second submission of the same term replaces local edits in Apps.
+      setSearch({ term });
+      send("workspace", { section: "apps" });
+    };
+    const request: PaneProps["request"] = (action, data) => {
+      if (action === "workspace" && data?.section === "apps") setSearch(null);
+      send(action, data);
+    };
     const mobile = () => ["android", "ios"].includes(state().workspace?.platform || "");
     return (
       <column id="cavetto-shell" width="full" height="full" background={theme().paper}
@@ -178,10 +193,11 @@ export function startWorkspace(deck: boolean) {
         </Show>
         <column id={deck ? "shell-deck" : "workspace"} flex={1} minWidth={0} minHeight={0} gap={8}>
           <Show when={!state().workspace || state().workspace?.section === "home"}
-            fallback={<WorkspaceSection state={state()} request={request} />}>
+            fallback={<WorkspaceSection state={state()} request={request}
+              installedSearch={search()} clearSearch={() => setSearch(null)} />}>
             <Canvas deck={deck} state={state()} request={request} />
           </Show>
-          <Footer deck={deck} state={state()} request={request} />
+          <Footer deck={deck} state={state()} request={request} onInstalledSearch={searchInstalled} />
         </column>
         <Show when={mobile()}>
           <Navigation state={state()} request={request} />
