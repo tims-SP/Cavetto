@@ -8,11 +8,15 @@ From the source checkout, run `npm run dev` for the Linux development window or 
 
 Start on Home with Board alongside it. Open Reader, Board, Files, Images, Books or Video from a launcher. The [workspace sections](../../../apps/foundation/workspace-sections.tsx) have these responsibilities.
 
-- **Home** shows launchers and customizable placements.
+- **Home** shows launchers and customizable placements. Scroll down on a narrow window to reach Board and the session card. **Recently opened** keeps up to three distinct built-in apps opened in the current session. Automatic transitions do not add entries. An unavailable or uninstalled app drops out of the list, and restarting clears the list.
 - **Apps** lists the bundled applications. Where a trusted Host provides signed application management, it can show those entries too. Actions require a user gesture and a fresh Host authorization check.
 - **Activity** shows the current save and up to 50 recent task states. Keep private paths and receipts out of this overview.
 - **Control** reports runtime, layout and capability information supplied by the Host.
-- **Settings** changes theme and layout and opens Files for storage details.
+- **Settings** opens [seven sections](../../../apps/foundation/workspace-settings.tsx). Appearance changes the theme and General switches layouts. Storage & data opens Files or Activity. Privacy & security links to app details and sharing. Runtime & resources shows the current engine and running apps. Services & connections reports whether developer control and package management are available. About & recovery links to saves and app status.
+
+Use **Find** to search workspace pages and built-in apps. Press Tab to reach a matching entry and Enter to open it. Escape closes the search. Switching pages starts the new page at the top. Updates to the current page preserve its scroll container.
+
+On desktop, **Apps → App connections** controls Reader to Board sharing and Board to Files saving. The initial built-in installation configures these two links when all three providers are new and no previous policy exists. An explicit revocation takes effect immediately. Reader titles disappear from Board when sharing is off, and saving requires both links. Previously exported files stay in Cavetto Home. Changes to a participating installation, release or grant epoch retire that link. Use **Review access** and confirm the named connection in the desktop window to restore it. An RPC client cannot approve the request. See the [host authority rules](../../../crates/cavetto-foundation-host/README.md).
 
 Switching workspace layouts preserves application state. A Shell-only browser view sends `shellOnly: true` with `active: 0` and `mounts: []`. Keep provider Scenes private and route input only to the Shell. An ordinary workspace update without mounts must fail.
 
@@ -78,6 +82,8 @@ npm run build -- --all
 cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host -p cavetto-dev-cli --bin cavetto-dev
 python3 tools/e2e/run-linux-media.py --out target/reports/linux-media
 ```
+
+With CJK fonts installed, run the [workspace checks](../../../apps/foundation/README.md) in separate private X11 sessions. The [reading run](../../evidence/rune-linux-2026-12-19/workspace/reading/report.json) checks the visible heights of both lines of the selected title in split view. The [320 × 568 run](../../evidence/rune-linux-2026-12-19/workspace/narrow-current/report.json) and [1.5× run](../../evidence/rune-linux-2026-12-19/workspace/scaled-current/report.json) cover the five main pages, keyboard search, access to the app connections list, theme persistence and clearing recent history after restart. These runs use a development Host and release JS bundles.
 
 For Web, build the bridge, Rune and SpiderMonkey WASM assets, Dev CLI and Foundation release bundles using the [browser development instructions](../../../README.md#browser-development). Install Chromium, Playwright, Pillow and ffmpeg. The [Web media scenario](../../../tools/e2e/run-web-media.py) seeds Home files in a disposable browser profile. It uses real browser clicks, checks color and monochrome pixels, export bytes, hashes and duplicate quotes, then restarts the bridge and Workers on the same origin. Each storage mode requires a separate report. For both platforms, record the exact Host and assets used. Historical renderer runs cannot verify the current builds.
 
