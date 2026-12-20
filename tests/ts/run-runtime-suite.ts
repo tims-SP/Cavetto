@@ -50,6 +50,8 @@ async function main() {
 
   const benchSteps = Number(getArg(argv, "--steps", "20"));
   const replayCount = Number(getArg(argv, "--replays", "20"));
+  assert.ok(Number.isSafeInteger(benchSteps) && benchSteps > 0 && benchSteps <= 240, "invalid benchmark steps");
+  assert.ok(Number.isSafeInteger(replayCount) && replayCount >= 0, "invalid replay count");
   const outPath = getArg(argv, "--out");
   const smokeJsonRaw = getArg(argv, "--smoke-json");
   const smokeInfo = smokeJsonRaw ? JSON.parse(smokeJsonRaw) : null;
@@ -90,14 +92,20 @@ interface TraceData { events?: unknown[] }
     "unexpected or missing execution mode");
   if (hasFlag(argv, "--backend")) assert.equal(backendName, getArg(argv, "--backend"));
   if (hasFlag(argv, "--execution-mode")) assert.equal(executionMode, getArg(argv, "--execution-mode"));
-  const verifyClick = async (result: Awaited<ReturnType<typeof sdk.actTimed>>, targetId: string) => {
+  const errorCode = (response: { error?: { code?: string } }) => {
+    const code = response.error?.code;
+    return code && /^[A-Z][A-Z_0-9]{0,63}$/.test(code) ? code : "UNKNOWN_ERROR";
+  };
+  const verifyClick = async (result: Awaited<ReturnType<typeof sdk.actTimed>>, targetId: string,
+    generation = statusData.target?.generation_id) => {
     assert.ok(result.response.data);
     const dispatch = await sdk.traceHostInput(result.response.data);
     assert.equal(dispatch.backend, backendName);
     assert.equal(dispatch.sessionId, statusData.target?.session_id);
-    assert.equal(dispatch.generationId, statusData.target?.generation_id);
+    assert.equal(dispatch.generationId, generation);
     assert.equal(dispatch.targetId, targetId);
     assert.equal(dispatch.inputKind, "click");
+    return dispatch;
   };
   const db5 = statusData.storeHealth?.db5_capability;
   assert.ok(db5 && typeof db5.backend === "string", `missing DB5 capability in status: ${JSON.stringify(statusRes.data)}`);
@@ -120,6 +128,76 @@ interface TraceData { events?: unknown[] }
   let postReloadGeneration: string | null = null;
   let captureOk = false;
   let effectsFrame: RenderStatsData | null = null;
+
+  // Count only distinct dispatches that produced the requested rendered
+  // revision. Read-only observations can wait for a frame. Never retry a
+  // timed-out action or count a pending operation as a presented sample.
+  async function interactiveSamples(isKit: boolean) {
+    const samples = [];
+    const frames = new Set<string>();
+    let lastSequence = 0;
+    let lastStore = 0;
+    let lastRevision = -1;
+    for (let i = 0; i < benchSteps; i++) {
+      const overlay = i % 2 === 0;
+      const button = isKit ? (overlay ? "tab-overlays-btn" : "tab-base-btn") : "theme-toggle-btn";
+      const result = await sdk.actTimed(button, "click");
+      const label = `${framework} benchmark step ${i}`;
+      assert.equal(result.response.ok, true, `${label} failed: ${errorCode(result.response)}`);
+      const dispatch = await verifyClick(result, button, postReloadGeneration ?? statusData.target?.generation_id);
+      const input = result.response.data;
+      assert.ok(input, `${label} lacks a host result`);
+      const { receipt, outcome } = input;
+      const revision = outcome.sceneRevision;
+      assert.ok(outcome.sequence > lastSequence && dispatch.storeSequence > lastStore,
+        `${label} repeated a dispatch`);
+      assert.equal(receipt.stages.FrameworkFlushComplete?.status, "complete", `${label} did not flush`);
+      assert.equal(receipt.stages.SceneCommitComplete?.status, "complete", `${label} did not commit`);
+      assert.ok(revision > lastRevision, `${label} repeated a scene`);
+      if (isKit) {
+        await sdk.waitForId(overlay ? "showcase-overlays-panel" : "showcase-btn-primary", 8000);
+      }
+      const deadline = Date.now() + 8000;
+      let frame: string | undefined;
+      do {
+        const observation = await sdk.observe({ detail: "summary" });
+        assert.ok(observation.ok, `${label} observation failed: ${errorCode(observation)}`);
+        const state = observation.data as { frameId?: string; renderedSceneRevision?: number; boundsConsistent?: boolean };
+        if ((state.renderedSceneRevision ?? 0) > revision) break;
+        if (state.renderedSceneRevision === revision && state.boundsConsistent && state.frameId) {
+          frame = state.frameId;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      } while (Date.now() < deadline);
+      assert.ok(frame && !frames.has(frame), `${label} lost or overwrote the matching frame`);
+      for (const phase of ["FrameComplete", "LayoutComplete"]) {
+        const stage = receipt.stages[phase];
+        assert.equal(stage?.scene_revision, revision, `${label} has a stale ${phase}`);
+        if (outcome.frameChanged) {
+          assert.ok(outcome.frameId && stage?.status === "complete" && stage.frame_id === outcome.frameId,
+            `${label} has inconsistent ${phase} evidence`);
+        } else {
+          assert.ok(stage?.status === "pending" && stage.frame_id === null && outcome.frameId !== frame,
+            `${label} has no later ${phase} confirmation`);
+        }
+      }
+      frames.add(frame);
+      lastSequence = outcome.sequence;
+      lastStore = dispatch.storeSequence;
+      lastRevision = revision;
+      actionRttsUs.push(result.rttUs);
+      samples.push({ event_sequence: lastSequence, store_sequence: lastStore, scene_revision: revision,
+        frame_id: frame, rtt_us: result.rttUs });
+    }
+    const dropped = benchSteps - frames.size;
+    assert.equal(dropped, 0, "dropped or overwritten interactive frames");
+    return {
+      mode: isKit ? "sdk_ui_act_fallback" : "sdk_host_input_fallback", framework,
+      steps: benchSteps, confirmed_frames: samples, dropped_or_overwritten: dropped,
+      t4_gpu_present_latency_ms: null,
+    };
+  }
 
   if (mode === "bench") {
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
@@ -184,28 +262,9 @@ interface TraceData { events?: unknown[] }
     actionRttsUs.push(tBase.rttUs);
     await sdk.waitForId("showcase-btn-primary", 8000);
 
-    // Run timed UIKit interactive benchmark if host supports bench.run_matched, else SDK actTimed loop
-    const matchedTry = await sdk.runMatchedBenchmark(benchSteps);
-    if (matchedTry.ok && matchedTry.data) {
-      assert.equal(matchedTry.data.t4_gpu_present_latency_ms, null);
-      benchReport = matchedTry.data;
-    } else {
-      const tabs = ["tab-base-btn", "tab-overlays-btn"];
-      for (let i = 0; i < benchSteps; i++) {
-        const tabId = tabs[i % tabs.length];
-        assert.ok(tabId, `missing benchmark tab for step ${i}`);
-        const res = await sdk.actTimed(tabId, "click");
-        assert.equal(res.response.ok, true, `uikit benchmark step ${i} failed`);
-        actionRttsUs.push(res.rttUs);
-      }
-      benchReport = {
-        mode: "sdk_ui_act_fallback",
-        framework: "uikit",
-        steps: benchSteps,
-        dropped_or_overwritten: 0,
-        t4_gpu_present_latency_ms: null,
-      };
-    }
+    // The showcase has no matched workload. Alternate actual page
+    // transitions instead of repeatedly targeting the already active tab.
+    benchReport = await interactiveSamples(true);
   } else {
     // 1. Inspector redaction check
     const insp = await sdk.inspectCatalog();
@@ -276,24 +335,17 @@ interface TraceData { events?: unknown[] }
     assert.equal(relData.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${relData.new_generation}`);
     postReloadGeneration = relData.new_generation ?? null;
 
-    // 6. Matched host benchmark (live SpiderMonkey, or SDK timed host.input on Web)
-    const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
-    if (matchedRes.ok && matchedRes.data) {
-      assert.equal(matchedRes.data.t4_gpu_present_latency_ms, null, "T4 must remain null");
-      benchReport = matchedRes.data;
+    // Web has no matched benchmark. Select the available path before
+    // dispatch so a native failure cannot be hidden by a second workload.
+    if (executionMode === "web-wasi-worker") {
+      benchReport = await interactiveSamples(false);
     } else {
-      for (let i = 0; i < benchSteps; i++) {
-        const res = await sdk.actTimed("theme-toggle-btn", "click");
-        assert.equal(res.response.ok, true, `sdk timed action ${i} failed`);
-        actionRttsUs.push(res.rttUs);
-      }
-      benchReport = {
-        mode: "sdk_host_input_fallback",
-        framework,
-        steps: benchSteps,
-        dropped_or_overwritten: 0,
-        t4_gpu_present_latency_ms: null,
-      };
+      const matched = await sdk.runMatchedBenchmark(benchSteps);
+      assert.ok(matched.ok && matched.data, `bench.run_matched failed: ${errorCode(matched)}`);
+      assert.equal(matched.data.steps, benchSteps);
+      assert.equal(matched.data.t4_gpu_present_latency_ms, null, "T4 must remain null");
+      assert.equal(matched.data.dropped_or_overwritten, 0, "host lost matched samples");
+      benchReport = matched.data;
     }
 
     // 7. 20x independent Scenario IR replay
