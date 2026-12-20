@@ -14,7 +14,7 @@ import struct
 import tempfile
 import zlib
 
-from project_sdk import require, until, sha256
+from project_sdk import engine_version, require, sha256, until
 
 ROWS = 160
 
@@ -226,7 +226,8 @@ def main():
                 with web.start(False, control="gallery"):
                     web.check_map("gallery", reverse=True)
                     Gallery(web).verify()
-                web.record("shared-source", source_sha256=source)
+                web.record("shared-source", source_sha256=source,
+                           engine=engine_version(web.report["events"], paired=True))
             finally:
                 browser.close()
 

@@ -1,0 +1,265 @@
+{
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "ime": "fcitx5-pinyin",
+  "target": "native",
+  "events": [
+    {
+      "event": "created",
+      "target": "native",
+      "release_sha256": "ded780e31cc2a84115e120e857b342ea9572e3e0958f507730bc501f6b4c8320"
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "opening",
+      "scale": 1,
+      "generation": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 14.15,
+      "bundle_sha256": "291ccaa84ccb36a85ea128345088e688bb3389d4030d36f45557ac4642dc8ccc"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "note-input",
+      "revision": "rev-291ccaa84ccb",
+      "file": "../src/main.tsx",
+      "line": 31,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-291ccaa84ccb",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": true
+    },
+    {
+      "event": "composed",
+      "target": "native",
+      "language": "zh-CN",
+      "cancelled_second_preedit": true
+    },
+    {
+      "event": "field-contrast",
+      "target": "native",
+      "placeholder": 8.24,
+      "text": 14.51
+    },
+    {
+      "event": "saved",
+      "target": "native",
+      "keyboard": true,
+      "selection": true,
+      "clipboard": true,
+      "grapheme_delete": true,
+      "text": "Lease renewal 2057 · 上海 你好"
+    },
+    {
+      "event": "build-rejected",
+      "target": "native"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "note-input",
+      "revision": "rev-0cea1f91cd92",
+      "file": "../src/main.tsx",
+      "line": 32,
+      "reverse": true
+    },
+    {
+      "event": "reloaded",
+      "target": "native",
+      "multiline": true,
+      "generation": 2,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0"
+    },
+    {
+      "event": "scrolled",
+      "target": "native",
+      "first_line": "first",
+      "last_line": "third",
+      "saved_value_unchanged": true
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "opening"
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "restart",
+      "scale": 1.5,
+      "generation": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 12.28,
+      "bundle_sha256": "0cea1f91cd92283e751d8387d8c473ed139f223868ba634810ab07a46a792910"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "note-input",
+      "revision": "rev-0cea1f91cd92",
+      "file": "../src/main.tsx",
+      "line": 32,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-0cea1f91cd92",
+      "file": "../src/main.tsx",
+      "line": 34,
+      "reverse": true
+    },
+    {
+      "event": "high-dpi",
+      "target": "native",
+      "scale": 1.5,
+      "saved": true,
+      "restored_multiline": true
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "restart"
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "draft",
+      "scale": 1,
+      "generation": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 10.25,
+      "bundle_sha256": "9ab20baa295bb51e4d93a82a2360fe45112976da15f4392b6237a6837185d9ff"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "draft",
+      "revision": "rev-9ab20baa295b",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "clear",
+      "revision": "rev-9ab20baa295b",
+      "file": "../src/main.tsx",
+      "line": 26,
+      "reverse": true
+    },
+    {
+      "event": "draft-controls",
+      "target": "native",
+      "readonly_copy": true,
+      "menu_keyboard": true,
+      "modal_focus_cycle": true,
+      "outside_ignored": true,
+      "explicit_confirmation": true
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "draft"
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "preferences",
+      "scale": 1,
+      "generation": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 9.53,
+      "bundle_sha256": "7a432b53be125c5b71867a2a561db8ae162b7f42cb48d263038ae8ed47d78426"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "layout",
+      "revision": "rev-7a432b53be12",
+      "file": "../src/main.tsx",
+      "line": 19,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "picker",
+      "revision": "rev-7a432b53be12",
+      "file": "../src/main.tsx",
+      "line": 21,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "zoom",
+      "revision": "rev-7a432b53be12",
+      "file": "../src/main.tsx",
+      "line": 24,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "section",
+      "revision": "rev-7a432b53be12",
+      "file": "../src/main.tsx",
+      "line": 26,
+      "reverse": true
+    },
+    {
+      "event": "shared-selection",
+      "target": "native",
+      "keyboard": true,
+      "skipped_disabled": true,
+      "escape_preserved": true
+    },
+    {
+      "event": "preferences",
+      "target": "native",
+      "decimal_steps": true,
+      "min_max": true,
+      "preview_resized": true,
+      "drag_preview": true,
+      "escape_cancelled": true,
+      "drag_committed": true,
+      "tabs": true,
+      "remounted": true
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "preferences"
+    },
+    {
+      "event": "passed",
+      "target": "native"
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev-host": "559bd10da77add12234c9619938b0a4910841a2b5fd5945b5c15cb61ff6a8210",
+    "bin/cavetto-dev": "92cccced9253ceda3ed4437e2338fa073eaff155e9a9077a54ceaec7fb350f0e",
+    "cavetto-sdk-0.1.0.tgz": "2580445227c7b7755a3ea644b4f7b46b65cc6250286c1b5f6be0069e53f415d9"
+  }
+}

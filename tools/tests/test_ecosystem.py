@@ -15,7 +15,66 @@ TOOLS = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(TOOLS / "e2e"), *sys.path]):
     suite = importlib.import_module("run-ecosystem")
     from manager_title import glyphs, readable
-    from project_sdk import NotesProject, project_artifact, sha256
+    from project_sdk import NotesProject, engine_version, project_artifact, sha256
+
+
+class EngineChecks(unittest.TestCase):
+    def setUp(self):
+        pin = json.loads((TOOLS / "mozjs_prebuilt_manifest.json").read_text())["version"]
+        self.version = "JavaScript-C" + pin.partition("-")[0]
+        self.native = dict(event="started", target="native", engine=self.version, generation=1,
+                           backend="rune", execution_mode="native-window")
+        self.web = dict(event="started", target="web", backend="rune", renderer="cpu",
+                        generation=1, frame=3, proof=dict(engine=self.version, instances=1, nodes=43, revision=1))
+
+    def test_live_hosts_can_start_in_either_order_and_restart(self):
+        for renderer in ("cpu", "webgpu"):
+            web = dict(self.web, renderer=renderer)
+            for starts in ([web, self.native], [self.native, web]):
+                reload = dict(web, event="reloaded", generation=2, frame=41,
+                              proof=dict(web["proof"], revision=4, nodes=12))
+                events = [*starts, dict(web, event="refreshed"), reload, self.native]
+                self.assertEqual(engine_version(events, paired=True), self.version)
+
+    def test_missing_hosts_and_simulated_or_empty_frames_fail(self):
+        for events in ([], [self.web] * 2, [self.native], [dict(self.web, event="reloaded"), self.web]):
+            with self.assertRaises(AssertionError):
+                engine_version(events, paired=True)
+        for host, fields in (
+                (self.native, dict(execution_mode="headless", backend="other", engine="JavaScript-C")),
+                (self.web, dict(proof=None, renderer="", generation=False, frame=0, backend=None))):
+            for name, value in fields.items():
+                with self.subTest(field=name), self.assertRaises(AssertionError):
+                    engine_version([{**host, name: value}])
+        for name, value in (("instances", True), ("instances", 2), ("nodes", 0),
+                            ("revision", -1), ("engine", "v8")):
+            with self.subTest(field=name), self.assertRaises(AssertionError):
+                engine_version([dict(self.web, proof={**self.web["proof"], name: value})])
+
+    def test_reloads_must_advance_their_own_host(self):
+        for host in (self.native, self.web):
+            with self.subTest(host=host["target"]), self.assertRaisesRegex(AssertionError, "advance"):
+                engine_version([self.native, self.web, dict(host, event="reloaded")], paired=True)
+
+        with self.assertRaisesRegex(AssertionError, "advance"):
+            engine_version([self.native, dict(self.native, event="reloaded", generation=3)])
+        with self.assertRaisesRegex(AssertionError, "refresh"):
+            engine_version([self.web, dict(self.web, event="refreshed", generation=2)])
+
+    def test_equal_but_obsolete_hosts_are_not_the_pinned_engine(self):
+        other = "JavaScript-C1.0.0"
+        with self.assertRaisesRegex(AssertionError, "pinned"):
+            engine_version([dict(self.native, engine=other),
+                            dict(self.web, proof=dict(self.web["proof"], engine=other))], paired=True)
+
+    def test_no_engine_drift_on_start_reload_or_refresh(self):
+        other = "JavaScript-C1.0.0"
+        for event in ("started", "reloaded", "refreshed"):
+            changed = dict(self.web, event=event, proof=dict(self.web["proof"], engine=other))
+            with self.subTest(event=event), self.assertRaisesRegex(AssertionError, "engine changed"):
+                engine_version([self.native, self.web, changed], paired=True)
+        with self.assertRaisesRegex(AssertionError, "engine changed"):
+            engine_version([self.native, dict(self.native, event="reloaded", engine=other)])
 
 
 class ProjectChecks(unittest.TestCase):

@@ -14,7 +14,7 @@ import re
 import tempfile
 
 from manager_x11 import portal_services
-from project_sdk import project_artifact, require, sha256, until
+from project_sdk import engine_version, project_artifact, require, sha256, until
 from project_x11 import desktop
 
 NativeNotes = import_module("run-native-project").NativeNotes
@@ -49,7 +49,7 @@ def shared_revision(native, web):
         require(project.check_map("save-note", reverse=True) == build["revision"],
                 project.target + " did not load the same revision")
     require(artifact(web, "debug") == build, "bundle changed during host comparison")
-    native.record("shared-revision", **build)
+    native.record("shared-revision", engine=engine_version(native.report["events"], paired=True), **build)
     return build
 
 
@@ -83,6 +83,7 @@ def develop(native, web):
             web.status("Restored locally")
             web.expect_value(browser_note)
             until(lambda: "Reloaded native application" in native.log.read_text(), "Linux reload")
+            native.record("reloaded", **native.engine_observation())
             after = shared_revision(native, web)
             require(after["revision"] != before["revision"], "change had no effect")
             native.click("save-note")

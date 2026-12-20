@@ -104,6 +104,13 @@ class NativeNotes(NotesProject):
         super().__init__(args, temp, "native", ["bin/cavetto-dev-host", "bin/cavetto-dev"],
                          {"display": "Xvfb", "input": "X11 XTEST", "ime": "fcitx5-pinyin" if args.ime else None})
 
+    def engine_observation(self):
+        target = self.control("engine", "--expect", "spidermonkey")
+        generation = target["generation_id"]
+        require(generation.startswith("gen-"), "invalid native generation ID")
+        return dict(generation=int(generation.removeprefix("gen-")), backend=target["backend"], execution_mode=target["execution_mode"],
+                    engine=target["engine_version"])
+
     @contextmanager
     def start(self, stage, scale, watch, controls=("note-input", "save-note")):
         self.env["WINIT_X11_SCALE_FACTOR"] = str(scale)
@@ -121,14 +128,11 @@ class NativeNotes(NotesProject):
             require(process.poll() is None, "development tool exited before startup")
             ready = json.loads(self.ready.read_text())
             self.window = window = X11(self.env, ready["pid"])
-            target = self.control("engine", "--expect", "spidermonkey")
-            require(target["execution_mode"] == "native-window" and target["backend"] == "rune",
-                    "expected a native Rune window")
+            observation = self.engine_observation()
             bounds = self.node(controls[0])["bounds"]
             require(bounds["scaleFactor"] == scale, f"unexpected scale {bounds}")
             self.window.screenshot(self.output / (stage + ".png"))
-            self.record("started", stage=stage, scale=scale, backend=target["backend"],
-                        execution_mode=target["execution_mode"], engine=target["engine_version"],
+            self.record("started", stage=stage, scale=scale, **observation,
                         launch_to_capture_s=round(time.monotonic() - start, 2), bundle_sha256=sha256(self.bundle))
             for control in controls:
                 self.check_map(control, reverse=True)
@@ -508,7 +512,7 @@ class NativeNotes(NotesProject):
             self.click("save-note")
             self.status("Saved")
             self.window.screenshot(self.output / "multiline.png")
-            self.record("reloaded", multiline=True)
+            self.record("reloaded", multiline=True, **self.engine_observation())
             self.scroll(result)
         with self.start("restart", scale=1.5, watch=False):
             self.status("Restored v2")

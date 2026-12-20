@@ -43,6 +43,12 @@ class Project(NotesProject):
         require(not data["hostErrors"], str(data["hostErrors"])[:500])
         return data
 
+    @staticmethod
+    def engine_observation(state):
+        reports = state["browserReports"]
+        return dict(backend=reports.get("backend"), proof=reports.get("spiderMonkeyProof"),
+                    renderer=reports.get("renderer"), generation=state["generation"], frame=state["frameSeq"])
+
     def wait_page(self, previous=None, *, control="save-note"):
         def painted():
             state = self.state()
@@ -53,22 +59,32 @@ class Project(NotesProject):
             return None
 
         ready = until(painted, "the painted app", timeout=100)
-        proof = ready["browserReports"]["spiderMonkeyProof"]
-        require(ready["browserReports"].get("backend") == "rune", "unverified Web backend")
-        require(ready["browserReports"].get("renderer") in ("cpu", "webgpu"), "missing active Rune renderer")
-        require(proof["instances"] == 1, str(proof))
-        # Polling the loopback bridge does not pump Playwright's transport.
-        # Check the rendered page before inspecting its Worker notifications.
-        require(self.page.evaluate("crossOriginIsolated && document.querySelector('canvas[data-rune-canvas]')?.width > 0"),
+        self.check_worker(replaced=previous is not None)
+        self.node(control)
+        latest = self.state()
+        require(latest["browserReports"]["pageBootId"] == ready["browserReports"]["pageBootId"]
+                and latest["generation"] == ready["generation"], "page changed while inspecting startup")
+        return latest
+
+    def check_worker(self, *, replaced):
+        # Worker.terminate() is asynchronous. Pump Playwright while waiting
+        # for the previous Worker to disappear, including on page refresh.
+        previous = self.worker if replaced else None
+
+        def sole_worker():
+            require(self.page.evaluate(
+                "crossOriginIsolated && document.querySelector('canvas[data-rune-canvas]')?.width > 0"),
                 "missing isolated Web canvas")
-        workers = [worker.url for worker in self.page.workers]
-        require(len(workers) == 1 and workers[0].endswith("/cavetto-spidermonkey-worker.js"),
-                f"unexpected live Workers {workers}")
+            workers = self.page.workers
+            require(all(w.url == self.url + "platforms/web/cavetto-spidermonkey-worker.js" for w in workers),
+                    "unexpected Worker script")
+            if len(workers) == 1 and workers[0] is not previous:
+                return workers[0]
+
+        self.worker = until(sole_worker, "exactly one new SpiderMonkey Worker and no previous Worker", timeout=10)
         require(self.page.evaluate("""!performance.getEntriesByType('resource').some(
             entry => new URL(entry.name).pathname.endsWith('/cavetto_video.wasm'))"""),
             "unexpected video reactor fetch in an ordinary SDK application")
-        self.node(control)
-        return ready
 
     def check_boundaries(self):
         raw = self.ready.read_text()
@@ -140,9 +156,8 @@ class Project(NotesProject):
                     second.close()
                     self.page.bring_to_front()
                 self.record("startup-retried", extra_tab_blocked=True)
-            self.record("started", watch=watch, proof=state["browserReports"]["spiderMonkeyProof"],
-                        renderer=state["browserReports"]["renderer"], fallback=state["browserReports"].get("gpuFallback"),
-                        generation=state["generation"], frame=state["frameSeq"])
+            self.record("started", watch=watch, **self.engine_observation(state),
+                        fallback=state["browserReports"].get("gpuFallback"))
             yield
         except Exception as error:
             self.record("failed", error=type(error).__name__, exit_status=process.poll())
@@ -185,7 +200,10 @@ class Project(NotesProject):
         until(lambda: self.state()["generation"] == previous + 1, "a single generation change")
         self.node("save-note")
         self.check_map()
-        self.record("reloaded", generation=previous + 1)
+        self.check_worker(replaced=True)
+        state = self.state()
+        require(state["generation"] == previous + 1, "generation changed while inspecting reload")
+        self.record("reloaded", worker_replaced=True, **self.engine_observation(state))
 
     def reload_button(self, *, busy=False):
         before = self.state()["generation"]
@@ -396,6 +414,7 @@ class Project(NotesProject):
             first = self.state()
             self.page.reload(wait_until="domcontentloaded", timeout=90000)
             refreshed = self.wait_page(first["browserReports"]["pageBootId"])
+            self.record("refreshed", worker_replaced=True, **self.engine_observation(refreshed))
             require(refreshed["frameSeq"] > first["frameSeq"], "frame sequence moved backwards")
             self.status("Restored")
             require(self.node("note-input")["value"] == text, "refresh lost persisted text")

@@ -26,6 +26,49 @@ def require(condition, label):
         raise AssertionError(label)
 
 
+def engine_version(events, *, paired=False):
+    """Check live engine observations across starts, refreshes and hot reloads."""
+    manifest = Path(__file__).resolve().parents[1] / "mozjs_prebuilt_manifest.json"
+    expected = "JavaScript-C" + json.loads(manifest.read_text())["version"].split("-")[0]
+    generations = {}
+    version = None
+    for event in events:
+        if event["event"] not in ("started", "refreshed", "reloaded"):
+            continue
+        host = event["target"]
+        require(event.get("backend") == "rune", f"{host}: missing Rune backend")
+        if host == "native":
+            require(event.get("execution_mode") == "native-window", "expected a native Rune window")
+            current = event.get("engine")
+        else:
+            require(host == "web", f"unexpected engine target {host}")
+            require(event.get("renderer") in ("cpu", "webgpu"), "missing active Rune renderer")
+            proof = event.get("proof")
+            require(isinstance(proof, dict), "missing Worker proof")
+            require(type(proof.get("instances")) is int and proof["instances"] == 1,
+                    "expected one SDK application instance")
+            for field in ("nodes", "revision", "frame"):
+                value = (proof if field in ("nodes", "revision") else event).get(field)
+                require(type(value) is int and value > 0, f"missing positive Web {field}")
+            current = proof.get("engine")
+        require(isinstance(current, str) and re.fullmatch(r"JavaScript-C[0-9]+(?:\.[0-9]+)+", current),
+                f"{host}: missing SpiderMonkey version")
+        require(version is None or current == version, f"{host}: engine changed from {version} to {current}")
+        version = current
+        generation = event.get("generation")
+        require(type(generation) is int and generation > 0, f"{host}: invalid generation")
+        if event["event"] != "started":
+            require(host in generations, f"{host}: engine observation before startup")
+        if event["event"] == "reloaded":
+            require(generation == generations[host] + 1, f"{host}: reload must advance one generation")
+        elif event["event"] == "refreshed":
+            require(generation == generations[host], f"{host}: refresh changed the generation")
+        generations[host] = generation
+    require(generations and (not paired or generations.keys() == {"web", "native"}), "missing host startup evidence")
+    require(version == expected, f"expected pinned SpiderMonkey {expected}, got {version}")
+    return version
+
+
 def sha256(path):
     with path.open("rb") as source:
         digest = hashlib.sha256()
@@ -82,6 +125,9 @@ class NotesProject:
         self.report["events"].append(item)
         print(json.dumps(item, ensure_ascii=False), flush=True)
         (self.output / "summary.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + "\n")
+
+        if event in ("started", "refreshed", "reloaded"):
+            engine_version(self.report["events"])
 
     def run(self, command, cwd=None):
         subprocess.run(command, cwd=cwd or self.root, env=self.env, check=True, timeout=300)
@@ -238,5 +284,6 @@ def run_guide(description, control, exercise):
         require(project_artifact(web, "debug", guide=True) == debug,
                 "the two hosts tested different artifacts")
         require(project_artifact(web, "release", guide=True) == release, "preview replaced release artifacts")
-        native.record("same-project-passed", source_sha256=source, bundle_sha256=debug["bundle_sha256"],
+        native.record("same-project-passed", engine=engine_version(native.report["events"], paired=True),
+                      source_sha256=source, bundle_sha256=debug["bundle_sha256"],
                       release_sha256=release["bundle_sha256"])

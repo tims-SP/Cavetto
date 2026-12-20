@@ -10,7 +10,7 @@ from project_sdk import require, run_guide, sha256, until
 
 
 def chart_bars(project, image, total):
-    """Inspect the filled center of every CustomPaint bar at the host's reported position."""
+    """Check each bar across its interior, plus the gaps between adjacent bars."""
     box = project.node("daily-pages")["bounds"]
     x, y = box["x"], box["y"]
     if project.target == "web":
@@ -21,20 +21,31 @@ def chart_bars(project, image, total):
     require(box["height"] == 160 and box["width"] >= 190, "Incomplete Chart bounds")
     with Image.open(image) as frame:
         pixels = frame.convert("RGB")
+    x, y = round(x), round(y)
     require(x >= 0 and y >= 0 and x + 190 <= pixels.width and y + 160 <= pixels.height,
             "Chart is not completely visible")
+
+    def column(offset):
+        rows = []
+        for row in range(160):
+            rgb = pixels.getpixel((x + offset, y + row))
+            if all(abs(actual - expected) <= 2 for actual, expected in zip(rgb, (130, 157, 137))):
+                rows.append(row)
+        return rows
+
     heights = []
     for bar in range(5):
-        ink = []
-        for row in range(160):
-            rgb = pixels.getpixel((round(x + 25 + 38 * bar), round(y + row)))
-            if all(abs(actual - expected) <= 2 for actual, expected in zip(rgb, (130, 157, 137))):
-                ink.append(row)
+        center = 25 + 38 * bar
         expected = round(total * (bar + 1) / 5)
-        if (not ink or ink != list(range(ink[0], ink[-1] + 1))
-                or abs(ink[-1] - 129) > 1 or abs(len(ink) - expected) > 1):
+        for offset in (center - 7, center, center + 7):
+            ink = column(offset)
+            if (not ink or ink != list(range(ink[0], ink[-1] + 1))
+                    or abs(ink[-1] - 129) > 1 or abs(len(ink) - expected) > 1):
+                return None
+            if offset == center:
+                heights.append(len(ink))
+        if bar < 4 and column(center + 19):
             return None
-        heights.append(len(ink))
     return heights
 
 

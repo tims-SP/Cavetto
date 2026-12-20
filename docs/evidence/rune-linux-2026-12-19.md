@@ -8,6 +8,14 @@
 - 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
 - [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
 
+### 12 月 20 日开发套件 0426
+
+从 `a77ed895` 重新构建三个 Linux 开发二进制、Rune Web 绑定、WASI SpiderMonkey 与静态视频模块，按[套件说明](../specs/devtools-and-ci-runbook.md#linux-开发套件和-web-preview)打包，解包后核对 40 项校验和。[SDK 与压缩包摘要](rune-linux-2026-12-19/sdk-0426/artifacts.sha256)对应以下运行。验收使用 Node 24.24.0、离线 npm 缓存、独立项目目录和 Rune CPU。仅代表 Linux X11 与 Chromium Preview。
+
+- [原生笔记](rune-linux-2026-12-19/sdk-0426/native.json)验证 XTEST、Fcitx5 中文预编辑、保存、错误构建、重载、1.5 倍缩放重启恢复与控件交互。[浏览器笔记](rune-linux-2026-12-19/sdk-0426/web.json)验证刷新保留第 1 代，连续重载至第 4 代，另测重启、手动重载、撤权和隔离。早期测试在一次重载交接期间读到两个 Worker，现等待旧对象退出且只剩一个新 Worker，再读回页面和代次，超过 10 秒失败。
+- [同目录日历](rune-linux-2026-12-19/sdk-0426/calendar.json)在两端使用同一套源码、配置、调试与发布产物，均报告 JavaScript-C153.9.0。2 月 26 日至闰日的目标从 104 页到 116 页，实测[原生](rune-linux-2026-12-19/sdk-0426/calendar-native-116.png)和[预览](rune-linux-2026-12-19/sdk-0426/calendar-web-116.png)柱高均为 23、46、70、93、116 像素。检查每柱三列和四处间隙。
+- 在 0351 所用参数下运行 `tools/e2e/run-native-project.py --ime`、`tools/e2e/run-web-project.py` 和 `tools/e2e/run-project-calendar.py`。前两项各自新建笔记项目。存档的原生与日历在加入清单比对前采集，现用 `project_sdk.engine_version` 重新检查了三份原始事件。原生版本来自启动描述符，重载另查代次与源码映射。Worker 的 instances 缺省为 1，实时数量另取自浏览器。
+
 ### 12 月 20 日开发套件 0411
 
 使用 `e688e004` 的新模块解析和仓库内的浏览器脚本重打[开发包与 SDK](rune-linux-2026-12-19/sdk-0411/artifacts.sha256)。复用 0404 的三个 Linux 可执行文件与 V14 生成绑定、WASM，未重编 Rust。工作区 `target/sdk-0411` 可取这两份产物。开发包内 40 份文件通过校验，回执中记录的 38 份运行文件与解包内容逐项一致。
