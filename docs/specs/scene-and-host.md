@@ -54,6 +54,8 @@
 
 ## 3. 几何投影、语义查询与 GCP 边界
 
+- **Web 媒体平面**。宿主的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 在 `mediaSlots` 中给出当前已绘制的 `media_surface`。每个已挂载应用只允许一个可见槽，`surfaceId` 必须与应用内唯一的公共 ID 一致。宿主按 Surface 编号和绘制代次复核归属。[`media_slots`](../../crates/cavetto-rune-web-host/src/lib.rs::media_slots) 同时给出完整逻辑矩形 `bounds` 和实际可见矩形 `clip`，滚动时只裁剪可见区域。帧代次过期、槽位有歧义或 Rune 弹层可见时隐藏媒体。此投影不授予文件访问权限，也不包含源文件、帧数据或音频。
+
 - **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。共享的 [`frame_drawn`](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn) 从 Rune 已绘制的元素读取裁剪后可见区域。布局之外、退出中、虚拟占位和无可见面积的节点没有可点击边界。Web 预览的工具栏位于内容窗口顶部，其高度由 Rune 布局预留，调试工具直接使用窗口坐标。
 - **绘制回执**由 Rune 的帧回调产生。一次成功的 Scene 提交、一次查询或一次 requestAnimationFrame 回调都不能单独证明已绘制。宿主同时记录绘制时的代次、Scene 和可见边界。当前快照尚未被绘制时，Web 的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 不套用旧场景的坐标或焦点。省略参数可读取完整 GCP 和 Scene 树，传入 `false` 只取当前帧元数据、几何、焦点和 Motion，避免轮询重复序列化应用内容。首帧计时仅采纳有可见内容的应用帧。该回执不证明系统合成器已呈现该帧。
 - **Revision 过期保护**：在 `revision N` 解析的定位器不得盲目复用于 `N+1`；过期或歧义查询（多节点命中）必须显式报错，不得静默挑第一个。

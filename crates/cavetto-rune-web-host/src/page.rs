@@ -362,7 +362,7 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
         "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
         "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
         "generation":host.generation, "boundsByNode":bounds, "motion":motion,
-        "scrollViewports":viewports,
+        "scrollViewports":viewports, "mediaSlots":crate::media_slots(&host),
     });
     if include_tree.unwrap_or(true) {
         let captured_ns = web_sys::window()
