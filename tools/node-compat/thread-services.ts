@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {activeBroadcasts,BroadcastChannel,connectBroadcast,enqueueBroadcast,type BroadcastRequest} from "./broadcast.ts";
 import {activeLocks,connectLocks,lockResult,locks,type LockRequest,type LockReply} from "./web-locks.ts";
-import {Event,EventTarget,MessageEvent,CloseEvent} from "./message-events.ts";
+import {Event,EventTarget,MessageEvent,CloseEvent,CustomEvent} from "./message-events.ts";
 import {encodeMessage} from "./thread-message.ts";
 
 type Status="FAILED"|"ERRORED"|"TIMEOUT"|"SAME_THREAD"|"OK";
@@ -19,7 +19,7 @@ export function connect(id:number,route:typeof send) {
   send=route;
   connectLocks(route);
   connectBroadcast(route);
-  Object.assign(globalThis,{BroadcastChannel,MessageEvent,CloseEvent,Event,EventTarget});
+  Object.assign(globalThis,{BroadcastChannel,MessageEvent,CloseEvent,Event,EventTarget,CustomEvent});
   Object.defineProperty(globalThis,"navigator",{value:{locks},configurable:true});
 }
 export function busy() { return activeLocks() || activeBroadcasts() || waiting.size>0; }

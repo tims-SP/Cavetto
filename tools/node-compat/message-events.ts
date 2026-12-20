@@ -57,6 +57,35 @@ for(const [key,value] of Object.entries({NONE:0,CAPTURING_PHASE:1,AT_TARGET:2,BU
   for(const target of [Event,Event.prototype]) Object.defineProperty(target,key,{value,enumerable:true});
 }
 
+function options(value:unknown):void {
+  if (value===null || value===undefined) return;
+  if (typeof value!=="object") {
+    const detail=typeof value==="function" ? "function " :
+      typeof value==="string" ? `type string ('${value}')` :
+      `type ${typeof value} (${String(value)})`;
+    throw Object.assign(new TypeError(`The "options" argument must be of type object. Received ${detail}`),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+}
+type CustomInit = {bubbles?:boolean; cancelable?:boolean; composed?:boolean; detail?:unknown};
+const details = new WeakMap<Event,unknown>();
+export class CustomEvent extends Event {
+  get detail() {
+    if (!details.has(this)) {
+      throw Object.assign(new TypeError('Value of "this" must be of type CustomEvent'),{code:"ERR_INVALID_THIS"});
+    }
+    return details.get(this);
+  }
+  constructor(type:string,opts:CustomInit|null={}) {
+    if (!arguments.length) {
+      throw Object.assign(new TypeError('The "type" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+    }
+    options(arguments[1]);
+    super(type,opts??{});
+    details.set(this,opts?.detail??null);
+  }
+  override get [Symbol.toStringTag]() { return "CustomEvent"; }
+}
+
 function port(value:unknown,field:string) {
   if (typeof MessagePort!=="function" || !(value instanceof MessagePort)) {
     throw new TypeError(`MessageEvent constructor: Expected eventInitDict.${field} ("${JSON.stringify(value)}") to be an instance of MessagePort.`);
@@ -176,8 +205,14 @@ export function notifyPort(target:object,type:string,data:unknown,fn:((e:Message
   finally { state.current=null; }
 }
 
-for(const [name,ctor] of Object.entries({Event,EventTarget,MessageEvent,CloseEvent})) {
+for(const [name,ctor] of Object.entries({Event,EventTarget,MessageEvent,CloseEvent,CustomEvent})) {
   Object.defineProperty(ctor,"name",{value:name,configurable:true});
+  if (ctor===CustomEvent) {
+    for(const key of Object.getOwnPropertyNames(ctor.prototype)) {
+      if (key!=="constructor" && Object.getOwnPropertyDescriptor(ctor.prototype,key)?.configurable) Object.defineProperty(ctor.prototype,key,{enumerable:true,configurable:true});
+    }
+    continue;
+  }
   for(const key of Object.getOwnPropertyNames(ctor.prototype)) {
     if (key!=="constructor" && Object.getOwnPropertyDescriptor(ctor.prototype,key)?.configurable) Object.defineProperty(ctor.prototype,key,{enumerable:true,configurable:key!=="isTrusted"});
   }
