@@ -1,0 +1,78 @@
+[
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 12
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.impl.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 151
+  },
+  {
+    "type": "signal",
+    "interface": "org.freedesktop.portal.Request",
+    "member": "Response",
+    "cookie": 153,
+    "response": 1
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 27
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.impl.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 161
+  },
+  {
+    "type": "signal",
+    "interface": "org.freedesktop.portal.Request",
+    "member": "Response",
+    "cookie": 163,
+    "response": 0
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 42
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.impl.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 171
+  },
+  {
+    "type": "signal",
+    "interface": "org.freedesktop.portal.Request",
+    "member": "Response",
+    "cookie": 173,
+    "response": 0
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 57
+  },
+  {
+    "type": "method_call",
+    "interface": "org.freedesktop.impl.portal.FileChooser",
+    "member": "OpenFile",
+    "cookie": 181
+  },
+  {
+    "type": "signal",
+    "interface": "org.freedesktop.portal.Request",
+    "member": "Response",
+    "cookie": 183,
+    "response": 0
+  }
+]
