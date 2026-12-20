@@ -1100,7 +1100,8 @@
         "tools/node-compat/compile-cache-host.ts",
         "crates/cavetto-spidermonkey/src/stencil.rs",
         "tools/node-compat/strip-types.ts",
-        "crates/cavetto-spidermonkey/src/node_host/typescript.rs"
+        "crates/cavetto-spidermonkey/src/node_host/typescript.rs",
+        "tools/node-compat/module-main.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1115,7 +1116,8 @@
         "tools/node-compat/web-esm.mjs",
         "tools/node-compat/compile-cache-interop.mts",
         "tools/node-compat/strip-types-interop.mts",
-        "tools/node-compat/run-main-interop.mts"
+        "tools/node-compat/run-main-interop.mts",
+        "tools/node-compat/main-script-interop.mts"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
@@ -1126,7 +1128,8 @@
         "module.runMain 加载 JSON 文件与包入口，核对主模块身份、与 createRequire/registerHooks 共享缓存、缺失及无效入口重试",
         "syncBuiltinESMExports 刷新预打包的内置模块命名绑定、命名空间、删除及新增属性",
         "enableCompileCache、flushCompileCache、getCompileCacheDir 的启用和禁用、重复调用、路径冲突、冷启动、热启动及失效",
-        "module.stripTypeScriptTypes 按 Node 24.24.0 的 36 组源文本和 17 组转换输入核对空白、注释、枚举、语法与选项诊断、sourceURL 和内联源码映射"
+        "module.stripTypeScriptTypes 按 Node 24.24.0 的 36 组源文本和 17 组转换输入核对空白、注释、枚举、语法与选项诊断、sourceURL 和内联源码映射",
+        "两个显式 --node-main 的 CJS/ESM 脚本入口带 --node-compat 在同一原生目标重复运行一次，CJS 模块身份同步，ESM 入口在 setImmediate 前延后"
       ],
       "note": ""
     },
