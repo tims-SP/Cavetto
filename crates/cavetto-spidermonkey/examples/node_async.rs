@@ -43,18 +43,16 @@ fn main() -> Result<std::process::ExitCode, String> {
             let worker = id
                 .parse::<u32>()
                 .ok()
-                .filter(|n| *n > 0)
                 .ok_or("invalid worker id")?;
             let channel = std::io::stdin()
                 .as_fd()
                 .try_clone_to_owned()
                 .map_err(|e| e.to_string())?;
-            Some(NodeEntry::ClusterChild {
-                argv,
-                stdout,
-                worker,
-                channel,
-            })
+            if worker == 0 {
+                Some(NodeEntry::ClusterPrimary { argv, stdout, channel, source: source.clone() })
+            } else {
+                Some(NodeEntry::ClusterChild { argv, stdout, worker, channel })
+            }
         } else {
             Some(NodeEntry::Child { argv, stdout })
         }
@@ -76,7 +74,9 @@ fn main() -> Result<std::process::ExitCode, String> {
         Some(NodeEntry::IsolatedCredentials)
     } else if let Ok(json) = env::var("BENCH_NODE_ENTRY_ARGV") {
         let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        if env::var("BENCH_CLUSTER").as_deref() == Ok("1") {
+        if env::var("BENCH_CLUSTER_PRIMARY").as_deref() == Ok("1") {
+            Some(NodeEntry::ClusterSupervisor { argv, source: source.clone() })
+        } else if env::var("BENCH_CLUSTER").as_deref() == Ok("1") {
             Some(NodeEntry::ClusterParent {
                 worker_listen: env::var("BENCH_CLUSTER_LISTEN").as_deref() == Ok("1"),
                 argv,
@@ -94,7 +94,7 @@ fn main() -> Result<std::process::ExitCode, String> {
     #[cfg(not(target_os = "linux"))]
     let entry = None;
     #[cfg(target_os = "linux")]
-    let cluster_child = matches!(&entry, Some(NodeEntry::ClusterChild { .. }));
+    let cluster_child = matches!(&entry, Some(NodeEntry::ClusterChild { .. } | NodeEntry::ClusterPrimary { .. }));
     #[cfg(not(target_os = "linux"))]
     let cluster_child = false;
     let child = cluster_child || matches!(&entry, Some(NodeEntry::Child { .. }));

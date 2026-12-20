@@ -661,7 +661,9 @@ impl Runtime {
             #[cfg(target_os = "linux")]
             if !config.commands.is_empty() || matches!(
                 &config.entry,
-                Some(super::node_host::NodeEntry::Parent { .. } | super::node_host::NodeEntry::ClusterParent { .. } | super::node_host::NodeEntry::IsolatedExec { .. })
+                Some(super::node_host::NodeEntry::Parent { .. } | super::node_host::NodeEntry::ClusterParent { .. }
+                    | super::node_host::NodeEntry::ClusterSupervisor { .. }
+                    | super::node_host::NodeEntry::ClusterPrimary { .. } | super::node_host::NodeEntry::IsolatedExec { .. })
             ) {
                 permissions.register_capability(
                     CapabilityDescriptor {
@@ -763,7 +765,7 @@ impl Runtime {
                 match &config.entry {
                     Some(super::node_host::NodeEntry::Child { stdout, .. }) => Some(stdout.clone()),
                     #[cfg(target_os = "linux")]
-                    Some(super::node_host::NodeEntry::ClusterChild { stdout, .. }) => Some(stdout.clone()),
+                    Some(super::node_host::NodeEntry::ClusterChild { stdout, .. } | super::node_host::NodeEntry::ClusterPrimary { stdout, .. }) => Some(stdout.clone()),
                     _ => None,
                 },
                 permissions.clone(),

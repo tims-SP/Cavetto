@@ -43,6 +43,17 @@ pub enum NodeEntry {
     #[cfg(target_os = "linux")]
     ClusterParent { argv: Vec<String>, source: String, worker_listen: bool },
     #[cfg(target_os = "linux")]
+    ClusterSupervisor { argv: Vec<String>, source: String },
+    /// One intermediate primary. Its only launch grant is a terminal
+    /// cluster worker with the exact same source and arguments.
+    #[cfg(target_os = "linux")]
+    ClusterPrimary {
+        argv: Vec<String>,
+        source: String,
+        stdout: Arc<std::fs::File>,
+        channel: std::os::fd::OwnedFd,
+    },
+    #[cfg(target_os = "linux")]
     ClusterChild {
         argv: Vec<String>,
         stdout: Arc<std::fs::File>,
@@ -292,9 +303,9 @@ impl NodeHost {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
-                Some(NodeEntry::IsolatedExec { argv, .. } | NodeEntry::ClusterParent { argv, .. }) => json!([argv.first()]),
+                Some(NodeEntry::IsolatedExec { argv, .. } | NodeEntry::ClusterParent { argv, .. } | NodeEntry::ClusterSupervisor { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
-                Some(NodeEntry::ClusterChild { argv, .. }) => json!(argv),
+                Some(NodeEntry::ClusterChild { argv, .. } | NodeEntry::ClusterPrimary { argv, .. }) => json!(argv),
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::Replaced { argv }) => json!(argv),
                 #[cfg(target_os = "linux")]
@@ -306,17 +317,33 @@ impl NodeHost {
                 if let Some(NodeEntry::ClusterChild { worker, channel, .. }) = &self.config.entry {
                     self.io.cluster_child(channel)?;
                     json!(worker)
+                } else if let Some(NodeEntry::ClusterPrimary { channel, .. }) = &self.config.entry {
+                    self.io.cluster_child(channel)?;
+                    self.io.primary_ref(false);
+                    json!(-1)
                 } else { json!(0) }
             }
             #[cfg(not(target_os = "linux"))]
             "cluster_id" => json!(0),
             #[cfg(target_os = "linux")]
-            "cluster_spawn" => {
-                let Some(NodeEntry::ClusterParent { argv, source, worker_listen }) = &self.config.entry else {
-                    return Err("EACCES: cluster entry not granted".into());
+            "primary_ref" if matches!(self.config.entry,Some(NodeEntry::ClusterPrimary { .. })) => {
+                self.io.primary_ref(a[0]==true);
+                Value::Null
+            }
+            #[cfg(target_os = "linux")]
+            "cluster_spawn" | "entry_ipc_spawn" => {
+                use super::node_io::ClusterRole;
+                let (argv,source,role)=match (op,&self.config.entry) {
+                    ("entry_ipc_spawn",Some(NodeEntry::ClusterSupervisor { argv,source })) =>
+                        (argv,source,ClusterRole::Primary),
+                    ("cluster_spawn",Some(NodeEntry::ClusterPrimary { argv,source,.. })) =>
+                        (argv,source,ClusterRole::NestedWorker),
+                    ("cluster_spawn",Some(NodeEntry::ClusterParent { argv,source,worker_listen })) =>
+                        (argv,source,ClusterRole::Worker { listen:*worker_listen }),
+                    _=>return Err("EACCES: cluster entry not granted".into()),
                 };
                 let listener=self.server.replacement_listener().and_then(|addr|self.server.own_listener(addr));
-                self.io.spawn_cluster(&self.config.bootstrap, source, argv, a, *worker_listen,listener)
+                self.io.spawn_cluster(&self.config.bootstrap, source, argv, a, role,listener)
                     .map_err(|e| match e.kind() {
                         std::io::ErrorKind::WouldBlock => "EAGAIN: process slots exhausted",
                         std::io::ErrorKind::PermissionDenied => "EACCES: cluster entry not granted",

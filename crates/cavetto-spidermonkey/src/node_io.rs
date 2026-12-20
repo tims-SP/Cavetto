@@ -37,7 +37,7 @@ mod process;
 #[cfg(target_os = "linux")]
 mod ipc;
 #[cfg(target_os = "linux")]
-pub(crate) use process::{CommandWait, WorkerEntry};
+pub(crate) use process::{ClusterRole, CommandWait, WorkerEntry};
 pub const PROCESS_CAPABILITY: &str = "process.exec.fixed";
 pub(super) use datagram::scope as udp_scope;
 pub const UDP_CAPABILITY: &str = "network.udp.datagram";

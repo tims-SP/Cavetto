@@ -2,12 +2,12 @@
 //! The application supplies a logical name and an exact argv match, never
 //! an executable path, input stream, working directory or environment.
 use super::{
-    DynamicPermissionEngine, Event, ExecutionContext, Metrics, NodeIo, PROCESS_CAPABILITY,
-    TaskReference,
+    DynamicPermissionEngine, Event, ExecutionContext, Metrics, NodeIo, TaskReference,
+    PROCESS_CAPABILITY,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
-use rustix::process::{Pid, Signal, kill_process_group};
-use serde_json::{Value, json};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rustix::process::{kill_process_group, Pid, Signal};
+use serde_json::{json, Value};
 use std::{
     io,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -70,7 +70,15 @@ impl Running {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ClusterRole {
+    Worker { listen: bool },
+    Primary,
+    NestedWorker,
+}
+
 struct Group {
+    inherited_group: bool,
     child: Child,
     stdout_file: Option<std::fs::File>,
     _directory: tempfile::TempDir,
@@ -79,7 +87,7 @@ impl Group {
     fn stop(&mut self) -> io::Result<()> {
         // id() becomes None after reaping. Never signal a reusable process id.
         if let Some(pid) = self.child.id().and_then(|id| Pid::from_raw(id as i32)) {
-            if kill_process_group(pid, Signal::KILL).is_err() {
+            if self.inherited_group || kill_process_group(pid, Signal::KILL).is_err() {
                 // The process may have exited concurrently. The fallback
                 // targets just the child and kill_on_drop retries on shutdown.
                 return self.child.start_kill();
@@ -117,6 +125,7 @@ async fn run(
     limit: usize,
 ) -> Value {
     let pid = group.child.id();
+    let inherited_group = group.inherited_group;
     let work = async {
         let stdout = group.child.stdout.take();
         let stderr = group.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -160,7 +169,9 @@ async fn run(
                     // The wait future is only polled here. A completed wait
                     // leaves this loop before any later signal can reuse a PID.
                     if let Some(group_id) = pid.and_then(|n| Pid::from_raw(n as i32)) {
-                        if let Err(error) = kill_process_group(group_id, signal) {
+                        let result=if inherited_group { rustix::process::kill_process(group_id,signal) }
+                            else { kill_process_group(group_id, signal) };
+                        if let Err(error) = result {
                             if error != rustix::io::Errno::SRCH { break Err("EIO"); }
                         }
                     }
@@ -316,18 +327,28 @@ impl NodeIo {
         source: &str,
         argv: &[String],
         request: &Value,
-        worker_listen: bool,
+        role: ClusterRole,
         listener: Option<Arc<tokio::net::TcpListener>>,
     ) -> io::Result<Value> {
-        let worker = request[4]
-            .as_u64()
-            .filter(|n| (1..=u32::MAX as u64).contains(n))
-            .ok_or(io::ErrorKind::InvalidInput)?;
+        // A supervisor may launch one primary, and that primary one worker
+        // at a time. No terminal worker receives a further launch grant.
+        if !matches!(role, ClusterRole::Worker { .. }) && !self.children.is_empty() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let worker = match role {
+            ClusterRole::Primary => 0,
+            _ => request[4]
+                .as_u64()
+                .filter(|n| (1..=u32::MAX as u64).contains(n))
+                .ok_or(io::ErrorKind::InvalidInput)?,
+        };
         let (local, peer) = super::ipc::pair()?;
         let id = self.next;
         let (channel, reader) =
             super::ipc::Channel::start(local, id, self.emitter.clone(), &self.runtime)?;
-        if let Some(listener) = listener.filter(|_| worker_listen) {
+        if let Some(listener) =
+            listener.filter(|_| matches!(role, ClusterRole::Worker { listen: true }))
+        {
             channel
                 .send(&json!(["peer"]), Some(&listener))
                 .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
@@ -336,13 +357,7 @@ impl NodeIo {
         // A failed launch can still enqueue EOF. Do not reuse its channel id.
         let pending = self
             .launcher()
-            .start_entry(
-                bootstrap,
-                source,
-                argv,
-                request,
-                Some((worker, peer, worker_listen)),
-            )
+            .start_entry(bootstrap, source, argv, request, Some((worker, peer, role)))
             .inspect_err(|_| self.next += 1)?;
         self.channels.insert(id, channel);
         self.dispatch(pending, false, Some(reader))
@@ -360,6 +375,16 @@ impl NodeIo {
             self.channels.insert(0, channel);
         }
         Ok(())
+    }
+
+    pub(crate) fn primary_ref(&mut self, active: bool) {
+        if let Some(reference) = self
+            .channels
+            .get_mut(&0)
+            .and_then(|channel| channel.reference.as_mut())
+        {
+            reference.set(active);
+        }
     }
 
     pub(crate) fn cluster_op(
@@ -459,7 +484,7 @@ impl Launcher {
         source: &str,
         argv: &[String],
         request: &Value,
-        ipc: Option<(u64, std::os::fd::OwnedFd, bool)>,
+        ipc: Option<(u64, std::os::fd::OwnedFd, ClusterRole)>,
     ) -> io::Result<Pending> {
         if argv.is_empty()
             || json!(argv) != request[0]
@@ -498,7 +523,7 @@ impl Launcher {
         entry: Option<(&str, &str, &[String], &Value)>,
         timeout: u64,
         limit: usize,
-        ipc: Option<(u64, std::os::fd::OwnedFd, bool)>,
+        ipc: Option<(u64, std::os::fd::OwnedFd, ClusterRole)>,
     ) -> io::Result<Pending> {
         let permit = self
             .slots
@@ -506,10 +531,16 @@ impl Launcher {
             .try_acquire_owned()
             .map_err(|_| io::ErrorKind::WouldBlock)?;
         let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
-        let directory = tempfile::Builder::new()
-            .prefix("cavetto-command-")
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()?;
+        let inherited_group = matches!(ipc, Some((_, _, ClusterRole::NestedWorker)));
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("cavetto-command-").permissions(std::fs::Permissions::from_mode(0o700));
+        // The supervisor owns the primary's private cwd and recursively
+        // removes it even if the entire group is killed before destructors run.
+        let directory = if inherited_group {
+            builder.tempdir_in(std::env::current_dir()?)?
+        } else {
+            builder.tempdir()?
+        };
         command.env_clear();
         let stdout_file = if let Some((bootstrap, source, argv, env)) = entry {
             // This is application data. Do not install it in the native process
@@ -532,8 +563,13 @@ impl Launcher {
             command.stdout(Stdio::piped());
             None
         };
-        if let Some((worker, fd, worker_listen)) = ipc {
-            if worker_listen {
+        // Keep a nested worker in the primary's group so revoking the
+        // outer grant or hitting its timeout stops both processes.
+        if !inherited_group {
+            command.process_group(0);
+        }
+        if let Some((worker, fd, role)) = ipc {
+            if matches!(role, ClusterRole::Worker { listen: true }) {
                 // Only an explicit operator grant enables a loopback ephemeral
                 // listener. Guest environment variables stay in environment.json.
                 command.env("BENCH_OFFICIAL_LISTEN", "1");
@@ -558,7 +594,6 @@ impl Launcher {
         let _entered = self.runtime.enter();
         let child = command
             .current_dir(directory.path())
-            .process_group(0)
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn();
@@ -578,6 +613,7 @@ impl Launcher {
             reference: TaskReference::new(&self.metrics),
         };
         let group = Group {
+            inherited_group,
             child,
             stdout_file,
             _directory: directory,

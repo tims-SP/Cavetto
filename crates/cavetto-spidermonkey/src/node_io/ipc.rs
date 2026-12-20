@@ -1,10 +1,10 @@
 //! Linux-only seqpacket IPC for node_io.
 use super::{Emitter, Event};
 use nix::{
+    sys::socket::{shutdown, Shutdown},
     sys::socket::{AddressFamily, SockFlag, SockType},
-    sys::socket::{Shutdown, shutdown},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     io,
     os::fd::{AsRawFd, OwnedFd},
@@ -28,8 +28,8 @@ pub(super) fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 use rustix::net::{
-    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
-    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+    recvmsg, sendmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
+    SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
 };
 use std::{mem::MaybeUninit, os::fd::AsFd};
 use tokio::net::TcpListener;
@@ -94,7 +94,7 @@ fn receive_frame(fd: &OwnedFd, buf: &mut [u8]) -> io::Result<(usize, Option<Arc<
 pub(super) struct Channel {
     pub(super) listener: Option<Arc<TcpListener>>,
     fd: Arc<AsyncFd<OwnedFd>>,
-    _reference: Option<super::TaskReference>,
+    pub(super) reference: Option<super::TaskReference>,
 }
 
 impl Channel {
@@ -112,7 +112,7 @@ impl Channel {
         let channel = Self {
             fd: Arc::clone(&fd),
             listener: None,
-            _reference: (id == 0).then(|| super::TaskReference::new(&emitter.metrics)),
+            reference: (id == 0).then(|| super::TaskReference::new(&emitter.metrics)),
         };
         let handle = runtime.spawn(async move {
             let mut buf = vec![0u8; MAX_BUFFER];
@@ -201,12 +201,10 @@ mod tests {
         let (sender, _reader) = Channel::start(a, 1, emitter.clone(), &runtime).unwrap();
         let (_receiver, reader) = Channel::start(b, 0, emitter, &runtime).unwrap();
         let limit = json!(["x".repeat(MAX_PACKET - 4)]);
-        assert!(
-            sender
-                .send(&json!(["x".repeat(MAX_PACKET - 3)]), None)
-                .unwrap_err()
-                .starts_with("EMSGSIZE")
-        );
+        assert!(sender
+            .send(&json!(["x".repeat(MAX_PACKET - 3)]), None)
+            .unwrap_err()
+            .starts_with("EMSGSIZE"));
         sender.send(&limit, None).unwrap();
         sender.send(&json!(["message", 42]), None).unwrap();
         drop(sender);
