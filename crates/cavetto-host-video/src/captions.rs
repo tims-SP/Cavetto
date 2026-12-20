@@ -326,6 +326,65 @@ mod tests {
     }
 
     #[test]
+    fn random_seeks_match_a_linear_scan_across_overlaps_and_gaps() {
+        fn timestamp(ms: i64) -> String {
+            let (hour, minute, second) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+            format!("{hour:02}:{minute:02}:{second:02},{:03}", ms % 1000)
+        }
+
+        // The permutation covers the final 60 start slots twice, in document
+        // order unrelated to time. At most four pairs can be active together.
+        const BASE_MS: i64 = 86_337_000;
+        let mut srt = String::new();
+        let mut cues = Vec::new();
+        for i in 0..120 {
+            let slot = i * 37 % 60;
+            let start = BASE_MS + slot * 1000;
+            let end = start
+                + if slot % 10 < 4 {
+                    4000
+                } else {
+                    1000 - (i % 7) * 31
+                };
+            let text = format!("字幕 {i}");
+            let range = format!("{} --> {}", timestamp(start), timestamp(end));
+            srt.push_str(&format!("{}\n{range}\n{text}\n\n", i + 1));
+            cues.push((start * 1000, end * 1000, text));
+        }
+        let vtt = format!("WEBVTT\n\n{}", srt.replace(',', "."));
+        let vtt = TimedCaptions::parse(&vtt).unwrap();
+        let srt = TimedCaptions::parse(&srt).unwrap();
+        // Stable sorting preserves source order for cues with the same start.
+        cues.sort_by_key(|cue| cue.0);
+        let check = |us| {
+            let active: Vec<_> = cues
+                .iter()
+                .filter(|(start, end, _)| *start <= us && us < *end)
+                .map(|cue| cue.2.as_str())
+                .collect();
+            let expected = (!active.is_empty()).then(|| active.join("\n"));
+            assert_eq!(srt.text_at(us), expected, "SRT at {us} µs");
+            assert_eq!(vtt.text_at(us), expected, "WebVTT at {us} µs");
+        };
+        for &(start, end, _) in &cues {
+            for edge in [start, end] {
+                check(edge - 1);
+                check(edge);
+                check(edge + 1);
+            }
+        }
+        // Exercise non-sequential seeks in both directions with a fixed seed.
+        let mut seed = 5211_u32;
+        for _ in 0..3000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            check((BASE_MS - 1000) * 1000 + i64::from(seed % 64_000_000));
+        }
+        check(86_400_000_000);
+        check(0);
+        check(BASE_MS * 1000);
+    }
+
+    #[test]
     fn invalid_timing_or_text_rejects_the_whole_track_without_echoing_it() {
         for range in [
             "00:00:01,000 --> 00:00:01,000",
