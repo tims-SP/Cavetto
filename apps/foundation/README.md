@@ -55,3 +55,5 @@ python3 tools/e2e/run-linux-shell-apps.py \
 ```
 
 测试在独立的虚拟 X11 桌面与临时用户目录运行，用两个临时发布者创建同名应用。它核对 **Apps → Details** 的完整发布者和包摘要，点击 **Open** 保存笔记，切换版本并确认另一应用看不到笔记。运行中会检查应用锁，退出后再次启动。最后在临时目录损坏一个已确认版本，检查其余应用能继续工作，通过正式 CLI 用原包和公钥修复，再卸载两个应用。只有测试夹具会被注入故障，不会改写安装记录。输出目录保留 `summary.json`、各阶段的原始窗口截图和第二个发布者的构建报告。npm 缓存已备齐时可追加 `--offline`。
+
+若要保留测试应用供本地复验，可加 `--keep-published`。输出目录的 `published/<应用 ID>/` 仅保留两个已签名版本和发布者公钥。签名私钥随临时发布目录清理。已有完整 Node 依赖缓存时可加 `--offline`。参考本轮[签名与桌面操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/summary.json)、[另一发布者的签名记录](../../docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/secondary/summary.json)及[批次与工具摘要](../../docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/inputs.json)。同名应用分别使用不同的 ID 和公钥。此测试使用本机文件传递公开包，远程上传与分发需独立验收。

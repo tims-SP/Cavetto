@@ -1,0 +1,28 @@
+{
+  "desktopBuild": "Linux development ELF, embedded JS, 2026-12-19 23:49 UTC",
+  "platform": "X11 Xvfb, xfwm4",
+  "command": "python3 tools/e2e/run-linux-shell-apps.py --desktop $CAVETTO_DESKTOP --dev-home $CAVETTO_DEV_HOME --sdk $CAVETTO_SDK --out $CAVETTO_REPORT --offline --keep-published",
+  "exit": 0,
+  "driver_sha256_at_launch": {
+    "tools/e2e/run-linux-shell-apps.py": "9b8f635ee8453b138be15641571009004a87e60e879646be6b5cb745b75c47fc",
+    "tools/e2e/shell_x11.py": "0d0ba5ee9ea36d0e56b7f7263278b91d28448293d2f5c8b244e078b08c9034fc",
+    "tools/e2e/manager_x11.py": "c19b5f8840dcf17fbcaec65dbbf5470813c8e4951ae5f5bb576bcf62808e51a8",
+    "tools/e2e/manager_publisher.py": "c9810b5858a97230c7185f878198e97728cd44876d4fa2263e61a97f26bdb0a1",
+    "tools/e2e/project_x11.py": "6167122cc24265eb124973a0b2a0371f64af3ce4fa985437b789749371d6cea9"
+  },
+  "publishers": {
+    "org.example.journal": {
+      "public_key_sha256": "a5fdd7f65394411c93eea416ce6afef9c0b002fec4174b212d683deba4aeaa69",
+      "releases": "secondary/summary.json"
+    },
+    "org.example.notes": {
+      "public_key_sha256": "c21da0477d07758b898adecd3edc5fc49a6f6fe476665a903c06fcbfc663ff09",
+      "releases": "summary.json"
+    }
+  },
+  "observations": [
+    "First low-priority attempt timed out waiting for the window manager before the desktop opened. This report covers a new run and new app signing keys.",
+    "X11 briefly reported missing active windows during child window focus transfer. Input required a matching foreground window before each action.",
+    "Recorded public hashes only. No test keys, installation profile or private runtime credentials are included."
+  ]
+}

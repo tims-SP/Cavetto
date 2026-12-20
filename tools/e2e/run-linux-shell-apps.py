@@ -7,6 +7,7 @@ The sole fault injected is a damaged signed archive, never an edited record.
 """
 import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -166,6 +167,8 @@ def main():
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--offline", action="store_true", help="Use an already populated npm cache")
+    parser.add_argument("--keep-published", action="store_true",
+                        help="Retain just the two signed releases and public key per test publisher")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -186,6 +189,13 @@ def main():
                 project = Publisher(options, Path(publishing), "linux-shell-apps", ["bin/cavetto-dev"],
                                     report=report)
                 project.sign(published, app_id=app, label="Field Journal")
+            if args.keep_published:
+                retained = args.out / "published" / app
+                retained.mkdir(parents=True, mode=0o700)
+                for name in ("Journal 1.cavetto", "Journal 2.cavetto", "publisher.pub"):
+                    shutil.copyfile(published / name, retained / name)
+                    require(sha256(retained / name) == sha256(published / name),
+                            "Retained public artifact changed")
         try:
             with desktop(root, dict(control_env(), OMP_THREAD_LIMIT="1"), size=(1440, 1100)) as env:
                 ShellApps(project, executable, files, env).exercise()
