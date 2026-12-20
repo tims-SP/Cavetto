@@ -2,10 +2,11 @@
 // Independent from the frozen 142-file baseline. Use the upstream files intact.
 import {execFileSync, spawnSync} from "node:child_process";
 import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
-import {dirname, join, resolve} from "node:path";
+import {basename, dirname, join, resolve} from "node:path";
 import {networkInterfaces,tmpdir} from "node:os";
 import {build, type Plugin} from "esbuild";
 import config from "./build.cjs";
+import loaderConfig from "./loader-build.cjs";
 
 const [, , checkout, executable, ...selection] = process.argv;
 if (!checkout || !executable) throw Error("Expected Node checkout and node_async executable");
@@ -447,9 +448,13 @@ try {
       tls.BENCH_TLS_ALIASES = JSON.stringify({localhost:"agent1","example.org":"agent1"});
     }
     // Preserve the upstream source directory inside the virtual namespace.
-    const sourceDir="/official-source/test/parallel";
+    // Entries using CommonJS file metadata need a real module and local
+    // require. Keep the upstream file intact and share the packaged-main
+    // factory compiler and dynamic loader with native applications.
+    const useFactory=!esm && /\bmodule\.filename\b/.test(text);
+    const sourceDir="/official-source/test/"+basename(folder);
     const outfile = join(dir,name);
-    const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
+    const entry = useFactory ? "runCommonJS(h);" : (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const childFixture = test==="url-parse-deprecation" ? "/test/fixtures/node_modules/url-deprecations.js" : undefined;
     // The fixed entry grant runs the same bundle in a separate process.
     // Do not forward the parent selector in the child's environment.
@@ -502,9 +507,33 @@ try {
           globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
       entries[filename]=child;
     }
+    let factory="";
+    if(useFactory){
+      const shared:Plugin={name:"share-common",setup(b){
+        b.onResolve({filter:/^\.\/official-common[.]cjs$/},()=>({path:"common",namespace:"shared-common"}));
+        b.onLoad({filter:/.*/,namespace:"shared-common"},()=>({contents:"module.exports=officialHarness;",loader:"js"}));
+      }};
+      const plugins=[shared,harness];
+      if(/\bimport\s*\(/.test(text)){
+        const loader=await loaderConfig.loaderBuild([],checkout);
+        Object.assign(entries,loader.workers);
+        plugins.push(loader.factoryPlugin(source));
+      }
+      const code=await config.entryFactory(source,".cjs",{plugins});
+      factory=`function runCommonJS(officialHarness){
+        const api=process.getBuiltinModule("module");
+        const filename=${JSON.stringify(filename)};
+        const mod=new api.Module(filename);
+        mod.filename=filename;
+        (function(exports,require,module,__filename,__dirname){${code}\n})
+          .call(mod.exports,mod.exports,api.createRequire(filename),mod,filename,${JSON.stringify(sourceDir)});
+        mod.loaded=true;
+      }`;
+    }
     const banner=Object.keys(entries).length?{js:"// cavetto-workers "+JSON.stringify(entries)
       .replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")}:undefined;
-    const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
+    const header=factory?{js:(banner?.js??"")+"\n"+factory}:banner;
+    const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(header?{banner:header}:{}),
       plugins:[harness,config.app]};
     const sourceMaps = !esm && (cjsFixtures.size>0 || (text.includes("__filename") && text.includes(".stack")) || text.includes(".assert.ok("));
     if (esm) {
