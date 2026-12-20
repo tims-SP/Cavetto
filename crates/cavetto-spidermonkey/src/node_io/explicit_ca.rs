@@ -176,6 +176,7 @@ fn connector(
     pem: &str,
     direct: bool,
     alias: Option<Alias>,
+    protocols: Vec<Vec<u8>>,
 ) -> Result<tokio_rustls::TlsConnector, String> {
     let mut roots = RootCertStore::empty();
     let mut pinned = None;
@@ -191,7 +192,7 @@ fn connector(
     let verifier = WebPkiServerVerifier::builder_with_provider(roots.clone(), provider.clone())
         .build()
         .map_err(|e| e.to_string())?;
-    let cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
+    let mut cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .dangerous()
@@ -203,6 +204,7 @@ fn connector(
             verifier,
         }))
         .with_no_client_auth();
+    cfg.alpn_protocols = protocols;
     Ok(tokio_rustls::TlsConnector::from(Arc::new(cfg)))
 }
 
@@ -212,13 +214,14 @@ pub(super) async fn connect(
     pem: &str,
     direct: bool,
     alias: Option<Alias>,
+    protocols: Vec<Vec<u8>>,
 ) -> Result<Stream, String> {
     let aliased = alias.is_some();
     let server = ServerName::try_from(name.to_owned()).map_err(|e| e.to_string())?;
     let tcp: Box<dyn Incoming> = Box::new(tcp);
     let stream = tokio::time::timeout(
         Duration::from_secs(5),
-        connector(pem, direct, alias)?.connect(server, tcp),
+        connector(pem, direct, alias, protocols)?.connect(server, tcp),
     )
     .await
     .map_err(|_| "TLS timeout")?
@@ -249,7 +252,7 @@ mod tests {
             &name,
             UnixTime::now()
         ));
-        assert!(connector(&pair.cert.pem().repeat(2), true, None).is_err());
+        assert!(connector(&pair.cert.pem().repeat(2), true, None, Vec::new()).is_err());
     }
 
     #[test]
@@ -261,6 +264,6 @@ mod tests {
             .unwrap();
         let host = ServerName::try_from("wrong.example").unwrap();
         assert!(!legacy_name_matches(&cert, &host));
-        assert!(connector("", false, None).is_err());
+        assert!(connector("", false, None, Vec::new()).is_err());
     }
 }

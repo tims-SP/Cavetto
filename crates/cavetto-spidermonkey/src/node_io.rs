@@ -442,6 +442,10 @@ pub(super) fn describe_tls(info: &mut Value, state: &rustls::CommonState) {
         Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
         _ => "unknown",
     });
+    info["alpnProtocol"] = match state.alpn_protocol() {
+        Some(bytes) => json!(bytes.iter().map(|byte| char::from(byte & 0x7f)).collect::<String>()),
+        None => Value::Bool(false),
+    };
     info["resumed"] = json!(state.handshake_kind() == Some(rustls::HandshakeKind::Resumed));
     if let Some(suite) = state.negotiated_cipher_suite() {
         info["cipher"] = json!(suite.suite().as_str());
@@ -612,6 +616,7 @@ async fn cancelled(rx: &mut watch::Receiver<bool>) {
 }
 struct TlsTarget {
     name: String,
+    protocols: Vec<Vec<u8>>,
     #[cfg(target_os = "linux")]
     explicit_ca: Option<(Arc<str>, bool, Option<explicit_ca::Alias>)>,
 }
@@ -663,10 +668,18 @@ async fn run_socket(
         };
         let stream = match tls {
             #[cfg(target_os = "linux")]
-            Some(TlsTarget { name, explicit_ca: Some((ca, direct, alias)) }) => {
-                explicit_ca::connect(transport, &name, &ca, direct, alias).await?
+            Some(TlsTarget { name, protocols, explicit_ca: Some((ca, direct, alias)) }) => {
+                explicit_ca::connect(transport, &name, &ca, direct, alias, protocols).await?
             }
-            Some(target) => handshake(transport, tls_config.clone(), target.name).await?,
+            Some(target) => {
+                let mut cfg = tls_config.clone();
+                if !target.protocols.is_empty() {
+                    if let Some(cfg) = &mut cfg {
+                        Arc::make_mut(cfg).alpn_protocols = target.protocols;
+                    }
+                }
+                handshake(transport, cfg, target.name).await?
+            }
             None => transport,
         };
         if let Some(options) = ws {
@@ -969,6 +982,7 @@ impl NodeIo {
         proxy: Option<&Value>,
         prebound: Option<socket2::Socket>,
         server: &super::node_server::NodeServer,
+        protocols: Vec<Vec<u8>>,
     ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: event queue exhausted".into());
@@ -1007,6 +1021,7 @@ impl NodeIo {
             }
         }
         let tls = tls.map(|name| TlsTarget {
+            protocols: if http2 { Vec::new() } else { protocols },
             #[cfg(target_os = "linux")]
             // On Linux the supplied host trust bundle also applies when the
             // caller uses the default CA option. rustls validates DNS and IP
@@ -1108,7 +1123,7 @@ impl NodeIo {
                     .await.map_err(|_|"Unix socket timeout")?.map_err(|e|e.to_string())?;
                 drop(pin);
                 let stream=if let Some(name)=tls {
-                    explicit_ca::connect(socket,&name,&roots,direct,None).await?
+                    explicit_ca::connect(socket,&name,&roots,direct,None,Vec::new()).await?
                 }else{
                     resource.emitter.send(Event::Connected(id, Value::Null, None));
                     Stream::Accepted(Box::new(socket))

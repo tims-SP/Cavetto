@@ -1023,7 +1023,7 @@ impl NodeServer {
     }
 
     fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
-        Ok(self.accept_tls_with(tls, raw, h2)?.0)
+        Ok(self.accept_tls_with(tls, raw, h2, Vec::new())?.0)
     }
 
     /// Build the TLS acceptor and, for a raw TCP listener, the dynamic SNI
@@ -1035,6 +1035,7 @@ impl NodeServer {
         tls: bool,
         raw: bool,
         h2: bool,
+        protocols: Vec<Vec<u8>>,
     ) -> Result<(Option<TlsAcceptor>, Option<Arc<contexts::Resolver>>), String> {
         if !tls {
             return Ok((None, None));
@@ -1065,6 +1066,8 @@ impl NodeServer {
             cfg.alpn_protocols = vec![b"h2".to_vec()];
         } else if !raw {
             cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        } else {
+            cfg.alpn_protocols = protocols;
         }
         let resolver = if raw {
             let fallback = cfg.cert_resolver.clone();
@@ -1108,6 +1111,7 @@ impl NodeServer {
         timeouts: [u64; 2],
         validation: u64,
         reservation: Option<u64>,
+        protocols: Vec<Vec<u8>>,
     ) -> Result<Value, String> {
         let header_deadline = timeouts.into_iter().filter(|v| *v != 0)
             .map(Duration::from_millis).fold(IO_TIMEOUT, Duration::min);
@@ -1156,7 +1160,7 @@ impl NodeServer {
         if self.listeners.len() >= self.listener_limit {
             return Err("EMFILE: listener budget".into());
         }
-        let (tls, resolver) = self.accept_tls_with(tls, raw.is_some(), h2)?;
+        let (tls, resolver) = self.accept_tls_with(tls, raw.is_some(), h2, protocols)?;
         let kind = if raw.is_some() { "tcp.listener" } else { "http.listener" };
         let grant = self.tcp_grant(scope, validation, kind)?;
         // std::net::TcpListener uses a platform default backlog (128 on this

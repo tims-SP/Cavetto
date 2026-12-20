@@ -6,6 +6,7 @@ use super::node_tasks::NodeTasks;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use serde_json::{json, Value};
 mod typescript;
+mod alpn;
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
@@ -601,6 +602,7 @@ impl NodeHost {
                 [a[5].as_u64().unwrap_or(0), a[6].as_u64().unwrap_or(0)],
                 a[7].as_u64().unwrap_or(0),
                 a[8].as_u64(),
+                alpn::decode(&a[9])?,
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -674,7 +676,8 @@ impl NodeHost {
                     a.get(8).filter(|v| !v.is_null()).cloned(),
                     a.get(9).filter(|v| !v.is_null()),
                     a[10].as_u64().map(|key| self.server.take_tcp(key).map(|b| b.socket)).transpose()?,
-                    &self.server
+                    &self.server,
+                    alpn::decode(&a[11])?,
                 )?)
             }
             "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),
