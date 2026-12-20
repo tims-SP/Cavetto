@@ -66,3 +66,7 @@ export function installMainEntries(): void {
 export function mainEntry(filename: string) {
   return entries.get(filename);
 }
+
+export function mainURLs(){
+  return Array.from(entries.keys(),path=>require("./url-helpers.ts").pathToFileURL(path).href as string);
+}

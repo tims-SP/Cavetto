@@ -78,12 +78,22 @@ if (targetArg === "node-smoke") workerEntries.push("./tests/node/calculator.ts")
 if (workerEntries.length && (webNode || !compat || (nodeTargets?.size ?? selected.length) !== 1)) {
   throw new Error("Workers require exactly one native Node application");
 }
-const workers = Object.create(null);
+const loaderFlags=args.filter(arg=>arg==="--node-loader"||arg.startsWith("--node-loader="));
+if(loaderFlags.some(arg=>!arg.startsWith("--node-loader=./"))) {
+  throw new Error("Expected --node-loader=./path flag");
+}
+if(loaderFlags.length && (webNode || !compat || (nodeTargets?.size ?? selected.length)!==1)){
+  throw new Error("Loader hooks require exactly one native Node application");
+}
+const loader=loaderFlags.length
+  ? await (await import("./node-compat/loader-build.cjs")).default.loaderBuild(loaderFlags.map(arg=>arg.slice(14)))
+  : null;
+const workers = Object.assign(Object.create(null),loader?.workers);
 for (const entry of workerEntries) {
   if (!entry.startsWith("./") || Object.hasOwn(workers, entry)) throw new Error("Expected a unique ./worker path");
   workers[entry] = await compat.workerSource(entry);
 }
-const workerBanner = workerEntries.length ? {js: "// cavetto-workers " + JSON.stringify(workers)
+const workerBanner = Object.keys(workers).length ? {js: "// cavetto-workers " + JSON.stringify(workers)
   .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")} : {};
 const mainFlags = args.filter(arg => arg === "--node-main" || arg.startsWith("--node-main="));
 if (mainFlags.some(arg => !arg.startsWith("--node-main=./"))) {
@@ -109,7 +119,7 @@ for(const [name,entry,plugins] of selected){
      "process.env.NODE_ENV":JSON.stringify(isRelease ? "production" : "development"),
    },
    conditions:isRelease ? ["browser","module","default"] : ["development","browser","module","default"],
-   plugins: enableNode ? [...plugins, webNode ? compat.webApp : compat.app] : plugins,logLevel:"info"});
+   plugins: enableNode ? [...plugins, ...(loader?[loader.plugin]:[]), webNode ? compat.webApp : compat.app] : plugins,logLevel:"info"});
  const bundleBytes = await fs.readFile(outFile);
  const bundleText = bundleBytes.toString("utf8");
  const artifactDigest = createHash("sha256").update(bundleBytes).digest("hex");

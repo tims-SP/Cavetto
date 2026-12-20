@@ -185,6 +185,9 @@ const appRequire=modules.module.createRequire(filename);
 Object.defineProperty(globalThis, "require", {value:appRequire});
 if (!__CAVETTO_WEB__) {
   require("./module-main.ts").installMainEntries();
+  const loader=require("./module-register.ts");
+  modules.module.register=loader.register;
+  Object.defineProperty(globalThis,"__cavettoImport",{value:loader.importModule});
   require("./process-capabilities.ts").installCapabilities(process,process.arch,Object.keys(modules));
   require("./process-finalization.ts").installFinalization(process);
   const main=new modules.module.Module(".");

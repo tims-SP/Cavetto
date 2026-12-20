@@ -28,7 +28,7 @@ const host = globalThis as typeof globalThis & {
 };
 const input = host.__cavettoThreadInput;
 export const isMainThread = false;
-export const isInternalThread = false;
+export const isInternalThread = input.filename==="cavetto:module-hooks";
 export const threadName = input.name ?? "WorkerThread";
 export const threadId = input.id;
 export const resourceLimits: {stackSizeMb?: number} = input.resourceLimits ? {...input.resourceLimits} : {};
