@@ -42,6 +42,24 @@ The Linux desktop uses `$XDG_DATA_HOME/cavetto/apps/foundation` for Cavetto Home
 4. In **Video**, search the playlist by filename. **Select video** changes the current item. On Linux, install `mpv` on the desktop user’s `PATH`. **Play** opens the selected file in a separate player window. Choose a UTF-8 SRT or WebVTT file in Home and press **Load subtitles**. **Clear subtitles** removes the saved caption copy and preserves the source file. Switching away closes the player. Reopening restores the last saved position without autoplay.
 5. Confirm removal for the displayed entry. Changing the candidate cancels the prompt. Removing a book clears its bookmarks and reading position. Saved excerpts, originals and previously exported files remain available.
 
+## Timed text on embedded video
+
+The [shared subtitle parser](../../../crates/cavetto-host-video/src/captions.rs) accepts UTF-8 SRT and WebVTT up to 512 KiB. A leading byte-order mark, CRLF, multiple lines and out-of-order cues are supported. Choose up to 4,096 cues in the first 24 hours of playback. Each cue needs nonempty text, no more than 16 lines and at most 4,096 UTF-8 bytes of visible text. Invalid times, reversed or empty intervals, missing text, malformed encoding or more than eight simultaneous cues reject the selection. A failed selection must preserve the current track.
+
+The host stores validated source text privately. Only the result of `TimedCaptions::text_at` belongs on the video surface. Query it with the current media position in microseconds after playback, seeking or pausing. The start is inclusive, the end is exclusive. Empty intervals between captions clear the overlay. When cues overlap, display their lines in start-time order, breaking ties by file order. Render them as plain text, including in a browser. Ignore positioning, style and comment blocks. Do not interpret markup, load links or submit subtitle text to a remote service.
+
+The parser has no decoder or window dependency. The same contract applies to Linux, Windows, macOS, Android, iOS and Web. Parser tests exercised Linux x86-64 and WASI under Node. Windows cross-compiled metadata and the WebAssembly library build only check compilation. Playback surfaces, clock synchronization, text layout and font coverage require separate checks on each target. Standalone player evidence does not verify embedded rendering.
+
+Run the format checks independently of the playback backend from the repository root.
+
+```sh
+checks=$(mktemp -d)
+rustc --edition 2021 --test crates/cavetto-host-video/src/captions.rs -o "$checks/captions"
+"$checks/captions"
+```
+
+For playback acceptance, load a track with overlapping Chinese and English cues. Pause at a boundary, seek backward into an overlap, seek past the final cue, switch videos and clear the track. Check the painted lines against the actual media position and confirm that old text disappears. Repeat with an invalid replacement and confirm that the previous track is still selectable.
+
 ## Behavior and limits
 
 - **Capability reuse.** Image processing uses `cavetto-host-images`, book parsing `cavetto-host-books`, video validation/captions `cavetto-host-video`, layout persistence `cavetto-host-home`, feed parsing/caching `cavetto-host-feeds` and local/DAV storage `cavetto-host-files`. The Host reuses these L2 providers rather than duplicating desktop state.
