@@ -36,6 +36,7 @@ node tools/node-compat/format-interop.mts "$exe" /workspace/node-official > form
 node tools/node-compat/really-exit-interop.mts "$exe" /workspace/node-official > really-exit-interop.json
 node tools/node-compat/strip-types-interop.mts "$exe" > strip-types-interop.json
 node tools/node-compat/run-main-interop.mts "$exe" > run-main-interop.json
+node tools/node-compat/main-build-interop.mts > main-build-interop.json
 node tools/node-compat/main-script-interop.mts "$exe" > main-script-interop.json
 node tools/node-compat/compile-cache-interop.mts "$exe" > compile-cache-interop.json
 node tools/node-compat/worker-limits-interop.mts "$exe" /workspace/node-official > worker-limits-interop.json
@@ -53,6 +54,8 @@ node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
 node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > http-proxy-interop.json
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extra.jsonl
 ```
+
+For one native Node target, add `--node-main=./entry.cjs` or `--node-main=./entry.mjs` to the existing `--node-compat` build. Repeat the flag for multiple entries. The build resolves each path relative to its working directory. At startup the application sees the same relative path in its own filesystem. A package manifest can point to that entry. The script runs only when loaded. The ESM bundle currently excludes top-level await.
 
 The module probe compares 22 package and file inputs, search paths, map settings, inline map lookup and mapped stack positions against Node 24 with source maps on and off. The native host can opt in through the application’s own `NODE_OPTIONS=--enable-source-maps`. Only the entry bundle is registered. Its map can be inline or in the application's private files. The standalone `find-package-json` upstream probe passes its first URL checks and fails when it dynamically requires a nested fixture. Subsequent CLI loader cases remain unverified.
 
