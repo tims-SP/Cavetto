@@ -169,6 +169,12 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     globalThis.Buffer=require('buffer').Buffer;
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
+    function setTraceSigInt(enable) {
+      throw Object.assign(new TypeError("Calling util.setTraceSigInt is not supported in workers"),
+        {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
+    }
+    Object.defineProperty(setTraceSigInt,"name",{value:"setTraceSigInt",configurable:true});
+    util.setTraceSigInt=setTraceSigInt;
     require('worker_threads');
     require('./worker-sqlite-provider.ts');
     process.getBuiltinModule=id=>{

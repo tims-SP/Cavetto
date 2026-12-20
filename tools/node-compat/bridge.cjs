@@ -45,6 +45,7 @@ function pump(){
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){fire(id);continue}
+ if(kind==='sigint'){process.emit('SIGINT','SIGINT',2);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
  if(kind==='tls_trace'){process.stderr.write(value);continue}
  if(kind==='tls_raw'){

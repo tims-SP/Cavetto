@@ -126,6 +126,7 @@ if (!__CAVETTO_WEB__) {
   for(const group of Object.values(os))if(typeof group==="object")Object.freeze(group);
   optional.os.constants = Object.freeze(os);
   require("./system.cjs")(optional.os,globalThis.process);
+  if (typeof process.getuid === "function") require("./process-trace-sigint.ts").installTrace(util,process);
   globalThis.process.kill = require("./process-signals.ts").kill;
   const constants = Object.assign({}, fs.constants, os.errno, os.signals, os.dlopen, os.priority, extra);
   Object.assign(modules, {
