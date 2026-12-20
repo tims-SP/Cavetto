@@ -247,7 +247,13 @@ class Server extends TcpServer{
   socket.server=this;
   socket.servername=servername??false;
   socket._scope=this._scope;
-  this._hello.set(token,socket);
+  // Writable already serializes _write and _final while a socket is
+  // resolving. Keep the same backpressure until _accept installs the id.
+  const {promise,resolve,reject}=Promise.withResolvers();
+  socket._resolving=promise;
+  // A rejected handshake may have no writes waiting for it.
+  promise.catch(()=>{});
+  this._hello.set(token,{socket,resolve,reject});
   const hello={identity:null};
   activeHellos.set(socket,hello);
   try{
@@ -266,13 +272,18 @@ class Server extends TcpServer{
   for(const token of this._hello.keys())this._tlsHelloFailed(token);
   super._closed();
  }
- _takeHello(token){
-  const socket=this._hello.get(token);
+ _takeHello(token,failed=false){
+  const pending=this._hello.get(token);
+  if(!pending)return;
   this._hello.delete(token);
-  return socket;
+  pending.socket._resolving=null;
+  if(failed || pending.socket.destroyed){
+   pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
+  }else pending.resolve();
+  return pending.socket;
  }
  _tlsHelloFailed(token){
-  this._takeHello(token)?.destroy();
+  this._takeHello(token,true)?.destroy();
  }
  addContext(servername,context){
   return tlsSni.addContext(this,servername,context);
