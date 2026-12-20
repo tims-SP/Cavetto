@@ -17,6 +17,7 @@ function unescapeBuffer(value,spaces=false){
 }
 function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return unescapeBuffer(value,spaces).toString()}}
 function escape(value){
+ if(typeof value==='symbol')throw new TypeError('Cannot convert a Symbol value to a string');
  const input=typeof value==='object'&&value!==null?String(value):''+value;
  // Node combines a surrogate and the following UTF-16 code unit even for
  // malformed pairs. A trailing surrogate is an ERR_INVALID_URI.
@@ -26,19 +27,106 @@ function escape(value){
  });
  return encodeURIComponent(text);
 }
-function parse(input,sep='&',eq='=',options={}){
- const out=Object.create(null);if(typeof input!=='string'||!input)return out;
- sep=sep||'&';eq=eq||'=';const decode=options.decodeURIComponent||unescape,limit=typeof options.maxKeys==='number'?options.maxKeys:1000;
- let start=0,n=0;while(start<=input.length&&(!(limit>0)||n++<limit)){
-  let end=input.indexOf(sep,start);if(end<0)end=input.length;
-  const part=input.slice(start,end);start=end+sep.length;if(!part)continue;
-  const at=part.indexOf(eq),k=decode((at<0?part:part.slice(0,at)).replace(/\+/g,' ')),v=decode((at<0?'':part.slice(at+eq.length)).replace(/\+/g,' '));
-  if(Object.hasOwn(out,k))out[k]=[].concat(out[k],v);else out[k]=v;
- }return out
+function getCodec(options, name) {
+  if (options == null || typeof options !== 'object') return undefined;
+  const fn = options[name];
+  return typeof fn === 'function' ? fn : undefined;
 }
-function stringify(o,sep='&',eq='=',options={}){
- if(!o||typeof o!=='object')return '';const encode=options.encodeURIComponent||escape;
- const scalar=v=>typeof v==='string'||typeof v==='boolean'||typeof v==='bigint'||typeof v==='number'&&Number.isFinite(v)?String(v):'';
- const result=[];for(const k of Object.keys(o))for(const v of [].concat(o[k]))result.push(encode(k)+eq+encode(scalar(v)));return result.join(sep||'&')
+
+function parse(input, sep, eq, options) {
+  const out = Object.create(null);
+  if (typeof input !== 'string' || input.length === 0) return out;
+  sep = String(sep || '&') || '&';
+  eq = String(eq || '=') || '=';
+
+  const decode = getCodec(options, 'decodeURIComponent');
+  const custom = decode !== undefined && decode !== unescape;
+  // Preserve empty fields without invoking user code. Custom decoders get
+  // encoded spaces, and failures fall back independently for each field.
+  const decodeField = src => {
+    if (!src) return '';
+    const prepared = src.replace(/\+/g, custom ? '%20' : ' ');
+    if (custom) {
+      try { return decode(prepared); } catch {}
+    }
+    return unescape(prepared);
+  };
+
+  const maxKeys = options != null && typeof options === 'object' && typeof options.maxKeys === 'number'
+    ? options.maxKeys
+    : 1000;
+  const hasLimit = maxKeys > 0 && Number.isInteger(maxKeys);
+  let count = 0;
+
+  let start = 0;
+  const len = input.length;
+  while (start <= len) {
+    if (hasLimit && count >= maxKeys) break;
+    let end = input.indexOf(sep, start);
+    if (end < 0) end = len;
+    const part = input.slice(start, end);
+    const next = end + sep.length;
+    start = next;
+    count++;
+    if (part.length === 0) continue;
+
+    const at = part.indexOf(eq);
+    let rawKey, rawValue;
+    if (at < 0) {
+      rawKey = part;
+      rawValue = '';
+    } else {
+      rawKey = part.slice(0, at);
+      rawValue = part.slice(at + eq.length);
+    }
+
+    const key = decodeField(rawKey);
+    const value = decodeField(rawValue);
+
+    const existing = out[key];
+    if (existing === undefined) {
+      out[key] = value;
+    } else if (Array.isArray(existing)) {
+      existing.push(value);
+    } else {
+      out[key] = [existing, value];
+    }
+  }
+  return out;
 }
-module.exports={escape,unescape,unescapeBuffer,parse,decode:parse,stringify,encode:stringify};
+
+function stringifyValue(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+function stringify(obj, sep, eq, options) {
+  sep = sep || '&';
+  eq = eq || '=';
+  if (obj == null || typeof obj !== 'object') return '';
+  const encode = getCodec(options, 'encodeURIComponent') || escape;
+  const encodeField = v => {
+    const res = encode(v);
+    return typeof res === 'string' ? res : '' + res;
+  };
+  const parts = [];
+  const keys = Object.keys(obj);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = obj[key];
+    const prefix = encodeField(key) + eq;
+    if (Array.isArray(value)) {
+      for (let j = 0; j < value.length; j++) {
+        parts.push(prefix + encodeField(stringifyValue(value[j])));
+      }
+    } else {
+      parts.push(prefix + encodeField(stringifyValue(value)));
+    }
+  }
+  return parts.join(sep);
+}
+
+const exportsObj = { escape, unescape, unescapeBuffer, parse, decode: parse, stringify, encode: stringify };
+module.exports = exportsObj;
