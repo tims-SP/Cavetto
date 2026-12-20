@@ -788,6 +788,30 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: pkg/loose\.js"):
                 docs_catalog.validate_architecture_policy(root, catalog)
 
+    def test_web_publication_validates_each_generation_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = self._copy_arch_fixture(root)
+            for index, directory in enumerate(("pkg", ".cavetto/web-build-123abc/pkg",
+                                               ".cavetto/web-build-123abc/retired",
+                                               ".cavetto/web-binding-previous")):
+                output = root / directory
+                snippet = output / "snippets" / f"generation-{index}.js"
+                snippet.parent.mkdir(parents=True, exist_ok=True)
+                snippet.write_text("export {};")
+                (output / "cavetto_rune_web_host.d.ts").touch()
+                (output / "cavetto_rune_web_host.js").write_text(f"import './snippets/{snippet.name}';")
+            docs_catalog.validate_architecture_policy(root, catalog)
+            for stray in ("web-build-123abc/pkg/snippets/generation-0.js",
+                          "web-build-123abc/pkg/extra.js", "web-binding-previous/extra.js",
+                          "web-build-123abc/unrelated/cavetto_rune_web_host.js"):
+                file = root / ".cavetto" / stray
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("export {};")
+                with self.assertRaisesRegex(ValueError, "unscanned JS/TS source file: .cavetto/"):
+                    docs_catalog.validate_architecture_policy(root, catalog)
+                file.unlink()
+
     def test_unreachable_wasm_bindgen_module_requires_a_pinned_imported_sibling(self):
         import hashlib
         from unittest.mock import patch

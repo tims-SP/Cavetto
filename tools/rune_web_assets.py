@@ -9,11 +9,25 @@ import sys
 from pathlib import Path
 
 HOST = "cavetto_rune_web_host"
+BUILD_DIR = re.compile(r"web-build-[a-zA-Z0-9]{6}")
 BENCH = "cavetto_bench_web"
 FONTS = ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt")
 VIDEO = ("cavetto_video.wasm", "cavetto_video.LICENSE.txt", "cavetto_video.RELINK.txt")
 # wasm-bindgen emits ES imports with the source path in a quoted literal.
 IMPORT = re.compile(r"""\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']""")
+
+
+def binding_directory(relative: Path) -> Path | None:
+    """Return the live or in-flight output root for a repository-relative path."""
+    parts = relative.parts
+    if parts and parts[0] == "pkg":
+        return Path("pkg")
+    if len(parts) >= 3 and parts[0] == ".cavetto":
+        if parts[1] == "web-binding-previous":
+            return Path(*parts[:2])
+        if BUILD_DIR.fullmatch(parts[1]) and parts[2] in ("pkg", "retired"):
+            return Path(*parts[:3])
+    return None
 
 
 def _asset(root: Path, rel: Path) -> Path:
@@ -174,7 +188,7 @@ def publish_binding(root: Path, staging: Path, revision: str) -> None:
     """Publish exactly one validated generation under the developer launcher lock."""
     recover_binding(root)
     state, live = root / ".cavetto", root / "pkg"
-    if (staging.parent != state or not re.fullmatch(r"web-build-[a-zA-Z0-9]{6}", staging.name)
+    if (staging.parent != state or not BUILD_DIR.fullmatch(staging.name)
             or staging.is_symlink() or not staging.is_dir()):
         raise ValueError("Expected a private Web build staging directory")
     candidate = staging / "pkg"
