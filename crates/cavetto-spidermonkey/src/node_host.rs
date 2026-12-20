@@ -5,6 +5,7 @@ use super::node_server::NodeServer;
 use super::node_tasks::NodeTasks;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use serde_json::{json, Value};
+mod typescript;
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
@@ -231,6 +232,7 @@ impl NodeHost {
         let id = a[0].as_u64().unwrap_or(0);
         Ok(match op {
             "env" => json!(self.config.env),
+            "strip_types" => typescript::strip(a)?,
             "entry_name" => json!(self.entry_name.take()),
             "entry_map" => self.entry_map.take().unwrap_or(Value::Null),
             "entry_argv" => match &self.config.entry {
