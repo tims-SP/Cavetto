@@ -4,6 +4,7 @@
 import {findJSON,parseJSON,readJSON} from "./module-json.ts";
 import {hasHooks,resolveHooks,loadHooks,type ResolveResult,type LoadResult} from "./module-hooks.ts";
 export {registerHooks} from "./module-hooks.ts";
+export {stripTypeScriptTypes} from "./strip-types.ts";
 import {fileURLToPath,pathToFileURL} from "./url-helpers.ts";
 import {invalidType} from "./module-errors.ts";
 import {inspect} from "node:util";
