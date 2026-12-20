@@ -92,6 +92,20 @@ impl Events {
         Ok(())
     }
 }
+#[derive(Clone)]
+struct ListenerTls {
+    acceptor: TlsAcceptor,
+    public_leaf: Arc<str>,
+}
+
+impl ListenerTls {
+    fn describe(&self, info: &mut Value, state: &rustls::ServerConnection) {
+        info["localCertificate"] = json!(self.public_leaf.as_ref());
+        info["servername"] = json!(state.server_name());
+        super::node_io::describe_tls(info, state);
+    }
+}
+
 struct ListenerGrant {
     validation: u64,
     stop_accepting: watch::Sender<bool>,
@@ -1058,7 +1072,8 @@ impl NodeServer {
         })
     }
 
-    fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
+    fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<ListenerTls>, String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
         Ok(if tls {
             let (cert, key) = self
                 .identity
@@ -1067,6 +1082,8 @@ impl NodeServer {
             let cert = rustls_pemfile::certs(&mut std::io::BufReader::new(cert.as_bytes()))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| "EINVAL: certificate")?;
+            // Bind only the public DER leaf to this single-identity listener.
+            let public_leaf = STANDARD.encode(cert.first().ok_or("EINVAL: missing certificate")?);
             let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key.as_bytes()))
                 .map_err(|_| "EINVAL: key")?
                 .ok_or("EINVAL: private key")?;
@@ -1087,7 +1104,10 @@ impl NodeServer {
             } else if !raw {
                 cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
             }
-            Some(TlsAcceptor::from(Arc::new(cfg)))
+            Some(ListenerTls {
+                acceptor: TlsAcceptor::from(Arc::new(cfg)),
+                public_leaf: public_leaf.into(),
+            })
         } else {
             None
         })
@@ -1237,7 +1257,14 @@ impl NodeServer {
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
                         let handshake_started=std::time::Instant::now();
-                        let stream=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),tls.accept(stream))=>match r{Ok(Ok(s))=>s,_=>return}};
+                        let stream = tokio::select! {
+                            biased;
+                            _ = cancelled(&mut c) => return,
+                            result = tokio::time::timeout(Duration::from_secs(5), tls.acceptor.accept(stream)) => {
+                                let Ok(Ok(stream)) = result else { return };
+                                stream
+                            }
+                        };
                         if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") { return; }
                         let handshake_ns=handshake_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
@@ -1246,9 +1273,7 @@ impl NodeServer {
                         if let Some((acceptor, guard)) = raw {
                             if grant.valid() {
                                 let mut info = metadata();
-                                let tls = stream.get_ref().1;
-                                info["servername"] = json!(tls.server_name());
-                                super::node_io::describe_tls(&mut info, tls);
+                                tls.describe(&mut info, stream.get_ref().1);
                                 acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
                             }
                         } else {

@@ -89,6 +89,21 @@ function compare(chain:boolean) {
       result.before=observe(s);
       s.once("close",()=>{
         result.after=observe(s);
+        if (native) {
+          // Cavetto requires a fresh TLS handshake instead of net.Socket reuse.
+          for (const socket of [s, new tls.TLSSocket()]) {
+            let code;
+            try {
+              socket.connect({host: "127.0.0.1", port: server.address().port});
+            } catch (error) {
+              code = error.code;
+            }
+            if (code !== "ENOTSUP" || socket.connecting || socket.getPeerX509Certificate()) {
+              throw Error("Unexpected TLS reconnect or stale peer identity");
+            }
+            socket.destroy();
+          }
+        }
         server.close(()=>{
           const line=JSON.stringify({status:"PASS",payload:JSON.stringify(result)});
           if(native)cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",line],["insert",1,2,null]]));

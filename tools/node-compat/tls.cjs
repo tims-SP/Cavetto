@@ -13,6 +13,11 @@ class TLSSocket extends Socket{
   this.#hasCA=options.ca!==undefined||hasDefaultOverride();
   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
  }
+ connect() {
+  // The inherited net.Socket.connect() dials plain TCP. A TLS dial must
+  // create a new socket and verify its peer using the current trust policy.
+  throw Object.assign(Error("Use tls.connect() for a new TLS connection"), {code: "ENOTSUP"});
+ }
  hostConnected(info,local){
   // Only a successful native chain and hostname check reaches this callback.
   // A self-signed leaf pinned by the host is not an application trust root.
@@ -36,7 +41,7 @@ class TLSSocket extends Socket{
  }
  getX509Certificate(){
   if(!this.destroyed && this._tlsInfo?.server){
-   const leaf=b.rpc("tls_local_certificate");
+   const leaf=this._tlsInfo.localCertificate;
    if(leaf)return new X509Certificate(Buffer.from(leaf,"base64"));
   }
  }

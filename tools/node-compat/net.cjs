@@ -9,7 +9,8 @@ const bound=require('./net-bound.ts');
 const {BoundSocket}=bound;
 const dns=require('./dns.cjs').promises;
 function error(reason,code){
- return Object.assign(new Error(reason),{code:code||(String(reason).startsWith('EACCES')?'EACCES':'ECONNRESET')});
+ const hostCode = /^(EACCES|ETIMEDOUT|EIO)(?:$|:)/.exec(String(reason))?.[1];
+ return Object.assign(new Error(reason), {code: code || hostCode || 'ECONNRESET'});
 }
 let selectFamily=true,attemptTimeout=250;
 function setDefaultAutoSelectFamily(value){

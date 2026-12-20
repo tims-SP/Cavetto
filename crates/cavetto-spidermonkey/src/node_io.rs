@@ -589,6 +589,15 @@ async fn run_socket(
         resource.error = e;
     }
 }
+async fn shutdown_writer(
+    writer: &mut (impl AsyncWrite + Unpin),
+    deadline: Duration,
+) -> IoResult<()> {
+    tokio::time::timeout(deadline, writer.shutdown())
+        .await
+        .map_err(|_| std::io::ErrorKind::TimedOut)?
+}
+
 async fn drive_socket(
     resource: &Resource,
     stream: Stream,
@@ -629,7 +638,12 @@ async fn drive_socket(
                 resource.emitter.send(Event::Connected(id, info, local));
             }
             if ending && !ended {
-                writer.shutdown().await.map_err(|e| e.to_string())?;
+                shutdown_writer(&mut writer, Duration::from_secs(5))
+                    .await
+                    .map_err(|err| match err.kind() {
+                        std::io::ErrorKind::TimedOut => "ETIMEDOUT: socket shutdown",
+                        _ => "EIO: socket shutdown failed",
+                    })?;
                 ended = true;
                 if let Some(cb) = on_shutdown.take() {
                     resource.emitter.send(Event::Shutdown(id, cb));
@@ -1357,6 +1371,21 @@ impl Drop for NodeIo {
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+    #[tokio::test]
+    async fn shutdown_is_bounded_when_the_peer_stops_reading() {
+        let (stream, mut peer) = tokio::io::duplex(1);
+        let mut writer = tokio::io::BufWriter::new(stream);
+        writer.write_all(b"ab").await.unwrap();
+        let error = shutdown_writer(&mut writer, Duration::from_millis(20))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        drop(writer);
+        let mut received = Vec::new();
+        peer.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"a");
+    }
+
     #[test]
     fn socket_reference_does_not_release_quota() {
         let metrics = Arc::new(Metrics::default());

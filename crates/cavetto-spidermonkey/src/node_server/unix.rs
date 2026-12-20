@@ -307,7 +307,7 @@ async fn serve_unix(
     binding: Arc<Pin>,
     guard: Arc<ListenerGuard>,
     acceptor: Option<Acceptor>,
-    tls: Option<tokio_rustls::TlsAcceptor>,
+    tls: Option<super::ListenerTls>,
     timeout: std::time::Duration,
 ) {
     let grant = &guard.grant;
@@ -349,17 +349,19 @@ async fn serve_unix(
                 let stream = tokio::select! {
                     biased;
                     _=cancelled(&mut cancel)=>return,
-                    result=tokio::time::timeout(std::time::Duration::from_secs(5),tls.accept(stream))=>{
+                    result=tokio::time::timeout(std::time::Duration::from_secs(5),tls.acceptor.accept(stream))=>{
                         let Ok(Ok(stream))=result else{return};
                         stream
                     }
                 };
                 metrics.tls_handshakes.fetch_add(1, Ordering::Relaxed);
+                if !grant.valid() {
+                    return;
+                }
                 let name = stream.get_ref().1.server_name().map(str::to_owned);
                 if let Some((raw, guard)) = acceptor {
-                    let mut info =
-                        json!({"server":sid,"path":grant.scope,"encrypted":true,"servername":name});
-                    super::super::node_io::describe_tls(&mut info, stream.get_ref().1);
+                    let mut info = json!({"server":sid,"path":grant.scope,"encrypted":true});
+                    tls.describe(&mut info, stream.get_ref().1);
                     raw.serve(guard, id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                         .await;
                 } else {

@@ -176,6 +176,7 @@ jobs:
           node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json
           node tools/node-compat/process-interop.mts "$exe" node-official > results/node-compat/process-interop.json
           node tools/node-compat/tls-ca-interop.mts "$exe" > results/node-compat/tls-ca-interop.json
+          node tools/node-compat/tls-peer-interop.mts "$exe" node-official > results/node-compat/tls-peer-interop.json
           node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
           node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
