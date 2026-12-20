@@ -687,6 +687,7 @@
         "tools/node-compat/diagnostics.ts"
       ],
       "evidence": [
+        "tools/node-compat/http2-diagnostics-interop.mts",
         "tools/node-compat/diagnostics-resource-interop.mts",
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
@@ -695,6 +696,7 @@
         "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
+        "Linux 上 HTTP/2 客户端和服务端的流创建、开始、完成、出错和关闭，以及客户端正文写入和发送完成",
         "Linux 的 udp.socket 和 worker_threads 在成功构造时传递原始对象",
         "traceSync 的返回值、无订阅路径、嵌套存储顺序、错误与参数校验",
         "tracingChannel 订阅与 tracePromise 事件顺序",
@@ -1055,6 +1057,7 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/optional.cjs",
         "tools/node-compat/http2.ts",
+        "tools/node-compat/http2-diagnostics.ts",
         "crates/cavetto-spidermonkey/src/node_io/http2.rs",
         "tools/node-compat/http2-settings.ts",
         "tools/node-compat/http2-compat.ts",
@@ -1074,6 +1077,7 @@
         "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
       ],
       "evidence": [
+        "tools/node-compat/http2-diagnostics-interop.mts",
         "tools/node-compat/bootstrap.cjs",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
@@ -1081,6 +1085,7 @@
         "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
       ],
       "tested_surfaces": [
+        "Linux 对照 HTTP/2 流诊断事件、服务端推送、混合编码写入及请求创建前后取消。客户端按当前宿主的提交批次报告正文，尚未覆盖所有写入调度方式。",
         "受权 h2c 与 TLS ALPN 服务端和客户端，三路并发流",
         "默认设置、打包与解包、范围和自定义设置校验",
         "Http2ServerRequest 与 Http2ServerResponse 的伪首部、状态码、分次写入、尾字段、流超时和关闭，客户端在正文结束前接收响应头和数据帧",
