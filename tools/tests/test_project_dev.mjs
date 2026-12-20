@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { alive, launchProject, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
-import { checkWebBinding, checkWebImports } from "../web-abi.mjs";
+import { checkWebBinding, checkWebImports, generatedImports } from "../web-abi.mjs";
 
 test("Runtime imports must bind exactly the functions exposed by the paired Rune host", () => {
   const host = ["cavetto_web_start_0123456789abcdef", "cavetto_web_snapshot", "other_symbol"];
@@ -162,6 +162,21 @@ function assets(t) {
   write("snippets/stale.js", 'import "./missing.js";');
   return { root, pkg, write };
 }
+
+test("only syntax referring to generated modules contributes to the import graph", () => {
+  const script = [
+    "// import './fake.js';",
+    "/*\nexport * from './ignored.js';\n*/",
+    "const example = \"import('./quoted.js')\";",
+    "const template = `\nimport './text.js';\n`;",
+    "import /* comment */ './side.js';",
+    "export { value } from './other.js';",
+    "export * from './all.js';",
+    "void import('./dynamic.js');",
+    "throw Error('not executed');",
+  ].join("\n");
+  assert.deepEqual(generatedImports(script), ["./side.js", "./other.js", "./all.js", "./dynamic.js"]);
+});
 
 test("Web preflight follows only reachable imports, tolerates cycles and rejects stale assets", t => {
   const { root, pkg, write } = assets(t);

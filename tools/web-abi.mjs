@@ -18,6 +18,30 @@ function moduleBody(text, error) {
   }
 }
 
+/** @param {string} text */
+export function generatedImports(text) {
+  const { types } = createRequire(import.meta.url)("@babel/core");
+  /** @type {string[]} */
+  const result = [];
+  for (const statement of moduleBody(text, "Missing Web JS binding")) {
+    types.traverseFast(statement, /** @param {import("@babel/types").Node} node */ node => {
+      let specifier;
+      if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration"
+          || node.type === "ExportAllDeclaration" || node.type === "ImportExpression") {
+        specifier = node.source;
+      } else if (node.type === "CallExpression" && node.callee.type === "Import") {
+        specifier = node.arguments[0];
+      }
+      if (specifier?.type !== "StringLiteral" || !specifier.value.startsWith(".")) return;
+      if (text.slice(specifier.start ?? 0, specifier.end ?? 0).includes("\\")) {
+        throw Error("Unexpected relative import escape in Web asset");
+      }
+      result.push(specifier.value);
+    });
+  }
+  return result;
+}
+
 /**
  * Check the known static import format in cavetto-web-runtime.js. Aliases,
  * comments and references elsewhere in the script cannot fill missing imports.

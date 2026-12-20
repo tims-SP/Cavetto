@@ -802,6 +802,10 @@ class TestDocsCatalog(unittest.TestCase):
                 (output / "cavetto_rune_web_host.d.ts").touch()
                 (output / "cavetto_rune_web_host.js").write_text(f"import './snippets/{snippet.name}';")
             docs_catalog.validate_architecture_policy(root, catalog)
+            binding = root / ".cavetto/web-build-123abc/pkg/cavetto_rune_web_host.js"
+            with binding.open("a") as module:
+                module.write("\n/* import './snippets/generation-0.js'; */\n")
+                module.write("const fake = `import './snippets/generation-0.js';`;\n")
             for stray in ("web-build-123abc/pkg/snippets/generation-0.js",
                           "web-build-123abc/pkg/extra.js", "web-binding-previous/extra.js",
                           "web-build-123abc/unrelated/cavetto_rune_web_host.js"):

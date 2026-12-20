@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,8 +15,6 @@ BUILD_DIR = re.compile(r"web-build-[a-zA-Z0-9]{6}")
 BENCH = "cavetto_bench_web"
 FONTS = ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt")
 VIDEO = ("cavetto_video.wasm", "cavetto_video.LICENSE.txt", "cavetto_video.RELINK.txt")
-# wasm-bindgen emits ES imports with the source path in a quoted literal.
-IMPORT = re.compile(r"""\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']""")
 
 
 def binding_directory(relative: Path) -> Path | None:
@@ -45,20 +45,15 @@ def _asset(root: Path, rel: Path) -> Path:
 
 def snippets(root: Path, binding: str = HOST) -> set[Path]:
     """Return only the snippet modules reachable from this exact binding."""
-    pending = [Path(f"{binding}.js")]
-    seen = set()
-    while pending:
-        module = pending.pop()
-        text = _asset(root, module).read_text(encoding="utf-8")
-        for spec in IMPORT.findall(text):
-            rel = module.parent / spec
-            if ("\\" in spec or not spec.startswith("./") or ".." in rel.parts
-                    or rel.parts[:1] != ("snippets",) or rel.suffix != ".js"):
-                raise ValueError(f"Unexpected generated import {spec!r} in {module}")
-            if rel not in seen:
-                seen.add(rel)
-                pending.append(rel)
-    return seen
+    checker = Path(__file__).resolve().with_name("verify-web-abi.mjs")
+    try:
+        result = subprocess.run(["node", str(checker), f"--modules={root.absolute()}",
+                                 f"--name={binding}"], capture_output=True, encoding="utf-8", timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"Cannot resolve Web imports with Node.js: {error}") from error
+    if result.returncode:
+        raise ValueError(f"Unexpected generated import: {result.stderr.strip()}")
+    return {Path(name) for name in json.loads(result.stdout)}
 
 
 # wasm-bindgen also emits modules for Rust features removed by dead-code

@@ -12,6 +12,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
+import { generatedModules } from "./project-dev.mjs";
 import { verifyWebABI } from "./web-abi.mjs";
 
 const args = process.argv.slice(2);
@@ -19,6 +20,18 @@ const opt = (name, fallback) => {
   const hit = args.find(a => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : fallback;
 };
+
+const modules = opt("modules", "");
+if (modules) {
+  try {
+    const { snippets } = generatedModules(modules, opt("name", ""));
+    fs.writeFileSync(1, JSON.stringify(snippets));
+    process.exit(0);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
 
 // Rune's Web host fetches the full Inter faces before the first frame.
 // Follow the dependency actually resolved in Cargo.lock

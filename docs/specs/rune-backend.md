@@ -6,7 +6,7 @@
 
 [工作区](../../Cargo.toml) 和锁文件统一固定 [anomalyco/rune 的 dbc123fea7ed079d32b496bfdcfea5623bf8735a](https://github.com/anomalyco/rune/tree/dbc123fea7ed079d32b496bfdcfea5623bf8735a)。只调用上游公开 API。升级依赖须评估输入、文本、绘制、CI、许可证及设备支持，禁止私有补丁、并行旧后端和运行时切换开关。
 
-升级时在干净目录重建 Web Host 和浏览器基准的 wasm-bindgen 产物。[打包工具](../../tools/rune_web_assets.py) 只复制当前绑定实际导入的脚本。生成器可能保留被链接器裁掉的功能模块。用固定提交下的 `git show <提交>:crates/<crate>/src/…` 与生成文件分别计算 SHA-256，复核用途后同步[架构检查](../../tools/architecture_check.py)的 `RUNE_UNUSED_REVISION` 和 `RUNE_UNUSED_MODULES`。仅允许同一已导入目录下路径与摘要均匹配的副本。未知脚本、旧目录和内容变动须调查，不能豁免整个 `pkg/snippets`。
+升级时在干净目录重建 Web Host 和浏览器基准的 wasm-bindgen 产物。[打包工具](../../tools/rune_web_assets.py) 与 SDK 共用[模块遍历](../../tools/project-dev.mjs)和[语法解析](../../tools/web-abi.mjs)，只复制实际引用的脚本。校验含生成绑定的目录前先用 Node.js 22.12 以上执行 `npm ci`。只追踪生成器的相对路径字面量导入和重导出，不执行脚本。正式目录、暂存和回退副本分别解析，注释和字符串不能让额外脚本通过。生成器可能保留被链接器裁掉的功能模块。用固定提交下的 `git show <提交>:crates/<crate>/src/…` 与生成文件分别计算 SHA-256，复核用途后同步[架构检查](../../tools/architecture_check.py)的 `RUNE_UNUSED_REVISION` 和 `RUNE_UNUSED_MODULES`。仅允许同一已导入目录下路径与摘要均匹配的副本。未知脚本、旧目录和内容变动须调查，不能豁免整个 `pkg/snippets`。
 
 - L1 的 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 提供不可变修订。[UiBackendHost](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost) 定义窗口与截图边界。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 连接应用的 JS 所有者。Core 和应用只依赖产品契约。
 - L4 的 [RuneView](../../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView) 为每个表面维护输入、视口与 [Motion](motion.md) 的消费进度。原生窗口使用 [RuneUiBackend](../../crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend)。[view](../../crates/cavetto-rune-host-renderer/src/lib.rs::view) 把同一 Scene 映射到 Rune 元素。

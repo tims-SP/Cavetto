@@ -8,7 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { verifyWebABI } from "./web-abi.mjs";
+import { generatedImports, verifyWebABI } from "./web-abi.mjs";
 
 const execute = promisify(execFile);
 const WEB_FILES = [
@@ -24,7 +24,6 @@ const WEB_FILES = [
   "platforms/web/cavetto-web-runtime.js",
 ];
 const PREVIEW_ASSETS = [
-  "cavetto_rune_web_host.js",
   "cavetto_rune_web_host_bg.wasm",
   "cavetto_spidermonkey.wasm",
   "Inter-Regular.ttf",
@@ -49,6 +48,33 @@ function webFile(root, rel) {
 }
 
 /**
+ * Resolve literal imports without executing generated code. Shared with
+ * Python staging and architecture checks via verify-web-abi.mjs.
+ * @param {string} pkg @param {string} name
+ */
+export function generatedModules(pkg, name) {
+  if (!/^[a-zA-Z0-9_]+$/.test(name)) throw Error("Invalid Web binding name");
+  const entry = name + ".js";
+  const pending = new Set([entry]);
+  let binding = "";
+  for (const rel of pending) {
+    const file = webFile(pkg, rel);
+    const source = fs.readFileSync(file, "utf8");
+    if (rel === entry) binding = source;
+    for (const spec of generatedImports(source)) {
+      const resolved = path.posix.join(path.posix.dirname(rel), spec);
+      if (!spec.startsWith("./") || spec.split("/").includes("..") ||
+          /[\\:%?#\0]/.test(spec) || !resolved.startsWith("snippets/") || !resolved.endsWith(".js")) {
+        throw new Error("Unexpected relative import in Web asset " + file);
+      }
+      pending.add(resolved);
+    }
+  }
+  pending.delete(entry);
+  return { binding, snippets: [...pending] };
+}
+
+/**
  * Verify exactly the generated Rune binding and its reachable snippets. The
  * distribution builder follows the same imports in tools/rune_web_assets.py.
  * Never execute a module to discover its dependencies.
@@ -59,7 +85,6 @@ function webFile(root, rel) {
 export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {}) {
   const pkg = path.resolve(root, "pkg");
   const pending = new Set(PREVIEW_ASSETS);
-  let binding = "";
   const video = requireVideo || VIDEO_ASSETS.some(name =>
     fs.lstatSync(path.join(pkg, name), { throwIfNoEntry: false }));
   if (video) for (const name of VIDEO_ASSETS) pending.add(name);
@@ -80,21 +105,8 @@ export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file));
       if (!text.trim()) throw new Error("Empty redistribution notice in " + file);
     }
-    if (!rel.endsWith(".js")) continue;
-    // wasm-bindgen uses quoted relative specifiers for generated JS modules.
-    const imports = /\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']/g;
-    const source = fs.readFileSync(file, "utf8");
-    if (rel === "cavetto_rune_web_host.js") binding = source;
-    for (const match of source.matchAll(imports)) {
-      const spec = match[1] ?? "";
-      const resolved = path.posix.join(path.posix.dirname(rel), spec);
-      if (!spec.startsWith("./") || spec.split("/").includes("..") ||
-          /[\\:%?#\0]/.test(spec) || !resolved.startsWith("snippets/") || !resolved.endsWith(".js")) {
-        throw new Error("Unexpected relative import in Web asset " + file);
-      }
-      pending.add(resolved);
-    }
   }
+  const { binding } = generatedModules(pkg, "cavetto_rune_web_host");
   if (video) {
     verifyWebABI(fs.readFileSync(path.join(pkg, "cavetto_rune_web_host_bg.wasm")),
       fs.readFileSync(path.join(pkg, "cavetto_video.wasm")), runtime, binding);

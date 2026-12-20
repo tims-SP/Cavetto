@@ -166,6 +166,9 @@ class InteractivePackageTests(unittest.TestCase):
     def test_web_staging_only_copies_referenced_modules(self):
         stale = self.snippet.with_name("unused.js")
         stale.write_text("stale")
+        with self.binding.open("a") as module:
+            module.write("// import './snippets/rune-web-01234567/unused.js';\n")
+            module.write("const text = \"import('./snippets/rune-web-01234567/unused.js')\";\n")
         dest = self.root / "preview"
         stage("web", dest, self.root)
         self.assertFalse((dest / stale.relative_to(self.root)).exists())
