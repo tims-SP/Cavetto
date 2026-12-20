@@ -160,6 +160,21 @@ python3 tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
 
 在输出目录中查看 `report.json`、`linux-manager/summary.json` 和 `linux-manager-compact/summary.json`。所有已启用的报告应指向同一桌面可执行文件摘要。报告还核对 CLI、SDK、签名版本与打开版本的摘要，保留独立窗口截图。该工作流使用虚拟显示器、临时发布者和私有 dpkg 根目录，不涵盖系统全局安装和物理机显示设备。
 
+#### 无源码、无登录会话的独立安装复验
+
+在未安装 Cavetto 的 Debian 主机上，以普通用户安装好上述测试依赖后，再准备系统 Python 3.11 以上、`python3-pil` 和支持 `--disable-userns`、`--info-fd` 的 `bubblewrap`。需要能创建非特权用户命名空间。用同一对发布包和新的报告目录执行[隔离入口](../../tools/e2e/run-linux-isolated.py)。
+
+```sh
+python3 tools/e2e/run-linux-isolated.py --packages target/linux-desktop \
+  --out target/reports/isolated --wayland
+```
+
+脚本在独立挂载、PID、网络、IPC 和 UTS 命名空间中调用上面的安装验收脚本。系统程序、库和字体只读。测试只带入验收脚本、两个包和校验清单，使用临时用户目录、独立显示器与会话总线。子进程看不到仓库、构建目录和用户的登录会话。dpkg 私有根复制实际安装清单、架构信息和数据库格式，安装前用 `dpkg-query` 核实本机 C 库的文件归属。未提供格式标记的旧系统也必须通过同一查询。
+
+省略 `--wayland` 可只跑 X11。显示工具装在额外受信任的 Debian 解包目录时，可重复指定 `--tools-prefix /path/to/unpacked/usr`。入口只复制列明的 Xvfb、xdotool、可选 Sway 和 grim 及其测试库。被测桌面使用系统路径和库。独立安装不接入 SDK、GTK 发布者套件或个人密钥环。它和宿主仍共用内核及系统软件包，真机和全局安装另验。
+
+检查 `isolation.json` 的隔离项与安装报告摘要，再看 `installed/report.json` 和窗口截图。失败时检查 `driver.log`。系统不支持所需命名空间时保留失败结果，不会转到真实用户桌面。
+
 ## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
 
 - 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进交付制品。

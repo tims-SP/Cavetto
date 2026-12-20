@@ -22,7 +22,7 @@ ICON = Path("share/icons/hicolor/scalable/apps") / (desktop.installer.APP + ".sv
 def checksums(packages):
     """Use the exact artifact pair from this build, ignoring any older builds in --out."""
     sums = packages / desktop.installer.SUMS
-    require(not sums.is_symlink() and sums.stat().st_size <= 4096, "Invalid package file list")
+    require(sums.is_file() and not sums.is_symlink() and sums.stat().st_size <= 4096, "Invalid package file list")
     files = {}
     for line in sums.read_text("ascii").splitlines():
         digest, sep, name = line.partition("  ")
@@ -37,7 +37,7 @@ def checksums(packages):
     return files
 
 
-def artifacts(packages, work, files):
+def artifact_names(files):
     arch = platform.machine()
     archive = next((name for name in files if name.endswith(".tar.gz")), "")
     match = re.fullmatch(r"Cavetto-(\d+\.\d+\.\d+)-linux-" + re.escape(arch) + r"\.tar\.gz", archive)
@@ -46,6 +46,11 @@ def artifacts(packages, work, files):
     deb = next(name for name in files if name != archive)
     expected = rf"cavetto_{re.escape(version)}\+local\d+\.{files[archive][:10]}_{desktop.ARCHITECTURES[arch]}\.deb"
     require(re.fullmatch(expected, deb), "Debian package and archive are from different builds")
+    return archive, deb, arch, version
+
+
+def artifacts(packages, work, files):
+    archive, deb, arch, version = artifact_names(files)
     for field, wanted in (("Version", deb.split("_")[1]), ("Architecture", desktop.ARCHITECTURES[arch])):
         actual = desktop.run("dpkg-deb", "-f", packages / deb, field)
         require(actual == wanted, f"Unexpected Debian {field}: {actual}")
