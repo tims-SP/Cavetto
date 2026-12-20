@@ -1,0 +1,346 @@
+{
+  "schema": "cavetto-standard-suite/v2",
+  "mode": "full",
+  "platform": "linux",
+  "arch": "x86_64",
+  "backend": "rune",
+  "execution_mode": "native-window",
+  "framework": "uikit",
+  "db5_backend": "native_sqlite_wal",
+  "lease_epoch": 2,
+  "post_reload_generation": null,
+  "frame_capture_ok": true,
+  "effects_frame": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 1,
+    "drawn_content_blur_nodes": 1,
+    "drawn_frames": 36,
+    "drawn_group_opacity_nodes": 3,
+    "drawn_nodes": 97,
+    "first_frame_ms": 5862.167990999999,
+    "generation": 2,
+    "last_paint_gap_us": 1113712,
+    "motion_gaps": 0,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 1,
+      "drawn_live_proxies": 0,
+      "omitted_content_blurs": 0,
+      "renderer": "cpu",
+      "tier": "SoftwareCpu"
+    },
+    "revision": 5,
+    "virtual_lists": [],
+    "visible_scene_nodes": 95
+  },
+  "os_smoke": {
+    "xdotool_click": [
+      140,
+      77
+    ],
+    "screenshot": {
+      "sha256": "de11b9a08e66619d84d90e3135a37a567dde501e63032a4bc89505789224ee68",
+      "width": 960,
+      "height": 680,
+      "max_stddev": 20.05
+    },
+    "mcp_verified": true,
+    "scope_debug_verified": false,
+    "compositor_e2e": {
+      "rotated_hit_verified": true,
+      "untransformed_decoy_missed": true,
+      "render_stats": {
+        "backend": "rune",
+        "drawn_backdrop_blur_nodes": 1,
+        "drawn_content_blur_nodes": 1,
+        "drawn_frames": 13,
+        "drawn_group_opacity_nodes": 3,
+        "drawn_nodes": 97,
+        "first_frame_ms": 5862.167990999999,
+        "generation": 1,
+        "last_paint_gap_us": 635317,
+        "motion_gaps": 0,
+        "render_path": {
+          "adapted_transforms": 0,
+          "cpu_content_blurs": 1,
+          "drawn_live_proxies": 0,
+          "omitted_content_blurs": 0,
+          "renderer": "cpu",
+          "tier": "SoftwareCpu"
+        },
+        "revision": 5,
+        "virtual_lists": [],
+        "visible_scene_nodes": 95
+      },
+      "renderer": "unknown",
+      "sample_bounds": {
+        "transform-stage": {
+          "coordinateSpace": "window-logical",
+          "height": 136,
+          "scaleFactor": 1,
+          "width": 240,
+          "x": 30,
+          "y": 421.25
+        },
+        "crisp-sibling": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 30,
+          "y": 198.5
+        },
+        "content-blur-auto": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 158,
+          "y": 198.5
+        },
+        "backdrop-stage": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 30,
+          "y": 277.5
+        },
+        "opacity-group": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 158,
+          "y": 277.5
+        }
+      },
+      "screenshot": {
+        "sha256": "bbcc6698cd75d5d045a19fcfa481d1c4bf826a14fef88a5d71ac996fe2062765",
+        "width": 960,
+        "height": 680,
+        "max_stddev": 29.03
+      },
+      "samples": {
+        "reference_edge": 224,
+        "filtered_edges": {
+          "content-blur-auto": {
+            "near": 78.67,
+            "far": 224
+          },
+          "backdrop-stage": {
+            "near": 94.33,
+            "far": 223
+          }
+        },
+        "rotation": {
+          "background": [
+            27,
+            28,
+            26
+          ],
+          "original": [
+            27,
+            28,
+            26
+          ],
+          "transformed": [
+            130,
+            157,
+            137
+          ]
+        },
+        "group_opacity": {
+          "red": [
+            146,
+            20,
+            19
+          ],
+          "overlap": [
+            19,
+            20,
+            146
+          ],
+          "blue": [
+            19,
+            20,
+            146
+          ]
+        }
+      }
+    },
+    "scroll_stage_y": [
+      421.25,
+      344,
+      421.25
+    ],
+    "slice2_rune_host_input": {
+      "blank_point_not_required": true,
+      "blank_point_frame": "complete"
+    }
+  },
+  "first_frame_ms": 5862.167990999999,
+  "process_rss_kib": 174756,
+  "sdk_action_rtt_us": {
+    "samples": 25,
+    "min_us": 1229564,
+    "p50_us": 2026841,
+    "p90_us": 3165499,
+    "p95_us": 3258549,
+    "p99_us": 4066134,
+    "max_us": 4066134,
+    "mean_us": 2137679.4,
+    "stddev_us": 635361.3
+  },
+  "host_benchmark": {
+    "mode": "sdk_ui_act_fallback",
+    "framework": "uikit",
+    "steps": 20,
+    "confirmed_frames": [
+      {
+        "event_sequence": 9,
+        "store_sequence": 82,
+        "scene_revision": 7,
+        "frame_id": "frame-43",
+        "rtt_us": 3258549
+      },
+      {
+        "event_sequence": 10,
+        "store_sequence": 90,
+        "scene_revision": 8,
+        "frame_id": "frame-46",
+        "rtt_us": 1832716
+      },
+      {
+        "event_sequence": 11,
+        "store_sequence": 100,
+        "scene_revision": 9,
+        "frame_id": "frame-50",
+        "rtt_us": 1548661
+      },
+      {
+        "event_sequence": 12,
+        "store_sequence": 110,
+        "scene_revision": 10,
+        "frame_id": "frame-53",
+        "rtt_us": 1531454
+      },
+      {
+        "event_sequence": 13,
+        "store_sequence": 118,
+        "scene_revision": 11,
+        "frame_id": "frame-57",
+        "rtt_us": 1889320
+      },
+      {
+        "event_sequence": 14,
+        "store_sequence": 128,
+        "scene_revision": 12,
+        "frame_id": "frame-60",
+        "rtt_us": 2190101
+      },
+      {
+        "event_sequence": 15,
+        "store_sequence": 136,
+        "scene_revision": 13,
+        "frame_id": "frame-64",
+        "rtt_us": 2296479
+      },
+      {
+        "event_sequence": 16,
+        "store_sequence": 144,
+        "scene_revision": 14,
+        "frame_id": "frame-67",
+        "rtt_us": 2875045
+      },
+      {
+        "event_sequence": 17,
+        "store_sequence": 152,
+        "scene_revision": 15,
+        "frame_id": "frame-71",
+        "rtt_us": 4066134
+      },
+      {
+        "event_sequence": 18,
+        "store_sequence": 160,
+        "scene_revision": 16,
+        "frame_id": "frame-74",
+        "rtt_us": 3165499
+      },
+      {
+        "event_sequence": 19,
+        "store_sequence": 168,
+        "scene_revision": 17,
+        "frame_id": "frame-78",
+        "rtt_us": 1789361
+      },
+      {
+        "event_sequence": 20,
+        "store_sequence": 176,
+        "scene_revision": 18,
+        "frame_id": "frame-81",
+        "rtt_us": 1882682
+      },
+      {
+        "event_sequence": 21,
+        "store_sequence": 184,
+        "scene_revision": 19,
+        "frame_id": "frame-85",
+        "rtt_us": 2359164
+      },
+      {
+        "event_sequence": 22,
+        "store_sequence": 192,
+        "scene_revision": 20,
+        "frame_id": "frame-88",
+        "rtt_us": 1945716
+      },
+      {
+        "event_sequence": 23,
+        "store_sequence": 200,
+        "scene_revision": 21,
+        "frame_id": "frame-92",
+        "rtt_us": 2347704
+      },
+      {
+        "event_sequence": 24,
+        "store_sequence": 210,
+        "scene_revision": 22,
+        "frame_id": "frame-95",
+        "rtt_us": 1805271
+      },
+      {
+        "event_sequence": 25,
+        "store_sequence": 218,
+        "scene_revision": 23,
+        "frame_id": "frame-99",
+        "rtt_us": 2066457
+      },
+      {
+        "event_sequence": 26,
+        "store_sequence": 226,
+        "scene_revision": 24,
+        "frame_id": "frame-102",
+        "rtt_us": 1503865
+      },
+      {
+        "event_sequence": 27,
+        "store_sequence": 234,
+        "scene_revision": 25,
+        "frame_id": "frame-106",
+        "rtt_us": 2513523
+      },
+      {
+        "event_sequence": 28,
+        "store_sequence": 244,
+        "scene_revision": 26,
+        "frame_id": "frame-109",
+        "rtt_us": 2157898
+      }
+    ],
+    "dropped_or_overwritten": 0,
+    "t4_gpu_present_latency_ms": null
+  },
+  "scenario_replay": null,
+  "t4_gpu_present_latency_ms": null
+}

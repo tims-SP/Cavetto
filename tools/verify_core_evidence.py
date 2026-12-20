@@ -68,3 +68,43 @@ def verify_provider_access(report, target):
         require(type(before) is int and type(committed) is int and before > 0
                 and previous <= before < committed, "stale provider access frame")
         previous = committed
+
+
+def verify_live_draw(motion, receipt):
+    """Require a painted frame after the shared transition request on the same mounted scene."""
+    before, during = receipt.get("before"), receipt.get("during")
+    for item, count in ((before, 0), (during, 1)):
+        require(isinstance(item, dict) and item.get("backend") == "rune", "missing Rune frame")
+        require(all(type(item.get(field)) is int and item[field] > 0
+                    for field in ("drawn_frames", "generation", "revision")), "invalid painted indices")
+        path = item.get("render_path")
+        require(isinstance(path, dict) and path.get("renderer") in ("cpu", "gpu")
+                and type(path.get("drawn_live_proxies")) is int and path["drawn_live_proxies"] == count,
+                "invalid painted live proxy count")
+    require(during["generation"] == before["generation"] and during["revision"] >= before["revision"]
+            and during["drawn_frames"] > before["drawn_frames"], "stale shared transition draw")
+    expected = {key: during[key] for key in ("backend", "drawn_frames", "generation", "revision")}
+    expected.update({key: during["render_path"][key] for key in ("renderer", "drawn_live_proxies")})
+    require(expected == motion.get("shared_draw"), "shared draw summary differs from render stats")
+
+
+def verify_canvas_boot(boot, proof):
+    """The empty startup surface is not a frame from the application."""
+    require(boot.get("backend") == "rune" and boot.get("renderer") in ("cpu", "webgpu")
+            and boot.get("worker_booted") is True, "missing rendered Web worker")
+    fields = ("frame_seq", "node_count", "revision", "content_revision", "elapsed_ms")
+    require(all(type(boot.get(field)) is int and boot[field] > 0 for field in fields)
+            and boot["content_revision"] <= boot["revision"], "missing first Web content frame")
+    require(isinstance(proof, dict) and type(proof.get("instances")) is int and proof["instances"] == 1
+            and str(proof.get("engine", "")).startswith("JavaScript-C")
+            and type(proof.get("nodes")) is int and proof["nodes"] > 0, "missing UI Kit engine proof")
+
+
+def verify_menu_actions(actions, results):
+    """Require both menu choices to have a visible result, not just closed overlays."""
+    ids = [item["routedPublicId"] for item in actions]
+    expected = ["showcase-open-dropdown-btn", "showcase-dropdown-measure",
+                "showcase-open-contextmenu-btn", "showcase-context-expand"]
+    require(ids.count(expected[0]) == 1 and ids[ids.index(expected[0]):][:4] == expected
+            and results == {"showcase-dropdown": "Measure selected", "showcase-contextmenu": "Preview expanded"},
+            "UI Kit menu selection was not observed")

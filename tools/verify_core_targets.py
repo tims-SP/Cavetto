@@ -16,13 +16,25 @@ import zipfile
 from PIL import Image, ImageStat
 
 if __package__:
+    from .collect_standard_baseline import validate_measurements, validate_suite_cell
+    from .e2e.effect_pixels import check_effect_pixels, validate_effect_stats
+    from .e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
     from .e2e.foundation_motion import check_navigation, check_reader_progress
     from .e2e.foundation_pixels import reader_pixels
-    from .verify_core_evidence import require, verify_backend, verify_lifecycle, verify_provider_access
+    from .verify_core_evidence import (
+        require, verify_backend, verify_canvas_boot, verify_lifecycle, verify_live_draw,
+        verify_menu_actions, verify_provider_access,
+    )
 else:
+    from collect_standard_baseline import validate_measurements, validate_suite_cell
+    from e2e.effect_pixels import check_effect_pixels, validate_effect_stats
+    from e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
     from e2e.foundation_motion import check_navigation, check_reader_progress
     from e2e.foundation_pixels import reader_pixels
-    from verify_core_evidence import require, verify_backend, verify_lifecycle, verify_provider_access
+    from verify_core_evidence import (
+        require, verify_backend, verify_canvas_boot, verify_lifecycle, verify_live_draw,
+        verify_menu_actions, verify_provider_access,
+    )
 
 
 MOBILE = {"android-emulator": "android", "ios-simulator": "ios"}
@@ -232,6 +244,45 @@ def check_flow(z, target, name):
     return result
 
 
+def check_cpu_effects(z, revision):
+    """Replay the CPU-only samples against the actual X11 client capture."""
+    names = [p for p in z.namelist() if re.fullmatch(r"effects-cpu/linux-[A-Za-z0-9_]+-uikit-full\.json", p)]
+    require(len(names) == 1, "missing or ambiguous CPU compositor report")
+    name = names[0]
+    cell = json.loads(z.read(name))
+    require(isinstance(cell, dict) and name == f"effects-cpu/linux-{cell.get('arch')}-uikit-full.json"
+            and cell.get("commit_sha") == revision, "wrong X11 CPU run")
+    raw = z.read(name.removesuffix("full.json") + "compositor.png")
+    return verify_cpu_capture(cell, raw)
+
+
+def verify_cpu_capture(cell, raw):
+    """Measure a recorded frame. The archive check also compares the expected revision."""
+    validate_suite_cell(cell, Path("X11 CPU suite"))
+    require(cell.get("status", "passed") == "passed" and cell["platform"] == "linux"
+            and cell["framework"] == "uikit" and cell["mode"] == "full"
+            and cell["frame_capture_ok"] is True, "missing CPU capture")
+    validate_measurements(cell, Path("X11 CPU suite"))
+    benchmark = cell["host_benchmark"]
+    require(benchmark["steps"] == 20 and benchmark["mode"] == "sdk_ui_act_fallback",
+            "incomplete CPU benchmark")
+    smoke = cell["os_smoke"]
+    effect = smoke["compositor_e2e"]
+    require(effect["rotated_hit_verified"] is True and effect["untransformed_decoy_missed"] is True
+            and smoke["mcp_verified"] is True, "missing X11 input receipt")
+    positions = smoke["scroll_stage_y"]
+    require(len(positions) == 3 and positions[0] > positions[1]
+            and abs(positions[0] - positions[2]) < 1, "scroll did not return to its starting position")
+    for stats in (effect["render_stats"], cell["effects_frame"]):
+        validate_effect_stats(stats, "cpu")
+    require(effect["render_stats"]["generation"] < cell["effects_frame"]["generation"],
+            "missing CPU effects after reload")
+    require(effect["screenshot"]["sha256"] == digest(raw), "different X11 CPU capture")
+    actual = check_effect_pixels(io.BytesIO(raw), effect["sample_bounds"])
+    require(json.loads(json.dumps(actual)) == effect["samples"], "different CPU pixel samples")
+    return {"filtered_edges": actual["filtered_edges"], "steps": 20}
+
+
 def check_uikit(z, target):
     report = read(z, "uikit-cli-e2e-report")
     require(report["schema"] == "cavetto-uikit-cli-acceptance/v2", "unexpected UI Kit schema")
@@ -240,12 +291,22 @@ def check_uikit(z, target):
     require(shared and len(shared) == 3 and shared[0] < shared[1] < shared[2]
             and "hero_in_flight" in report["captures"], "missing live transition")
     prefix = "uikit-cli-screenshots/"
+    verify_live_draw(report["motion_verified"], read(z, prefix + "shared-draw"))
     log = read(z, prefix + "inputs")
     verify_backend(read(z, prefix + "matrix")["activeTarget"], target)
     require(report["engine"] == "spidermonkey" and report["overlays_verified"] == 10
-            and report["t4_gpu_present_latency_ms"] is None and len(report["captures"]) == 6
+            and report["t4_gpu_present_latency_ms"] is None
+            and set(report["captures"]) == {"base_inputs", "collections_data", "overlays_sheet",
+                                            "desktop_mobile", "hero_in_flight", "motion_lab", "separator", "vector"}
             and read(z, prefix + "matrix")["activeTarget"]["os"] == target, "UI Kit target")
     actions = log["actions"]
+    verify_menu_actions(actions, report["menu_actions"])
+    verify_selections(actions, report["selected_dates"], report["tab_visits"])
+    require(report["observed_control_count"] == len(report["observed_controls"]), "UI Kit control count")
+    if target == "web":
+        verify_canvas_boot(read(z, prefix + "web-boot"), report["worker_proof"])
+    else:
+        require(report["worker_proof"] is None, "unexpected worker proof on a native desktop")
     tween = report["motion_verified"]["tween_lifecycle"]
     expected = ["start", "pause", "resume", "finish", "cancel", "start", "cancel"]
     buttons = [e["routedPublicId"] for e in actions if e["routedPublicId"].startswith("showcase-tween-")]
@@ -254,7 +315,7 @@ def check_uikit(z, target):
             and abs(tween["paused"][0] - 150) <= 1 and abs(tween["resumed"] - 180) <= 1
             and abs(tween["late_cancel"] - 260) <= 1 and abs(tween["restarted"] - 155) <= 1,
             "tween completion and cancellation")
-    require(actions == report["routed_inputs"] and len(actions) == 54
+    require(actions == report["routed_inputs"] and len(actions) == 58
             and log["scrolls"] == report["scrolls"], "UI Kit input count")
     for event in actions:
         require(event["route"] == "host_input" and event["listenerInvoked"]
@@ -268,6 +329,18 @@ def check_uikit(z, target):
     for entry in report["captures"].values():
         stem = entry["path"].replace(chr(92), "/").rsplit("/", 1)[-1].removesuffix(".png")
         screenshot(z, prefix + stem, entry)
+    observed = report["observed_controls"]
+    require(log["viewport"] == report["viewport"], "UI Kit viewport mismatch")
+    verify_controls(observed, report["viewport"], report["scrolls"])
+    with Image.open(io.BytesIO(z.read(prefix + "00-separator.png"))) as image:
+        require(separator_pixels(image, report["viewport"], observed["showcase-separator"]) == report["separator"],
+                "separator pixels do not match the measured bounds")
+    with Image.open(io.BytesIO(z.read(prefix + "02-collections-data.png"))) as image:
+        require(chart_pixels(image, report["viewport"], observed["showcase-chart"]) == report["chart"],
+                "Chart bars do not match the measured bounds")
+    with Image.open(io.BytesIO(z.read(prefix + "05-vector.png"))) as image:
+        require(vector_pixels(image, report["viewport"], observed["p0-vector-canvas"]) == report["vector"],
+                "custom paint output does not match the measured bounds")
     return {"inputs": len(actions), "scrolls": len(log["scrolls"]), "overlays": report["overlays_verified"],
             "screens": len(report["captures"]), "tween": tween}
 
@@ -316,6 +389,8 @@ def verify(path, expected_revision):
         if target not in MOBILE:
             result["uikit"] = check_uikit(z, target)
             result["host_replay"] = check_replay(z, target)
+        if target == "linux":
+            result["cpu_effects"] = check_cpu_effects(z, revision)
         return target, result
 
 

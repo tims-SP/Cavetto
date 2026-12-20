@@ -1,9 +1,14 @@
 """A CPU raster result must never satisfy the Vulkan compositor lane."""
 from importlib import import_module
+import io
+import json
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
+import zipfile
+
+from tools.verify_core_targets import check_cpu_effects, digest, verify_cpu_capture
 
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "e2e"), *sys.path]):
@@ -11,6 +16,41 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "e2e")
 
 
 class CompositorPath(unittest.TestCase):
+    def test_independent_rune_captures_before_and_after_xtest(self):
+        source = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/effects"
+        for path in ("cpu", "gpu"):
+            snapshot = json.loads((source / f"{path}.json").read_text())
+            x11.validate_effect_stats(snapshot["render"], path)
+            self.assertNotEqual(snapshot["artifacts"]["before"], snapshot["artifacts"]["after"])
+            for frame, receipt in (("before", "samples"), ("after", "after_samples")):
+                image = source / f"{path}-{frame}.png"
+                self.assertEqual(digest(image.read_bytes()), snapshot["artifacts"][frame])
+                measured = x11.check_effect_pixels(image, snapshot["boxes"])
+                self.assertEqual(json.loads(json.dumps(measured)), snapshot[receipt])
+
+    def test_offline_gate_replays_pixels_and_rejects_stale_or_relabelled_captures(self):
+        source = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/effects"
+        base = "linux-x86_64-uikit-"
+        raw = (source / (base + "compositor.png")).read_bytes()
+        suite = json.loads((source / (base + "full.json")).read_text())
+        self.assertEqual(verify_cpu_capture(suite, raw)["steps"], 20)
+        with zipfile.ZipFile(io.BytesIO(), mode="w") as archive:
+            archive.writestr("effects-cpu/" + base + "full.json", json.dumps(suite))
+            # A local run has no CI source identity and cannot satisfy the CI gate.
+            with self.assertRaisesRegex(ValueError, "wrong X11 CPU run"):
+                check_cpu_effects(archive, "0" * 40)
+
+        effect = suite["os_smoke"]["compositor_e2e"]
+        stale = effect["render_stats"]
+        for changes in (dict(frame_capture_ok=False), dict(effects_frame=stale),
+                        dict(host_benchmark=dict(suite["host_benchmark"], confirmed_frames=[]))):
+            with self.assertRaises(ValueError):
+                verify_cpu_capture({**suite, **changes}, raw)
+        for damage in (dict(screenshot={"sha256": "0"*64}), dict(samples={}), dict(rotated_hit_verified=False)):
+            smoke = dict(suite["os_smoke"], compositor_e2e={**effect, **damage})
+            with self.assertRaises(ValueError):
+                verify_cpu_capture(dict(suite, os_smoke=smoke), raw)
+
     def test_launcher_selects_the_requested_backend_without_mutating_the_parent(self):
         env = {"DISPLAY": ":12", "VK_DRIVER_FILES": "/mesa.json"}
         cpu = x11.compositor_env(env, "cpu")

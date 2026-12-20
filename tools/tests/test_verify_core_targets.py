@@ -8,7 +8,7 @@ import zipfile
 from PIL import Image
 
 from tools.e2e.foundation_motion import check_reader_progress
-from tools.verify_core_evidence import verify_backend
+from tools.verify_core_evidence import verify_backend, verify_canvas_boot, verify_live_draw, verify_menu_actions
 from tools.verify_core_targets import check_inputs, check_web_boots, digest, screenshot, verify
 
 
@@ -20,6 +20,46 @@ class CoreTargetChecks(unittest.TestCase):
                             {"backend": "rune", "executionMode": "native-headless"}):
                 with self.subTest(target=target, invalid=invalid), self.assertRaises(ValueError):
                     verify_backend(invalid, target)
+
+    def test_live_proxy_must_be_drawn_after_the_request_and_before_reload(self):
+        before = dict(backend="rune", drawn_frames=50, generation=1, revision=104,
+                      render_path={"renderer": "cpu", "drawn_live_proxies": 0})
+        during = dict(before, drawn_frames=51, render_path={"renderer": "cpu", "drawn_live_proxies": 1})
+        summary = dict(backend="rune", drawn_frames=51, generation=1, revision=104,
+                       renderer="cpu", drawn_live_proxies=1)
+        motion = {"shared_draw": summary}
+        verify_live_draw(motion, dict(before=before, during=during))
+        for invalid in ({"backend": "simulated"}, {"drawn_frames": 50}, {"revision": 103},
+                        {"generation": 2}, {"render_path": {}}, {"render_path": before["render_path"]},
+                        {"render_path": dict(during["render_path"], drawn_live_proxies=True)}):
+            with self.subTest(target=invalid), self.assertRaises(ValueError):
+                verify_live_draw(motion, dict(before=before, during={**during, **invalid}))
+        with self.assertRaisesRegex(ValueError, "summary"):
+            verify_live_draw({"shared_draw": dict(summary, renderer="gpu")}, dict(before=before, during=during))
+
+    def test_web_boot_must_wait_for_application_content(self):
+        boot = dict(backend="rune", renderer="cpu", frame_seq=15, node_count=27, revision=5,
+                    content_revision=3, elapsed_ms=450, worker_booted=True)
+        proof = dict(instances=1, engine="JavaScript-C153", nodes=27)
+        verify_canvas_boot(boot, proof)
+        for invalid in ({"frame_seq": 0}, {"revision": 2}, {"content_revision": 0},
+                        {"worker_booted": False}, {"renderer": "unknown"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                verify_canvas_boot({**boot, **invalid}, proof)
+        for invalid in (None, dict(proof, instances=True), dict(proof, engine="V8")):
+            with self.subTest(proof=invalid), self.assertRaises(ValueError):
+                verify_canvas_boot(boot, invalid)
+
+    def test_ui_kit_requires_menu_selection_and_observed_state(self):
+        actions = [{"routedPublicId": "showcase-" + name} for name in
+                   ("open-dropdown-btn", "dropdown-measure", "open-contextmenu-btn", "context-expand")]
+        status = {"showcase-dropdown": "Measure selected", "showcase-contextmenu": "Preview expanded"}
+        verify_menu_actions(actions, status)
+        for invalid in (actions[:3], [actions[0], actions[0], *actions[2:]], actions[::-1]):
+            with self.assertRaisesRegex(ValueError, "menu"):
+                verify_menu_actions(invalid, status)
+        with self.assertRaisesRegex(ValueError, "menu"):
+            verify_menu_actions(actions, {})
 
     def test_rejects_build_only_and_wrong_revision(self):
         with tempfile.TemporaryDirectory() as temp:

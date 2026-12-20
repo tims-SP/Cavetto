@@ -93,7 +93,7 @@ jobs:
             build-essential pkg-config clang cmake ninja-build libx11-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
-            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool imagemagick
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon libglib2.0-bin
       - name: Build trusted sources and Dev CLI
         run: |
           npm ci --no-audit --no-fund
@@ -127,6 +127,11 @@ jobs:
       - name: Desktop motion and OS keyboard
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: python tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host --native-height 700 --expect-engine spidermonkey
+      - name: CPU compositor without Vulkan, real X11 input and 20 SDK actions
+        if: inputs.target == 'linux'
+        run: |
+          python tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer cpu \
+            --bundle dist/uikit-showcase.debug.js --steps 20 --out-dir target/reports/effects-cpu
       - name: Web engines and debugger Workers
         if: inputs.target == 'web'
         run: |

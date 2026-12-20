@@ -8,6 +8,7 @@ through `cavetto-dev` CLI (`--ready-file`, `targets --prune`, `wait --ready`, ca
 """
 
 import argparse
+from contextlib import ExitStack
 import json
 import shutil
 import subprocess
@@ -20,8 +21,16 @@ from PIL import Image, ImageStat
 
 if __package__:
     from .dev_credentials import control_env, control_failure
+    from .uikit_viewport import (
+        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
+        vector_pixels, verify_selections, visible_bounds,
+    )
 else:
     from dev_credentials import control_env, control_failure
+    from uikit_viewport import (
+        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
+        vector_pixels, verify_selections, visible_bounds,
+    )
 
 
 def run_cli(
@@ -31,17 +40,48 @@ def run_cli(
     timeout: float = 30.0,
 ) -> dict:
     cmd = [cli_bin, "--ready-file", str(ready_file), *args]
-    res = subprocess.run(cmd, env=control_env(), capture_output=True, text=True, timeout=timeout)
+    env = control_env()
+    if sys.platform.startswith("linux"):
+        # The Host publishes the discovery key under its private runtime root.
+        env["XDG_RUNTIME_DIR"] = str(ready_file.resolve().parent)
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
     if res.returncode != 0:
         raise control_failure(args[0], res)
     return json.loads(res.stdout)
 
 
-def find_free_display() -> str:
-    for d in range(85, 130):
-        if not Path(f"/tmp/.X{d}-lock").exists():
-            return f":{d}"
-    return ":96"
+def await_descriptor(process, log, prefix, ready_file, timeout=90):
+    """Never block on a quiet Host pipe or publish private startup data."""
+    deadline = time.monotonic() + timeout
+    with log.open("r", encoding="utf-8", errors="replace") as source:
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"Host exited before startup (exit {process.returncode})")
+            offset = source.tell()
+            line = source.readline()
+            if not line.endswith("\n"):
+                source.seek(offset)
+                time.sleep(.05)
+                continue
+            if line.startswith(prefix):
+                descriptor = json.loads(line[len(prefix):])
+                if descriptor.get("pid") != process.pid or not ready_file.is_file():
+                    raise RuntimeError("Wrong Host or missing ready descriptor")
+                return descriptor
+    raise TimeoutError("Timed out waiting for the Host ready descriptor")
+
+
+def await_live_draw(cli_bin, ready_file, previous, timeout=15):
+    """The Motion snapshot precedes painting. Wait for a fresh drawn proxy."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        stats = run_cli(cli_bin, ready_file, "render", "stats")["data"]
+        if (stats.get("backend") == "rune" and stats["generation"] == previous["generation"]
+                and stats["revision"] >= previous["revision"] and stats["drawn_frames"] > previous["drawn_frames"]
+                and stats["render_path"]["drawn_live_proxies"] == 1):
+            return stats
+        time.sleep(.08)
+    raise TimeoutError("Motion started but Rune did not paint one live proxy")
 
 
 def query_node(cli_bin: str, ready_file: Path, node_id: str) -> dict:
@@ -49,6 +89,22 @@ def query_node(cli_bin: str, ready_file: Path, node_id: str) -> dict:
     matches = q.get("data", {}).get("matches", [])
     assert matches, f"Expected node id='{node_id}' to exist in scene, got {q}"
     return matches[0]
+
+
+def check_wheel_receipt(result):
+    """Check the nested action, including when the CLI batch itself exited successfully."""
+    receipts = result.get("receipts")
+    if not isinstance(receipts, list) or len(receipts) != 1 or not isinstance(receipts[0], dict):
+        raise RuntimeError("Missing single wheel receipt")
+    receipt = receipts[0]
+    if (result.get("allOk") is True and result.get("executedSteps") == 1
+            and receipt.get("ok") is True and receipt.get("method") == "host.input"):
+        return
+    error = receipt.get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    if code not in ("HOST_ACTION_EXPIRED", "HOST_ACTION_RESULT_UNKNOWN", "HOST_ACTION_FAILED"):
+        code = "unconfirmed action"
+    raise RuntimeError(f"Wheel input failed ({code})")
 
 
 def wait_bounds(
@@ -81,29 +137,6 @@ def wait_absent(
             return
         time.sleep(0.08)
     raise AssertionError(f"Expected node id='{node_id}' to unmount within {timeout}s")
-
-
-def scroll_to_reveal(viewport, bounds):
-    """Return a logical wheel delta placing a clipped input at the viewport center."""
-    x = bounds["x"] + bounds["width"] / 2
-    y = bounds["y"] + bounds["height"] / 2
-    if not viewport["x"] <= x < viewport["x"] + viewport["width"]:
-        raise AssertionError(f"Outside horizontal viewport: {bounds} vs {viewport}")
-    # The hit test can clip the last pixel at the status bar. Reveal the
-    # entire button, including targets whose center is just inside the clip.
-    if (viewport["y"] <= bounds["y"] and
-            bounds["y"] + bounds["height"] <= viewport["y"] + viewport["height"]):
-        return 0
-    return viewport["y"] + viewport["height"] / 2 - y
-
-
-def restore_panel_scroll(panel, original_y, bounds, scroll):
-    """Restore a panel using its content position, even when a wheel delta was clamped."""
-    current = bounds(panel)
-    offset = original_y - current["y"]
-    if offset > 1:
-        current = scroll(offset + 1, panel, current)
-    assert abs(current["y"] - original_y) <= 1, (panel, current, original_y)
 
 
 def capture_and_verify_png(
@@ -184,7 +217,9 @@ if ($owner -ne {pid}) {{ throw "Expected Cavetto Dev Host PID {pid}, foreground 
 """
         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
     else:
-        cmd = ["xdotool", "key", key]
+        from project_x11 import X11
+        X11(env, pid).key(key)
+        return
     # Windows PowerShell cold-starts, loads WinForms, compiles the Win32 focus
     # helper with Add-Type, then may wait up to 5s for foreground activation.
     # That budget can exceed 12s on a loaded CI runner before the key is sent.
@@ -217,23 +252,19 @@ def run_suite(args: argparse.Namespace) -> dict:
 
     screenshots_dir = Path(args.screenshots_dir)
     screenshots_dir.mkdir(parents=True, exist_ok=True)
-    display = find_free_display() if use_xvfb else None
     display_height = args.native_height if native else 1600
 
-    with tempfile.TemporaryDirectory(prefix="cavetto-uikit-cli-", ignore_cleanup_errors=True) as td:
+    with ExitStack() as stack:
+        td = stack.enter_context(tempfile.TemporaryDirectory(prefix="cavetto-uikit-cli-", ignore_cleanup_errors=True))
         td_path = Path(td)
-        ready_file = td_path / "runtime-ready.json"
         user_data = td_path / "chrome-profile"
         data_dir = td_path / "bridge-data"
-
-        xvfb = subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", f"1280x{display_height}x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ) if use_xvfb else None
         env = control_env()
         if use_xvfb:
-            env.update(DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1")
+            from project_x11 import desktop
+            env.pop("WAYLAND_SOCKET", None)
+            env = stack.enter_context(desktop(td_path, env, size=(1920, max(1300, display_height + 100))))
+        ready_file = (Path(env["XDG_RUNTIME_DIR"]) if use_xvfb else td_path) / "runtime-ready.json"
 
         bridge_cmd = [
             bridge_bin,
@@ -247,36 +278,20 @@ def run_suite(args: argparse.Namespace) -> dict:
         if args.tls:
             bridge_cmd.append("--tls")
 
-        bridge_proc = subprocess.Popen(
-            bridge_cmd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
+        startup = td_path / "startup.log"
+        host_log = stack.enter_context(startup.open("w"))
+        browser_log = stack.enter_context((td_path / "browser.log").open("w")) if not native else None
+        bridge_proc = subprocess.Popen(bridge_cmd, env=env, stdout=host_log, stderr=subprocess.STDOUT)
         chrome_proc = None
-        browser_log = (screenshots_dir / "browser.log").open("w") if not native else None
         try:
             prefix = "CAVETTO_DEV_HOST_READY:" if native else "CAVETTO_WEB_BRIDGE_READY:"
-            ready = None
-            deadline = time.time() + 20.0
-            while time.time() < deadline:
-                line = bridge_proc.stdout.readline()
-                if not line:
-                    if bridge_proc.poll() is not None:
-                        raise RuntimeError(f"{bridge_bin} exited early rc={bridge_proc.returncode}")
-                    continue
-                if line.startswith(prefix):
-                    ready = json.loads(line[len(prefix):])
-                    break
-            assert ready and ready_file.exists(), "Timed out waiting for ready descriptor"
+            ready = await_descriptor(bridge_proc, startup, prefix, ready_file)
 
             if not native:
                 chrome_proc = subprocess.Popen(
                     [
                         chrome_bin,
-                        "--no-sandbox",
+                        "--ozone-platform=x11",
                         "--no-first-run",
                         "--no-default-browser-check",
                         "--disable-dev-shm-usage",
@@ -294,26 +309,43 @@ def run_suite(args: argparse.Namespace) -> dict:
             # a blocking Dev Runtime wait. Verify the running WASM engine too.
             proof = None
             if not native:
-                deadline = time.monotonic() + 45
+                # Match the browser E2E functional startup budget. Persist the
+                # observed elapsed time separately from performance baselines.
+                began = time.monotonic()
+                deadline = began + 120
                 while time.monotonic() < deadline:
+                    if chrome_proc.poll() is not None:
+                        raise RuntimeError(f"Chrome exited during startup (exit {chrome_proc.returncode})")
                     with urllib.request.urlopen(ready["web_url"].rstrip("/") + "/bridge/state", timeout=5) as response:
                         live = json.load(response)
+                    reports = live.get("browserReports") or {}
+                    first = reports.get("firstContentFrame") or {}
+                    boot = {
+                        "elapsed_ms": round(1000 * (time.monotonic() - began)),
+                        "node_count": live.get("nodeCount"), "frame_seq": live.get("frameSeq"),
+                        "revision": live.get("sceneRevision"), "content_revision": first.get("revision"),
+                        "backend": reports.get("backend"), "renderer": reports.get("renderer"),
+                        "worker_booted": reports.get("workerBooted"),
+                    }
+                    (screenshots_dir / "web-boot.json").write_text(json.dumps(boot, indent=2) + "\n")
                     if live.get("hostErrors"):
-                        raise RuntimeError(live["hostErrors"])
-                    if live.get("nodeCount") and live.get("frameSeq") and (live.get("browserReports") or {}).get("workerBooted"):
+                        raise RuntimeError(f"Web Host reported errors during startup after {boot}")
+                    if (boot["node_count"] and boot["frame_seq"] and boot["revision"]
+                            and boot["worker_booted"] and boot["content_revision"]):
                         break
                     time.sleep(0.15)
                 else:
-                    raise TimeoutError(f"Browser Host failed to boot: {live}")
+                    raise TimeoutError("Chrome did not boot the Rune Host and Worker")
                 if args.expect_engine == "spidermonkey":
                     assert live["browserReports"].get("backend") == "rune", "Expected Rune Web Host"
                     proof = live["browserReports"]["spiderMonkeyProof"]
                     assert proof["engine"].startswith("JavaScript-C") and proof["nodes"] > 0, proof
+                    assert proof["instances"] == 1 and boot["renderer"] in ("cpu", "webgpu"), boot
 
             # 1. CLI wait --ready, targets --prune, app status, acquire (cached lease!)
             # Keep each RPC under the CLI's 15 s transport deadline. Cold
-            # desktop graphics setup can consume most of the 25 s ready budget.
-            ready_deadline = time.monotonic() + 25
+            # desktop graphics setup can consume most of one transport budget.
+            ready_deadline = time.monotonic() + 90
             if native:
                 while time.monotonic() < ready_deadline:
                     q = run_cli(cli_bin, ready_file, "query", "--id", "uikit-showcase-root")["data"]
@@ -321,8 +353,8 @@ def run_suite(args: argparse.Namespace) -> dict:
                         break
                     time.sleep(.15)
                 else:
-                    raise TimeoutError("No rendered UI Kit root in 25 s")
-            ready_ms = max(1, int((ready_deadline - time.monotonic()) * 1000))
+                    raise TimeoutError("No rendered UI Kit root in 90 s")
+            ready_ms = min(12000, max(1, int((ready_deadline - time.monotonic()) * 1000)))
             wait_res = run_cli(
                 cli_bin, ready_file, "wait", "--ready", "--id", "uikit-showcase-root", "--timeout-ms", str(ready_ms)
             )
@@ -352,45 +384,34 @@ def run_suite(args: argparse.Namespace) -> dict:
                 read_matrix(request, os_target if native else "web",
                             destination=screenshots_dir / "matrix.json")
             captures = {}
-            # The scroll control's measured border box stays fixed. Wheel
-            # events target its center, but only the content moves.
             viewport = wait_bounds(cli_bin, ready_file, "showcase-scroll-body")["bounds"]
-            center = [viewport[axis] + viewport[dim] / 2 for axis, dim in (("x", "width"), ("y", "height"))]
             wheel = td_path / "wheel.json"
             routed = []
-            scrolls = []
 
             def bounds(name):
                 return query_node(cli_bin, ready_file, name)["bounds"]
 
-            def scroll(dy, name, before):
-                params = {"action":"scroll", "point":center, "scrollDelta":[0, dy]}
+            def scroll(point, dy):
+                params = {"action":"scroll", "point":point, "scrollDelta":[0, dy]}
                 wheel.write_text(json.dumps({"steps":[{"method":"host.input", "params":params}]}))
                 result = run_cli(cli_bin, ready_file, "batch", "--file", str(wheel), "--stop-on-error")["data"]
-                assert result["allOk"] and result["executedSteps"] == 1, result
-                deadline = time.monotonic() + 5
-                while time.monotonic() < deadline:
-                    after = bounds(name)
-                    if (after["y"] - before["y"]) * dy > 0:
-                        scrolls.append({"id":name, "point":center, "dy":dy,
-                                        "before":before, "after":after})
-                        return after
-                    time.sleep(.05)
-                raise AssertionError(f"No rendered scroll toward {name}: {before}, delta {dy}")
+                check_wheel_receipt(result)
 
-            panel = "showcase-base-panel"
-            original_y = None
+            def snapshot():
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    tree = run_cli(cli_bin, ready_file, "query", "--id", "uikit-showcase-root")["data"]
+                    if tree["boundsConsistent"] and len(tree["matches"]) == 1:
+                        return visible_bounds(tree["matches"][0])
+                    time.sleep(.05)
+                raise TimeoutError("Did not receive a coherent Rune UI tree")
+
+            body = Body(viewport, snapshot, scroll)
+            scrolls = body.scrolls
 
             def act(name, action="click", *options, in_body=False, point=None):
-                nonlocal original_y
                 if in_body:
-                    current = bounds(name)
-                    delta = scroll_to_reveal(viewport, current)
-                    if delta:
-                        if original_y is None:
-                            original_y = bounds(panel)["y"]
-                        current = scroll(delta, name, current)
-                        assert not scroll_to_reveal(viewport, current), (name, current, viewport)
+                    body.inspect([name], action=True)
                 locator = [name] if point is None else ["--point", point]
                 outcome = run_cli(cli_bin, ready_file, "act", *locator, "--action", action, *options)["data"]["outcome"]
                 routed.append({k:outcome.get(k) for k in ("requestedTarget", "route", "resolvedPoint",
@@ -402,26 +423,18 @@ def run_suite(args: argparse.Namespace) -> dict:
                 assert outcome["routedPublicId"] == name and outcome["listenerInvoked"], outcome
 
             def switch_panel(button, next_panel):
-                nonlocal panel, original_y
-                if original_y is not None:
-                    restore_panel_scroll(panel, original_y, bounds, scroll)
-                    original_y = None
+                body.restore()
                 act(button)
                 wait_bounds(cli_bin, ready_file, next_panel)
-                panel = next_panel
 
             # 2. Base & Inputs (Avatar PNG + fallback, Slider track, Spinner, Skeleton, Inputs)
-            base_ids = [
-                "showcase-shell-titlebar", "showcase-avatar-img", "showcase-avatar-fallback",
-                "showcase-badge-default", "showcase-marker", "showcase-kbd", "showcase-spinner",
-                "showcase-skeleton", "showcase-btn-primary", "showcase-aspect", "showcase-breadcrumb",
-                "showcase-alert", "showcase-progress", "showcase-separator", "showcase-item",
-                "showcase-empty", "showcase-questionnaire", "showcase-field", "showcase-input",
-                "showcase-textarea", "showcase-checkbox", "showcase-switch", "showcase-toggle",
-                "showcase-slider", "showcase-otp", "showcase-radio", "showcase-native-select",
-            ]
-            for nid in base_ids:
-                wait_bounds(cli_bin, ready_file, nid)
+            body.reveal("showcase-separator", 1)
+            separator_frame = screenshots_dir / "00-separator.png"
+            captures["separator"] = capture_and_verify_png(cli_bin, ready_file, separator_frame)
+            with Image.open(separator_frame) as frame:
+                rule = separator_pixels(frame, viewport, body.coverage["showcase-separator"])
+            body.restore()
+            body.inspect(BASE_CONTROLS)
 
             act("showcase-slider-inc", in_body=True)
             time.sleep(0.1)
@@ -435,17 +448,26 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             # 3. Collections & Data (all 24 components incl. VirtualList & CustomPaint Chart)
             switch_panel("tab-collections-btn", "showcase-collections-panel")
-            collection_ids = [
-                "showcase-menubar", "showcase-navmenu", "showcase-sidebar", "showcase-collapsible",
-                "showcase-accordion", "showcase-tabs", "showcase-select", "showcase-combobox",
-                "showcase-command", "showcase-scrollarea", "showcase-carousel", "showcase-resizable",
-                "showcase-table", "showcase-datatable-vlist", "showcase-calendar", "showcase-datepicker",
-                "showcase-pagination", "showcase-chart", "showcase-message", "showcase-bubble",
-                "showcase-codeblock", "showcase-trace", "showcase-msgscroller", "showcase-attachment",
-            ]
-            for nid in collection_ids:
-                wait_bounds(cli_bin, ready_file, nid)
-            captures["collections_data"] = capture_and_verify_png(cli_bin, ready_file, screenshots_dir / "02-collections-data.png")
+            body.inspect(DATA_CONTROLS)
+
+            def selection(day):
+                cell = query_node(cli_bin, ready_file, f"showcase-calendar-day-{day}")
+                trigger = query_node(cli_bin, ready_file, "showcase-datepicker")
+                return {"day": cell["name"], "selected": cell["states"]["selected"], "trigger": trigger["name"]}
+
+            act("showcase-calendar-day-8", in_body=True)
+            selected_dates = [selection(8)]
+            act("showcase-datepicker", in_body=True)
+            wait_bounds(cli_bin, ready_file, "showcase-datepicker-dialog")
+            act("showcase-datepicker-calendar-next")
+            act("showcase-datepicker-calendar-day-9")
+            wait_absent(cli_bin, ready_file, "showcase-datepicker-dialog")
+            selected_dates.append(selection(9))
+            chart = body.reveal("showcase-chart", 160)
+            chart_frame = screenshots_dir / "02-collections-data.png"
+            captures["collections_data"] = capture_and_verify_png(cli_bin, ready_file, chart_frame)
+            with Image.open(chart_frame) as frame:
+                bars = chart_pixels(frame, viewport, chart)
 
             # 4. Overlays (all 10 interactive + OS Escape dismissal!)
             switch_panel("tab-overlays-btn", "showcase-overlays-panel")
@@ -453,7 +475,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             # Dialog + real OS Escape dismissal + button close re-check
             act("showcase-open-dialog-btn")
             wait_bounds(cli_bin, ready_file, "showcase-dialog")
-            os_key("Escape", bridge_proc.pid, env)
+            os_key("Escape", (chrome_proc or bridge_proc).pid, env)
             wait_absent(cli_bin, ready_file, "showcase-dialog")
             act("showcase-open-dialog-btn")
             wait_bounds(cli_bin, ready_file, "showcase-dialog")
@@ -473,16 +495,22 @@ def run_suite(args: argparse.Namespace) -> dict:
                 ("showcase-open-popover-btn", "showcase-popover", "showcase-close-popover-btn"),
                 ("showcase-open-tooltip-btn", "showcase-tooltip", "showcase-open-tooltip-btn"),
                 ("showcase-open-hovercard-btn", "showcase-hovercard", "showcase-close-hovercard-btn"),
-                ("showcase-open-dropdown-btn", "showcase-dropdown", "showcase-open-dropdown-btn"),
-                ("showcase-open-contextmenu-btn", "showcase-contextmenu", "showcase-open-contextmenu-btn"),
+                ("showcase-open-dropdown-btn", "showcase-dropdown", "showcase-dropdown-measure"),
+                ("showcase-open-contextmenu-btn", "showcase-contextmenu", "showcase-context-expand"),
                 ("showcase-open-drawer-btn", "showcase-drawer", "showcase-close-drawer-btn"),
                 ("showcase-open-toast-btn", "showcase-toast", "showcase-close-toast-btn"),
             ]
+            menu_actions = {"showcase-dropdown": "Measure selected", "showcase-contextmenu": "Preview expanded"}
+            menu_receipts = {}
             for open_btn, overlay_id, close_btn in overlay_flows:
                 act(open_btn)
                 wait_bounds(cli_bin, ready_file, overlay_id)
                 act(close_btn)
                 wait_absent(cli_bin, ready_file, overlay_id)
+                if overlay_id in menu_actions:
+                    label = wait_bounds(cli_bin, ready_file, "showcase-overlay-result")
+                    assert label["name"] == menu_actions[overlay_id], label
+                    menu_receipts[overlay_id] = label["name"]
 
             # Capture Sheet while open, then close
             act("showcase-open-sheet-btn")
@@ -493,33 +521,41 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             # 5. Desktop & Mobile Companions (10/10)
             switch_panel("tab-desktop-btn", "showcase-desktop-mobile-panel")
-            for nid in [
-                "showcase-toolbar", "showcase-splitpane", "showcase-treeview",
-                "showcase-safearea", "showcase-topbar", "showcase-bottomtabbar", "showcase-statusbar",
-            ]:
-                wait_bounds(cli_bin, ready_file, nid)
+            body.inspect(DEVICE_CONTROLS)
 
-            act("tool-measure-btn", in_body=True)
+            act("tool-inspect-btn", in_body=True)
             act("showcase-splitpane-grow-btn", in_body=True)
             act("showcase-treeview-item-host_state", in_body=True)
-            act("showcase-topbar-back", in_body=True)
+            def mobile_page():
+                return query_node(cli_bin, ready_file, "showcase-mobile-page")["name"]
+
             act("showcase-bottomtabbar-feed", in_body=True)
+            tab_visits = [mobile_page()]
+            act("showcase-topbar-back", in_body=True)
+            tab_visits.append(mobile_page())
 
             act("showcase-open-actionsheet-btn", in_body=True)
             wait_bounds(cli_bin, ready_file, "showcase-actionsheet")
-            act("showcase-actionsheet-export")
+            act("showcase-actionsheet-profile")
             wait_absent(cli_bin, ready_file, "showcase-actionsheet")
+            tab_visits.append(mobile_page())
 
             act("showcase-open-bottomsheet-btn", in_body=True)
             wait_bounds(cli_bin, ready_file, "showcase-bottomsheet")
             captures["desktop_mobile"] = capture_and_verify_png(cli_bin, ready_file, screenshots_dir / "04-desktop-mobile.png")
             act("showcase-bottomsheet-close")
             wait_absent(cli_bin, ready_file, "showcase-bottomsheet")
+            verify_selections(routed, selected_dates, tab_visits)
 
             # 6. Motion Lab (Animated Spring, m0-spring-box, Tween Start/Pause/Resume/Finish, Transition, SharedElement & Virtual Clock M1–M7)
             switch_panel("tab-motion-btn", "showcase-motion-panel")
             wait_bounds(cli_bin, ready_file, "p0-surface-card")
-            wait_bounds(cli_bin, ready_file, "p0-vector-canvas")
+            vector = body.reveal("p0-vector-canvas", 90)
+            vector_frame = screenshots_dir / "05-vector.png"
+            captures["vector"] = capture_and_verify_png(cli_bin, ready_file, vector_frame)
+            with Image.open(vector_frame) as frame:
+                paint = vector_pixels(frame, viewport, vector)
+            body.restore()
             wait_bounds(cli_bin, ready_file, "showcase-motion-group")
             wait_bounds(cli_bin, ready_file, "hero-thumb")
 
@@ -554,12 +590,17 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert clk_det["ok"], f"clock mode deterministic_test failed: {clk_det}"
             thumb = bounds("hero-thumb")
             detail = wait_bounds(cli_bin, ready_file, "hero-detail")["bounds"]
+            before_draw = run_cli(cli_bin, ready_file, "render", "stats")["data"]
+            assert before_draw["render_path"]["drawn_live_proxies"] == 0, before_draw
             act("showcase-shared-toggle-btn")
             frame = run_cli(cli_bin, ready_file, "clock", "advance", "60")["data"]["presentation"]
             heroes = [p for p in frame["proxies"] if p["source_element_id"] == "hero-thumb"]
             assert len(heroes) == 1 and heroes[0]["kind"] == "live_proxy", frame
             hero = heroes[0]["bounds"]
             assert thumb["width"] < hero["width"] < detail["width"], (thumb, hero, detail)
+            shared_draw = await_live_draw(cli_bin, ready_file, before_draw)
+            (screenshots_dir / "shared-draw.json").write_text(json.dumps(
+                {"before": before_draw, "during": shared_draw}, indent=2) + "\n")
             captures["hero_in_flight"] = capture_and_verify_png(
                 cli_bin, ready_file, screenshots_dir / "shared-hero.png")
 
@@ -651,7 +692,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             wait_bounds(cli_bin, ready_file, "showcase-presence-card")
 
             # Real OS Tab key focus traversal check
-            os_key("Tab", bridge_proc.pid, env)
+            os_key("Tab", (chrome_proc or bridge_proc).pid, env)
             time.sleep(0.1)
             captures["motion_lab"] = capture_and_verify_png(cli_bin, ready_file, screenshots_dir / "05-motion-lab.png")
 
@@ -675,9 +716,11 @@ def run_suite(args: argparse.Namespace) -> dict:
                 "display": "Xvfb" if use_xvfb else "desktop",
                 "engine": target.get("engine"),
                 "worker_proof": proof,
-                "uikit_components": 81,
-                "overlays_verified": 10,
-                "companions_verified": 10,
+                "observed_control_count": len(body.coverage),
+                "overlays_verified": len(overlay_flows) + 2,  # Dialog and Sheet have separate flows.
+                "menu_actions": menu_receipts,
+                "selected_dates": selected_dates,
+                "tab_visits": tab_visits,
                 "motion_verified": {
                     "animated_spring_before": anim_before,
                     "animated_spring_samples": anim_samples,
@@ -685,6 +728,10 @@ def run_suite(args: argparse.Namespace) -> dict:
                     "m0_spring_samples": spring_samples,
                     "m0_spring_after": spring_after,
                     "shared_element_flip": True,
+                    "shared_draw": {**{key: shared_draw[key] for key in
+                                      ("backend", "drawn_frames", "generation", "revision")},
+                                    **{key: shared_draw["render_path"][key] for key in
+                                       ("renderer", "drawn_live_proxies")}},
                     "shared_widths": [thumb["width"], hero["width"], detail["width"]],
                     "virtual_clock_and_trajectory": True,
                     "motion_spec_report": rep_res["data"]["report"]["evaluation"],
@@ -701,6 +748,10 @@ def run_suite(args: argparse.Namespace) -> dict:
                 "captures": captures,
                 "viewport": viewport,
                 "routed_inputs": routed,
+                "observed_controls": body.coverage,
+                "separator": rule,
+                "chart": bars,
+                "vector": paint,
                 "scrolls": scrolls,
                 "t4_gpu_present_latency_ms": None,
             }
@@ -712,16 +763,13 @@ def run_suite(args: argparse.Namespace) -> dict:
                     chrome_proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     chrome_proc.kill()
+                    chrome_proc.wait()
             bridge_proc.terminate()
             try:
                 bridge_proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 bridge_proc.kill()
-            if browser_log:
-                browser_log.close()
-            if xvfb is not None:
-                xvfb.terminate()
-                xvfb.wait(timeout=5)
+                bridge_proc.wait()
 
 
 def main() -> int:
