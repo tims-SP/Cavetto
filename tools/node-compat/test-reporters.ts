@@ -1,17 +1,203 @@
 // Spec: docs/specs/node-compat.md
-type Entry = {
-  type: string;
-  data: {name?: string; message?: string; skip?: boolean | string; todo?: boolean | string; nesting?: number};
+import {Transform, type TransformCallback, type TransformOptions} from "node:stream";
+import {relative} from "node:path";
+import {inspect} from "node:util";
+
+type Hit = {line:number; count:number; name?:string};
+type CoverageFile = {
+  path:string; functions:Hit[]; branches:Hit[]; lines:Hit[];
+  totalFunctionCount:number; coveredFunctionCount:number;
+  totalBranchCount:number; coveredBranchCount:number;
+  totalLineCount:number; coveredLineCount:number;
 };
+type Data = {
+  name?:string; message?:string; nesting?:number; level?:string;
+  skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean;
+  file?:string; line?:number; column?:number; classname?:string;
+  details?:{duration_ms:number; passed_on_attempt?:number; error?:Error & {failureType?:string;code?:string}};
+  summary?:{workingDirectory:string; files:CoverageFile[]};
+};
+type Entry = {type:string; data:Data};
 type Source = Iterable<Entry> | AsyncIterable<Entry>;
 
+function title(data:Data, failed:boolean, showCause=false) {
+  const {skip,todo,details} = data;
+  let label = String(data.name);
+  let icon = failed ? "✖" : "✔";
+  if (details?.duration_ms) label += ` (${details.duration_ms}ms)`;
+  if (details?.passed_on_attempt !== undefined) label += ` (passed on attempt ${details.passed_on_attempt})`;
+  if (skip !== undefined) {
+    icon = "﹣";
+    label += " # " + (typeof skip==="string" && skip || "SKIP");
+  } else if (todo !== undefined) {
+    if (failed) icon = "⚠";
+    label += " # " + (typeof todo==="string" && todo || "TODO");
+  } else if (data.expectFailure !== undefined) label += " # EXPECTED FAILURE";
+  const error = details?.error;
+  if (showCause && error) label += "\n  " + inspect(error.cause ?? error).replaceAll("\n","\n  ");
+  return icon + " " + label + "\n";
+}
+
 export async function* dot(source: Source) {
-  for await (const {type} of source) {
-    if (type === "test:pass") yield ".";
-    if (type === "test:fail") yield "X";
+  const errors:Data[] = [];
+  const diagnostics:string[] = [];
+  let columns = 0;
+  for await (const {type,data} of source) {
+    if (type==="test:diagnostic" && data.level==="error") diagnostics.push("ℹ "+data.message+"\n");
+    if (type!=="test:pass" && type!=="test:fail") continue;
+    if (type==="test:fail") errors.push(data);
+    yield type==="test:pass" ? "." : "X";
+    if (++columns >= Math.max(process.stdout?.columns ?? 20,20)) {
+      yield "\n";
+      columns = 0;
+    }
   }
   yield "\n";
+  yield* diagnostics;
+  if (errors.length) {
+    yield "\nFailed tests:\n\n";
+    for (const data of errors) yield title(data,true,true);
+  }
 }
+
+class SpecReporter extends Transform {
+  #pending: Data[] = [];
+  #errors: Data[] = [];
+  constructor(options?:TransformOptions) { super({...options,writableObjectMode:true}); }
+  #render({type,data}:Entry) {
+    const indent = (item:Data) => "  ".repeat(item.nesting ?? 0);
+    switch (type) {
+      case "test:start": this.#pending.push(data); return;
+      case "test:stdout":
+      case "test:stderr": return data.message;
+      case "test:log":
+      case "test:diagnostic": return indent(data) + "ℹ " + data.message + "\n";
+      case "test:fail":
+      case "test:pass": {
+        if (type==="test:fail" && data.details?.error?.failureType!=="subtestsFailed") this.#errors.push(data);
+        // Print the parent headings only when the first child finishes.
+        this.#pending.pop();
+        const headings = this.#pending.map(item=>indent(item)+"▶ "+item.name+"\n").join("");
+        this.#pending.length = 0;
+        return headings + indent(data) + title(data,type==="test:fail");
+      }
+    }
+  }
+  override _transform(event:Entry, _encoding:BufferEncoding, done:TransformCallback) {
+    let text:string | undefined;
+    try { text=this.#render(event); } catch (e) { done(e as Error); return; }
+    done(null,text);
+  }
+  override _flush(done:TransformCallback) {
+    if (!this.#errors.length) return done();
+    let text = "\n✖ failing tests:\n\n";
+    for (const data of this.#errors) {
+      if (data.file) text += `test at ${relative(process.cwd(),data.file)}:${data.line}:${data.column}\n`;
+      text += title(data,true,true);
+    }
+    done(null,text);
+  }
+}
+export function spec(options:TransformOptions={}) { return new SpecReporter(options); }
+
+function coverageRecord(file:CoverageFile, directory:string) {
+  const out = ["SF:"+relative(directory,file.path)];
+  const names = file.functions.map((fn,i)=>fn.name || "anonymous_"+i);
+  file.functions.forEach((fn,i)=>out.push(`FN:${fn.line},${names[i]}`));
+  file.functions.forEach((fn,i)=>out.push(`FNDA:${fn.count},${names[i]}`));
+  out.push("FNF:"+file.totalFunctionCount,"FNH:"+file.coveredFunctionCount);
+  file.branches.forEach((branch,i)=>out.push(`BRDA:${branch.line},${i},0,${branch.count}`));
+  out.push("BRF:"+file.totalBranchCount,"BRH:"+file.coveredBranchCount);
+  for (const hit of file.lines.toSorted((a,b)=>a.line-b.line)) out.push(`DA:${hit.line},${hit.count}`);
+  out.push("LH:"+file.coveredLineCount,"LF:"+file.totalLineCount,"end_of_record");
+  return out.join("\n")+"\n";
+}
+class LcovReporter extends Transform {
+  constructor(options?:TransformOptions) { super({...options,writableObjectMode:true}); }
+  override _transform({type,data}:Entry, _encoding:BufferEncoding, done:TransformCallback) {
+    if (type!=="test:coverage") return done();
+    let text:string;
+    try {
+      if (!data.summary) throw new TypeError("Missing coverage summary");
+      const {files,workingDirectory} = data.summary;
+      text = "TN:\n"+files.map(file=>coverageRecord(file,workingDirectory)).join("");
+    } catch (e) { done(e as Error); return; }
+    done(null,text);
+  }
+}
+export function lcov(options:TransformOptions={}) { return new LcovReporter(options); }
+
+function content(value:string) {
+  return value.replace(/&(?!(?:#\d{1,7};))/g,"&amp;").replaceAll("<","&lt;");
+}
+function attribute(value:unknown) {
+  return content(String(value)).replaceAll('"',"&quot;").replaceAll("\n","&#10;");
+}
+type Suite = {name:string; depth:number; children:string[]; tests:number; failed:number; skipped:number};
+function suite(data:Data):Suite {
+  return {name:String(data.name),depth:data.nesting??0,children:[],tests:0,failed:0,skipped:0};
+}
+function renderSuite(node:Suite, data:Data, failure:boolean) {
+  const {details,file,skip,todo} = data;
+  const duration = details?.duration_ms ?? 0;
+  const indent = "\t".repeat(node.depth+1);
+  const tag = node.tests ? "testsuite" : "testcase";
+  let attrs = `name="${attribute(node.name)}" time="${(duration/1000).toFixed(6)}"`;
+  if (node.tests) {
+    const start = new Date(Date.now()-duration).toISOString();
+    const hostname = require("./optional.cjs").os.hostname() as string;
+    attrs += ` disabled="0" errors="0" tests="${node.tests}" failures="${node.failed}" skipped="${node.skipped}"`;
+    attrs += ` timestamp="${start}" hostname="${attribute(hostname)}"`;
+  } else {
+    attrs += ` classname="${attribute(data.classname ?? "test")}"`;
+    if (file) attrs += ` file="${attribute(file)}"`;
+    for (const [type,reason] of [["skipped",skip],["todo",todo]] as const) {
+      if (reason) {
+        node.skipped = 1;
+        node.children.push(`${indent}\t<skipped type="${type}" message="${attribute(reason)}"/>\n`);
+      }
+    }
+    if (failure) {
+      node.failed = 1;
+      const error = details?.error;
+      const message = error?.message ?? "";
+      attrs += ` failure="${attribute(message)}"`;
+      const type = attribute(error?.failureType || error?.code);
+      const trace = content(inspect(error,{colors:false,breakLength:Infinity}));
+      node.children.push(`${indent}\t<failure type="${type}" message="${attribute(message.trim())}">\n${trace}\n${indent}\t</failure>\n`);
+    }
+  }
+  const opening = indent+"<"+tag+" "+attrs;
+  return node.children.length ? opening+">\n"+node.children.join("")+indent+"</"+tag+">\n" : opening+"/>\n";
+}
+
+async function* junitReporter(source:Source) {
+  yield '<?xml version="1.0" encoding="utf-8"?>\n';
+  yield "<testsuites>\n";
+  const stack:Suite[] = [];
+  const roots:string[] = [];
+  for await (const {type,data} of source) {
+    if (type==="test:start") stack.push(suite(data));
+    if (type==="test:diagnostic" || type==="test:log") {
+      const comment = String(data.message).replaceAll("--","&#45;&#45;");
+      (stack.at(-1)?.children ?? roots).push("\t".repeat((data.nesting??0)+1)+"<!-- "+comment+" -->\n");
+    }
+    if (type!=="test:pass" && type!=="test:fail") continue;
+    const active = stack.at(-1);
+    const node = active && active.name===data.name && active.depth===(data.nesting??0) ? stack.pop()! : suite(data);
+    const text = renderSuite(node,data,type==="test:fail");
+    const parent = stack.at(-1);
+    if (parent) {
+      parent.children.push(text);
+      parent.tests++;
+      if (node.failed) parent.failed++;
+      if (node.skipped) parent.skipped++;
+    } else roots.push(text);
+  }
+  yield* roots;
+  yield "</testsuites>\n";
+}
+export {junitReporter as junit};
 
 export async function* tap(source: Source) {
   yield "TAP version 13\n";

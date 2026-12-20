@@ -289,6 +289,48 @@ async function portableModules() {
   })());
   assert.equal((await dots.next()).value, ".");
   await dots.return?.(undefined);
+  await reporterOutputs();
+}
+
+async function reporterOutputs() {
+  const {junit,lcov,spec} = require("node:test/reporters") as typeof import("./test-reporters.ts");
+  const suite = {name:"group",nesting:0,details:{duration_ms:123}};
+  const leaf = {name:'a < "&',nesting:1,details:{duration_ms:5},skip:"later"};
+  const events = [
+    {type:"test:start",data:suite},
+    {type:"test:start",data:leaf},
+    {type:"test:pass",data:leaf},
+    {type:"test:pass",data:suite},
+    {type:"test:diagnostic",data:{message:"done--",nesting:0}},
+  ];
+  const parts:string[] = [];
+  for await (const chunk of junit(events)) parts.push(chunk);
+  const xml = parts.join("");
+  assert.ok(xml.includes('tests="1" failures="0" skipped="1"'));
+  assert.ok(xml.includes('name="a &lt; &quot;&amp;" time="0.005000"'));
+  assert.ok(xml.includes('<skipped type="skipped" message="later"/>'));
+  assert.ok(xml.includes('<!-- done&#45;&#45; -->'));
+  const streamOutput = (stream:import("node:stream").Transform, input:unknown[]) => {
+    return new Promise<string>((resolve,reject)=>{
+      let output = "";
+      stream.on("data",chunk=>{ output+=String(chunk); });
+      stream.once("error",reject);
+      stream.once("end",()=>resolve(output));
+      for (const item of input) stream.write(item);
+      stream.end();
+    });
+  };
+  assert.equal(await streamOutput(spec(),events),'▶ group\n  ﹣ a < "& (5ms) # later\n✔ group (123ms)\nℹ done--\n');
+  const file = {
+    path:"/src/m.js",functions:[{name:"",line:4,count:2}],totalFunctionCount:1,coveredFunctionCount:1,
+    branches:[{line:4,count:0}],totalBranchCount:1,coveredBranchCount:0,
+    lines:[{line:5,count:0},{line:4,count:1}],totalLineCount:2,coveredLineCount:1,
+  };
+  const summary = {workingDirectory:"/src",files:[file,{...file,path:"/src/lib/n.js"}]};
+  const record = "FN:4,anonymous_0\nFNDA:2,anonymous_0\nFNF:1\nFNH:1\nBRDA:4,0,0,0\nBRF:1\nBRH:0\nDA:4,1\nDA:5,0\nLH:1\nLF:2\nend_of_record\n";
+  const coverage = await streamOutput(lcov(),[...events,{type:"test:coverage",data:{summary}}]);
+  assert.equal(coverage,"TN:\nSF:m.js\n"+record+"SF:lib/n.js\n"+record);
+  assert.equal(file.lines[0]?.line,5);
 }
 
 async function histogramTiming() {
