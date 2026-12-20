@@ -365,7 +365,6 @@ class Screen:
                     return None
                 self.save(name, self.path)
                 return point
-            controls = {}
             positions = {}
             if buttons or missing:
                 for bounds in manager_buttons(image):
@@ -376,9 +375,10 @@ class Screen:
                     left, top, right, bottom = bounds
                     label = self.labels[key]
                     point = ((left + right) // 2, (top + bottom) // 2)
-                    controls[label] = point
-                    positions.setdefault(label, []).append(point)
-                if not all(words(b) in controls for b in buttons) or any(words(b) in controls for b in missing):
+                    points = positions.setdefault(label, [])
+                    if point not in points:
+                        points.append(point)
+                if not all(words(b) in positions for b in buttons) or any(words(b) in positions for b in missing):
                     return None
             readings = []
             if conditions:
@@ -395,7 +395,7 @@ class Screen:
                 else:
                     return None
             self.save(name, self.path)
-            self.image, self.controls = image, controls
+            self.image = image
             self.positions = positions
             return True
         try:
@@ -405,15 +405,18 @@ class Screen:
                 self.save(name + "-timeout", self.path)
             raise
 
-    def click(self, window, label, *, under=None):
-        point = self.controls[words(label)]
-        if under:
-            # A multi-application library has one Manage row per card.
-            # Refuse ambiguity rather than defaulting to the final row.
-            title = text_point(self.image, under, self.env)
-            require(title, "Expected a visible application title")
-            candidates = [p for p in self.positions[words(label)] if 0 < p[1] - title[1] <= 110]
-            require(len(candidates) == 1, "No unique action in the selected application card")
-            point = candidates[0]
-        window.click(*point)
-        return point
+    def click(self, window, label, *, app_id=None):
+        points = self.positions.get(words(label), [])
+        if app_id is not None:
+            # Read only the metadata line above each action on the 1x library
+            # card. Titles are untrusted and may be identical across apps.
+            def matches(point):
+                _, y = point
+                row = self.image.crop((34, y - 50, self.image.width - 34, y - 23))
+                line = ImageOps.invert(row.convert("L")).resize((row.width * 3, row.height * 3))
+                return ocr(line, self.env, 7).split()[:1] == [app_id]
+
+            points = [point for point in points if matches(point)]
+        require(len(points) == 1, f"Expected a unique {label} action for {app_id or 'the current screen'}")
+        window.click(*points[0])
+        return points[0]

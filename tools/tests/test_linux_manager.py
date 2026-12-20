@@ -184,25 +184,37 @@ class ManagerScreenTest(unittest.TestCase):
             window.screenshot.assert_called_once()
             self.assertEqual(recognize.call_args.args[2], 7)
 
-    def test_card_selection_resists_missing_and_ambiguous_rows(self):
+    def test_shared_label_requires_a_unique_action_before_click(self):
+        with tempfile.TemporaryDirectory() as root:
+            window = Mock()
+            window.screenshot.side_effect = Image.new("RGB", (820, 680)).save
+            screen = x11.Screen(Path(root) / "frame.png", {}, Mock())
+            first, second = (40, 237, 116, 275), (40, 383, 116, 421)
+            with patch.object(x11, "manager_buttons", side_effect=[[first, second], [first, first]]), \
+                 patch.object(x11, "ocr", return_value="Open"):
+                screen.read(window, "both", buttons=("Open",))
+                for label in ("Open", "Manage"):
+                    with self.assertRaises(AssertionError):
+                        screen.click(window, label)
+                window.click.assert_not_called()
+                screen.read(window, "one", buttons=("Open",))
+                self.assertEqual(screen.click(window, "Open"), (78, 256))
+                window.click.assert_called_once_with(78, 256)
+
+    def test_card_selection_requires_one_exact_visible_id(self):
         screen = x11.Screen(None, {}, None)
         screen.image = Image.new("RGB", (820, 680))
-        screen.controls = {"open": (74, 355)}
-        screen.positions = {"open": [(74, 230), (74, 355)]}
+        screen.positions = {"manage": [(164, 256), (164, 402)]}
         window = Mock()
-        with patch.object(x11, "text_point", return_value=(130, 154)) as title:
-            screen.click(window, "Open", under="Field Journal")
-            window.click.assert_called_once_with(74, 230)
-            window.reset_mock()
-            for location in ((130, 20), None):
-                title.return_value = location
-                with self.assertRaises(AssertionError):
-                    screen.click(window, "Open", under="Field Journal")
-            title.return_value = (130, 154)
-            screen.positions["open"].append((180, 230))
-            with self.assertRaises(AssertionError):
-                screen.click(window, "Open", under="Field Journal")
-            window.click.assert_not_called()
+        target = "org.example.notes"
+        for rows in (("", ""), (target + ".alt", "org-example-notes"), (target, target)):
+            with patch.object(x11, "ocr", side_effect=rows), self.assertRaises(AssertionError):
+                screen.click(window, "Manage", app_id=target)
+        window.click.assert_not_called()
+        rows = ["org.example.journal · v1 · Enabled", target + " · v1 · Enabled"]
+        with patch.object(x11, "ocr", side_effect=rows):
+            screen.click(window, "Manage", app_id=target)
+        window.click.assert_called_once_with(164, 402)
 
     def test_light_action_is_found_when_page_ocr_omits_the_label(self):
         with tempfile.TemporaryDirectory() as root:

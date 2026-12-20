@@ -63,7 +63,7 @@ class ShellApps:
     def details(self, info, **kwargs):
         tag = f"v{info['version']}"
         self.screen.catalog(self.shell, tag + "-list", count=1, **kwargs)
-        if "close" not in self.screen.controls:
+        if "close" not in self.screen.positions:
             self.screen.click(self.shell, "Details")
         self.screen.catalog(self.shell, tag + "-identity", count=1, details=True, **kwargs)
         self.screen.identity(info)

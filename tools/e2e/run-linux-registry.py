@@ -162,7 +162,7 @@ class Recipient(manager.Manager):
     def latest(self, stage):
         self.read(stage, "Next", "Back", "Choose v10", "Choose v9",
                   conditions=("Installed version 2",), missing=("Previous", "Choose v1"))
-        scrolled = words("Choose v2") not in self.screen.controls
+        scrolled = words("Choose v2") not in self.screen.positions
         if scrolled:
             scroll_actions(self.window)
             self.read(stage + "-lower", "Choose v10", "Choose v9", "Choose v2", missing=("Choose v1",))

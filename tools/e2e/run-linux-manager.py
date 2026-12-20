@@ -94,8 +94,8 @@ class Manager:
     def read(self, name, *buttons, conditions=(), missing=()):
         self.screen.read(self.window, name, conditions=conditions, buttons=buttons, missing=missing)
 
-    def click(self, label, *, under=None):
-        point = self.screen.click(self.window, label, under=under)
+    def click(self, label, *, app_id=None):
+        point = self.screen.click(self.window, label, app_id=app_id)
         self.record("click", button=label, point=point)
 
     def pick(self, label, title, file):
@@ -236,8 +236,8 @@ class Manager:
         with self.launch(stage, version, previous=previous) as app:
             self.observe_note(app, stage, version, note=note, edit=edit)
 
-    def change(self, stage, action, warning, result, *, cancel_first=False, under=None):
-        self.click("Manage", under=under)
+    def change(self, stage, action, warning, result, *, cancel_first=False, app_id=None):
+        self.click("Manage", app_id=app_id)
         self.read(stage + "-settings", action, "Back")
         self.click(action)
         self.read(stage + "-confirm", action, "Cancel", conditions=(warning,))

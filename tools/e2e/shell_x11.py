@@ -154,7 +154,7 @@ class ShellScreen(Screen):
                 return False
             self.save_frame(name, self.path)
             self.image = image
-            self.controls = {k: v[0] for k, v in controls.items() if len(v) == 1}
+            self.positions = controls
             return True
 
         try:
