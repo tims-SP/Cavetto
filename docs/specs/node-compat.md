@@ -111,6 +111,8 @@ npm run test:node:engine
 - **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。暂不支持共享文件偏移、任意脚本路径、IPC 通道或 `cluster.fork`。
 - **工作线程启动应用子进程**。Linux 上的预打包 Worker 允许通过 spawnSync 和 execFileSync 启动宿主指定的应用入口，参数必须与授权一致。主线程和工作线程共用四个进程名额。每轮仅单独计算已启动子进程的原生等待时间，累计最多五秒，JavaScript 执行预算不变。工作线程仍不能启动外部程序或异步子进程。专用宿主需在启动应用前读取并移除临时目录下可选的 environment.json，将字符串键值对填入 NodeConfig.env。操作系统环境保持清空。
 
+- **Linux 应用子进程引导**。仅为宿主授权的应用重入复用 Node 引导脚本的 Stencil。父代在私有临时目录生成缓存，启动时将缓存链接到本次子进程的独立目录，始终传递宿主提供的源码。专用宿主必须使用该私有目录作为子进程状态根，不能从应用可写目录加载引导缓存。引导与应用分别校验，遵守[运行时的缓存与执行边界](runtime-and-core.md)。临时目录创建或链接失败时仍可从源码启动。宿主从 NodeObserver 的 entry_bootstrap 读取引导命中、编译和失效次数，从 entry_cache_error 读取首次创建或传递失败的操作和错误类别。撤权后不交付在途子进程的输出。
+
 - **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。`cluster` 支持主进程设置、事件和 Worker 包装，未接入 fork、子进程 IPC 或多进程端口调度。工作线程的逻辑名称通过启动数据传入。
 - **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。DOMException 的顶层结构化克隆保留消息、名称、代码及堆栈。不可克隆标记检查数据属性，未覆盖访问器动态返回的嵌套对象。标记不可转移的对象会拒绝转移，一般转移列表仍未实现。
 - **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。Web 端仅注册 33 个模块，排除原生文件、网络、定时器、Worker、子进程、SQLite 等能力。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。

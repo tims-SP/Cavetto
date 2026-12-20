@@ -181,6 +181,17 @@ fn main() -> Result<(), String> {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
+            if v["status"] == "PROCESS_REVOKE" && !revoked && !child {
+                let snapshot = observer.snapshot();
+                if snapshot["permission_handles"] != 1 || snapshot["active_tasks"] != 1 {
+                    return Err("expected one active application child".into());
+                }
+                report!("before_revoke={snapshot}");
+                core.revoke_node_capability(target, "process.exec.fixed")?;
+                revoked = true;
+                report!("process_revoked=true");
+            }
             if v["status"] == "P0_READY_REVOKE" && !revoked {
                 core.revoke_node_capability(target, "storage.app.files")?;
                 core.revoke_node_capability(target, "network.dns.lookup")?;

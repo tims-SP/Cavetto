@@ -154,6 +154,10 @@ pub struct Metrics {
     pub tls_handshake_ns: AtomicU64,
     pub tls_handshake_max_ns: AtomicU64,
     pub event_overflow: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub(super) entry_bootstrap: std::sync::OnceLock<crate::stencil::StencilCacheStats>,
+    #[cfg(target_os = "linux")]
+    entry_cache_error: std::sync::OnceLock<(&'static str, std::io::ErrorKind)>,
 }
 impl std::ops::Deref for Metrics {
     type Target = super::node_binary::BinaryMetrics;
@@ -170,6 +174,21 @@ impl Metrics {
         }
         let mut snapshot = json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"referenced_timers":get!(referenced_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"crypto_key_imported":get!(crypto_key_imported),"crypto_cipher_direct":get!(crypto_cipher_direct),"crypto_inplace_bytes":get!(crypto_inplace_bytes),"crypto_cipher_buffered":get!(crypto_cipher_buffered),"crypto_cipher_buffered_peak":get!(crypto_cipher_buffered_peak),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)});
         snapshot["referenced_network"]=Value::from(get!(referenced_network));
+        #[cfg(target_os = "linux")]
+        if let Some(stats) = self.entry_bootstrap.get() {
+            snapshot["entry_bootstrap"] = json!({
+                "hits": stats.hits,
+                "compiles": stats.compiles,
+                "invalidations": stats.invalidations,
+            });
+        }
+        #[cfg(target_os = "linux")]
+        if let Some((operation, kind)) = self.entry_cache_error.get() {
+            snapshot["entry_cache_error"] = json!({
+                "operation": operation,
+                "kind": format!("{kind:?}"),
+            });
+        }
         snapshot
     }
 }

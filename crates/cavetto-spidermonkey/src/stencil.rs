@@ -359,6 +359,9 @@ fn instantiate_and_execute_stencil(
     Ok(())
 }
 
+#[cfg(feature = "node-compat")]
+pub(crate) const NODE_BOOTSTRAP: &str = "node-compat-bootstrap.js";
+
 pub(crate) struct StencilCache {
     dir: PathBuf,
     engine_tag: [u8; 32],
@@ -367,6 +370,10 @@ pub(crate) struct StencilCache {
 impl StencilCache {
     pub(crate) fn open(cache_dir: PathBuf, engine_version: &str) -> Result<Self, String> {
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+        Ok(Self::in_directory(cache_dir, engine_version))
+    }
+
+    pub(crate) fn in_directory(cache_dir: PathBuf, engine_version: &str) -> Self {
         let mut h = Sha256::new();
         h.update(b"cavetto-stencil-engine-v1\0");
         h.update(engine_version.as_bytes());
@@ -378,10 +385,10 @@ impl StencilCache {
             b"be"
         });
         let engine_tag: [u8; 32] = h.finalize().into();
-        Ok(Self {
+        Self {
             dir: cache_dir,
             engine_tag,
-        })
+        }
     }
 
     pub(crate) fn path_for(&self, name: &str) -> PathBuf {
@@ -391,6 +398,26 @@ impl StencilCache {
         h.update(name.as_bytes());
         let hex = format!("{:x}", h.finalize());
         self.dir.join(format!("{hex}.stencil"))
+    }
+
+    // A host script must never hit an application artifact, even if their names match.
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    pub(crate) fn entry_bootstrap(&self) -> Self {
+        Self {
+            dir: self.dir.join("entry-bootstrap"),
+            engine_tag: self.engine_tag,
+        }
+    }
+
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    pub(crate) fn stage_entry_bootstrap(&self, state: &Path) -> std::io::Result<()> {
+        let child = Self {
+            dir: dir_opt(state),
+            engine_tag: self.engine_tag,
+        }
+        .entry_bootstrap();
+        fs::create_dir_all(&child.dir)?;
+        fs::hard_link(self.path_for(NODE_BOOTSTRAP), child.path_for(NODE_BOOTSTRAP))
     }
 
     fn source_hash(source: &str) -> [u8; 32] {

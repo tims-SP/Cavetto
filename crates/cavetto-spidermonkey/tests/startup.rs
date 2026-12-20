@@ -123,3 +123,51 @@ fn debugger_is_passive_until_the_host_requests_debugging() {
     assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
     runtime.close(target).unwrap();
 }
+
+#[cfg(all(feature = "node-compat", target_os = "linux"))]
+#[test]
+fn child_bootstrap_is_verified_separately_and_never_retried_after_execution() {
+    use cavetto_spidermonkey::{NodeConfig, NodeEntry};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(3)).unwrap();
+    let child = |source: &str| {
+        let mut config = NodeConfig::sandboxed(source);
+        config.entry = Some(NodeEntry::Child {
+            argv: vec!["/entry.cjs".into(), "child".into()],
+            stdout: std::sync::Arc::new(tempfile::tempfile().unwrap()),
+        });
+        config
+    };
+    let bootstrap = "globalThis.__cavettoNodeTicks = () => false;";
+    let changed = "globalThis.__cavettoNodeTicks = () => false; globalThis.changed = true;";
+    for (source, hits, compiles, invalidations) in [
+        (bootstrap, 0, 1, 0),
+        (bootstrap, 1, 0, 0),
+        (changed, 0, 1, 1),
+    ] {
+        let target = runtime
+            .activate_node_compat(bundle(READY), child(source))
+            .unwrap();
+        let stats = runtime.node_observer(target).unwrap().snapshot();
+        assert_eq!(stats["entry_bootstrap"]["hits"], hits);
+        assert_eq!(stats["entry_bootstrap"]["compiles"], compiles);
+        assert_eq!(stats["entry_bootstrap"]["invalidations"], invalidations);
+        assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+        runtime.close(target).unwrap();
+    }
+    let app = runtime.stencil_cache_stats();
+    assert_eq!((app.compiles, app.hits, app.invalidations), (1, 2, 0));
+
+    let throws = r#"
+        if (globalThis.executed) throw Error("repeated bootstrap");
+        globalThis.executed = true;
+        throw Error("malformed decode stencil");
+    "#;
+    for _ in 0..2 {
+        let error = runtime
+            .activate_node_compat(bundle(READY), child(throws))
+            .unwrap_err();
+        assert!(error.contains("malformed decode stencil"), "{error}");
+    }
+}

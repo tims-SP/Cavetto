@@ -668,9 +668,34 @@ pub(super) fn run(
         }
         node.borrow_mut().prepare_entry_map(&name, &source);
         let boot = node.borrow().config.bootstrap.clone();
-        let opts =
-            CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);
-        evaluate_script(cx, global, &boot, result.handle_mut(), opts).map_err(|_| exception(cx))?;
+        #[cfg(target_os = "linux")]
+        let cache = node.borrow().entry_bootstrap_cache(state.cache.as_deref());
+        #[cfg(not(target_os = "linux"))]
+        let cache: Option<Arc<StencilCache>> = None;
+        let script = crate::stencil::NODE_BOOTSTRAP;
+        if let Some(cache) = cache {
+            // Remain under the initialization deadline. Application counters
+            // and the first JS turn start independently after host bootstrap.
+            let mut stats = StencilCacheStats::default();
+            load_or_compile_and_execute(
+                cx,
+                global,
+                script,
+                &boot,
+                result.handle_mut(),
+                Some(&cache),
+                &mut stats,
+                exception,
+                || Ok(()),
+            )?;
+            #[cfg(target_os = "linux")]
+            node.borrow().io.metrics.entry_bootstrap.get_or_init(|| stats);
+        } else {
+            let filename = CString::new(script).expect("static bootstrap filename has no NUL");
+            let opts = CompileOptionsWrapper::new(cx, filename, 1);
+            evaluate_script(cx, global, &boot, result.handle_mut(), opts)
+                .map_err(|_| exception(cx))?;
+        }
         node.borrow_mut().finish_bootstrap();
     }
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
