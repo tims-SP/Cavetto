@@ -93,6 +93,13 @@ The inventory loads the public TLS entry before the private modules. Loading `_t
 
 The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 489-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
 
+To verify that asynchronous flush and close wait for earlier writes on the same descriptor while independent files continue to make progress, run the queue tests from the repository root.
+
+```sh
+tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts --bundle --platform=node --outfile=tools/node-compat/dist/file-queue.test.cjs
+node --test tools/node-compat/dist/file-queue.test.cjs
+```
+
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
 
 The directory and stream probes cover concurrent directory reads and close, aborted stat, read-only directory descriptors, lazy dates, inherited stream options, custom filesystem callbacks, FileHandle lifetimes, vector writes, flush and close. The fork probe provisions the same virtual temporary directory in a fresh child instance. It checks the real child exit status.

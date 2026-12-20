@@ -17,7 +17,7 @@ function taskAsync(op,args,input){
     result(task(header,bytes));
     tasks.set(id,{resolve,reject,op});
   }
-  if(op.startsWith("fs."))fileQueue.submit({header,bytes,start,reject});
+  if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
   else start(header,bytes);
  });
 }
@@ -43,7 +43,7 @@ function pump(){
  try {
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
- if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete()}}continue}
+ if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){fire(id);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}

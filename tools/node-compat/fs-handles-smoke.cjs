@@ -9,6 +9,19 @@ const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()
 async function main(){
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
+ // Utf8Stream.destroy() flushes and closes before the write callback
+ // necessarily runs. A native close must not invalidate a submitted write.
+ await Promise.all(Array.from({length:16},async (_,index)=>{
+  const path=p+'/flush-'+index;
+  const fd=fs.openSync(path,'w');
+  const bytes=Buffer.from('pending '+index);
+  const write=new Promise((resolve,reject)=>fs.write(fd,bytes,(error,count)=>error?reject(error):resolve(count)));
+  const flush=new Promise((resolve,reject)=>fs.fsync(fd,error=>error?reject(error):resolve())).then(()=>closeTask(fd));
+  const [count]=await Promise.all([write,flush]);
+  assert.strictEqual(count,bytes.length);
+  assert.deepStrictEqual(fs.readFileSync(path),bytes);
+  fs.unlinkSync(path);
+ }));
  const tmp=fs.mkdtempDisposableSync(p+'/tree-');
  const root=tmp.path;
  try{
