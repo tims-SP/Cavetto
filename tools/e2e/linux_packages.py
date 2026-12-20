@@ -17,6 +17,7 @@ from project_sdk import require, sha256
 from project_x11 import desktop_env
 
 ENTRY = Path("share/applications") / desktop.installer.ENTRY
+DOCS = Path("share/doc/cavetto")
 ICON = Path("share/icons/hicolor/scalable/apps") / (desktop.installer.APP + ".svg")
 
 
@@ -57,7 +58,10 @@ def artifacts(packages, work, files):
         require(actual == wanted, f"Unexpected Debian {field}: {actual}")
     depends = desktop.run("dpkg-deb", "-f", packages / deb, "Depends")
     require("libxkbcommon-x11-0" in depends.split(", "), "Missing X11 keyboard runtime dependency")
+    recommendations = desktop.run("dpkg-deb", "-f", packages / deb, "Recommends").split(", ")
+    require(desktop.ALSA in recommendations and "mpv" not in recommendations, "Unexpected desktop audio dependencies")
     release = desktop.extract_archive(packages / archive, archive.removesuffix(".tar.gz"), work)
+    desktop.read_notices(release / "README.txt")
     desktop.verify_binary(release / "cavetto", arch, version, work)
     return release, packages / deb
 
@@ -97,7 +101,7 @@ def remove_portable(work, env):
 
 
 def check_deb(package, env):
-    """Accept the four exact regular files we ship and no maintainer scripts."""
+    """Accept exactly the shipped files and media notices, without maintainer scripts."""
     require(subprocess.check_output(["dpkg-deb", "-f", package, "Package"], env=env,
                                     timeout=30, text=True).strip() == "cavetto", "Wrong Debian package")
     raw = subprocess.check_output(["dpkg-deb", "--ctrl-tarfile", package], env=env, timeout=30)
@@ -105,7 +109,8 @@ def check_deb(package, env):
         members = [entry for entry in tar if not (entry.name == "." and entry.isdir())]
         require(len(members) == 1 and members[0].name == "./control" and members[0].isfile(),
                 "Unexpected Debian control files")
-    expected = {"./usr/bin/cavetto", f"./usr/{ENTRY}", f"./usr/{ICON}", "./usr/share/doc/cavetto/README"}
+    expected = {"./usr/bin/cavetto", f"./usr/{ENTRY}", f"./usr/{ICON}"}
+    expected.update(f"./usr/{DOCS}/{name}" for name in ("README", *desktop.MEDIA_NOTICES))
     parents = {"./" + str(p) for item in expected for p in Path(item).parents} | {"."}
     with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", package],
                           env=env, stdout=subprocess.PIPE) as process:
@@ -169,6 +174,11 @@ def dpkg(package, release, work, env, *, pipes=None):
     require(binary.stat().st_uid == os.geteuid() and sha256(binary) == sha256(release / "cavetto"),
             "Debian and portable ELF differ in ownership or content")
     require((usr / ICON).read_bytes() == (release / "cavetto.svg").read_bytes(), "Debian icon differs")
+    guide = release / "README.txt"
+    for name, expected in {"README": guide.read_bytes(), **desktop.read_notices(guide)}.items():
+        path = usr / DOCS / name
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size == len(expected)
+                and path.read_bytes() == expected, f"Debian and portable {name} differ")
     command(["desktop-file-validate", usr / ENTRY], work, env)
     require("Exec=/usr/bin/cavetto" in (usr / ENTRY).read_text().splitlines(), "Wrong Debian launcher")
     return binary, arguments
@@ -180,5 +190,5 @@ def remove_deb(arguments, work, env, *, pipes=None):
     else:
         command([*arguments, "--remove", "cavetto"], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
     usr = (linux_dpkg.ROOT if pipes else work / "dpkg-root") / "usr"
-    for path in ("bin/cavetto", ENTRY, ICON, "share/doc/cavetto/README"):
+    for path in ("bin/cavetto", ENTRY, ICON, DOCS / "README", *(DOCS / name for name in desktop.MEDIA_NOTICES)):
         require(not os.path.lexists(usr / path), "dpkg retained a removed file")

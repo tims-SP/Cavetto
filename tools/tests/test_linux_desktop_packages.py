@@ -120,6 +120,144 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                        "src_path": str(source)},
         }
 
+    def video_artifacts(self, project, target):
+        crate = project / "crates/cavetto-host-video"
+        manifest = self.file(crate / "Cargo.toml", b'[package]\nname = "cavetto-host-video"\nversion = "0.1.0"')
+        source = self.file(crate / "src/lib.rs", b"mod player;")
+        out = target / "release/build/cavetto-host-video/abc/out"
+        self.file(out / "libcavetto_media.a", b"!<arch>\nmember")
+        package = "path+" + crate.as_uri() + "#0.1.0"
+        video = {"reason": "compiler-artifact", "package_id": package, "manifest_path": str(manifest),
+                 "target": {"name": "cavetto_host_video", "kind": ["lib"], "crate_types": ["lib"],
+                            "src_path": str(source)}}
+        links = {"reason": "build-script-executed", "package_id": package, "out_dir": str(out),
+                 "linked_libs": ["static=cavetto_media", "static=avformat", "static=avcodec",
+                                 "static=swresample", "static=swscale", "static=avutil", "dl", "m"]}
+        return video, links
+
+    def test_cargo_media_link_requires_local_crate_and_static_artifacts(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
+        video, links = self.video_artifacts(self.root, target)
+        done = {"reason": "build-finished", "success": True}
+
+        def check(*components):
+            rows = (engine, *components, artifact, done)
+            return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
+
+        with patch.object(desktop, "ROOT", self.root):
+            self.assertEqual(check(links, video), target / "release/cavetto")
+            for pair in ((links,), (video,), (video, video, links), (video, links, links),
+                         ({**video, "manifest_path": engine["manifest_path"]}, links),
+                         (video, {**links, "package_id": "other#0.1.0"}),
+                         (video, {**links, "out_dir": str(target / "debug/build/out")}),
+                         (video, {**links, "linked_libs": [*links["linked_libs"], "dylib=avutil"]}),
+                         (video, {**links, "linked_libs": None})):
+                with self.subTest(unexpected=pair), self.assertRaises(ValueError):
+                    check(*pair)
+            for index in range(6):
+                altered = links["linked_libs"].copy()
+                altered[index] = altered[index].replace("static=", "dylib=")
+                with self.assertRaisesRegex(ValueError, "static media"):
+                    check(video, {**links, "linked_libs": altered})
+            path = Path(links["out_dir"]) / "libcavetto_media.a"
+            for data in (b"", b"wrong archive", b"!<arch>\n"):
+                path.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "static media"):
+                    check(video, links)
+            path.unlink()
+            path.symlink_to(self.file("other.a", b"!<arch>\nmember"))
+            with self.assertRaisesRegex(ValueError, "redirected"):
+                check(video, links)
+
+    def test_media_freshness_includes_external_script_headers_and_sources(self):
+        native = "crates/cavetto-host-video/"
+        names = ["tools/build_media.py", native + "Cargo.toml", native + "build.rs"]
+        names.extend(native + "native/" + name for name in
+                     ("audio.c", "audio.h", "convert.c", "decoder.c", "decoder.h", "internal.h", "future.h"))
+        sources = [self.file(name, b"source") for name in names]
+        with patch.object(desktop, "ROOT", self.root):
+            expected = desktop.media_sources()
+            self.assertEqual(set(expected), set(names))
+            for path in sources:
+                path.write_bytes(b"modified")
+                with self.subTest(name=path.name), self.assertRaisesRegex(ValueError, "Media sources changed"):
+                    desktop._assemble(self.root, False, None, "x86_64", self.root / "release/cavetto", media=expected)
+                path.write_bytes(b"source")
+            sources[-1].unlink()
+            sources[-1].symlink_to(sources[0])
+            with self.assertRaisesRegex(ValueError, "Redirected"):
+                desktop.media_sources()
+
+    def test_dynamic_media_and_malformed_needed_are_rejected(self):
+        def entry(soname):
+            return f" 0x0000000000000001 (NEEDED)    Shared library: [{soname}]\n"
+
+        valid = entry("libc.so.6") + entry("libavif.so.16") + entry("libstdc++.so.6")
+        desktop.verify_dynamic(valid)
+        for soname in ("libavcodec.so.62", "libavutil.so", "libswscale.so.8.1.100", "libswresample.so",
+                       "libavformat.so.62", "libavfilter.so", "libmpv.so.2", "libminiaudio.so",
+                       "libAVDevice.so.1", "libpostproc-custom.so", "libcavetto_media.so",
+                       "libasound.so.2", "libpulse.so.0", "libpulse-simple.so.0"):
+            with self.subTest(soname=soname), self.assertRaisesRegex(ValueError, "shared media"):
+                desktop.verify_dynamic(valid + entry(soname))
+        for text in ("", "No dynamic section", valid + "(NEEDED) Shared library: [broken",
+                     valid + entry(""), valid + entry("lib codec.so"), valid + "( needed ) malformed"):
+            with self.assertRaises(ValueError):
+                desktop.verify_dynamic(text)
+
+    def test_portable_guide_preserves_notices_and_rejects_changed_sections(self):
+        guide = self.file("archive/README.txt", b"Cavetto\n")
+        originals = {name: b"\n" + token + b"\r\nraw" for name, token in desktop.MEDIA_NOTICES.items()}
+
+        def emit(*args):
+            self.assertIn("--offline", args)
+            self.assertEqual(args[1], desktop.ROOT / "tools/build_media.py")
+            for name, data in originals.items():
+                (Path(args[-1]) / name).write_bytes(data)
+
+        with patch.object(desktop, "run", side_effect=emit):
+            desktop.append_notices(guide)
+        self.assertEqual(desktop.read_notices(guide), originals)
+        data = guide.read_bytes()
+        for altered in (data[:-8], data + data, data.replace(b"MIT No Attribution", b""),
+                        data.replace(b"tools/build_media.py", b""), data.replace(b"FFmpeg.LICENSE", b"else")):
+            guide.write_bytes(altered)
+            with self.assertRaises(ValueError):
+                desktop.read_notices(guide)
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
+    def test_real_debian_archive_recommends_alsa_and_matches_portable_licenses(self):
+        root = self.root / "portable"
+        archive = self.root / "fixture.deb"
+        for name, data in (("cavetto", b"fixture"), ("cavetto.svg", b"<svg/>"),
+                           ("cavetto.desktop.in", b"[Desktop Entry]\nType=Application\nName=Test\nExec=@EXEC@\n")):
+            self.file(root / name, data)
+        guide = self.file(root / "README.txt", b"Cavetto\n")
+        for name, token in desktop.MEDIA_NOTICES.items():
+            with guide.open("ab") as stream:
+                stream.write(f"\n===== BEGIN {name} =====\n".encode() + token + f"\n===== END {name} =====\n".encode())
+
+        def run(*args, **kwargs):
+            if args[0] == "desktop-file-validate":
+                return ""
+            return subprocess.check_output(args, text=True, cwd=kwargs.get("cwd"), env=kwargs.get("env")).strip()
+
+        with (patch.object(desktop, "deb_dependencies", return_value="libc6"),
+              patch.object(desktop, "verify_binary"), patch.object(desktop, "run", side_effect=run)):
+            desktop.write_deb(root, archive, "x86_64", "1.0.0", "local1", 1700000000)
+        packages.check_deb(archive, os.environ)
+        recommends = desktop.run("dpkg-deb", "-f", archive, "Recommends").split(", ")
+        self.assertIn("libasound2t64 | libasound2", recommends)
+        self.assertNotIn("mpv", recommends)
+        extracted = self.root / "unpacked"
+        desktop.run("dpkg-deb", "-x", archive, extracted)
+        docs = extracted / "usr/share/doc/cavetto"
+        self.assertEqual((docs / "README").read_bytes(), guide.read_bytes())
+        for name, text in desktop.read_notices(guide).items():
+            self.assertEqual((docs / name).read_bytes(), text)
+
     def test_target_directory_uses_cargo_working_directory(self):
         project = self.root / "nested" / "源码 100%\u2028测试"
         library = {"reason": "compiler-artifact", "target": {"name": "cavetto", "kind": ["lib"]}}
@@ -131,7 +269,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             artifact = self.cargo_artifact(project, target)
             artifact["fresh"] = configured is None
             events = "\n".join(json.dumps(e, ensure_ascii=False)
-                               for e in (library, self.engine_artifact(project), artifact, other, done))
+                               for e in (library, self.engine_artifact(project), artifact, other,
+                                         *self.video_artifacts(project, target), done))
             with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
                   patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
                   patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
@@ -164,7 +303,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         done = {"reason": "build-finished", "success": True}
         with patch.object(desktop, "ROOT", self.root):
             def check(*dependencies):
-                rows = (*dependencies, artifact, done)
+                rows = (*dependencies, *self.video_artifacts(self.root, target), artifact, done)
                 return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
             for fresh in (True, False):

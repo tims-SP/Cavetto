@@ -22,9 +22,23 @@ Display and runtime
     RUNE_CPU_FIRST=only cavetto
   The automated installation checks use virtual displays. They cannot
   verify your machine's compositor, input devices or graphics hardware.
-  Install fonts-noto-cjk for Chinese, mpv for local video playback, and
-  zenity for graphical startup errors. File import uses a desktop portal
-  with a FileChooser provider. Credentials need a working Secret Service.
+  Install fonts-noto-cjk for Chinese and zenity for graphical startup errors.
+  File import uses a desktop portal with a FileChooser provider. Credentials
+  need a working Secret Service.
+
+Local video and sound
+  The desktop includes its own decoder and plays local video in the app.
+  Sound uses the system's default ALSA output. On Debian 13, install
+  libasound2t64. On older Debian releases this library is named libasound2.
+  For PipeWire or PulseAudio, enable the matching ALSA plugin provided by
+  your distribution. If sound is unavailable, check the desktop output
+  device and default ALSA routing, then reopen the video.
+
+  The last sections of this packaged README contain the FFmpeg license,
+  instructions for relinking with a modified library and the miniaudio
+  license. The Debian package also puts these separate documents in
+  /usr/share/doc/cavetto. The per-user installation keeps this README at
+  ~/.local/lib/cavetto-desktop/current/README.txt.
 
 Portable archive
   The per-user installer uses Python 3.

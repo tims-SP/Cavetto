@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -30,6 +31,13 @@ SPEC.loader.exec_module(installer)
 ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
          "home", "images", "books", "video")
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
+MEDIA_LIBS = ("cavetto_media", "avformat", "avcodec", "swresample", "swscale", "avutil")
+SHARED_MEDIA = re.compile(r"lib(?:avcodec|avformat|avutil|swscale|swresample|avresample|avfilter|"
+                          r"avdevice|postproc|mpv|miniaudio|cavetto_media|asound|pulse)(?=[^a-z]|$)", re.I)
+MEDIA_NOTICES = {"FFmpeg.LICENSE.txt": b"GNU LESSER GENERAL PUBLIC LICENSE",
+                 "FFmpeg.RELINK.txt": b"tools/build_media.py",
+                 "miniaudio.LICENSE.txt": b"MIT No Attribution"}
+ALSA = "libasound2t64 | libasound2"
 
 
 def run(*args, cwd=ROOT, env=None, timeout=120):
@@ -125,10 +133,105 @@ def check_crate(artifact, crate, source_path):
         raise ValueError(f"Cargo {crate} artifact comes from an unexpected source")
 
 
+def media_sources():
+    """Check the files that control native compilation, including external Cargo inputs."""
+    prefix = "crates/cavetto-host-video"
+    paths = {"tools/build_media.py", f"{prefix}/Cargo.toml", f"{prefix}/build.rs"}
+    native = release_input(f"{prefix}/native/audio.c").parent
+    paths.update(f"{prefix}/native/{name}" for name in
+                 ("audio.c", "audio.h", "convert.c", "decoder.c", "decoder.h", "internal.h"))
+    for path in native.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Redirected native media input")
+        if path.suffix in {".c", ".h"}:
+            paths.add(path.relative_to(ROOT).as_posix())
+    return {name: digest_file(release_input(name)) for name in sorted(paths)}
+
+
+def verify_media_link(video, scripts, target_dir):
+    if video is None:
+        raise ValueError("Missing Cargo video adapter")
+    events = [event for event in scripts if event.get("package_id") == video["package_id"]]
+    if len(events) != 1:
+        raise ValueError("Expected one Cargo video build script")
+    script = events[0]
+    libs = script.get("linked_libs")
+    expected = {f"static={name}" for name in MEDIA_LIBS}
+    if (not isinstance(libs, list) or not all(isinstance(lib, str) for lib in libs)
+            or not expected.issubset(libs)
+            or any(lib not in expected and lib.rsplit("=", 1)[-1] in MEDIA_LIBS for lib in libs)):
+        raise ValueError("Expected static media archives in the Cargo link receipt")
+    out = script.get("out_dir")
+    if not isinstance(out, str):
+        raise ValueError("Missing Cargo video output directory")
+    archive = Path(out) / "libcavetto_media.a"
+    if (archive.resolve() != archive or not archive.is_relative_to(target_dir / "release/build")
+            or not archive.is_file()):
+        raise ValueError("Missing or redirected native media archive")
+    with archive.open("rb") as stream:
+        if stream.read(8) != b"!<arch>\n" or not stream.read(1):
+            raise ValueError("Invalid static media archive")
+
+
+def verify_dynamic(dynamic):
+    """Use the existing C-locale readelf report before invoking the staged executable."""
+    if re.search(r"\((?:RPATH|RUNPATH)\)|\(NEEDED\)[^\n]*\[[^\]\n]*/", dynamic):
+        raise ValueError("Desktop ELF refers to a private library path")
+    needed = 0
+    for line in dynamic.splitlines():
+        if not re.search(r"\(\s*NEEDED\b", line, re.I):
+            continue
+        entry = re.fullmatch(r"\s*(?:0x[\da-fA-F]+\s+)?\(NEEDED\)\s+Shared library:\s*"
+                             r"\[([a-zA-Z0-9_+.-]+)\]\s*", line)
+        if not entry:
+            raise ValueError("Malformed desktop ELF dependency")
+        if SHARED_MEDIA.match(entry[1]):
+            raise ValueError(f"Unexpected shared media dependency: {entry[1]}")
+        needed += 1
+    if not needed:
+        raise ValueError("No dependencies found in the Linux desktop ELF")
+
+
+def append_notices(readme):
+    """The portable v1 installer verifies a fixed file set, including README.txt."""
+    with tempfile.TemporaryDirectory(dir=readme.parent.parent) as temp:
+        run(sys.executable, ROOT / "tools/build_media.py", "notices", "--offline", "--out", temp)
+        with readme.open("ab") as output:
+            for name in MEDIA_NOTICES:
+                path = Path(temp) / name
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
+                    raise ValueError(f"Invalid media notice {name}")
+                output.write(f"\n===== BEGIN {name} =====\n".encode() + path.read_bytes()
+                             + f"\n===== END {name} =====\n".encode())
+    read_notices(readme)
+
+
+def read_notices(readme):
+    """Extract each exact original notice, preserving its bytes and final newline."""
+    if readme.is_symlink() or not readme.is_file() or readme.stat().st_size > 1024 * 1024:
+        raise ValueError("Invalid package README")
+    rest = readme.read_bytes()
+    result = {}
+    for name, marker in MEDIA_NOTICES.items():
+        before, start, rest = rest.partition(f"\n===== BEGIN {name} =====\n".encode())
+        text, end, rest = rest.partition(f"\n===== END {name} =====\n".encode())
+        if (not start or not end or (result and before) or marker not in text or b"\x00" in text
+                or b"\n===== BEGIN " in before or b"\n===== END " in before
+                or b"\n===== BEGIN " in text or b"\n===== END " in text):
+            raise ValueError(f"Missing or malformed media notice {name}")
+        text.decode("utf-8")
+        result[name] = text
+    if rest:
+        raise ValueError("Unexpected data after media notices")
+    return result
+
+
 def cargo_release(output, target_dir):
     """Bind the package to Cargo's actual desktop binary from this successful build."""
     artifact = None
     engine = None
+    video = None
+    scripts = []
     finished = False
     # Other Unicode separators can occur in a valid path within one JSON record.
     for line in output.split("\n"):
@@ -141,6 +244,8 @@ def cargo_release(output, target_dir):
             if event.get("success") is not True:
                 raise ValueError("Cargo did not confirm a successful build")
             finished = True
+        elif event.get("reason") == "build-script-executed":
+            scripts.append(event)
         elif event.get("reason") == "compiler-artifact":
             target = event.get("target")
             if not isinstance(target, dict):
@@ -155,6 +260,11 @@ def cargo_release(output, target_dir):
                     raise ValueError("Expected a minimal SpiderMonkey adapter without development features")
                 check_crate(event, "cavetto-spidermonkey", "src/lib.rs")
                 engine = event
+            if target.get("name") == "cavetto_host_video":
+                if video is not None or target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]:
+                    raise ValueError("Unexpected or duplicate Cargo video adapter")
+                check_crate(event, "cavetto-host-video", "src/lib.rs")
+                video = event
             if target.get("name") == "cavetto_dev_mcp":
                 raise ValueError("Unexpected development control server in the desktop build")
             if target.get("name") != "cavetto" or target.get("kind") != ["bin"]:
@@ -182,6 +292,7 @@ def cargo_release(output, target_dir):
     if (artifact.get("executable") != str(binary) or artifact.get("filenames") != [str(binary)]
             or binary.resolve() != binary or not binary.is_file() or not os.access(binary, os.X_OK)):
         raise ValueError("Unexpected or missing Cargo release executable")
+    verify_media_link(video, scripts, target_dir)
     return binary
 
 
@@ -227,8 +338,7 @@ def verify_binary(binary, arch, version, cwd):
     if inspect_elf(header) != arch:
         raise ValueError("Desktop package architecture mismatch")
     dynamic = run("readelf", "-dW", binary, cwd=cwd, env={**os.environ, "LC_ALL": "C"})
-    if re.search(r"\((?:RPATH|RUNPATH)\)|\(NEEDED\)[^\n]*\[[^\]\n]*/", dynamic):
-        raise ValueError("Desktop ELF refers to a private library path")
+    verify_dynamic(dynamic)
     with tempfile.TemporaryDirectory(dir=cwd) as profile:
         # No developer HOME, project configuration, library path or display server.
         env = {"HOME": profile, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
@@ -265,6 +375,8 @@ def stage(root, binary, *, strip=False):
     copy(ICON, root / "cavetto.svg")
     copy(LINUX / "cavetto.desktop.in", root / "cavetto.desktop.in")
     copy(LINUX / "README.txt", root / "README.txt")
+    if strip:
+        append_notices(root / "README.txt")
     (root / installer.SUMS).write_text(sums(root, installer.PAYLOAD), encoding="ascii")
     installer.verify(root)
 
@@ -301,6 +413,7 @@ def check_archive(archive, name, arch, version):
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         release = extract_archive(archive, name, temp)
+        read_notices(release / "README.txt")
         verify_binary(release / "cavetto", arch, version, temp)
 
 
@@ -333,7 +446,11 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         icon = root / "usr/share/icons/hicolor/scalable/apps" / (installer.APP + ".svg")
         copy(payload / "cavetto", binary, 0o755)
         copy(payload / "cavetto.svg", icon)
-        copy(payload / "README.txt", root / "usr/share/doc/cavetto/README")
+        docs = root / "usr/share/doc/cavetto"
+        copy(payload / "README.txt", docs / "README")
+        notices = read_notices(docs / "README")
+        for name, data in notices.items():
+            (docs / name).write_bytes(data)
         entry.parent.mkdir(parents=True)
         entry.write_text((payload / "cavetto.desktop.in").read_text("utf-8")
                          .replace("@EXEC@", "/usr/bin/cavetto"), encoding="utf-8")
@@ -348,7 +465,8 @@ def write_deb(payload, destination, arch, version, revision, epoch):
             f"Architecture: {ARCHITECTURES[arch]}\nSection: utils\nPriority: optional\n"
             "Maintainer: Cavetto contributors <noreply@github.com>\n"
             f"Installed-Size: {installed_size}\nDepends: {dependencies}\n"
-            "Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-noto-cjk, mpv, zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
+            f"Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-noto-cjk, {ALSA}, "
+            "zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
             "Homepage: https://github.com/tims-SP/Cavetto\n"
             "Description: Cavetto desktop workspace\n"
             " Local reader, staging board, file library and signed applications.\n",
@@ -365,6 +483,10 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         installed = extracted / "usr/bin/cavetto"
         if digest_file(installed) != digest_file(binary):
             raise ValueError("Debian package did not retain the desktop binary")
+        for name in ("README", *notices):
+            path = extracted / docs.relative_to(root) / name
+            if path.is_symlink() or path.read_bytes() != (docs / name).read_bytes():
+                raise ValueError(f"Debian package did not retain {name}")
         run("desktop-file-validate", extracted / entry.relative_to(root))
         verify_binary(installed, arch, version, work)
 
@@ -373,13 +495,16 @@ def package(out, deb, verified_bundle):
     arch = platform.machine()
     if platform.system() != "Linux" or arch not in ARCHITECTURES:
         raise ValueError("Build Linux desktop packages on native x86_64 or aarch64 Linux")
+    media = media_sources()
     binary = build(arch, verified_bundle)
-    _assemble(out, deb, verified_bundle, arch, binary)
+    _assemble(out, deb, verified_bundle, arch, binary, media=media)
 
 
-def _assemble(out, deb, verified_bundle, arch, binary):
+def _assemble(out, deb, verified_bundle, arch, binary, *, media=None):
     if binary.name != "cavetto" or binary.parent.name != "release" or binary.is_symlink():
         raise ValueError("Expected Cargo release/cavetto")
+    if media is None or media_sources() != media:
+        raise ValueError("Media sources changed during the desktop build")
     version = tomllib.loads((ROOT / "crates/cavetto-dev-host/Cargo.toml").read_text())["package"]["version"]
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or run("git", "log", "-1", "--format=%ct"))
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not 0 <= epoch < 2**32:
@@ -401,6 +526,8 @@ def _assemble(out, deb, verified_bundle, arch, binary):
             filename = f"cavetto_{version}+{revision}_{ARCHITECTURES[arch]}.deb"
             write_deb(root, work / filename, arch, version, revision, epoch)
             files.append(filename)
+        if media_sources() != media:
+            raise ValueError("Media sources changed during desktop packaging")
         manifest = work / installer.SUMS
         manifest.write_text(sums(work, files), encoding="ascii")
         for name in (*files, manifest.name):
