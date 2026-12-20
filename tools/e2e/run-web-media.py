@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from media_scenario import check_preview, exercise_libraries, start_playlist, trim_playlist, verify_libraries
 from web_canvas import Canvas, canvas_parser, foundation, run_canvas
@@ -100,6 +100,10 @@ def stopped(page, handle):
     foundation.until(closed, 5)
 
 
+def responsive_size(rect):
+    return abs(rect["height"] - min(360, max(144, rect["width"] * 9 / 16))) < 1
+
+
 def check_movie(view):
     page = view.page
     video = page.locator("canvas[data-cavetto-video]")
@@ -119,7 +123,7 @@ def check_movie(view):
         assert info["hasAudio"], info
         if view.options.without_audio_output:
             assert info["samples"] == info["peak"] == 0 and info["audioMissing"], info
-            view.node("video-audio-unavailable", "Playing without sound")
+            view.node("video-audio-unavailable", "No audio output available. Reconnect your audio device")
         else:
             assert info["samples"] > 0 and info["peak"] > .001, info
             assert not view.read("video-audio-unavailable")
@@ -128,6 +132,7 @@ def check_movie(view):
         assert info["decodedAudio"] > 0 and not info["muted"] and info["volume"] > 0 and info["inline"], info
     view.report["playback"] = info
     rect = video.bounding_box()
+    assert responsive_size(rect) and abs(rect["height"] - 360) < 1, rect
     slot = view.node("video-output")[0]["bounds"]
     canvas = page.locator("canvas[data-rune-canvas]").bounding_box()
     for axis in ("x", "y", "width", "height"):
@@ -147,6 +152,19 @@ def check_movie(view):
         saturated = sum(max(c) - min(c) > 80 for c in colours)
         assert saturated > len(colours) * .12, (image.size, saturated)
         info["saturatedPixels"] = saturated
+        # The slot can hit its height cap. Check the movie's actual colour
+        # extent, including dark side bars, instead of trusting object-fit.
+        if view.options.video is None:
+            assert info["width"] * 9 == info["height"] * 16
+            colours_by_x = [0] * image.width
+            for index, pixel in enumerate(colours):
+                if max(pixel) - min(pixel) > 80:
+                    colours_by_x[index % image.width] += 1
+            edge = next(i for i,n in enumerate(colours_by_x) if n > image.height / 20)
+            right = next(i for i,n in enumerate(reversed(colours_by_x)) if n > image.height / 20)
+            expected = (rect["width"] - rect["height"] * 16 / 9) / 2
+            assert abs(edge - expected) < 3 and abs(right - expected) < 3, (edge, right, expected)
+            info["sideBars"] = [edge, right]
 
 
 def inspect_plane(view, video):
@@ -162,9 +180,15 @@ def inspect_plane(view, video):
 
     # The plane follows the entire content rectangle. A partial scroll may
     # shrink the painted clip, never the original movie's aspect or height.
-    page.set_viewport_size({"width": 940, "height": 490})
-    foundation.until(lambda: (rect := video.bounding_box()) and rect["width"] < initial["width"], 10)
-    before = video.bounding_box()
+    page.set_viewport_size({"width": 820, "height": 490})
+
+    def compact():
+        rect = video.bounding_box()
+        return rect if rect and 144 < rect["height"] < 360 and responsive_size(rect) else None
+
+    before = foundation.until(compact, 12)
+    assert before["width"] < initial["width"]
+    view.snapshot("movie-compact")
     page.mouse.move(before["x"] + 40, before["y"] + 30)
     page.mouse.wheel(0, 218)
 
@@ -176,10 +200,35 @@ def inspect_plane(view, video):
         return (rect, clip) if clip.startswith("inset(") and not clip.startswith("inset(0px") else None
 
     after, clip = foundation.until(clipped, 15)
-    assert abs(after["height"] - initial["height"]) < 1, (initial, after)
+    for key in ("x", "width", "height"):
+        assert abs(after[key] - before[key]) < 1, (before, after)
     view.snapshot("movie-clipped")
+    # Compare identical picture rows at their new page coordinates. Sample
+    # only the overlap of the two actual viewports, away from clip edges.
+    clipped = video.evaluate("""async v => {
+        const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
+        const slots = JSON.parse(cavetto_web_snapshot(false)).mediaSlots;
+        const origin = document.querySelector('canvas[data-rune-canvas]').getBoundingClientRect();
+        return slots.length === 1 ? {top:origin.y + slots[0].clip.y, height:slots[0].clip.height} : null;
+    }""")
+    assert clipped and clipped["top"] - after["y"] > 4, clipped
+    assert 0 < clipped["height"] < after["height"] - 4
+    dx = int(after["x"]) + 4
+    x2 = int(after["x"] + after["width"]) - 4
+    shift = round(before["y"] - after["y"])
+    dy = int(clipped["top"]) + 4
+    end = min(dy + 30, int(clipped["top"] + clipped["height"]) - 4)
+    assert end - dy >= 16 and end + shift < 460
+    with Image.open(view.options.out / "movie-compact.png") as image:
+        first = image.convert("RGB").crop((dx, dy + shift, x2, end + shift))
+    with Image.open(view.options.out / "movie-clipped.png") as image:
+        second = image.convert("RGB").crop((dx, dy, x2, end))
+    assert max(ImageStat.Stat(first).stddev) > 10, "No picture detail in the common rows"
+    difference = max(ImageStat.Stat(ImageChops.difference(first, second)).mean)
+    assert difference < 6, (before, after, clipped, difference)
     view.report["playback"]["plane"] = {"initial": initial, "compact": before, "scrolled": after,
-                                       "clip": clip, "coveredByDialog": True}
+                                       "clip": clip, "matchingRows": end - dy, "rasterError":difference,
+                                       "coveredByDialog": True}
     page.mouse.wheel(0, -400)
     foundation.until(lambda: (r := video.bounding_box()) and abs(r["y"] - before["y"]) < 1, 10)
     page.set_viewport_size({"width": view.options.width, "height": view.options.height})
@@ -192,6 +241,7 @@ def exercise_video(view):
     assert not view.read("video-device"), "inline playback should not advertise an external window"
     click("video-subtitle", "video-clear-subtitle")
     if view.options.replace_captions:
+        view.node("video-caption-file", "From Home")
         click("video-caption-next", "video-caption-file", "b.vtt")
         click("video-subtitle", "video-status", "Subtitles loaded")
         click("video-caption-next", "video-caption-file", "broken.srt")
@@ -250,6 +300,32 @@ def verify_video(view, position):
     handle = player_handle(page)
     resumed = float(view.node("video-position", "Playing")[0]["name"].split("s")[0])
     assert resumed >= position - .3, (resumed, position)
+    if view.options.reload_playing:
+        # The host swaps all eight application VMs as a single generation.
+        # The decoder belongs to the old player, not to the retained library.
+        retired = set(page.workers)
+        assert len(retired) == (9 if view.options.engine == "static" else 8)
+        result = view.cli("app", "reload")
+        assert result["new_generation"] == "gen-2"
+        stopped(page, handle)
+
+        def replaced():
+            page.evaluate("0")
+            return len(page.workers) == 8 and retired.isdisjoint(page.workers)
+
+        foundation.until(replaced, 10)
+        stale = page.evaluate("async () => (await (await fetch('/bridge/state')).json()).browserReports.videoPlayback")
+        assert not stale, "New generation retained stale playback telemetry"
+        click("nav-video", "video-position", "Paused")
+        restored = float(view.node("video-position")[0]["name"].split("s")[0])
+        assert restored >= resumed - .3 and not view.read("video-pause")
+        assert not page.locator("canvas[data-cavetto-video],video").count()
+        view.report["playback"]["reload"] = {
+            "generation":result["new_generation"], "retiredWorkers":len(retired),
+            "retainedPosition":restored, "resumedBeforeReload":resumed,
+        }
+        click("video-play", "video-pause")
+        handle = player_handle(page)
     # Switch real tabs with Chromium's own visibility policy.
     page.evaluate("""() => {
         window.observedHidden = false;
@@ -434,6 +510,8 @@ def main():
                         help="Disable AudioContext. Require a visible warning and advancing video.")
     parser.add_argument("--replace-captions", action="store_true",
                         help="Replace SRT with WebVTT, reject a malformed file and verify a paused seek.")
+    parser.add_argument("--reload-playing", action="store_true",
+                        help="Retire the playing generation with app reload, restore progress and resume explicitly.")
     parser.add_argument("--seek-limits", action="store_true",
                         help="Run an isolated static decoder regression with short and audio-tail movies.")
     parser.add_argument("--expect-unsupported", action="store_true", help="Require a genuinely unsupported video host.")
@@ -458,6 +536,8 @@ def main():
             if asset.is_symlink() or not asset.is_file() or not asset.stat().st_size:
                 parser.error(f"Missing Web video asset: {asset}")
     options.expect_unsupported |= options.without_frame_callback and options.engine == "browser"
+    if options.reload_playing and (options.expect_unsupported or options.seek_limits):
+        parser.error("--reload-playing needs the main playback scenario")
     if options.replace_captions and options.expect_unsupported:
         parser.error("Subtitle replacement needs playback support")
     with tempfile.TemporaryDirectory(prefix="cavetto-web-media-") as temporary:
