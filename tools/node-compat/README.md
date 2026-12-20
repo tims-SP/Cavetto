@@ -19,6 +19,7 @@ node tools/node-compat/diff-interop.mts "$exe" > diff-interop.json
 node tools/node-compat/histogram-interop.mts "$exe" > histogram-interop.json
 node tools/node-compat/sqlite-interop.mts "$exe" > sqlite-interop.json
 node tools/node-compat/encoding-interop.mts "$exe" > encoding-interop.json
+node tools/node-compat/events-interop.mts "$exe" > events-interop.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
 node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
 node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
@@ -26,11 +27,13 @@ node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > 
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extra.jsonl
 ```
 
+The events probe checks same-realm AbortSignal transfer and exception delivery in nextTick and timer callbacks. Startup throws, unhandled promise rejections and process abort flags are outside the implemented capture path. The separate `domain-set-uncaught-exception-capture-after-load` probe fails on SpiderMonkey stack syntax and the bundled script location after checking the error code.
+
 The encoding probe compares byte ranges, partial writes, incremental decoder state, split Unicode sequences, stream output, File properties and local ArrayBuffer transfers. Cross-thread transfers remain unsupported. Run `string-decoder` separately with the extra runner. Its ordinary checks run on both engines. The SpiderMonkey context has at most 128 MiB of heap, below the upstream helper’s 1.75 GiB threshold for the oversized string check. This file is excluded from the extra suite count.
 
 The native SQLite session bindings need libclang and Clang headers at build time. The SQLite interoperability probe exchanges main-database images, changesets and patchsets with Node 24, checks rollback and table filtering, and opens the application backup with stock Node for an integrity check. Eleven upstream SQLite files cover transactions, column metadata, binding, functions, aggregates, authorizers, reentrant calls, configuration and limits. The ESM runner bundles imports and top-level await before executing the entry in an async scope. File-backed connections and host extensions remain unavailable. The separate sqlite-timeout probe needs shared file locks and fails before acquiring one.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 216-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 219-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
 
@@ -52,7 +55,7 @@ The suite includes original REPL, WASI validation and resource timing tests. Inc
 
 The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 216-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 219-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Process fork and IPC are still missing. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 

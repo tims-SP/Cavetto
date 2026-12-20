@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {DomError} from "./dom-exception";
+import {hasTransferSignals,requireTransfer} from "./signal-transfer.ts";
 const noTransfer=new WeakSet<object>();
 const noClone=new WeakSet<object>();
 let marked=false;
@@ -29,14 +30,15 @@ export function checkClone(value:unknown) {
     throw new DomError("Object could not be cloned","DataCloneError");
 }
 // Inspect data properties without invoking user getters a second time.
-export function checkGraph(value:unknown) {
-  if(!marked || !object(value)) return;
+export function checkGraph(value:unknown,signals?:Set<globalThis.AbortSignal>) {
+  if((!marked && !hasTransferSignals()) || !object(value)) return;
   const pending:unknown[]=[value],seen=new Set<object>();
   while(pending.length) {
     const item=pending.pop();
     if(!object(item) || seen.has(item)) continue;
     seen.add(item);
     checkClone(item);
+    requireTransfer(item,signals);
     if(ArrayBuffer.isView(item) || item instanceof ArrayBuffer) continue;
     if(item instanceof Set) Set.prototype.forEach.call(item,(v:unknown)=>pending.push(v));
     else if(item instanceof Map) Map.prototype.forEach.call(item,(v:unknown,k:unknown)=>pending.push(k,v));

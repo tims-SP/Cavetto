@@ -75,6 +75,10 @@ const readline = require("./readline.ts");
 
 const util = require("util");
 const formatting = require("./util-format.ts");
+if (!__CAVETTO_WEB__) {
+  const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
+  Object.assign(util,{transferableAbortController,transferableAbortSignal});
+}
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
 Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
 const viewTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
@@ -158,6 +162,11 @@ if (!__CAVETTO_WEB__) {
 if (Object.keys(modules).length !== modules.module.builtinModules.length ||
     modules.module.builtinModules.some(id => modules[id] == null)) {
   throw new Error("Node registry and host bootstrap disagree");
+}
+if (!__CAVETTO_WEB__) {
+  const {loadDomain} = require("./exception-capture.ts");
+  const domain = modules.domain;
+  Object.defineProperty(modules,"domain",{enumerable:true,get() {loadDomain(); return domain;}});
 }
 Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,

@@ -32,6 +32,7 @@ const {timer, clear, fire, activeTimers}=require("./timer-handles.ts").createTim
 const workerEvents = new Map();
 const childEvents=new Map();
 const iterations=new Set();
+const {dispatchUncaught} = require("./exception-capture.ts");
 function pump(){
  for(const sample of iterations)sample();
  const events=rpc('poll');
@@ -39,6 +40,7 @@ function pump(){
  // batch. Do not allow an earlier write ack to start a new write on one.
  for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}
  for(const [kind,id,value] of events){
+ try {
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete()}}continue}
@@ -71,6 +73,7 @@ function pump(){
  };
  if(s._scope)context.scope(s._scope,handle,undefined,[]);else handle();
 
+ } catch (error) { dispatchUncaught(error); }
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
 function startWorker(id,filename,input,ids,buffers){

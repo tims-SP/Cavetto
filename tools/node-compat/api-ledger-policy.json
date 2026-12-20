@@ -627,17 +627,21 @@
       "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "复用 AsyncLocalStorage 和事件分发，未实现整个进程的未捕获异常恢复。"
+        "复用 AsyncLocalStorage 和事件分发，未实现整个进程的未捕获异常恢复。",
+        "反向加载异常的调用点使用 SpiderMonkey 的函数名与打包文件位置，和 Node 堆栈不同。"
       ],
       "source_refs": [
-        "tools/node-compat/domain.ts"
+        "tools/node-compat/domain.ts",
+        "tools/node-compat/exception-capture.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
-        "成员和嵌套栈管理、bind/intercept、EventEmitter 隐式归属与错误转发"
+        "成员和嵌套栈管理、bind/intercept、EventEmitter 隐式归属与错误转发",
+        "异常捕获回调和 domain 的加载互斥，反向加载时的堆栈格式另行诊断"
       ],
       "note": ""
     },
@@ -1170,7 +1174,8 @@
         "原生 process.exit 只终止当前应用实例，宿主可读取退出码和最终场景。排除 V8 版本、调试端口与堆诊断契约",
         "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
         "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。",
-        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。"
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
+        "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1184,21 +1189,24 @@
         "crates/cavetto-spidermonkey/src/node_host/linux.rs",
         "tools/node-compat/command-sync.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/src/node_io/process.rs"
+        "crates/cavetto-spidermonkey/src/node_io/process.rs",
+        "tools/node-compat/exception-capture.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "crates/cavetto-spidermonkey/tests/node_application.rs",
         "tools/node-compat/official-extra.mts",
-        "crates/cavetto-spidermonkey/tests/node_server.rs"
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
         "原生应用实例的 exitCode、exit 事件、退出后停止调度、实例隔离及重载",
         "非交互标准输出和错误流的文件描述符，输出使用宿主日志",
         "CPU 与线程用量、内存限制与 RSS、环境属性、工作目录、umask、事件与活跃资源",
-        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符"
+        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
+        "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退"
       ],
       "note": ""
     },
@@ -1622,7 +1630,8 @@
       "platform_limits": [],
       "restrictions": [
         "基于 npm util 扩展。对象显示、代理和原型信息尚有差异。",
-        "test-util-format.js 中清空原型后显示 Object，未保留旧类名。aborted 的回收路径依赖 WeakRef 和 FinalizationRegistry，未强制触发回收。"
+        "test-util-format.js 中清空原型后显示 Object，未保留旧类名。aborted 的回收路径依赖 WeakRef 和 FinalizationRegistry，未强制触发回收。",
+        "只在同一上下文转移 AbortSignal。对访问器动态返回的信号未验证遗漏转移列表时的错误。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -1635,7 +1644,8 @@
         "tools/node-compat/util-format.ts",
         "tools/node-compat/util-diff.ts",
         "tools/node-compat/abort.ts",
-        "tools/node-compat/text-encoding.ts"
+        "tools/node-compat/text-encoding.ts",
+        "tools/node-compat/signal-transfer.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1643,13 +1653,15 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/diff-interop.mts",
-        "tools/node-compat/encoding-interop.mts"
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
         "部分比较、格式转义、Unicode 替换、系统错误表、debounce 合并和取消、throttle 并发和时间窗口",
         "formatWithOptions 数字与颜色、格式占位符、JSON 循环和异常，字符串与数组 diff，aborted 监听和参数校验",
-        "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区"
+        "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区",
+        "transferableAbortController、transferableAbortSignal、重复转移、取消原因和延迟通知"
       ],
       "note": ""
     },
@@ -1758,7 +1770,8 @@
         "tools/node-compat/broadcast.ts",
         "tools/node-compat/message-events.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "tools/node-compat/blob-storage.ts"
+        "tools/node-compat/blob-storage.ts",
+        "tools/node-compat/signal-transfer.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1768,7 +1781,8 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/worker-services-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
-        "tools/node-compat/encoding-interop.mts"
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -1777,7 +1791,8 @@
         "定向消息回执、目标无监听器、监听器抛错与超时",
         "共享锁、独占锁、队列顺序、取消、抢占、查询及诊断事件",
         "消息端口的事件类型与目标",
-        "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据"
+        "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据",
+        "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知"
       ],
       "note": ""
     },

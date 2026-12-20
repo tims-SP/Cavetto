@@ -54,8 +54,9 @@ class Port extends EventEmitter {
       }
     });
   }
-  postMessage(message: unknown, transferList: readonly unknown[] = []) {
-    const transfer = Array.from(transferList) as Transferable[];
+  postMessage(message: unknown, transferList: readonly unknown[] | {transfer?:readonly unknown[]} = []) {
+    const list = transferList && "transfer" in transferList ? transferList.transfer : transferList;
+    const transfer = Array.from(list as readonly unknown[] ?? []) as Transferable[];
     const peer = this.#peer;
     if (!peer) return;
     const queue = queues.get(peer);

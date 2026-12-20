@@ -5,6 +5,7 @@ const {AsyncResource} = require("./async-hooks.cjs");
 // Only the native application bootstrap receives this per-instance binding.
 const terminateInstance = globalThis.__cavettoNodeExit;
 delete globalThis.__cavettoNodeExit;
+const {dispatchUncaught,hasUncaughtExceptionCaptureCallback,setUncaughtExceptionCaptureCallback} = require("./exception-capture.ts");
 const pending = [];
 let draining = false;
 function nextTick(fn, ...args) {
@@ -22,6 +23,7 @@ function drainTicks() {
     while (i < pending.length) {
       const {fn, args, resource} = pending[i++];
       try { resource.runInAsyncScope(fn, undefined, ...args); }
+      catch (error) { dispatchUncaught(error); }
       finally { resource.emitDestroy(); }
     }
   } finally {
@@ -94,6 +96,7 @@ const proc = Object.assign(new EventEmitter(), {
       if(!Object.hasOwn(proc.env,key))proc.env[key]=value;
     }
   },
+  hasUncaughtExceptionCaptureCallback, setUncaughtExceptionCaptureCallback,
   nextTick, cwd: () => directory,
   chdir(path) {
     if (typeof path !== "string") {

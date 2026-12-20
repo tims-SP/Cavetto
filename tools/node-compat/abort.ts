@@ -56,7 +56,7 @@ export class AbortController extends BaseController {
     });
   }
 
-  override abort(reason: unknown = Object.assign(new Error("This operation was aborted"), {name: "AbortError"})) {
+  override abort(reason: unknown = new DOMException("This operation was aborted","AbortError")) {
     if (this.signal.aborted) return;
     this.#reason = reason;
     super.abort();
@@ -78,7 +78,7 @@ export const AbortSignal = Object.assign(BaseSignal, {
     }
     const controller = new AbortController();
     setTimeout(() => {
-      controller.abort(Object.assign(new Error("The operation timed out"), {name: "TimeoutError"}));
+      controller.abort(new DOMException("The operation was aborted due to timeout","TimeoutError"));
     }, delay).unref();
     return controller.signal;
   },

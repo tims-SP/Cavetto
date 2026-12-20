@@ -15,6 +15,7 @@ const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf
 const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const cases = selection.length ? selection : [
+  "abortsignal-cloneable", "process-exception-capture-errors", "domain-load-after-set-uncaught-exception-capture",
   "buffer-ascii", "buffer-badhex", "buffer-bigint64", "buffer-write", "buffer-tostring",
   "buffer-tostring-range", "buffer-isencoding", "buffer-isascii", "buffer-isutf8",
   "buffer-slice", "buffer-sharedarraybuffer", "buffer-swap", "buffer-generic-methods",
