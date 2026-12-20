@@ -19,7 +19,7 @@
 - **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在后端伪造占位数据。
 - **OS 许可与 Cavetto 授权分离**：应用级 `granted` 仅代表 Cavetto 允许调用后端；macOS TCC、Android 运行时权限、iOS Entitlements、浏览器 CORS/CSP/Permissions Policy 仍由宿主 OS/浏览器独立裁决。不可把 OS 有限授权/单次授权压平成布尔值。
 - **凭据边界**。Linux 桌面宿主启用 `linux-secret-service`，只有 Core 已安装的应用在清单声明 `credentials.secure` 后才能选择 Secret Service。网关在授权前仅尝试加密握手，授权后每次操作都重新检查服务及默认密钥环，锁定时返回 `CREDENTIALS_LOCKED`。缺少本机会话服务、未声明、只具临时会话或未编入后端时返回 `Unsupported`，其他五端目前也明确拒绝。禁止用 `storage.app` 代存凭据。
-- **安装隔离与操作**。宿主通过 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权和调用，旧明文后端的授权不会自动生效。`set` 接收非空键和字符串值，`get` 返回 `present` 与 `value`，`delete` 返回 `removed`。键和值的 UTF-8 上限分别为 256 字节和 64 KiB。撤销授权保留已有条目，重新安装产生不同的访问范围。第三方签名应用当前只支持声明普通应用存储，尚未开放凭据接口。
+- **安装隔离与操作**。宿主通过 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权和调用，旧明文后端的授权不会自动生效。`set` 接收非空键和字符串值，`get` 返回 `present` 与 `value`，`delete` 返回 `removed`。键和值的 UTF-8 上限分别为 256 字节和 64 KiB。撤销授权保留已有条目，重新安装产生不同的访问范围。第三方签名应用支持声明普通应用存储和单次选择订阅文件，尚未开放凭据接口。
 - **保留、删除与恢复**。保留数据卸载后，同一发布者可在兼容重装时继续使用业务数据。密钥环条目保留，但新安装无法读取旧安装的凭据，用户需要重新登录。明确删除应用数据或清理已保留的沙箱时，Core 会把 [CredentialVault](../../crates/cavetto-capability-gateway/src/credential_vault.rs::CredentialVault) 的标识写入卸载记录，等待原密钥环确认同一沙箱历次安装的条目已清除，再删除沙箱。若密钥环暂时不可用，操作返回 `cleanup pending`，存储统计显示 `uninstalled_cleanup_pending`。请解锁原密钥环并重新打开支持该后端的 Linux 宿主完成清理。记录与沙箱不匹配时拒绝清理和复用。未曾向密钥环写入的沙箱无需连接服务。卸载不删除 Cavetto Home。
 - **独立复验**。安装 `dbus-daemon`、`libglib2.0-bin` 和 `gnome-keyring` 后，从仓库根执行 `bash tools/e2e/run-linux-credentials.sh`。[验收脚本](../../tools/e2e/run-linux-credentials.sh) 使用临时主目录、专属会话总线与新建的 GNOME Keyring，校验服务端进程身份后再执行授权、重启、隔离、更新、删除、锁定及解锁后重试测试。另经真实 Core 安装、激活、更新和兼容重装，验证密钥环断开时仅目标应用清理挂起，重新连接后可完成删除，其他应用的私有数据保持可用。
 - **旧版凭据处理**。旧版桌面应用可能在各自的 `storage` 目录留下明文文件。Linux 使用 `.secure_credentials.json`，macOS 使用 `.keychain_scoped.json`，Windows 使用 `.dpapi_scoped.json`。升级时网关不会读取、迁移、覆写或删除它们。曾使用此能力的用户应限制文件和备份的访问，在原服务撤销或轮换相关密钥，确认后按需清理旧副本。不要将内容粘贴到日志或诊断报告。
@@ -27,6 +27,16 @@
 - **生命周期绑定**：进程、[代次](runtime-and-core.md)与 `AppLifecyclePhase` 联动；退到后台或代次销毁时立即停掉硬件采集与订阅、释放独占文件锁与句柄；OS 撤销权限时即时同步吊销缓存授权并记录审计事件。
 
 ---
+
+## 第三方应用单次选择订阅文件
+
+[应用清单](../../crates/cavetto-core/src/app/artifact.rs) 只接受由 `storage.app` 与 `file.picker` 组成的无重复列表，可为空。清单顺序随构建和签名保存。声明 `file.picker` 允许请求系统对话框，不授予路径读取权。应用通过 [SDK](../../packages/cavetto-sdk/README.md) 的 `picker.pickText({ kind: "feed" })` 发起单次选择。
+
+Linux 仅向当前已绘制且可操作的按钮开放此次请求。宿主验证真实窗口输入的来源、坐标或键盘与辅助功能焦点、[代次](runtime-and-core.md)、[Scene](scene-and-host.md) 修订及直接监听。单个事件必须为目标阶段的点击，委托冒泡、调试求值、控制命令和回放无法激活。仅允许在同步回调中提交一次请求，执行 Promise 任务前即撤销此次激活。恶意应用给出路径、标识或额外参数时不启动系统对话框。操作系统对话框标识接收应用。用户每次都需重新选择。
+
+[原生宿主](../../crates/cavetto-dev-host/src/sm_host/picker.rs) 只轮询未完成的请求。[文件工作线程](../../crates/cavetto-core/src/file_import.rs) 检查文件身份、目录边界、大小及格式。宿主对安装配置目录和开发应用私有数据实施隔离。当前只接受不超过 2 MiB 的 UTF-8 XML、RSS 或 Atom 本地普通文件。选择器按照[本地订阅源校验](../../crates/cavetto-host-feeds/src/local.rs) 解析内容，拒绝不受支持的格式。交付前重新检查应用身份、代次、授权和取消。应用只收到去除开头 UTF-8 BOM 的文本或分类错误。平台路径与内容不得流入宿主诊断。
+
+正常取消返回 `CANCELLED`。Linux 端部分系统门户把 Esc 或关闭按钮报告为未完成，此时返回 `IO_ERROR`。平台能力缺失、拒绝、超时、超限、编码错误和解析失败分别返回 `UNSUPPORTED_CAPABILITY`、`DENIED`、`TIMEOUT`、`TOO_LARGE`、`INVALID_ENCODING`、`INVALID_CONTENT`。关闭或替换运行实例后不得向新实例交付旧结果。Web Preview 的授权边界见[开发控制面](dev-runtime-control-plane.md)。
 
 ## 2. Environment Service 与跨端 Provider 组合
 

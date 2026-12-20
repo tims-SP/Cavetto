@@ -52,7 +52,8 @@ ready=.cavetto/web-runtime-ready.json
 ~~~
 
 - **重载与观察**。预览页的 Reload、文件监听器与 CLI 经同一 Runtime 协议申请控制租约并执行整包重载。另一控制者占用租约时，先查看 `status`，等待租约到期再试。独立工程的 `app reload` 从磁盘读取构建。用 `app update-reload --source-file dist/app.debug.js` 提交时，源码必须与所选项目已经校验的构建一致。宿主验证身份、声明、源码摘要和映射，Worker 的候选 Scene 通过宿主预检后才能替换当前 VM。编译失败或预检失败时保留原代次。新代次从已保存的数据恢复，内存中的未保存编辑会丢失。Web Preview 支持 CLI 源码映射查询，暂不提供 SpiderMonkey 作用域断点。
-- **应用权限**。独立工程目前允许 `[]` 或 `["storage.app"]`。宿主根据项目真实路径和应用 ID 分配开发数据目录，Web 部分位于用户状态根目录的 `cavetto-dev/web/projects`，与 Native 开发数据及已签名安装隔离。Worker 在预备阶段只可读取已声明的存储，激活后方可写入。每次调用经 Core 绑定的代次与 Gateway，应用无法自行指定目录、身份或授权。变更 ID 后需重启。Web Preview 的 SDK 存储依赖正在运行的本地 Bridge。
+- **应用权限**。独立工程允许由 `storage.app` 和 `file.picker` 组成的无重复列表，默认模板只声明前者。宿主根据项目真实路径和应用 ID 分配开发数据目录，Web 部分位于用户状态根目录的 `cavetto-dev/web/projects`，与 Native 开发数据及已签名安装隔离。Worker 在预备阶段只可读取已声明的存储，激活后方可写入。每次调用经 Core 绑定的代次与 Gateway，应用无法自行指定目录、身份或授权。变更 ID 或权限后需重启。Web Preview 的 SDK 存储依赖正在运行的本地 Bridge。
+- **单次选择文件**。开发者可按 [SDK 示例](../../packages/cavetto-sdk/README.md) 声明 [`file.picker`](capability-and-platform.md)。宿主仅在直接激活当前按钮的同步回调中接受一次异步请求。`invoke`、`act`、调试求值和回放可以触发应用回调，但不能打开选择器。Web Preview 需要用户在当前页面中的真实操作、有效的浏览器激活状态及受信任的接收应用身份提示。Worker 首帧必须声明 `pickerProtocol: 1` 才能接收此操作。应用无法设置读取路径或跨代次恢复授权。用户选择的文件内容不得进入控制协议、历史日志或错误回执。
 - **内置应用存储**。浏览器中的 Foundation 使用 OPFS 或 IndexedDB。Files 清理缓存时保留用户文件、业务数据与授权。指定 `storage cleanup --scope app_caches --app images` 时只清理图片应用的缓存。当前浏览器将八个内置应用共同挂载，单应用卸载和直接写到任意宿主目录会返回不支持。
 - **运行边界**。预览服务只绑定开发机回环地址。页面凭据与 CLI 控制凭据分离，Worker 不接收页面凭据。测试专用的 `--enable-preview-tests` 仅开放受限的本地验证命令。验收应分别记录浏览器版本、绘制结果、实际输入和持久化结果。Web 正式部署还需单独验收。
 
