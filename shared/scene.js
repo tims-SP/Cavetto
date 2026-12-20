@@ -8,6 +8,7 @@ let sceneToken={};
 const pendingMotion=new Map();
 const sharedEndpoints = new Map();
 let sharedDeclarations = new WeakMap();
+let groupDeclarations = new WeakMap();
 let dirtySharedEndpoints = false;
 const scalar=v=>typeof v==="function"?"[function]":v===undefined?null:v;
 function record(op){
@@ -22,13 +23,14 @@ function record(op){
   ops.push(op);
 }
 export function currentGeneration(){return generation;}
-function resetSharedElements() {
+function resetMotionDeclarations() {
+  groupDeclarations = new WeakMap();
   sharedEndpoints.clear();
   sharedDeclarations = new WeakMap();
   dirtySharedEndpoints = false;
 }
 export function nextGeneration() {
-  resetSharedElements();
+  resetMotionDeclarations();
   generation += 1;
   return generation;
 }
@@ -103,6 +105,8 @@ function publishSubtree(node){
       }
       // Solid can retain this node without re-running the ref. A weak
       // declaration follows cached JSX without keeping a discarded node alive.
+      const group = groupDeclarations.get(current);
+      if (group) record(["motion", current.id, group]);
       const shared = sharedDeclarations.get(current);
       if (shared) publishShared(current.id, shared);
       const waiting=pendingMotion.get(current.id);
@@ -127,7 +131,7 @@ function pruneDetachedSubtree(node){
 }
 export function resetScene(){
   nextId=1;ops=[];sceneToken={};nodeMap.clear();pendingMotion.clear();
-  resetSharedElements();
+  resetMotionDeclarations();
   detachedCandidates=[];root=null;root=makeNode("fragment");publishSubtree(root);
   return root;
 }
@@ -279,17 +283,24 @@ export function emitMotion(node,opts={}){
     }
   }]);
 }
-export function registerMotionGroup(opts={}){
-  record(["motion",null,{
-    op:"register_group",
-    group:{
-      group_id:String(opts.groupId??"group"),
-      kind:opts.kind??{kind:"parallel"},
-      track_ids:Array.isArray(opts.trackIds)?opts.trackIds.map(String):[],
-      child_groups:Array.isArray(opts.childGroups)?opts.childGroups.map(String):[],
-      completed:false,
-    }
-  }]);
+export function registerMotionGroup(opts = {}) {
+  const node = opts.node;
+  if (node && node._sceneToken !== sceneToken) return;
+  const command = {
+    op: "register_group",
+    group: {
+      group_id: String(opts.groupId ?? "group"),
+      kind: opts.kind ?? {kind: "parallel"},
+      track_ids: Array.isArray(opts.trackIds) ? opts.trackIds.map(String) : [],
+      child_groups: Array.isArray(opts.childGroups) ? opts.childGroups.map(String) : [],
+      completed: false,
+    },
+  };
+  if (node) {
+    groupDeclarations.set(node, command);
+    if (!published(node)) return;
+  }
+  record(["motion", node?.id ?? null, command]);
 }
 export function emitSharedTransition(opts={}){
   const nid=opts.nodeId??null;

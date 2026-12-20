@@ -3,7 +3,7 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
   setListener,swapListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
-  emitMotion,emitSharedTransition,registerSharedElement,evictMotionElement,nextGeneration} from "../shared/scene.js";
+  emitMotion,emitSharedTransition,registerMotionGroup,registerSharedElement,evictMotionElement,nextGeneration} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
 emitMotion(n,{trackId:"probe-fade",channel:"opacity",from:0,to:1,spring:"snappy"});
@@ -191,6 +191,37 @@ for(const kind of ["input","textarea"]){
   assert.deepEqual(flush(),[["remove",panel.id,action.id],["insert",root.id,action.id,null]]);
   const next=resetScene();
   assert.throws(()=>attach(next,panel),/another Scene/);
+}
+
+// A cached group follows its panel, not the lifetime of the JavaScript VM.
+{
+  const scene = resetScene();
+  const node = makeNode("element", "panel");
+  const groups = () => flush().filter(op => op[0] === "motion" && op[2].op === "register_group")
+    .map(([, owner, {group}]) => [owner, group.group_id]);
+  registerMotionGroup({ node, groupId: "early" });
+  registerMotionGroup({ node, groupId: "settled" });
+  assert.deepEqual(groups(), []);
+  attach(scene, node);
+  assert.deepEqual(groups(), [[node.id, "settled"]]);
+  detach(node);
+  attach(scene, node);
+  assert.deepEqual(groups(), []);
+  detach(node);
+  flush();
+  registerMotionGroup({ node, groupId: "updated" });
+  assert.deepEqual(groups(), []);
+  attach(scene, node);
+  assert.deepEqual(groups(), [[node.id, "updated"]]);
+  detach(node);
+  flush();
+  nextGeneration();
+  attach(scene, node);
+  assert.deepEqual(groups(), []);
+  resetScene();
+  registerMotionGroup({ node, groupId: "stale" });
+  registerMotionGroup({ groupId: "global" });
+  assert.deepEqual(groups(), [[null, "global"]]);
 }
 
 // Match automatic transitions against the final published Scene. An old

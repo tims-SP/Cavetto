@@ -229,6 +229,9 @@ impl Stream {
             MotionOp::RegisterGroup { group } => {
                 domain.register_group(group);
             }
+            MotionOp::RetireGroup { group_id } => {
+                domain.groups.remove(&group_id);
+            }
             MotionOp::StateMachine {
                 machine,
                 machine_id,
@@ -420,5 +423,50 @@ fn apply_motion_overrides(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn incremental_and_replayed_groups_agree_across_reparenting_and_retirement() {
+        let mut scene = Scene::default();
+        let mut domain = MotionDomain::default();
+        let mut stream = Stream::default();
+        let epoch = Instant::now();
+        let register = |id: Option<u64>, name: &str| {
+            json!(["motion", id, {"op":"register_group",
+                "group":{"group_id":name, "kind":{"kind":"parallel"}}
+            }])
+        };
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                register(None, "global"),
+            ])
+            .unwrap();
+        for id in 2..=32 {
+            let name = format!("panel-{id}");
+            scene
+                .apply_batch(&[
+                    json!(["create", id, "element", "panel", ""]),
+                    json!(["insert", 1, id, null]),
+                    register(Some(id), &name),
+                ])
+                .unwrap();
+            stream.ingest(&mut domain, &scene, epoch);
+            assert!(domain.groups.contains_key(&name));
+            assert_eq!(domain.groups.len(), 2);
+            scene.apply_batch(&[json!(["remove", 1, id])]).unwrap();
+            stream.ingest(&mut domain, &scene, epoch);
+            assert_eq!(domain.groups.len(), 1);
+            assert!(domain.groups.contains_key("global"));
+        }
+        let mut replay = MotionDomain::default();
+        Stream::default().ingest(&mut replay, &scene, epoch);
+        assert_eq!(replay.groups, domain.groups);
     }
 }

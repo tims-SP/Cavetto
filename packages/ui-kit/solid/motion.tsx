@@ -83,9 +83,12 @@ const MotionGroupContext = createContext<(() => string) | null>(null);
 
 /** UI Kit primitive for the `MotionGroup` component. */
 export function MotionGroup(props: MotionGroupProps) {
+  let nodeRef: SceneNode | null = null;
   const groupId = () => props.groupId || props.id || "motion-group";
   onSettled(() => {
+    if (!nodeRef) return;
     registerMotionGroup({
+      node: nodeRef,
       groupId: groupId(),
       kind: props.mode === "sequence"
         ? { kind: "sequence" }
@@ -101,6 +104,7 @@ export function MotionGroup(props: MotionGroupProps) {
       <panel
         id={props.id}
         motionGroup={groupId()}
+        ref={(el: SceneNode) => { nodeRef = el; }}
         width={props.width}
         height={props.height}
         padding={props.padding}

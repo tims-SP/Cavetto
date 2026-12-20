@@ -168,3 +168,78 @@ fn global_transition_references_without_explicit_registration_retire_by_public_i
     scene.apply_batch(&[json!(["remove", 1, 3])]).unwrap();
     assert_single_eviction(&scene, cursor + 1, 3, "detail");
 }
+
+fn group(id: Option<u64>, name: &str) -> Value {
+    json!(["motion",id,{"op":"register_group","group":{
+        "group_id":name, "kind":{"kind":"parallel"}
+    }}])
+}
+
+#[test]
+fn group_replacement_move_rename_and_rollback_preserve_the_current_node() {
+    let mut scene = panel();
+    scene.apply_batch(&[group(Some(2), "cards")]).unwrap();
+    let cursor = scene.motion_seq();
+    scene
+        .apply_batch(&[json!(["remove", 1, 2]), json!(["insert", 1, 2, null])])
+        .unwrap();
+    assert_eq!(scene.motion_seq(), cursor);
+    let before = scene.clone();
+    for rejected in [
+        group(Some(9), "missing"),
+        group(Some(2), "@surface/3/new"),
+        json!(["motion", 2, {"op":"retire_group", "group_id":"cards"}]),
+    ] {
+        assert!(scene
+            .apply_batch(&[group(Some(2), "other"), rejected])
+            .is_err());
+        assert!(scene.same_snapshot(&before));
+    }
+    scene
+        .apply_batch(&[
+            json!(["remove", 1, 2]),
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["insert", 1, 3, null]),
+            group(Some(3), "cards"),
+        ])
+        .unwrap();
+    assert_eq!(scene.motion_seq(), cursor + 1);
+    scene.apply_batch(&[group(Some(3), "details")]).unwrap();
+    scene.apply_batch(&[json!(["remove", 1, 3])]).unwrap();
+    let events = scene.motion_events_since(cursor).unwrap();
+    assert!(
+        matches!(events.as_slice(), [
+            (_, Some(3), MotionOp::RegisterGroup { group: a }),
+            (_, Some(3), MotionOp::RetireGroup { group_id: old }),
+            (_, Some(3), MotionOp::RegisterGroup { group: b }),
+            (_, Some(3), MotionOp::RetireGroup { group_id: new }),
+        ] if old == "cards" && new == "details" && &a.group_id == old && &b.group_id == new),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn binding_a_global_group_drops_its_prior_owner_and_cannot_retire_a_different_group() {
+    let mut scene = panel();
+    scene
+        .apply_batch(&[
+            group(Some(2), "cards"),
+            group(None, "cards"),
+            group(Some(2), "other"),
+        ])
+        .unwrap();
+    let cursor = scene.motion_seq();
+    assert!(scene
+        .apply_mutations(&[cavetto_scene_mutation::Mutation::Motion {
+            id: Some(2),
+            command: MotionOp::RetireGroup {
+                group_id: "cards".into()
+            }
+        }])
+        .is_err());
+    scene.apply_batch(&[json!(["remove", 1, 2])]).unwrap();
+    assert!(
+        matches!(scene.motion_events_since(cursor).unwrap().as_slice(),
+        [(_, Some(2), MotionOp::RetireGroup { group_id })] if group_id == "other")
+    );
+}

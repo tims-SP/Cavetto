@@ -27,6 +27,7 @@ pub(super) fn addresses_surface(op: &super::MotionOp) -> bool {
         }
         MotionOp::ControlTrack { track_id, .. } => reserved(track_id),
         MotionOp::EvictElement { element_id, .. } => reserved(element_id),
+        MotionOp::RetireGroup { group_id } => reserved(group_id),
         MotionOp::RegisterGroup { group } => {
             reserved(&group.group_id)
                 || group

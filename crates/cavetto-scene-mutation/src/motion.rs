@@ -4,6 +4,34 @@
 use super::{surface, MotionOp, SceneData};
 use std::collections::BTreeMap;
 
+// A panel owns one current declaration. Keep both directions so renaming
+// a panel and replacing a panel in a large list need no full-group scans.
+#[derive(Clone, Debug, Default)]
+pub(super) struct GroupOwners {
+    by_node: BTreeMap<u64, String>,
+    by_name: BTreeMap<String, u64>,
+}
+
+impl GroupOwners {
+    pub(super) fn unbind(&mut self, owner: u64) -> Option<String> {
+        let name = self.by_node.remove(&owner)?;
+        self.by_name.remove(&name);
+        Some(name)
+    }
+
+    fn bind(&mut self, node: Option<u64>, name: &str) -> Option<String> {
+        if let Some(previous) = self.by_name.remove(name) {
+            self.by_node.remove(&previous);
+        }
+        // Registering without a node deliberately creates a global group.
+        let owner = node?;
+        let renamed = self.unbind(owner);
+        self.by_node.insert(owner, name.to_owned());
+        self.by_name.insert(name.to_owned(), owner);
+        renamed
+    }
+}
+
 impl SceneData {
     fn reference_motion(&mut self, name: &str) {
         // A transition names both endpoints but does not reassign either
@@ -48,7 +76,9 @@ impl SceneData {
         if let Some(nid) = id {
             if matches!(
                 command,
-                MotionOp::RegisterIdentity { .. } | MotionOp::SubmitTrack { .. }
+                MotionOp::RegisterIdentity { .. }
+                    | MotionOp::RegisterGroup { .. }
+                    | MotionOp::SubmitTrack { .. }
             ) && !self.nodes.contains_key(&nid)
             {
                 return Err(format!("motion target missing {nid}"));
@@ -58,6 +88,12 @@ impl SceneData {
             MotionOp::UpdateEnvironment {
                 reduce_motion: Some(policy),
             } => self.motion_policy = Some(*policy),
+            MotionOp::RegisterGroup { group } => {
+                if let Some(group_id) = self.motion_groups.bind(id, &group.group_id) {
+                    self.push_motion_log(id, MotionOp::RetireGroup { group_id });
+                }
+            }
+            MotionOp::RetireGroup { .. } => return Err("internal motion command".into()),
             MotionOp::RegisterIdentity { identity, .. } => {
                 self.bind_motion(id, &identity.element_id);
             }

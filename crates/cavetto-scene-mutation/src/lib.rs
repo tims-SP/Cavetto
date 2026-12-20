@@ -341,6 +341,7 @@ struct SceneData {
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
     // Explicit numeric owner, or a public-name reference from a global command.
     motion_elements: BTreeMap<String, Option<u64>>,
+    motion_groups: motion::GroupOwners,
     diagnostics: Vec<HostDiagnostic>,
 }
 
@@ -454,6 +455,9 @@ impl SceneData {
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.remove(&id) {
                 self.input_bindings.remove(&id);
+                if let Some(group_id) = self.motion_groups.unbind(id) {
+                    self.push_motion_log(Some(id), MotionOp::RetireGroup { group_id });
+                }
                 for &child in &node.children {
                     if self.nodes.get(&child).is_some_and(|c| c.parent == Some(id)) {
                         stack.push(child);

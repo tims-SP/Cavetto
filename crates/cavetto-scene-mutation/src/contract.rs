@@ -544,6 +544,12 @@ pub enum MotionOp {
     RegisterGroup {
         group: cavetto_motion::CompositionNode,
     },
+    // Only the committed Scene can retire a group. A delayed client cleanup
+    // cannot address a newer panel which happens to use the same group ID.
+    #[serde(skip)]
+    RetireGroup {
+        group_id: String,
+    },
     StateMachine {
         #[serde(default)]
         machine: Option<cavetto_motion::StateMachineSpec>,
