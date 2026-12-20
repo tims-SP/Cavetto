@@ -50,7 +50,7 @@ async function prepare(url, deadline, wake, validate, candidate) {
     starting = false;
     return workspace;
   }
-  return openVM(boot, deadline);
+  return openVM(boot, deadline, false, wake);
 }
 
 // Only the trusted coordinator holds the project ticket. The VM sends
@@ -65,18 +65,21 @@ async function projectRequest(path, ticket, body, signal) {
   return response.json();
 }
 
-async function openVM(boot, deadline, provider = false) {
+async function openVM(boot, deadline, provider = false, wake) {
   const module = await prepareEngine();
   const remaining = deadline - performance.now();
   if (remaining <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
   // The verified, fixed Foundation providers have different state bounds.
   // An independently loaded project may not select a larger mailbox by name.
   const name = provider ? JSON.parse(boot.manifest).artifact_id.split(":")[0] : "";
-  const megabytes = name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
+  const {projectTicket, projectPicker, ...application} = boot;
+  const maySelect = projectTicket && !provider && projectPicker?.protocol === 1 &&
+    typeof projectPicker.appId === "string" && projectPicker.appId &&
+    ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
+  const megabytes = maySelect || name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
   const mailbox = new SharedArrayBuffer(4 + (megabytes << 20));
   const worker = new Worker(script, {type: "module"});
   const size = new Int32Array(mailbox, 0, 1);
-  const {projectTicket, ...application} = boot;
   const lifetime = new AbortController();
   const close = () => {
     lifetime.abort();
@@ -142,6 +145,13 @@ async function openVM(boot, deadline, provider = false) {
     });
   }
   const initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), remaining);
+  if (maySelect && initial.pickerProtocol !== 1) {
+    close();
+    throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
+  }
+  let active = false;
+  const picker = maySelect && localFiles.projectPicker(projectPicker.appId,
+    (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);
   return {
     initial,
     close,
@@ -151,6 +161,7 @@ async function openVM(boot, deadline, provider = false) {
           const result = await projectRequest("activate", projectTicket, {},
             AbortSignal.any([lifetime.signal, AbortSignal.timeout(1200)]));
           if (!result.ok) throw Error("Preview project activation rejected");
+          active = true;
           return;
         } catch (error) {
           // A dropped response may follow a successful activation. Retry the
@@ -164,8 +175,22 @@ async function openVM(boot, deadline, provider = false) {
     send(payload, timeout = 5000) {
       return turn(() => post(payload), timeout);
     },
-    dispatch(events) {
-      return this.send(events, 5000);
+    async dispatch(events, gesture) {
+      if (!picker || !active || !gesture?.()) return this.send(events, 5000);
+      const result = await this.send({picker_events:events}, 5000);
+      picker.accept(result.reply);
+      return result;
+    },
+    async poll() {
+      const message = picker && picker.next();
+      if (!message) return null;
+      try {
+        const turn = await this.send({message});
+        if (turn.reply === "true") return turn;
+      } catch {
+        // A receiver exception may quote the document. Never relay it to the HUD.
+      }
+      throw Error("The app could not receive the document selection.");
     },
   };
 }

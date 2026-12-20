@@ -57,6 +57,10 @@ ready=.cavetto/web-runtime-ready.json
 - **内置应用存储**。浏览器中的 Foundation 使用 OPFS 或 IndexedDB。Files 清理缓存时保留用户文件、业务数据与授权。指定 `storage cleanup --scope app_caches --app images` 时只清理图片应用的缓存。当前浏览器将八个内置应用共同挂载，单应用卸载和直接写到任意宿主目录会返回不支持。
 - **运行边界**。预览服务只绑定开发机回环地址。页面凭据与 CLI 控制凭据分离，Worker 不接收页面凭据。测试专用的 `--enable-preview-tests` 仅开放受限的本地验证命令。验收应分别记录浏览器版本、绘制结果、实际输入和持久化结果。Web 正式部署还需单独验收。
 
+在顶层预览页运行[订阅文件示例](../../packages/cavetto-sdk/README.md#打开本地订阅文件)时，[页面](../../platforms/web/cavetto-local-file.js::fileGesture)先显示开发工具核验的接收应用 ID 和读取范围，默认焦点在 **Cancel**。确认接收应用后选择 **Choose file…**，再用浏览器选择一份 RSS 或 Atom。[本机桥](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/project/picker.rs)在内存中检查文件，并在交付前复核[单次授权](../../crates/cavetto-capability-gateway/src/file_dialog.rs::WebSelection)。桥不保存原文或路径。应用成功后收到文件的完整文本，请勿选择不应交给它的文件。
+
+若提示 Worker 不支持选择器，请更新整套 Web Preview 开发包。用[独立工程测试](../../tools/e2e/run-web-picker.py)可复验授权、取消、格式拒绝和重载期间的隔离。测试通过 Chromium 文件选择接口传入本地文档，Linux 桌面另用系统文件选择器验收。
+
 ---
 
 ### 1.2 本地凭据与调试文件

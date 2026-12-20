@@ -6,22 +6,50 @@ import path from "node:path";
 import test from "node:test";
 import { previewPlan, removeOwnedReady } from "../dev-preview.mjs";
 import { projectLock } from "../project-dev.mjs";
-import { chooseLocalFile, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
+import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
 
 test("A local feed needs a gesture and a single bounded UTF-8 document", async () => {
   assert.deepEqual(await chooseLocalFile().result, {code:"DENIED"});
   for (const text of ["", "  ", "\x00", "\x0b", "\ufffe", "\uffff", " -----BEGIN OPENSSH PRIVATE KEY-----"]) {
     assert.equal(validateFeedText(text), "INVALID_FILE");
   }
-  for (const file of [new File(["<rss/>"], "private.key"), new File([Uint8Array.of(0xc0)], "x.rss")]) {
-    assert.deepEqual(await readLocalFeed(file), {ok:false, code:"INVALID_FILE"});
-  }
+  assert.deepEqual(await readLocalFeed(new File(["<rss/>"], "private.key")),
+                   {ok:false, code:"INVALID_FILE"});
+  assert.deepEqual(await readLocalFeed(new File([Uint8Array.of(0xc0)], "x.rss")),
+                   {ok:false, code:"INVALID_ENCODING"});
+  assert.deepEqual(await readLocalFeed(new File(["\ufeff\ufeff<feed/>"], "x.rss")),
+                   {ok:false, code:"INVALID_CONTENT"});
   assert.deepEqual(await readLocalFeed(new File(["\ufeff<feed>阅读</feed>"], "本地.ATOM")),
                    {ok:true, text:"<feed>阅读</feed>"});
   assert.equal(validateFeedText("x".repeat(2 << 20)), undefined);
   assert.deepEqual(await readLocalFeed({
     name:"large.xml", size:(2 << 20) + 1, arrayBuffer() { assert.fail("large file was read"); },
   }), {ok:false, code:"TOO_LARGE"});
+});
+
+test("Project choices cannot be replayed or delivered into a later generation", async () => {
+  const controller = new AbortController();
+  const calls = [];
+  let wakes = 0;
+  const picker = projectPicker("org.example.notes", async request => {
+    calls.push(request);
+    return {ok:false, code:"DENIED"};
+  }, () => wakes++, controller.signal);
+  const accept = requestId => picker.accept(JSON.stringify({picker:{kind:"feed", requestId}}));
+  picker.accept("");
+  for (const id of [0, null, 1.1, "1", 4294967296]) assert.throws(() => accept(id));
+  assert.throws(() => picker.accept('{"picker":{"requestId":1,"kind":"url"}}'));
+  accept(1);
+  assert.throws(() => accept(1));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [{action:"begin", requestId:1, kind:"feed", text:undefined}]);
+  assert.equal(wakes, 1);
+  assert.deepEqual(picker.next(), {type:"file.picker", requestId:1, result:{ok:false, code:"DENIED"}});
+  accept(2);
+  controller.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(picker.next(), undefined);
+  assert.equal(wakes, 1);
 });
 
 test("Web Preview respects Cargo paths and separates RPC, browser and native sessions", t => {

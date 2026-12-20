@@ -30,6 +30,7 @@ class Project(NotesProject):
             "pkg/Inter-Regular.ttf", "pkg/Inter-Medium.ttf", "pkg/Inter-SemiBold.ttf",
             *(str(p.relative_to(args.dev_home)) for p in sorted((args.dev_home / "pkg/snippets").rglob("*.js"))),
             "platforms/web/cavetto-web-runtime.html", "platforms/web/cavetto-web-runtime.js",
+            "platforms/web/cavetto-local-file.js", "platforms/web/cavetto-wasi.js",
             "platforms/web/cavetto-spidermonkey.js", "platforms/web/cavetto-spidermonkey-worker.js",
         ], {"browser": browser.version}, existing=existing)
 
@@ -69,9 +70,11 @@ class Project(NotesProject):
         for key in ("token", "credential", "password", "projectTicket"):
             require(key.lower() not in raw.lower(), "secret exposed in descriptor")
         rejected = {}
-        for name in ("bridge/source", "bridge/poll", "bridge/preview-inspector", "bridge/project/storage", "bridge/reload",
+        for name in ("bridge/source", "bridge/poll", "bridge/preview-inspector", "bridge/project/storage",
+                     "bridge/project/picker", "bridge/feed/parse", "bridge/reload",
                      "bridge/queue-cmd", "cavetto.json", "dist/app.debug.js"):
-            post = name in ("bridge/project/storage", "bridge/reload", "bridge/queue-cmd")
+            post = name in ("bridge/project/storage", "bridge/project/picker", "bridge/feed/parse",
+                            "bridge/reload", "bridge/queue-cmd")
             request = Request(self.url + name, data=b"{}" if post else None,
                               headers={"Content-Type": "application/json"})
             try:

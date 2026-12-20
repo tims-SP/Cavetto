@@ -46,6 +46,36 @@
     text-decoration: none;
   }
   #cavetto-startup a:hover, #cavetto-startup a:focus-visible { background: #29292e; }
+  #cavetto-picker-dialog {
+    box-sizing: border-box;
+    width: min(420px, calc(100vw - 32px));
+    margin: auto;
+    border: 1px solid #54545a;
+    border-radius: 14px;
+    padding: 22px;
+    color: #fafafa;
+    background: #19191c;
+    font: 15px/1.5 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  #cavetto-picker-dialog::backdrop { background: #0009; }
+  #cavetto-picker-dialog h2 { margin: 0; font-size: 19px; }
+  #cavetto-picker-dialog p { margin: 10px 0; color: #c9c9ce; }
+  #cavetto-picker-dialog strong { color: #fafafa; }
+  #cavetto-picker-dialog footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:22px; }
+  #cavetto-picker-dialog button {
+    font: inherit;
+    padding: 9px 15px;
+    border: 1px solid #6a6a70;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  #cavetto-picker-dialog #cavetto-picker-open { background: #fafafa; color: #161619; }
+  #cavetto-picker-dialog button:hover { filter: brightness(.85); }
+  #cavetto-picker-dialog button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+  #cavetto-picker-dialog #cavetto-picker-open:focus-visible { outline-color: #fafafa; }
   #cavetto-host-error-banner {
     display: none;
     position: fixed;
@@ -329,6 +359,17 @@
 </style>
 </head>
 <body>
+<dialog id="cavetto-picker-dialog" aria-labelledby="cavetto-picker-title" aria-describedby="cavetto-picker-scope">
+  <h2 id="cavetto-picker-title">Share a feed with this app?</h2>
+  <div id="cavetto-picker-scope">
+    <p><strong id="cavetto-picker-app"></strong> will receive the full text of one RSS or Atom file, up to 2 MiB.</p>
+    <p>Cavetto checks the file on this computer. The app receives no file path or permission to open other files.</p>
+  </div>
+  <footer>
+    <button id="cavetto-picker-cancel" type="button" autofocus>Cancel</button>
+    <button id="cavetto-picker-open" type="button">Choose file…</button>
+  </footer>
+</dialog>
 <div id="cavetto-startup">
   <section aria-labelledby="cavetto-startup-title">
     <h1 id="cavetto-startup-title">Cavetto Web Preview</h1>
