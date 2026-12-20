@@ -496,5 +496,5 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  class Sign extends Signature {constructor(hash,options){super(hash,true,options)}}
  class Verify extends Signature {constructor(hash,options){super(hash,false,options)}}
  const {callable}=require('./crypto-options.ts');
- return {workerId:k=>info(k)?.id,workerAdopt:(d,s)=>s.algorithm==='NODE'?new AsymmetricKey(d):webAdopt(d,s),isAsym,webImport,webExport,webPublic,webParams,webSign,webVerify,webGenerate,webDeriveBits,webDeriveKey,node:{createPrivateKey,createPublicKey,Sign:callable(Sign),Verify:callable(Verify),createSign:(h,o)=>new Sign(h,o),createVerify:(h,o)=>new Verify(h,o),sign,verify,publicEncrypt,privateDecrypt,privateEncrypt,publicDecrypt,generateKeyPair,generateKeyPairSync,...ecdh,diffieHellman,constants}};
+ return {adoptNodeKey:d=>new AsymmetricKey(d),workerId:k=>info(k)?.id,workerAdopt:(d,s)=>s.algorithm==='NODE'?new AsymmetricKey(d):webAdopt(d,s),isAsym,webImport,webExport,webPublic,webParams,webSign,webVerify,webGenerate,webDeriveBits,webDeriveKey,node:{createPrivateKey,createPublicKey,Sign:callable(Sign),Verify:callable(Verify),createSign:(h,o)=>new Sign(h,o),createVerify:(h,o)=>new Verify(h,o),sign,verify,publicEncrypt,privateDecrypt,privateEncrypt,publicDecrypt,generateKeyPair,generateKeyPairSync,...ecdh,diffieHellman,constants}};
 };

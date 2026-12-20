@@ -32,6 +32,7 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
 
 mod mac;
 mod primes;
+mod pfx;
 
 trait HashState: Send {
     fn update(&mut self, input: &[u8]);
@@ -644,6 +645,7 @@ impl CryptoTable {
                 stateless("hkdf", &args[1], k.bytes.as_slice(), a, b, &[])
             }
             "spkac.verify" | "spkac.public" | "spkac.challenge" => node_asymmetric::spkac::run(op, a),
+            "pkcs12.parse" => self.parse_pkcs12(a, b),
             "asym.import" => self.insert_asym(node_asymmetric::import(args, a)?, args),
             "asym.generate" => self.generated_pair(args, &node_asymmetric::generate(args)?),
             "asym.web_public" => {

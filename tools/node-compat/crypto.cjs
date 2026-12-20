@@ -515,6 +515,10 @@ Object.assign(module.exports, {
   X509Certificate: require("./x509.ts").certificateClass(module.exports),
 });
 
+module.exports.parsePKCS12=require("./crypto-pkcs12.ts").pkcs12Provider({
+  bytes,sync,adopt:asymmetric.adoptNodeKey,Certificate:module.exports.X509Certificate
+});
+
 let warnedPseudo=false;
 for(const alias of ['pseudoRandomBytes','prng','rng']){
  Object.defineProperty(module.exports,alias,{configurable:true,writable:true,value:function(size,cb){

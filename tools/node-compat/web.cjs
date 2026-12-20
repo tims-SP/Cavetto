@@ -25,6 +25,9 @@ check(require("path") === require("node:path"), "WASI alias");
  const password=await crypto.subtle.importKey('raw-secret',Buffer.from(argon.message),'Argon2d',false,['deriveBits']);
  const tag=await crypto.subtle.deriveBits({...argon,name:'Argon2d',nonce:Buffer.from(argon.nonce)},password,512);
  check(crypto.argon2Sync('argon2d',argon).toString('hex')===argonExpected&&Buffer.from(tag).toString('hex')===argonExpected,'native Argon2d');
+ let invalidPfx;
+ try{crypto.parsePKCS12(Buffer.from("not a bundle"))}catch(error){invalidPfx=error.code}
+ check(invalidPfx==="ERR_CRYPTO_OPERATION_FAILED","WASI PKCS#12 validation");
  const prime=crypto.generatePrimeSync(32,{bigint:true,add:12n,rem:11n});
  check(prime%12n===11n&&crypto.checkPrimeSync(prime)&&!crypto.checkPrimeSync(1n),'WASI prime checks');
  const ecdh=crypto.ECDH('prime256v1');
