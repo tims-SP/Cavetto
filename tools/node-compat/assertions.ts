@@ -92,14 +92,14 @@ export function installAssertions(strictEqual: Compare) {
       if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return false;
       active.set(b, a);
       try {
-        if (a instanceof Set && b instanceof Set)
-          return (partial || a.size === b.size) && subset([...a], [...b], equal);
-        if (a instanceof Map && b instanceof Map)
-          return (partial || a.size === b.size) && subset([...a], [...b], (x,y) => {
+        if (a instanceof Set && b instanceof Set) {
+          if ((!partial && a.size !== b.size) || !subset([...a], [...b], equal)) return false;
+        } else if (a instanceof Map && b instanceof Map) {
+          if ((!partial && a.size !== b.size) || !subset([...a], [...b], (x,y) => {
             const left = x as [unknown,unknown], right = y as [unknown,unknown];
             return equal(left[0],right[0]) && equal(left[1],right[1]);
-          });
-        if (Array.isArray(a) && Array.isArray(b)) {
+          })) return false;
+        } else if (Array.isArray(a) && Array.isArray(b)) {
           if ((!partial && a.length !== b.length) || a.length < b.length) return false;
           let i = 0;
           for (let j = 0; j < b.length; j++) {

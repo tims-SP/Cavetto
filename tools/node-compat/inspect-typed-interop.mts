@@ -101,7 +101,17 @@ function run(){
       catch(e){state.partial.push(e.code);}
     }
   }
+  for(const C of [Map,Set]){
+    const a=new C(),b=new C();
+    a.x=5;
+    partialDeepStrictEqual(a,b);
+    try{partialDeepStrictEqual(b,a);state.partial.push(true);}
+    catch(e){state.partial.push(e.code);}
+  }
   deepEqual(new Float16Array([-0]),new Float16Array([0]));
+  class Calendar extends Date {constructor(){super(1234);this[0]="day";}}
+  class Pattern extends RegExp {constructor(){super("abc","gi");this[0]="word";}}
+  state.special=[new Calendar(),new Pattern(),new Set([2,1]),new Map([[2,3],[1,"1"]]),new Date(NaN)].map(x=>inspect(x,opts));
   return state;
 }
 

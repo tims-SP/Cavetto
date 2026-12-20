@@ -95,6 +95,42 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
   return render(value,depthLimit,fields);
 }
 
+function inspectSpecial(value: unknown, options: InspectOptions): string | undefined {
+  if (!(value instanceof Date || value instanceof RegExp) || options.showHidden) return undefined;
+  const proto = Object.getPrototypeOf(value);
+  const ctor = proto && Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
+  const name = typeof ctor === "function" && ctor !== Date && ctor !== RegExp ? ctor.name : "";
+  let base: string;
+  try {
+    if (value instanceof Date) {
+      const time = Date.prototype.getTime.call(value);
+      base = Number.isFinite(time) ? Date.prototype.toISOString.call(value) : "Invalid Date";
+    } else if (value instanceof RegExp) {
+      const source = Object.getOwnPropertyDescriptor(RegExp.prototype,"source")!.get!.call(value);
+      base = "/" + source + "/" + value.flags;
+    } else return undefined;
+  } catch {
+    return shallow(value,options);
+  }
+  const prefix = name ? name + " " : "";
+  const parts: string[] = [];
+  for (const key of Reflect.ownKeys(value)) {
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (!d?.enumerable) continue;
+    if (!("value" in d) || d.value && typeof d.value === "object") return undefined;
+    const label = typeof key === "symbol" ? String(key) :
+      /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, {...options, colors: false});
+    const text = display(d.value, options);
+    parts.push(label + ": " + text);
+  }
+  if (!parts.length) return prefix + base;
+  const start = prefix + base + " {";
+  const single = start + " " + parts.join(", ") + " }";
+  const breakLength = options.breakLength ?? 80;
+  if (options.compact !== false && !single.includes("\n") && single.length <= breakLength) return single;
+  return start + "\n  " + parts.join(",\n").replaceAll("\n", "\n  ") + "\n}";
+}
+
 function displayTypedArray(value: unknown, options: InspectOptions): string | undefined {
   if (!ArrayBuffer.isView(value) || value instanceof DataView || options.compact !== false ||
       options.customInspect !== false || options.showHidden) return undefined;
@@ -133,6 +169,30 @@ export function display(value:unknown, options:InspectOptions):string {
       if(result!==value) return display(result,{...options,customInspect:false});
     }
   }
+  if (options.compact === false && !options.showHidden && (value instanceof Map || value instanceof Set) &&
+      !Reflect.ownKeys(value).some(key=>Object.prototype.propertyIsEnumerable.call(value,key))) {
+    const primitive = (item:unknown) => item === null || typeof item !== "object" && typeof item !== "function";
+    const entries: string[] = [];
+    let flat = true;
+    if (value instanceof Map) {
+      for (const [key,item] of Map.prototype.entries.call(value)) {
+        if (!primitive(item) || !primitive(key)) {flat=false;break;}
+        entries.push(display(key,options)+" => "+display(item,options));
+      }
+    } else {
+      for (const item of Set.prototype.values.call(value)) {
+        if (!primitive(item)) {flat=false;break;}
+        entries.push(display(item,options));
+      }
+    }
+    if (flat) {
+      if (options.sorted) entries.sort(typeof options.sorted==="function" ? options.sorted : undefined);
+      const title = (value instanceof Map ? "Map" : "Set")+"("+entries.length+")";
+      return title+(entries.length ? " {\n  "+entries.join(",\n  ")+"\n}" : " {}");
+    }
+  }
+  const special = inspectSpecial(value,options);
+  if (special !== undefined) return special;
   const typed = displayTypedArray(value,options);
   if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);
@@ -161,15 +221,6 @@ export function display(value:unknown, options:InspectOptions):string {
   if (typeof value==="bigint" || typeof value==="number") {
     const text = numeric(value,options);
     return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
-  }
-  if (value instanceof Date) {
-    try {
-      return Number.isFinite(Date.prototype.getTime.call(value))
-        ? Date.prototype.toISOString.call(value) : "Invalid Date";
-    } catch {
-      // A Date prototype alone does not confer a Date internal slot.
-      return shallow(value,options);
-    }
   }
   if (options.compact === false && !options.showHidden && value && typeof value === "object" &&
       Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length &&
