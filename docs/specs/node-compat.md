@@ -130,16 +130,16 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 21 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 20 个。
 
-这份差异表保留混合模块的引擎相关名称。已找到的导出中，13 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
+这份差异表保留混合模块的引擎相关名称。已找到的导出中，16 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 53 个名称，12 项按引擎范围排除，余下 22 项包括 13 个顶层名称和 9 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 54 个名称，12 项按引擎范围排除，余下 21 项包括 12 个顶层名称和 9 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。两个 DH 构造函数现在可以直接扫描。`DiffieHellman` 的 8 个原型成员和 `DiffieHellmanGroup` 的 6 个原型成员均已找到。当前没有等待顶层导出的原型路径。P1 名称已齐，密钥封装仍有算法及 WebCrypto 行为待补。
 
 - [内置模块 ESM 同步对照](../../tools/node-compat/esm-interop.mts) 在 Linux 比较预打包的命名绑定、默认导出、命名空间和两种模块名。`module.syncBuiltinESMExports()` 刷新已绑定名称，删除的值变为 undefined，新增属性不扩展命名空间。Web 在浏览器中另测刷新与还原。
-- [JSON 包解析对照](../../tools/node-compat/module-resolution-interop.mts) 验证应用目录下的包入口、嵌套路径、目录索引、失效入口回退、清单错误和缓存身份。`createRequire` 的 `resolve(id, {paths})` 支持按给定目录解析相对请求，裸包名向上搜索 `node_modules`。未接入包导出条件和任意脚本加载。
+- [JSON 包解析对照](../../tools/node-compat/module-resolution-interop.mts) 验证应用目录下的包入口、嵌套路径、目录索引、失效入口回退、清单错误和缓存身份。`createRequire` 的 `resolve(id, {paths})` 支持按给定目录解析相对请求，裸包名向上搜索 `node_modules`。未接入包导出条件和任意脚本加载。`module.runMain` 的 JSON 文件与包入口对照核对主模块身份、与 `createRequire`/`registerHooks` 共享缓存及缺失或无效入口重试，尚未覆盖任意 CommonJS 和 ESM 入口执行。
 - [编译缓存互通对照](../../tools/node-compat/compile-cache-interop.mts) 在 Linux 对照首次启用、重复启用、禁用、路径冲突和刷新。在授予应用文件权限后，宿主按产物和虚拟目录隔离入口缓存。冷启动、两次热启动、换目录、改源码和再次启动依次命中 0、1、1、0、0、1 次。应用不能读取或提供字节码。在拒绝应用文件权限时确认写入报 EACCES、显式启用返回 0 但不产生缓存目录且刷新无返回值，`BENCH_CACHE_DIR` 只映射到应用可见的 `NODE_COMPILE_CACHE`；两端脚本先在被指定为缓存根目录内创建标记文件，启用后读回确认保留。默认启动与权限保持不变。
 - [TypeScript 文本转换对照](../../tools/node-compat/strip-types-interop.mts) 在 Linux 使用原生 SWC 53 和 Amaro 1.1.11 的默认选项。对照 Node 24.24.0 的 36 组源文本和 17 组转换输入，检查空白、注释、枚举、无效语法、选项错误、sourceURL 和内联源码映射。`module.stripTypeScriptTypes` 只返回文本，不加载或执行结果。
 - [同步加载钩子对照](../../tools/node-compat/module-hooks-interop.mts) 核对 `module.registerHooks` 的后注册先执行、上下文传递、短路、重复注销与错误传播。`createRequire` 可处理内建重定向和虚拟 JSON，支持共享缓存、显式删除、解析失败清理及重试。直接调用 `Module.prototype.load` 加载 JSON 时不自动写入缓存。已有静态导入、任意 CommonJS 与 ESM 源码及异步加载钩子尚未接入。WASI 仅验证内建模块透传和虚拟 JSON。
