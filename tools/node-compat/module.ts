@@ -9,7 +9,10 @@ export {stripTypeScriptTypes} from "./strip-types.ts";
 import {fileURLToPath,pathToFileURL} from "./url-helpers.ts";
 import {invalidType} from "./module-errors.ts";
 import {inspect} from "node:util";
+import {tracingChannel} from "./diagnostics.ts";
 declare const __CAVETTO_BUILTINS__: string[];
+
+const moduleRequireTrace = tracingChannel("module.require");
 
 const names = new Set(__CAVETTO_BUILTINS__);
 export const builtinModules = Object.freeze([...names]);
@@ -149,6 +152,12 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
 }
 
 function requireFrom(parent:Module,file:string,id:string):unknown {
+  if(!moduleRequireTrace.hasSubscribers)return requireFromImpl(parent,file,id);
+  const context = Object.assign(Object.create(null), {parentFilename:parent.filename,id});
+  return moduleRequireTrace.traceSync(() => requireFromImpl(parent,file,id), context);
+}
+
+function requireFromImpl(parent:Module,file:string,id:string):unknown {
   const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id]):"";
   const previous=aliases.get(alias);
   if(previous!==undefined){
