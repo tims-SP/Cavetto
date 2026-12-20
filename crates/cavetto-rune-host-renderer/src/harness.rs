@@ -239,7 +239,9 @@ mod tests {
         let sink = Arc::new(Inputs::default());
         let mut rt = OffscreenSurface::new(shared.clone(), sink.clone(), (180., 120.));
         let initial = rt.rgba().unwrap();
-        assert!(initial.chunks_exact(4).any(|p| p[3] > 0));
+        let (pixels, tail) = initial.as_chunks::<4>();
+        assert!(tail.is_empty());
+        assert!(pixels.iter().any(|p| p[3] > 0));
         rt.click(20., 14.);
         assert!(rt.focused(2));
         rt.type_text("a");
