@@ -19,7 +19,7 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-const LIMIT: u64 = 2 << 20;
+pub(super) const LIMIT: u64 = cavetto_core::file_import::FEED_BYTES as u64;
 pub const ARTICLE_LIMIT: usize = 256 * 1024;
 
 pub fn read_feed(path: &Path) -> Result<Vec<Article>, String> {
@@ -28,6 +28,16 @@ pub fn read_feed(path: &Path) -> Result<Vec<Article>, String> {
         .and_then(|file| file.take(LIMIT + 1).read_to_string(&mut xml))
         .map_err(|e| format!("read feed: {e}"))?;
     parse_feed(&xml)
+}
+
+pub fn parse_selected_feed(xml: &[u8]) -> Result<Vec<Article>, String> {
+    if xml.len() > LIMIT as usize {
+        return Err("Feed exceeds 2 MiB.".into());
+    }
+    std::str::from_utf8(xml)
+        .ok()
+        .and_then(|text| parse_feed(text).ok())
+        .ok_or_else(|| "Choose a valid UTF-8 RSS or Atom feed with 1–64 articles.".into())
 }
 
 pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
@@ -227,6 +237,28 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_feed_projects_identical_records_without_echoing_invalid_input() {
+        let bytes = include_bytes!("../../../apps/foundation/welcome.xml");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("welcome.xml");
+        fs::write(&path, bytes).unwrap();
+        let selected = crate::web_feed_bytes(bytes).unwrap();
+        assert_eq!(selected, crate::web_feed(&path).unwrap());
+        assert_eq!(selected.as_array().unwrap().len(), 2);
+        let oversized = vec![b' '; crate::WEB_FEED_LIMIT + 1];
+        for invalid in [
+            oversized.as_slice(),
+            b"",
+            b"\xff",
+            b"<feed/>",
+            b"<!DOCTYPE feed [<!ENTITY x 'private'>]><feed>&x;</feed>",
+        ] {
+            let reason = crate::web_feed_bytes(invalid).unwrap_err();
+            assert!(!reason.contains("private"));
+        }
+    }
 
     #[test]
     fn feed_parse_and_invalid_xml_rejected() {

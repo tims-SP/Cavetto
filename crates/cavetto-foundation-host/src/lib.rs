@@ -63,10 +63,22 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// The raw byte limit applies before decoding either a native or a Web selection.
+pub const WEB_FEED_LIMIT: usize = storage::LIMIT as usize;
+
+/// Parse a document explicitly selected in Web Preview. Never include the
+/// original document or its filename in diagnostics sent back to the page.
+pub fn web_feed_bytes(xml: &[u8]) -> Result<Value, String> {
+    web_records(storage::parse_selected_feed(xml)?)
+}
+
 /// Supply the same bounded input to a browser preview. Only the coordinator
 /// receives the bytes to save. The Reader sees the pages and opaque IDs.
 pub fn web_feed(path: &Path) -> Result<Value, String> {
-    let articles = storage::read_feed(path)?;
+    web_records(storage::read_feed(path)?)
+}
+
+fn web_records(articles: Vec<Article>) -> Result<Value, String> {
     let mut records = Vec::new();
     for article in articles {
         let reader = reader_article(&article);
