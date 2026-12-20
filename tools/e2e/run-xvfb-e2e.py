@@ -186,13 +186,26 @@ def verify_scope_debug(cli_bin, endpoint, token, epoch, bundle, window, cx, cy):
 
 
 def compositor_env(env, renderer):
-    """A CPU run must survive without Vulkan. The GPU run still requires Mesa."""
+    """Keep automatic selection separate from each forced acceptance path."""
+    if renderer == "auto":
+        # Preserve installed ICD discovery. A pinned adapter or CPU override
+        # would turn this into a different run even with the same binary.
+        overrides = {"RUNE_CPU_FIRST", "RUNE_GPU_BACKEND", "WGPU_BACKEND", "WGPU_ADAPTER_NAME"}
+        return {key: value for key, value in env.items() if key not in overrides}
     if renderer == "cpu":
         return dict(env, RUNE_CPU_FIRST="only", VK_DRIVER_FILES="/dev/null",
                     VK_ICD_FILENAMES="/dev/null")
     if renderer == "gpu":
         return dict(env, RUNE_CPU_FIRST="0", WGPU_BACKEND="vulkan")
     raise ValueError("Unsupported UI Kit renderer")
+
+
+def verify_compositor(stats, requested):
+    """An automatic run may hand over, but each observed frame must be valid."""
+    path = stats["render_path"]
+    validate_effect_stats(stats, path["renderer"] if requested == "auto" else requested)
+    return {"renderer": path["renderer"], "tier": path["tier"],
+            "drawn_frames": stats["drawn_frames"]}
 
 
 def run_single(
@@ -393,7 +406,7 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                 wait_rendered_settled(cli_bin, endpoint, token, epoch)
 
                 stats = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                validate_effect_stats(stats, uikit_renderer)
+                samples = [verify_compositor(stats, uikit_renderer)]
                 matrix = run_cli(cli_bin, endpoint, token, epoch, "matrix")["data"]["activeTarget"]
                 assert matrix["backend"] == "rune" and matrix["executionMode"] == "native-window"
                 boxes = {"transform-stage": sb}
@@ -406,6 +419,8 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                     "rotated_hit_verified": True,
                     "untransformed_decoy_missed": True,
                     "render_stats": stats,
+                    "requested_renderer": uikit_renderer,
+                    "drawn_renderers": samples,
                     "renderer": matrix["gpuRenderer"],
                     "sample_bounds": boxes,
                     "screenshot": check_png_non_blank(screenshot),
@@ -428,6 +443,10 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                         return None
 
                     ys.append(until(painted_position, "scroll offset in painted layout", timeout=12)["y"])
+                    after = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                    sample = verify_compositor(after, uikit_renderer)
+                    assert sample["drawn_frames"] > samples[-1]["drawn_frames"], "missing scroll frame"
+                    samples.append(sample)
                 assert abs(ys[0] - ys[-1]) < 1, ys
                 smoke_info["scroll_stage_y"] = ys
             if framework == "redux":
@@ -514,8 +533,8 @@ def main() -> int:
     parser.add_argument("--cli-bin", default="target/debug/cavetto-dev")
     parser.add_argument("--bundle", default="dist/settings-solid.debug.js")
     parser.add_argument("--framework", default="solid", choices=["solid", "uikit", "redux"])
-    parser.add_argument("--uikit-renderer", default="gpu", choices=["gpu", "cpu"],
-                        help="Verify UI Kit effects via Vulkan (default) or the CPU without Vulkan")
+    parser.add_argument("--uikit-renderer", default="gpu", choices=["gpu", "cpu", "auto"],
+                        help="Require Vulkan (default), CPU without Vulkan, or observe Rune's automatic selection")
     parser.add_argument("--all", action="store_true", help="Run full Solid 2.0 + Redux + UIKit + Solid reactive host bench")
     parser.add_argument("--mode", default="full", choices=["full", "bench"])
     parser.add_argument("--profile", default="debug")

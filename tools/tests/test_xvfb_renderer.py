@@ -40,13 +40,20 @@ class CompositorPath(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "wrong X11 CPU run"):
                 check_cpu_effects(archive, "0" * 40)
 
+        with zipfile.ZipFile(io.BytesIO(), mode="w") as archive:
+            archive.writestr("effects-cpu/" + base + "full.json",
+                             json.dumps(dict(suite, commit_sha="0" * 40)))
+            with self.assertRaisesRegex(ValueError, "forced CPU"):
+                check_cpu_effects(archive, "0" * 40)
+
         effect = suite["os_smoke"]["compositor_e2e"]
         stale = effect["render_stats"]
         for changes in (dict(frame_capture_ok=False), dict(effects_frame=stale),
                         dict(host_benchmark=dict(suite["host_benchmark"], confirmed_frames=[]))):
             with self.assertRaises(ValueError):
                 verify_cpu_capture({**suite, **changes}, raw)
-        for damage in (dict(screenshot={"sha256": "0"*64}), dict(samples={}), dict(rotated_hit_verified=False)):
+        for damage in (dict(screenshot={"sha256": "0"*64}), dict(samples={}), dict(rotated_hit_verified=False),
+                       dict(requested_renderer="auto"), dict(requested_renderer="gpu")):
             smoke = dict(suite["os_smoke"], compositor_e2e={**effect, **damage})
             with self.assertRaises(ValueError):
                 verify_cpu_capture(dict(suite, os_smoke=smoke), raw)
@@ -65,6 +72,25 @@ class CompositorPath(unittest.TestCase):
         self.assertNotIn("RUNE_CPU_FIRST", env)
         with self.assertRaises(ValueError):
             x11.compositor_env(env, "unknown")
+
+    def test_auto_uses_the_real_path_without_counting_it_as_a_forced_renderer(self):
+        env = dict(DISPLAY=":12", VK_DRIVER_FILES="/mesa.json",
+                   RUNE_CPU_FIRST="only", RUNE_GPU_BACKEND="wgpu",
+                   WGPU_BACKEND="vulkan", WGPU_ADAPTER_NAME="forced")
+        self.assertEqual(x11.compositor_env(env, "auto"),
+                         dict(DISPLAY=":12", VK_DRIVER_FILES="/mesa.json"))
+        self.assertEqual(env["RUNE_CPU_FIRST"], "only")
+        for mode, tier, cpu in (("gpu", "SoftwareGpu", 0), ("cpu", "SoftwareCpu", 1)):
+            path = dict(renderer=mode, tier=tier, omitted_content_blurs=0, cpu_content_blurs=cpu)
+            stats = dict(backend="rune", render_path=path, drawn_frames=4, drawn_content_blur_nodes=1,
+                         drawn_backdrop_blur_nodes=1, drawn_group_opacity_nodes=3)
+            self.assertEqual(x11.verify_compositor(stats, "auto"),
+                             dict(renderer=mode, tier=tier, drawn_frames=4))
+            with self.assertRaises(AssertionError):
+                x11.verify_compositor(stats, "gpu" if cpu else "cpu")
+            for invalid in (dict(renderer="auto"), dict(omitted_content_blurs=1)):
+                with self.assertRaises(AssertionError):
+                    x11.verify_compositor(dict(stats, render_path={**path, **invalid}), "auto")
 
     def test_rejects_relabelled_paths_and_unpainted_layers(self):
         for renderer, fallback in (("cpu", 1), ("gpu", 0)):
