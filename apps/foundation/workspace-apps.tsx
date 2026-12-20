@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
-import { Action, applications, DestinationAction, Heading, theme } from "./app.tsx";
+import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
 import { Box, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
@@ -14,12 +14,12 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [details, setDetails] = createSignal("");
   const installed = () => props.state.workspace?.installed ?? [];
   const matching = createMemo(() => {
-    const term = query().trim().toLowerCase();
+    const term = searchKey(query().trim());
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
     return installed().map((_, index) => index).filter(index => {
       const app = installed()[index];
-      return app && ((app.label + " " + app.id).toLowerCase().includes(term)
-        || app.capabilities?.some(id => id.toLowerCase().includes(term)));
+      return app && (searchKey(app.label + " " + app.id).includes(term)
+        || app.capabilities?.some(id => searchKey(id).includes(term)));
     });
   });
   return (

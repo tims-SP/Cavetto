@@ -234,7 +234,7 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const { update, act, input, warnings, created, contains, operations } = provider(bundle);
   const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64),
     digest: "c".repeat(64), capabilities: ["storage.app"], enabled: true };
-  const b = { ...a, id: "org.example.calendar", label: "Calendar" };
+  const b = { ...a, id: "org.example.calendar", label: "Calendar Café" };
   const paused = { ...a, id: "org.example.paused", enabled: false };
   const unverified = { ...a, id: "org.example.unverified", publisher: null };
   const missing = { ...a, id: "org.example.unconfirmed", digest: null };
@@ -386,7 +386,7 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("apps-launch-3", null);
   act("apps-launch-4", null);
   act("apps-manage", { action: "manage_apps" });
-  input("apps-search", "CALENDAR", 1);
+  input("apps-search", "CALENDAR CAFE\u0301", 1);
   act("apps-launch-0", null);
   act("apps-info-1", null);
   assert.ok(contains(("f".repeat(16) + " ").repeat(4).trim()));
@@ -616,6 +616,15 @@ function verifyFiles() {
   act("files-open-home", { action: "open_home_folder" });
   input("file-search", "ONE", 1);
   assert.ok(contains("Imports/one.txt"));
+  const sameTitle = ["Imports/笔记-Café.txt", "Imports/笔记-Cafe\u0301.txt"];
+  update({ ...base, files: [...sameTitle, ...base.files] });
+  input("file-search", " 笔记-CAFÉ ", 2);
+  assert.ok(contains(sameTitle.join("\n")), "retain both original paths in provider order");
+  assert.ok(contains("Matches · 2"));
+  input("file-search", "absent", 3);
+  assert.ok(contains("No matches"));
+  act("file-clear", null);
+  assert.ok(contains([...sameTitle, ...base.files].join("\n")));
   update({ ...base, importPending: true });
   assert.ok(created("files-cancel-import"));
   act("files-import", null);

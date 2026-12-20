@@ -88,7 +88,7 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
 async function verifyReading() {
   const entries = Array.from({ length: 7 }, (_, index) => ({
     id: String(index),
-    title: index === 5 ? "远山 / Mountains" : "Title " + index,
+    title: index === 5 ? "远山 / Mountains Café" : "Title " + index,
     pages: ["Body " + index, "Page " + index],
   }));
   const reader = open("feed-reader");
@@ -101,11 +101,11 @@ async function verifyReading() {
   reader.rendered(themes.dark.foreground);
   reader.rendered(themes.dark.input);
   await reader.click("article-later");
-  reader.rendered("远山 / Mountains");
+  reader.rendered("远山 / Mountains Café");
   await reader.click("article-earlier");
   await reader.search("article-search", "Missing", 2);
   reader.rendered("No matches");
-  await reader.search("article-search", "山", 3);
+  await reader.search("article-search", "山 / mountains cafe\u0301", 3);
   reader.rendered("Matches · 1");
   // A late edit cannot replace the latest controlled value or change the reading position.
   await reader.search("article-search", "Title", 2);

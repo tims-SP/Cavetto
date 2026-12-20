@@ -12,7 +12,7 @@ from web_canvas import Canvas, canvas_parser, run_canvas
 from project_sdk import until
 
 
-# State changes are only for recovery testing. The saved board and book index
+# Home fixtures are added after recovery checks. The saved board and book index
 # come from real actions. They are never synthesized by the test.
 LIBRARY = """
 async ({action, value}) => {
@@ -26,6 +26,10 @@ async ({action, value}) => {
             const digest = await crypto.subtle.digest("SHA-256", bytes);
             return {files:await library.list(), candidates,
                     sha256:Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,"0")).join("")};
+        }
+        if (action === "seed-files") {
+            for (const name of value) await library.writeHome(name, new Uint8Array([1]).buffer);
+            return library.list();
         }
         if (action === "indexes") return {
             board:await library.read("board.json", null), books:await library.read("books.json", null)
@@ -290,6 +294,62 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.snapshot("repaired")
         canvas.report["recovery"] = {"preservedMalformed": True, "restored": ["board", "books"]}
         assert not canvas.page.evaluate("async () => (await (await fetch('/bridge/state')).json()).hostErrors")
+
+        # The full Home inventory belongs to storage. Only direct imports and
+        # managed article names should reach the Files application and Scene.
+        pair = ["Imports/笔记-Café.txt", "Imports/笔记-Cafe\u0301.txt"]
+        exports = ["Documents/article-0123456789abcdef.txt", "Archive/article-aaaaaaaaaaaaaaaa.txt"]
+        other = ["private.txt", "Documents/notes.txt", "Archive/article-invalid.txt",
+                 "Imports/nested/photo.png", "Imports/unknown.js", "Imports/ padded.txt"]
+        click("nav-files", "files-import")
+        for path in pair:
+            click("files-import", "file-list", path, files={**file, "name": path.removeprefix("Imports/")})
+        click("nav-reader", "article-title")
+        inventory = library("seed-files", exports + other)
+        expected = sorted(observed["files"] + pair + exports)
+        assert sorted(inventory) == sorted(expected + other)
+        listing = click("nav-files", "file-list", pair[0])
+        assert sorted(listing["name"].splitlines()) == expected
+        action = cli("act", "file-search", "--action", "input", "--value", "笔记-CAFÉ")["outcome"]
+        assert action["route"] == "host_input" and action["routedPublicId"] == "file-search"
+        assert action["listenerInvoked"] and action["sceneCommitted"]
+        count, revision = node("file-matches", "Matches · 2", action["sceneRevision"])
+        assert count.get("bounds") and count.get("value") == "2", count
+        assert sorted(node("file-list", pair[1], revision)[0]["name"].splitlines()) == sorted(pair)
+        canvas.snapshot("file-search")
+        restored = click("file-clear", "file-list", exports[0])
+        assert sorted(restored["name"].splitlines()) == expected
+        assert not canvas.read("file-clear") and not canvas.read("file-matches")
+        canvas.report["fileSearch"] = {"input": action, "resultRevision": revision, "restored": expected}
+
+        if options.storage == "IndexedDB":
+            # Populate the disposable origin in one transaction. All names fit
+            # the per-file limit and the count fits, but the UTF-8 list does not.
+            click("nav-reader", "article-title")
+            canvas.report["largeListBytes"] = canvas.page.evaluate("""async count => {
+                const db = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open("cavetto-foundation");
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                try {
+                    const names = Array.from({length: count}, (_, i) =>
+                        "Imports/" + String(i).padStart(4, "0") + "好".repeat(82) + ".srt");
+                    const tx = db.transaction("files", "readwrite");
+                    const store = tx.objectStore("files");
+                    for (const name of names) store.add(new Uint8Array([1]).buffer, name);
+                    await new Promise((resolve, reject) => {
+                        tx.oncomplete = resolve;
+                        tx.onabort = () => reject(tx.error);
+                    });
+                    return new TextEncoder().encode(JSON.stringify(names)).length;
+                } finally { db.close(); }
+            }""", 4096 - len(expected))
+            assert canvas.report["largeListBytes"] > 1 << 20
+            click("nav-files", "file-list", "too large")
+            assert not canvas.read("file-search")
+            canvas.snapshot("file-limit")
+            click("nav-reader", "article-title")
     canvas.finish("WEB_FOUNDATION_PASS")
 
 

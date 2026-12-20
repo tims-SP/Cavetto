@@ -1,7 +1,8 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
-import { start, Heading, Action, theme } from "./app.tsx";
+import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { createMemo, createSignal, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
+import { FilterSummary } from "./work-list.tsx";
 
 interface SaveReceipt {
   status?: string;
@@ -103,11 +104,11 @@ start<FileState>({ files: [] }, (state, request) => {
   const receipt = () => state().receipt;
   const saving = () => state().task && state().task?.phase !== "finished";
   const matches = createMemo(() => {
-    const term = query().toLowerCase().trim();
-    return state().files.filter(name => name.toLowerCase().includes(term));
+    const term = searchKey(query().trim());
+    return state().files.filter(name => !term || searchKey(name).includes(term));
   });
   const listing = () => state().listError || matches().join("\n")
-    || (query().trim() ? "No matching files." : "No saved files yet.");
+    || (query().trim() ? "" : "No saved files yet.");
   const expanded = () => !!receipt()?.sha256 && receiptDetails() === receipt()?.sha256;
   return (
     <column id="files" minWidth={0} gap={14} flexShrink={0} width="full">
@@ -185,8 +186,11 @@ start<FileState>({ files: [] }, (state, request) => {
             </column>
           </Show>
           <Show when={!state().listError && (state().files.length > 1 || query())}>
-            <Input id="file-search" name="Find files" placeholder="Filter by name"
+            <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
               value={query()} onInput={value => setQuery(value)} />
+            <Show when={query()}>
+              <FilterSummary id="file" count={matches().length} onClear={() => setQuery("")} />
+            </Show>
           </Show>
           <label id="file-list" width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
         </column>

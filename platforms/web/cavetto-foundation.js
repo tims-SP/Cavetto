@@ -511,15 +511,45 @@ function relativeParts(relative) {
 // A Files action may open the browser's own picker, but cannot choose a
 // source path or a destination. The file handle never leaves the coordinator.
 const IMPORT_LIMIT = 32 * 1024 * 1024;
+function plainImportName(name) {
+  return typeof name === "string" && name.length > 0 && !name.startsWith(".") && name === name.trim() &&
+    !/[/\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name) &&
+    new TextEncoder().encode(name).length <= 255;
+}
+
+function supportedImport(name, extensions) {
+  return name.includes(".") && extensions.includes(name.split(".").pop().toLowerCase());
+}
+
+// Mirror the native Files provider. The storage inventory and media scans
+// have different scopes and must not be forwarded to the Files VM.
+function fileManagerNames(paths, extensions) {
+  const visible = [];
+  for (const path of paths) {
+    if (typeof path !== "string") continue;
+    const parts = path.split("/");
+    if (parts.length !== 2) continue;
+    const [folder, name] = parts;
+    if (folder === "Imports") {
+      if (!plainImportName(name) || !supportedImport(name, extensions)) continue;
+    } else if (!Object.values(FOLDERS).includes(folder) || !/^article-[0-9a-f]{16}\.txt$/.test(name)) {
+      continue;
+    }
+    if (visible.length >= 4096) return null;
+    visible.push(path);
+  }
+  // Reserve 64 KiB in the 1 MiB Files Worker mailbox for the envelope,
+  // storage summary, save task and receipt. Never present a truncated list.
+  return new TextEncoder().encode(JSON.stringify(visible)).length <= 960 * 1024 ? visible : null;
+}
+
 async function importFile(library, extensions, file, cancelled) {
   if (!file) return "Selection cancelled.";
   const name = file.name;
-  if (!name || name.startsWith(".") || name !== name.trim() ||
-      /[\/\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ||
-      new TextEncoder().encode(name).length > 255) {
+  if (!plainImportName(name)) {
     return "Choose a visible file with a shorter, plain name.";
   }
-  if (!name.includes(".") || !extensions.includes(name.split(".").pop().toLowerCase())) {
+  if (!supportedImport(name, extensions)) {
     return "Unsupported format. Choose a photo, text or HTML book, or video.";
   }
   const caption = CAPTION_EXTENSIONS.includes(name.split(".").pop().toLowerCase());
@@ -1502,8 +1532,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     if (index === 3) {
       const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
         canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
-      try { data.files = await library.list(); }
-      catch { data.listError = "Could not list library files. Try opening Files again."; }
+      try {
+        const names = fileManagerNames(await library.list(), importExtensions);
+        if (names) data.files = names;
+        else data.listError = "The file list is too large to display. Your files are still saved.";
+      } catch { data.listError = "Could not list library files. Try opening Files again."; }
       // A UI refresh needs sizes and counts only. Hash files on explicit usage requests.
       try { data.storage = await library.stats(false); }
       catch { data.storageError = "Storage summary unavailable."; }

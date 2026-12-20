@@ -9,6 +9,11 @@ type RenderResult = ReturnType<Parameters<typeof render>[0]>;
 
 export type Theme = "dark" | "light";
 
+/** Compare canonically equivalent text without changing provider keys or display names. */
+export function searchKey(text: string): string {
+  return text.normalize("NFC").toLowerCase();
+}
+
 const palettes = {
   dark: {
     name: "dark", ink: "#FAFAFA", muted: "#ADAEB5", soft: "#96969E", paper: "#0B0B0D",

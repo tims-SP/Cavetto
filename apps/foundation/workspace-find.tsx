@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Dialog, Input } from "../../packages/ui-kit/solid/index.js";
-import { Action, applications, theme } from "./app.tsx";
+import { Action, applications, searchKey, theme } from "./app.tsx";
 import { canOpenApplication, sections, type PaneProps } from "./workspace-ui.tsx";
 
 // Keep the command set local and closed. A search term may narrow this list,
@@ -15,9 +15,9 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const results = createMemo(() => {
-    const text = query().trim().toLowerCase();
+    const text = searchKey(query().trim());
     return destinations.filter(({ id, label, page }) =>
-      label.toLowerCase().includes(text) && (page || canOpenApplication(props.state, id)));
+      searchKey(label).includes(text) && (page || canOpenApplication(props.state, id)));
   });
   const change = (value: boolean) => {
     setOpen(value);
