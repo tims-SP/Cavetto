@@ -400,19 +400,8 @@ module.exports=function install(http){
    }else{
     req.complete=true;if(data)req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));req.push(null);
    }
-   if(this._http2){
-    Object.assign(req.headers,{':method':m.method,':scheme':m.encrypted?'https':'http',':path':m.url,':authority':m.authority});
-    if(this.listenerCount('stream')){
-     const stream=require('stream').Duplex.from({readable:req,writable:res});
-     stream.respond=(headers={})=>{
-      const {[':status']:status=200,...fields}=headers;
-      res.writeHead(Number(status),fields);
-     };
-     this.emit('stream',stream,req.headers);
-     return;
-    }
-   }
-   if(!this._http2&&req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
+   if(this._http2)return this.dispatch(req,res,m);
+   if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
     res.writeHead(400,{Connection:'close'});res.end();return;
    }
    if(/^100-continue$/i.test(req.headers.expect)&&req.httpVersion==='1.1'&&req.headers['content-length']==='0'){

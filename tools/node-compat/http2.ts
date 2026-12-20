@@ -6,17 +6,16 @@ import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
 import {nextId, rpc, sockets} from "./bridge.cjs";
 import {Server} from "node:http";
+import {dispatch, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
 
 type Headers = Record<string, string | number>;
-type Result = {error?: string; headers: Headers; body: string};
+type Result = {headers: Headers; endStream: boolean} |
+  {error: string} | {data:string} | {trailers:Headers|null};
 type Options = {rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
-export const constants = Object.freeze({
-  HTTP2_HEADER_PATH: ":path", HTTP2_HEADER_METHOD: ":method", HTTP2_HEADER_SCHEME: ":scheme",
-  HTTP2_HEADER_AUTHORITY: ":authority", HTTP2_HEADER_STATUS: ":status", HTTP2_METHOD_GET: "GET",
-  HTTP2_METHOD_POST: "POST", HTTP_STATUS_OK: 200, NGHTTP2_NO_ERROR: 0, NGHTTP2_CANCEL: 8,
-});
+export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
 
@@ -25,7 +24,7 @@ class ClientStream extends Duplex {
   #chunks: Buffer[] = [];
   #size = 0;
   constructor(readonly session: ClientSession, readonly headers: Headers) { super(); }
-  override _read() { /* The host delivers a single bounded response per stream. */ }
+  override _read() { /* Native frames are pushed within the per-stream byte limit. */ }
   override _write(chunk: Buffer, _encoding: string, done: (error?: Error) => void) {
     this.#size += chunk.length;
     if (this.#size > 256 * 1024) return done(failure("ERR_HTTP2_OUT_OF_STREAMS"));
@@ -40,10 +39,18 @@ class ClientStream extends Duplex {
   }
   deliver(result: Result) {
     if (this.destroyed) return;
-    if (result.error) { this.destroy(new Error(result.error)); return; }
-    this.emit("response", result.headers);
-    if (result.body) this.push(Buffer.from(result.body, "base64"));
+    if ("error" in result) { this.destroy(new Error(result.error)); return; }
+    if ("headers" in result) {
+      this.emit("response", result.headers, result.endStream ? 5 : 4);
+      return;
+    }
+    if ("data" in result) {
+      this.push(Buffer.from(result.data,"base64"));
+      return;
+    }
+    if (result.trailers) this.emit("trailers", result.trailers);
     this.push(null);
+    if(!this.readableLength) this.read(0);
   }
 }
 
@@ -62,7 +69,7 @@ class ClientSession extends EventEmitter {
   async #open(options: Options) {
     const tls = this.origin.protocol === "https:";
     const host = this.origin.hostname.replace(/^\[|\]$/g, "");
-    const ip = isIP(host) ? host : (await dns.lookup(host)).address;
+    const ip = host === "localhost" ? "127.0.0.1" : isIP(host) ? host : (await dns.lookup(host)).address;
     if (this.destroyed) return;
     this.#id = rpc("connect", ip, Number(this.origin.port || (tls ? 443 : 80)),
       tls ? options.servername || host : null, tls, true);
@@ -76,7 +83,7 @@ class ClientSession extends EventEmitter {
   }
   hostResponse([id, result]: [number, Result]) {
     const stream = this.#pending.get(id);
-    this.#pending.delete(id);
+    if ("trailers" in result || "error" in result) this.#pending.delete(id);
     stream?.deliver(result);
     this.#finish();
   }
@@ -100,6 +107,7 @@ class ClientSession extends EventEmitter {
     return stream;
   }
   submit(stream: ClientStream, body: string) {
+    if (this.destroyed) return;
     if (this.connecting) { this.#queue.set(stream, body); return; }
     const {headers, id} = stream;
     const path = String(headers[":path"] ?? "/");
@@ -134,7 +142,14 @@ class ClientSession extends EventEmitter {
       sockets.delete(this.#id);
       rpc("command", this.#id, "close");
     }
-    for (const stream of this.#pending.values()) stream.destroy(error ?? failure("ERR_HTTP2_STREAM_CANCEL"));
+    for (const stream of this.#pending.values()) {
+      if (error) stream.destroy(error);
+      else {
+        stream.push(null);
+        if(!stream.readableLength) stream.read(0);
+        if(!stream.writableEnded) stream.end();
+      }
+    }
     this.#pending.clear();
     this.#queue.clear();
     if (error) this.emit("error", error);
@@ -150,11 +165,13 @@ export function connect(authority: URL | string, options: Options | (() => void)
   return session;
 }
 
-type Handler = (req: import("http").IncomingMessage, res: import("http").ServerResponse) => void;
+type Handler = (req: Http2ServerRequest, res: Http2ServerResponse) => void;
 function server(tls: boolean, options: Options | Handler = {}, listener?: Handler) {
   if (typeof options === "function") { listener = options; options = {}; }
   if (options.key || options.cert) throw failure("EACCES");
-  return Object.assign(new Server({}, listener), {_tls: tls, _http2: true});
+  const instance = Object.assign(new Server(), {_tls: tls, _http2: true, dispatch});
+  if (listener) instance.on("request", listener);
+  return instance;
 }
 export function createServer(options?: Options | Handler, listener?: Handler) {
   return server(false, options, listener);

@@ -245,7 +245,7 @@ struct Socket {
 enum Event {
     #[cfg(target_os = "linux")]
     Child(u64, Value),
-    Http2(u64, Value, tokio::sync::OwnedSemaphorePermit),
+    Http2(u64, Value, Option<tokio::sync::OwnedSemaphorePermit>),
     Accepted(u64, Socket, Value),
     Connected(u64, Value, Option<SocketAddr>),
     WebSocketClose(u64, u16, String),
@@ -1185,7 +1185,10 @@ impl NodeIo {
                     }
                 }
                 Event::Http2(id, message, _permit) => {
-                    if self.valid(id).is_some() {
+                    // A completed response can be queued immediately before
+                    // a clean GOAWAY releases the transport handle. Preserve
+                    // FIFO delivery, but never forward after cancellation.
+                    if self.sockets.get(&id).is_some_and(|s| !*s.cancel.borrow()) {
                         out.push(json!(["http2", id, message]));
                     }
                 }

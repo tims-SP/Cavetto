@@ -773,6 +773,8 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let mut builder =
             hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
         builder
+            // HTTP/2 responses honor the per-stream sendDate setting in JS.
+            .auto_date_header(false)
             .max_concurrent_streams(32)
             .max_header_list_size(32768);
         let conn = builder.serve_connection(TokioIo::new(HttpTransport::new(io, prefix)), svc);
@@ -860,7 +862,7 @@ impl NodeServer {
             rx,
             metrics,
             dual_stack,
-            listener_limit: if self_dial { 8 } else { 1 },
+            listener_limit: if self_dial { 16 } else { 1 },
             listeners: HashMap::new(),
             requests: HashMap::new(),
             connections: HashMap::new(),

@@ -16,6 +16,22 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "http2-compat-aborted", "http2-compat-client-upload-reject",
+  "http2-compat-expect-handling", "http2-compat-get-headers",
+  "http2-compat-serverrequest", "http2-compat-serverrequest-end",
+  "http2-compat-serverrequest-headers", "http2-compat-serverrequest-host",
+  "http2-compat-serverrequest-pause", "http2-compat-serverrequest-pipe",
+  "http2-compat-serverrequest-settimeout", "http2-compat-serverresponse",
+  "http2-compat-serverresponse-close", "http2-compat-serverresponse-drain",
+  "http2-compat-serverresponse-end", "http2-compat-serverresponse-end-after-statuses-without-body",
+  "http2-compat-serverresponse-finished", "http2-compat-serverresponse-flushheaders",
+  "http2-compat-serverresponse-headers", "http2-compat-serverresponse-headers-send-date",
+  "http2-compat-serverresponse-settimeout", "http2-compat-serverresponse-statuscode",
+  "http2-compat-serverresponse-statusmessage", "http2-compat-serverresponse-statusmessage-property",
+  "http2-compat-serverresponse-statusmessage-property-set", "http2-compat-serverresponse-trailers",
+  "http2-compat-serverresponse-write", "http2-compat-serverresponse-writehead",
+  "http2-compat-serverresponse-writehead-array", "http2-compat-short-stream-client-server",
+  "http2-compat-socket-destroy-delayed",
   "report-config", "http-agent-reuse-drained-socket-only",
   "http-agent-abort-controller", "http-agent-close", "http-agent-destroyed-socket",
   "http-agent-error-on-idle", "http-agent-false",
@@ -216,7 +232,7 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
-    for (const file of ["elipses.txt","loop.js","empty.txt","x.txt"]) {
+    for (const file of ["elipses.txt","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
@@ -272,7 +288,7 @@ try {
           test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};
