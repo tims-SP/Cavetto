@@ -17,10 +17,10 @@ from contextlib import contextmanager
 from PIL import Image, ImageOps
 
 import linux_packages as packages
+from foundation_exports import WELCOME_EXPORT
 from manager_x11 import button_text, manager_buttons, running, words
 from project_sdk import require, sha256, until
 from project_x11 import X11, desktop, ocr
-from verify_core_targets import WELCOME_EXPORT
 
 
 def menu_pid(env, binary):
