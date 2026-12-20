@@ -189,7 +189,7 @@ pub(super) fn connector(
         roots.add(cert).map_err(|e| e.to_string())?;
     }
     let roots = Arc::new(roots);
-    let provider = Arc::new(super::super::node_crypto::tls_provider());
+    let provider = Arc::new(super::finished::provider());
     let verifier = WebPkiServerVerifier::builder_with_provider(roots.clone(), provider.clone())
         .build()
         .map_err(|e| e.to_string())?;

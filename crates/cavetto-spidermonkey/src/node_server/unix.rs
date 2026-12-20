@@ -348,12 +348,13 @@ async fn serve_unix(
             }
             if let Some(tls) = tls {
                 let mut cancel = grant.cancel.subscribe();
-                let stream = tokio::select! {
+                let (stream, finished) = tokio::select! {
                     biased;
                     _=cancelled(&mut cancel)=>return,
-                    result=tokio::time::timeout(std::time::Duration::from_secs(5),tls.accept(stream))=>{
-                        let Ok(Ok(stream))=result else{return};
-                        stream
+                    result=tokio::time::timeout(std::time::Duration::from_secs(5),
+                        super::super::node_io::finished::measure(tls.accept(stream)))=>{
+                        let Ok((Ok(stream), finished))=result else{return};
+                        (stream, finished)
                     }
                 };
                 metrics.tls_handshakes.fetch_add(1, Ordering::Relaxed);
@@ -362,6 +363,7 @@ async fn serve_unix(
                     let mut info =
                         json!({"server":sid,"path":grant.scope,"encrypted":true,"servername":name});
                     super::super::node_io::describe_tls(&mut info, stream.get_ref().1);
+                    finished.publish(&mut info);
                     raw.serve(guard, id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                         .await;
                 } else {

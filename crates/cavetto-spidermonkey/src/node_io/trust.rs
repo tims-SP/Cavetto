@@ -37,7 +37,7 @@ impl Trust {
                 return Err("empty trust root".into());
             }
             Some(Arc::new(
-                ClientConfig::builder_with_provider(Arc::new(crate::node_crypto::tls_provider()))
+                ClientConfig::builder_with_provider(Arc::new(super::finished::provider()))
                     .with_safe_default_protocol_versions()
                     .map_err(|e| e.to_string())?
                     .with_root_certificates(roots)

@@ -40,6 +40,7 @@ impl Upgrade {
                     "servername": tls.get_ref().1.server_name(),
                 });
                 describe_tls(&mut info, tls.get_ref().1);
+                finished::describe(&mut info);
                 Ok((Stream::Accepted(Box::new(tls)), info))
             }
         }

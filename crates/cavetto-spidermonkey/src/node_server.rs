@@ -1090,7 +1090,7 @@ impl NodeServer {
         // offering only an initial X25519 share; reordering kx_groups
         // does not override rustls 0.23.49 NamedGroup::rank().
         let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-            super::node_crypto::tls_provider(),
+            super::node_io::finished::provider(),
         ))
         .with_protocol_versions(super::node_io::tls_versions(version))
         .map_err(|_| "EINVAL: TLS version")?
@@ -1365,10 +1365,10 @@ impl NodeServer {
                                 biased;
                                 _ = cancelled(&mut c) => None,
                                 _ = accepted::cancelled(&mut connection) => None,
-                                result = tokio::time::timeout(Duration::from_secs(5), contexts::with_leaf(handshake)) => result.ok(),
+                                result = tokio::time::timeout(Duration::from_secs(5), super::node_io::finished::measure(contexts::with_leaf(handshake))) => result.ok(),
                             }
                         };
-                        let Some((Ok(stream), leaf, sigalgs)) = accepted else {
+                        let Some(((Ok(stream), leaf, sigalgs), finished)) = accepted else {
                             if let Some(token) = token {
                                 let _ = events.send(Event::HelloFailed(sid, token));
                             }
@@ -1392,6 +1392,7 @@ impl NodeServer {
                                 }
                                 info["sharedSigalgs"] = json!(sigalgs);
                                 super::node_io::describe_tls(&mut info, tls);
+                                finished.publish(&mut info);
                                 acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
                             }
                         } else {

@@ -30,6 +30,7 @@ use upgrade::Upgrade;
 pub(super) mod trace;
 mod trust;
 mod sessions;
+pub(super) mod finished;
 pub(super) use tcp::NetworkRef;
 #[cfg(target_os = "linux")]
 mod explicit_ca;
@@ -521,6 +522,7 @@ impl Stream {
             Self::Tls(s) => s.get_ref().1,
         };
         describe_tls(&mut info, state);
+        finished::describe(&mut info);
         info
     }
 }
@@ -766,7 +768,7 @@ async fn drive_socket(
     loop {
         if pending.is_empty() && !flush_needed {
             if let Some(upgrade) = upgrade.take() {
-                let (stream,info) = upgrade.apply(reader.unsplit(writer), resource).await?;
+                let (stream,info) = finished::scope(upgrade.apply(reader.unsplit(writer), resource)).await?;
                 (reader, writer) = tokio::io::split(stream);
                 resource.emitter.send(Event::Connected(id, info, local));
             }
@@ -1132,9 +1134,9 @@ impl NodeIo {
         if let Some(lease) = &resource.lease {
             lease.trace.store(trace, Ordering::Relaxed);
         }
-        self.runtime.spawn(run_socket(
+        self.runtime.spawn(finished::scope(run_socket(
             resource, bound, ws, proxy, http2, addr, source, prebound, tls, tls_config, commands, rx,
-        ));
+        )));
         Ok(id)
     }
     fn outbound(&mut self, capability:&str, scope:&str, kind:&str)
@@ -1222,7 +1224,7 @@ impl NodeIo {
                 biased;
                 _=cancelled(&mut cancel)=>Err("EACCES: Unix socket revoked".into()),
                 _=async {if let Some(src)=&owner {src.cancelled().await}}, if owner.is_some()=>Err("EACCES: Unix source revoked".into()),
-                result=work=>result,
+                result=finished::scope(work)=>result,
             };
             if let Err(message)=result{resource.error=message}
             drop(resource);
