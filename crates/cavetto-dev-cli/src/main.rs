@@ -5,6 +5,7 @@ mod package;
 mod png_output;
 mod registry;
 mod release;
+mod watch;
 
 use base64::Engine as _;
 use cavetto_control::{
@@ -73,6 +74,15 @@ enum Cmd {
         prune: bool,
     },
     Status,
+    /// Read the SDK save result, or wait for a newer result in the same session.
+    Watch {
+        /// Opaque data.cursor from a previous watch response.
+        #[arg(long)]
+        after: Option<watch::Cursor>,
+        /// Maximum wait in milliseconds (default 30000).
+        #[arg(long, requires = "after", value_parser = clap::value_parser!(u64).range(1..=120_000))]
+        timeout_ms: Option<u64>,
+    },
     /// Inspect the connected engine and optionally fail on a mismatch.
     Engine {
         #[arg(long, value_parser = ["spidermonkey"])]
@@ -780,22 +790,8 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         method: method.to_owned(),
         params,
     };
-    let url = rpc_url(endpoint);
-    let resp = client
-        .post(url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
-    let status = resp.status();
-    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
-    if !status.is_success() {
-        if !val.is_object() {
-            return Err(format!("HTTP {status}: {val}"));
-        }
-        val["ok"] = json!(false);
-        val["httpStatus"] = json!(status.as_u16());
-    }
+    let request = client.post(rpc_url(endpoint)).bearer_auth(&token);
+    let val = send_rpc(request, endpoint, &body)?;
     if method == "session.lease.acquire" && val.get("ok").and_then(Value::as_bool) == Some(true) {
         if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
             save_cached_lease_in(
@@ -806,6 +802,27 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
                 ep,
             );
         }
+    }
+    Ok(val)
+}
+
+fn send_rpc(
+    request: reqwest::blocking::RequestBuilder,
+    endpoint: &str,
+    body: &RuntimeRequest,
+) -> Result<Value, String> {
+    let resp = request
+        .json(body)
+        .send()
+        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
+    let status = resp.status();
+    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
+    if !status.is_success() {
+        if !val.is_object() {
+            return Err(format!("HTTP {status}: {val}"));
+        }
+        val["ok"] = json!(false);
+        val["httpStatus"] = json!(status.as_u16());
     }
     Ok(val)
 }
@@ -957,6 +974,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
+        Cmd::Watch { after, timeout_ms } => watch::run(cli, after.as_ref(), timeout_ms.unwrap_or(30_000)),
         Cmd::Acquire { role, ttl_secs } => rpc(cli, "session.lease.acquire", acquire_params(role, *ttl_secs)),
         Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
         Cmd::App { sub, source_file: Some(path), revision, .. } => {

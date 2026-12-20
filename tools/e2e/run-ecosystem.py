@@ -75,8 +75,8 @@ def develop(native, web):
             idle = {host: host.watch_result("idle", revision=before["revision"]) for host in (native, web)}
             generation = web.state()["generation"]
             native.source.write_text(original + "\nconst broken: = ;\n")
-            failed = {host: host.watch_result("build_failed", after=seq, revision=before["revision"])
-                      for host, seq in idle.items()}
+            failed = {host: host.watch_result("build_failed", after=cursor, revision=before["revision"])
+                      for host, cursor in idle.items()}
             require(sha256(native.bundle) == before["bundle_sha256"], "failed build replaced shared code")
             require(web.state()["generation"] == generation, "invalid code reached the Worker")
             native.status("No saved note")
@@ -91,8 +91,8 @@ def develop(native, web):
             web.status("Restored locally")
             web.expect_value(browser_note)
             expected = artifact(native, "debug")["revision"]
-            for host, seq in failed.items():
-                host.watch_result("reloaded", after=seq, revision=expected)
+            for host, cursor in failed.items():
+                host.watch_result("reloaded", after=cursor, revision=expected)
             native.record("reloaded", **native.engine_observation())
             after = shared_revision(native, web)
             require(after["revision"] != before["revision"], "change had no effect")

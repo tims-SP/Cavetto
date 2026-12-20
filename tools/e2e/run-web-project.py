@@ -486,8 +486,9 @@ class Project(NotesProject):
             self.record("saved-and-restored", length=len(text))
             generation = refreshed["generation"]
             previous = self.source.read_text()
+            cursor = self.watch_result("idle")
             self.source.write_text(previous + "\nconst broken: = ;\n")
-            failed = self.watch_result("build_failed", revision=debug["revision"])
+            failed = self.watch_result("build_failed", after=cursor, revision=debug["revision"])
             self.status("Restored")
             require(self.state()["generation"] == generation, "failed build replaced a running VM")
             self.check_watch_feedback("build")

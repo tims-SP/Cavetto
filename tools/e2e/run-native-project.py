@@ -417,6 +417,7 @@ class NativeNotes(NotesProject):
             saved = self.edit()
             previous = self.source.read_text()
             revision = sha256(self.bundle)
+            cursor = self.watch_result("idle")
             self.source.write_text(previous + "\nconst broken: = ;\n")
             until(lambda: "Debug build failed" in self.log.read_text(), "diagnostic for invalid TSX")
             require(sha256(self.bundle) == revision, "failed build overwrote the debug bundle")
@@ -426,7 +427,7 @@ class NativeNotes(NotesProject):
             # The candidate can boot successfully but fail to serialize its
             # first Inspector batch. The previous VM must still accept input.
             active = self.check_capabilities(["storage.app"])
-            failed = self.watch_result("build_failed", revision=active["code_revision"])
+            failed = self.watch_result("build_failed", after=cursor, revision=active["code_revision"])
             self.source.write_text(previous + '\nReflect.get(globalThis, "__cavettoInspectorPublish")'
                                    '("test", { get n() { storage.set("note", "uncommitted");'
                                    ' throw new Error("Rejected snapshot") } });\n')

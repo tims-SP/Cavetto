@@ -52,7 +52,9 @@ ready=.cavetto/native-runtime-ready.json
 
 保存 src 目录中的代码、cavetto.json 或 tsconfig.json 会触发调试构建并请求宿主重载。编译失败时，修复终端提示的错误并再次保存。更改应用 ID 需要先退出宿主，再重新启动。可加 --no-watch 关闭监听。Ctrl+C 结束当前开发会话。原生开发状态按项目真实路径和应用 ID 隔离，默认保存在 ~/.local/state/cavetto-dev/native/projects 下，设置 XDG_STATE_HOME 可以更改状态根目录。Web 与原生使用独立的数据空间。
 
-Agent 可用 `app status` 或 MCP `app.status` 读取 `telemetry.project_watch`。在同一会话内，先记下 `sequence`，保存后等序号增大，再检查 `outcome`。初始为 `idle`。构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。用 `active_code_revision` 核对当前运行版本，再查询目标控件确认操作结果。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。两端各自计数，连续编辑可能合并成一次构建。
+Agent 可以在保存前执行 `"$cli" --ready-file "$ready" watch`，记下 `data.cursor`。保存后执行 `"$cli" --ready-file "$ready" watch --after "$cursor"`。构建失败或重载失败时，命令会以非零状态退出，仍需从标准输出读取 JSON，保留新的 `data.cursor` 供修复后使用。重载成功时核对 `data.active_code_revision`，再用 `query` 检查目标控件。Linux 和 Web Preview 各自保存游标，重启后重新获取。连续编辑可能合并成一次构建。
+
+使用 MCP 的 Agent 可以通过 `app.status` 读取 `telemetry.project_watch`。在同一会话内比较保存前后的 `sequence`，序号增大时检查 `outcome` 和 `active_code_revision`。初始为 `idle`，构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。
 
 查看 `cap list` 时先核对 `permission_target`。`runtime` 表示宿主运行时的权限。即使 `cap revoke storage.app` 成功，工程仍可能保存笔记。`cap grant` 也无法替工程添加缺失的声明。验证工程权限时，使用隔离的测试项目修改声明，确认重载成功并实际读写数据。
 

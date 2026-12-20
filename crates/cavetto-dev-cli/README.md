@@ -21,6 +21,20 @@
 
 普通命令输出一份结果，执行成功返回 0，客户端或写入错误返回 1，收到明确失败回执返回 2。管道下游提前关闭时保留操作的退出码。使用 `mcp-stdio` 时，客户端关闭结果管道后中继在发现写入中断时停止读取请求。
 
+## 等待 SDK 工程保存结果
+
+`watch` 用只读权限查询当前会话的 `app.status`，无需控制租约。先读当前结果并保存 `data.cursor`，再编辑源码。用同一目标的游标等待更新。
+
+```sh
+cursor=$(cavetto-dev --ready-file "$ready" watch | jq -er '.data.cursor')
+# 在这里保存工程变更
+cavetto-dev --ready-file "$ready" watch --after "$cursor" --timeout-ms 30000
+```
+
+直接读取成功时退出码为 0，即使上次保存失败。传入 `--after` 时只报告该会话中较新的最新结果，可能跳过中间保存。重载成功返回 0。新结果为 `WATCH_BUILD_FAILED` 或 `WATCH_RELOAD_FAILED` 时返回 2，仍从标准输出的 JSON 读取 `data.cursor` 和 `data.active_code_revision`。检查 SDK 终端诊断，修复后用新游标继续等待。并发编辑时须核对实际版本与控件状态。
+
+超时默认 30000 毫秒，允许 1 至 120000 毫秒。`WATCH_TIMEOUT` 可用原游标重试。`WATCH_STALE_CURSOR` 表示目标会话已变或序号回退，需重新确认目标并读取游标。`WATCH_UNAVAILABLE` 和 `WATCH_DISCONNECTED` 分别表示反馈不可用和监听器断开，检查 SDK 启动参数和进程状态。
+
 ## 签名与安装独立应用
 
 这里的 `package` 和 `registry` 命令适用于[从 SDK 工程单独发布的应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。更新随系统分组交付的 Shell、Reader 等应用时，请查看 [Foundation 整组签名与试用](#foundation-整组签名与试用)。两种格式、授权边界和安装目录彼此独立。

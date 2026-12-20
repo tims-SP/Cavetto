@@ -133,13 +133,19 @@ class NotesProject:
         subprocess.run(command, cwd=cwd or self.root, env=self.env, check=True, timeout=300)
 
     def control(self, *args, rejected=False):
+        response = self.control_reply(*args, rejected=rejected)
+        return response["error"] if rejected else response["data"]
+
+    def control_reply(self, *args, rejected=False):
         process = subprocess.run([self.cli, "--ready-file", self.ready, *args], cwd=self.root,
                                  capture_output=True, text=True, env=self.env, timeout=55)
         require(process.stdout.strip(), f"cavetto-dev {args[0]} returned no result")
         response = json.loads(process.stdout)
-        require(response.get("ok") is (not rejected), f"cavetto-dev {args[0]} {response.get('summary')}")
-        require((process.returncode == 0) is (not rejected), f"cavetto-dev {args[0]} unexpected exit status")
-        return response["error"] if rejected else response["data"]
+        error = response.get("error") or {}
+        require(response.get("ok") is (not rejected),
+                f"cavetto-dev {args[0]} unexpected result {error.get('code') or response.get('summary')}")
+        require(process.returncode == (2 if rejected else 0), f"cavetto-dev {args[0]} unexpected exit status")
+        return response
 
     def check_capabilities(self, declared):
         """Check the active SDK declarations separately from host grants."""
@@ -151,26 +157,24 @@ class NotesProject:
         self.record("project-capabilities", **project)
         return project
 
-    def watch_result(self, outcome, *, after=-1, revision=None):
-        """Wait for a terminal launcher result using only the public control interface."""
-        def observed():
-            status = self.control("app", "status")
-            watch = status["telemetry"].get("project_watch")
-            if watch is None:
-                return None
-            require(set(watch) == {"connected", "sequence", "outcome", "active_code_revision"},
-                    "unexpected project feedback fields")
-            require(watch["connected"] is True, "feedback disconnected")
-            if watch["sequence"] <= after or watch["outcome"] != outcome:
-                return None
-            return watch
-
-        watch = until(observed, self.target + " watcher " + outcome, timeout=50)
+    def watch_result(self, outcome, *, after=None, revision=None):
+        """Check the next observed result, including failures, before the next edit."""
+        args = [] if after is None else ["--after", after, "--timeout-ms", "50000"]
+        failed = outcome in ("build_failed", "reload_failed")
+        reply = self.control_reply("watch", *args, rejected=failed)
+        if failed:
+            require(reply["error"]["code"] == "WATCH_" + outcome.upper(), "unexpected save failure")
+        result = reply["data"]
+        require(result["outcome"] == outcome, f"expected {outcome}, got {result['outcome']}")
+        watch = self.control("app", "status")["telemetry"]["project_watch"]
+        require(watch == {"connected": True, "sequence": result["sequence"], "outcome": outcome,
+                          "active_code_revision": result["active_code_revision"]},
+                "watch and app status disagree")
         active = self.control("app", "update-status")["active_code_revision"]
         require(watch["active_code_revision"] == active and (revision is None or active == revision),
                 "watch status disagrees with the active build")
         self.record("project-watch", **watch)
-        return watch["sequence"]
+        return result["cursor"]
 
     def query(self, public_id):
         result = self.control("query", "--id", public_id)
