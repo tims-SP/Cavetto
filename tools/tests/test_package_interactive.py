@@ -56,7 +56,7 @@ class InteractivePackageTests(unittest.TestCase):
         for name in ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt"):
             (pkg / name).write_text(name)
         (self.root / "platforms/web/cavetto-web-runtime.js").write_text(
-            "import { cavetto_web_test } from '/pkg/cavetto_rune_web_host.js';")
+            "import init, { cavetto_web_test } from '/pkg/cavetto_rune_web_host.js';")
         (pkg / "cavetto_spidermonkey.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
         (pkg / "cavetto_rune_web_host_bg.wasm").write_bytes(wasm_fixture())
         (pkg / "cavetto_video.wasm").write_bytes(wasm_fixture(video=True))
@@ -64,6 +64,7 @@ class InteractivePackageTests(unittest.TestCase):
             (pkg / f"cavetto_video.{notice}.txt").write_text(notice)
         self.binding = pkg / "cavetto_rune_web_host.js"
         self.binding.write_text("import * as a from './snippets/rune-web-01234567/inline0.js';\n"
+                                "export default async function init() {}\n"
                                 "export function cavetto_web_test() {}\n"
                                 "export class CavettoCaptions {\n  constructor() {}\n  text_at() {}\n  free() {}\n}\n")
         self.snippet = pkg / "snippets" / "rune-web-01234567" / "inline0.js"
@@ -131,6 +132,8 @@ class InteractivePackageTests(unittest.TestCase):
         for asset, broken, reason in (
             ("platforms/web/cavetto-video-static.js", b"", "Web runtime asset"),
             ("pkg/cavetto_video.RELINK.txt", b" ", "video notice"),
+            ("pkg/cavetto_rune_web_host.js", self.binding.read_bytes().replace(b"export default", b""),
+             "Missing Web JS binding default initializer"),
             ("pkg/cavetto_rune_web_host.js", b"// stale binding", "Missing Web JS binding"),
             ("pkg/cavetto_video.wasm", wasm_fixture(), "Unsupported Web video decoder ABI"),
             ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(video=True), "Missing subtitle timeline ABI"),

@@ -7,6 +7,17 @@ import { inspectWebHost } from "../platforms/web/cavetto-wasi.js";
 /** @param {string} name */
 const bare = name => name.replace(/_[0-9a-f]{16}$/, "");
 
+/** @param {string} text @param {string} error */
+function moduleBody(text, error) {
+  // Parse the assets without running project configuration or evaluating JS.
+  const { parseSync } = createRequire(import.meta.url)("@babel/core");
+  try {
+    return parseSync(text, { configFile: false, babelrc: false, sourceType: "module" }).program.body;
+  } catch {
+    throw Error(error + ": invalid JavaScript module");
+  }
+}
+
 /**
  * Check the known static import format in cavetto-web-runtime.js. Aliases,
  * comments and references elsewhere in the script cannot fill missing imports.
@@ -17,14 +28,18 @@ export function checkWebImports(functions, runtime) {
   const host = new Set([...functions].filter(n => n.startsWith("cavetto_web_")).map(bare));
   if (!host.size) throw Error("Web host exports no cavetto_web_* functions");
   const imported = new Set();
-  const source = runtime.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, " ");
-  const declaration = /(?:^|[;\n\r])[ \t]*import\s*(?:[\w$]+\s*,\s*)?\{([^{}]*)\}\s*from\s*(["'])(?:\/pkg\/|\.\/)cavetto_rune_web_host\.js\2/g;
-  for (const match of source.matchAll(declaration)) {
-    for (const item of (match[1] ?? "").split(",")) {
-      const name = item.trim().split(/\s+as\s+/)[0];
-      if (name?.startsWith("cavetto_web_")) imported.add(bare(name));
+  let init = false;
+  for (const node of moduleBody(runtime, "Web Preview ABI drift")) {
+    if (node.type !== "ImportDeclaration" ||
+        !["/pkg/cavetto_rune_web_host.js", "./cavetto_rune_web_host.js"].includes(node.source.value)) continue;
+    for (const spec of node.specifiers) {
+      if (spec.type === "ImportDefaultSpecifier") init = true;
+      if (spec.type !== "ImportSpecifier") continue;
+      const name = spec.imported.name ?? spec.imported.value;
+      if (name.startsWith("cavetto_web_")) imported.add(name);
     }
   }
+  if (!init) throw Error("Web Preview ABI drift: missing default Web host import");
   const missing = [...host].filter(n => !imported.has(n)).sort();
   const extra = [...imported].filter(n => !host.has(n)).sort();
   if (missing.length || extra.length) {
@@ -43,27 +58,32 @@ export function checkWebImports(functions, runtime) {
  * @param {string} binding
  */
 export function checkWebBinding(functions, binding) {
-  // Use the SDK's build dependency without loading any project configuration.
-  // Never evaluate a kit just to inspect its interface.
-  const { parseSync } = createRequire(import.meta.url)("@babel/core");
-  let file;
-  try {
-    file = parseSync(binding, { configFile: false, babelrc: false, sourceType: "module" });
-  } catch {
-    throw Error("Missing Web JS binding: invalid JavaScript module");
-  }
+  const body = moduleBody(binding, "Missing Web JS binding");
+  const initializers = new Set();
+  let initName;
+  let inlineInit = false;
   const wrappers = new Set();
   const methods = new Set();
-  for (const node of file.program.body) {
-    if (node.type !== "ExportNamedDeclaration") continue;
+  for (const node of body) {
+    if (node.type === "FunctionDeclaration" && node.async && !node.generator) initializers.add(node.id.name);
+    if (node.type === "ExportDefaultDeclaration") {
+      const fn = node.declaration;
+      inlineInit = fn.type === "FunctionDeclaration" && fn.async && !fn.generator;
+      if (fn.type === "Identifier") initName = fn.name;
+    }
+    if (node.type !== "ExportNamedDeclaration" || node.source) continue;
+    for (const spec of node.specifiers) {
+      if (spec.type === "ExportSpecifier" && spec.exported.name === "default") initName = spec.local.name;
+    }
     const decl = node.declaration;
-    if (decl?.type === "FunctionDeclaration") wrappers.add(decl.id.name);
+    if (decl?.type === "FunctionDeclaration" && !decl.async && !decl.generator) wrappers.add(decl.id.name);
     if (decl?.type !== "ClassDeclaration" || decl.id.name !== "CavettoCaptions") continue;
     for (const method of decl.body.body) {
-      if (method.type === "ClassMethod" && !method.static && !method.computed
+      if (method.type === "ClassMethod" && !method.static && !method.computed && !method.async && !method.generator
           && (method.kind === "method" || method.kind === "constructor")) methods.add(method.key.name);
     }
   }
+  if (!inlineInit && !initializers.has(initName)) throw Error("Missing Web JS binding default initializer");
   for (const name of functions) {
     if (name.startsWith("cavetto_web_") && !wrappers.has(bare(name))) {
       throw Error("Missing Web JS binding " + bare(name));

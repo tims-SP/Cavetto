@@ -346,12 +346,15 @@ class Project(NotesProject):
             for name in ("export class CavettoCaptions", "export function cavetto_web_start"):
                 binding.write_text(valid_js.replace(name, name.removeprefix("export ")))
                 rejects("Missing Web JS binding")
+            binding.write_text(valid_js.replace(", __wbg_init as default", ""))
+            rejects("Missing Web JS binding default initializer")
             binding.write_text(valid_js)
             runtime = kit / "platforms/web/cavetto-web-runtime.js"
             runtime.write_text(runtime.read_text().replace("cavetto_web_start", "cavetto_web_removed"))
             rejects("Web Preview ABI drift")
         self.record("preflight-rejections", missing=[p.name for p in absent],
-                    blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True, js_host=True, js_captions=True)
+                    blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True, js_host=True,
+                    js_captions=True, js_init=True)
 
     def scenario(self):
         release = project_artifact(self, "release")

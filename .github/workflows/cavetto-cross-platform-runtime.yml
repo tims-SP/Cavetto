@@ -147,7 +147,7 @@ jobs:
           test -s pkg/cavetto_spidermonkey.wasm
           python3 tools/build_media.py wasm --out pkg/cavetto_video.wasm
       - name: Verify Web Preview ABI parity (wasm exports vs browser runtime imports)
-        run: node tools/verify-web-abi.mjs --wasm=pkg/cavetto_rune_web_host_bg.wasm --video=pkg/cavetto_video.wasm
+        run: node tools/verify-web-abi.mjs --wasm=pkg/cavetto_rune_web_host_bg.wasm --video=pkg/cavetto_video.wasm --binding=pkg/cavetto_rune_web_host.js
       # Trial lane: the Chromium job is the blocking gate. Firefox is downloaded
       # through Playwright here and reported through the same harness; a browser
       # missing cross-origin isolation or SharedArrayBuffer records a reason.

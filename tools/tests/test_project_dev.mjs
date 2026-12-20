@@ -19,9 +19,13 @@ test("Runtime imports must bind exactly the functions exposed by the paired Rune
   assert.throws(() => checkWebImports(host, runtime.replace("cavetto_web_start", "cavetto_web_old")),
     /exported by host, unused by runtime: cavetto_web_start\nimported by runtime, missing from host: cavetto_web_old/);
   for (const replacement of ["", "// cavetto_web_snapshot", "/* cavetto_web_snapshot */",
-    "another_fn as cavetto_web_snapshot"]) {
-    const changed = runtime.replace("cavetto_web_snapshot", replacement) + "cavetto_web_snapshot();";
+    "another_fn as cavetto_web_snapshot,"]) {
+    const changed = runtime.replace("cavetto_web_snapshot,", replacement) + "cavetto_web_snapshot();";
     assert.throws(() => checkWebImports(host, changed), /unused by runtime: cavetto_web_snapshot/);
+  }
+  const fake = "const fake = `\n" + runtime + "`;";
+  for (const stale of [fake, runtime.replace("import init, ", "import "), runtime.replace("snapshot", "snapshot_0123456789abcdef")]) {
+    assert.throws(() => checkWebImports(host, stale), /ABI drift/);
   }
   assert.throws(() => checkWebImports(host, runtime.replaceAll("cavetto_rune_web_host", "unrelated")),
     /ABI drift/);
@@ -29,10 +33,20 @@ test("Runtime imports must bind exactly the functions exposed by the paired Rune
 
 test("Static previews require the matching generated JS and caption class", () => {
   const functions = ["cavetto_web_start_0123456789abcdef", "unrelated"];
-  const binding = "export function cavetto_web_start() {}\nexport class CavettoCaptions {\n" +
+  const init = "async function initialize() {}\nexport { initialize as default };\n";
+  const binding = init + "export function cavetto_web_start() {}\nexport class CavettoCaptions {\n" +
     "  constructor(input) {}\n  text_at(position) {}\n  free() {}\n}\n";
   checkWebBinding(functions, "throw Error('must never run');\n" + binding);
+  checkWebBinding(functions, binding.replace(init, "export default async function() {}\n"));
   for (const stale of [
+    binding.replace(init, "/* " + init + " */\n"),
+    binding.replace(init, "export default 1;\n"),
+    binding.replace(init, "export { default } from './stale.js';\n"),
+    binding.replace("async function initialize", "async function* initialize"),
+  ]) assert.throws(() => checkWebBinding(functions, stale), /Missing Web JS binding default initializer/);
+  for (const stale of [
+    binding.replace("export function", "export async function"),
+    binding.replace("text_at(position)", "async text_at(position)"),
     "const fake = `\n" + binding + "`;",
     binding.replace("text_at(position)", "static text_at(position)"),
     binding.replace("text_at(position)", "get text_at()"),
