@@ -12,11 +12,51 @@ from unittest.mock import patch
 DRIVERS = Path(__file__).resolve().parents[1] / "e2e"
 with patch.object(sys, "path", [str(DRIVERS), *sys.path]):
     import audio_probe
+    import player_probe
     probe = importlib.import_module("run-linux-audio")
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux ALSA output monitor")
 class AudioMonitorTest(unittest.TestCase):
+    def test_private_output_restored_even_on_interrupted_disconnect(self):
+        with tempfile.TemporaryDirectory() as root, audio_probe.capture_audio({}, root) as audio:
+            config = Path(audio.env["ALSA_CONFIG_PATH"])
+            original = config.read_bytes()
+            stamp = config.stat().st_mtime
+            with self.assertRaisesRegex(RuntimeError, "failure"):
+                with player_probe.disconnected(config):
+                    self.assertNotIn(b"pcm.!default", config.read_bytes())
+                    self.assertGreater(config.stat().st_mtime, stamp)
+                    raise RuntimeError("failure")
+            self.assertEqual(config.read_bytes(), original)
+            self.assertFalse(config.with_suffix(".next").exists())
+
+    def test_output_rate_and_clock_must_both_change(self):
+        mode = "1.2 2.8 17 5 true false 0.80".split()
+        result = player_probe.measured("double", mode, 0, 55000)
+        self.assertEqual(result["speed"], 2)
+        for normal, fast in ((10000, 0), (8, 5000), (0, 0)):
+            with self.assertRaisesRegex(AssertionError, "96 kHz"):
+                player_probe.measured("double", mode, normal, fast)
+        for value in ("1.6", "nan", "inf", "0"):
+            with self.assertRaises(AssertionError):
+                player_probe.measured("double", [*mode[:-1], value], 0, 55000)
+        restored = "6.1 7.8 60 12 false false 1.71".split()
+        self.assertEqual(player_probe.measured("restored", restored, 55000, 0)["speed"], 1)
+        with self.assertRaisesRegex(AssertionError, "48 kHz"):
+            player_probe.measured("restored", restored, 55000, 7000)
+
+    def test_lost_output_requires_video_progress_warning_and_no_pcm(self):
+        mode = "7 8.6 55 13 false true 1.60".split()
+        self.assertTrue(player_probe.measured("lost", mode, 0, 0)["audio_missing"])
+        for index, value in ((1, "7"), (3, "0"), (5, "false")):
+            changed = mode.copy()
+            changed[index] = value
+            with self.assertRaises(AssertionError):
+                player_probe.measured("lost", changed, 0, 0)
+        with self.assertRaisesRegex(AssertionError, "disconnected PCM"):
+            player_probe.measured("lost", mode, 2, 0)
+
     def test_partial_writes_silence_and_invalid_data(self):
         with tempfile.TemporaryDirectory(prefix="test audio ") as root:
             env = {"HOME": "/unused"}

@@ -3,6 +3,10 @@
 
 Requires Linux, cc and the ALSA runtime with file and null PCM support.
 The private software output verifies bytes. It does not exercise speakers.
+Optionally build the Player probe with
+    cargo build --locked -p cavetto-host-video --example audio_probe
+and pass --player target/debug/examples/audio_probe. This additionally
+requires ffmpeg to generate a temporary local video for the test.
 """
 import argparse
 import hashlib
@@ -15,6 +19,7 @@ from threading import Event
 import time
 
 from audio_probe import capture_audio
+from player_probe import check_player
 
 
 HERE = Path(__file__).resolve().parent
@@ -82,6 +87,7 @@ def play(binary, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path, help="Cargo-built libcavetto_media.a")
+    parser.add_argument("--player", type=Path, help="Cargo-built audio_probe example for clock and output loss")
     parser.add_argument("--out", required=True, type=Path, help="New report directory")
     args = parser.parse_args()
     if platform.system() != "Linux":
@@ -110,8 +116,19 @@ def main():
                   "discarded": {"frame": [0.75, -0.75], "count": 2048},
                   "after_seek": {"frame": AFTER, "count": 2400},
                   "observed": counts, "exact_sequence": True}
+        if args.player:
+            example = args.player.resolve(strict=True)
+            original = digest(example)
+            player = check_player(example, root / "player")
+            if digest(example) != original:
+                raise RuntimeError("Player example changed during testing")
+            report["player"] = dict(player, executable_sha256=original)
+            for p in (HERE / "player_probe.py", NATIVE.parent / "examples" / "audio_probe.rs"):
+                report["source_sha256"][p.name] = digest(p)
     (args.out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Verified stereo samples before and after seek on a private ALSA software device.")
+    if args.player:
+        print("Verified Player output at both speeds and moving pictures after device loss.")
 
 
 if __name__ == "__main__":
