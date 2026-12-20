@@ -17,6 +17,8 @@ const script = String.raw`{
     } else console.log("result="+json);
   };
   const http = process.getBuiltinModule("http");
+  const {AsyncLocalStorage} = process.getBuiltinModule("async_hooks");
+  const scope = new AsyncLocalStorage();
   const agent = new http.Agent({keepAlive:true,maxSockets:1});
   const requests = [];
   const replies = [];
@@ -40,7 +42,7 @@ const script = String.raw`{
         res.on("data",chunk=>body+=chunk);
         res.on("error",reject);
         res.on("end",()=>{
-          replies.push([info,req.reusedSocket,body,res.trailers["x-out"],res.trailersDistinct["x-out"]]);
+          replies.push([scope.getStore(),info,req.reusedSocket,body,res.trailers["x-out"],res.trailersDistinct["x-out"]]);
           setImmediate(resolve);
         });
       });
@@ -54,8 +56,8 @@ const script = String.raw`{
   server.listen(0,"127.0.0.1",async ()=>{
     let packet;
     try {
-      await send();
-      await send();
+      await scope.run("first",send);
+      await scope.run("second",send);
       packet = {status:"PASS",requests,replies,sockets:sockets.size};
     } catch (error) {
       packet = {status:"FAIL",message:String(error),stack:error.stack};

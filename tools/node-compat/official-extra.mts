@@ -16,7 +16,7 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
-  "http-agent-abort-controller", "http-agent-close",
+  "http-agent-abort-controller", "http-agent-close", "http-agent-destroyed-socket",
   "http-agent-error-on-idle", "http-agent-false",
   "http-agent-getname", "http-agent-keep-alive-timeout-buffer",
   "http-agent-maxsockets", "http-agent-maxsockets-respected",

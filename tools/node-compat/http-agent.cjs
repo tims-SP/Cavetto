@@ -177,6 +177,10 @@ class Agent extends EventEmitter {
       socket.on('free',free);
       cb(null,socket);
     };
+    if(this.keepAlive){
+      options.keepAlive=true;
+      options.keepAliveInitialDelay=this.keepAliveMsecs;
+    }
     const socket=this.createConnection(options,done);
     if(socket)done(null,socket);
   }
@@ -207,12 +211,21 @@ class Agent extends EventEmitter {
     const name=this.getName(options);
     remove(this.sockets,name,socket);
     remove(this.freeSockets,name,socket);
-    const next=this.requests[name]?.[0]||Object.values(this.requests)[0]?.[0];
-    if(next){
-      const o=this.#queued.get(next);
-      remove(this.requests,this.getName(o),next);
-      if(!next.destroyed)this.addRequest(next,o);
-    }
+    if(this.totalSocketCount>=this.maxTotalSockets)return;
+    const key=this.requests[name]?name:Object.keys(this.requests).find(k=>
+      (this.sockets[k]?.length||0)<this.maxSockets);
+    if(key===undefined)return;
+    const next=this.requests[key][0];
+    if(next.destroyed)return;
+    const o=this.#queued.get(next);
+    // A replacement connection goes through the same free event as an
+    // existing socket. If the request is cancelled, use the next waiter.
+    this.createSocket(next,o,(err,replacement)=>{
+      if(err){
+        remove(this.requests,key,next);
+        next.onSocket(null,err);
+      }else replacement.emit('free');
+    });
   }
   destroy(){
     for(const table of [this.sockets,this.freeSockets]){

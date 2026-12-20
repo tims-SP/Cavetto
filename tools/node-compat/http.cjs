@@ -1,6 +1,7 @@
 // HTTP/1.1 client semantics on the scoped TCP/TLS provider. The
 // separate native listener uses Hyper; no redirect policy or proxy bypass.
-const {Writable}=require('stream'),{EventEmitter}=require('events'),{Buffer}=require('buffer');
+const {Writable}=require('stream'),{Buffer}=require('buffer');
+const context=require('./async-context.cjs');
 const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
 const {HTTPParser}=require('http-parser-js');
 const {IncomingMessage:UpstreamIncomingMessage}=require('./vendor/gjsify-http/incoming-message.ts');
@@ -265,6 +266,7 @@ class ClientRequest extends OutgoingMessage {
  abort(){if(this.aborted)return;this.aborted=true;this.emit('abort');this.destroy()}
  _destroy(e,cb){if(this.socket?._httpMessage===this)this.socket.destroy();if(this.res&&!this.res.complete)this.res.destroy(e);cb(e)}
  async #open(){
+   const requestScope=context.snapshot();
    if(this.destroyed)return;
    let ip=this.options.hostname||this.options.host||this.options.lookup?this.host:'127.0.0.1';
    if(ip==='localhost'&&!this.options.lookup)ip=this.options.family===6?'::1':'127.0.0.1';
@@ -302,6 +304,9 @@ class ClientRequest extends OutgoingMessage {
    }else socket=secure?tls.connect(target):net.createConnection(target);
    if(this.destroyed){socket.destroy();return}
    this.socket=socket;
+   // The native bridge restores the socket scope for reads, writes and
+   // close events. A newly assigned request can belong to another ALS run.
+   if(pooled&&socket instanceof net.Socket)socket._scope=requestScope;
    socket._httpMessage=this;
    const timeout=this.timeoutCb=()=>this.emit('timeout');
    socket.on('timeout',timeout);
@@ -367,8 +372,11 @@ class ClientRequest extends OutgoingMessage {
           String(this.getHeader('connection')).toLowerCase()!=='close'&&parser.state==='RESPONSE_LINE'&&!parser.line;
         cleanup();
         this.destroyed=true;
-        if(reusable)socket.emit('free');else socket.destroy();
-        this.emit('close');
+        // User end handlers may destroy the socket before the queue advances.
+        process.nextTick(()=>{
+          this.emit('close');
+          if(reusable)socket.emit('free');else socket.destroy();
+        });
       });
       this.emit('response',res);
       return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
@@ -381,7 +389,7 @@ class ClientRequest extends OutgoingMessage {
      done=true;
      res.complete=true;
      res.push(null);
-     if(!pooled||!this.agent.keepAlive)socket.destroy();
+     if(!pooled||(!this.agent.keepAlive&&this.agent.maxSockets===Infinity))socket.destroy();
    };
    const onData=chunk=>{
      if(!parser)return;
