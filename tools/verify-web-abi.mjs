@@ -12,6 +12,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
+import { verifyVideoReactor } from "../platforms/web/cavetto-wasi.js";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -68,6 +69,15 @@ const moduleExports = WebAssembly.Module.exports(
 ).map(e => e.name);
 
 const exported = new Set(moduleExports.filter(n => n.startsWith("cavetto_web_")).map(bare));
+const video = opt("video", "");
+if (video) {
+  const symbols = new Set(moduleExports.map(bare));
+  for (const name of ["cavettocaptions_new", "cavettocaptions_text_at", "__wbg_cavettocaptions_free"]) {
+    if (!symbols.has(name)) throw Error("Missing subtitle timeline ABI " + name);
+  }
+  verifyVideoReactor(new WebAssembly.Module(fs.readFileSync(video)));
+  console.log("OK: Web video reactor and shared subtitle hooks");
+}
 
 const source = fs.readFileSync(runtimePath, "utf8");
 // Only the import list binds the ABI; body references would mask a symbol that

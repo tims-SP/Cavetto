@@ -1,5 +1,30 @@
 // Restricted WASI Preview 1 imports. No ambient file, network or environment access.
 export async function runWasi(module, input, write) {
+  const instance = await instantiateWasi(module, input, write);
+  instance.exports._start();
+}
+
+// Shipping the CLI and the browser with the same ABI gate means a mismatched
+// reactor cannot receive even a single byte from the selected Home file.
+export function verifyVideoReactor(module) {
+  const exports = new Map(WebAssembly.Module.exports(module).map(({name,kind}) => [name,kind]));
+  const wasi = new Set(["environ_get", "environ_sizes_get", "clock_time_get", "fd_close",
+    "fd_fdstat_get", "fd_fdstat_set_flags", "fd_prestat_get", "fd_prestat_dir_name",
+    "fd_read", "fd_seek", "fd_write", "path_open", "poll_oneoff", "proc_exit"]);
+  const functions = ["_initialize", "cv_open", "cv_close", "cv_duration_us", "cv_has_audio",
+    "cv_seek", "cv_next", "cv_pts_us", "cv_data", "cv_len", "cv_width", "cv_height"];
+  const imports = WebAssembly.Module.imports(module);
+  if (exports.get("memory") !== "memory" || functions.some(name => exports.get(name) !== "function") ||
+      imports.filter(entry => entry.module === "cavetto_media" && entry.name === "read_at").length !== 1 ||
+      imports.some(entry => entry.kind !== "function" || (entry.module === "wasi_snapshot_preview1"
+        ? !wasi.has(entry.name) : entry.module !== "cavetto_media" || entry.name !== "read_at"))) {
+    throw Error("Unsupported Web video decoder ABI");
+  }
+}
+
+// Reactors provide a bounded caller-owned input import and call _initialize
+// instead of _start. The page never supplies imports from application code.
+export async function instantiateWasi(module, input, write, imports = {}) {
   let instance, offset = 0, bytes = new Uint8Array();
   const decoders = [null, new TextDecoder(), new TextDecoder()];
   const memory = () => instance.exports.memory.buffer;
@@ -31,8 +56,8 @@ export async function runWasi(module, input, write) {
     return 0;
   }
   const wasi = {
-    fd_read: (...args) => transfer(...args, true),
-    fd_write: (...args) => transfer(...args, false),
+    fd_read: input ? (...args) => transfer(...args, true) : badFd,
+    fd_write: write ? (...args) => transfer(...args, false) : badFd,
     environ_sizes_get(n, size) { put(n, 0); put(size, 0); return 0; },
     environ_get: () => 0,
     clock_time_get(id, precision, out) {
@@ -53,6 +78,6 @@ export async function runWasi(module, input, write) {
     path_open: badFd, path_readlink: badFd, path_remove_directory: badFd,
     path_unlink_file: badFd, poll_oneoff: unsupported,
   };
-  instance = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: wasi});
-  instance.exports._start();
+  instance = await WebAssembly.instantiate(module, {...imports, wasi_snapshot_preview1: wasi});
+  return instance;
 }

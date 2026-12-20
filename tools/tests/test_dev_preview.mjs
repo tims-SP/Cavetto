@@ -6,7 +6,13 @@ import path from "node:path";
 import test from "node:test";
 import { previewPlan, removeOwnedReady } from "../dev-preview.mjs";
 import { projectLock } from "../project-dev.mjs";
+import { verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
 import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
+
+test("A valid but unrelated WebAssembly module is not a video reactor", () => {
+  const empty = new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0));
+  assert.throws(() => verifyVideoReactor(empty), /Unsupported Web video decoder ABI/);
+});
 
 test("A local feed needs a gesture and a single bounded UTF-8 document", async () => {
   assert.deepEqual(await chooseLocalFile().result, {code:"DENIED"});
