@@ -64,7 +64,7 @@ node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
-for probe in cluster-fork process-execve trace-sigint process-credentials event-warning custom-event event-registration events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
+for probe in cluster-fork process-execve trace-sigint process-credentials event-warning custom-event event-registration events-once get-listeners tracing-channel diagnostics-early listener-count event-limits readline-lines; do
   node "tools/node-compat/$probe-interop.mts" "$exe" > "$probe.json"
 done
 emitters=(node-official/test/parallel/test-event-emitter-*.js)
@@ -77,7 +77,7 @@ node tools/node-compat/official-extra.mts node-official "$exe" trace-sigint-in-w
 node tools/node-compat/official-extra.mts node-official "$exe" process-euid-egid process-uid-gid process-initgroups process-setgroups
 node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end tls-server-connection-server > tls-wrap.jsonl
 node tools/node-compat/official-extra.mts node-official "$exe" events-once events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > input-events.jsonl
-node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > diagnostics-channel.jsonl
+node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-symbol-named diagnostics-channel-tracing-channel-callback diagnostics-channel-tracing-channel-callback-early-exit diagnostics-channel-tracing-channel-promise-early-exit diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > diagnostics-channel.jsonl
 node tools/node-compat/assert-location-test.mts
 node tools/node-compat/assert-ok-interop.mts "$exe" > assert-ok.json
 node tools/node-compat/official-extra.mts node-official "$exe" runner-assert > runner-assert.jsonl

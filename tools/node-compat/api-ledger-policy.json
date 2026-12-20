@@ -688,11 +688,13 @@
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/tracing-channel-interop.mts",
+        "tools/node-compat/diagnostics-early-interop.mts",
         "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "traceSync 的返回值、无订阅路径、嵌套存储顺序、错误与参数校验",
-        "tracingChannel 订阅与 tracePromise 事件顺序"
+        "tracingChannel 订阅与 tracePromise 事件顺序",
+        "tracePromise、traceCallback 无订阅时的返回值和回调身份、延迟订阅、符号频道及参数校验"
       ],
       "note": ""
     },
