@@ -272,6 +272,8 @@ try {
   assert(plan, "Published SDK must include the calendar example");
   const excerpts = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][4]?.[1];
   assert(excerpts, "Published SDK must include the excerpt example");
+  const sizeMenu = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][5]?.[1];
+  assert(sizeMenu, "Published SDK must include the context menu example");
   npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
   assert.equal(fs.readFileSync(main, "utf8"), source);
 
@@ -493,12 +495,28 @@ try {
   await reading.click("back");
   assert.equal(reading.owner("full-text"), undefined);
 
+  fs.writeFileSync(main, sizeMenu);
+  npm(project, buildDebug);
+  const sizes = await run(debug, undefined, "font-toggle");
+  await sizes.click("font-toggle");
+  assert.equal(sizes.attribute("reading-size", "fontSize"), 20);
+  await sizes.dispatch("font-toggle", "contextmenu");
+  assert.equal(sizes.attribute("reading-size", "fontSize"), 20);
+  assert.equal(sizes.attribute("font-menu", "anchorRef"), "font-toggle");
+  await sizes.click("small");
+  assert.equal(sizes.attribute("reading-size", "fontSize"), 14);
+  assert.equal(sizes.owner("font-menu"), undefined);
+  await sizes.click("font-more");
+  assert.equal(sizes.attribute("font-menu", "anchorRef"), "font-more");
+  await sizes.click("normal");
+  assert.equal(sizes.attribute("reading-size", "fontSize"), 16);
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
-  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar and excerpt guides");
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar, excerpt and context menu guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

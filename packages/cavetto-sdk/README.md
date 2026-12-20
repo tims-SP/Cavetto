@@ -339,6 +339,51 @@ line=$(grep -n 'id={"title-" + i}' src/main.tsx | cut -d: -f1)
 - Carousel 从索引 0 开始。省略 index 时由组件保存当前位置，初值由 defaultIndex 设置。当前项以外的内容在切换时卸载，切回后恢复监听器。
 - 传入受控值时由应用在回调中写回。缺少对应回调、disabled 为 true、集合为空或已到边界时，相应的翻页按钮停用。数量与位置须为安全整数。数量为负或数值非法时显示错误并停用翻页。集合缩小时当前位置限制到可用范围，不会自动调用回调。
 
+## 上下文菜单与主操作
+
+按钮的主操作和上下文请求可以不同。下面把“切换字号”设为常用操作，同时保留“更多字号”按钮作为无需手势的入口。将代码写入 src/main.tsx。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount } from "@cavetto/sdk";
+import { themes } from "@cavetto/sdk/tokens";
+import { Button, ContextMenu } from "@cavetto/sdk/ui";
+
+function ReadingSize() {
+  const [points, setPoints] = createSignal(16);
+  const [anchor, setAnchor] = createSignal<string>();
+  return (
+    <column width="full" height="full" padding={16} gap={16}
+      background={themes.light.background} color={themes.light.foreground}>
+      <row gap={10}>
+        <Button id="font-toggle" label="切换字号" theme="light"
+          description="按菜单键或右键可选择更多字号"
+          onClick={() => setPoints(value => value === 20 ? 16 : 20)}
+          onContextMenu={() => setAnchor("font-toggle")} />
+        <Button id="font-more" label="更多字号" theme="light" variant="outline"
+          expanded={anchor() === "font-more"} onClick={() => setAnchor("font-more")} />
+      </row>
+      <label id="reading-size" fontSize={points()}>山后升起了月亮。({points()})</label>
+      <ContextMenu id="font-menu" anchorRef={anchor()} open={!!anchor()} theme="light"
+        onOpenChange={open => { if (!open) setAnchor(undefined); }}
+        items={[
+          { id: "small", label: "紧凑 14", onSelect: () => setPoints(14) },
+          { id: "normal", label: "常规 16", onSelect: () => setPoints(16) },
+          { id: "large", label: "舒展 20", onSelect: () => setPoints(20) },
+        ]} />
+    </column>
+  );
+}
+
+mount(ReadingSize);
+~~~
+
+1. 点击“切换字号”应从 16 变成 20。右键点击同一按钮应打开菜单并保持 20。按 Esc 返回该按钮。
+2. 让“切换字号”保持焦点。使用系统菜单键或 Shift+F10 打开菜单，选择“紧凑 14”，正文随之缩小。快捷键能否送达取决于平台和浏览器。触屏设备可在支持时长按。
+3. 点击“更多字号”并选择“常规 16”。菜单关闭后应返回“更多字号”。anchorRef 对应实际的触发按钮，所以不要在不同入口间共用一个固定锚点。
+
+onContextMenu 仅适用于启用的普通按钮。它接收类型为 contextmenu 的事件，point 可提供窗口逻辑坐标。不要用它替代系统编辑菜单，也不要在触发按钮里嵌套输入框、可选文字或其他可聚焦控件。此示例要求开发宿主与 SDK 均支持按钮上下文事件。
+
 ## 产物边界
 
 - 调试构建写入 dist/app.debug.js、同名 .map 与 .manifest.json。源码映射包含源码，供本地调试使用。
@@ -378,7 +423,7 @@ python3 tools/e2e/run-native-project.py \
 ~~~sh
 (
   set -eu
-  for example in sources calendar excerpts
+  for example in sources calendar excerpts context
   do
     python3 "tools/e2e/run-project-$example.py" \
       --sdk "$PWD/cavetto-sdk-0.1.0.tgz" --dev-home "$CAVETTO_DEV_HOME" \
@@ -387,4 +432,4 @@ python3 tools/e2e/run-native-project.py \
 )
 ~~~
 
-核对每个输出目录的 summary.json 和对应截图。每项通过时应有 same-project-passed 事件，记录源码和调试包的 SHA-256。三个场景分别检查阅读偏好的组件定位与重新挂载、日期选择和柱形图像素、摘录翻页和焦点恢复。
+核对每个输出目录的 summary.json 和对应截图。每项通过时应有 same-project-passed 事件，记录源码和调试包的 SHA-256。四个场景分别检查阅读偏好的组件定位与重新挂载、日期选择和柱形图像素、摘录翻页和焦点恢复、主操作与菜单请求的隔离。

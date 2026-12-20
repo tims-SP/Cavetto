@@ -72,7 +72,9 @@
 3. 用同一份示例在两个宿主各做一遍 README 中的人工步骤。再测试拖出按钮释放、只读选择复制、取消组合输入、调整窗口后键盘定位。观察事件、焦点、可见结果和实际业务状态。模态层下方的操作计数必须保持不变。
 4. 原生端按 SDK 指南运行 [Linux 独立应用验收](../../tools/e2e/run-native-project.py)。对照 CLI 读到的值、重启后的存储和截图。X11 的合成输入须标明 XTEST，不能登记为物理键盘。
 5. [浏览器检查](../../tools/e2e/run-web-project.py)使用安装包内的同一份阅读偏好示例。两端都应从单选组和下拉列表共享同一选中值，检查字号倍率的 0.1 步进、1.55 上限、拖动中取消与松手提交。切到注释再切回，确认正文按所选字号重现，并检查源码双向定位。下面的浏览器命令需已安装 Playwright Python 包和 Chromium，使用独立的证据输出目录。
-6. 用[源码定位验收](../../tools/e2e/run-project-sources.py)比较同一 SDK 项目在两端动态打开菜单、卸载和回切标签页的双向查询。用[日期与图表验收](../../tools/e2e/run-project-calendar.py)对照闰日、禁选、跨年翻页、弹层取消、键盘焦点与五根柱形的实际像素。用[摘录验收](../../tools/e2e/run-project-excerpts.py)核对跨片段拖选复制、翻页、链接键盘滚动和重挂后的当前标题。命令行参数沿用浏览器检查的 sdk、dev-home、executable 和 out，给每次执行独立的新输出目录。
+6. 用[源码定位验收](../../tools/e2e/run-project-sources.py)比较同一 SDK 项目在两端动态打开菜单、卸载和回切标签页的双向查询。用[日期与图表验收](../../tools/e2e/run-project-calendar.py)对照闰日、禁选、跨年翻页、弹层取消、键盘焦点与五根柱形的实际像素。用[摘录验收](../../tools/e2e/run-project-excerpts.py)核对跨片段拖选复制、翻页、链接键盘滚动和重挂后的当前标题。用[上下文菜单验收](../../tools/e2e/run-project-context.py)分别核对主操作、右键移出取消、键盘菜单、显式按钮、实际字号变化和焦点恢复。命令行参数沿用浏览器检查的 sdk、dev-home、executable 和 out，给每次执行独立的新输出目录。
+
+   在 summary.json 中分开核对三种结果。created 是初始笔记模板的 release 构建。guide-built 是已换成 SDK 指南代码后重新构建的 release 文件。same-project-passed 中的 bundle_sha256 来自两个开发宿主实际使用的同一份调试包，release_sha256 必须仍与 guide-built 一致。这里仅核对指南的发布文件与清单，安装、签名和发布运行由应用分发流程单独验收。
 7. 已构建宿主和展示应用后运行 [UI Kit CLI 套件](../../tools/e2e/run-uikit-cli-suite.py)。使用 [Xvfb 验收](../../tools/e2e/run-xvfb-e2e.py)检查事件轨迹和回放。比较目标、事件序列和结果状态，单独验证真实输入产生的结果。
 
 ~~~sh
