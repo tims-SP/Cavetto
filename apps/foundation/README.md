@@ -64,6 +64,8 @@ python3 tools/e2e/run-linux-connections.py --out "$reports/connections"
 
 连接测试在同一临时配置中启动三次。先在 Reader 收藏欢迎文章，撤销共享后检查[标题隐藏和保存禁用](../../docs/evidence/rune-linux-2026-12-19/workspace/connections/hidden.png)。再撤销保存、取消授权审核并重启。测试在窗口中分别确认两条连接，核对只恢复共享时仍无法保存。第二条授权恢复后，读取 Documents 中实际写入的 193 字节并校验[完整回执](../../docs/evidence/rune-linux-2026-12-19/workspace/connections/saved.png)。再次重启并撤销保存后，检查原文件和回执未变。[操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/connections/report.json)包含 26 次 XTEST 点击、两条连接的状态和 14 张截图摘要。
 
+同一用例也会检查[开发窗口的安装提示](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/initial.png)。开发宿主无法读取桌面安装目录，Apps 应引导用户打开桌面版核实。导出后，Files 的[存储统计](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/saved.png)应和实际文件、回执一致。参见[复验记录](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/report.json)与[构建信息和相同截图索引](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/inputs.json)。
+
 ### 验证工作台自身的签名升级
 
 使用上节构建的开发宿主、CLI 与 release JS。临时安装目录和测试签名密钥由脚本创建。运行过程中保持 Xvfb 和 xdotool 可用。
