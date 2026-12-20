@@ -8,6 +8,14 @@
 - 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
 - [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
 
+### 12 月 20 日 SDK 联测 0351
+
+用 Node 24.24.0、npm 离线缓存与 [SDK 和工具包摘要](rune-linux-2026-12-19/sdk-0351/artifacts.sha256) 所指的文件，在仓库外分别通过公开脚手架创建笔记项目。使用 `tools/e2e/run-native-project.py --ime` 和 `tools/e2e/run-web-project.py --executable chromium`，均传 `--offline --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" --out "$out"`，各用独立输出目录。回执中的 versions 对应运行时的实际文件，工具包内另含 46 个文件的 SHA256SUMS。解包后逐项核对校验和并比对 bin、pkg、platforms。
+
+- [原生开发宿主 0342](rune-linux-2026-12-19/sdk-0351/native.json) 使用 Rune CPU、Xvfb 与 XTEST。Fcitx5 拼音输入后取消第二段预编辑，保存中英文笔记，验证错误构建、重载、重启及 1.5 倍缩放。源映射支持从节点定位并反查。
+- [Chromium 156](rune-linux-2026-12-19/sdk-0351/web.json) 使用 V14 Web Preview，WebGPU 不可用，回退 CPU。验证不完整的解码器、字幕、JS 和 WASM 组合会被拒绝。正常项目覆盖保存恢复、源码监视、热更、撤销存储声明和项目隔离。
+- 两次初始化得到相同 Release 摘要 `ded780e31cc2…` 和首次调试摘要 `291ccaa84ccb…`，保存按钮均定位到同一个 TSX 源位置。这里没有测试两个宿主同时编辑同一目录、全新无缓存下载、物理设备或生产发布。V14 尚未包含 a38527f 的动画坐标修复。
+
 ### 12 月 20 日安装和媒体补测
 
 - [0344 Linux 本地候选](rune-linux-2026-12-19/installation-0344/README.md)是基于 dc39ba0 应用源码和 31b8009 打包规则的 Release。便携包与 Debian 包通过断网隔离安装、X11 和嵌套 Wayland 实测。卸载后文章保留。
