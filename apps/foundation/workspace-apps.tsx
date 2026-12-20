@@ -34,7 +34,11 @@ function InstalledApps(props: PaneProps) {
       </Show>
       <Show when={!installed().length && !props.state.workspace?.catalogLoading
         && !props.state.workspace?.catalogIncomplete}>
-        <label id="apps-empty" color={theme().muted}>No additional apps installed.</label>
+        <label id="apps-empty" width="full" color={theme().muted}>
+          {props.state.workspace?.managerAvailable
+            ? "No additional apps installed."
+            : "Open the Cavetto desktop app to check installed packages."}
+        </label>
       </Show>
       <Show when={installed().length}>
         <Input id="apps-search" theme={theme().name} name="Find installed apps" placeholder="Find by name or app ID"

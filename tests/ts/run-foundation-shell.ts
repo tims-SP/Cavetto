@@ -245,6 +245,9 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains("No matching apps."));
   enter("apps", { managerAvailable: false, installed: [] });
   assert.ok(created("apps-empty"));
+  assert.ok(created("apps-manager-unavailable"));
+  assert.ok(contains("Open the Cavetto desktop app to check installed packages."));
+  assert.ok(!contains("No additional apps installed."), "An unavailable catalog is not evidence of no installs");
   act("apps-manage", null);
   navigate("activity");
   enter("apps", { catalogLoading: true, installed: [] });
@@ -265,7 +268,7 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("apps", { catalogIncomplete: true, installed: [a] });
   act("apps-launch-0", { action: "launch_installed", id: a.id });
   enter("apps", { catalogIncomplete: false, installed: [] });
-  assert.ok(created("apps-empty"));
+  assert.ok(created("apps-empty") && contains("No additional apps installed."));
   const links = [
     { capability: "collect", caller: "feed-reader", provider: "staging-board", version: 1, allowed: true },
     { capability: "save", caller: "staging-board", provider: "file-manager", version: 1, allowed: false },
@@ -456,7 +459,19 @@ function verifyFiles() {
   update({ ...base, task: { id: "test", phase: "waiting", totalBytes: 42 }, storage: {} });
   act("storage-cleanup-caches", null);
   act("save-stop", { action: "stop", id: "test" });
+  update({ ...base, receipt: { status: "saved", bytes: 1 }, storage: {
+    system: { total_bytes: 0 }, app_sandboxes: [{ total_bytes: 1024 }],
+    cavetto_home: { total_bytes: 193, file_count: 1 },
+  } });
+  assert.ok(contains("Verified · 1 byte"));
+  assert.ok(contains("System · 0 B\nApp storage · 1.0 KiB across 1 app\nCavetto Home · 193 B across 1 file"));
+  update({ ...base, storage: {
+    system: { total_bytes: 0 }, app_sandboxes: [{ total_bytes: 100 }, { total_bytes: 200 }],
+    cavetto_home: { total_bytes: 0, file_count: 0 },
+  } });
+  assert.ok(contains("System · 0 B\nApp storage · 300 B across 2 apps\nCavetto Home · 0 B across 0 files"));
   update({ ...base, receipt: { status: "saved", bytes: 42, sha256: "b".repeat(64) } });
+  assert.ok(contains("Verified · 42 bytes"));
   assert.ok(!created("file-digest"));
   act("file-receipt-toggle", null);
   assert.ok(created("file-digest"));

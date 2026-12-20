@@ -43,10 +43,14 @@ interface FileState {
   importStatus?: string;
 }
 
+function quantity(value: number, unit: "app" | "file" | "byte") {
+  return value + " " + unit + (value === 1 ? "" : "s");
+}
+
 function detail(result?: SaveReceipt) {
   switch (result?.status) {
-    case "saved": return "Verified · " + (result.bytes ?? 0) + " bytes";
-    case "recovered": return `Content verified after interruption  ·  ${result.bytes ?? 0} bytes  ·  Original save unconfirmed`;
+    case "saved": return "Verified · " + quantity(result.bytes ?? 0, "byte");
+    case "recovered": return `Content verified after interruption  ·  ${quantity(result.bytes ?? 0, "byte")}  ·  Original save unconfirmed`;
     case "conflict": return "This file already exists. Choose a different folder.";
     case "cancelled": return "Save cancelled";
     case "failed": return "Could not save the file.";
@@ -70,7 +74,7 @@ function taskText({ task, receipt }: Pick<FileState, "task" | "receipt">) {
     if (receipt?.status === "saved") return "Export complete";
     return "Save request";
   }
-  return `${phases[task.phase] ?? task.phase}  ·  ${task.totalBytes} bytes`;
+  return `${phases[task.phase] ?? task.phase}  ·  ${quantity(task.totalBytes, "byte")}`;
 }
 
 function storageSummary(storage?: StorageInfo) {
@@ -82,8 +86,8 @@ function storageSummary(storage?: StorageInfo) {
   const homeCount = storage.cavetto_home?.file_count ?? 0;
   return [
     "System · " + size(sysBytes),
-    "App storage · " + size(sbxBytes) + " across " + appCount + " apps",
-    "Cavetto Home · " + size(homeBytes) + " across " + homeCount + " files",
+    "App storage · " + size(sbxBytes) + " across " + quantity(appCount, "app"),
+    "Cavetto Home · " + size(homeBytes) + " across " + quantity(homeCount, "file"),
   ].join("\n");
 }
 
