@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {installErrorAssertions} from "./assert-error.ts";
 import {installAsyncAssertions} from "./assert-promises.ts";
+import {installFailureAssertions} from "./assert-failure.ts";
 import assert from "node:assert";
 type Invocation = {arguments: readonly unknown[]; thisArg: unknown};
 type Check = {expected: number; stack: Error; calls: Invocation[]};
@@ -81,6 +82,7 @@ function subset(actual: unknown[], expected: unknown[], equals: Compare) {
 }
 
 export function installAssertions(strictEqual: Compare) {
+  installFailureAssertions();
   installAsyncAssertions();
   strictEqual = installErrorAssertions(strictEqual);
   function compare(actual: unknown, expected: unknown, partial: boolean) {
