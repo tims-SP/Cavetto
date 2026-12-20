@@ -6,7 +6,8 @@
  *   avc.mp4        H.264 + AAC-LC     part2.mp4    MPEG-4 Part 2 + AAC-LC (>64 KiB)
  *   vp8.mkv        VP8 + Vorbis       vp9.webm     VP9 + Opus
  * Audio inputs are mono sine waves at 44100 Hz (48000 for Opus).
- * stdout is JSON for comparison with the same clips in the Wasm decoder. */
+ * stdout is JSON. Optionally provide a new, private output path for the
+ * interleaved f32le samples consumed by video_decoder.cjs --native-pcm. */
 #include "decoder.h"
 #include <inttypes.h>
 #include <math.h>
@@ -23,6 +24,7 @@
             __FILE__, __LINE__, #test, clip, target); exit(EXIT_FAILURE); \
 } } while (0)
 
+static FILE *pcm_dump;
 static const char *clip = "reader";
 static int64_t target = -1;
 
@@ -188,6 +190,7 @@ static void run_session(CvDecoder *d, int fps, Reference *original) {
                 CHECK(isfinite(sample) && fabs(sample) <= 1);
                 if (fabs(sample) > peak) peak = fabs(sample);
             }
+            if (pcm_dump) CHECK(fwrite(data, 1, len, pcm_dump) == len);
             av_sha_update(audio, data, len);
             a += samples;
         }
@@ -231,6 +234,14 @@ static void run_clip(const char *root, int fps, int has_audio) {
     CHECK(file && fseek(file, 0, SEEK_END) == 0);
     Source src = { .file = file, .length = ftell(file) };
     CHECK(src.length >= 8 && src.length <= MAX_BYTES);
+    CHECK(fseek(file, 0, SEEK_SET) == 0);
+    struct AVSHA *contents = sha();
+    uint8_t buffer[8192];
+    size_t got;
+    while ((got = fread(buffer, 1, sizeof(buffer), file))) av_sha_update(contents, buffer, got);
+    CHECK(feof(file) && !ferror(file) && ftell(file) == src.length);
+    Digest hash;
+    sha_finish_hex(contents, hash);
     if (!strcmp(clip, "part2.mp4")) playback_failures(src);
     CvDecoder *d = cv_open_io(src.length, file_read_at, &src);
     CHECK(d);
@@ -242,8 +253,8 @@ static void run_clip(const char *root, int fps, int has_audio) {
     const int64_t opened = src.calls;
     for (size_t i = 0; i < COUNT(invalid); ++i) CHECK(cv_seek(d, invalid[i]) < 0);
     CHECK(src.calls == opened);
-    printf("{\"file\":\"%s\",\"bytes\":%" PRId64 ",\"duration\":%" PRId64
-           ",\"audio\":%d,\"tests\":[", clip, src.length, duration, actual_audio);
+    printf("{\"file\":\"%s\",\"sha256\":\"%s\",\"bytes\":%" PRId64 ",\"duration\":%" PRId64
+           ",\"audio\":%d,\"tests\":[", clip, hash, src.length, duration, actual_audio);
     const int64_t offsets[] = {-1, 1765000, 440000, 3975000, 0};
     Reference original = {0};
     for (size_t i = 0; i < COUNT(offsets); ++i) {
@@ -257,8 +268,8 @@ static void run_clip(const char *root, int fps, int has_audio) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s FIXTURE_DIRECTORY\n", argv[0]);
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "usage: %s FIXTURE_DIRECTORY [NEW_PCM_FILE]\n", argv[0]);
         return EXIT_FAILURE;
     }
     _Static_assert(sizeof(float) == 4, "expected float32 PCM");
@@ -266,6 +277,12 @@ int main(int argc, char **argv) {
         {"avc-video.mp4", 15, 0}, {"avc.mp4", 15, 1}, {"low-fps.mp4", 2, 0},
         {"part2.mp4", 15, 1}, {"vp8.mkv", 15, 1}, {"vp9.webm", 15, 1},
     };
+    if (argc == 3) {
+        const uint16_t marker = 1;
+        CHECK(*(const unsigned char *)&marker == 1);
+        pcm_dump = fopen(argv[2], "wbx");
+        CHECK(pcm_dump);
+    }
     invalid_inputs();
     putchar('[');
     for (size_t i = 0; i < COUNT(cases); ++i) {
@@ -274,6 +291,7 @@ int main(int argc, char **argv) {
         target = -1;
         run_clip(argv[1], cases[i].fps, cases[i].audio);
     }
+    if (pcm_dump) CHECK(fclose(pcm_dump) == 0);
     puts("]");
     return EXIT_SUCCESS;
 }
