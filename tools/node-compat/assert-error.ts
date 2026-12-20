@@ -192,5 +192,25 @@ export function installErrorAssertions(equal: Equal): Equal {
   }
   Object.assign(assert,{deepStrictEqual,notDeepStrictEqual});
   Object.assign(assert.strict,{deepStrictEqual,notDeepStrictEqual,deepEqual:deepStrictEqual,notDeepEqual:notDeepStrictEqual});
+  // Node 24 keeps short one-line negated values on the same line.
+  for (const key of ["notStrictEqual","notDeepStrictEqual"] as const) {
+    const original=assert[key];
+    const handler: ProxyHandler<typeof original> & {__proto__:null} = {
+      __proto__:null,
+      apply(target,receiver,args) {
+        try { return Reflect.apply(target,receiver,args); }
+        catch(error) {
+          if (error instanceof assert.AssertionError && error !== args[2] &&
+              error.generatedMessage && error.operator===key) {
+            error.message = error.message.replace(/^([^\n]+?:) ([^\n]{6,})$/, "$1\n\n$2");
+          }
+          throw error;
+        }
+      }
+    };
+    const method=new Proxy(original,handler);
+    Object.assign(assert,{[key]:method});
+    Object.assign(assert.strict,{[key]:method,[key==="notStrictEqual"?"notEqual":"notDeepEqual"]:method});
+  }
   return enhanced;
 }
