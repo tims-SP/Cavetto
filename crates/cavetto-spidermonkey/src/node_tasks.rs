@@ -2,7 +2,7 @@
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
 mod links;
-mod sqlite;
+pub(crate) mod sqlite;
 mod transcode;
 mod web_codec;
 use super::node_crypto::CryptoLease;

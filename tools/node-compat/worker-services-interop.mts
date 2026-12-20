@@ -27,6 +27,7 @@ async function compare(name:string,listen=false) {
   const text=readFileSync(source,"utf8");
   const entries=await config.literalWorkerEntries(source,text);
   if(name==="worker-inline-fixture.cjs")assert.equal(Object.keys(entries).length,2);
+  else if(name==="worker-sqlite-fixture.cjs")assert.equal(Object.keys(entries).length,1);
   else entries["/entry.cjs"]=await config.workerSource(source,{define});
   const banner={js:"// cavetto-workers "+JSON.stringify(entries).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
   await build({...config.base,entryPoints:[source],outfile,define,banner,plugins:[config.app]});
@@ -40,6 +41,7 @@ try {
   assert.deepEqual(Object.keys(await config.literalWorkerEntries("dynamic.cjs",
     "new Worker(source,{eval:true});new Worker(`prefix ${code}`,{eval:true})")),[]);
   await compare("worker-inline-fixture.cjs");
+  await compare("worker-sqlite-fixture.cjs");
   await compare("worker-services-fixture.cjs");
   await compare("worker-net-fixture.cjs",true);
   await compare("worker-env-fixture.cjs");

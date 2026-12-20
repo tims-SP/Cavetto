@@ -73,7 +73,7 @@ self_cell::self_cell! {
 }
 
 #[derive(Default)]
-pub(super) struct Databases {
+pub(crate) struct Databases {
     worker: Option<Worker>,
 }
 struct Worker {
@@ -93,7 +93,7 @@ struct Request {
 // resume message may complete it. A dropped host disconnects both channels
 // before joining, including when SpiderMonkey interrupts a callback.
 impl Databases {
-    pub(super) fn call(&mut self, op: String, args: Value, input: Vec<u8>) -> super::TaskResult {
+    pub(crate) fn call(&mut self, op: String, args: Value, input: Vec<u8>) -> super::TaskResult {
         const CLOSED: &str = "ERR_INVALID_STATE: SQLite service unavailable";
         if self.worker.is_none() {
             let (send, recv) = sync_channel::<Request>(0);

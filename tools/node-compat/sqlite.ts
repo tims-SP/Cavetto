@@ -575,7 +575,9 @@ export function backup(sourceDb: DatabaseSync, path: string | URL | Uint8Array, 
     }
     // The filesystem adapter resolves the application's virtual path and
     // checks storage permissions. No filename is passed to the SQLite VFS.
-    await process.getBuiltinModule("fs").promises.writeFile(destination, bytes);
+    const files = process.getBuiltinModule("fs");
+    if (!files) throw invalid("SQLite backup requires filesystem access", "EACCES");
+    await files.promises.writeFile(destination, bytes);
     return totalPages;
   })();
 }

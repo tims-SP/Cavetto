@@ -667,6 +667,7 @@ pub(super) fn run(
         unsafe { api::JS_SetFutexCanWait(cx) };
         for (name, f, n) in [
             (c"__cavettoThreadControl", worker_data::control as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool, 2),
+            (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"structuredClone", structured_clone, 1),
         ] {
@@ -1270,6 +1271,19 @@ unsafe extern "C" fn node_task(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         } else {
             Vec::new()
         };
+        if let Some(child) = &state.child {
+            // Only synchronous, worker-local SQLite operations are available.
+            // No worker task can reach the parent reactor or its file table.
+            if !op.starts_with("sqlite.") || req["async"] != false {
+                return Err("EACCES: unsupported worker task".into());
+            }
+            let result = child
+                .databases
+                .try_borrow_mut()
+                .map_err(|_| "ERR_INVALID_STATE: worker database busy")?
+                .call(op, req["args"].clone(), input);
+            return return_task_result(cx, args, result, child.metrics.clone());
+        }
         let result = state
             .host
             .as_ref()
@@ -1361,7 +1375,7 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
     unsafe { callback(cx, argc, vp, handler) }
 }
 
-// SAFETY: Called from node_read/node_crypto on the owning thread with a live
+// SAFETY: Called from node_read or return_task_result on the owning thread with a live
 // context and argument vector; ownership of `bytes`/`metrics` is either copied
 // into a JS-owned array or transferred to the Box whose owner pointer is paired
 // with `drop_external` for the lifetime of the external ArrayBuffer.
@@ -1415,7 +1429,6 @@ unsafe fn return_external(
 ))]
 unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
-        use super::node_binary::ResultData;
         let req: serde_json::Value =
             serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
         #[cfg(not(target_os = "wasi"))]
@@ -1454,25 +1467,39 @@ unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
             let result = crypto_operation(cx, args, &req, &mut table, &metrics, None);
             (result, metrics)
         };
-        let out = match result {
-            Ok(ResultData {
-                bytes: Some(bytes), ..
-            }) => {
-                // SAFETY: `cx` and `args` belong to this live native callback.
-                return unsafe { return_external(cx, args, bytes, metrics) };
-            }
-            Ok(ResultData { value, .. }) => serde_json::json!({"ok":value}),
-            Err(e) => serde_json::json!({"error":e}),
-        };
-        // SAFETY: `args.rval()` is a live output slot for this native call.
-        let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
-        if !parse_json(cx, &out.to_string(), rval) {
-            return Err("crypto result encoding".into());
-        }
-        Ok(())
+        return_task_result(cx, args, result, metrics)
     };
     // SAFETY: JSAPI calls this native function with a live context/argv pair.
     unsafe { callback(cx, argc, vp, handler) }
+}
+
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+fn return_task_result(
+    cx: &mut JSContext,
+    args: &CallArgs,
+    result: super::node_binary::TaskResult,
+    metrics: Arc<super::node_binary::BinaryMetrics>,
+) -> Result<(), String> {
+    use super::node_binary::ResultData;
+    let out = match result {
+        Ok(ResultData {
+            bytes: Some(bytes), ..
+        }) => {
+            // SAFETY: `cx` and `args` belong to this live native callback.
+            return unsafe { return_external(cx, args, bytes, metrics) };
+        }
+        Ok(ResultData { value, .. }) => serde_json::json!({"ok":value}),
+        Err(e) => serde_json::json!({"error":e}),
+    };
+    // SAFETY: `args.rval()` is a live output slot for this native call.
+    let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+    if !parse_json(cx, &out.to_string(), rval) {
+        return Err("binary task result encoding".into());
+    }
+    Ok(())
 }
 
 #[cfg(any(

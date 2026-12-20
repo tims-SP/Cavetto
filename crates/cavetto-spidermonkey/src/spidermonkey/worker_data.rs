@@ -6,6 +6,7 @@ use crate::{
     node_binary::BinaryMetrics,
     node_crypto::{AsymEntry, CryptoTable},
     node_io::Wake,
+    node_tasks::sqlite::Databases,
     node_threads::SharedEnvironment,
 };
 use mozjs::rust::JSAutoStructuredCloneBufferWrapper;
@@ -72,6 +73,7 @@ pub(super) struct Child {
     packet: RefCell<Option<ClonePacket>>,
     descriptors: Json,
     pub(super) crypto: RefCell<CryptoTable>,
+    pub(super) databases: RefCell<Databases>,
     pub(super) metrics: Arc<BinaryMetrics>,
     sender: SyncSender<Json>,
     wake: Arc<Wake>,
@@ -90,6 +92,7 @@ impl Child {
             packet: RefCell::new(init.packet),
             descriptors,
             crypto: RefCell::new(table),
+            databases: RefCell::default(),
             metrics,
             sender: init.sender,
             wake: init.wake,

@@ -86,6 +86,10 @@ async function buildBootstrap(web = false) {
  */
 async function workerSource(entry, {plugins = [], define = {}, after = ""} = {}) {
   const workerPort = {name: "worker-port", setup(build) {
+    build.onResolve({filter: /^node:sqlite$/}, () => ({path: path.join(here, "sqlite.ts")}));
+    build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
+      if (args.importer === path.join(here, "sqlite.ts")) return {path: path.join(here, "worker-sqlite-provider.ts")};
+    });
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
     build.onResolve({filter: /^(node:)?child_process$/}, () => ({path: path.join(here, "command-sync.ts")}));
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
@@ -97,6 +101,18 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     globalThis.Buffer=require('buffer').Buffer;
     globalThis.crypto=require('crypto').webcrypto;
     require('worker_threads');
+    require('./worker-sqlite-provider.ts');
+    process.getBuiltinModule=id=>{
+      if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
+      if(id==="node:sqlite")return require('node:sqlite');
+      switch(id.replace(/^node:/,"")){
+        case "worker_threads":return require("worker_threads");
+        case "process":return process;
+        case "crypto":return require("crypto");
+        case "buffer":return require("buffer");
+        case "events":return require("events");
+      }
+    };
     require("./worker-exit.ts").runEntry(()=>require(${JSON.stringify(path.resolve(entry))}));
     ${after}
   `;
