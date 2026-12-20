@@ -16,7 +16,7 @@ from unittest.mock import patch
 from audio_probe import capture_audio
 from foundation_x11 import run_linux_check
 from media_scenario import start_playlist
-from project_sdk import require, sha256
+from project_sdk import require, sha256, until
 
 media = importlib.import_module("run-linux-media")
 
@@ -41,6 +41,24 @@ def rapid_track():
     return "\n\n".join(cues) + "\n"
 
 
+def pause_sample(view, lines):
+    # Wait before clicking, never retry input. Never attribute a cue from
+    # another revision to the button we are about to click.
+    query = view.cli("query", "--id", "video-caption-text")
+    if not query["boundsConsistent"]:
+        return None
+    matches = query["matches"]
+    require(len(matches) <= 1, "Ambiguous subtitle text")
+    cue = matches[0]["name"] if matches else None
+    if matches:
+        require(cue and cue.startswith("第") and "条 字幕" in cue, "Unexpected subtitle")
+    if lines is not None and (len(cue.splitlines()) if cue else 0) != lines:
+        return None
+    button, revision = view.node("video-pause")
+    if revision == query["sceneRevision"]:
+        return button, revision, cue
+
+
 def exercise(view):
     start_playlist(view)
     view.click("video-subtitle", "video-subtitle-state", "Subtitles loaded")
@@ -49,14 +67,14 @@ def exercise(view):
         view.play(f"play-{index}", from_pause=index > 0)
         # Read the caption to exercise all three stages. Input always goes
         # to the real window once, without replaying a command via the CLI.
-        cue = view.cli("query", "--id", "video-caption-text")
-        button, revision = view.node("video-pause")
+        lines = (1, 3, 0)[index] if index < 3 else None
+        button, revision, cue = until(lambda: pause_sample(view, lines),
+                                      f"consistent caption and Pause geometry ({lines} lines)", timeout=12)
         x, y, width, height = view.bounds(button)
         point = [x + width // 2, y + height // 2]
         require(width > 0 and height > 0 and 0 < point[0] < view.client[0]
                 and 0 < point[1] < view.client[1], "Pause outside the visible window")
-        cycle = dict(revision=revision, point=point, cueRevision=cue["sceneRevision"],
-                     cue=next((item.get("name") for item in cue["matches"]), None))
+        cycle = dict(revision=revision, point=point, cueRevision=revision, cue=cue)
         cycles.append(cycle)
         start = time.monotonic()
         view.window.click(*point)

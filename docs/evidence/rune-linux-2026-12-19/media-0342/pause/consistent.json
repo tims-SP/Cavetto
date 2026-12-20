@@ -1,0 +1,665 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 1152,
+  "height": 1050,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "78dae45ed47c817c9ef410edf8cf5ae7d1806c3b28d921435e727a1fa5be3aef",
+    "cavetto-dev": "92cccced9253ceda3ed4437e2338fa073eaff155e9a9077a54ceaec7fb350f0e",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "d92920556f01fb2ebaefc84dedf49da20f6e015bb75024a26fe8508473c85ab1",
+    "shell-deck.js": "76f9a27303422969aafc2453ac624148d8b55a0a0a6eb7254e2ba54653fe0b1d",
+    "feed-reader.js": "ac5c70ce8a5926d1ca8d4405e3f470f2be547f2fff11c827ef486f1f2cea2bdf",
+    "staging-board.js": "3b41c558f55d9b6faeca58449da57c7deca5b5ace1245d7d8a0f64385c5e1c30",
+    "file-manager.js": "1a9429b325dec1e6af3923d1a8564e0b99d8bd33935211dd821ad108e241f6b1",
+    "home.js": "e43c3e3f32db56da92e08421f2631be82f89b6f1d1a9d8c77bdf946394ece60c",
+    "images.js": "e9bceee00eebbdc0184e8f123dee7818f2aa18c2933267a7c9aa981d3b47fe93",
+    "books.js": "2ec23232b15062eb095013377cdbe953d27fbc5c109dff6c6c1666fb338a9390",
+    "video.js": "440e19f7560096e6f5683844993c605dec5c6a285c58340d29bccc1ea68d408c"
+  },
+  "captures": {},
+  "clicks": [
+    {
+      "id": "nav-video",
+      "point": [
+        625,
+        254
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005,
+        183
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        520
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        316
+      ],
+      "before": 8,
+      "committed": 10,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 13,
+      "committed": 16,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 16,
+      "committed": 18,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 21,
+      "committed": 24,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 24,
+      "committed": 26,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 30,
+      "committed": 33,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 33,
+      "committed": 35,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 36,
+      "committed": 38,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 38,
+      "committed": 40,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 42,
+      "committed": 45,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 45,
+      "committed": 47,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 51,
+      "committed": 53,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 53,
+      "committed": 55,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 58,
+      "committed": 61,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 61,
+      "committed": 63,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 65,
+      "committed": 68,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 68,
+      "committed": 70,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 70,
+      "committed": 73,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        690
+      ],
+      "before": 73,
+      "committed": 75,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 82,
+      "committed": 85,
+      "observed": "video-position"
+    }
+  ],
+  "exits": [
+    0
+  ],
+  "player": "inline",
+  "audioTarget": "ALSA null + FIFO",
+  "audio": {
+    "play-0": {
+      "samples": 139561920,
+      "nonzero_samples": 184982,
+      "invalid_samples": 0
+    },
+    "play-1": {
+      "samples": 30562560,
+      "nonzero_samples": 71332,
+      "invalid_samples": 0
+    },
+    "play-2": {
+      "samples": 85305600,
+      "nonzero_samples": 110936,
+      "invalid_samples": 0
+    },
+    "play-3": {
+      "samples": 57798720,
+      "nonzero_samples": 79728,
+      "invalid_samples": 0
+    },
+    "play-4": {
+      "samples": 166865280,
+      "nonzero_samples": 216224,
+      "invalid_samples": 0
+    },
+    "play-5": {
+      "samples": 36944640,
+      "nonzero_samples": 80248,
+      "invalid_samples": 0
+    },
+    "play-6": {
+      "samples": 55431360,
+      "nonzero_samples": 88644,
+      "invalid_samples": 0
+    },
+    "play-7": {
+      "samples": 101443200,
+      "nonzero_samples": 151580,
+      "invalid_samples": 0
+    },
+    "play-8": {
+      "samples": 48744000,
+      "nonzero_samples": 110936,
+      "invalid_samples": 0
+    },
+    "play-9": {
+      "samples": 98424000,
+      "nonzero_samples": 178330,
+      "invalid_samples": 0
+    }
+  },
+  "frames": [],
+  "videoSamples": {},
+  "dispatch": [
+    {
+      "failed_dispatches": 0,
+      "stale_dispatches": 0,
+      "failed_publishes": 0,
+      "events": [
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next",
+          "storeSequence": 3
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import",
+          "storeSequence": 4
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import",
+          "storeSequence": 5
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle",
+          "storeSequence": 6
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play",
+          "storeSequence": 7
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-pause",
+          "storeSequence": 8
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 16,
+          "target_element_id": "video-play",
+          "storeSequence": 9
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-pause",
+          "storeSequence": 10
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 24,
+          "target_element_id": "video-play",
+          "storeSequence": 11
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 31,
+          "target_element_id": "video-pause",
+          "storeSequence": 12
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 33,
+          "target_element_id": "video-play",
+          "storeSequence": 13
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 36,
+          "target_element_id": "video-pause",
+          "storeSequence": 14
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 38,
+          "target_element_id": "video-play",
+          "storeSequence": 15
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 43,
+          "target_element_id": "video-pause",
+          "storeSequence": 16
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 45,
+          "target_element_id": "video-play",
+          "storeSequence": 17
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 51,
+          "target_element_id": "video-pause",
+          "storeSequence": 18
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "18",
+          "input_kind": "click",
+          "scene_revision": 53,
+          "target_element_id": "video-play",
+          "storeSequence": 19
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "19",
+          "input_kind": "click",
+          "scene_revision": 59,
+          "target_element_id": "video-pause",
+          "storeSequence": 20
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "20",
+          "input_kind": "click",
+          "scene_revision": 61,
+          "target_element_id": "video-play",
+          "storeSequence": 21
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "21",
+          "input_kind": "click",
+          "scene_revision": 66,
+          "target_element_id": "video-pause",
+          "storeSequence": 22
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "22",
+          "input_kind": "click",
+          "scene_revision": 68,
+          "target_element_id": "video-play",
+          "storeSequence": 23
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "23",
+          "input_kind": "click",
+          "scene_revision": 71,
+          "target_element_id": "video-pause",
+          "storeSequence": 24
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "24",
+          "input_kind": "click",
+          "scene_revision": 73,
+          "target_element_id": "video-play",
+          "storeSequence": 25
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "25",
+          "input_kind": "click",
+          "scene_revision": 83,
+          "target_element_id": "video-pause",
+          "storeSequence": 26
+        }
+      ]
+    }
+  ],
+  "fixtures": {
+    "b.mp4": "fbc744d8e60bf94472b15097229e47a0e07de04d096bdedbde958f90d3369de1",
+    "a.mp4": "fbc744d8e60bf94472b15097229e47a0e07de04d096bdedbde958f90d3369de1",
+    "captions.srt": "63271443bf61f6560dae913e2f103691b70ffc3f0a2b8cee7af197fb80f74ff8",
+    "b.txt": "2bc1031339bf3f33122dc86ccc0323ac2efc02c2ed41fec2b5a18b8a85781c2f",
+    "a.txt": "345c23ee3b414228be2a8c237cb5885dbeed6e84f89b2142ce710eb488dddb33",
+    "b.png": "9bc31d2e387be486310a1e94dab6f030175290b93f0e1eed7369ba9f4c2337a9",
+    "a.jpg": "fb4df3c136dcc458315f9fc45f0eb9dfe69a0993c636b757245180cc52872cd9"
+  },
+  "clientSizes": [
+    [
+      1152,
+      1050
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "cycles": [
+    {
+      "revision": 13,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 13,
+      "cue": "\u7b2c3\u6761 \u5b57\u5e55",
+      "elapsed": 0.7237933899996278,
+      "position": 3.2
+    },
+    {
+      "revision": 21,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 21,
+      "cue": "\u7b2c6\u6761 \u5b57\u5e55\n\u7b2c\u4e8c\u884c\nThird line",
+      "elapsed": 0.8580516309993982,
+      "position": 5.9
+    },
+    {
+      "revision": 30,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 30,
+      "cue": null,
+      "elapsed": 0.7492965700002969,
+      "position": 9.1
+    },
+    {
+      "revision": 36,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 36,
+      "cue": "\u7b2c10\u6761 \u5b57\u5e55\n\u7b2c\u4e8c\u884c\nThird line",
+      "elapsed": 0.4962719830000424,
+      "position": 10.3
+    },
+    {
+      "revision": 42,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 42,
+      "cue": "\u7b2c12\u6761 \u5b57\u5e55\n\u7b2c\u4e8c\u884c\nThird line",
+      "elapsed": 0.9883375569988857,
+      "position": 13.1
+    },
+    {
+      "revision": 51,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 51,
+      "cue": "\u7b2c15\u6761 \u5b57\u5e55",
+      "elapsed": 0.6870153410018247,
+      "position": 16.4
+    },
+    {
+      "revision": 58,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 58,
+      "cue": "\u7b2c17\u6761 \u5b57\u5e55",
+      "elapsed": 0.6971887300023809,
+      "position": 18.9
+    },
+    {
+      "revision": 65,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 65,
+      "cue": "\u7b2c19\u6761 \u5b57\u5e55",
+      "elapsed": 1.1089346890003071,
+      "position": 22.1
+    },
+    {
+      "revision": 70,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 70,
+      "cue": "\u7b2c21\u6761 \u5b57\u5e55",
+      "elapsed": 0.8051687019978999,
+      "position": 23.5
+    },
+    {
+      "revision": 82,
+      "point": [
+        65,
+        690
+      ],
+      "cueRevision": 82,
+      "cue": null,
+      "elapsed": 0.8012677400001849,
+      "position": 29.5
+    }
+  ]
+}
