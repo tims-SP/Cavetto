@@ -79,6 +79,7 @@ class TLSSocket extends Socket{
  }
  getCertificate(){return this.destroyed?null:(this.getX509Certificate()?.toLegacyObject()??{})}
  getCipher(){return this.destroyed?null:tlsContext.cipherInfo(this._tlsInfo?.cipher)}
+ getSharedSigalgs(){return this.destroyed?null:(this._tlsInfo?.sharedSigalgs?.slice()??[])}
  getEphemeralKeyInfo(){
   if(this.destroyed||this._tlsInfo?.server)return null;
   return peer.ephemeralKey(this._tlsInfo?.group);

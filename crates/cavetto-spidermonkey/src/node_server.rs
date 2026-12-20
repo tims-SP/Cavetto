@@ -1243,7 +1243,7 @@ impl NodeServer {
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
                         let handshake_started=std::time::Instant::now();
-                        let (stream, leaf)=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),contexts::with_leaf(tls.accept(stream)))=>match r{Ok((Ok(s),leaf))=>(s,leaf),_=>return}};
+                        let (stream, leaf, sigalgs)=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),contexts::with_leaf(tls.accept(stream)))=>match r{Ok((Ok(s),leaf,sigalgs))=>(s,leaf,sigalgs),_=>return}};
                         if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") { return; }
                         let handshake_ns=handshake_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
@@ -1258,6 +1258,7 @@ impl NodeServer {
                                     use base64::{engine::general_purpose::STANDARD, Engine};
                                     info["localLeaf"] = json!(STANDARD.encode(leaf.as_ref()));
                                 }
+                                info["sharedSigalgs"] = json!(sigalgs);
                                 super::node_io::describe_tls(&mut info, tls);
                                 acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
                             }
