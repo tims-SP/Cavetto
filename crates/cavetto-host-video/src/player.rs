@@ -128,7 +128,7 @@ impl Player {
         if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
             && !std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty())
         {
-            // GPUI's X11 backend uses Vulkan. Prefer the same hardware and
+            // On X11, let the external player try hardware Vulkan and
             // fall back to X11 software scaling on remote or virtual displays.
             // Forcing software Vulkan can paint only the subtitle plane.
             // Probing unrelated DRM contexts can also consume our stdin FD.

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
-# Keep the headless migration target buildable without a GPUI checkout or Hermes.
+# Keep the headless runtime independent of the graphics stack.
 
 [package.metadata.cavetto]
 layer = "L4-adapter"

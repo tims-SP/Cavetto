@@ -1,5 +1,5 @@
 //! Live web transport. The browser parent owns termination and deadlines.
-//! Only complete turns are forwarded to the GPUI Host, in commit order.
+//! Only complete turns are forwarded to the UI host, in commit order.
 #[cfg(target_os = "wasi")]
 fn main() -> Result<(), String> {
     use cavetto_spidermonkey::Bundle;
