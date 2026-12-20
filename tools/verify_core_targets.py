@@ -18,6 +18,7 @@ from PIL import Image, ImageStat
 if __package__:
     from .collect_standard_baseline import validate_measurements, validate_suite_cell
     from .e2e.effect_pixels import check_effect_pixels, validate_effect_stats
+    from .verify_remount import check_remount, verify_remount_pair
     from .e2e.uikit_anchors import PANELS, verify_press
     from .e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
     from .e2e.foundation_exports import REFERENCE_EXPORTS, SIGNED_EXPORT, WELCOME_EXPORT
@@ -30,6 +31,7 @@ if __package__:
 else:
     from collect_standard_baseline import validate_measurements, validate_suite_cell
     from e2e.effect_pixels import check_effect_pixels, validate_effect_stats
+    from verify_remount import check_remount, verify_remount_pair
     from e2e.uikit_anchors import PANELS, verify_press
     from e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
     from e2e.foundation_exports import REFERENCE_EXPORTS, SIGNED_EXPORT, WELCOME_EXPORT
@@ -412,6 +414,8 @@ def verify(path, expected_revision):
         if target not in MOBILE:
             result["uikit"] = check_uikit(z, target)
             result["host_replay"] = check_replay(z, target)
+        if target in ("linux", "web"):
+            result["remount"] = check_remount(z, target)
         if target == "linux":
             result["cpu_effects"] = check_cpu_effects(z, revision)
         return target, result
@@ -430,6 +434,7 @@ def main():
         target, summary = verify(path, args.revision)
         require(target not in reports, f"duplicate target: {target}")
         reports[target] = summary
+    verify_remount_pair(reports)
     if args.all:
         require(reports.keys() == TARGETS, f"missing targets: {sorted(TARGETS - reports.keys())}")
     print(json.dumps(reports, indent=2, sort_keys=True))

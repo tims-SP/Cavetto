@@ -8,6 +8,7 @@ through `cavetto-dev` CLI (`--ready-file`, `targets --prune`, `wait --ready`, ca
 """
 
 import argparse
+import hashlib
 from contextlib import ExitStack
 import json
 import shutil
@@ -22,6 +23,7 @@ from PIL import Image, ImageStat
 if __package__:
     from .dev_credentials import control_env, control_failure
     from .uikit_anchors import run_anchors
+    from .uikit_remount import check_missing, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
         vector_pixels, verify_selections, visible_bounds,
@@ -29,6 +31,7 @@ if __package__:
 else:
     from dev_credentials import control_env, control_failure
     from uikit_anchors import run_anchors
+    from uikit_remount import check_missing, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
         vector_pixels, verify_selections, visible_bounds,
@@ -40,6 +43,7 @@ def run_cli(
     ready_file: Path,
     *args: str,
     timeout: float = 30.0,
+    expect_missing: str | None = None,
 ) -> dict:
     cmd = [cli_bin, "--ready-file", str(ready_file), *args]
     env = control_env()
@@ -47,6 +51,8 @@ def run_cli(
         # The Host publishes the discovery key under its private runtime root.
         env["XDG_RUNTIME_DIR"] = str(ready_file.resolve().parent)
     res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
+    if expect_missing is not None:
+        return check_missing(expect_missing, res)
     if res.returncode != 0:
         raise control_failure(args[0], res)
     return json.loads(res.stdout)
@@ -240,6 +246,7 @@ def run_suite(args: argparse.Namespace) -> dict:
     assert Path(cli_bin).exists(), f"Missing {cli_bin}"
     assert Path(bridge_bin).exists(), f"Missing {bridge_bin}"
     assert bundle_path.exists(), f"Missing {bundle_path} (run node tools/build.mjs --all --profile=debug)"
+    digest = hashlib.sha256(bundle_path.read_bytes()).hexdigest() if args.remount_cycles else None
     if not native:
         assert Path("pkg/cavetto_rune_web_host_bg.wasm").exists(), "Missing pkg/cavetto_rune_web_host_bg.wasm"
         chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or "/usr/bin/google-chrome"
@@ -428,6 +435,26 @@ def run_suite(args: argparse.Namespace) -> dict:
                 body.restore()
                 act(button)
                 wait_bounds(cli_bin, ready_file, next_panel)
+
+            if args.remount_cycles:
+                from browser_metrics import process_tree_rss_kib
+                from project_x11 import X11
+                details = run_remount(
+                    args.remount_cycles, X11(env, (chrome_proc or bridge_proc).pid),
+                    None if native else reports["windowGeometry"],
+                    lambda *params: run_cli(cli_bin, ready_file, *params)["data"],
+                    lambda name: run_cli(cli_bin, ready_file, "act", name, "--action", "click", expect_missing=name),
+                    switch_panel, act, lambda previous: await_live_draw(cli_bin, ready_file, previous),
+                    lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
+                    lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
+                )
+                if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
+                    raise AssertionError("UI Kit bundle changed during the acceptance run")
+                return {"schema": "cavetto-uikit-remount/v1", "bundle_sha256": digest,
+                        "host": "native" if native else "web",
+                        "display": "Xvfb", "engine": target.get("engine"), "backend": target["backend"],
+                        "executionMode": target["execution_mode"], "worker_proof": proof,
+                        "lease_epoch": acq_res["data"]["lease_epoch"], "routed_inputs": routed, **details}
 
             # 2. Base & Inputs (Avatar PNG + fallback, Slider track, Spinner, Skeleton, Inputs)
             body.reveal("showcase-separator", 1)
@@ -795,15 +822,28 @@ def main() -> int:
                     help="Request this logical window height, e.g. 768 to exercise scrolling")
     ap.add_argument("--expect-engine", help="Require this engine in the live debug target")
     ap.add_argument("--tls", action="store_true")
-    ap.add_argument("--screenshots-dir", default="target/reports/uikit-cli-screenshots")
-    ap.add_argument("--out", default="target/reports/uikit-cli-e2e-report.json")
+    ap.add_argument("--screenshots-dir")
+    ap.add_argument("--out")
+    ap.add_argument("--remount-cycles", type=int, metavar="N",
+                    help="Run N isolated motion and dialog remounts on X11 instead of the full suite")
     args = ap.parse_args()
+    if args.remount_cycles is not None and (not sys.platform.startswith("linux") or args.remount_cycles < 2):
+        ap.error("--remount-cycles requires Linux and at least two cycles")
+
+    if args.remount_cycles:
+        args.expect_engine = args.expect_engine or "spidermonkey"
+        args.screenshots_dir = args.screenshots_dir or "target/reports/remount/screens"
+        args.out = args.out or "target/reports/remount/report.json"
+    else:
+        args.screenshots_dir = args.screenshots_dir or "target/reports/uikit-cli-screenshots"
+        args.out = args.out or "target/reports/uikit-cli-e2e-report.json"
 
     rep = run_suite(args)
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(rep, indent=2) + "\n")
-    print("UIKIT_CLI_ACCEPTANCE_PASS:" + json.dumps(rep))
+    marker = "UIKIT_REMOUNT_PASS:" if args.remount_cycles else "UIKIT_CLI_ACCEPTANCE_PASS:"
+    print(marker + json.dumps(rep))
     return 0
 
 

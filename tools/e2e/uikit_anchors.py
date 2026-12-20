@@ -74,16 +74,18 @@ def verify_press(kind, proof, opened, closed):
         raise AssertionError(f"Inconsistent {kind} pixels")
 
 
+def click_at(window, point, browser):
+    """Send the logical canvas point to the visible X11 client."""
+    if browser is None:
+        window.click(*point)
+        return
+    window.active()
+    left, top = canvas_origin(browser)
+    window.command("mousemove", round(left + point[0]), round(top + point[1]), "click", "1")
+
+
 def run_anchors(window, query, capture, directory, *, browser=None):
     """Send only real input. Public CLI reads observe each resulting rendered revision."""
-    def click(point):
-        if browser is None:
-            window.click(*point)
-            return
-        window.active()
-        left, top = canvas_origin(browser)
-        window.command("mousemove", round(left + point[0]), round(top + point[1]), "click", "1")
-
     def observe(name, present, after=0):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -108,7 +110,7 @@ def run_anchors(window, query, capture, directory, *, browser=None):
             before, _ = observe(overlay, False)
             _, button = observe(trigger, True)
             point = press_point(button, "trigger")
-            click(point)
+            click_at(window, point, browser)
             active, panel = observe(overlay, True, before)
             if action == "trigger":
                 entry.update(trigger=button, panel=panel)
@@ -117,7 +119,7 @@ def run_anchors(window, query, capture, directory, *, browser=None):
             if release is None:
                 window.key("Escape")
             else:
-                click(release)
+                click_at(window, release, browser)
             after, _ = observe(overlay, False, active)
             if action == "trigger":
                 entry["captures"]["closed"] = capture(paths["closed"])

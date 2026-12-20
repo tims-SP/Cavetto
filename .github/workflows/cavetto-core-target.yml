@@ -127,6 +127,14 @@ jobs:
       - name: Desktop motion and OS keyboard
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: python tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host --native-height 700 --expect-engine spidermonkey
+      - name: Repeat the native panel and modal handoff in one Rune session
+        if: inputs.target == 'linux'
+        env:
+          RUNE_CPU_FIRST: only
+          VK_DRIVER_FILES: /dev/null
+        run: |
+          python tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev --remount-cycles 3 \
+            --native-host target/debug/cavetto-dev-host --native-height 800 --expect-engine spidermonkey
       - name: CPU compositor without Vulkan, real X11 input and 20 SDK actions
         if: inputs.target == 'linux'
         run: |
@@ -171,6 +179,8 @@ jobs:
           xvfb-run -a python tools/e2e/run-foundation-replay.py --web-bridge target/debug/cavetto-web-bridge \
             --browser chromium --out target/reports/host-replay || failed=1
           python tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-bridge --expect-engine spidermonkey || failed=1
+          python tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev --remount-cycles 3 \
+            --bridge-bin target/debug/cavetto-web-bridge --expect-engine spidermonkey || failed=1
           chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           echo "CHROMIUM_FOR_MEDIA=$chromium" >> "$GITHUB_ENV"
           python tools/e2e/run-web-media.py --executable "$chromium" --without-frame-callback \

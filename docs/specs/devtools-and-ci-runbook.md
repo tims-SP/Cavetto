@@ -82,6 +82,23 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 
 [离线校验](../../tools/verify_core_targets.py)读取 `anchored-press.json`，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 12 幅截图。其他桌面依旧核对既有的 8 幅截图和 CLI 序列。复查早期 Rune 记录请在生成该记录的提交上使用对应校验器。
 
+### 同一进程中的卸载、重挂与重载
+
+用上述构建分别启动下列[重复挂载验收](../../tools/e2e/uikit_remount.py)。每次运行使用新的输出目录，保留首次失败的输入回执、已完成轮次与原图。CI 将两个平台分别放入各自归档的 `remount/`，同时保留上面的完整套件。
+
+```sh
+RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null python3 tools/e2e/run-uikit-cli-suite.py \
+  --cli-bin target/debug/cavetto-dev --native-host target/debug/cavetto-dev-host --native-height 800 \
+  --remount-cycles 3 --screenshots-dir target/reports/linux/remount/screens --out target/reports/linux/remount/report.json
+python3 tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev \
+  --bridge-bin target/debug/cavetto-web-bridge --remount-cycles 3 \
+  --screenshots-dir target/reports/web/remount/screens --out target/reports/web/remount/report.json
+```
+
+每轮用 CLI 切换 Motion 面板与动画宽度，用 X11 点击共享元素入口。确定性时钟推进 60 ms 并确认 Rune 实际绘制了一个代理后，切换到 Overlays，要求旧组、轨道、代理和节点归属全部释放。点击打开弹窗，交替按关闭按钮或 Esc。每轮核对旧按钮的两次请求都明确返回 `NODE_NOT_FOUND`，校验六个已绘制修订、三张原图和权限状态。三轮后在同一连接中执行 `app reload`，检查 `gen-2` 无旧会话和代理。
+
+[归档校验器](../../tools/verify_remount.py)核对所有截图属于同一运行时会话且采集操作各自独立，重算弹窗区域的改变像素。同时提交 Linux 与 Web 归档时还会比较应用包 SHA-256 和完成轮数。独立展示包可能只返回 Scene 节点 ID 和缺失组件映射的原因，SDK 项目源码定位仍需单独验收。每轮记录的进程树 RSS 包括子进程，浏览器和原生的内存读数不可直接比较，三轮采样不能证明长期使用无泄漏。
+
 ### Linux 合成效果和真实输入
 
 准备 Node、Rust、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 gdbus。GPU 组合还需 Vulkan 驱动，可使用 Mesa Lavapipe。先构建同一份源码，再让两个独立的 X11 桌面分别运行它。保留两份结果。
