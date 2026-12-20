@@ -8,6 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { inspectWebHost } from "../platforms/web/cavetto-wasi.js";
 
 const execute = promisify(execFile);
 const WEB_FILES = [
@@ -52,13 +53,15 @@ function webFile(root, rel) {
  * distribution builder follows the same imports in tools/rune_web_assets.py.
  * Never execute a module to discover its dependencies.
  * @param {string} root Directory containing pkg/.
+ * @param {{requireVideo?: boolean}} options A legacy binding can still be
+ *   inspected for reuse before the source launcher builds the media module.
  */
-export function verifyPreviewBinding(root) {
+export function verifyPreviewBinding(root, { requireVideo = false } = {}) {
   const pkg = path.resolve(root, "pkg");
   const pending = new Set(PREVIEW_ASSETS);
-  if (VIDEO_ASSETS.some(name => fs.lstatSync(path.join(pkg, name), { throwIfNoEntry: false }))) {
-    for (const name of VIDEO_ASSETS) pending.add(name);
-  }
+  const video = requireVideo || VIDEO_ASSETS.some(name =>
+    fs.lstatSync(path.join(pkg, name), { throwIfNoEntry: false }));
+  if (video) for (const name of VIDEO_ASSETS) pending.add(name);
   for (const rel of pending) {
     const file = webFile(pkg, rel);
     if (rel.endsWith(".wasm")) {
@@ -72,6 +75,10 @@ export function verifyPreviewBinding(root) {
         fs.closeSync(fd);
       }
     }
+    if (rel.endsWith(".txt")) {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file));
+      if (!text.trim()) throw new Error("Empty redistribution notice in " + file);
+    }
     if (!rel.endsWith(".js")) continue;
     // wasm-bindgen uses quoted relative specifiers for generated JS modules.
     const imports = /\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.[^"']*)["']/g;
@@ -84,6 +91,10 @@ export function verifyPreviewBinding(root) {
       }
       pending.add(resolved);
     }
+  }
+  if (video) {
+    inspectWebHost(fs.readFileSync(path.join(pkg, "cavetto_rune_web_host_bg.wasm")),
+      fs.readFileSync(path.join(pkg, "cavetto_video.wasm")));
   }
 }
 
@@ -265,7 +276,7 @@ export async function launchProject(options) {
   for (const binary of [host, cli]) fs.accessSync(binary, fs.constants.X_OK);
   if (web) {
     for (const file of WEB_FILES) webFile(path.resolve(webRoot), file);
-    verifyPreviewBinding(webRoot);
+    verifyPreviewBinding(webRoot, { requireVideo: true });
   }
 
   const ready = path.join(runtimeDirectory(root), target + "-runtime-ready.json");

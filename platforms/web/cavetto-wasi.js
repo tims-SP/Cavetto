@@ -22,6 +22,20 @@ export function verifyVideoReactor(module) {
   }
 }
 
+// Validate the matching subtitle timeline before a development project
+// starts. Inspect WASM exports only, without instantiating either module.
+export function inspectWebHost(hostBytes, videoBytes) {
+  const host = new WebAssembly.Module(hostBytes);
+  const hostExports = WebAssembly.Module.exports(host).map(entry => entry.name);
+  if (!videoBytes) return hostExports;
+  verifyVideoReactor(new WebAssembly.Module(videoBytes));
+  const symbols = new Set(hostExports.map(name => name.replace(/_[0-9a-f]{16}$/, "")));
+  for (const name of ["cavettocaptions_new", "cavettocaptions_text_at", "__wbg_cavettocaptions_free"]) {
+    if (!symbols.has(name)) throw Error("Missing subtitle timeline ABI " + name);
+  }
+  return hostExports;
+}
+
 // Reactors provide a bounded caller-owned input import and call _initialize
 // instead of _start. The page never supplies imports from application code.
 export async function instantiateWasi(module, input, write, imports = {}) {

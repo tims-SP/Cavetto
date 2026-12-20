@@ -62,7 +62,7 @@ test("ready descriptors require a process and session, malformed contents stay p
 });
 
 test("Web preflight requires the isolated chooser and media adapters before building or starting", async t => {
-  const root = project(t);
+  const { root } = assets(t);
   const web = path.join(root, "platforms", "web");
   mkdirSync(web, { recursive: true });
   for (const name of ["cavetto-dev", "cavetto-web-bridge"]) {
@@ -81,6 +81,8 @@ test("Web preflight requires the isolated chooser and media adapters before buil
       /empty Web asset/);
     writeFileSync(path.join(web, file), "export {}");
   }
+  await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
+    error => error.code === "ENOENT" && path.basename(error.path) === "cavetto_video.wasm");
   assert(!existsSync(path.join(root, ".cavetto")));
 });
 
@@ -120,8 +122,13 @@ test("The static media kit must include both redistribution notices and the reac
   assert.throws(() => verifyPreviewBinding(root), /cavetto_video\.wasm/);
   write("cavetto_video.wasm", Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
   assert.throws(() => verifyPreviewBinding(root), /cavetto_video\.LICENSE/);
+  write("cavetto_video.LICENSE.txt", "  ");
+  assert.throws(() => verifyPreviewBinding(root), /Empty redistribution notice/);
   write("cavetto_video.LICENSE.txt", "license");
-  verifyPreviewBinding(root);
+  write("cavetto_video.RELINK.txt", "\n");
+  assert.throws(() => verifyPreviewBinding(root), /Empty redistribution notice/);
+  write("cavetto_video.RELINK.txt", "relink instructions");
+  assert.throws(() => verifyPreviewBinding(root), /Unsupported Web video decoder ABI/);
 });
 
 test("Web preflight rejects relative imports outside the generated subtree", t => {
