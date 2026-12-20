@@ -343,17 +343,29 @@ mod tests {
             mac.registry().resolve_feature("os.health", "os.health"),
             DomainResolution::Selected {
                 provider_id: "macos.os.health".into(),
-                implementation: "macos-darwin-sysctl".into(),
+                implementation: "macos-host-sw-vers".into(),
             }
         );
-        mac.invoke(&c, "os.health", "probe", &json!({})).unwrap();
-        assert_eq!(mac.environment().snapshot("os.health").unwrap().domain_revision, 1);
+        let mac_health = mac.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        let mac_sample = mac.environment().snapshot("os.health").unwrap();
+        assert_eq!(mac_sample.domain_revision, 1);
+        assert_eq!(mac_sample.provenance.source_api, "macos-host-sw-vers");
+        assert_eq!(mac_sample.payload, mac_health);
+        if !cfg!(target_os = "macos") {
+            assert!(mac_health["product_version"].is_null() && mac_health["arch"].is_null());
+        }
 
         let win_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let win = WindowsHostBackend::new(dir.path().join("win2"), win_perms).unwrap();
         assert_eq!(win.runtime_reports().len(), 13);
-        win.invoke(&c, "os.health", "probe", &json!({})).unwrap();
-        assert_eq!(win.environment().snapshot("os.health").unwrap().domain_revision, 1);
+        let win_health = win.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        let win_sample = win.environment().snapshot("os.health").unwrap();
+        assert_eq!(win_sample.domain_revision, 1);
+        assert_eq!(win_sample.provenance.source_api, "windows-host-session");
+        assert_eq!(win_sample.payload, win_health);
+        if !cfg!(target_os = "windows") {
+            assert!(win_health["session_name"].is_null() && win_health["arch"].is_null());
+        }
 
         let ios_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let ios = TargetProfileHostBackend::for_target("ios", dir.path().join("ios2"), ios_perms).unwrap();

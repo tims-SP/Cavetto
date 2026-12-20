@@ -276,7 +276,6 @@ struct OsHealthProvider {
     platform: &'static str,
     provider_id: &'static str,
     implementation: &'static str,
-    backend_label: &'static str,
     description: &'static str,
     environment: Arc<EnvironmentService>,
 }
@@ -305,7 +304,7 @@ impl DomainCapabilityProvider for OsHealthProvider {
                 description: self.description.into(),
             },
             CapabilitySupport::Supported {
-                backend: self.backend_label.into(),
+                backend: self.implementation.into(),
             },
             AvailabilityState::Available,
             DeploymentReadiness::Ready,
@@ -319,9 +318,15 @@ impl DomainCapabilityProvider for OsHealthProvider {
         _args: &Value,
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
+        // In Web Preview the Rust provider lives in the bridge process. A
+        // target profile can also be exercised from CI on another platform.
+        // Neither can attest to a remote browser or a device's architecture.
+        let native = self.platform == std::env::consts::OS;
         let mut payload = json!({
             "platform": self.platform,
-            "arch": std::env::consts::ARCH,
+            "arch": native.then_some(std::env::consts::ARCH),
+            "host_platform": std::env::consts::OS,
+            "host_arch": std::env::consts::ARCH,
         });
         if self.platform == "macos" {
             let ver = if cfg!(target_os = "macos") {
@@ -335,7 +340,7 @@ impl DomainCapabilityProvider for OsHealthProvider {
                 None
             };
             payload["product_version"] = json!(ver);
-        } else if self.platform == "windows" {
+        } else if self.platform == "windows" && native {
             payload["session_name"] = json!(std::env::var("SESSIONNAME").ok());
         }
         let prov = ObservationProvenance {
@@ -346,7 +351,7 @@ impl DomainCapabilityProvider for OsHealthProvider {
             clock_domain: ClockDomain::MonotonicHost,
             revision: 0,
             freshness: ObservationFreshness::Current,
-            api_version: Some(self.backend_label.into()),
+            api_version: None,
             detail: None,
         };
         self.environment
@@ -627,9 +632,8 @@ impl MacosHostBackend {
             Arc::new(OsHealthProvider {
                 platform: "macos",
                 provider_id: "macos.os.health",
-                implementation: "macos-darwin-sysctl",
-                backend_label: "macos-darwin-sysctl",
-                description: "macOS sw_vers, arch, and Aqua display availability",
+                implementation: "macos-host-sw-vers",
+                description: "Host process architecture and optional macOS product version from sw_vers",
                 environment: Arc::clone(&environment),
             }),
             Arc::new(ProbeDomainProvider {
@@ -949,9 +953,8 @@ impl WindowsHostBackend {
             Arc::new(OsHealthProvider {
                 platform: "windows",
                 provider_id: "windows.os.health",
-                implementation: "windows-win32-sysinfo",
-                backend_label: "windows-win32-sysinfo",
-                description: "Windows OS version, architecture, and interactive session diagnostics",
+                implementation: "windows-host-session",
+                description: "Host process architecture and optional Windows SESSIONNAME",
                 environment: Arc::clone(&environment),
             }),
             Arc::new(ProbeDomainProvider {
@@ -1144,8 +1147,8 @@ impl CapabilityBackend for WindowsHostBackend {
     }
 }
 
-/// Mobile (`ios` / `android` targeting Zed `v1.30.2` `gpui_ios` & `gpui_android`) and
-/// Browser Web (`web`) composed DomainCapabilityProvider roots with honest Host-First semantics.
+/// Composition roots for mobile and Web Preview. A profile selects services,
+/// independently of which renderer (if any) is active in the client.
 pub struct TargetProfileHostBackend {
     composed: ComposedHostBackend,
 }
@@ -1170,6 +1173,9 @@ impl TargetProfileHostBackend {
         permissions: Arc<DynamicPermissionEngine>,
         environment: Arc<EnvironmentService>,
     ) -> Result<Self, String> {
+        if !matches!(target_platform, "ios" | "android" | "web") {
+            return Err(format!("unknown mobile or Web Preview profile: {target_platform}"));
+        }
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create target storage root: {e}"))?;
 
@@ -1239,9 +1245,8 @@ impl TargetProfileHostBackend {
                     Arc::new(OsHealthProvider {
                         platform: "ios",
                         provider_id: "ios.os.health",
-                        implementation: "ios-gpui-v1.30.2",
-                        backend_label: "ios-gpui-v1.30.2",
-                        description: "iOS UIDevice & Zed v1.30.2 gpui_ios lifecycle diagnostics",
+                        implementation: "ios-host-process",
+                        description: "iOS target profile and host process diagnostics",
                         environment: Arc::clone(&environment),
                     }),
                 ],
@@ -1311,9 +1316,8 @@ impl TargetProfileHostBackend {
                     Arc::new(OsHealthProvider {
                         platform: "android",
                         provider_id: "android.os.health",
-                        implementation: "android-gpui-v1.30.2-target",
-                        backend_label: "android-gpui-v1.30.2-target",
-                        description: "Android Build/NDK diagnostics targeting Zed v1.30.2 gpui_android",
+                        implementation: "android-host-process",
+                        description: "Android target profile and host process diagnostics",
                         environment: Arc::clone(&environment),
                     }),
                 ],
@@ -1400,9 +1404,8 @@ impl TargetProfileHostBackend {
                     Arc::new(OsHealthProvider {
                         platform: target_platform,
                         provider_id: "web.os.health",
-                        implementation: "web-gpui-wasm32",
-                        backend_label: "web-gpui-wasm32",
-                        description: "Browser User-Agent, CrossOriginIsolated, and gpui_web Canvas diagnostics",
+                        implementation: "web-preview-host-process",
+                        description: "Web Preview bridge process platform and architecture",
                         environment: Arc::clone(&environment),
                     }),
                 ],
@@ -1508,10 +1511,11 @@ pub(crate) fn host_backend(
             app_storage_root,
             permissions,
         )?)),
-        _ => Ok(Arc::new(TargetProfileHostBackend::for_target(
+        _ if cfg!(target_arch = "wasm32") => Ok(Arc::new(TargetProfileHostBackend::for_target(
             "web",
             app_storage_root,
             permissions,
         )?)),
+        other => Err(format!("no native capability backend for {other}")),
     }
 }

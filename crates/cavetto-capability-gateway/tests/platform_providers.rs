@@ -24,6 +24,45 @@ fn test_ctx(tag: &str) -> ExecutionContext {
 }
 
 #[test]
+fn profile_health_reports_the_real_host_without_inventing_a_device_or_renderer() {
+    let dir = TempDir::new().unwrap();
+    for (target, implementation) in [
+        ("ios", "ios-host-process"),
+        ("android", "android-host-process"),
+        ("web", "web-preview-host-process"),
+    ] {
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let backend = TargetProfileHostBackend::for_target(target, dir.path().join(target), engine)
+            .unwrap();
+        let health = backend.probe_all().into_iter().find(|(d, _)| d.id == "os.health").unwrap();
+        assert_eq!(health.1, CapabilitySupport::Supported { backend: implementation.into() });
+        let payload = backend.invoke(&test_ctx(target), "os.health", "probe", &json!({})).unwrap();
+        assert_eq!(payload["platform"], target);
+        assert_eq!(payload["host_platform"], std::env::consts::OS);
+        assert_eq!(payload["host_arch"], std::env::consts::ARCH);
+        if target == std::env::consts::OS {
+            assert_eq!(payload["arch"], std::env::consts::ARCH);
+        } else {
+            assert_eq!(payload.get("arch"), Some(&serde_json::Value::Null));
+        }
+        let snapshot = backend.environment().snapshot("os.health").unwrap();
+        assert_eq!(snapshot.payload, payload);
+        assert_eq!(snapshot.provenance.source_api, implementation);
+        assert!(snapshot.provenance.api_version.is_none());
+    }
+}
+
+#[test]
+fn a_misspelled_profile_cannot_create_a_web_store() {
+    let dir = TempDir::new().unwrap();
+    let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+    let root = dir.path().join("never-created");
+    let target = TargetProfileHostBackend::for_target("andriod", root.clone(), engine);
+    assert!(target.is_err());
+    assert!(!root.exists());
+}
+
+#[test]
 fn six_target_domain_providers_compose_permissions_and_preserve_honest_support() {
     let dir = TempDir::new().unwrap();
     for expected_name in ["linux", "macos", "windows", "ios", "android", "web"] {

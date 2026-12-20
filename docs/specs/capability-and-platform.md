@@ -31,6 +31,7 @@
 ## 2. Environment Service 与跨端 Provider 组合
 
 - **组合根模式**：平台适配器是组装入口，按实际运行时条件解析各领域 [`DomainCapabilityProvider`](../../crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider) 与 [`EnvironmentService`](../../crates/cavetto-platform-core/src/environment.rs::EnvironmentService)（Window/Display、Power/Lifecycle、Locale、Connectivity 等），不另建第二套权限系统。
+- **宿主健康信息**。移动端和 Web Preview 的 `os.health` 描述宿主进程。返回的 `platform` 是所选配置，`host_platform`、`host_arch` 是提供服务的进程目标。配置与进程平台不同时，`arch` 为 `null`。例如，运行在 Linux 上的 Web 桥不能报告浏览器所在设备的架构。系统版本与会话字段只在目标平台按需采集。未知配置在创建存储目录前失败。要检查渲染器，查看目标的 `session.status` 和 `render.stats`。设备能力须在相应设备上验证。
 - **交付契约**：使用带 `host_revision` 的原子快照 + 有界事件流（[`BoundedEventStream`](../../crates/cavetto-platform-core/src/environment.rs::BoundedEventStream)）与有界采样环，显式区分坐标空间（逻辑像素 / 物理像素 / 安全区）。
 
 ---
