@@ -83,14 +83,31 @@ fn public_name(scheme: SignatureScheme) -> Option<&'static str> {
     }
 }
 
-/// Public shared signature schemes between the client's offered order and
-/// the provider's supported schemes. Only the public API is consulted.
+/// Server preference order for shared signature schemes, matching the order
+/// Node.js reports for both TLS 1.2 and TLS 1.3.
+const SERVER_SIGALG_PREFERENCE: [SignatureScheme; 11] = [
+    SignatureScheme::ECDSA_NISTP256_SHA256,
+    SignatureScheme::ECDSA_NISTP384_SHA384,
+    SignatureScheme::ECDSA_NISTP521_SHA512,
+    SignatureScheme::ED25519,
+    SignatureScheme::ED448,
+    SignatureScheme::RSA_PSS_SHA256,
+    SignatureScheme::RSA_PSS_SHA384,
+    SignatureScheme::RSA_PSS_SHA512,
+    SignatureScheme::RSA_PKCS1_SHA256,
+    SignatureScheme::RSA_PKCS1_SHA384,
+    SignatureScheme::RSA_PKCS1_SHA512,
+];
+
+/// Public shared signature schemes between the client's offered schemes and
+/// the provider's supported schemes, listed in fixed server preference order.
+/// Only the public API is consulted.
 fn shared_sigalgs(offered: &[SignatureScheme]) -> Vec<String> {
     let supported =
         super::super::node_crypto::tls_provider().signature_verification_algorithms.supported_schemes();
-    offered
+    SERVER_SIGALG_PREFERENCE
         .iter()
-        .filter(|scheme| supported.contains(scheme))
+        .filter(|scheme| offered.contains(scheme) && supported.contains(scheme))
         .filter_map(|scheme| public_name(*scheme))
         .map(str::to_owned)
         .collect()
@@ -284,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_sigalgs_keep_peer_order_and_names() {
+    fn shared_sigalgs_follow_server_order() {
         let offered = [
             SignatureScheme::ED25519,
             SignatureScheme::RSA_PKCS1_SHA256,
@@ -295,12 +312,15 @@ mod tests {
         assert_eq!(
             shared_sigalgs(&offered),
             vec![
-                "Ed25519+UNDEF",
-                "RSA+SHA256",
                 "ECDSA+SHA256",
+                "Ed25519+UNDEF",
                 "RSA-PSS+SHA256",
+                "RSA+SHA256",
             ]
         );
+        let mut reversed = offered;
+        reversed.reverse();
+        assert_eq!(shared_sigalgs(&reversed), shared_sigalgs(&offered));
         assert!(shared_sigalgs(&[]).is_empty());
         assert!(shared_sigalgs(&[SignatureScheme::ECDSA_SHA1_Legacy]).is_empty());
     }
