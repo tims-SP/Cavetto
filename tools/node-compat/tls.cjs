@@ -4,7 +4,7 @@ const {X509Certificate,createHash}=require("./crypto.cjs");
 const tlsContext=require("./tls-context.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 class TLSSocket extends Socket{
- #hasCA;#rejectUnauthorized;
+ #hasCA;#rejectUnauthorized;#servername;
  constructor(options={}){
   super(options);
   this.encrypted=true;
@@ -12,6 +12,41 @@ class TLSSocket extends Socket{
   this.authorizationError=null;
   this.#hasCA=options.ca!==undefined||hasDefaultOverride();
   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
+  this.#servername=options.servername;
+  this.servername=null;
+ }
+ setServername(name){
+  if(typeof name!=='string')throw Object.assign(TypeError('The "name" argument must be of type string. Received '+require('./argument-errors.ts').received(name)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(this._tlsInfo?.server)throw Object.assign(Error('Cannot set servername on a server socket'),{code:'ERR_TLS_SNI_FROM_SERVER'});
+  if(this.destroyed)throw new TypeError('Cannot set servername on a destroyed socket');
+  this.#servername=name;
+ }
+ connect(...args){
+  const cb=typeof args.at(-1)==='function'?args.pop():undefined;
+  const port=args.shift();
+  const host=typeof args[0]==='string'?args.shift():undefined;
+  const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
+  if(cb)this.once('secureConnect',cb);
+  return dial(this,o,this.#servername);
+ }
+ disableRenegotiation(){
+  // The native provider never performs legacy renegotiation, so this is an
+  // idempotent guarantee rather than a toggle.
+ }
+ renegotiate(options,callback){
+  if(typeof options==='function'){callback=options;options=undefined}
+  if(options===undefined||options===null||typeof options!=='object'||Array.isArray(options))
+   throw Object.assign(TypeError('The "options" argument must be of type object. Received '+require('./argument-errors.ts').received(options)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(callback!==undefined&&typeof callback!=='function')
+   throw Object.assign(TypeError('The "callback" argument must be of type function. Received '+require('./argument-errors.ts').received(callback)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(this.destroyed)return;
+  // The native provider supports TLS 1.2 and 1.3 but never legacy
+  // renegotiation, so a successful handshake cannot be emulated.
+  const error=this.getProtocol()==='TLSv1.2'
+   ?Object.assign(Error('Renegotiation is not supported'),{code:'ERR_TLS_RENEGOTIATION_UNSUPPORTED'})
+   :Object.assign(Error('Renegotiation is not supported in TLS 1.3'),{code:'ERR_SSL_WRONG_SSL_VERSION'});
+  if(callback)process.nextTick(callback,error);
+  return false;
  }
  hostConnected(info,local){
   // Only a successful native chain and hostname check reaches this callback.
@@ -49,17 +84,13 @@ class TLSSocket extends Socket{
  getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
  isSessionReused(){return this._tlsInfo?.resumed===true}
 }
-function connect(...args){
- const cb=typeof args.at(-1)==='function'?args.pop():undefined;
- const port=args.shift();
- const host=typeof args[0]==='string'?args.shift():undefined;
- const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
- const s=new TLSSocket(o);
- if(cb)s.once('secureConnect',cb);
+// Shared dial path for tls.connect() and TLSSocket#connect(). The optional
+// override carries a servername set with setServername() before connecting.
+function dial(s,o,override){
  try{
   // Verification is mandatory. A request for a permissive policy still uses
   // the same host-controlled trust store and hostname checks as every dial.
-  const name=o.servername||o.host||o.socket?.remoteAddress||'localhost';
+  const name=override||o.servername||o.host||o.socket?.remoteAddress||'localhost';
   if(o.ca!==undefined){
    if(o.socket)throw Object.assign(Error('Custom CA for upgraded sockets unsupported'),{code:'ENOTSUP'});
    const list=Array.isArray(o.ca)?o.ca:[o.ca];
@@ -83,6 +114,15 @@ function connect(...args){
   s.once('close',()=>old.emit('close'));
  }catch(e){queueMicrotask(()=>s.destroy(e))}
  return s;
+}
+function connect(...args){
+ const cb=typeof args.at(-1)==='function'?args.pop():undefined;
+ const port=args.shift();
+ const host=typeof args[0]==='string'?args.shift():undefined;
+ const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
+ const s=new TLSSocket(o);
+ if(cb)s.once('secureConnect',cb);
+ return dial(s,o);
 }
 class Server extends TcpServer{
  constructor(options,listener){
