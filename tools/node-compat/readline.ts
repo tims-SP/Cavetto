@@ -68,10 +68,11 @@ class LineReader extends EventEmitter {
   #data = (chunk: string | Buffer) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
     if (!text) return;
+    const isBreak = (ch: string) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
     let start = text[0] === "\n" && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.#closed; i++) {
-      if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
+      if (this.terminal && !isBreak(text[i])) {
         if (text[i] === "\x04") { this.endInput(); return; }
         if (text[i] === "\x7f" || text[i] === "\b") {
           if (this.line) {
@@ -90,7 +91,7 @@ class LineReader extends EventEmitter {
         start = i + 1;
         continue;
       }
-      if (text[i] !== "\n" && text[i] !== "\r") continue;
+      if (!isBreak(text[i])) continue;
       if (this.terminal) this.output?.write("\r\n");
       this.line += text.slice(start, i);
       if (text[i] === "\r") {
