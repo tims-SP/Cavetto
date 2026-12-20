@@ -76,6 +76,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
         <label id="video-count" color={theme().muted} fontSize={14}>{"Playlist · " + playlist.count()}</label>
       </row>
       <MediaImport id="video" candidates={files} available={!!state().available?.length} onImport={importVideo} />
+      <MediaFeedback id="video" status={state().status} receipt={state().receipt} />
       <panel height={1} width="full" background={theme().line} />
       <row id="video-desk" gap={18} minWidth={0} align="start" flexWrap={true}>
         <Show when={current()}>
@@ -84,13 +85,13 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               {"Current · " + current()?.name}
             </label>
             <Show when={canPlay() && state().surface}>
-              <media_surface id="video-output" surfaceId="video-output" width="full" height={172}
-                flexShrink={0} background="#08080A" />
+              <media_surface id="video-output" surfaceId="video-output" width="full"
+                aspectRatio={16 / 9} minHeight={144} maxHeight={360} flexShrink={0} background="#08080A" />
               <Show when={state().caption}>
                 <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
               </Show>
               <Show when={state().audio_missing}>
-                <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Playing without sound.</label>
+                <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
               </Show>
             </Show>
             <column minWidth={0} padding={14} gap={12} background={theme().group} radius={12}>
@@ -135,7 +136,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                     ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
                 </label>
                 <Show when={captions.item()}>
-                  <label id="video-caption-file" color={theme().ink}>{captions.item()}</label>
+                  <label id="video-caption-file" color={theme().ink}>{"From Home · " + captions.item()}</label>
                 </Show>
                 <Show when={captions.item() || state().subtitle_loaded}>
                   <row flexWrap={true} gap={8}>
@@ -180,7 +181,6 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
           </column>
         </Show>
       </row>
-      <MediaFeedback id="video" status={state().status} receipt={state().receipt} />
     </column>
   );
 });

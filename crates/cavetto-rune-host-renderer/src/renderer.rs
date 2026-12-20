@@ -301,6 +301,9 @@ fn apply_layout(mut el: El, l: &LayoutProps) -> El {
     dimension!(l.min_height, min_h, min_h_frac);
     dimension!(l.max_width, max_w, max_w_frac);
     dimension!(l.max_height, max_h, max_h_frac);
+    if let Some(ratio) = l.aspect_ratio {
+        el = el.aspect_ratio(ratio);
+    }
     if l.position == Some(PositionProp::Absolute) {
         let px = |v| {
             if let Some(LengthValue::Px(n)) = v {

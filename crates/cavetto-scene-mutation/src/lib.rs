@@ -1516,6 +1516,29 @@ mod tests {
     }
 
     #[test]
+    fn aspect_ratio_tracks_only_finite_positive_layout_values() {
+        let mut scene = Scene::default();
+        scene.apply_batch(&[json!(["create", 1, "element", "panel", ""])]).unwrap();
+        for (value, expected) in [
+            (json!(16.0 / 9.0), Some(16.0 / 9.0)),
+            (json!(0.5), Some(0.5)),
+            (json!(0), None),
+            (json!(-1), None),
+            (json!(1e-100), None),
+            (json!(1e100), None),
+            (json!("1.5"), None),
+            (json!(true), None),
+            (json!(2), Some(2.0)),
+            (json!(null), None),
+        ] {
+            scene.apply_batch(&[json!(["attr", 1, "aspectRatio", value])]).unwrap();
+            let attrs = &scene.node(1).unwrap().attrs;
+            let (layout, ..) = parse_layout_and_visual(1, None, attrs, &mut Vec::new());
+            assert_eq!(layout.aspect_ratio, expected, "input {value}");
+        }
+    }
+
+    #[test]
     fn rendering_p0_gradient_shadow_path_spring_and_focus_props_parse_cleanly() {
         let mut scene = Scene::default();
         scene

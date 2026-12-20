@@ -260,10 +260,11 @@ async function verifyVideo() {
   const available = ["a.mp4", "b.mp4", "c.mp4"];
   const a = { id: "a", name: "a.mp4", title: "A" };
   const b = { id: "b", name: "b.mp4", title: "B" };
-  const state = { available, position: 0, playing: false, playback: "local", subtitle_files: ["a.srt", "b.vtt"] };
+  const state = { available, position: 0, playing: false, playback: "local", subtitle_capable: true, subtitle_files: ["a.srt", "b.vtt"] };
   await video.click("video-play");
   await video.load({ ...state, playlist: [b], current: b.id, opening: true });
   video.rendered("Opening…");
+  video.rendered("From Home · a.srt");
   video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
   await video.click("video-forward");
@@ -282,7 +283,7 @@ async function verifyVideo() {
   await video.click("video-next");
   video.rendered("In playlist · a.mp4");
   await video.click("video-caption-next");
-  video.rendered("b.vtt");
+  video.rendered("From Home · b.vtt");
   await video.click("video-subtitle", { action: "video_subtitle_file", path: "b.vtt" });
   await video.load({ ...state, playlist: [a, b], current: a.id, subtitle_files: [], subtitle_loaded: true });
   video.rendered("Subtitles loaded");
@@ -299,6 +300,9 @@ async function verifyVideo() {
   await video.click("video-play", { action: "video_play" });
   await video.load({ ...state, playlist: [b], current: b.id, playback: "browser", surface: true, playing: true });
   video.rendered("video-output");
+  video.rendered('"aspectRatio",' + (16 / 9));
+  video.rendered('"minHeight",144');
+  video.rendered('"maxHeight",360');
   await video.click("video-pause", { action: "video_pause" });
   await video.load({ ...state, playlist: [a, b], current: a.id, playing: true });
   await video.search("video-search", "B.MP4", 1);

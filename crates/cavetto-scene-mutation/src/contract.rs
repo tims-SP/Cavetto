@@ -363,6 +363,9 @@ pub struct LayoutProps {
     pub flex_shrink: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flex_wrap: Option<bool>,
+    /// Preferred width divided by height, when one dimension is automatic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f32>,
     pub gap: Option<f32>,
     pub padding: Option<[f32; 4]>,
     pub align: Option<AlignProp>,
@@ -1296,6 +1299,10 @@ pub(super) fn parse_with_text_context(
             "flexGrow" => layout.flex_grow = v.as_f64().map(|n| n as f32),
             "flexShrink" => layout.flex_shrink = v.as_f64().map(|n| n as f32),
             "flexWrap" => layout.flex_wrap = v.as_bool(),
+            "aspectRatio" => {
+                layout.aspect_ratio = v.as_f64().map(|n| n as f32)
+                    .filter(|n| n.is_finite() && *n > 0.0);
+            }
             "gap" => layout.gap = v.as_f64().map(|n| n as f32),
             "padding" | "p" => match parse_padding(v) {
                 Ok(p) => layout.padding = Some(p),
