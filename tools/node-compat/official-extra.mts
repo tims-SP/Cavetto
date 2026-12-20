@@ -19,10 +19,10 @@ const cases = selection.length ? selection : [
   "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
   "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
   "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
-  "fs-read-stream-patch-open", "fs-read-stream-pos", "fs-read-stream-resume",
+  "fs-read-stream-patch-open", "fs-read-stream-resume",
   "fs-read-stream-throw-type-error", "fs-read-stream", "fs-stat-abort-test",
   "fs-stat", "fs-write-stream-autoclose-option", "fs-write-stream-change-open",
-  "fs-write-stream-close-without-callback", "fs-write-stream-double-close", "fs-write-stream-encoding",
+  "fs-write-stream-double-close", "fs-write-stream-encoding",
   "fs-write-stream-end", "fs-write-stream-err", "fs-write-stream-file-handle-2",
   "fs-write-stream-file-handle", "fs-write-stream-flush", "fs-write-stream-fs",
   "fs-write-stream-patch-open", "fs-write-stream-throw-type-error", "fs-write-stream",
@@ -121,6 +121,14 @@ const cases = selection.length ? selection : [
   "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
   "repl-tab-complete-on-editor-mode", "wasi-options-validation",
 ];
+if (!selection.length) {
+  const cohorts = Object.values(manifest.cohorts) as {selection:string[]}[];
+  const seen = new Set(cohorts.flatMap(c => c.selection.map(name => name.replace(/^test-|\.m?js$/g,""))));
+  for (const test of cases) {
+    if (seen.has(test)) throw Error("Duplicate upstream case: "+test);
+    seen.add(test);
+  }
+}
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
