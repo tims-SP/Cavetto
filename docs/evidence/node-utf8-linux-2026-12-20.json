@@ -1,0 +1,687 @@
+{
+  "schema": "cavetto.node-evidence.v2",
+  "stage": "R10 + R11.1",
+  "scope": "#59. Linux x86_64 opt-in Node adapter UTF-8 and descriptor callbacks on fixed Node 24.24.0 sample. This is a local regression check. No product release or six-platform certification.",
+  "version": {
+    "commit": "3a21646a1354afd9c1fc934adf355b475cae74ab",
+    "tree": "6eecce3928f6a98f076b851830e3f24c12cfe102",
+    "runtime_commit": "unknown"
+  },
+  "environment": {
+    "platform": "linux",
+    "arch": "x86_64",
+    "runner": "local Linux, shared CPU container",
+    "engine": "embedded SpiderMonkey with node-compat",
+    "build": "debug, independent native example reused for both bundles",
+    "runtime_checkout_at_build": "0d986944d9d6c436575619cfea1883ed23822cfe",
+    "runtime_provenance": "Built in an active multi-developer checkout. The ELF digest identifies the tested binary."
+  },
+  "parameters": {
+    "level": "regression",
+    "commands": [
+      {
+        "name": "compile adapters",
+        "argv": [
+          "node",
+          "tools/node-compat/build.cjs"
+        ]
+      },
+      {
+        "name": "Node file arguments",
+        "argv": [
+          "node",
+          "-e",
+          "require('./tools/node-compat/fs-arguments-smoke.cjs')(process.argv[1]).catch(e=>{console.error(e);process.exitCode=1})",
+          "<empty-temporary-directory>"
+        ]
+      },
+      {
+        "name": "encoding",
+        "argv": [
+          "node",
+          "tools/node-compat/verify-encoding.cjs"
+        ]
+      },
+      {
+        "name": "official",
+        "argv": [
+          "node",
+          "tools/node-compat/official-baseline.cjs",
+          "<node-source>",
+          "crates/cavetto-spidermonkey/target/debug/examples/node_async",
+          "<fresh-output>"
+        ]
+      },
+      {
+        "name": "floor",
+        "argv": [
+          "python3",
+          "tools/node-compat/validate-evidence.py",
+          "--check-current",
+          "--runtime",
+          "crates/cavetto-spidermonkey/target/debug/examples/node_async",
+          "--official-report",
+          "<fresh-output>/report.json"
+        ]
+      }
+    ],
+    "input_sha256": {
+      "node_async": "33977efa11e5c01b0d25e17947dd7ba49c2cb9f05aecf222f9428c7847d50070",
+      "bootstrap.js": "f4f8cc019ed457da42c656ef3abecf8ef8f98476ef6164c1061a3b5b145045d5",
+      "official-cohorts.json": "58d2dffadbb99c6f99e096e6e6cdf7fb5df0f91d1528e3570b3d9b500f4820fb",
+      "official-common.cjs": "ef673cce0d2a09b1ae3b6fc89e43539c8779f68d17f4e404a0d3d6c9233c5207",
+      "official-baseline.cjs": "09b206d1b9edefced28a7313945c194a16ee26aa6c256c9180e17d69244059d3"
+    },
+    "compiled_artifact_sha256": {
+      "tools/node-compat/dist/bootstrap.js": "f4f8cc019ed457da42c656ef3abecf8ef8f98476ef6164c1061a3b5b145045d5",
+      "tools/node-compat/dist/web.js": "b4033bd31ee46302d391831b5c164dcc1a9b8c18bf043d6c911ffbb07972c959",
+      "tools/node-compat/dist/fs-handles-smoke.js": "0b1fda8bf13ce2bb07f11e6d9f29da9f12354a90141fb96a5ff54de550b2e5ae"
+    },
+    "floor": "docs/evidence/node-official-baseline-v24.24.0.json",
+    "floor_sha256": "277c348bf9aa3d12c2b2ea97727779c577700b266e14a032c16c48927a44eec2",
+    "fs_controls_order": [
+      "Node",
+      "Cavetto"
+    ],
+    "sample": 142,
+    "timeout_ms_per_process": 4000,
+    "target": "test-fs-promises-writefile.js",
+    "trials_per_bundle": 2,
+    "official_cases_unmodified": true,
+    "changes_under_test": [
+      "shared bounded UTF-8 conversion",
+      "native descriptor argument validation and close events"
+    ]
+  },
+  "results": {
+    "suites": [
+      {
+        "name": "FileHandle and vector argument smoke on the independent filesystem",
+        "status": "PASS",
+        "sha256": "947fd0eadb93d9f2937b7562bd92b5672217c57cdf511721150436d5b7769623",
+        "version": "v24.24.0",
+        "arguments": true
+      },
+      {
+        "name": "Node 24.24.0 differential UTF-8",
+        "status": "PASS",
+        "version": "v24.24.0",
+        "seed": 5211,
+        "checks": {
+          "decode": 179072,
+          "encode": 5050,
+          "encodeInto": 5000
+        }
+      },
+      {
+        "name": "Linux embedded SpiderMonkey native file descriptor and storage tests",
+        "status": "PASS",
+        "tests": [
+          "native_descriptors_streams_and_revoke",
+          "three_space_storage_isolation_traversal_and_tiered_uninstall"
+        ],
+        "execution": "rustc --test on node_fs.rs using existing node-compat debug dependencies and candidate dist outputs",
+        "sha256": "d1bc8dfa8b703644e612b3d625d6b1543b3d12224c27ddf388977d3f6755bdd1"
+      },
+      {
+        "name": "Official immutable paired floor, run 1",
+        "status": "PASS"
+      },
+      {
+        "name": "Official immutable paired floor, run 2",
+        "status": "PASS"
+      },
+      {
+        "name": "official-remaining",
+        "status": "UNVERIFIED",
+        "detail": "See core_counts in each run for failed, unsupported and skipped cases. Only paired PASS results count."
+      },
+      {
+        "name": "Production build, Windows, macOS, Android, iOS, Web Preview and production Web runtime",
+        "status": "UNVERIFIED"
+      }
+    ],
+    "pass": 5,
+    "fail": 0,
+    "skip": 0,
+    "unverified": 2,
+    "before": [
+      {
+        "report_sha256": "a8c935e9bb735635a53ec59597aacf50460f2e22310d50754c980859dd8238af",
+        "node_counts": {
+          "PASS": 140,
+          "TIMEOUT": 2
+        },
+        "core_counts": {
+          "PASS": 30,
+          "BUNDLE_UNSUPPORTED": 27,
+          "FAIL": 67,
+          "HARNESS_UNSUPPORTED": 14,
+          "SKIP": 3,
+          "TIMEOUT": 1
+        },
+        "required": 31,
+        "confirmed": 30,
+        "reference_healthy": true,
+        "missing_controls": {},
+        "core_regressions": {
+          "test-fs-promises-writefile.js": "TIMEOUT"
+        },
+        "new_pairs": [],
+        "unresolved": 112,
+        "node_nonpass": [
+          "test-dns-default-order-ipv4.js",
+          "test-dns-default-order-verbatim.js"
+        ],
+        "target": {
+          "node": "PASS",
+          "core": "TIMEOUT"
+        },
+        "bundle": "3f5e2f1c44d3b1648ff8d7f333ff0744e90a282a1e291d1595d275529abd1ee3",
+        "by_cohort": {
+          "r6": {
+            "total": 22,
+            "node_pass": 22,
+            "core_pass": 9,
+            "paired_pass": 9
+          },
+          "r7": {
+            "total": 14,
+            "node_pass": 14,
+            "core_pass": 0,
+            "paired_pass": 0
+          },
+          "r81": {
+            "total": 12,
+            "node_pass": 12,
+            "core_pass": 1,
+            "paired_pass": 1
+          },
+          "r82": {
+            "total": 14,
+            "node_pass": 14,
+            "core_pass": 0,
+            "paired_pass": 0
+          },
+          "baseline": {
+            "total": 56,
+            "node_pass": 54,
+            "core_pass": 12,
+            "paired_pass": 12
+          },
+          "extended": {
+            "total": 16,
+            "node_pass": 16,
+            "core_pass": 7,
+            "paired_pass": 7
+          },
+          "r5": {
+            "total": 8,
+            "node_pass": 8,
+            "core_pass": 1,
+            "paired_pass": 1
+          }
+        },
+        "fs_controls": {
+          "test-fs-promises-file-handle-read.js": [
+            "PASS",
+            "FAIL"
+          ],
+          "test-fs-promises-file-handle-write.js": [
+            "PASS",
+            "FAIL"
+          ],
+          "test-fs-readdir.js": [
+            "PASS",
+            "FAIL"
+          ],
+          "test-fs-writev.js": [
+            "PASS",
+            "FAIL"
+          ]
+        }
+      },
+      {
+        "report_sha256": "26bccc756e2d03c0ac3702fadfee727fa1e6e3d729c3ddd74f23d8efb53a270f",
+        "node_counts": {
+          "PASS": 140,
+          "TIMEOUT": 2
+        },
+        "core_counts": {
+          "PASS": 30,
+          "BUNDLE_UNSUPPORTED": 27,
+          "FAIL": 67,
+          "HARNESS_UNSUPPORTED": 14,
+          "SKIP": 3,
+          "TIMEOUT": 1
+        },
+        "required": 31,
+        "confirmed": 30,
+        "reference_healthy": true,
+        "missing_controls": {},
+        "core_regressions": {
+          "test-fs-promises-writefile.js": "TIMEOUT"
+        },
+        "new_pairs": [],
+        "unresolved": 112,
+        "node_nonpass": [
+          "test-dns-default-order-ipv4.js",
+          "test-dns-default-order-verbatim.js"
+        ],
+        "target": {
+          "node": "PASS",
+          "core": "TIMEOUT"
+        },
+        "bundle": "3f5e2f1c44d3b1648ff8d7f333ff0744e90a282a1e291d1595d275529abd1ee3",
+        "cohorts_identical_to_run": 1,
+        "fs_controls": {
+          "test-fs-promises-file-handle-read.js": [
+            "PASS",
+            "FAIL"
+          ],
+          "test-fs-promises-file-handle-write.js": [
+            "PASS",
+            "FAIL"
+          ],
+          "test-fs-readdir.js": [
+            "PASS",
+            "FAIL"
+          ],
+          "test-fs-writev.js": [
+            "PASS",
+            "FAIL"
+          ]
+        }
+      }
+    ],
+    "after": [
+      {
+        "report_sha256": "c3f3ab0a813f9b64df8bda6e19939942c6cef2569ccfb0314a3c49713e4f2223",
+        "node_counts": {
+          "PASS": 140,
+          "TIMEOUT": 2
+        },
+        "core_counts": {
+          "PASS": 35,
+          "BUNDLE_UNSUPPORTED": 27,
+          "FAIL": 63,
+          "HARNESS_UNSUPPORTED": 14,
+          "SKIP": 3
+        },
+        "required": 31,
+        "confirmed": 31,
+        "reference_healthy": true,
+        "missing_controls": {},
+        "core_regressions": {},
+        "new_pairs": [
+          "test-fs-promises-file-handle-read.js",
+          "test-fs-promises-file-handle-write.js",
+          "test-fs-readdir.js",
+          "test-fs-writev.js"
+        ],
+        "unresolved": 107,
+        "node_nonpass": [
+          "test-dns-default-order-ipv4.js",
+          "test-dns-default-order-verbatim.js"
+        ],
+        "target": {
+          "node": "PASS",
+          "core": "PASS"
+        },
+        "bundle": "f4f8cc019ed457da42c656ef3abecf8ef8f98476ef6164c1061a3b5b145045d5",
+        "by_cohort": {
+          "r6": {
+            "total": 22,
+            "node_pass": 22,
+            "core_pass": 9,
+            "paired_pass": 9
+          },
+          "r7": {
+            "total": 14,
+            "node_pass": 14,
+            "core_pass": 0,
+            "paired_pass": 0
+          },
+          "r81": {
+            "total": 12,
+            "node_pass": 12,
+            "core_pass": 1,
+            "paired_pass": 1
+          },
+          "r82": {
+            "total": 14,
+            "node_pass": 14,
+            "core_pass": 0,
+            "paired_pass": 0
+          },
+          "baseline": {
+            "total": 56,
+            "node_pass": 54,
+            "core_pass": 15,
+            "paired_pass": 15
+          },
+          "extended": {
+            "total": 16,
+            "node_pass": 16,
+            "core_pass": 9,
+            "paired_pass": 9
+          },
+          "r5": {
+            "total": 8,
+            "node_pass": 8,
+            "core_pass": 1,
+            "paired_pass": 1
+          }
+        },
+        "fs_controls": {
+          "test-fs-promises-file-handle-read.js": [
+            "PASS",
+            "PASS"
+          ],
+          "test-fs-promises-file-handle-write.js": [
+            "PASS",
+            "PASS"
+          ],
+          "test-fs-readdir.js": [
+            "PASS",
+            "PASS"
+          ],
+          "test-fs-writev.js": [
+            "PASS",
+            "PASS"
+          ]
+        }
+      },
+      {
+        "report_sha256": "e31de326b6dfb5400bdba6a330db6c248c5528a8249b52c003d0756c62061045",
+        "node_counts": {
+          "PASS": 140,
+          "TIMEOUT": 2
+        },
+        "core_counts": {
+          "PASS": 35,
+          "BUNDLE_UNSUPPORTED": 27,
+          "FAIL": 63,
+          "HARNESS_UNSUPPORTED": 14,
+          "SKIP": 3
+        },
+        "required": 31,
+        "confirmed": 31,
+        "reference_healthy": true,
+        "missing_controls": {},
+        "core_regressions": {},
+        "new_pairs": [
+          "test-fs-promises-file-handle-read.js",
+          "test-fs-promises-file-handle-write.js",
+          "test-fs-readdir.js",
+          "test-fs-writev.js"
+        ],
+        "unresolved": 107,
+        "node_nonpass": [
+          "test-dns-default-order-ipv4.js",
+          "test-dns-default-order-verbatim.js"
+        ],
+        "target": {
+          "node": "PASS",
+          "core": "PASS"
+        },
+        "bundle": "f4f8cc019ed457da42c656ef3abecf8ef8f98476ef6164c1061a3b5b145045d5",
+        "cohorts_identical_to_run": 1,
+        "fs_controls": {
+          "test-fs-promises-file-handle-read.js": [
+            "PASS",
+            "PASS"
+          ],
+          "test-fs-promises-file-handle-write.js": [
+            "PASS",
+            "PASS"
+          ],
+          "test-fs-readdir.js": [
+            "PASS",
+            "PASS"
+          ],
+          "test-fs-writev.js": [
+            "PASS",
+            "PASS"
+          ]
+        }
+      }
+    ],
+    "verdict_format": "Node Cavetto per trial. Groups in order: before 1 / before 2 / after 1 / after 2.",
+    "verdict_groups": {
+      "PASS PASS / PASS PASS / PASS PASS / PASS PASS": [
+        "test-async-local-storage-bind.js",
+        "test-async-local-storage-deep-stack.js",
+        "test-async-local-storage-enter-with.js",
+        "test-async-local-storage-exit-does-not-leak.js",
+        "test-async-local-storage-isolation.js",
+        "test-async-local-storage-run-scope.js",
+        "test-async-local-storage-snapshot.js",
+        "test-crypto-randomfillsync-regression.js",
+        "test-crypto-randomuuid.js",
+        "test-crypto-webcrypto-aes-decrypt-tag-too-small.js",
+        "test-dns-promises-exists.js",
+        "test-fs-close.js",
+        "test-fs-mkdir-rmdir.js",
+        "test-fs-open-numeric-flags.js",
+        "test-fs-promises-file-handle-truncate.js",
+        "test-fs-promises-readfile-empty.js",
+        "test-fs-read-stream-fd-leak.js",
+        "test-fs-readfile-empty.js",
+        "test-fs-readv-sync.js",
+        "test-fs-rmdir-recursive-throws-not-found.js",
+        "test-fs-write-stream-close-without-callback.js",
+        "test-fs-writev-promises.js",
+        "test-http-get-raw-header-names.js",
+        "test-http-listening.js",
+        "test-http-methods.js",
+        "test-zlib-close-after-write.js",
+        "test-zlib-create-raw.js",
+        "test-zlib-destroy-pipe.js",
+        "test-zlib-negative-zero.js",
+        "test-zlib-unzip-one-byte-chunks.js"
+      ],
+      "PASS BUNDLE_UNSUPPORTED / PASS BUNDLE_UNSUPPORTED / PASS BUNDLE_UNSUPPORTED / PASS BUNDLE_UNSUPPORTED": [
+        "test-async-local-storage-contexts.js",
+        "test-async-local-storage-http-parser-leak.js",
+        "test-async-local-storage-weak-asyncwrap-leak.js",
+        "test-crypto-hash-stream-error.js",
+        "test-crypto-sign-verify.js",
+        "test-dns-cancel-reverse-lookup.js",
+        "test-dns-lookup-promises-options-deprecated.js",
+        "test-dns-lookup.js",
+        "test-dns-lookupService.js",
+        "test-dns-resolveany-ttl-overflow.js",
+        "test-dns-resolvesrv-econnrefused.js",
+        "test-fs-access.js",
+        "test-fs-mkdir-recursive-eaccess.js",
+        "test-fs-open-flags.js",
+        "test-fs-promises-mkdtempDisposable.js",
+        "test-fs-readdir-recursive.js",
+        "test-http-server-async-dispose.js",
+        "test-https-autoselectfamily.js",
+        "test-https-server-close-destroy-timeout.js",
+        "test-webcrypto-rsa-shared-key.js",
+        "test-webcrypto-sign-verify-ecdsa.js",
+        "test-webcrypto-sign-verify-eddsa.js",
+        "test-webcrypto-sign-verify-rsa.js",
+        "test-zlib-flush.js",
+        "test-zlib-reset-incomplete-output.js"
+      ],
+      "PASS FAIL / PASS FAIL / PASS FAIL / PASS FAIL": [
+        "test-async-local-storage-http-agent.js",
+        "test-crypto-async-sign-verify.js",
+        "test-crypto-cipherbase-options-fast-path.js",
+        "test-crypto-cipheriv-decipheriv.js",
+        "test-crypto-getcipherinfo.js",
+        "test-crypto-hash-stream-pipe.js",
+        "test-crypto-hkdf.js",
+        "test-crypto-hmac.js",
+        "test-crypto-key-objects-ec-jwk-private.js",
+        "test-crypto-key-objects.js",
+        "test-crypto-keygen-async-encrypted-private-key-der.js",
+        "test-crypto-keygen-async-encrypted-private-key.js",
+        "test-crypto-keygen-async-rsa.js",
+        "test-crypto-keygen-eddsa.js",
+        "test-crypto-keygen-non-standard-public-exponent.js",
+        "test-crypto-keygen-rsa-pss.js",
+        "test-crypto-keygen-sync.js",
+        "test-crypto-oaep-zero-length.js",
+        "test-crypto-padding.js",
+        "test-crypto-pbkdf2.js",
+        "test-crypto-randomfill-properties.js",
+        "test-crypto-rsa-dsa.js",
+        "test-crypto-rsa-oaep-mgf1.js",
+        "test-crypto-rsa-pkcs1-public-key.js",
+        "test-crypto-rsa-pss-default-salt-length.js",
+        "test-fs-fsync.js",
+        "test-fs-open.js",
+        "test-fs-promises-file-handle-close.js",
+        "test-fs-read-stream-pos.js",
+        "test-fs-watch-encoding.js",
+        "test-fs-watch.js",
+        "test-http-1.0-keep-alive.js",
+        "test-http-bind-twice.js",
+        "test-http-client-abort-no-agent.js",
+        "test-http-client-headers-array.js",
+        "test-http-client-timeout.js",
+        "test-http-outgoing-finish.js",
+        "test-http-outgoing-message-inheritance.js",
+        "test-http-response-cork.js",
+        "test-http-server-response-standalone.js",
+        "test-http-server-timeouts-validation.js",
+        "test-http-zerolengthbuffer.js",
+        "test-https-abortcontroller.js",
+        "test-https-agent-servername.js",
+        "test-https-client-reject.js",
+        "test-https-drain.js",
+        "test-https-server-headers-timeout.js",
+        "test-https-server-request-timeout.js",
+        "test-https-unix-socket-self-signed.js",
+        "test-webcrypto-aes-gcm-iv-length.js",
+        "test-webcrypto-ec-pkcs8-public-key.js",
+        "test-webcrypto-encrypt-decrypt-aes.js",
+        "test-webcrypto-encrypt-decrypt-chacha20-poly1305.js",
+        "test-webcrypto-encrypt-decrypt-rsa.js",
+        "test-webcrypto-export-import-rsa.js",
+        "test-webcrypto-key-ops-duplicates.js",
+        "test-webcrypto-rsa-exponent-length.js",
+        "test-webcrypto-rsa-modulus-length.js",
+        "test-zlib-brotli-dictionary.js",
+        "test-zlib-deflate-constructors.js",
+        "test-zlib-maxOutputLength.js",
+        "test-zlib-zero-byte.js",
+        "test-zlib-zstd.js"
+      ],
+      "PASS HARNESS_UNSUPPORTED / PASS HARNESS_UNSUPPORTED / PASS HARNESS_UNSUPPORTED / PASS HARNESS_UNSUPPORTED": [
+        "test-async-local-storage-http-multiclients.js",
+        "test-crypto-cipheriv-xts.js",
+        "test-crypto-gcm-explicit-short-tag.js",
+        "test-crypto-gcm-implicit-short-tag.js",
+        "test-crypto-hash.js",
+        "test-crypto-random.js",
+        "test-dns-setservers-type-check.js",
+        "test-fs-close-errors.js",
+        "test-fs-rename-type-check.js",
+        "test-http-hostname-typechecking.js",
+        "test-http-server-request-timeout-interrupted-headers.js",
+        "test-http-status-code.js",
+        "test-https-argument-of-creating.js",
+        "test-https-localaddress.js"
+      ],
+      "PASS SKIP / PASS SKIP / PASS SKIP / PASS SKIP": [
+        "test-crypto-padding-aes256.js",
+        "test-crypto-publicDecrypt-fails-first-time.js",
+        "test-crypto-rsa-pss-parameters.js"
+      ],
+      "TIMEOUT BUNDLE_UNSUPPORTED / TIMEOUT BUNDLE_UNSUPPORTED / TIMEOUT BUNDLE_UNSUPPORTED / TIMEOUT BUNDLE_UNSUPPORTED": [
+        "test-dns-default-order-ipv4.js",
+        "test-dns-default-order-verbatim.js"
+      ],
+      "PASS FAIL / PASS FAIL / PASS PASS / PASS PASS": [
+        "test-fs-promises-file-handle-read.js",
+        "test-fs-promises-file-handle-write.js",
+        "test-fs-readdir.js",
+        "test-fs-writev.js"
+      ],
+      "PASS TIMEOUT / PASS TIMEOUT / PASS PASS / PASS PASS": [
+        "test-fs-promises-writefile.js"
+      ]
+    }
+  },
+  "independent_reference": {
+    "kind": "official Node.js v24.24.0",
+    "verdict": "HEALTHY",
+    "details": {
+      "source_commit": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+      "scope": "Reference health follows the baseline 80% criterion and all previously paired controls. Non-passing independent controls remain visible in each run."
+    }
+  },
+  "performance": {
+    "scope": "Observed interval between successive harness output lines. Includes reference process, bundling, target process and scheduling. The verdict comes only from the unmodified per-process timeout.",
+    "runs": [
+      {
+        "run": 1,
+        "kind": "prior",
+        "case": "test-fs-promises-writefile.js",
+        "arrival_ms": 51475,
+        "interval_ms": 4416,
+        "load1": 3.71630859375
+      },
+      {
+        "run": 2,
+        "kind": "prior",
+        "case": "test-fs-promises-writefile.js",
+        "arrival_ms": 47405,
+        "interval_ms": 4317,
+        "load1": 1.39794921875
+      },
+      {
+        "run": 1,
+        "kind": "candidate",
+        "case": "test-fs-promises-writefile.js",
+        "arrival_ms": 44904,
+        "interval_ms": 917,
+        "load1": 4.3408203125
+      },
+      {
+        "run": 2,
+        "kind": "candidate",
+        "case": "test-fs-promises-writefile.js",
+        "arrival_ms": 47402,
+        "interval_ms": 910,
+        "load1": 1.794921875
+      }
+    ],
+    "median": {
+      "prior_interval_ms": 4366.5,
+      "candidate_interval_ms": 913.5
+    }
+  },
+  "peak_resources": {
+    "measured": false
+  },
+  "copy_accounting": {
+    "measured": false,
+    "copied_reads": null,
+    "copied_bytes": null
+  },
+  "authorization_revocation": {
+    "test": "native_descriptors_streams_and_revoke",
+    "status": "PASS"
+  },
+  "gc_and_close": {
+    "after_gc": {
+      "measured": false
+    },
+    "after_close": {
+      "measured": false
+    }
+  },
+  "ci": {
+    "run": null,
+    "url": null,
+    "jobs": [],
+    "artifacts": []
+  }
+}

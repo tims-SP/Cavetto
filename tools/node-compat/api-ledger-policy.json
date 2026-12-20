@@ -300,7 +300,8 @@
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/encoding-smoke.cjs",
-        "tools/node-compat/verify-encoding.cjs"
+        "tools/node-compat/verify-encoding.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json"
       ],
       "tested_surfaces": [
         "Linux 对照 Node 24.24.0 验证 UTF-8 的 Buffer.from、byteLength、toString 字节范围和 TextEncoder.encodeInto",
@@ -542,7 +543,8 @@
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
         "tools/node-compat/fs-handles-smoke.cjs",
-        "tools/node-compat/fs-arguments-smoke.cjs"
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
@@ -571,7 +573,8 @@
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
-        "tools/node-compat/fs-arguments-smoke.cjs"
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json"
       ],
       "tested_surfaces": [
         "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝"
