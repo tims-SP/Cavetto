@@ -1,5 +1,7 @@
 """Verify that the physical overlay checks reject false close receipts."""
 import copy
+import importlib
+from unittest.mock import patch
 import hashlib
 import io
 import json
@@ -112,3 +114,14 @@ class AnchorTest(unittest.TestCase):
                     ]
         self.assertEqual(set(routes), {"linux", "web"})
         self.assertEqual(routes["linux"], routes["web"])
+
+class OverlayObservationTest(unittest.TestCase):
+    def test_wait_absent_requires_a_matching_painted_revision(self):
+        suite = importlib.import_module("tools.e2e.run-uikit-cli-suite")
+        done = {"boundsConsistent": True, "sceneRevision": 9, "renderedSceneRevision": 9,
+                "totalMatches": 0, "matches": []}
+        replies = [dict(done, boundsConsistent=False), dict(done, renderedSceneRevision=8),
+                   dict(done, totalMatches=1), done]
+        with patch.object(suite, "run_cli", side_effect=[{"data": d} for d in replies]) as calls:
+            suite.wait_absent("cli", "ready", "dialog")
+        self.assertEqual(calls.call_count, len(replies))

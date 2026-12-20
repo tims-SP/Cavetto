@@ -163,6 +163,22 @@ class TestWebTrialEvidence(unittest.TestCase):
                     self.harness.bridge_ready(process, stream, timeout=.1)
                 self.assertNotIn("private-fixture", str(error.exception))
 
+    def test_startup_diagnostics_distinguish_missing_layout_without_rpc_payloads(self):
+        state = {"hostErrors": ["private"], "frameSeq": 5, "telemetryCount": 4,
+                 "browserReports": {"workerBooted": True, "firstContentFrame": {"revision": 3},
+                                    "engine": "private", "pageBootId": "private", "sharedArrayBuffer": "private"}}
+        query = {"boundsConsistent": False, "matches": [{"name": "private"}]}
+        summary = self.harness.startup_summary(state, query)
+        self.assertEqual(summary["hostErrorCount"], 1)
+        self.assertTrue(summary["workerBooted"])
+        self.assertEqual(summary["firstContentRevision"], 3)
+        self.assertEqual(summary["matches"], 1)
+        self.assertFalse(summary["positiveBounds"])
+        self.assertNotIn("private", json.dumps(summary))
+        query["matches"][0]["bounds"] = {"width": 5, "height": 2}
+        self.assertTrue(self.harness.startup_summary(state, query)["positiveBounds"])
+        self.assertFalse(self.harness.startup_summary({}, {})["positiveBounds"])
+
     def test_missing_prerequisite_is_persisted_but_does_not_pass(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "9"}):
             folder = Path(td)

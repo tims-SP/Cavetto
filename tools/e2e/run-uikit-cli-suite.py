@@ -141,7 +141,9 @@ def wait_absent(
     deadline = time.time() + timeout
     while time.time() < deadline:
         q = run_cli(cli_bin, ready_file, "query", "--id", node_id)
-        if not q.get("data", {}).get("matches"):
+        data = q["data"]
+        if (data["boundsConsistent"] and data["sceneRevision"] == data["renderedSceneRevision"]
+                and data["totalMatches"] == 0 and not data["matches"]):
             return
         time.sleep(0.08)
     raise AssertionError(f"Expected node id='{node_id}' to unmount within {timeout}s")

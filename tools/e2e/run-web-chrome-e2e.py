@@ -189,6 +189,33 @@ def suite_path(directory: Path, browser: str, framework: str) -> Path:
     return directory / f"web{tag}-wasm32-{framework}-full.json"
 
 
+def startup_summary(state: dict, query: dict) -> dict:
+    """Only record readiness signals. Exclude URLs, raw errors, RPC data and application text."""
+    reports = state.get("browserReports") or {}
+    matches = query.get("matches") or []
+    bounds = (matches[0].get("bounds") or {}) if matches else {}
+
+    def count(value):
+        return value if type(value) is int and value >= 0 else 0
+
+    def flag(key):
+        value = reports.get(key)
+        return value if type(value) is bool else None
+
+    return {
+        "workerBooted": reports.get("workerBooted") is True,
+        "firstContentRevision": count((reports.get("firstContentFrame") or {}).get("revision")),
+        "frameSeq": count(state.get("frameSeq")),
+        "telemetryCount": count(state.get("telemetryCount")),
+        "hostErrorCount": len(state.get("hostErrors") or []),
+        "matches": len(matches),
+        "boundsConsistent": query.get("boundsConsistent") is True,
+        "positiveBounds": bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0,
+        "crossOriginIsolated": flag("crossOriginIsolated"),
+        "sharedArrayBuffer": flag("sharedArrayBuffer"),
+    }
+
+
 def record_unavailable(directory: Path, browser: str, framework: str, reports: dict, *, alive: bool) -> dict:
     # A timeout, missing telemetry or a crashed browser is not a capability probe.
     if not alive:
@@ -288,56 +315,39 @@ def verify_single_target(
                 else ("save-btn" if framework == "redux" else "save-settings-btn")
             )
             ready_frame = False
+            st_state, query = {}, {}
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline and chrome_proc.poll() is None and bridge_proc.poll() is None:
                 try:
-                    q = run_cli(cli_bin, rpc_endpoint, token, None, "query", "--id", target_probe_id)
-                    matches = q.get("data", {}).get("matches", [])
                     st_state = http_json(f"{web_url}bridge/state")
-                    startup = st_state.get("browserReports") or {}
-                    if st_state.get("hostErrors") and not startup.get("workerBooted"):
+                    query = {}
+                    q = run_cli(cli_bin, rpc_endpoint, token, None, "query", "--id", target_probe_id)
+                    query = q.get("data") or {}
+                    signals = startup_summary(st_state, query)
+                    if signals["hostErrorCount"] and not signals["workerBooted"]:
                         break
-                    if (
-                        matches
-                        and startup.get("workerBooted")
-                        and startup.get("firstContentFrame", {}).get("revision", 0) > 0
-                        and matches[0].get("bounds")
-                        and matches[0]["bounds"].get("width", 0) > 0
-                        and matches[0]["bounds"].get("height", 0) > 0
-                        and st_state.get("frameSeq", 0) >= 1
-                    ):
+                    if (signals["workerBooted"] and signals["firstContentRevision"] > 0
+                            and signals["positiveBounds"] and signals["frameSeq"] >= 1):
                         ready_frame = True
                         break
                 except (OSError, subprocess.SubprocessError):
                     pass
                 time.sleep(0.15)
-            if not ready_frame and allow_unsupported:
-                diag = http_json(f"{web_url}bridge/state")
-                reports = diag.get("browserReports") or {}
+            if not ready_frame:
+                alive = chrome_proc.poll() is None
+                summary = startup_summary(st_state, query)
+                summary.update(browser=browser, proc_alive=alive, bridge_alive=bridge_proc.poll() is None)
                 shot = suite_dir / f"debug-{browser}-{framework}.png"
                 try:
-                    subprocess.run(["import", "-window", "root", str(shot)], env=env, check=False)
-                except Exception:
+                    subprocess.run(["import", "-window", "root", str(shot)], env=env, check=True, timeout=15)
+                    summary["screenshot"] = shot.name
+                except (OSError, subprocess.SubprocessError):
                     pass
-                print(
-                    "WEB_CHROME_E2E_DIAG:"
-                    + json.dumps(
-                        {
-                            "browser": browser,
-                            "proc_alive": chrome_proc.poll() is None if chrome_proc else False,
-                            "frameSeq": diag.get("frameSeq"),
-                            "telemetryCount": diag.get("telemetryCount"),
-                            "engine": diag.get("engine"),
-                            "crossOriginIsolated": (diag.get("browserReports") or {}).get("crossOriginIsolated"),
-                            "sharedArrayBuffer": (diag.get("browserReports") or {}).get("sharedArrayBuffer"),
-                            "screenshot": str(shot),
-                        },
-                        ensure_ascii=False,
-                    ),
-                    flush=True,
-                )
-                return record_unavailable(suite_dir, browser, framework, reports, alive=chrome_proc.poll() is None)
-            assert ready_frame, f"Timed out waiting for {browser} Rune render + SpiderMonkey Worker bounds for {framework}"
+                print("WEB_CHROME_E2E_DIAG:" + json.dumps(summary), flush=True)
+                if allow_unsupported:
+                    return record_unavailable(suite_dir, browser, framework,
+                                              st_state.get("browserReports") or {}, alive=alive)
+                raise AssertionError(f"Missing {browser} Rune frame or SpiderMonkey Worker bounds for {framework}")
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
