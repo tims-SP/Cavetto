@@ -28,7 +28,9 @@ use crate::value::{
 };
 use cavetto_platform_core::{EnvironmentService, LocaleConfigSnapshot, WindowDisplaySnapshot};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+
+mod history;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutSnapshot {
@@ -558,6 +560,7 @@ pub struct MotionDomain {
     pub resolved_channels: BTreeMap<(String, MotionPropertyChannel), ResolvedChannelView>,
     pub capability_reports: BTreeMap<String, CapabilityStatus>,
     pub diagnostics: Vec<MotionDiagnostic>,
+    finished_sessions: VecDeque<String>,
     trace: BoundedTraceBuffer,
     next_order: u64,
 }
@@ -587,6 +590,7 @@ impl MotionDomain {
             resolved_channels: BTreeMap::new(),
             capability_reports: BTreeMap::new(),
             diagnostics: Vec::new(),
+            finished_sessions: VecDeque::new(),
             trace: BoundedTraceBuffer::new(4096),
             next_order: 1,
         }
@@ -706,7 +710,7 @@ impl MotionDomain {
         self.retain_motion(|id| id.starts_with("@surface/"));
         self.groups.clear();
         self.state_machines.clear();
-        self.sessions.clear();
+        self.clear_sessions();
     }
 
     fn retain_motion(&mut self, keep: impl Fn(&str) -> bool) {
@@ -733,7 +737,7 @@ impl MotionDomain {
         self.tracks.clear();
         self.groups.clear();
         self.state_machines.clear();
-        self.sessions.clear();
+        self.clear_sessions();
         self.resolved_channels.clear();
         self.capability_reports.clear();
         self.diagnostics.retain(|d| d.code != "MOTION_SEQUENCE_GAP");
@@ -783,17 +787,17 @@ impl MotionDomain {
             }
         }
 
+        let mut finished = Vec::new();
         for sess in self.sessions.values_mut() {
             let matches_eviction = element_id.is_none_or(|id| {
                 sess.target_element_id == id || (sess.source_element_id == id
                     && (is_virtualized_reason || sess.proxy.as_ref().is_some_and(|p| p.kind == ProxyKind::LiveProxy)))
             });
-            if matches_eviction
-                && !matches!(sess.status, SessionStatus::Completed | SessionStatus::Cancelled | SessionStatus::Evicted)
-            {
+            if matches_eviction && !sess.status.is_terminal() {
                 sess.status = SessionStatus::Evicted;
                 sess.eviction_reason = Some(reason.to_string());
                 sess.updated_at_us = now_us;
+                finished.push(sess.session_id.clone());
                 self.trace.push(MotionTraceEvent {
                     seq: 0,
                     timestamp_us: now_us,
@@ -810,6 +814,9 @@ impl MotionDomain {
                     message: Some(format!("session '{}' evicted: {reason}", sess.session_id)),
                 });
             }
+        }
+        for id in finished {
+            self.finish_session(id);
         }
     }
 
@@ -1144,46 +1151,36 @@ impl MotionDomain {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return false;
         };
-        if matches!(
-            session.status,
-            SessionStatus::Completed | SessionStatus::Cancelled | SessionStatus::Evicted
-        ) {
+        if session.status.is_terminal() {
             return false;
         }
         session.status = SessionStatus::Evicted;
         session.updated_at_us = self.clock.now_us;
         session.eviction_reason = Some(reason.to_owned());
-        session.proxy = None;
         let capability = CapabilityStatus::Unsupported {
             reason: reason.to_owned(),
         };
         self.capability_reports
             .insert(session.shared_id.clone(), capability.clone());
         let message = format!("Shared session '{session_id}' evicted: {reason}");
-        self.diagnostics.push(make_diagnostic(
-            "MOTION_PROXY_UNSUPPORTED",
-            DiagnosticSeverity::Warning,
-            session.source_element_id.clone(),
-            None,
-            Vec::new(),
-            message.clone(),
-            self.clock.now_us,
-        ));
+        let source = session.source_element_id.clone();
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: self.clock.now_us,
             frame_index: self.clock.frame_index,
             kind: TraceEventKind::SessionEvicted,
             track_id: None,
-            element_id: Some(session.source_element_id.clone()),
+            element_id: Some(source.clone()),
             channel: None,
             state: None,
             value: None,
             velocity: vec![],
             interruption_policy: None,
             capability: Some(capability),
-            message: Some(message),
+            message: Some(message.clone()),
         });
+        self.proxy_diagnostic(source, message);
+        self.finish_session(session_id.to_owned());
         true
     }
 
@@ -1276,15 +1273,10 @@ impl MotionDomain {
         };
 
         if is_unsupported {
-            self.diagnostics.push(make_diagnostic(
-                "MOTION_PROXY_UNSUPPORTED",
-                DiagnosticSeverity::Warning,
+            self.proxy_diagnostic(
                 source_element_id.clone(),
-                None,
-                Vec::new(),
                 format!("SharedElement '{shared_id}' requested unsupported {proxy_kind:?}"),
-                now_us,
-            ));
+            );
         }
 
         let session = TransitionSession {
@@ -1313,7 +1305,8 @@ impl MotionDomain {
             eviction_reason: None,
         };
 
-        self.sessions.insert(session_id.clone(), session.clone());
+        let view = session_to_view(&session);
+        self.replace_session(session);
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: now_us,
@@ -1330,8 +1323,8 @@ impl MotionDomain {
             message: Some(format!("session '{session_id}' ({shared_id})")),
         });
 
-        let view = session_to_view(&session);
         if let CapabilityStatus::Unsupported { reason } = cap {
+            self.finish_session(session_id);
             return Err(match proxy_kind {
                 ProxyKind::SnapshotProxy => MotionError::SnapshotProxyUnsupported,
                 _ => MotionError::UnsupportedCapability { reason },
@@ -1552,11 +1545,8 @@ impl MotionDomain {
         }
 
         // Step SharedElement Lookahead FLIP sessions
-        let sess_ids: Vec<String> = self.sessions.keys().cloned().collect();
-        for sid in sess_ids {
-            let Some(sess) = self.sessions.get_mut(&sid) else {
-                continue;
-            };
+        let mut finished = Vec::new();
+        for sess in self.sessions.values_mut() {
             if sess.status == SessionStatus::PendingCapture {
                 if sess.capture_attempted {
                     // One layout opportunity. An absent participant must not keep
@@ -1564,7 +1554,7 @@ impl MotionDomain {
                     sess.status = SessionStatus::Evicted;
                     sess.eviction_reason = Some("missing participant layout".into());
                     sess.updated_at_us = now_us;
-                    sess.proxy = None;
+                    finished.push(sess.session_id.clone());
                     self.trace.push(MotionTraceEvent {
                         seq: 0,
                         timestamp_us: now_us,
@@ -1621,6 +1611,7 @@ impl MotionDomain {
             sess.updated_at_us = now_us;
             if settled {
                 sess.status = SessionStatus::Completed;
+                finished.push(sess.session_id.clone());
                 self.trace.push(MotionTraceEvent {
                     seq: 0,
                     timestamp_us: now_us,
@@ -1637,6 +1628,9 @@ impl MotionDomain {
                     message: Some(format!("shared session '{}' completed", sess.shared_id)),
                 });
             }
+        }
+        for id in finished {
+            self.finish_session(id);
         }
 
         // Step scroll physics
@@ -1830,7 +1824,7 @@ impl MotionDomain {
         self.groups.clear();
         self.state_machines.clear();
         self.layout_snapshots.clear();
-        self.sessions.clear();
+        self.clear_sessions();
         self.scroll_coordinator.scrolls.clear();
         self.pointer_arbitrator = PointerArbitrator::default();
         self.resolved_channels.clear();

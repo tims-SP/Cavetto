@@ -49,6 +49,8 @@
 
 自动过渡按提交批次结束时的实际挂载关系配对。同一批内移动节点保留身份。源节点已卸载时，仅挂载相同 `sharedId` 的新节点不会触发过渡。缓存的 JSX 再次挂载时重新登记其声明，显式卸载或切换代次后旧声明失效。设置 `autoTransition={false}` 的端点只供显式发起的过渡使用。
 
+检查器保留最近结束的 200 个共享会话和最近 200 条代理拒绝诊断，对应 `motion.trace` 默认读取窗口。按会话结束的处理顺序回收，同帧使用稳定的处理顺序。活动、等待捕获和正在收敛的过渡不占用历史额度。会话结束即释放两端布局快照。已完成过渡保留最后的边界数据供检查，已逐出过渡移除代理。清理过期的共享能力记录时保留仍有其他会话或属性轨道使用的键。原有追踪缓冲区独立记录事件与溢出数。
+
 - [MotionDomain](../../crates/cavetto-motion/src/domain.rs::MotionDomain) 负责时间、弹簧、边界与中断。Rune 在完成绘制后记录真实布局。[实时代理](../../crates/cavetto-rune-host-renderer/src/shared_proxy.rs) 用当前源子树重新布局绘制，源内容变化随帧可见。副本不接收指针、焦点或键盘事件，原 Scene 保留输入所有权。根场景和代次变化会清除旧代理。
 - 代理不能复制其他挂载应用的内容。编辑器、滚动或虚拟列表、浮层、自定义绘制与原生表面不支持复制。同帧一个节点最多参与一次源内容复制。过渡中出现不受支持的内容、失去共享声明或端点冲突时，[拒绝该会话](../../crates/cavetto-motion/src/domain.rs::MotionDomain::reject_proxy)，留下 `MOTION_PROXY_UNSUPPORTED` 诊断和 `SessionEvicted` 轨迹。已有独立属性动画继续运行。未获布局的会话沿用一次捕获机会，超时或卸载后不会因迟到的帧恢复。
 - `render stats` 中的 `render_path.drawn_live_proxies` 只计上一帧实际可见的代理层。时钟返回的 `presentation.proxies` 用于检查求解结果，验收还要比对绘制、像素和点击归属。CPU 与 GPU 仍遵循 [Rune 的渲染路径约束](rune-backend.md)。资源代理、快照代理和独占输入交接尚未支持。

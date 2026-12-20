@@ -38,6 +38,179 @@ fn sample(domain: &MotionDomain) -> (f32, f32) {
     )
 }
 
+#[test]
+fn recycling_many_heroes_releases_geometry_but_preserves_live_and_pending_sessions() {
+    let mut domain = MotionDomain::default();
+    domain.update_layout_snapshot(rect("thumb", 40.));
+    domain.update_layout_snapshot(rect("detail", 320.));
+    transition(&mut domain, "thumb", "detail");
+    domain
+        .start_shared_transition(
+            "waiting",
+            "arrival",
+            "from",
+            "to",
+            ProxyKind::LiveProxy,
+            SpringPreset::Smooth,
+        )
+        .unwrap();
+    // Keep the clock fixed. FIFO expiry must not depend on distinct timestamps
+    // or the lexicographic order of unpadded IDs.
+    for n in 0..1024 {
+        let source = format!("source-{n}");
+        let target = format!("target-{n}");
+        domain.update_layout_snapshot(rect(&source, 80.));
+        domain.update_layout_snapshot(rect(&target, 200.));
+        domain
+            .start_shared_transition(
+                format!("page-{n}"),
+                format!("cover-{n}"),
+                &source,
+                &target,
+                ProxyKind::LiveProxy,
+                SpringPreset::Smooth,
+            )
+            .unwrap();
+        domain.evict_virtualized_element(&target, "SharedElement unmounted");
+        domain.evict_virtualized_element(&source, "SharedElement unmounted");
+    }
+    assert_eq!(domain.sessions.len(), 202);
+    assert_eq!(domain.layout_snapshots.len(), 2);
+    assert_eq!(domain.capability_reports.len(), 202);
+    assert!(!domain.capability_reports.contains_key("cover-823"));
+    assert!(!domain.reject_proxy("page-823", "late result"));
+    for n in 824..1024 {
+        let session = &domain.sessions[&format!("page-{n}")];
+        assert_eq!(session.status, SessionStatus::Evicted);
+        assert!(session.source_snapshot.is_none());
+        assert!(session.target_snapshot.is_none());
+        assert!(session.proxy.is_none());
+    }
+    assert_eq!(domain.sessions["navigation"].status, SessionStatus::Active);
+    assert_eq!(
+        domain.sessions["waiting"].status,
+        SessionStatus::PendingCapture
+    );
+    assert_eq!(domain.presentation_snapshot().proxies.len(), 1);
+    domain.update_layout_snapshot(rect("from", 12.));
+    domain.update_layout_snapshot(rect("to", 24.));
+    assert_eq!(domain.presentation_snapshot().proxies.len(), 2);
+    assert_eq!(domain.trace_stats().dropped_events, 0);
+    assert_eq!(domain.trace_events(None).len(), 2050);
+}
+
+#[test]
+fn rejected_sessions_reuse_slots_without_hiding_current_refusal_or_track_capabilities() {
+    let mut domain = MotionDomain::default();
+    domain
+        .submit_track(spatial_track(DriverKind::ExternalValue))
+        .unwrap();
+    let snapshot = |domain: &mut MotionDomain, id: &str, key: &str| {
+        let result = domain.start_shared_transition(
+            id,
+            key,
+            "thumb",
+            "detail",
+            ProxyKind::SnapshotProxy,
+            SpringPreset::Smooth,
+        );
+        assert_eq!(result.unwrap_err(), MotionError::SnapshotProxyUnsupported);
+    };
+    for n in 0..512 {
+        snapshot(&mut domain, "navigation", &format!("photo-{n}"));
+    }
+    assert_eq!(domain.sessions.len(), 1);
+    assert_eq!(domain.capability_reports.len(), 3);
+    assert_eq!(domain.diagnostics.len(), 200);
+    assert!(domain
+        .diagnostics
+        .last()
+        .unwrap()
+        .message
+        .contains("photo-511"));
+    domain.update_layout_snapshot(rect("thumb", 40.));
+    domain.update_layout_snapshot(rect("detail", 250.));
+    transition(&mut domain, "thumb", "detail");
+    snapshot(&mut domain, "same-track-id", "x");
+    snapshot(&mut domain, "same-channel-id", "card.Left");
+    for n in 0..200 {
+        snapshot(&mut domain, &format!("m-{n}"), &format!("s-{n}"));
+    }
+    assert_eq!(domain.sessions["navigation"].status, SessionStatus::Active);
+    assert!(domain.tracks["x"].state.is_active());
+    for key in ["x", "card.Left"] {
+        assert_eq!(
+            domain.capability_reports[key],
+            domain.tracks["x"].capability
+        );
+    }
+    assert!(domain.reject_proxy("navigation", "editor cannot be copied"));
+    assert!(!domain.reject_proxy("navigation", "late rejection"));
+    assert_eq!(domain.sessions.len(), 200);
+    assert_eq!(domain.diagnostics.len(), 200);
+    assert_eq!(
+        domain.sessions["navigation"].eviction_reason.as_deref(),
+        Some("editor cannot be copied")
+    );
+    assert!(domain
+        .diagnostics
+        .last()
+        .unwrap()
+        .message
+        .contains("editor cannot be copied"));
+    assert!(domain.presentation_snapshot().proxies.is_empty());
+}
+
+#[test]
+fn completion_and_capture_timeout_have_the_same_bound_and_reset_discards_old_order() {
+    let mut domain = MotionDomain::default();
+    for n in 0..240 {
+        domain
+            .start_shared_transition(
+                format!("capture-{n}"),
+                format!("absent-{n}"),
+                "missing",
+                "target",
+                ProxyKind::LiveProxy,
+                SpringPreset::Smooth,
+            )
+            .unwrap();
+    }
+    domain.step_frame(None);
+    assert_eq!(domain.sessions.len(), 240);
+    domain.step_frame(None);
+    assert_eq!(domain.sessions.len(), 200);
+    assert!(domain
+        .sessions
+        .values()
+        .all(|s| s.status == SessionStatus::Evicted));
+    domain.reset_all();
+    domain.update_layout_snapshot(rect("thumb", 24.));
+    domain.update_layout_snapshot(rect("detail", 84.));
+    for n in 0..240 {
+        domain
+            .start_shared_transition(
+                format!("capture-{n}"),
+                format!("photo-{n}"),
+                "thumb",
+                "detail",
+                ProxyKind::LiveProxy,
+                SpringPreset::Smooth,
+            )
+            .unwrap();
+    }
+    domain.step_frame(Some(3000.));
+    assert_eq!(domain.sessions.len(), 200);
+    assert_eq!(domain.capability_reports.len(), 200);
+    let view = domain.snapshot();
+    assert!(view.sessions.iter().all(|s| s.status == "completed"
+        && s.proxy_kind.as_deref() == Some("live_proxy")
+        && s.proxy_bounds.unwrap().width == 84.));
+    domain.retire_root();
+    assert!(domain.sessions.is_empty());
+    assert!(domain.capability_reports.is_empty());
+}
+
 fn spatial_track(driver: DriverKind) -> MotionTrackDescriptor {
     MotionTrackDescriptor {
         track_id: "x".into(),
