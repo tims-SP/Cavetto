@@ -62,6 +62,26 @@ SDK 工程使用当前构建清单的源映射。查询源码可直接使用 `so
 
 动态弹窗和列表可能在同一份源码中卸载并重新创建控件。首次查询已加载映射的 Scene 时，运行时按需读取应用当前的组件归属。后续查询仅复用同一份不可变 Scene 的结果。空的组件列表会替换旧内容。手动通过 `debug.sourcemap.load` 提供 `ownership` 时，以该表为准，直到重新加载映射或应用。切换过程中若视图尚未追上应用状态，或读取时应用又改变了界面，查询返回 `STALE_SCENE`，可等待目标绘制完成后重试。若暂停的目标尚未缓存当前组件表，先恢复执行再查。
 
+#### 基准图与开发文件的目录边界
+
+宿主在创建运行时时固定开发文件目录，默认使用当时的工作目录。需要缩小范围时，在**宿主进程**启动前把 `CAVETTO_DEV_GOLDEN_DIR` 设为已存在的绝对目录。禁止使用文件系统根目录。配置无效会拒绝文件操作，内存参数仍可用。Web Preview 解析路径的进程是开发机上的 Bridge。它无权通过这些参数访问浏览器用户的任意本地文件。
+
+`golden.compare`、`golden.diff`、`golden.update`、按路径读取的 `capture.annotated` 和 `bundlePath` 需要 Controller 权限。只接受目录内相对路径或位于目录内的绝对路径。清单中的 `png_file` 则必须相对于清单目录。拒绝上级路径、符号链接、重解析点、硬链接和非常规文件。根目录在运行中被换名时，已打开的目录句柄不会切换到替换目录。文件上限分别为 JSON 清单 1 MiB、PNG 68 MiB、JS 或 MJS 构建包 16 MiB。像素上限为 16,777,216。相同输入只能指定路径或 Base64 中的一种，后者还受整个请求大小限制。
+
+下例在开发宿主从仓库根目录启动且已授权的情况下对两份现有 PNG 做像素比较。可把 `--actual` 指向新生成的文件。两项相同时只验证文件读取和比较链路。
+
+```sh
+cavetto-dev golden diff \
+  --expected tests/visual/settings/golden/linux/button-card.png \
+  --actual tests/visual/settings/golden/linux/button-card.png
+```
+
+`golden compare --manifest <清单.json> --entry <名称>` 未传 `--actual` 时请求宿主绘制。原生 `offscreen_scene` 使用 Rune CPU 离屏渲染，Web `canvas_readback` 读取浏览器实际画布。两者都不能证明原生窗口已呈现。清单 `width`、`height` 指实际像素，`scale_factor` 用于反推逻辑尺寸。平台、尺寸、比例和清单指定的渲染器必须匹配。旧版 `linux-wgpu-headless` 基准仍须独立复核。传入的 PNG 一律标为 `provided_png`，其平台与渲染器来自调用者声明或当前会话默认值，不能证明文件生成环境。对比和更新回执的 `profileSource` 分别用 `caller`、`session_defaults`、`capture` 标明调用者提供、会话推定或宿主捕获。
+
+更新前先核对差异，并显式运行 `golden update --manifest <清单.json> --entry <名称>`。已有 PNG 先归档到 Evidence Store，替换时再核对旧字节。新条目拒绝覆盖同名文件。单个文件原子发布，先创建 PNG 再更新清单。收到 `GOLDEN_PARTIAL_UPDATE` 时先检查两份文件，清单可能尚未引用新增 PNG。不要直接重试或自动批准基准。该目录需由可信开发者控制，外部编辑器应避免与更新同时写入。
+
+目录句柄实现覆盖 Unix 和 Windows。当前 Linux 已验证本地文件操作，Windows 仅执行交叉编译检查，macOS、iOS 与 Android 的实机路径行为待验证。缺少安全文件实现时返回 `UNSUPPORTED_CAPABILITY`。详见[运行时输入校验](../../crates/cavetto-runtime/src/fixtures.rs)与[基准图操作](../../crates/cavetto-runtime/src/golden.rs)。
+
 存储操作仅作用于当前宿主，独立应用通过 [package 命令](../../crates/cavetto-dev-cli/README.md#签名与安装独立应用)管理。无选项的 `storage cleanup` 会清除所有缓存。指定 `--app` 时须配合 `--scope app_caches` 或 `--scope retained_app_sandbox`，后者仅用于明确删除卸载后保留的数据。导出用 `storage export --dest DIRECTORY`，可追加 `--paths` 以逗号分隔相对路径。未知范围、额外参数和空白应用名会被拒绝。
 
 ## 2. 身份、生命周期与租约围栏（`Lease`）

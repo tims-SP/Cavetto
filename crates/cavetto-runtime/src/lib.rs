@@ -3,6 +3,8 @@ mod capture;
 pub mod coverage;
 pub mod debugger;
 pub mod diagnostics;
+mod fixtures;
+mod golden;
 mod host_input;
 pub mod inspector;
 pub mod intervention;
@@ -257,6 +259,7 @@ struct CachedObservation {
 // operations default to requiring control, including batches and async jobs.
 fn minimum_role(request: &RuntimeRequest) -> LeaseRole {
     match request.method.as_str() {
+        "capture.annotated" if !request.params["basePngPath"].is_null() => LeaseRole::Controller,
         "session.lease.acquire" => LeaseRole::requested(&request.params).unwrap_or(LeaseRole::Owner),
         "session.status" | "debug.status" | "app.status" | "session.capabilities"
         | "ui.observe" | "ui.query" | "ui.diff" | "ui.wait" | "ui.capture_frame"
@@ -348,6 +351,8 @@ pub struct CavettoRuntime {
     host: Arc<dyn HostDriver>,
     code_change: Mutex<()>,
     debug_commands: Mutex<()>,
+    golden_commands: Mutex<()>,
+    files: fixtures::Files,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
 }
@@ -439,6 +444,8 @@ impl CavettoRuntime {
             host,
             code_change: Mutex::new(()),
             debug_commands: Mutex::new(()),
+            golden_commands: Mutex::new(()),
+            files: fixtures::Files::default(),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
         })
@@ -684,8 +691,8 @@ impl CavettoRuntime {
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     s.clone()
                 };
-                let payload_bytes = extract_bundle_bytes(p)
-                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                let payload_bytes = self.files.bundle(p)
+                    .map_err(|e| fixtures::failure("ARTIFACT_INVALID", e))?;
                 let bytes_digest = payload_bytes
                     .as_deref()
                     .map(ArtifactManifest::compute_digest);
@@ -1197,251 +1204,7 @@ impl CavettoRuntime {
                     vec![],
                 ))
             }
-            "golden.compare" => {
-                let manifest_path = p.get("manifestPath").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing manifestPath".into(), false))?;
-                let entry_name = p.get("entryName").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing entryName".into(), false))?;
-                let raw_manifest = std::fs::read_to_string(manifest_path)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("read manifest '{manifest_path}': {e}"), false))?;
-                let manifest: GoldenManifest = serde_json::from_str(&raw_manifest)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("parse manifest '{manifest_path}': {e}"), false))?;
-                let entry = manifest
-                    .entries
-                    .iter()
-                    .find(|e| e.name == entry_name)
-                    .ok_or(("NOT_FOUND", format!("golden entry '{entry_name}' not found in '{manifest_path}'"), false))?;
-                let expected_profile = entry.profile.as_ref().unwrap_or(&manifest.profile);
-
-                let actual_bytes = extract_png_bytes(
-                    p,
-                    "actualPngBase64",
-                    "actualPath",
-                    || {
-                        self.host.capture_render_png(
-                            Some(expected_profile.width),
-                            Some(expected_profile.height),
-                            Some(expected_profile.scale_factor),
-                        )
-                    },
-                )
-                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-
-                let actual_img = image::load_from_memory(&actual_bytes)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("decode actual PNG: {e}"), false))?;
-                let actual_profile = if let Some(prof_val) = p.get("profile") {
-                    serde_json::from_value::<VisualProfile>(prof_val.clone())
-                        .map_err(|e| ("INVALID_ARGUMENT", format!("invalid profile: {e}"), false))?
-                } else {
-                    VisualProfile {
-                        os: std::env::consts::OS.to_string(),
-                        gpu_renderer: Some(self.host.render_capture_renderer_name()),
-                        width: actual_img.width(),
-                        height: actual_img.height(),
-                        scale_factor: p
-                            .get("scaleFactor")
-                            .or_else(|| p.get("scale_factor"))
-                            .and_then(Value::as_f64)
-                            .unwrap_or(expected_profile.scale_factor as f64)
-                            as f32,
-                    }
-                };
-                verify_visual_profile(expected_profile, &actual_profile)
-                    .map_err(|e| ("PROFILE_MISMATCH", e, false))?;
-
-                let manifest_dir = Path::new(manifest_path).parent().unwrap_or_else(|| Path::new("."));
-                let golden_path = manifest_dir.join(&entry.png_file);
-                let expected_bytes = std::fs::read(&golden_path)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("read golden PNG '{}': {e}", golden_path.display()), false))?;
-
-                let outcome = compare_png_bytes(
-                    &expected_bytes,
-                    &actual_bytes,
-                    entry.max_channel_diff,
-                    entry.max_mismatch_ratio,
-                )
-                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-
-                let s = self.session.lock().clone();
-                let persist_all = p.get("persistArtifacts").and_then(Value::as_bool).unwrap_or(false) || !outcome.matched;
-                let (actual_art, diff_art) = if persist_all {
-                    let act = self
-                        .evidence
-                        .write_artifact(
-                            "golden_actual_png",
-                            "image/png",
-                            &actual_bytes,
-                            Some(&s.session_id),
-                            Some(&s.generation_id),
-                            Some(op_id),
-                        )
-                        .ok();
-                    let diff = self
-                        .evidence
-                        .write_artifact(
-                            "golden_diff_png",
-                            "image/png",
-                            &outcome.diff_png_bytes,
-                            Some(&s.session_id),
-                            Some(&s.generation_id),
-                            Some(op_id),
-                        )
-                        .ok();
-                    (act, diff)
-                } else {
-                    (None, None)
-                };
-
-                let allow_mismatch = p.get("allowMismatch").and_then(Value::as_bool).unwrap_or(false);
-                if !outcome.matched && !allow_mismatch {
-                    return Err((
-                        "VISUAL_REGRESSION",
-                        format!(
-                            "{} | actualArtifact={:?} diffArtifact={:?}",
-                            outcome.reason.clone().unwrap_or_else(|| "visual mismatch".into()),
-                            actual_art.as_ref().map(|a| &a.relative_key),
-                            diff_art.as_ref().map(|a| &a.relative_key),
-                        ),
-                        false,
-                    ));
-                }
-
-                Ok((
-                    format!(
-                        "golden compare '{}' matched={} ratio={:.6}",
-                        entry_name, outcome.matched, outcome.mismatch_ratio
-                    ),
-                    json!({
-                        "entryName": entry_name,
-                        "goldenPath": golden_path,
-                        "profile": actual_profile,
-                        "outcome": outcome,
-                        "actualArtifact": actual_art,
-                        "diffArtifact": diff_art,
-                    }),
-                    vec![],
-                ))
-            }
-            "golden.diff" => {
-                let expected_bytes = extract_png_bytes(
-                    p,
-                    "expectedPngBase64",
-                    "expectedPath",
-                    || Err("missing expectedPath or expectedPngBase64".into()),
-                )
-                .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
-                let actual_bytes = extract_png_bytes(
-                    p,
-                    "actualPngBase64",
-                    "actualPath",
-                    || self.host.capture_render_png(None, None, None),
-                )
-                .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
-                let max_ch = p.get("maxChannelDiff").and_then(Value::as_u64).unwrap_or(0) as u8;
-                let max_ratio = p.get("maxMismatchRatio").and_then(Value::as_f64).unwrap_or(0.0);
-                let outcome = compare_png_bytes(&expected_bytes, &actual_bytes, max_ch, max_ratio)
-                    .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-                let s = self.session.lock().clone();
-                let diff_art = self
-                    .evidence
-                    .write_artifact(
-                        "golden_diff_png",
-                        "image/png",
-                        &outcome.diff_png_bytes,
-                        Some(&s.session_id),
-                        Some(&s.generation_id),
-                        Some(op_id),
-                    )
-                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
-                Ok((
-                    format!("golden diff matched={} ratio={:.6}", outcome.matched, outcome.mismatch_ratio),
-                    json!({ "outcome": outcome, "diffArtifact": diff_art }),
-                    vec![],
-                ))
-            }
-            "golden.update" => {
-                let s = {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    g.clone()
-                };
-                let manifest_path = p.get("manifestPath").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing manifestPath".into(), false))?;
-                let entry_name = p.get("entryName").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing entryName".into(), false))?;
-                let raw_manifest = std::fs::read_to_string(manifest_path)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("read manifest '{manifest_path}': {e}"), false))?;
-                let mut manifest: GoldenManifest = serde_json::from_str(&raw_manifest)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("parse manifest '{manifest_path}': {e}"), false))?;
-                let png_rel = manifest
-                    .entries
-                    .iter()
-                    .find(|e| e.name == entry_name)
-                    .map(|e| e.png_file.clone())
-                    .unwrap_or_else(|| format!("{entry_name}.png"));
-                let actual_bytes = extract_png_bytes(
-                    p,
-                    "actualPngBase64",
-                    "actualPath",
-                    || {
-                        self.host.capture_render_png(
-                            Some(manifest.profile.width),
-                            Some(manifest.profile.height),
-                            Some(manifest.profile.scale_factor),
-                        )
-                    },
-                )
-                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-                let decoded = image::load_from_memory(&actual_bytes)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("decode actual PNG: {e}"), false))?;
-                let manifest_dir = Path::new(manifest_path).parent().unwrap_or_else(|| Path::new("."));
-                std::fs::create_dir_all(manifest_dir)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("create golden dir: {e}"), false))?;
-                let target_png_path = manifest_dir.join(&png_rel);
-                std::fs::write(&target_png_path, &actual_bytes)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("write golden PNG: {e}"), false))?;
-                if !manifest.entries.iter().any(|e| e.name == entry_name) {
-                    manifest.entries.push(GoldenManifestEntry {
-                        name: entry_name.to_string(),
-                        png_file: png_rel.clone(),
-                        max_channel_diff: 0,
-                        max_mismatch_ratio: 0.0,
-                        profile: Some(VisualProfile {
-                            os: std::env::consts::OS.to_string(),
-                            gpu_renderer: Some(self.host.render_capture_renderer_name()),
-                            width: decoded.width(),
-                            height: decoded.height(),
-                            scale_factor: p
-                                .get("scaleFactor")
-                                .and_then(Value::as_f64)
-                                .unwrap_or(manifest.profile.scale_factor as f64)
-                                as f32,
-                        }),
-                    });
-                    std::fs::write(
-                        manifest_path,
-                        serde_json::to_string_pretty(&manifest).unwrap() + "\n",
-                    )
-                    .map_err(|e| ("GOLDEN_ERROR", format!("update manifest: {e}"), false))?;
-                }
-                let art = self
-                    .evidence
-                    .write_artifact(
-                        "golden_updated_png",
-                        "image/png",
-                        &actual_bytes,
-                        Some(&s.session_id),
-                        Some(&s.generation_id),
-                        Some(op_id),
-                    )
-                    .ok();
-                Ok((
-                    format!("updated golden '{}' at {}", entry_name, target_png_path.display()),
-                    json!({ "entryName": entry_name, "goldenPath": target_png_path, "artifact": art }),
-                    vec![],
-                ))
-            }
+            "golden.compare" | "golden.diff" | "golden.update" => self.golden(op_id, req),
             "host.input" => {
                 let s_snapshot = {
                     let s = self.session.lock();
@@ -3629,8 +3392,8 @@ impl CavettoRuntime {
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let payload_bytes = extract_bundle_bytes(p)
-                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                let payload_bytes = self.files.bundle(p)
+                    .map_err(|e| fixtures::failure("ARTIFACT_INVALID", e))?;
                 let manifest: ArtifactManifest = serde_json::from_value(p.get("manifest").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
                 let validated = self
@@ -4339,7 +4102,9 @@ impl CavettoRuntime {
             "capture.annotated" => {
                 let geo = capture::Geometry::parse(p)?;
                 let mut source = "provided_png";
-                let raw_png = extract_png_bytes(p, "basePngBase64", "basePngPath", || {
+                let base = self.files.png(p, "basePngPath", "basePngBase64")
+                    .map_err(|error| fixtures::failure("INVALID_ARGUMENT", error))?;
+                let raw_png = base.map_or_else(|| {
                     let target = self.host.target_descriptor();
                     source = capture::render_source(target.is_web());
                     let bytes = self.host.capture_render_png(geo.width, geo.height, geo.scale_factor);
@@ -4348,7 +4113,7 @@ impl CavettoRuntime {
                         return self.host.capture_frame_png();
                     }
                     bytes
-                })
+                }, Ok)
                 .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
                 let (width, height) = capture::dimensions(&raw_png)?;
                 let coh = self.host.coherent_observation();
@@ -5505,43 +5270,6 @@ fn crit_has_filter(c: &QueryCriteria) -> bool {
     c.id.is_some() || c.role.is_some() || c.name.is_some() || c.text.is_some() || c.test_id.is_some()
 }
 
-fn extract_bundle_bytes(p: &Value) -> Result<Option<Vec<u8>>, String> {
-    use base64::Engine as _;
-    if let Some(b64) = p
-        .get("bundleBytesBase64")
-        .or_else(|| p.get("bundleBase64"))
-        .and_then(Value::as_str)
-    {
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| format!("invalid bundleBytesBase64: {e}"))?;
-        return Ok(Some(decoded));
-    }
-    if let Some(path) = p.get("bundlePath").and_then(Value::as_str) {
-        let bytes = std::fs::read(path).map_err(|e| format!("read bundlePath '{path}': {e}"))?;
-        return Ok(Some(bytes));
-    }
-    Ok(None)
-}
-
-fn extract_png_bytes(
-    p: &Value,
-    b64_key: &str,
-    path_key: &str,
-    fallback_render: impl FnOnce() -> Result<Vec<u8>, String>,
-) -> Result<Vec<u8>, String> {
-    use base64::Engine as _;
-    if let Some(b64) = p.get(b64_key).and_then(Value::as_str) {
-        return base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| format!("invalid {b64_key}: {e}"));
-    }
-    if let Some(path) = p.get(path_key).and_then(Value::as_str) {
-        return std::fs::read(path).map_err(|e| format!("read {path_key} '{path}': {e}"));
-    }
-    fallback_render()
-}
-
 pub fn export_bundle_to_dir(
     store: &cavetto_evidence_store::SqliteEvidenceStore,
     dir: impl AsRef<Path>,
@@ -5986,7 +5714,7 @@ mod tests {
         assert!(host.ownership.lock().is_empty());
     }
 
-    fn make_runtime(supports_debug: bool) -> (TempDir, Arc<CavettoRuntime>) {
+    pub(super) fn make_runtime(supports_debug: bool) -> (TempDir, Arc<CavettoRuntime>) {
         make_runtime_with_host(Arc::new(MockHost::new(supports_debug)))
     }
 
@@ -8213,7 +7941,8 @@ mod tests {
         *host.png.lock().unwrap() = expected_png.clone();
 
         // 2. golden.compare passes on identical PNG
-        let gdir = dir.path().join("golden");
+        let selected = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let gdir = selected.path().join("golden");
         std::fs::create_dir_all(&gdir).unwrap();
         std::fs::write(gdir.join("card.png"), &expected_png).unwrap();
         let manifest_path = gdir.join("manifest.json");
@@ -8249,6 +7978,23 @@ mod tests {
         });
         assert_eq!(cmp_ok["ok"], true);
         assert_eq!(cmp_ok["data"]["outcome"]["matched"], true);
+        assert_eq!(cmp_ok["data"]["captureSource"], "offscreen_scene");
+        assert_eq!(cmp_ok["data"]["profileSource"], "capture");
+        let false_profile = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cmp-wrong-renderer".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.compare".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+                "profile": {
+                    "os": std::env::consts::OS, "width": 32, "height": 32,
+                    "gpu_renderer":"not-the-capture-renderer"
+                }
+            }),
+        });
+        assert_eq!(false_profile["error"]["code"], "PROFILE_MISMATCH");
 
         // 3. golden.compare detects VISUAL_REGRESSION and saves actual + diff artifacts
         *host.png.lock().unwrap() = broken_png.clone();
