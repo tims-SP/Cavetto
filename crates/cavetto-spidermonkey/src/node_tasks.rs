@@ -839,7 +839,7 @@ impl NodeTasks {
             Ok((DNS_CAPABILITY.into(), Some(host.to_string())))
         } else if op == "crypto.execute" {
             Ok((CRYPTO.into(), None))
-        } else if matches!(op, "histogram.import" | "histogram.export" | "histogram.stats") {
+        } else if matches!(op, "histogram.import" | "histogram.export" | "histogram.stats" | "histogram.qrde" | "histogram.ranks") {
             Ok((HISTOGRAM.into(), None))
         } else if op == "buffer.transcode" {
             Ok((TRANSCODE.into(), None))

@@ -52,6 +52,7 @@ const cases = selection.length ? selection : [
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
   "perf-hooks-histogram", "perf-hooks-histogram-diff", "perf-hooks-histogram-import",
+  "perf-hooks-histogram-qrde", "perf-hooks-histogram-qrde-oracle",
   "perf-hooks-histogram-snapshot", "perf-hooks-sliding-window-histogram",
   "perf-hooks-resourcetiming", "perf-hooks-resourcetiming-attributes",
   "performance-resourcetimingbuffersize", "performance-resourcetimingbufferfull",
@@ -61,14 +62,14 @@ const cases = selection.length ? selection : [
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
-    b.onResolve({filter:/^\.\.\/(?:common|common\/tmpdir|\.\.\/test\/common\/fixtures)$/}, arg =>
+    b.onResolve({filter:/^\.\.\/(?:common|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
       ({path:arg.path,namespace:"extra-helper"}));
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
       resolveDir:here,loader:"js",
       contents:args.path.endsWith("/tmpdir") ?
         'const path="/official-tmp";module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={path:(...names)=>require("path").join("/official-fixtures",...names)}'
+        ? 'module.exports={path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
@@ -93,7 +94,9 @@ try {
       reference = spawnSync(process.execPath,[...flags,source],{stdio:["ignore",fd,fd],timeout:5000});
     } finally {closeSync(fd);}
     const referenceOutput = readFileSync(log,"utf8");
-    const fixtures = test === "util-parse-env" ?
+    const fixtures = test === "perf-hooks-histogram-qrde-oracle" ?
+      {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
+      test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
     const outfile = join(dir,name);
     const contents = `const h=require("./official-common.cjs");

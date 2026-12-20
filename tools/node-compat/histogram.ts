@@ -1,7 +1,8 @@
 // Spec: docs/specs/node-compat.md
 import {Data,decode,fail,integer,maxInt,numeric,object,positive,type Options} from "./histogram-data.ts";
 import {markAsUncloneable,markAsUntransferable} from "./clone-policy.ts";
-import {taskSync,iterations} from "./bridge.cjs";
+import {taskSync,taskAsync,iterations} from "./bridge.cjs";
+import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 
 const key=Symbol("histogram");
@@ -64,7 +65,7 @@ function confidence(options:{confidence?:number}) {
   return confidence;
 }
 function stats(c:number, x=0, df?:number):[number,number] {
-  return taskSync("histogram.stats",[c,x,df]);
+  return taskSync("histogram.stats",[String(c),x,df]);
 }
 function dict<T extends object>(data:T):T { return Object.assign(Object.create(null),data); }
 
@@ -92,6 +93,57 @@ function compare(a:Data,b:Data) {
   return {ks,u,ties};
 }
 
+type DensityOptions = {bins?:number; probabilities?:number[]; dequantize?:"hdr"|"all"|"none"; cache?:boolean};
+type Estimate = {quantiles:number[];corrections:number};
+const cached=new WeakMap<ReturnType<Data["buckets"]>,Uint8Array>();
+function distribution(data:Data,options:DensityOptions) {
+  object(options);
+  const {bins,probabilities:input,dequantize="hdr",cache=false}=options;
+  const probabilities:number[]=[];
+  if (input===undefined) {
+    const size=bins===undefined ? 100 : bins;
+    integer(size,"bins",1000);
+    for (let i=0;i<=size;i++) probabilities.push(i/size);
+  } else {
+    if (bins!==undefined) fail("ERR_INVALID_ARG_VALUE","options");
+    if (!Array.isArray(input)) fail("ERR_INVALID_ARG_TYPE","probabilities");
+    if (input.length>1001) fail("ERR_OUT_OF_RANGE","probabilities");
+    if (input.length<2) fail("ERR_INVALID_ARG_VALUE","probabilities");
+    let previous=-1;
+    for (const p of input) {
+      numeric(p,"probability");
+      if (!(p>=0 && p<=1)) fail("ERR_OUT_OF_RANGE","probability");
+      if (p<=previous) fail("ERR_INVALID_ARG_VALUE","probabilities");
+      probabilities.push(p);
+      previous=p;
+    }
+    if (probabilities[0]!==0 || previous!==1) fail("ERR_INVALID_ARG_VALUE","probabilities");
+  }
+  if (!["none","hdr","all"].includes(dequantize)) fail("ERR_INVALID_ARG_VALUE","dequantize");
+  if (typeof cache!=="boolean") fail("ERR_INVALID_ARG_TYPE","cache");
+  const count=data.count,cells=data.buckets();
+  let bytes=cache ? cached.get(cells) : undefined;
+  if (!bytes) {
+    bytes=new Uint8Array(cells.length*24);
+    const view=new DataView(bytes.buffer);
+    for (const [i,b] of cells.entries()) {
+      view.setFloat64(i*24,b.mid,true);
+      view.setFloat64(i*24+8,Number(b.width),true);
+      view.setBigUint64(i*24+16,b.count,true);
+    }
+    if (cache) cached.set(cells,bytes);
+  }
+  const pending:Promise<Estimate>=count ? taskAsync("histogram.qrde",[probabilities,dequantize],bytes) :
+    Promise.resolve({quantiles:[],corrections:0});
+  return pending.then(({quantiles,corrections})=>{
+    const densities=new Float64Array(Math.max(0,quantiles.length-1));
+    for (let i=0;i<densities.length;i++) {
+      densities[i]=(probabilities[i+1]!-probabilities[i]!)/(quantiles[i+1]!-quantiles[i]!);
+    }
+    return dict({count,bucketCount:cells.length,probabilities:new Float64Array(probabilities),
+      quantiles:new Float64Array(quantiles),densities,corrections,dequantize});
+  });
+}
 class Histogram {
   constructor(token:symbol,d:Data) {
     if (token!==key) fail("ERR_ILLEGAL_CONSTRUCTOR","constructor");
@@ -130,9 +182,20 @@ class Histogram {
   export(){return state(this).export();}
   percentile(p:number){return Number(state(this).quantile(percent(p)));}
   percentileBigInt(p:number){return state(this).quantile(percent(p));}
+  qrde(options:DensityOptions={}) {return distribution(state(this),options);}
+  percentileCI(p:number,options:{confidence?:number}={}) {
+    const d=state(this);
+    const value=Number(d.quantile(percent(p)));
+    const c=confidence(options);
+    const count=Number(d.count);
+    if (count<2) return dict({value,lower:value,upper:value});
+    const [lo,hi]:[number,number]=taskSync("histogram.ranks",[count,p/100,c]);
+    return dict({value,lower:Number(d.quantile(lo/count*100)),upper:Number(d.quantile(hi/count*100))});
+  }
   percentilesAt(list:number[]) {
     const d=state(this);
-    if (!Array.isArray(list)) fail("ERR_INVALID_ARG_TYPE","percentiles");
+    if (!Array.isArray(list)) throw Object.assign(new TypeError(
+      'The "percentiles" argument must be an instance of Array. Received '+received(list)),{code:"ERR_INVALID_ARG_TYPE"});
     return new Map(list.map(p=>[p,Number(d.quantile(percent(p)))]));
   }
   countAt(x:number) {

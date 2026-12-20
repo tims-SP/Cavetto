@@ -291,6 +291,32 @@ async function portableModules() {
   await dots.return?.(undefined);
 }
 
+async function histogramTiming() {
+  const perf = process.getBuiltinModule("perf_hooks");
+  const histogram = perf.createHistogram();
+  const sync = perf.timerify((value:number)=>value+1,{histogram});
+  const asyncFn = perf.timerify(async ()=>{await setTimeout(3);return 11;},{histogram});
+  assert.equal(sync(9),10);
+  assert.equal(await asyncFn(),11);
+  assert.equal(histogram.count,2);
+  assert.ok(histogram.max>=1000000);
+  assert.throws(()=>perf.timerify(sync,{histogram:{} as typeof histogram}),{code:"ERR_INVALID_ARG_TYPE"});
+  const sample = perf.createHistogram() as typeof histogram & {
+    meanCI(options?:{confidence:number}):{mean:number;lower:number;upper:number};
+    percentileCI(p:number):{value:number;lower:number;upper:number};
+    cdf(v:number):number; countAt(v:number):number; ksTest(h:unknown):number;
+  };
+  for (const n of [1,2,3,4,5]) sample.record(n);
+  const ci = sample.meanCI();
+  assert.equal(ci.mean,3);
+  assert.ok(ci.lower<ci.mean && ci.upper>ci.mean);
+  assert.equal(sample.percentileCI(50).value,3);
+  assert.equal(sample.ksTest(sample),0);
+  assert.equal(sample.countAt(3),1);
+  assert.equal(sample.cdf(3),0.6);
+  assert.ok(Number.isFinite(sample.meanCI({confidence:1-Number.EPSILON/2}).upper));
+}
+
 async function timeline() {
   const observed = new Promise<number>((resolve, reject) => {
     const observer = new PerformanceObserver(list => {
@@ -490,6 +516,7 @@ async function main() {
   assert.equal(win32.format({name: "b", ext: "txt"}), "b.txt");
   await scheduled();
   await commonRuntime();
+  await histogramTiming();
   await streams();
   await instrumentation();
   assert.equal(isatty(999999), false);

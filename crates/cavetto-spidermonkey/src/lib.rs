@@ -28,6 +28,8 @@ mod node_host;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_histogram;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_quantiles;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_io;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_server;

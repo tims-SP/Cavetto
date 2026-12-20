@@ -149,16 +149,29 @@ pub(super) fn run(op: &str, args: &Value, input: &[u8]) -> TaskResult {
     match op {
         "histogram.export" => body(encode(input).ok_or(INVALID)?),
         "histogram.import" => body(decode(input).ok_or(INVALID)?),
+        "histogram.qrde" => super::node_quantiles::qrde(args, input),
+        "histogram.ranks" => super::node_quantiles::ranks(args),
         "histogram.stats" => {
+            // Preserve the tail at one ULP below 1 across the JSON bridge.
             let confidence = args[0]
-                .as_f64()
+                .as_str()
+                .and_then(|value| value.parse::<f64>().ok())
                 .filter(|p| *p > 0.0 && *p < 1.0)
                 .ok_or(INVALID)?;
             let tail = (1.0 - confidence) / 2.0;
             let x = args[1].as_f64().ok_or(INVALID)?.abs();
             let (critical, p) = if let Some(df) = args[2].as_f64() {
                 let t = StudentsT::new(0.0, 1.0, df).map_err(|_| INVALID)?;
-                (-t.inverse_cdf(tail), 2.0 * t.sf(x))
+                let critical = if df == 1.0 {
+                    if confidence < 0.5 {
+                        (std::f64::consts::FRAC_PI_2 * confidence).tan()
+                    } else {
+                        1.0 / (std::f64::consts::PI * tail).tan()
+                    }
+                } else {
+                    -t.inverse_cdf(tail)
+                };
+                (critical, 2.0 * t.sf(x))
             } else {
                 let z = Normal::standard();
                 (-z.inverse_cdf(tail), 2.0 * z.sf(x))
