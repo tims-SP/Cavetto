@@ -386,7 +386,7 @@ onContextMenu 仅适用于启用的普通按钮。它接收类型为 contextmenu
 
 ## 打开本地订阅文件
 
-在 cavetto.json 中把 permissions 设为 ["file.picker"]。停止已运行的开发会话，替换 src/main.tsx 并重新构建。权限变更后需要重新启动两个宿主。这个例子检查订阅文件的字符数和行数，不把原文写进界面、日志或存储。
+在 cavetto.json 中把 permissions 设为 ["file.picker"]。替换 src/main.tsx 并重新构建。开启自动重载时，同一应用的新声明在构建和重载都成功后生效。关闭自动重载时需手动重载，变更应用 ID 时需重新启动。这个例子检查订阅文件的字符数和行数，不把原文写进界面、日志或存储。
 
 ~~~tsx
 import { createSignal } from "solid-js";
@@ -434,7 +434,7 @@ function FeedCheck() {
       background={themes.light.background} color={themes.light.foreground}>
       <label fontSize={22}>订阅文件检查</label>
       <Button id="pick-feed" label="选择本地订阅文件" theme="light"
-        disabled={busy()} onClick={() => { void choose(); }} />
+        loading={busy()} onClick={() => { void choose(); }} />
       <label id="pick-status">{status()}</label>
       <label id="pick-details">{details()}</label>
     </column>
@@ -456,6 +456,22 @@ mount(FeedCheck);
 此接口每次只读取用户选择的一份本地文件。扩展名必须是 .xml、.rss 或 .atom，包含 BOM 的原始大小上限为 2 MiB。内容需为宿主支持的 RSS 或 Atom，包含 1 至 64 篇正文非空的文章。每个标题最多 1024 个 Unicode 标量。宿主不会抓取链接，应用无法指定来源路径，也拿不到文件名、路径或长期读取权。请核对对话框中的应用身份。已经授权的应用可以使用选中的文本，只向信任的应用提供该文档。
 
 请在用户直接激活按钮的 onClick 中立即发起调用，然后等待 Promise。不要先 await 其他操作。页面加载、计时器、委托冒泡、脚本回放和调试命令不能授予选择权限。一个窗口中只能有一个正在进行的请求。Web Preview 还要求同一浏览器会话的真实用户操作。正式 Web 发布与其他平台的支持状态由相应宿主决定。旧宿主可能以 DENIED 或 UNSUPPORTED_CAPABILITY 拒绝。
+
+### 同一份源码在六端的选择边界
+
+所有宿主复用相同的 file.picker 声明和 picker.pickText 数据契约。每个请求要求当前应用、当前代次和一次真实用户激活。取消、重载或失去授权后，宿主释放资源并阻止旧数据进入新实例。应用不处理操作系统路径、设备句柄、URI 或浏览器 File 对象。其他端的开发计划沿用同一套校验和结果类型。
+
+| 使用环境 | 宿主如何获取这一次选择 | 当前验证范围 |
+| --- | --- | --- |
+| Linux 原生 | 通过桌面门户的 FileChooser 请求选择。系统窗口显示接收应用 ID。文件工作线程检查目录边界、普通文件、大小、编码和订阅格式，再核对授权。 | 已用 Rune 原生窗口、Xvfb、XTEST 和 GTK 门户验证键盘与鼠标、取消、无效文件、重载和无权限拒绝。其他门户和桌面组合仍待验证。 |
+| Windows | 计划由宿主在窗口线程调用 IFileOpenDialog，再对所选文件执行一次受限读取，拒绝未获授权的重解析点。 | 独立应用尚未接入，待 Windows 原生窗口验收。 |
+| macOS | 计划由宿主显示 NSOpenPanel，受沙盒限制时只在本次读取期间使用系统授予的访问范围。 | 独立应用尚未接入，待 macOS 沙盒验收。 |
+| Android | 计划通过系统文件选择界面的 ACTION_OPEN_DOCUMENT 取得临时内容 URI，在后台对 ContentResolver 流执行限长读取。 | 尚未接入，待设备验收。 |
+| iOS | 计划通过 UIDocumentPickerViewController 选择单一文档，按需协调读取并及时释放系统授予的访问范围。 | 尚未接入，待设备验收。 |
+| Web Preview | 预览页校验可信激活，提示接收应用，确认后打开浏览器文件选择器。本机开发桥校验内容和授权，再向当前 Worker 交付结果。 | 已用 Chromium 和 WASI 验证授权、取消、受控文件选择、异常与重载。自动化通过浏览器文件选择接口提供测试内容。 |
+| Web 正式产品 | 正式页面需要自己的用户确认、读取和格式校验，不能依赖开发桥的控制权限。 | 尚未交付，Web Preview 的结果不计为正式 Web 验收。 |
+
+宿主未接入时请处理 UNSUPPORTED_CAPABILITY 或 DENIED。不要请求更广泛的文件系统权限作为替代。键盘操作和可访问名称的检查不代表已完成读屏器或真机验收。
 
 ## 产物边界
 
