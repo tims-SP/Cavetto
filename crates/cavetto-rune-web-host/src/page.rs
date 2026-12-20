@@ -16,6 +16,28 @@ use std::rc::Rc;
 use std::sync::{mpsc::Sender, Arc};
 use wasm_bindgen::prelude::*;
 
+/// Host-only subtitle timeline. Keep the bounded parser and timing rules
+/// shared with native; neither source bytes nor cues enter the Scene.
+#[wasm_bindgen]
+pub struct CavettoCaptions(cavetto_host_video::TimedCaptions);
+
+#[wasm_bindgen]
+impl CavettoCaptions {
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: &str) -> Result<CavettoCaptions, JsValue> {
+        cavetto_host_video::TimedCaptions::parse(input)
+            .map(CavettoCaptions)
+            .map_err(|_| JsValue::from_str("Invalid timed captions"))
+    }
+
+    pub fn text_at(&self, position_us: f64) -> Option<String> {
+        if !(0.0..=86_400_000_000.0).contains(&position_us) || position_us.fract() != 0.0 {
+            return None;
+        }
+        self.0.text_at(position_us as i64)
+    }
+}
+
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = "__cavettoWebHostOnEvents")]

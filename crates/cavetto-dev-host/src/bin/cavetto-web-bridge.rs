@@ -960,10 +960,26 @@ fn safe_rel_path(raw: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+const MEDIA_REACTOR: &str = "pkg/cavetto_video.wasm";
+
+// Pin the selected decoder for this preview session. A present, damaged
+// reactor must surface its error, never silently switch to another decoder.
+fn web_video_engine(root: &Path) -> &'static str {
+    if root.join("pkg").is_symlink() {
+        return "unsupported";
+    }
+    match fs::symlink_metadata(root.join(MEDIA_REACTOR)) {
+        Ok(meta) if meta.is_file() => "static",
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "browser",
+        _ => "unsupported",
+    }
+}
+
 struct PreviewAccess {
     page: String,
     tests: Option<String>,
     control_available: bool,
+    video_engine: &'static str,
     project: Option<Arc<project::Project>>,
 }
 
@@ -1241,6 +1257,7 @@ async fn handle_web_conn(
                 return serde_json::to_vec(&json!({
                     "source":source,"manifest":manifest,"feed":input.map(|f| &f.records),"installation":session.id(),
                     "feedSource":input.map(feed::Reader::source),
+                    "videoEngine":input.map(|_| access.video_engine),
                     "controlAvailable":access.control_available,
                     "hasDeck":role == "shell" && session.skin("shell-deck")?.is_some()
                 })).map_err(|e|e.to_string());
@@ -1267,6 +1284,7 @@ async fn handle_web_conn(
             serde_json::to_vec(&json!({
                 "source":source, "manifest":manifest, "feed":input.map(|f| &f.records), "hasDeck":has_deck,
                 "feedSource":input.map(feed::Reader::source),
+                "videoEngine":input.map(|_| access.video_engine),
                 "controlAvailable":access.control_available,
             })).map_err(|e|e.to_string())
         };
@@ -1682,6 +1700,10 @@ async fn handle_web_conn(
                 // Never make the registry or an arbitrary working-tree file
                 // downloadable through the static route.
                 let asset = web_root.canonicalize().ok().and_then(|root| {
+                    if rel == Path::new(MEDIA_REACTOR)
+                        && (access.video_engine != "static" || web_video_engine(&root) != "static") {
+                        return None;
+                    }
                     let file = candidate.canonicalize().ok()?;
                     let path = file.strip_prefix(root).ok()?;
                     let font = path.parent() == Some(Path::new("pkg"))
@@ -1798,6 +1820,7 @@ async fn main() {
         control_available: args.control.enabled(),
         #[cfg(not(feature = "control-server"))]
         control_available: false,
+        video_engine: web_video_engine(&args.web_root),
         project: project.clone(),
     });
     let web_listener = TcpListener::bind(address).await.expect("bind web server");
@@ -1965,9 +1988,31 @@ fn typing_rejects_unbound_hidden_disabled_or_unresolved_editors_before_activatin
 }
 
 #[test]
+fn only_an_absent_reactor_selects_browser_playback() {
+    let root = std::env::temp_dir().join(format!("web-video-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("pkg")).unwrap();
+    let wasm = root.join(MEDIA_REACTOR);
+    assert_eq!(web_video_engine(&root), "browser");
+    fs::write(&wasm, b"broken reactor").unwrap();
+    assert_eq!(web_video_engine(&root), "static");
+    fs::remove_file(&wasm).unwrap();
+    fs::create_dir(&wasm).unwrap();
+    assert_eq!(web_video_engine(&root), "unsupported");
+    #[cfg(unix)]
+    {
+        fs::remove_dir(&wasm).unwrap();
+        std::os::unix::fs::symlink(root.join("missing"), &wasm).unwrap();
+        assert_eq!(web_video_engine(&root), "unsupported");
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     let address = "127.0.0.1:8788".parse().unwrap();
-    let mut access = PreviewAccess { page: "page".into(), tests: None, control_available: false, project: None };
+    let mut access = PreviewAccess { page: "page".into(), tests: None, control_available: false,
+        video_engine: "browser", project: None };
     let mut request = HttpRequest {
         method: "POST".into(),
         path: "/bridge/reload".into(),
