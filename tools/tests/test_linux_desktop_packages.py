@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -227,8 +228,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 desktop.read_notices(guide)
 
-    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
-    def test_real_debian_archive_recommends_alsa_and_matches_portable_licenses(self):
+    def debian_fixture(self, arch):
         root = self.root / "portable"
         archive = self.root / "fixture.deb"
         for name, data in (("cavetto", b"fixture"), ("cavetto.svg", b"<svg/>"),
@@ -246,7 +246,13 @@ class LinuxDesktopPackageTests(unittest.TestCase):
 
         with (patch.object(desktop, "deb_dependencies", return_value="libc6"),
               patch.object(desktop, "verify_binary"), patch.object(desktop, "run", side_effect=run)):
-            desktop.write_deb(root, archive, "x86_64", "1.0.0", "local1", 1700000000)
+            desktop.write_deb(root, archive, arch, "1.0.0", "local1", 1700000000)
+        return root, archive
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
+    def test_real_debian_archive_recommends_alsa_and_matches_portable_licenses(self):
+        root, archive = self.debian_fixture("x86_64")
+        guide = root / "README.txt"
         packages.check_deb(archive, os.environ)
         recommends = desktop.run("dpkg-deb", "-f", archive, "Recommends").split(", ")
         self.assertIn("libasound2t64 | libasound2", recommends)
@@ -257,6 +263,29 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         self.assertEqual((docs / "README").read_bytes(), guide.read_bytes())
         for name, text in desktop.read_notices(guide).items():
             self.assertEqual((docs / name).read_bytes(), text)
+            self.assertIn(text, (docs / "copyright").read_bytes())
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("dpkg", "dpkg-deb", "desktop-file-validate")),
+                         "Debian installation tools required")
+    def test_private_dpkg_keeps_relinking_terms_when_generic_docs_are_excluded(self):
+        arch = platform.machine()
+        system = Path("/var/lib/dpkg/status")
+        if os.geteuid() == 0 or arch not in desktop.ARCHITECTURES or not system.is_file():
+            self.skipTest("Use an unprivileged user on a supported Debian host")
+        if b"\nPackage: cavetto\n" in b"\n" + system.read_bytes():
+            self.skipTest("The private inventory requires a host without a Cavetto installation")
+        root, archive = self.debian_fixture(arch)
+        env = {"HOME": str(self.root), "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+        _, arguments = packages.dpkg(archive, root, self.root, env)
+        packages.remove_deb(arguments, self.root, env)
+        packages.command([*arguments, "--path-exclude=/usr/share/doc/*", "--path-include=/usr/share/doc/*/copyright",
+                          "--install", archive], self.root, env)
+        docs = self.root / "dpkg-root/usr/share/doc/cavetto"
+        self.assertEqual({p.name for p in docs.iterdir()}, {"copyright"})
+        combined = (docs / "copyright").read_bytes()
+        for content in desktop.read_notices(root / "README.txt").values():
+            self.assertIn(content, combined)
+        packages.remove_deb(arguments, self.root, env)
 
     def test_target_directory_uses_cargo_working_directory(self):
         project = self.root / "nested" / "源码 100%\u2028测试"

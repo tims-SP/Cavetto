@@ -37,7 +37,10 @@ Local video and sound
   The last sections of this packaged README contain the FFmpeg license,
   instructions for relinking with a modified library and the miniaudio
   license. The Debian package also puts these separate documents in
-  /usr/share/doc/cavetto. The per-user installation keeps this README at
+  /usr/share/doc/cavetto. Minimal Debian systems may discard the README
+  and separate documents. Check /usr/share/doc/cavetto/copyright for
+  the complete media licenses and relinking instructions. The per-user
+  installation keeps this README at
   ~/.local/lib/cavetto-desktop/current/README.txt.
 
 Portable archive

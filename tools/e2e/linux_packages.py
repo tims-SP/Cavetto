@@ -110,7 +110,7 @@ def check_deb(package, env):
         require(len(members) == 1 and members[0].name == "./control" and members[0].isfile(),
                 "Unexpected Debian control files")
     expected = {"./usr/bin/cavetto", f"./usr/{ENTRY}", f"./usr/{ICON}"}
-    expected.update(f"./usr/{DOCS}/{name}" for name in ("README", *desktop.MEDIA_NOTICES))
+    expected.update(f"./usr/{DOCS}/{name}" for name in desktop.DEB_DOCUMENTS)
     parents = {"./" + str(p) for item in expected for p in Path(item).parents} | {"."}
     with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", package],
                           env=env, stdout=subprocess.PIPE) as process:
@@ -166,7 +166,10 @@ def dpkg(package, release, work, env, *, pipes=None):
     if pipes:
         linux_dpkg.request(pipes, b"I")
     else:
-        command([*arguments, "--install", package], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
+        # An outer minimal image can exclude all documentation except copyright.
+        # Request the full Cavetto set only inside this disposable installation.
+        command([*arguments, f"--path-include=/usr/{DOCS}/*", "--install", package],
+                work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
     status = command(["dpkg-query", f"--admindir={db}", "-W", "-f", "${Status}", "cavetto"], work, env)
     require(status == "install ok installed", "dpkg did not configure Cavetto")
     usr = root / "usr"
@@ -175,7 +178,7 @@ def dpkg(package, release, work, env, *, pipes=None):
             "Debian and portable ELF differ in ownership or content")
     require((usr / ICON).read_bytes() == (release / "cavetto.svg").read_bytes(), "Debian icon differs")
     guide = release / "README.txt"
-    for name, expected in {"README": guide.read_bytes(), **desktop.read_notices(guide)}.items():
+    for name, expected in desktop.deb_documents(guide).items():
         path = usr / DOCS / name
         require(path.is_file() and not path.is_symlink() and path.stat().st_size == len(expected)
                 and path.read_bytes() == expected, f"Debian and portable {name} differ")
@@ -190,5 +193,5 @@ def remove_deb(arguments, work, env, *, pipes=None):
     else:
         command([*arguments, "--remove", "cavetto"], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
     usr = (linux_dpkg.ROOT if pipes else work / "dpkg-root") / "usr"
-    for path in ("bin/cavetto", ENTRY, ICON, DOCS / "README", *(DOCS / name for name in desktop.MEDIA_NOTICES)):
+    for path in ("bin/cavetto", ENTRY, ICON, *(DOCS / name for name in desktop.DEB_DOCUMENTS)):
         require(not os.path.lexists(usr / path), "dpkg retained a removed file")

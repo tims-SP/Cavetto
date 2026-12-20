@@ -37,6 +37,7 @@ SHARED_MEDIA = re.compile(r"lib(?:avcodec|avformat|avutil|swscale|swresample|avr
 MEDIA_NOTICES = {"FFmpeg.LICENSE.txt": b"GNU LESSER GENERAL PUBLIC LICENSE",
                  "FFmpeg.RELINK.txt": b"tools/build_media.py",
                  "miniaudio.LICENSE.txt": b"MIT No Attribution"}
+DEB_DOCUMENTS = ("README", "copyright", *MEDIA_NOTICES)
 ALSA = "libasound2t64 | libasound2"
 
 
@@ -224,6 +225,15 @@ def read_notices(readme):
     if rest:
         raise ValueError("Unexpected data after media notices")
     return result
+
+
+def deb_documents(guide):
+    """Minimal Debian images often keep only /usr/share/doc/*/copyright."""
+    notices = read_notices(guide)
+    combined = b"Cavetto desktop\nThird-party licenses and relinking instructions for embedded media\n"
+    for name, contents in notices.items():
+        combined += b"\n===== " + name.encode("ascii") + b" =====\n" + contents + b"\n"
+    return {"README": guide.read_bytes(), "copyright": combined, **notices}
 
 
 def cargo_release(output, target_dir):
@@ -447,9 +457,9 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         copy(payload / "cavetto", binary, 0o755)
         copy(payload / "cavetto.svg", icon)
         docs = root / "usr/share/doc/cavetto"
-        copy(payload / "README.txt", docs / "README")
-        notices = read_notices(docs / "README")
-        for name, data in notices.items():
+        docs.mkdir(parents=True)
+        documents = deb_documents(payload / "README.txt")
+        for name, data in documents.items():
             (docs / name).write_bytes(data)
         entry.parent.mkdir(parents=True)
         entry.write_text((payload / "cavetto.desktop.in").read_text("utf-8")
@@ -483,7 +493,7 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         installed = extracted / "usr/bin/cavetto"
         if digest_file(installed) != digest_file(binary):
             raise ValueError("Debian package did not retain the desktop binary")
-        for name in ("README", *notices):
+        for name in documents:
             path = extracted / docs.relative_to(root) / name
             if path.is_symlink() or path.read_bytes() != (docs / name).read_bytes():
                 raise ValueError(f"Debian package did not retain {name}")
