@@ -7,8 +7,8 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use rustls::client::{ClientSessionMemoryCache, ClientSessionStore, Resumption};
 use rustls::client::{Tls12ClientSessionValue, Tls13ClientSessionValue};
 use rustls::pki_types::ServerName;
@@ -113,6 +113,7 @@ pub(super) struct Capture {
 
 #[derive(Clone)]
 struct Pending {
+    ticket: Option<String>,
     kind: PendingKind,
     token: String,
 }
@@ -141,15 +142,20 @@ fn random_token() -> Option<String> {
 
 impl Capture {
     fn enqueue(&self, kind: PendingKind, token: String) {
+        let ticket = super::client_tickets::accepted(matches!(kind, PendingKind::Tls13));
         let Ok(mut pending) = self.pending.lock() else {
             return;
         };
         if let Some(queue) = pending.as_mut() {
             if queue.len() < PENDING_CAP {
-                queue.push_back(Pending { kind, token });
+                queue.push_back(Pending {
+                    kind,
+                    token,
+                    ticket,
+                });
             }
         } else {
-            self.emitter.send(Event::Session(self.id, token));
+            self.emitter.send(Event::Session(self.id, token, ticket));
         }
     }
 
@@ -160,16 +166,19 @@ impl Capture {
             return;
         };
         let Some(pending) = state.take() else { return };
-        let handle = pending
+        let early = pending
             .iter()
             .rev()
-            .find(|p| matches!(p.kind, PendingKind::Tls12))
-            .map(|p| &p.token)
-            .unwrap_or(&self.initial);
+            .find(|p| matches!(p.kind, PendingKind::Tls12));
+        if let Some(ticket) = early.and_then(|p| p.ticket.as_ref()) {
+            info["ticket"] = serde_json::Value::String(ticket.clone());
+        }
+        let handle = early.map(|p| &p.token).unwrap_or(&self.initial);
         info["session"] = serde_json::Value::String(handle.clone());
         self.emitter.send(Event::Connected(self.id, info, local));
         for p in pending {
-            self.emitter.send(Event::Session(self.id, p.token));
+            self.emitter
+                .send(Event::Session(self.id, p.token, p.ticket));
         }
     }
 }
@@ -278,10 +287,8 @@ mod tests {
         let guard = registry.entries.lock().unwrap();
         assert_eq!(guard.len(), REGISTRY_CAP);
         assert!(guard.iter().all(|e| e.token != "tok-0"));
-        assert!(
-            guard
-                .iter()
-                .any(|e| e.token == format!("tok-{}", REGISTRY_CAP + 31))
-        );
+        assert!(guard
+            .iter()
+            .any(|e| e.token == format!("tok-{}", REGISTRY_CAP + 31)));
     }
 }

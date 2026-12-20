@@ -30,6 +30,7 @@ use upgrade::Upgrade;
 pub(super) mod trace;
 mod trust;
 mod sessions;
+mod client_tickets;
 pub(super) mod finished;
 pub(super) use tcp::NetworkRef;
 #[cfg(target_os = "linux")]
@@ -273,7 +274,7 @@ struct Socket {
 }
 enum Event {
     TlsTrace(String),
-    Session(u64, String),
+    Session(u64, String, Option<String>),
     #[cfg(target_os = "linux")]
     Child(u64, Value),
     #[cfg(target_os = "linux")]
@@ -1134,9 +1135,10 @@ impl NodeIo {
         if let Some(lease) = &resource.lease {
             lease.trace.store(trace, Ordering::Relaxed);
         }
-        self.runtime.spawn(finished::scope(run_socket(
+        let observe_tickets = tls.as_ref().is_some_and(|target| target.capture.is_some());
+        self.runtime.spawn(client_tickets::scope(observe_tickets, finished::scope(run_socket(
             resource, bound, ws, proxy, http2, addr, source, prebound, tls, tls_config, commands, rx,
-        )));
+        ))));
         Ok(id)
     }
     fn outbound(&mut self, capability:&str, scope:&str, kind:&str)
@@ -1545,9 +1547,9 @@ impl NodeIo {
                         out.push(json!(["ws_close", id, [code, reason]]));
                     }
                 }
-                Event::Session(id, handle) => {
+                Event::Session(id, handle, ticket) => {
                     if self.valid(id).is_some() {
-                        out.push(json!(["tls_session", id, handle]));
+                        out.push(json!(["tls_session", id, [handle,ticket]]));
                     }
                 }
                 Event::Connected(id, tls, local) => {

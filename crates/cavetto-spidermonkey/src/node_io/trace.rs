@@ -86,6 +86,9 @@ impl<T: AsyncRead + Unpin> AsyncRead for Transport<T> {
         let this = &mut *self;
         let used = buf.filled().len();
         let result = Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let Poll::Ready(Ok(())) = &result {
+            super::client_tickets::records(&buf.filled()[used..]);
+        }
         if let (Poll::Ready(Ok(())), Some(sink)) = (&result, &this.sink) {
             sink.observe(&mut this.input, &buf.filled()[used..], "Received");
         }

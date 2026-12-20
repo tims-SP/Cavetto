@@ -113,6 +113,7 @@ impl MessageDecrypter for Receiving {
     ) -> Result<InboundPlainMessage<'a>, Error> {
         let msg = self.0.decrypt(msg, seq)?;
         if msg.typ == ContentType::Handshake {
+            super::client_tickets::handshake(msg.payload);
             let _ = CURRENT.try_with(|v| v.borrow_mut().peer.feed(msg.payload));
         }
         Ok(msg)
