@@ -15,6 +15,27 @@ const MUTED: &str = "#A1A1AA";
 const ALERT: &str = "#FFA4A4";
 const SUCCESS: &str = "#64E2B5";
 
+fn request_changes(previous: Option<&[String]>, next: &[String]) -> Vec<String> {
+    let Some(previous) = previous else {
+        return vec!["Could not verify the installed app to compare requests.".into()];
+    };
+    let mut lines = Vec::new();
+    for (label, requests, other) in [
+        ("New requests", next, previous),
+        ("No longer requested", previous, next),
+    ] {
+        let changes: Vec<_> = requests
+            .iter()
+            .filter(|name| !other.contains(name))
+            .map(String::as_str)
+            .collect();
+        if !changes.is_empty() {
+            lines.push(format!("{label}  ·  {}", changes.join(", ")));
+        }
+    }
+    lines
+}
+
 enum Tone {
     Normal,
     Primary,
@@ -412,7 +433,8 @@ impl Tree {
             }
             if let Review::Select {
                 previous: Some(previous),
-                ..
+                previous_requests,
+                app,
             } = review
             {
                 let previous = previous.status();
@@ -423,6 +445,9 @@ impl Tree {
                         14,
                         DIM,
                     );
+                    for line in request_changes(previous_requests.as_deref(), &app.capabilities) {
+                        self.text(card, &line, 14, INK);
+                    }
                 } else if previous.sandbox_retained {
                     self.text(
                         card,
@@ -638,4 +663,27 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
     let mut scene = Scene::default();
     scene.apply_batch(&tree.batch)?;
     Ok((scene, tree.actions))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_only_verified_requests_regardless_of_order() {
+        let old = ["storage.app".to_owned(), "file.picker".to_owned()];
+        let next = [old[1].clone(), old[0].clone()];
+        assert_eq!(
+            request_changes(Some(&old[..1]), &next[..1]),
+            [
+                "New requests  ·  file.picker",
+                "No longer requested  ·  storage.app"
+            ]
+        );
+        assert!(request_changes(Some(&old), &next).is_empty());
+        assert_eq!(
+            request_changes(None, &next),
+            ["Could not verify the installed app to compare requests."]
+        );
+    }
 }

@@ -136,6 +136,10 @@ class Reader(manager.Manager):
         terms = [APP, "Signature verified", f"Version {version}"]
         if previous:
             terms.append(f"replaces version {previous}")
+            if version == 2:
+                terms.append("New requests file picker")
+            elif version == 3:
+                terms.append("No longer requested file picker")
         if VERSIONS[version]:
             terms.extend(["file picker", "You choose each time", "does not receive a path"])
         else:

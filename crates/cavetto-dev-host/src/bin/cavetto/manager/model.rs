@@ -3,7 +3,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, InstallationFile};
 use cavetto_core::{
-    app::{self, AppInfo},
+    app::{self, AppError, AppInfo},
     install::{AppRepair, InstallReview, InstallStatus},
     storage::{CleanupScope, UninstallLevel},
     Core,
@@ -16,12 +16,28 @@ pub(super) struct Entry {
     pub info: Option<AppInfo>,
 }
 
+fn installed_info(core: &Core, status: &InstallStatus) -> Option<AppInfo> {
+    if !status.installed {
+        return None;
+    }
+    match core.trusted_app_info(&status.id) {
+        Ok(info) => Some(info),
+        Err(error) => {
+            // Keep recovery available without exposing paths or package contents.
+            let category = match error {
+                AppError::Io(_) | AppError::Store(_) => "storage",
+                AppError::Trust(_) => "trust",
+                _ => "package",
+            };
+            eprintln!("Cavetto: Installed app verification failed ({category}).");
+            None
+        }
+    }
+}
+
 impl Entry {
     fn inspect(core: &Core, status: InstallStatus) -> Self {
-        let info = status
-            .installed
-            .then(|| core.trusted_app_info(&status.id).ok())
-            .flatten();
+        let info = installed_info(core, &status);
         Self { status, info }
     }
 
@@ -138,6 +154,7 @@ pub(super) enum Review {
     Select {
         app: AppInfo,
         previous: Option<InstallReview>,
+        previous_requests: Option<Vec<String>>,
     },
     Repair(AppRepair),
 }
@@ -313,20 +330,27 @@ impl Draft {
                 return Ok(());
             }
         };
+        let mut previous_requests = None;
         if let Some(selection) = &previous {
             let status = selection.status();
             check_release(status, &app.publisher, app.version)?;
-            if status.installed && status.version == Some(app.version) {
-                if let Ok(installed) = core.trusted_app_info(&app.id) {
+            // Verify under the same lease as the selection, never from the catalog.
+            if let Some(installed) = installed_info(&core, status) {
+                if installed.version == app.version {
                     ensure!(
                         installed.digest == app.digest,
                         "This version is already associated with a different package."
                     );
                     bail!("This package is already installed.");
                 }
+                previous_requests = Some(installed.capabilities);
             }
         }
-        self.review = Some(Review::Select { app, previous });
+        self.review = Some(Review::Select {
+            app,
+            previous,
+            previous_requests,
+        });
         Ok(())
     }
 
@@ -342,7 +366,7 @@ impl Draft {
                 core.repair_app(repair, file, key)?;
                 return Ok("App repaired. Version, settings and private data were kept.");
             }
-            Review::Select { app, previous } => (app, previous),
+            Review::Select { app, previous, .. } => (app, previous),
         };
         ensure!(
             core.review_installation(&app.id)? == previous,
