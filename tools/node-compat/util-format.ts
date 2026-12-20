@@ -160,6 +160,57 @@ function displayTypedArray(value: unknown, options: InspectOptions): string | un
   return header + "\n  " + parts.join(",\n  ") + "\n]";
 }
 
+function displayExpanded(value: unknown, options: InspectOptions): string | undefined {
+  if (options.compact !== false || options.colors || options.customInspect !== false || options.showHidden) return undefined;
+  const depthLimit = options.depth === null ? Infinity : options.depth ?? 2;
+  const maxArrayLength = options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100;
+  const active = new Set<object>();
+
+  function format(item: unknown, depth: number): string | undefined {
+    if (typeof item === "function") return undefined;
+    if (item === null || typeof item !== "object") return display(item,options);
+    if (active.has(item) || active.size >= 64) return undefined;
+    const array = Array.isArray(item);
+    const proto = Object.getPrototypeOf(item);
+    if (array ? proto!==Array.prototype : proto!==Object.prototype && proto!==null) return undefined;
+    if (array && item.length>maxArrayLength) return undefined;
+    const prefix = proto === null ? "[Object: null prototype] " : "";
+    const parts: string[] = [], extras: string[] = [];
+    let index = 0;
+    function gap(end:number) {
+      const count=end-index;
+      if (count>0) parts.push("<"+count+" empty item"+(count>1?"s":"")+">");
+    }
+    active.add(item);
+    try {
+      for (const key of Reflect.ownKeys(item)) {
+        const d = Object.getOwnPropertyDescriptor(item,key);
+        if (!d?.enumerable) continue;
+        if (!("value" in d)) return undefined;
+        if (depth<0) return array ? "[Array]" : "[Object]";
+        const text = format(d.value, depth-1);
+        if (text===undefined) return undefined;
+        if (array && typeof key==="string" && /^(0|[1-9]\d*)$/.test(key) && Number(key)<item.length) {
+          gap(Number(key));
+          parts.push(text);
+          index=Number(key)+1;
+        } else {
+          const label = typeof key==="symbol" ? String(key) :
+            /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,options);
+          extras.push(label+": "+text);
+        }
+      }
+      if (array) gap(item.length);
+      if (options.sorted) extras.sort(typeof options.sorted==="function" ? options.sorted : undefined);
+      const content=parts.concat(extras).join(",\n");
+      return prefix+(array?"[":"{")+(content?"\n  "+content.replaceAll("\n","\n  ")+"\n":"")+(array?"]":"}");
+    } finally {
+      active.delete(item);
+    }
+  }
+  return value && typeof value==="object" ? format(value,depthLimit) : undefined;
+}
+
 export function display(value:unknown, options:InspectOptions):string {
   if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
     const hook=Reflect.get(value,custom);
@@ -191,6 +242,8 @@ export function display(value:unknown, options:InspectOptions):string {
       return title+(entries.length ? " {\n  "+entries.join(",\n  ")+"\n}" : " {}");
     }
   }
+  const expanded = displayExpanded(value,options);
+  if (expanded!==undefined) return expanded;
   const special = inspectSpecial(value,options);
   if (special !== undefined) return special;
   const typed = displayTypedArray(value,options);
