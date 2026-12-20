@@ -32,6 +32,8 @@
 
 - **数值滑块**使用没有子节点的 `row` 作为轨道，设置 `role="slider"`、`min`、`max`、`step` 和 `value`。四个数值均须为有限 JSON 数字，范围宽度须为正且有限，当前值须在闭区间内，步进须为正且在两个端点可表示。无效配置产生诊断并拒绝操作。轨道的 `change` 监听器接收数值型 `event.value`。按压和拖动只改变本地预览，取消不提交。释放、键盘步进或辅助功能调整完成后，宿主向当前应用提交变化，应用回写新的受控值。名为 `slider` 的角色不赋予应用任何系统权限。参见[属性校验](../../crates/cavetto-scene-mutation/src/contract.rs::parse_slider_props)和[Rune 轨道](../../crates/cavetto-rune-host-renderer/src/input/slider.rs)。
 
+- **开发态 JSX 定位**沿用[调试器的组件归属](dev-runtime-control-plane.md)。[应用编译器](../../tools/app-build.mjs::componentLocations)保留原生 JSX 开始标签的行与列。[Solid 适配器](../../renderers/solid.ts::createComponent)优先保留创建控件的组件。只有缺少组件归属、编译器记录了确切位置且调用栈可用的元素才使用标签自身的位置。ID 动态生成或被其他应用复用时，仍按当前挂载的节点对象查找。卸载时不返回该节点，重新挂载后使用原有来源。手动创建的元素和匿名文字不据邻近行推测位置。发布构建省略这条路径。见[源码回归](../../tools/tests/test_sdk_build.mjs)。
+
 - **内插文本**。同一宿主表面内，标签或按钮中的直接匿名文字由[场景](../../crates/cavetto-scene-mutation/src/text.rs)拼接成一段。注释不显示，单独的空格和换行保留。部分文字更新仍由整个标签测量和换行。源码定位、可访问名称和真实边界归属于标签，检查器可以读取匿名片段的数据，但不为未单独排版的片段编造边界。带属性、监听器或显式元素的子树保留各自节点。
 - **静态文本复制**。label、text、span、p 和 paragraph 允许布尔属性 selectable，默认关闭。设为 true 时允许选择整段普通文字中的一部分并复制，不增加 Tab 停留点，也不授予应用读取剪贴板的权限。包含独立子节点的父容器不能合并选择。控件和非布尔参数由[适配器](../../renderers/solid.ts)拒绝。直接提交给宿主的错误类型由[契约](../../crates/cavetto-scene-mutation/src/contract.rs)报告 invalid_property_type，不支持的元素报告 unsupported_property，仍绘制原有内容。Input 和 Textarea 的选择与复制跟随编辑器策略。
 - **类型化属性投影**：布局（flex/direction/gap/padding/align/justify/overflow/clip，逻辑像素显式解析）、视觉（background/color/border/radius/opacity/fontSize/fontWeight/textAlign/lineHeight/fit）、语义（`role/name/label/disabled/hidden/selected/checked/expanded/value`）。详细枚举与坐标模型以 [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) 与 [`element.schema.json`](../../schemas/gcp/0.1/element.schema.json) 为准。

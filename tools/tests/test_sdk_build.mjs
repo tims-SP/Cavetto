@@ -79,3 +79,80 @@ test("a second failure during rollback preserves the recovery copies", async t =
   const stored = await Promise.all((await fs.readdir(backup)).map(file => fs.readFile(path.join(backup, file), "utf8")));
   assert(stored.includes(before));
 });
+
+test("intrinsic JSX keeps its precise source without changing component owners or release operations", async t => {
+  const { SourceMap } = await import("node:module");
+  const vm = await import("node:vm");
+  const { dist } = await project(t);
+  const entry = path.join(path.dirname(dist), "guide.tsx");
+  const source = [
+    'import { mount } from ' + JSON.stringify(path.resolve("packages/cavetto-sdk/src/index.ts")) + ';',
+    'import { createElement as manual } from ' + JSON.stringify(path.resolve("renderers/solid.ts")) + ';',
+    'function Nested() { return <label id="nested">Component</label>; }',
+    'function Root() {',
+    '  const props = { id: "spread" };',
+    '  const count = 7;',
+    '  const plain = manual("label", {id: "manual"});',
+    '  return <column id="root">',
+    '    <Nested />',
+    '    <label id="single">Before {count} after</label><label {...props}>Spread</label>',
+    '    {plain}',
+    '  </column>;',
+    '}',
+    'mount(Root);',
+  ].join("\n");
+  await fs.writeFile(entry, source);
+  const outputs = {};
+  for (const profile of ["release", "debug"]) {
+    const output = path.join(dist, profile + ".js");
+    await buildApplication({ entry, output, artifactId: "guide", framework: "solid", profile });
+    outputs[profile] = await fs.readFile(output, "utf8");
+  }
+  function execute(script, stack = true) {
+    const ops = [], ids = new Map();
+    const host = vm.createContext({ console, queueMicrotask, performance, setTimeout, clearTimeout,
+      cavettoEmit(raw) {
+        for (const op of JSON.parse(raw)) {
+          ops.push(op);
+          if (op[0] === "attr" && op[2] === "id") ids.set(op[3], op[1]);
+        }
+      },
+    });
+    if (!stack) vm.runInContext("Error.stackTraceLimit = 0", host);
+    vm.runInContext(script, host, { filename: "guide.js", timeout: 10_000 });
+    host.__cavettoTick();
+    const own = host.__cavettoDevOwnership;
+    function owner(id) {
+      assert(ids.has(id), "missing control " + id);
+      return own.instances[own.nodeToInstance[ids.get(id)]];
+    }
+    return { ops, owner, own };
+  }
+  const dev = execute(outputs.debug);
+  const production = execute(outputs.release);
+  assert.deepEqual(dev.ops, production.ops);
+  assert.equal(production.own, undefined);
+  assert(!/__cavetto(?:Read)?DevOwnership|generated_column|sourceMappingURL|guide\.tsx/.test(outputs.release));
+  for (const script of Object.values(outputs)) {
+    assert(!/cavetto(?:\0|\\x00|\\u0000)\d/.test(script), "compiler tag leaked into output");
+  }
+  const map = new SourceMap(JSON.parse(await fs.readFile(path.join(dist, "debug.js.map"), "utf8")));
+  for (const [id, name, tag] of [
+    ["root", "column", '<column id="root"'],
+    ["single", "label", '<label id="single"'],
+    ["spread", "label", "<label {...props}"],
+    ["nested", "Nested", "<Nested />"],
+  ]) {
+    const item = dev.owner(id);
+    assert(item, "missing owner " + id);
+    assert.equal(item.component_name, name);
+    const loc = map.findEntry(item.generated_line - 1, item.generated_column);
+    assert.equal(path.basename(loc.originalSource), "guide.tsx");
+    const line = source.split("\n")[loc.originalLine];
+    assert(line.includes(tag), "incorrect JSX line for " + id + ": " + line);
+    assert.equal(loc.originalColumn, line.indexOf(tag) + 1, id);
+  }
+  assert.equal(dev.owner("single").node_ids.length, 1, "anonymous fragments must not gain an owner");
+  assert.equal(dev.owner("manual"), undefined);
+  assert.equal(execute(outputs.debug, false).owner("single"), undefined, "do not guess without a stack");
+});

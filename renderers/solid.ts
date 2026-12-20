@@ -104,7 +104,17 @@ function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } 
 const _renderer=createRenderer({
   createElement(name: string, staticProps?: Record<string, unknown>) {
     const node=makeNode("element",name);
-    if (process.env.NODE_ENV !== "production") rememberOwner(node);
+    if (process.env.NODE_ENV !== "production") {
+      // Only transformed JSX with an exact source position carries the third
+      // argument. Never guess a source for direct renderer calls or text nodes.
+      if (!_devCompStack.length && arguments[2] === true) {
+        const loc = _parseTopStackLoc(new Error().stack);
+        if (loc) _devNodeOwners?.set(node, { parent: null, instance: {
+          instance_id: "comp-" + ++_devInstSeq, component_name: name, parent_instance_id: null,
+          generated_line: loc.line, generated_column: loc.column,
+        } });
+      } else rememberOwner(node);
+    }
     if(staticProps){
       for(const k in staticProps){
         applyProperty(node,k,staticProps[k],undefined);

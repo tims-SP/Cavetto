@@ -22,25 +22,55 @@ function workspaceRenderer(file) {
 // a synthetic createComponent callee. The stack points at that callee. Carry
 // the tag's position over to it so nested components resolve to their own line.
 function componentLocations(renderer) {
+  // Universal constructs fresh string literals for native elements. It drops
+  // every position, including for <label/>. Preserve a unique opening tag
+  // through that pass, including spread props, siblings and reordered children.
+  // NUL cannot occur in an actual JSX name. These keys never leave Babel.
+  const tags = new Map();
   return {
     name: "cavetto-component-locations",
+    pre(file) {
+      file.path.traverse({
+        JSXElement({ node }) {
+          const opening = node.openingElement.name;
+          if (opening.type !== "JSXIdentifier" || !opening.loc || !/^[a-z]/.test(opening.name)
+              || opening.name === "this") return;
+          const key = "cavetto\0" + tags.size;
+          tags.set(key, { name: opening.name, loc: opening.loc });
+          opening.name = key;
+          if (node.closingElement) node.closingElement.name.name = key;
+        },
+      });
+    },
     post(file) {
-      const imports = new Set();
+      const imports = new Map();
       for (const item of file.ast.program.body) {
         if (item.type !== "ImportDeclaration" || item.source.value !== renderer) continue;
         for (const spec of item.specifiers) {
-          if (spec.imported?.name === "createComponent") imports.add(spec.local.name);
+          if (spec.imported) imports.set(spec.local.name, spec.imported.name);
         }
       }
-      if (!imports.size) return;
       file.path.traverse({
         CallExpression({ node }) {
-          if (node.callee.loc || !imports.has(node.callee.name)) return;
+          if (node.callee.loc) return;
+          const method = imports.get(node.callee.name);
           let tag = node.arguments[0];
+          if (method === "createElement") {
+            const original = tags.get(tag?.value);
+            if (!original) return;
+            tags.delete(tag.value);
+            tag.value = original.name;
+            node.callee.loc = original.loc;
+            if (node.arguments.length === 1) node.arguments.push(babel.types.nullLiteral());
+            node.arguments.push(babel.types.booleanLiteral(true));
+            return;
+          }
+          if (method !== "createComponent") return;
           while (tag?.type === "MemberExpression") tag = tag.object;
           if (tag?.loc) node.callee.loc = tag.loc;
         },
       });
+      if (tags.size) throw new Error("Unable to locate JSX elements in " + file.opts.filename);
     },
   };
 }
