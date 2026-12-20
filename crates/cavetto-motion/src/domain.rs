@@ -561,6 +561,7 @@ pub struct MotionDomain {
     pub capability_reports: BTreeMap<String, CapabilityStatus>,
     pub diagnostics: Vec<MotionDiagnostic>,
     finished_sessions: VecDeque<String>,
+    detached_tracks: VecDeque<String>,
     trace: BoundedTraceBuffer,
     next_order: u64,
 }
@@ -591,6 +592,7 @@ impl MotionDomain {
             capability_reports: BTreeMap::new(),
             diagnostics: Vec::new(),
             finished_sessions: VecDeque::new(),
+            detached_tracks: VecDeque::new(),
             trace: BoundedTraceBuffer::new(4096),
             next_order: 1,
         }
@@ -717,6 +719,7 @@ impl MotionDomain {
         self.identities.retain(|id, _| keep(id));
         self.layout_snapshots.retain(|id, _| keep(id));
         self.tracks.retain(|id, _| keep(id));
+        self.detached_tracks.retain(|id| keep(id));
         self.resolved_channels.retain(|(id, _), _| keep(id));
         self.capability_reports.retain(|id, _| keep(id));
         self.diagnostics.retain(|d| keep(&d.element_id));
@@ -735,11 +738,13 @@ impl MotionDomain {
         self.evict_motion(None, &reason);
         self.identities.clear();
         self.tracks.clear();
+        self.detached_tracks.clear();
         self.groups.clear();
         self.state_machines.clear();
         self.clear_sessions();
         self.resolved_channels.clear();
         self.capability_reports.clear();
+        self.trim_detached_diagnostics();
         self.diagnostics.retain(|d| d.code != "MOTION_SEQUENCE_GAP");
         self.diagnostics.push(make_diagnostic(
             "MOTION_SEQUENCE_GAP",
@@ -759,11 +764,6 @@ impl MotionDomain {
         if let Some(element_id) = element_id {
             self.layout_snapshots.remove(element_id);
             self.identities.remove(element_id);
-            // Completed tracks still contribute their final value. Do not let
-            // that fill override the next occupant of a recycled identity.
-            self.tracks.retain(|_, t| {
-                t.state != TrackState::Completed || t.descriptor.identity.element_id != element_id
-            });
         }
 
         for track in self.tracks.values_mut() {
@@ -785,6 +785,10 @@ impl MotionDomain {
                     message: Some(format!("eviction: {reason}")),
                 });
             }
+        }
+
+        if let Some(element_id) = element_id {
+            self.retire_element_tracks(element_id);
         }
 
         let mut finished = Vec::new();
@@ -838,21 +842,10 @@ impl MotionDomain {
 
     fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), MotionError> {
         let now_us = self.clock.now_us;
-        self.identities
-            .entry(desc.identity.element_id.clone())
-            .or_insert_with(|| desc.identity.clone());
-
         // Capability negotiation (H13/H14)
         let capability = self
             .capabilities
             .check_channel(desc.channel, desc.declared_fallback.as_deref());
-        self.capability_reports.insert(
-            format!("{}.{:?}", desc.identity.element_id, desc.channel),
-            capability.clone(),
-        );
-        self.capability_reports
-            .insert(desc.track_id.clone(), capability.clone());
-
         // Negotiating a fallback informs the caller. An unsupported channel
         // must never run merely because a fallback was named in the request.
         if let CapabilityStatus::Unsupported { ref reason }
@@ -868,7 +861,6 @@ impl MotionDomain {
                 msg.clone(),
                 now_us,
             );
-            self.diagnostics.push(diag);
             self.trace.push(MotionTraceEvent {
                 seq: 0,
                 timestamp_us: now_us,
@@ -886,28 +878,26 @@ impl MotionDomain {
             });
             let order = self.next_order;
             self.next_order += 1;
-            self.tracks.insert(
-                desc.track_id.clone(),
-                RuntimeTrack {
-                    descriptor: desc,
-                    state: TrackState::Unsupported,
-                    current_value: MotionValue::Scalar { value: 0.0 },
-                    current_velocity: Vec::new(),
-                    effective_from: MotionValue::Scalar { value: 0.0 },
-                    start_scalars: Vec::new(),
-                    target_scalars: Vec::new(),
-                    initial_velocity: Vec::new(),
-                    started_at_us: now_us,
-                    last_tick_us: now_us,
-                    elapsed_ms: 0.0,
-                    cycle: 0,
-                    reversing: false,
-                    interruption_count: 0,
-                    submission_order: order,
-                    capability,
-                    downgraded_by_reduce_motion: false,
-                },
-            );
+            self.store_track(RuntimeTrack {
+                descriptor: desc,
+                state: TrackState::Unsupported,
+                current_value: MotionValue::Scalar { value: 0.0 },
+                current_velocity: Vec::new(),
+                effective_from: MotionValue::Scalar { value: 0.0 },
+                start_scalars: Vec::new(),
+                target_scalars: Vec::new(),
+                initial_velocity: Vec::new(),
+                started_at_us: now_us,
+                last_tick_us: now_us,
+                elapsed_ms: 0.0,
+                cycle: 0,
+                reversing: false,
+                interruption_count: 0,
+                submission_order: order,
+                capability,
+                downgraded_by_reduce_motion: false,
+            });
+            self.record_track_failure(diag);
             return Err(MotionError::UnsupportedCapability { reason: msg });
         }
 
@@ -927,7 +917,7 @@ impl MotionDomain {
                     err.to_string(),
                     now_us,
                 );
-                self.diagnostics.push(diag);
+                self.record_track_failure(diag);
                 return Err(err);
             }
         }
@@ -1045,7 +1035,7 @@ impl MotionDomain {
             downgraded_by_reduce_motion,
         };
 
-        self.tracks.insert(desc.track_id.clone(), track);
+        self.store_track(track);
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: now_us,
@@ -1821,6 +1811,7 @@ impl MotionDomain {
     pub fn reset_all(&mut self) {
         self.identities.clear();
         self.tracks.clear();
+        self.detached_tracks.clear();
         self.groups.clear();
         self.state_machines.clear();
         self.layout_snapshots.clear();

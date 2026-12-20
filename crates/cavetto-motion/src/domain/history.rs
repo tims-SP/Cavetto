@@ -1,6 +1,9 @@
 //! Retire presentation state without discarding live transitions or their trace.
 
-use super::{make_diagnostic, DiagnosticSeverity, MotionDomain, SessionStatus, TransitionSession};
+use super::{
+    make_diagnostic, DiagnosticSeverity, MotionDiagnostic, MotionDomain, RuntimeTrack,
+    SessionStatus, TrackState, TransitionSession,
+};
 
 // Match one default motion.trace inspection window. A session can span
 // many frames, so the independent trace ring keeps its own event budget.
@@ -27,7 +30,7 @@ impl MotionDomain {
             if old.status.is_terminal() {
                 self.finished_sessions.retain(|key| *key != old.session_id);
             }
-            self.release_shared_key(&old.shared_id);
+            self.release_capability_key(&old.shared_id);
         }
     }
 
@@ -52,12 +55,12 @@ impl MotionDomain {
                 .pop_front()
                 .expect("nonempty history");
             if let Some(retired) = self.sessions.remove(&oldest) {
-                self.release_shared_key(&retired.shared_id);
+                self.release_capability_key(&retired.shared_id);
             }
         }
     }
 
-    fn release_shared_key(&mut self, key: &str) {
+    fn release_capability_key(&mut self, key: &str) {
         if self.sessions.values().any(|s| s.shared_id == key) {
             return;
         }
@@ -78,6 +81,109 @@ impl MotionDomain {
                 .insert(key.to_owned(), track.capability.clone());
         } else {
             self.capability_reports.remove(key);
+        }
+    }
+
+    // Register the descriptor, identity and both public capability keys together.
+    // Failed topology validation has no owner and must not publish any of these.
+    pub(super) fn store_track(&mut self, track: RuntimeTrack) {
+        let desc = &track.descriptor;
+        let key = desc.track_id.clone();
+        self.identities
+            .entry(desc.identity.element_id.clone())
+            .or_insert_with(|| desc.identity.clone());
+        self.capability_reports.insert(
+            format!("{}.{:?}", desc.identity.element_id, desc.channel),
+            track.capability.clone(),
+        );
+        self.capability_reports
+            .insert(key.clone(), track.capability.clone());
+        if let Some(old) = self.tracks.insert(key, track) {
+            // A late FIFO expiry must never retire the new owner.
+            if old.state.is_terminal() {
+                self.detached_tracks
+                    .retain(|id| id != &old.descriptor.track_id);
+            }
+            let old = old.descriptor;
+            let current = &self.tracks[&old.track_id].descriptor;
+            if old.identity.element_id != current.identity.element_id
+                || old.channel != current.channel
+            {
+                self.release_capability_key(&format!(
+                    "{}.{:?}",
+                    old.identity.element_id, old.channel
+                ));
+            }
+        }
+    }
+
+    pub(super) fn retire_element_tracks(&mut self, element_id: &str) {
+        let mut discard = Vec::new();
+        let mut detached = Vec::new();
+        for (id, track) in &self.tracks {
+            if track.descriptor.identity.element_id != element_id {
+                continue;
+            }
+            // A completed track still contributes its fill. Remove it before
+            // the next occupant draws. Cancellation and refusal remain
+            // inspectable after unmount, including idempotent late cancels.
+            if track.state == TrackState::Completed {
+                discard.push(id.clone());
+            } else if !self.detached_tracks.contains(id) {
+                detached.push(id.clone());
+            }
+        }
+        self.detached_tracks.extend(detached);
+        while self.detached_tracks.len() > HISTORY_LIMIT {
+            discard.push(self.detached_tracks.pop_front().expect("nonempty history"));
+        }
+        for key in discard {
+            if let Some(track) = self.tracks.remove(&key) {
+                self.release_capability_key(&key);
+                self.release_capability_key(&format!(
+                    "{}.{:?}",
+                    track.descriptor.identity.element_id, track.descriptor.channel
+                ));
+            }
+        }
+        self.trim_detached_diagnostics();
+    }
+
+    pub(super) fn record_track_failure(&mut self, diagnostic: MotionDiagnostic) {
+        // Preserve the latest refusal for each live request. Repeated invalid
+        // submissions with the same ID must not crowd out unrelated failures.
+        self.diagnostics.retain(|d| {
+            d.code != diagnostic.code
+                || d.element_id != diagnostic.element_id
+                || d.channel != diagnostic.channel
+                || d.track_ids != diagnostic.track_ids
+        });
+        self.diagnostics.push(diagnostic);
+        self.trim_detached_diagnostics();
+    }
+
+    pub(super) fn trim_detached_diagnostics(&mut self) {
+        if self.diagnostics.len() <= HISTORY_LIMIT {
+            return;
+        }
+        let detached = |d: &MotionDiagnostic| {
+            !d.track_ids.is_empty() && !self.identities.contains_key(&d.element_id)
+        };
+        let mut excess = self
+            .diagnostics
+            .iter()
+            .filter(|d| detached(d))
+            .count()
+            .saturating_sub(HISTORY_LIMIT);
+        if excess > 0 {
+            self.diagnostics.retain(|d| {
+                if excess > 0 && detached(d) {
+                    excess -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
         }
     }
 

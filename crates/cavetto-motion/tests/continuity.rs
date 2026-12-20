@@ -1,4 +1,6 @@
 use cavetto_motion::*;
+#[path = "continuity/detached_tracks.rs"]
+mod detached_tracks;
 
 fn rect(element: &str, width: f32) -> LayoutSnapshot {
     LayoutSnapshot {
