@@ -33,6 +33,7 @@ node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls
 node tools/node-compat/format-interop.mts "$exe" /workspace/node-official > format-interop.json
 (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" /workspace/node-official) > process-abort-interop.json
 node tools/node-compat/really-exit-interop.mts "$exe" /workspace/node-official > really-exit-interop.json
+node tools/node-compat/strip-types-interop.mts "$exe" > strip-types-interop.json
 node tools/node-compat/compile-cache-interop.mts "$exe" > compile-cache-interop.json
 node tools/node-compat/worker-limits-interop.mts "$exe" /workspace/node-official > worker-limits-interop.json
 node tools/node-compat/tls-export-interop.mts "$exe" /workspace/node-official > tls-export-interop.json
