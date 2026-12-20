@@ -75,5 +75,36 @@ class ProjectChecks(unittest.TestCase):
                 NotesProject(args, root / "copy", "web", [], existing=first)
 
 
+class ReceiptChecks(unittest.TestCase):
+    """An archived, complete run is the input to the offline verifier only."""
+
+    def setUp(self):
+        self.root = TOOLS.parent / "docs/evidence/rune-linux-2026-12-19/ecosystem"
+        self.events = json.loads((self.root / "summary.json").read_text())["events"]
+
+    def test_every_recorded_frame_matches_its_receipt(self):
+        suite.verify_recipients(self.events)
+        seen = set()
+        for row in self.events:
+            name = "blank-trial.png" if row["event"] == "trial-timeout" else row.get("image")
+            if name:
+                self.assertEqual(Path(name).name, name)
+                self.assertNotIn(name, seen)
+                seen.add(name)
+                self.assertEqual(sha256(self.root / name), row.get("screenshot_sha256", row.get("sha256")))
+        self.assertEqual(len(seen), 54)
+
+    def test_rejects_wrong_key_duplicated_download_changed_package_and_missing_shutdown(self):
+        for event, field in (("trusted-fingerprint", "sha256"), ("download-verified", "signed_sha256"),
+                             ("opened-selection", "digest"), ("desktop-closed", "exit"),
+                             ("downloaded-app-complete", "private_data_removed")):
+            index = max(i for i, item in enumerate(self.events) if item["event"] == event)
+            before, row, after = self.events[:index], self.events[index], self.events[index + 1:]
+            for replacement in ([], [row, row], [{**row, field: "0" * 64}]):
+                with self.subTest(event=event, count=len(replacement)):
+                    with self.assertRaises(AssertionError):
+                        suite.verify_recipients(before + replacement + after)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ import argparse
 from importlib import import_module
 import json
 from pathlib import Path
+import re
 import tempfile
 
 from manager_x11 import portal_services
@@ -126,6 +127,45 @@ def develop(native, web):
     return after
 
 
+def verify_recipients(events):
+    """Correlate the GUI selections (including restarts) with this publisher."""
+    def receipts(target, event):
+        return [item for item in events if item["target"] == target and item["event"] == event]
+
+    def publication(event):
+        return receipts("registry", event)
+
+    def desktop_events(event):
+        return receipts("registry-manager", event)
+
+    def digest(value):
+        require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value), "invalid digest")
+        return value
+
+    publishers = publication("provisioned")
+    verified = desktop_events("verified")
+    require(len(publishers) == len(verified) == 1, "missing or ambiguous publisher")
+    key = digest(publishers[0]["publisher"])
+    require(verified[0]["publisher_sha256"] == key, "unexpected desktop publisher")
+    releases = publication("published")
+    require([item["version"] for item in releases] == [1, 2, 3], "wrong release sequence")
+    signed = {item["version"]: digest(item["signed_sha256"]) for item in releases}
+    require(len(set(signed.values())) == 3, "duplicate signed artifact")
+    expected = [(v, signed[v]) for v in (1, 3)]
+    require([(r["version"], r["signed_sha256"]) for r in desktop_events("download-verified")] == expected,
+            "download differs from publication")
+    require([(r["version"], r["sha256"]) for r in desktop_events("trusted-fingerprint")] == [(1, key), (3, key)],
+            "publisher changed during review")
+    opened = [(r["id"], r["version"], r["digest"]) for r in desktop_events("opened-selection")]
+    require(opened == [(registry.APP, v, signed[v]) for v in (1, 1, 3, 3)], "wrong app opened or restored")
+    require([r["version"] for r in desktop_events("saved")] == [1, 3], "missing edit")
+    require([(r["session"], r["exit"]) for r in desktop_events("desktop-closed")]
+            == [(f"recipient-{n}", 0) for n in (1, 2, 3)], "desktop exit missing or abnormal")
+    removed = desktop_events("downloaded-app-complete")
+    require(len(removed) == 1 and removed[0]["app_removed"] is True and removed[0]["private_data_removed"] is True,
+            "incomplete removal")
+
+
 def deliver(project, executable, build, portal_prefix):
     project.target = "registry"
     project.run(["npm", "run", "typecheck"])
@@ -141,8 +181,12 @@ def deliver(project, executable, build, portal_prefix):
             and all(first[0][key] == build[key] for key in ("source_sha256", "config_sha256")),
             "published v1 changed after verification")
     manager.install_downloads(distribution, portal_prefix)
+    verify_recipients(project.report["events"])
+    captures = {name: sha256(project.output / (name + ".png")) for name in
+                ("linux", "linux-saved", "linux-reopened", "web-validation", "web-restored")}
     project.record("ecosystem-complete", debug_revision=build["revision"],
-                   first_signed_sha256=first[0]["signed_sha256"], recipients=["cli", "desktop"])
+                   first_signed_sha256=first[0]["signed_sha256"], recipients=["cli", "desktop"],
+                   developer_captures=captures)
 
 
 def main():

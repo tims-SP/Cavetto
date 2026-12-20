@@ -167,3 +167,38 @@ python3 tools/e2e/run-linux-workspace.py --feed tests/fixtures/foundation.xml \
   --width 320 --height 568 --out "$(mktemp -d)"
 python3 tools/e2e/run-linux-reading.py --out "$(mktemp -d)"
 ```
+
+## 同一份工程交付到两个独立的用户环境
+
+12 月 19 日 23:33 至 20 日 00:02 UTC 的[原始事件与各组件摘要](rune-linux-2026-12-19/ecosystem/summary.json)共 163 条。SDK 为 `c99ec208…`，桌面程序为 `12495079…`。本轮使用调试版桌面、CPU 绘制、Xvfb 内的 X11 实窗与 XTEST、Chromium 156.0.8078.79、回环分发服务、一次性测试签名密钥和独立配置目录。未接入系统输入法。
+
+1. 用发布形态的 SDK 压缩包创建笔记应用，同时启动原生与 Web 的开发服务。两边在同一行定位到源码，拒绝损坏的 TSX，修复后映射从第 33 行变为第 37 行，两边均拒绝保存空白。分别保存和重新读取各自的笔记。最终两边的源码摘要均为 `288d61ad…`，配置均为 `ed404ed2…`，首次发布仍使用这份输入。
+2. 在 CLI 用户环境运行签名的 v1，保存 maple syrup。v2 试运行写入被拒后抛错，恢复 v1。v3 读回旧值并保存 mango cake。独立的 Journal v5 在空白画面停留，31.862 秒后结束试运行并恢复 v4。删除 Journal 后笔记仍可读。另测显式回退、保留数据卸载、拒绝降级、重装和清除后首次启动。
+3. 图形用户从同一服务取得 v1、v3。用桌面文件选择器逐一选择包和独立取得的公钥，核对指纹，安装、写入、关闭、更新、再次写入、重启、清除。四次打开的实际摘要分别对应 v1、v1、v3、v3，三次管理窗口正常退出。图形流程需要先下载文件，尚无在线商店页面。
+4. 59 张原图全部进入 [SHA256SUMS](rune-linux-2026-12-19/SHA256SUMS)。其中 54 张另带逐项事件摘要，另外 5 张开发过程截图在本次旧记录中没有逐项摘要。离线测试校验前者和两份下载记录、发布者、打开顺序及清理回执，也拒绝缺失、重复和替换的记录。复验文件不会重放用户输入。
+
+**仍有首帧缺陷。** [首次安装确认页](rune-linux-2026-12-19/ecosystem/recipient-1-download-review.png)应用名末尾两字为缺字框，[后续更新确认页](rune-linux-2026-12-19/ecosystem/recipient-2-update-review.png)已恢复。原运行的步骤检查没有发现这段时间差。后续使用 `e11a1629…` 在 CPU 绘制的冷进程复现，观察到首次画面后约 202 至 490 毫秒重绘。安装时应能立即看清应用身份。该轮只确认输入与数据流，M1-CJK 和 M6 仍须复验。
+
+以下命令在准备好开发工具包、桌面程序、SDK 压缩包、Linux X11 测试环境、GTK 及 XDG 文件选择服务和 Playwright 后运行，输出路径须尚不存在。记录中的分发地址、测试私钥和本机路径不随截图交付。
+
+```sh
+RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null python3 tools/e2e/run-ecosystem.py \
+  --dev-home "$DEV_HOME" --desktop "$DESKTOP" --sdk "$SDK_TGZ" \
+  --executable "$CHROMIUM" --portal-prefix "$PORTAL_PREFIX" --out "$OUT"
+python3 -m unittest discover -s tools/tests -p test_ecosystem.py
+(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c --quiet SHA256SUMS)
+```
+
+## 仅通过 Wayland 连接的桌面进程
+
+12 月 20 日 00:05 至 00:11 UTC。桌面 SHA-256 为 `5e3640f9e1c8df09666c67616e106dda17832b0a7f2d0d8e125a3327cfb92ae2`。在 1024 × 768 的 Xvfb 窗口里运行 Cage 0.2.0（wlroots 0.18，X11 后端，Pixman 合成）。子进程取消 `DISPLAY`，通过 `wayland-info` 确认私有 Wayland 显示可用，指定空白配置目录启动。XTEST 仅向外层合成器投递鼠标事件。本轮未覆盖物理 GPU、桌面级输入法和真实会话的缩放。
+
+- [首页](rune-linux-2026-12-19/wayland/home.png)打开 [Reader](rune-linux-2026-12-19/wayland/reader.png)，[收藏至 Board](rune-linux-2026-12-19/wayland/added.png) 后选择[另存](rune-linux-2026-12-19/wayland/save.png)，确认[保存到 Documents](rune-linux-2026-12-19/wayland/saved.png) 和[文件回执](rune-linux-2026-12-19/wayland/receipt.png)。
+- 强制结束本次的私有合成器，桌面因 Wayland 连接中断退出 1，错误包含 `Broken pipe`，没有 panic。新合成器和新进程[再次打开](rune-linux-2026-12-19/wayland/restart.png)后，[Files](rune-linux-2026-12-19/wayland/files-restart.png) 仍显示文件。实读 `article-568220dc3deb9ba8.txt` 为 193 字节，SHA-256 均为 `568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b`。
+- 外层 Alt+F4 同样会关闭 Cage，本次没有验证 Wayland 应用自行正常退出。断连后主程序仍显示“无法打开窗口”，需区分启动失败和运行中断开。
+
+## 分项补测索引
+
+- [工作台应用与设置](rune-linux-2026-12-19/workspace/shell-apps/summary.json)、[窄窗滚动](rune-linux-2026-12-19/workspace/narrow-current/report.json)、[1.5 倍缩放](rune-linux-2026-12-19/workspace/scaled-current/report.json)、[分屏阅读与保存](rune-linux-2026-12-19/workspace/reading/report.json)。以各次 JS 和宿主摘要区分版本。
+- [管理器的独立安装与修复](rune-linux-2026-12-19/manager/summary.json)、[调试双向定位](rune-linux-2026-12-19/sources/lookup.json)、[日历与图表的双端输入](rune-linux-2026-12-19/calendar/calendar.json)。
+- [效果合成的 CPU 与 Vulkan 对照](rune-linux-2026-12-19/effects/README.md)记录像素取样和驱动。本机 Vulkan 使用软件驱动。滚动事件超过 5 秒仍需区分未接收和结果未知，不可因迟到的画面而补报按时成功。
