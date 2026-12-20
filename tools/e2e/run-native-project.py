@@ -206,17 +206,43 @@ class NativeNotes(NotesProject):
             until(lambda: subprocess.check_output(["fcitx5-remote", "-n"], env=self.env, timeout=10,
                                                   text=True).strip() == name, "input method " + name, timeout=15)
 
+        def candidates(visible):
+            def matches():
+                found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Fcitx5 Input Window$"],
+                                       env=self.env, capture_output=True, check=False, timeout=10)
+                require(found.returncode in (0, 1) and not found.stderr, "could not inspect Fcitx candidates")
+                return bool(found.stdout.strip()) == visible
+
+            until(matches, "Fcitx candidates " + ("shown" if visible else "hidden"), timeout=15)
+
+        def preedit(keys, expected, filename):
+            self.window.type(keys, delay=140)
+            candidates(True)
+            self.value(expected)
+            self.window.active()
+            # XIM draws a separate window. Capture the visible client rectangle on
+            # this private desktop, otherwise the candidates can be solid black.
+            subprocess.run(["import", "-screen", "-window", self.window.wid, self.output / filename],
+                           env=self.env, check=True, timeout=20)
+
+        # Rune groups adjacent deletes and IME commits as typing. Move the
+        # caret away and back so undo must revert only this composition.
+        self.window.key("Left", "Right")
         method("pinyin")
-        self.window.type("nihao", delay=140)
-        self.window.screenshot(self.output / "composing.png")
-        self.value(before)
+        preedit("nihao", before, "composing.png")
         self.window.key("space")
+        candidates(False)
         self.value(before + "你好")
-        self.window.type("zhong", delay=140)
+        preedit("zhong", before + "你好", "cancelling.png")
         self.window.key("Escape")
+        candidates(False)
         self.value(before + "你好")
         method("keyboard-us")
-        self.record("composed", language="zh-CN", cancelled_second_preedit=True)
+        self.window.key("ctrl+z")
+        self.value(before)
+        self.window.key("ctrl+shift+z")
+        self.value(before + "你好")
+        self.record("composed", language="zh-CN", cancelled_second_preedit=True, atomic_undo_redo=True)
         return before + "你好"
 
     def edit(self):
