@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {installStrictMessages} from "./assert-messages.ts";
 import {installErrorAssertions} from "./assert-error.ts";
 import {installAsyncAssertions} from "./assert-promises.ts";
 import {installFailureAssertions} from "./assert-failure.ts";
@@ -164,6 +165,7 @@ export function installAssertions(strictEqual: Compare) {
       Reflect.set(this,alias,Reflect.get(this,key));
   }
   for (const api of [assert,assert.strict]) Object.assign(api,{Assert,CallTracker,partialDeepStrictEqual});
+  installStrictMessages();
   for (const [key,method] of Object.entries(assert)) {
     if (["strict","Assert","AssertionError","CallTracker"].includes(key) || typeof method !== "function") continue;
     Object.defineProperty(Assert.prototype,key,{writable:true,configurable:true,value:function(this: object,...args:unknown[]) {
