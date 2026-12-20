@@ -39,7 +39,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential binutils pkg-config clang cmake ninja-build dpkg-dev desktop-file-utils \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libfontconfig1-dev fonts-dejavu-core fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
+            libfontconfig1-dev fonts-dejavu-core fonts-noto-cjk libfreetype6-dev libasound2t64 \
             libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon sway grim \
             libglib2.0-bin tesseract-ocr tesseract-ocr-eng xdg-desktop-portal xdg-desktop-portal-gtk
           python -m pip install -r tools/tests/requirements.txt
@@ -51,11 +51,18 @@ jobs:
           rustc -vV > target/reports/toolchain.txt
           python tools/verify_rune_dependencies.py
           python -m unittest discover -s tools/tests -p 'test_linux_desktop*.py' -v
-          python -m unittest tools.tests.test_linux_manager -v
+          python -m unittest tools.tests.test_linux_manager tools.tests.test_linux_picker -v
+          python -m unittest tools.tests.test_build_media tools.tests.test_linux_audio -v
       - name: Build and verify the two release packages
         run: |
           python tools/package_core.py linux --release --deb --out target/linux-desktop
           (cd target/linux-desktop && sha256sum --check SHA256SUMS)
+      - name: Verify native stereo playback from this desktop build
+        shell: bash
+        run: |
+          mapfile -d '' -t archives < <(find target/release/build -type f -name libcavetto_media.a -print0)
+          test "${#archives[@]}" -eq 1
+          python tools/e2e/run-linux-audio.py --archive "${archives[0]}" --out target/reports/pcm
       - name: Prepare the release CLI and public SDK for signing isolated test apps
         run: |
           kit="$RUNNER_TEMP/cavetto-kit"
