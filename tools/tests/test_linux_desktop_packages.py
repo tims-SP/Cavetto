@@ -261,6 +261,51 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "checksum"):
             packages.checksums(self.root)
 
+    @unittest.skipUnless(shutil.which("dpkg-query"), "dpkg metadata client required")
+    def test_dpkg_inventory_supports_both_multiarched_and_legacy_lists(self):
+        arch = desktop.ARCHITECTURES[packages.platform.machine()]
+        status = ("Package: libc6\nStatus: install ok installed\nPriority: required\nSection: libs\n"
+                  f"Architecture: {arch}\nVersion: 2.36\nMaintainer: Fixture\nDescription: test\n")
+        for label, multi in (("multi", True), ("legacy", False)):
+            with self.subTest(mode=label):
+                src = self.root / label
+                db = self.root / "private" / label
+                info = src / "info"
+                info.mkdir(parents=True)
+                (src / "status").write_text(status + ("Multi-Arch: same\n" if multi else "") + "\n")
+                name = f"libc6:{arch}" if multi else "libc6"
+                (info / (name + ".list")).write_text("/usr/lib/libc.so.6\n")
+                (info / (name + ".postinst")).write_text("not an inventory file")
+                (src / "lock").touch()
+                if multi:
+                    (src / "arch-native").write_text(arch + "\n")
+                    (info / "format").write_text("1\n")
+                packages.copy_dpkg_inventory(src, db)
+                self.assertEqual((db / "info/format").exists(), multi)
+                self.assertEqual((db / "arch-native").exists(), multi)
+                self.assertFalse((db / "lock").exists())
+                self.assertFalse(any(db.rglob("*.postinst")))
+                packages.verify_dpkg_inventory(db, {"PATH": "/usr/bin:/bin"})
+                (db / "info" / (name + ".list")).unlink()
+                with self.assertRaisesRegex(AssertionError, "Incomplete dpkg inventory"):
+                    packages.verify_dpkg_inventory(db, {"PATH": "/usr/bin:/bin"})
+                self.assertTrue((info / (name + ".list")).is_file())
+
+    def test_inventory_rejects_redirected_metadata_and_partial_dpkg_searches(self):
+        src = self.root / "host"
+        info = src / "info"
+        info.mkdir(parents=True)
+        (src / "status").touch()
+        (info / "format").symlink_to(src / "status")
+        with self.assertRaisesRegex(AssertionError, "Invalid dpkg metadata"):
+            packages.copy_dpkg_inventory(src, self.root / "private")
+        for owners, warnings in [("libc6: /lib/libc.so.6", "missing list for another package"),
+                                 ("other: /lib/libc.so.6", ""), ("libc6: /lib/libc.so.5", "")]:
+            response = subprocess.CompletedProcess([], 0, stdout=owners, stderr=warnings)
+            with self.subTest(owners=owners), patch.object(subprocess, "run", return_value=response):
+                with self.assertRaisesRegex(AssertionError, "Incomplete dpkg inventory"):
+                    packages.verify_dpkg_inventory(src, {})
+
     def test_private_desktop_filters_dev_auth_and_loader_environment(self):
         keys = ("HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
                 "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",

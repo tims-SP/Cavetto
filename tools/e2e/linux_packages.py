@@ -115,18 +115,39 @@ def check_deb(package, env):
         require(not process.wait(timeout=30) and not expected, "Incomplete Debian payload")
 
 
+def copy_dpkg_inventory(source, db):
+    """Copy metadata, never host maintainer scripts or locks, to a fresh private root."""
+    require(source.is_dir() and not source.is_symlink() and (source / "info").is_dir()
+            and not (source / "info").is_symlink(), "Invalid dpkg metadata directory")
+    (db / "info").mkdir(parents=True)
+    # Without info/format modern dpkg silently looks up libc6.list instead
+    # of libc6:ARCH.list. Older installations can lack the format marker.
+    optional = ("info/format", "arch", "arch-native")
+    paths = [source / "status", *(source / "info").glob("*.list")]
+    paths.extend(source / name for name in optional if os.path.lexists(source / name))
+    for path in paths:
+        require(path.is_file() and not path.is_symlink(), f"Invalid dpkg metadata: {path.name}")
+        shutil.copyfile(path, db / path.relative_to(source))
+
+
+def verify_dpkg_inventory(db, env):
+    """Make dpkg read the lists. Its exit status alone does not reject missing files."""
+    result = subprocess.run(["dpkg-query", f"--admindir={db}", "--search", "*/libc.so.6"],
+                            stdin=subprocess.DEVNULL, capture_output=True, env=env, text=True, timeout=90)
+    arch = desktop.ARCHITECTURES[platform.machine()]
+    owners = {line.partition(": ")[0] for line in result.stdout.splitlines() if line.endswith("/libc.so.6")}
+    require(result.returncode == 0 and not result.stderr.strip() and owners & {"libc6", f"libc6:{arch}"},
+            f"Incomplete dpkg inventory for {arch}: {result.stderr[:500]}")
+
+
 def dpkg(package, release, work, env):
     """Keep the live host read-only. Let dpkg check real dependencies under a private root."""
     require(os.geteuid() != 0, "Run the desktop acceptance as a normal user")
     check_deb(package, env)
     root = work / "dpkg-root"
     db = root / "var/lib/dpkg"
-    db.mkdir(parents=True)
-    source = Path("/var/lib/dpkg")
-    shutil.copyfile(source / "status", db / "status")
-    (db / "info").mkdir()
-    for path in (source / "info").glob("*.list"):
-        shutil.copyfile(path, db / "info" / path.name)
+    copy_dpkg_inventory(Path("/var/lib/dpkg"), db)
+    verify_dpkg_inventory(db, env)
     require(b"\nPackage: cavetto\n" not in b"\n" + (db / "status").read_bytes(),
             "Run the Debian test on a system without Cavetto installed")
     arguments = ["dpkg", f"--root={root}", f"--log={root / 'dpkg.log'}", "--force-not-root", "--no-triggers"]
