@@ -55,6 +55,11 @@ def verify_save(view, storage, read_file, title, text):
     require(receipt["sha256"] == digest and receipt["bytes"] == len(content), "Receipt disagrees with file")
     view.click("file-receipt-toggle", "file-digest")
     require(view.node("file-digest")[0]["name"].replace(" ", "") == digest, "Displayed digest is different")
+    storage_info = view.node("storage-spaces-summary")[0]
+    home = json.loads(storage_info["value"])["cavetto_home"]
+    require(home["file_count"] == 1 and home["total_bytes"] == len(content), "Home inventory disagrees with save")
+    require(storage_info["name"].endswith("across 1 file"), "Home summary should show exactly one file")
+    view.report["homeSummary"] = storage_info["name"].splitlines()[-1]
     view.report["receipt"] = receipt
     view.snapshot("saved")
     return relative, content
@@ -72,6 +77,11 @@ def drive(options, env, *, host, cli, storage, read_file, no_files, **_):
             require(text.strip(), "Missing article content")
             view.click("collect", "board-title", title)
             view.click("nav-apps", "provider-collect-revoke")
+            require(view.node("apps-manager-unavailable")[0].get("bounds"), "Missing developer session notice")
+            message = view.node("apps-empty")[0]["name"]
+            require(message == "Open the Cavetto desktop app to check installed packages.",
+                    "Developer session must direct users to the desktop instead of reporting an empty catalog")
+            view.report["catalogGuidance"] = message
             connections(view, "initial", collect=True, save=True)
             view.click("provider-collect-revoke", "provider-collect-allow")
             connections(view, "sharing-off", collect=False, save=True)
