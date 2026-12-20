@@ -430,13 +430,26 @@ try {
     const sourceDir="/official-source/test/parallel";
     const outfile = join(dir,name);
     const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
+    const childFixture = test==="url-parse-deprecation" ? "/test/fixtures/node_modules/url-deprecations.js" : undefined;
+    // The fixed entry grant runs the same bundle in a separate process.
+    // Do not forward the parent selector in the child's environment.
+    const dispatch = childFixture ? `
+        if (process.env.BENCH_DRIVER==="official-parent") {
+          delete process.env.BENCH_DRIVER;
+          process.argv[1]=${JSON.stringify(sourceDir+"/"+name)};
+          ${entry}
+        } else {
+          if(process.argv[1]!==${JSON.stringify(childFixture)})throw Error("Unexpected fixture entry");
+          process.on("warning",w=>process.stderr.write("["+w.code+"] "+w.name+": "+w.message+"\\n"));
+          require(${JSON.stringify(join(checkout,"test/fixtures/node_modules/url-deprecations.js"))});
+        }` : entry;
     const contents = `const h=require("./official-common.cjs");
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures",${JSON.stringify(sourceDir)});
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         if (${flags.includes("--pending-deprecation")}) process.execArgv.push("--pending-deprecation");
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
-        ${entry}
+        ${dispatch}
         h.bodyDone();
       } catch(e) {h.fail(e)}`;
     const data=join(dir,test);
@@ -486,7 +499,8 @@ try {
         BENCH_CLUSTER_PRIMARY:clusterSupervisor?"1":"0",
         BENCH_CLUSTER_LISTEN:clusterEntry?"1":"0",
         BENCH_CLUSTER:clusterEntry?"1":"0",
-        BENCH_NODE_ENTRY_ARGV:clusterSupervisor?JSON.stringify([filename,"--cluster"]):clusterEntry?JSON.stringify([filename]):test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
+        BENCH_DRIVER:childFixture?"official-parent":process.env.BENCH_DRIVER,
+        BENCH_NODE_ENTRY_ARGV:childFixture?JSON.stringify([childFixture]):clusterSupervisor?JSON.stringify([filename,"--cluster"]):clusterEntry?JSON.stringify([filename]):test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
           (test==="fs-write-stream-patch-open" || test==="worker-process-env")?JSON.stringify([filename,"child"]):undefined,
         BENCH_UNIX_BINDINGS:test==="net-boundsocket" ? JSON.stringify([
           ...["addr","server","src","dst","reconnect","reconnect-src"].map(suffix=>"/official-tmp/node.sock-"+suffix),

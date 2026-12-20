@@ -27,7 +27,11 @@ function mustNotMutateObjectDeep(value){
 const expectedWarnings=[],observedWarnings=[];
 function expectWarning(type,message,code){
  if(typeof type==='string'){
-  if(Array.isArray(message))return expectWarning({[type]:message});
+  if(Array.isArray(message)) {
+   if(!message.length)return;
+   if(Array.isArray(message[0]))return expectWarning({[type]:message});
+   return expectWarning(type,message[0],message[1]);
+  }
   expectedWarnings.push({name:type,message,code});
   return;
  }
@@ -45,6 +49,19 @@ function expectWarning(type,message,code){
 const allowedGlobals = new Set();
 let checkGlobals = false;
 const common={
+ spawnPromisified(...args){
+  const child_process=process.getBuiltinModule("child_process");
+  return new Promise((resolve,reject)=>{
+   const child=child_process.spawn(...args);
+   const stdout=[],stderr=[];
+   child.stdout.on("data",chunk=>stdout.push(chunk));
+   child.stderr.on("data",chunk=>stderr.push(chunk));
+   child.on("error",reject);
+   child.on("close",(code,signal)=>{
+    resolve({code,signal,stdout:Buffer.concat(stdout).toString("utf8"),stderr:Buffer.concat(stderr).toString("utf8")});
+   });
+  });
+ },
  isAlive(pid){
   try {process.kill(pid,'SIGCONT');return true} catch {return false}
  },
