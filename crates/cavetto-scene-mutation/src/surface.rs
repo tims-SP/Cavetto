@@ -93,6 +93,24 @@ impl Scene {
         local_id: Option<u64>,
         public_id: Option<&str>,
     ) -> Option<u64> {
+        self.surface_node(requester, local_id, public_id)
+            .filter(|id| *id != requester)
+    }
+
+    /// Is this the only attached control with the given public ID in its
+    /// own surface and revision? A direct control can be a child of the
+    /// Shell slot itself. This checks identity, not trust or visibility.
+    pub fn matches_surface_control(&self, target: u64, public_id: &str, revision: u64) -> bool {
+        revision == self.revision()
+            && self.surface_node(target, None, Some(public_id)) == Some(target)
+    }
+
+    fn surface_node(
+        &self,
+        requester: u64,
+        local_id: Option<u64>,
+        public_id: Option<&str>,
+    ) -> Option<u64> {
         let numeric = match (local_id, public_id) {
             (Some(id), None) if self.data.mounted_motion.is_empty() => Some(id),
             (Some(id), None) if u32::try_from(id).is_ok() => {
@@ -122,7 +140,7 @@ impl Scene {
             }
             pending.extend(&node.children);
         }
-        found.filter(|&id| attached && id != requester)
+        found.filter(|_| attached)
     }
 
     /// Local node numbers are u32 in this composition. The host assigns the
@@ -349,6 +367,21 @@ mod tests {
             .unwrap();
         let prefix = 3u64 << 32;
         let request = prefix | 3;
+        // Directly attached provider buttons have a Shell parent. Their
+        // identity is local to the target, never inherited from the slot.
+        let control = prefix | 2;
+        assert_eq!(pair.node(control).unwrap().parent, Some(3));
+        assert!(pair.matches_surface_control(control, "open", 4));
+        assert!(pair.matches_surface_control((5u64 << 32) | 2, "open", 4));
+        assert!(pair.matches_surface_control(2, "open", 4));
+        assert!(!pair.matches_surface_control(control, "open", 3));
+        assert!(!pair.matches_surface_control(control, "page", 4));
+        assert!(!pair.matches_surface_control(request, "open", 4));
+        assert!(!pair.matches_surface_control((8u64 << 32) | 2, "open", 4));
+        assert!(!page.matches_surface_control(4, "open", page.revision()));
+        assert!(page.matches_surface_control(2, "open", page.revision()));
+        assert_eq!(pair.resolve_surface_target(control, None, Some("open")), None);
+        assert_eq!(pair.resolve_surface_target(control, Some(2), None), None);
         assert_eq!(pair.resolve_surface_target(3, None, Some("open")), Some(2));
         assert_eq!(
             pair.resolve_surface_target(request, Some(2), None),
@@ -371,6 +404,8 @@ mod tests {
         assert_eq!(page.resolve_surface_target(3, Some(3), None), None);
         page.apply_batch(&[json!(["insert", 1, 4, null])]).unwrap();
         let duplicate = shell.mount_surfaces(&[("page", &page, 3)], 5).unwrap();
+        assert!(!duplicate.matches_surface_control(control, "open", 5));
+        assert!(!duplicate.matches_surface_control(prefix | 4, "open", 5));
         assert_eq!(
             duplicate.resolve_surface_target(request, None, Some("open")),
             None
@@ -382,6 +417,8 @@ mod tests {
         let replacement = shell
             .mount_surfaces(&[("page", &provider(6), 3)], 6)
             .unwrap();
+        assert!(!replacement.matches_surface_control(control, "open", 6));
+        assert!(replacement.matches_surface_control(prefix | 6, "open", 6));
         assert_eq!(
             replacement.resolve_surface_target(request, Some(2), None),
             None

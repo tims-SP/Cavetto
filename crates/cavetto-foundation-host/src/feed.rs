@@ -238,11 +238,11 @@ impl Workspace {
             || event.event_type != "click"
             || event.phase != EventPhase::Target
             || event.origin_node_id.is_some()
-            || event.scene_revision != self.scene.revision()
-            || self
-                .scene
-                .resolve_surface_target(event.target_node_id, None, Some(button))
-                != Some(event.target_node_id)
+            || !self.scene.matches_surface_control(
+                event.target_node_id,
+                button,
+                event.scene_revision,
+            )
             || node.name != "button"
             || node.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
             || !self.accepts_feed_intent(intent)
@@ -376,6 +376,9 @@ impl Workspace {
 
 fn failure(error: LibraryError) -> &'static str {
     match error {
+        LibraryError::NoPicker => "No file chooser is available on this system.",
+        LibraryError::InvalidEncoding => "Choose a file encoded as UTF-8.",
+        LibraryError::InvalidContent => "Choose a valid RSS or Atom feed.",
         LibraryError::Denied => "File access denied. Choose a file outside Cavetto’s private data.",
         LibraryError::Unavailable => "No file selected. The dialog closed or could not finish.",
         LibraryError::InvalidFile => {
