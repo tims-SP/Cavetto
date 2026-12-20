@@ -32,6 +32,16 @@
 
 需要临时查看其他内容时，运行 `npm run preview:web -- --feed=/absolute/path/feed.xml`。解压后的 Web Preview 开发包也可用 `./start /absolute/path/feed.xml`。本次会话的 **Source** 标明 **Session feed**，不会替换默认订阅。下次启动省略文件参数即可恢复。可用[浏览器回归脚本](../../tools/e2e/run-web-reader.py)检查普通启动、指定文件、权限拒绝和重启读取。
 
+**在工作台播放本地视频**。打开 **Files → Import a file…**，选择一个不超过 32 MiB 的 MP4、WebM 或 MKV。需要字幕时用同一入口再导入 UTF-8 的 SRT 或 WebVTT，限 512 KiB。进入 **Video → Add video**，选好字幕后按 **Load subtitles**，再在当前页面直接按 **Play**。导入会在本浏览器的 Home 保存一份副本。同名文件不会覆盖，不能直接打开网络视频地址。具体编码支持取决于随包解码器。损坏的字幕可单独替换或清除。
+
+[工作台](../../platforms/web/cavetto-foundation.js)只向应用提供播放状态。[宿主播放器](../../platforms/web/cavetto-video.js)核对当前应用实例、画面代次和已绘制的 `video-output` 槽位，按实际裁剪区域显示视频，在对话框出现时隐藏视频平面。暂停、切换或退出视频页时保存进度，正常播放时约每五秒记录一次。切换浏览器标签页会停止播放，返回后可手动继续。关闭播放、代次替换、页面隐藏或会话被拒绝都会回收资源。直接关闭浏览器时，只能保证读回最后成功落盘的位置。
+
+当前 Web Preview 包将 FFmpeg 静态链接到 `pkg/cavetto_video.wasm`。[解码 Worker](../../platforms/web/cavetto-video-worker.js)通过一次授予的只读 Blob 按偏移读入电影，不接收系统路径。WASI 环境为空，所有文件描述符与路径操作拒绝。[浏览器输出](../../platforms/web/cavetto-video-static.js)使用 Canvas 画面和 48 kHz 双声道 AudioContext。Worker 每次最多传回 16 个数据包，按可用画面队列和剩余字节提前结束。启动时为音频预留约 125 毫秒的缓冲，最多等待 250 毫秒。没有音频输出时按单调时钟继续画面，并对有音轨的影片明确提示静音。调试回执中的帧数、样本数和信号峰值只说明浏览器内部处理情况，不能证明扬声器可听。
+
+定位按解码后的时间戳更新，[共享字幕解析器](../../crates/cavetto-host-video/src/captions.rs)按微秒求值，纯文本显示。打开影片时，若上次记录的进度已超过已知片长，从开头播放。播放中或暂停时按 **Forward 10s** 越过片尾，尝试显示末帧。若目标区间只有音轨，提示找不到画面并保留最近一次确认的进度。正常播放结束后才将进度归零。
+
+从源码启动前配置 WASI SDK 35、GNU Make、Python 3.11 或更高版本及仓库要求的 Rust、Node 和 wasm-bindgen。首次[构建解码器](../../tools/build_media.py)需要获取固定版本的依赖，可预先执行 `python3 tools/build_media.py fetch`，然后用 `CAVETTO_MEDIA_OFFLINE=1 npm run preview:web` 复用本地缓存。分发时保留同目录中的 `cavetto_video.LICENSE.txt` 和 `cavetto_video.RELINK.txt`。检测到损坏或不匹配的解码模块时，修复完整开发包后再启动。只有启动时未带静态模块的开发环境可选择浏览器原生解码，该路径要求浏览器支持影片编码和逐帧回调。旧宿主缺少媒体槽位时只提供列表与位置记录。生产 Web 部署需另行验收。
+
 如果上次构建中断、生成文件为空，或更新模板后发生 WASM 版本不匹配，先退出旧的预览进程，再在仓库根目录运行 `npm run preview:web -- --rebuild-wasm`，刷新原地址。此命令需要已配置的 Rust、WASI SDK、wasm-bindgen 和 Python 3.11 以上版本。[开发启动器](../../tools/dev-preview.mjs::preparePreview)按仓库互斥构建，在私有目录核对绑定、Worker、导入图、字体与宿主 ABI，再[发布整组资源](../../tools/rune_web_assets.py::publish_binding)。Linux 使用支持目录交换的文件系统时可一次切换。其他受支持的文件系统会保留上一版目录，中断后下次启动尝试恢复。发现输出树中的符号链接时会停止。不要把源文件放进生成目录 `pkg/snippets`。使用独立 SDK 时应更新整套开发工具，避免只替换一个 WASM 或脚本。
 
 滚动命令要求页面在现有帧报告中提供 `scrollMeasurement` 版本 1。旧页面仍能继续执行其他支持的操作，尝试滚动时会收到 `UNSUPPORTED_CAPABILITY` 提示。调试桥会[比对实际帧和滚动回执](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/scroll.rs::confirm)。缺少偏移、代次已变、目标不符或画面没有沿请求方向移动时，不能报告成功。方向约定与回归步骤见[输入和场景契约](scene-and-host.md)。
