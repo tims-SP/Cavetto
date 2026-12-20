@@ -2015,7 +2015,8 @@
       "reference_export_count": 35,
       "platform_limits": [],
       "restrictions": [
-        "util 的旧别名，未模拟 Node 弃用警告"
+        "util 的旧别名，未模拟 Node 弃用警告",
+        "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2024,19 +2025,23 @@
         "tools/node-compat/abort.ts",
         "tools/node-compat/call-sites.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
-        "tools/node-compat/handled-promise.ts"
+        "tools/node-compat/handled-promise.ts",
+        "tools/node-compat/process-trace-sigint.ts",
+        "crates/cavetto-spidermonkey/src/node_host/sigint.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/call-sites-interop.mts",
-        "tools/node-compat/worker-services-fixture.cjs"
+        "tools/node-compat/worker-services-fixture.cjs",
+        "tools/node-compat/trace-sigint-interop.mts"
       ],
       "tested_surfaces": [
         "旧别名与 util 共享实例",
         "共享 util 的格式化、差异比较和中止信号接口",
-        "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理"
+        "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
+        "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝"
       ],
       "note": ""
     },
@@ -2296,7 +2301,8 @@
         "基于 npm util 扩展。对象显示、代理和原型信息尚有差异。",
         "test-util-format.js 中清空原型后显示 Object，未保留旧类名。aborted 的回收路径依赖 WeakRef 和 FinalizationRegistry，未强制触发回收。",
         "只在同一上下文转移 AbortSignal。对访问器动态返回的信号未验证遗漏转移列表时的错误。",
-        "显式移除原型后的原构造器名称仍丢失，test-util-format.js 未通过。"
+        "显式移除原型后的原构造器名称仍丢失，test-util-format.js 未通过。",
+        "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -2313,7 +2319,9 @@
         "tools/node-compat/signal-transfer.ts",
         "tools/node-compat/call-sites.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
-        "tools/node-compat/handled-promise.ts"
+        "tools/node-compat/handled-promise.ts",
+        "tools/node-compat/process-trace-sigint.ts",
+        "crates/cavetto-spidermonkey/src/node_host/sigint.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2325,7 +2333,8 @@
         "tools/node-compat/events-interop.mts",
         "tools/node-compat/call-sites-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
-        "tools/node-compat/format-interop.mts"
+        "tools/node-compat/format-interop.mts",
+        "tools/node-compat/trace-sigint-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2334,7 +2343,8 @@
         "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区",
         "transferableAbortController、transferableAbortSignal、重复转移、取消原因和延迟通知",
         "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
-        "format 与 inspect 对类实例、无原型对象、稀疏数组尾部空位和额外属性的处理"
+        "format 与 inspect 对类实例、无原型对象、稀疏数组尾部空位和额外属性的处理",
+        "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝"
       ],
       "note": ""
     },

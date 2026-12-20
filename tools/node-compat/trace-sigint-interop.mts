@@ -98,7 +98,7 @@ try{
   ];
   for(const [mode,enabled] of cases){
     writeFileSync(probe,mainScript.replace("ENABLED",String(enabled)).replace("MODE",JSON.stringify(mode)));
-    const pair=await Promise.all([
+    const pair: Outcome[]=await Promise.all([
       runChild(process.execPath,[probe],env),
       runChild(resolve(exe),args,env),
     ]);
