@@ -340,11 +340,15 @@ impl Tree {
             if end < list.len() {
                 self.button(row, "Next", Action::Registry(Browse::Next), Tone::Normal);
             }
-            self.text(
-                parent,
-                &format!("Releases {}–{end} of {}", start + 1, list.len()),
-                14,
-                DIM,
+            // Share a line with page controls where space allows. The
+            // wrapping row keeps the page count legible on narrow screens.
+            self.element(
+                row,
+                "label",
+                json!({
+                    "label":format!("Releases {}–{end} of {}", start + 1, list.len()),
+                    "fontSize":14, "color":DIM, "flexShrink":0,
+                }),
             );
         }
         for (index, offer) in list.iter().enumerate().take(end).skip(start) {
