@@ -361,7 +361,17 @@ class Server extends EventEmitter{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
     :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback,!!this._trace);
    if(binding)bound.consumed(this);
-  }catch(e){bound.release(this);throw e}
+  }catch(e){
+   bound.release(this);
+   if(e.code!=='EADDRINUSE')throw e;
+   const address=path??host??'127.0.0.1';
+   const where=path??(address+':'+port);
+   Object.assign(e,{syscall:'listen',address,errno:-98,
+    message:'listen EADDRINUSE: address already in use '+where});
+   if(path===undefined)e.port=Number(port);
+   process.nextTick(()=>this.emit('error',e));
+   return this;
+  }
   this._id=endpoint.id;
   if(this._unref)this.unref();
   this._address=binding?.address??endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
