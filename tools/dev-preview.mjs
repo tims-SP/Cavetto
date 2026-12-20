@@ -60,7 +60,9 @@ export function previewPlan(args) {
   if ((installation || publisher) && (!foundation || !installation || !publisher)) {
     throw Error("Use --installation=DIR and --publisher-key=FILE together with the Foundation target");
   }
-  if (values.feed && !foundation) throw Error("A feed requires the Foundation target");
+  if (values.feed !== undefined && (!values.feed || !foundation)) {
+    throw Error("Use a local feed path with the Foundation target");
+  }
   const port = values.port ?? (foundation ? "8788" : "0");
   if (!/^\d{1,5}$/.test(port) || Number(port) > 65535) throw Error("Expected a loopback port from 0 to 65535");
   const framework = foundation ? "foundation" : target === "uikit-showcase" ? "uikit" : target === "settings-redux" ? "redux" : "solid";
@@ -69,7 +71,7 @@ export function previewPlan(args) {
   const bridgeArgs = [
     "--bundle", bundle, "--framework", framework,
     "--listen", "127.0.0.1:0", "--web-listen", "127.0.0.1:" + port, "--ready-file", ready,
-    ...(foundation ? ["--feed", values.feed ?? "apps/foundation/welcome.xml"] : []),
+    ...(values.feed ? ["--feed", path.resolve(values.feed)] : []),
     ...(installation && publisher ? ["--installation", installation, "--publisher-key", publisher] : []),
     ...(values.tls ? ["--tls"] : []),
   ];

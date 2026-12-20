@@ -24,7 +24,11 @@
 
 ### 1.1 Linux 与 Web Preview 并行开发
 
-在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认使用内置文章和 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和当前 Rune Web 渲染路径，应用依赖的 WASI Worker 与 Rune WASM 版本须匹配。兼容范围见 [Rune 后端规范](rune-backend.md)。
+在[仓库根目录](../../README.md#browser-development)运行 `npm run preview:web`，默认地址为 `http://127.0.0.1:8788/`。端口冲突时加 `-- --port=0`，再打开终端给出的本地地址。浏览器按源隔离 [Foundation](../../apps/foundation/app.tsx) 数据，换端口会进入另一份库。恢复订阅、收藏、布局或导出文件需回到原浏览器配置和原地址。开发机需支持跨源隔离、SharedArrayBuffer 和当前 Rune Web 渲染路径，应用依赖的 WASI Worker 与 Rune WASM 版本须匹配。兼容范围见 [Rune 后端规范](rune-backend.md)。
+
+首次打开 Reader 会显示欢迎文章。依次选择 **Reader → Source → Open feed**，用浏览器文件选择器提供一个 UTF-8 的 `.xml`、`.rss` 或 `.atom` 文件。文件最大 2 MiB，需含 1 至 64 篇不同的文章，每篇导出后最大 256 KiB。[选择器](../../platforms/web/cavetto-local-file.js::chooseLocalFile)要求直接在页面操作。CLI 点击和回放没有文件授权。预览页将这次选择的内容交给同源的[本机解析器](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/feed.rs)，不传路径、不访问订阅链接。浏览器在 Reader 的业务目录中保存文章副本，重启后直接读取副本。取消或解析失败会保留上次的内容。清除网站数据将删除此副本。
+
+需要临时查看其他内容时，运行 `npm run preview:web -- --feed=/absolute/path/feed.xml`。解压后的 Web Preview 开发包也可用 `./start /absolute/path/feed.xml`。本次会话的 **Source** 标明 **Session feed**，不会替换默认订阅。下次启动省略文件参数即可恢复。可用[浏览器回归脚本](../../tools/e2e/run-web-reader.py)检查普通启动、指定文件、权限拒绝和重启读取。
 
 如果上次构建中断、生成文件为空，或更新模板后发生 WASM 版本不匹配，先退出旧的预览进程，再在仓库根目录运行 `npm run preview:web -- --rebuild-wasm`，刷新原地址。此命令需要已配置的 Rust、WASI SDK、wasm-bindgen 和 Python 3.11 以上版本。[开发启动器](../../tools/dev-preview.mjs::preparePreview)按仓库互斥构建，在私有目录核对绑定、Worker、导入图、字体与宿主 ABI，再[发布整组资源](../../tools/rune_web_assets.py::publish_binding)。Linux 使用支持目录交换的文件系统时可一次切换。其他受支持的文件系统会保留上一版目录，中断后下次启动尝试恢复。发现输出树中的符号链接时会停止。不要把源文件放进生成目录 `pkg/snippets`。使用独立 SDK 时应更新整套开发工具，避免只替换一个 WASM 或脚本。
 

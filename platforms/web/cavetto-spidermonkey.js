@@ -1,5 +1,6 @@
 // One session per generation. Compile the engine once and prepare a new VM
 // before replacing the old generation on a successful full reload.
+import * as localFiles from "./cavetto-local-file.js";
 const script = new URL("./cavetto-spidermonkey-worker.js", import.meta.url);
 let engine;
 
@@ -10,7 +11,11 @@ export async function previewRequest(path, options = {}) {
   if (!token || !path.startsWith("/bridge/")) throw Error("Missing Web Preview session");
   const headers = new Headers(options.headers);
   headers.set("X-Cavetto-Page", token);
-  const response = await fetch(path, {...options, headers, redirect:"error"});
+  const url = new URL(path, location.href);
+  if (url.origin !== location.origin || !url.pathname.startsWith("/bridge/")) {
+    throw Error("Invalid Web Preview request");
+  }
+  const response = await fetch(url, {...options, headers, redirect:"error"});
   if (!response.ok) {
     const message = (await response.text()).slice(0, 300);
     throw Error("Web Preview request rejected (" + response.status + ") " + message);
@@ -41,7 +46,7 @@ async function prepare(url, deadline, wake, validate, candidate) {
     // after startup is a separate operation with its own bounded turn.
     let starting = true;
     const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, true);
-    const workspace = await foundation(boot, open, wake, validate, previewRequest);
+    const workspace = await foundation(boot, open, wake, validate, previewRequest, localFiles);
     starting = false;
     return workspace;
   }
@@ -252,7 +257,7 @@ export class SpiderMonkeyWorker {
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");
       }
-      turn = await this.#vm.dispatch(events);
+      turn = await this.#vm.dispatch(events, command.gesture);
     } else if (
       type === "read_providers" ||
       type === "edit_provider" ||

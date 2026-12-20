@@ -1,6 +1,8 @@
 //! `cavetto-web-bridge`: Web Preview host for CavettoRuntime.
 //! Serving the browser and attaching RPC/MCP are independent.
 
+#[path = "cavetto-web-bridge/feed.rs"]
+mod feed;
 #[path = "cavetto-web-bridge/project.rs"]
 mod project;
 #[path = "cavetto-web-bridge/scroll.rs"]
@@ -41,10 +43,11 @@ struct Args {
     /// Open an independent SDK project using its verified debug outputs.
     #[arg(long, conflicts_with_all = ["installation", "data_dir", "bundle", "feed", "enable_preview_tests"])]
     project: Option<PathBuf>,
+    /// Use this local feed for this preview only. Otherwise use the Reader's saved source.
     #[arg(long)]
     feed: Option<PathBuf>,
     /// Launch a verified installed release with its own persistent data directory.
-    #[arg(long, requires_all = ["feed", "publisher_key"], conflicts_with = "data_dir")]
+    #[arg(long, requires = "publisher_key", conflicts_with = "data_dir")]
     installation: Option<PathBuf>,
     #[arg(long, requires = "installation")]
     publisher_key: Option<PathBuf>,
@@ -988,6 +991,9 @@ impl HttpRequest {
         if header("sec-fetch-site").is_some_and(|site| site != "same-origin") {
             return false;
         }
+        if path == feed::ROUTE && (self.method != "POST" || self.path != feed::ROUTE) {
+            return false;
+        }
         let test_client = header("origin").is_none() && access.tests.as_deref()
             .is_some_and(|token| header("x-cavetto-test") == Some(token));
         if self.method == "GET" {
@@ -999,8 +1005,9 @@ impl HttpRequest {
                 _ => header("x-cavetto-page") == Some(access.page.as_str()),
             };
         }
+        let expected_mime = if path == feed::ROUTE { "application/xml" } else { "application/json" };
         if self.method != "POST" || !header("content-type").is_some_and(|value| {
-            value.split(';').next().is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+            value.split(';').next().is_some_and(|mime| mime.trim().eq_ignore_ascii_case(expected_mime))
         }) {
             return false;
         }
@@ -1052,6 +1059,7 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
         .map_or(Some(0), |len| len.parse::<usize>().ok())?;
     let max = match path.split('?').next() {
         Some("/bridge/telemetry" | "/bridge/cmd-result") => 32 * 1024 * 1024,
+        Some(feed::ROUTE) => feed::LIMIT,
         _ => 128 * 1024,
     };
     if content_len > max || (method == "GET" && content_len != 0) { return None; }
@@ -1162,7 +1170,7 @@ async fn handle_web_conn(
     mut stream: TcpStream,
     web_root: PathBuf,
     bundle_path: PathBuf,
-    feed: Option<Arc<Value>>,
+    feed: Option<Arc<feed::Reader>>,
     installed: Option<Arc<cavetto_install::foundation::Session>>,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
     cmd_notify: Arc<Notify>,
@@ -1180,6 +1188,18 @@ async fn handle_web_conn(
     let HttpRequest { method, path: raw_path, body, .. } = request;
     let path_only = raw_path.split('?').next().unwrap_or("/");
     let coop_coep = true;
+
+    if method == "POST" && path_only == feed::ROUTE {
+        let result = match feed {
+            Some(reader) => reader.parse(body).await,
+            None => Err(("403 Forbidden", "Only the Foundation Reader can select a local feed.")),
+        };
+        match result {
+            Ok(records) => send_response(&mut stream, "200 OK", "application/json", &records, coop_coep, "").await,
+            Err((status, message)) => send_response(&mut stream, status, "text/plain; charset=utf-8", message.as_bytes(), coop_coep, "").await,
+        }
+        return;
+    }
 
     if method == "GET" && (path_only == "/" || path_only == "/index.html") {
         let p = web_root.join("platforms/web/cavetto-web-runtime.html");
@@ -1215,7 +1235,8 @@ async fn handle_web_conn(
                 };
                 let input = if role == "shell" { feed.as_deref() } else { None };
                 return serde_json::to_vec(&json!({
-                    "source":source,"manifest":manifest,"feed":input,"installation":session.id(),
+                    "source":source,"manifest":manifest,"feed":input.map(|f| &f.records),"installation":session.id(),
+                    "feedSource":input.map(feed::Reader::source),
                     "controlAvailable":access.control_available,
                     "hasDeck":role == "shell" && session.skin("shell-deck")?.is_some()
                 })).map_err(|e|e.to_string());
@@ -1233,14 +1254,15 @@ async fn handle_web_conn(
             let manifest = fs::read_to_string(manifest).map_err(|e| e.to_string())?;
             let name = source.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let input = if matches!(name, "shell.js" | "shell.debug.js" | "shell.dev.js") {
-                Some(feed.as_deref().ok_or("the foundation shell requires --feed")?)
+                Some(feed.as_deref().ok_or("start the Foundation shell to use Reader")?)
             } else {
                 None
             };
             let has_deck = input.is_some() && source.with_file_name(name.replacen("shell", "shell-deck", 1)).is_file();
             let source = fs::read_to_string(source).map_err(|e| e.to_string())?;
             serde_json::to_vec(&json!({
-                "source":source, "manifest":manifest, "feed":input, "hasDeck":has_deck,
+                "source":source, "manifest":manifest, "feed":input.map(|f| &f.records), "hasDeck":has_deck,
+                "feedSource":input.map(feed::Reader::source),
                 "controlAvailable":access.control_available,
             })).map_err(|e|e.to_string())
         };
@@ -1745,11 +1767,10 @@ async fn main() {
     let args = if let Some(session) = &installed {
         Args { bundle:"dist/shell.js".into(), framework:"foundation".into(), data_dir:Some(session.data_dir()), ..args }
     } else { args };
-    let feed = args.feed.as_deref().map(cavetto_foundation::web_feed)
-        .transpose().unwrap_or_else(|error| {
-            eprintln!("Cannot load requested local RSS or Atom file: {error}");
-            std::process::exit(2);
-        }).map(Arc::new);
+    let feed = feed::Reader::load(&args).unwrap_or_else(|error| {
+        eprintln!("Cannot load the local Reader source. {error}");
+        std::process::exit(2);
+    });
     let data_dir = args.data_dir.clone().unwrap_or_else(|| {
         std::env::temp_dir().join(format!("cavetto-web-bridge-{}", uuid::Uuid::new_v4()))
     });
@@ -1956,6 +1977,18 @@ fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     assert!(!request.allowed(address, &access));
     request.headers.insert("x-cavetto-page".into(), "page".into());
     assert!(request.allowed(address, &access));
+    request.path = feed::ROUTE.into();
+    assert!(!request.allowed(address, &access));
+    request.headers.insert("content-type".into(), "application/xml; charset=utf-8".into());
+    assert!(request.allowed(address, &access));
+    request.headers.remove("x-cavetto-page");
+    assert!(!request.allowed(address, &access));
+    request.headers.insert("x-cavetto-page".into(), "page".into());
+    request.path.push_str("?path=no");
+    assert!(!request.allowed(address, &access));
+    request.path = "/bridge/reload".into();
+    assert!(!request.allowed(address, &access));
+    request.headers.insert("content-type".into(), "application/json".into());
     request.headers.insert("origin".into(), "http://127.0.0.1:8789".into());
     assert!(!request.allowed(address, &access));
     request.headers.remove("origin");

@@ -1,11 +1,42 @@
 """Local release and debug artifacts must be complete before staging."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
-from tools.package_core import verified_bundle
+from tools.package_core import launcher, verified_bundle
+
+
+@unittest.skipUnless(os.name == "posix", "Web preview archive includes a POSIX launcher")
+class WebLauncherTests(unittest.TestCase):
+    def test_no_implicit_override_and_unmodified_explicit_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            package = root / "Web kit"
+            (package / "bin").mkdir(parents=True)
+            name, script = launcher("web")
+            command = package / name
+            command.write_text(script)
+            # Capture the exact argument boundaries seen by the packaged ELF.
+            binary = package / "bin/cavetto-web-bridge"
+            binary.write_text('#!/bin/sh\nprintf "%s\\0" "$@"\n')
+            binary.chmod(0o700)
+            def launch(*args):
+                return subprocess.run(["/bin/sh", command, *args], env={**os.environ, "XDG_DATA_HOME": folder},
+                                      cwd=root, text=True, capture_output=True, timeout=5)
+
+            plain = launch()
+            plain.check_returncode()
+            self.assertNotIn("--feed", plain.stdout)
+            for path in ("选择 * my feed.xml", "-rss.xml", str(root / "input" / "a b.xml")):
+                explicit = launch(path)
+                explicit.check_returncode()
+                self.assertEqual(explicit.stdout, plain.stdout + "--feed\0" + str(root / path) + "\0")
+            for invalid in (("",), ("one.xml", "two.xml")):
+                self.assertEqual(launch(*invalid).returncode, 2)
 
 
 class BundleTests(unittest.TestCase):

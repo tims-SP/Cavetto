@@ -35,9 +35,13 @@ test("Web Preview respects Cargo paths and separates RPC, browser and native ses
   assert.equal(plan.ready, path.resolve(".cavetto/web-runtime-ready.json"));
   assert.equal(plan.binDir, path.resolve("独立 构建/debug"));
   assert.equal(plan.wasm, path.resolve("独立 构建/wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"));
-  for (const arg of ["dist/shell.debug.js", "apps/foundation/welcome.xml", "127.0.0.1:0", "127.0.0.1:8788"]) {
+  for (const arg of ["dist/shell.debug.js", "127.0.0.1:0", "127.0.0.1:8788"]) {
     assert.ok(plan.bridgeArgs.includes(arg));
   }
+  assert.equal(plan.bridgeArgs.includes("--feed"), false, "Ordinary preview must not override a saved feed");
+  const explicit = previewPlan(["--feed=阅读 记录.xml"]);
+  assert.equal(explicit.bridgeArgs[explicit.bridgeArgs.indexOf("--feed") + 1], path.resolve("阅读 记录.xml"));
+  assert.throws(() => previewPlan(["--feed="]));
   const settings = previewPlan(["--target=settings-redux", "--port", "9050", "--tls", "--no-watch"]);
   assert.ok(settings.bridgeArgs.includes("redux"));
   assert.ok(settings.bridgeArgs.includes("127.0.0.1:9050"));

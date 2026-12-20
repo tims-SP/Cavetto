@@ -224,8 +224,9 @@ def verify(args, env, root, browser=None, *, driver=None):
         ready.unlink(missing_ok=True)
         log_path = out / "host.log"
         offset = log_path.stat().st_size if log_path.exists() else 0
+        source = [] if getattr(args, "default_feed", False) else ["--feed", args.feed]
         with log_path.open("a") as log, running([
-            args.web_bridge, "--feed", args.feed, "--framework", "foundation",
+            args.web_bridge, *source, "--framework", "foundation",
             "--bundle", bundle, "--web-listen", web_listen,
             "--ready-file", ready, *host_options,
         ], env=env, stdout=log, stderr=subprocess.STDOUT) as process:

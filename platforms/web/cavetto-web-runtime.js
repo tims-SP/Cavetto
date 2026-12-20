@@ -1,4 +1,5 @@
 import { prepareEngine, previewRequest, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
+import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
 import initWasm, {
   cavetto_web_start,
   cavetto_web_capture_frame,
@@ -492,6 +493,7 @@ async function pushTelemetryNow() {
 }
 
 let activeWebInputCapture = null;
+trackFileGestures();
 
 window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   const cap = activeWebInputCapture;
@@ -519,6 +521,9 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
     cap.events.push(...evsList);
     return;
   }
+  // Only this branch originates at Rune's DOM input sink. CLI dispatch and
+  // replay never get a one-shot picker claim, even just after a real click.
+  const gesture = localInput && fileGesture(evsList);
   const p = Promise.resolve()
     .then(async () => {
       if (runtimeWorker && workerReady && evsList.length > 0) {
@@ -528,7 +533,7 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
           evsList = JSON.parse(localInput.resolve());
           return evsList;
         });
-        await callWorker("dispatch_events", { events: evsList, resolveInput }, 10000);
+        await callWorker("dispatch_events", { events: evsList, resolveInput, gesture }, 10000);
         // Keep text, values, key names and pointer coordinates out of evidence.
         for (const { event_id, event_type, public_id, scene_revision } of evsList) {
           pendingHostEvents.push({ event_id, event_type, public_id, scene_revision, inputFrame });

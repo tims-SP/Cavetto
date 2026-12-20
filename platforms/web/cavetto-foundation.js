@@ -247,6 +247,7 @@ const STATE_PATHS = {
   "workspace.json": ["system", "presentation", "workspace.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
+  "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
@@ -538,43 +539,44 @@ async function importFile(library, extensions, file, cancelled) {
   return "Could not verify the copy. Check Files before retrying.";
 }
 
-function chooseImport(library, extensions) {
-  let cancel;
-  const result = new Promise(resolve => {
-    let stopped = false, chosen = false;
-    const input = document.createElement("input");
-    input.hidden = true;
-    input.type = "file";
-    input.accept = extensions.map(ext => "." + ext).join(",");
-    document.body.appendChild(input);
-    const timer = setTimeout(() => cancel("Selection timed out. Choose a file again."), 120000);
-    function cleanup() {
-      clearTimeout(timer);
-      input.remove();
-    }
-    cancel = (message = "Selection cancelled.") => {
-      stopped = true;
-      cleanup();
-      resolve(message);
-    };
-    input.addEventListener("cancel", () => { if (!chosen) cancel(); }, {once:true});
-    input.addEventListener("change", () => {
-      if (stopped || chosen) return;
-      chosen = true;
-      const file = input.files?.[0];
-      cleanup();
-      importFile(library, extensions, file, () => stopped)
-        .then(resolve, () => resolve("Could not read that file. Choose an accessible file."));
-    }, {once:true});
-    try {
-      if (!navigator.userActivation?.isActive) throw Error("No user gesture");
-      if (input.showPicker) input.showPicker();
-      else input.click();
-    } catch {
-      cancel("Select Import a file directly in the browser to allow file access.");
-    }
+function chooseImport(library, extensions, localFiles, gesture) {
+  let stopped = false;
+  const choice = localFiles.chooseLocalFile(gesture, extensions);
+  const result = choice.result.then(async ({file, code}) => {
+    if (code === "DENIED") return "Select Import a file directly in the browser to allow file access.";
+    if (code === "TIMEOUT") return "Selection timed out. Choose a file again.";
+    if (code === "BUSY") return "Finish choosing the other file first.";
+    try { return await importFile(library, extensions, file, () => stopped); }
+    catch { return "Could not read that file. Choose an accessible file."; }
   });
-  return {cancel, result};
+  return {cancel() { stopped = true; choice.cancel(); }, result};
+}
+
+// The page stores the parsed projection, never a filename or the original
+// XML. A restart only reads this private local copy and never resubmits it.
+const READER_SOURCE = "reader-source.json";
+const READER_LIMIT = 9 << 20; // 2 MiB feed, duplicated page/export text and JSON escaping
+async function checkedArticles(records) {
+  if (!Array.isArray(records) || !records.length || records.length > 64) {
+    throw Error("Invalid article count");
+  }
+  const result = new Map();
+  const encoder = new TextEncoder();
+  for (const item of records) {
+    const {reader, text} = item ?? {};
+    const {id, title, pages} = reader ?? {};
+    if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || result.has(id) ||
+        typeof title !== "string" || typeof text !== "string" || !text.startsWith(title + "\n") ||
+        !Array.isArray(pages) || !pages.length || !pages.every(page => typeof page === "string") ||
+        !text.endsWith("\n\n" + pages.join("") + "\n")) throw Error("Invalid article");
+    const bytes = encoder.encode(text);
+    if (bytes.length > (256 << 10) || await digest(bytes) !== id) throw Error("Damaged article");
+    result.set(id, {reader:{id, title, pages}, text});
+  }
+  // Keep headroom for the state envelope in the 8 MiB Reader mailbox.
+  const payload = JSON.stringify(Array.from(result.values(), item => item.reader));
+  if (encoder.encode(payload).length > (7 << 20)) throw Error("Reader data is too large");
+  return result;
 }
 
 export async function openLibrary(installation) {
@@ -960,14 +962,30 @@ function validMediaIndex(key, value) {
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
 }
 
-export async function foundation(boot, open, wake, validate, request) {
+export async function foundation(boot, open, wake, validate, request, localFiles) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
     throw Error("Unexpected shell artifact");
   }
   const suffix = profile === "release" ? ".js" : "." + profile + ".js";
   const library = await openLibrary(boot.installation);
-  const entries = new Map(boot.feed.map(item => [item.reader.id, item]));
+  let entries = new Map(boot.feed.map(item => [item.reader.id, item]));
+  let feedTask = null, feedStatus = "", feedSource = boot.feedSource;
+  const canOpenFeed = feedSource === "welcome" && localFiles &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
+    ["http:", "https:"].includes(location.protocol);
+  if (canOpenFeed) {
+    try {
+      const saved = await library.read(READER_SOURCE, undefined, READER_LIMIT);
+      if (saved !== undefined) {
+        if (saved?.version !== 1) throw Error("Unexpected saved feed format");
+        entries = await checkedArticles(saved.records);
+        feedSource = "local";
+      }
+    } catch {
+      feedStatus = "Could not read the saved feed. Open a valid file to replace it.";
+    }
+  }
   const vms = [];
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
@@ -978,6 +996,7 @@ export async function foundation(boot, open, wake, validate, request) {
     closed = true;
     task?.stop(sequence);
     importTask?.cancel();
+    feedTask?.cancel();
     vms.forEach(vm => vm.close());
     library.close?.();
   };
@@ -1201,6 +1220,65 @@ export async function foundation(boot, open, wake, validate, request) {
     return collect(index, await vms[index].dispatch({message}));
   }
   const state = (index, value) => message(index, {type:"state", value:workspace ? {...value, theme} : value});
+  function updateReader() {
+    const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
+    if (feedSource) {
+      const notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
+        canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
+        "Open a local Web Preview on this computer to choose files.";
+      value.feed = {source:feedSource, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
+    }
+    return state(1, value);
+  }
+  async function readSelection(selection) {
+    const {file, code} = await selection.result;
+    if (!file) return {code};
+    const source = await localFiles.readLocalFeed(file);
+    if (!source.ok) return {code:source.code};
+    if (closed || selection !== feedTask) return {code:"CANCELLED"};
+    const response = await request("/bridge/feed/parse", {
+      method:"POST", headers:{"Content-Type":"application/xml"}, body:source.text,
+      credentials:"omit", cache:"no-store", signal:AbortSignal.timeout(6500),
+    });
+    return {records:await checkedArticles(await response.json())};
+  }
+  function selectFeed(gesture) {
+    if (feedTask || !canOpenFeed) return;
+    const selection = localFiles.chooseLocalFile(gesture);
+    feedTask = selection;
+    feedStatus = "";
+    readSelection(selection).catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+      if (closed || selection !== feedTask) return;
+      selection.outcome = outcome;
+      wake();
+    });
+    return updateReader();
+  }
+  async function poll() {
+    if (!feedTask?.outcome) return observe() ? publish() : null;
+    const {records, code} = feedTask.outcome;
+    if (records) {
+      try {
+        await library.store(READER_SOURCE, {version:1, records:[...records.values()]}, READER_LIMIT);
+        entries = records;
+        feedSource = "local";
+        if (!validProgress(progress)) progress = null;
+        feedStatus = "Local feed saved.";
+      } catch {
+        feedStatus = "Could not save the new feed. Check browser storage and try again.";
+      }
+    } else {
+      feedStatus = {
+        CANCELLED:"Selection cancelled.", TIMEOUT:"Selection timed out. Choose a file again.",
+        DENIED:"Select Open feed directly in the browser to allow file access.",
+        BUSY:"Finish choosing the other file first.", IO_ERROR:"Could not read that file.",
+        TOO_LARGE:"Choose a feed up to 2 MiB.",
+      }[code] ?? "Could not load that file. Choose a UTF-8 RSS or Atom feed with 1–64 articles.";
+    }
+    feedTask = null;
+    await updateReader();
+    return publish();
+  }
   async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
     const response = await request("/bridge/source?bundle=dist/" + targetApp + suffix, {
@@ -1422,7 +1500,7 @@ export async function foundation(boot, open, wake, validate, request) {
     receipt = {status:"cancelled"};
     status = "Save cancelled";
   }
-  async function apply(owner, request) {
+  async function apply(owner, request, gesture) {
     const {action, id, edit, provider} = request;
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
       if (picker) cancel();
@@ -1457,9 +1535,12 @@ export async function foundation(boot, open, wake, validate, request) {
       section = "home";
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
+    } else if (owner === 1 && action === "open_feed") {
+      await selectFeed(gesture);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
       try {
         await library.store("reader-progress.json", {id, page:request.page}, 4096);
+        progress = {id, page:request.page};
       } catch {
         status = "Could not save the reading position.";
       }
@@ -1503,7 +1584,7 @@ export async function foundation(boot, open, wake, validate, request) {
       if (importTask) return;
       // Keep the VM and host event loop live while the user decides. Only
       // the active generation can deliver the resulting Files update.
-      const selection = chooseImport(library, importExtensions);
+      const selection = chooseImport(library, importExtensions, localFiles, gesture);
       importTask = selection;
       importStatus = "Choose a file to copy to Home.";
       selection.result.then(message => {
@@ -1771,7 +1852,7 @@ export async function foundation(boot, open, wake, validate, request) {
     return persistMedia("videos.json", previous, videos);
   }
 
-  async function dispatch(events) {
+  async function dispatch(events, gesture) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
     const aux = companionFor(active);
@@ -1795,14 +1876,16 @@ export async function foundation(boot, open, wake, validate, request) {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
       return publish(layout);
     }
-    if (action?.action === "import_files") {
+    if (action?.action === "import_files" || action?.action === "open_feed") {
+      const reader = action.action === "open_feed";
       const first = events[0];
-      if (owner !== 3 || first.phase !== "target" || first.origin_node_id != null ||
-          first.event_type !== "click" || first.public_id !== "files-import") {
-        throw Error("File selection requires the Import button");
+      if (owner !== (reader ? 1 : 3) || events.length !== 1 ||
+          first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" ||
+          first.public_id !== (reader ? "reader-open-feed" : "files-import")) {
+        throw Error("File selection requires a direct action on the file button");
       }
     }
-    const opened = action && await apply(owner, action);
+    const opened = action && await apply(owner, action, gesture);
     const turn = await publish();
     if (workspace && opened && !failedProviders().includes(opened)) {
       recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
@@ -1852,11 +1935,11 @@ export async function foundation(boot, open, wake, validate, request) {
       try { theme = await readTheme(); }
       catch { prefsError = true; }
     }
-    await state(1, {articles:boot.feed.map(item => item.reader), trackProgress:true, progress});
+    await updateReader();
     return {
       initial:await publish(), close, dispatch,
-      saving:() => Boolean(task || importTask),
-      poll:() => observe() ? publish() : null,
+      saving:() => Boolean(task || importTask || feedTask),
+      poll,
       storageUsage:() => library.stats(),
       storageCleanup:async (scope, app) => {
         const res = await library.cleanupCaches(scope, app);

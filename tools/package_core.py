@@ -14,7 +14,7 @@ else:
     from rune_web_assets import copy_rune_assets
 
 DESKTOP = ("windows", "linux", "macos")
-WEB_ASSETS = ("foundation.js", "web-runtime.html", "web-runtime.js", "spidermonkey.js",
+WEB_ASSETS = ("foundation.js", "local-file.js", "web-runtime.html", "web-runtime.js", "spidermonkey.js",
               "spidermonkey-worker.js", "wasi.js")
 
 
@@ -62,16 +62,29 @@ bin\\{host}.exe --listen 127.0.0.1:0 --ready-file "%data%\\ready.json" --data-di
 '''.replace("\n", "\r\n")
     if target == "macos":
         name += ".command"
+    select_feed = '''feed=${1:-"$base/apps/foundation/welcome.xml"}
+case "$feed" in /*) ;; *) feed="$PWD/$feed" ;; esac'''
     if not motion:
-        flags += ' --feed "$feed"'
-        flags += " --profile release" if desktop else " --web-listen 127.0.0.1:8788"
+        if desktop:
+            flags += ' --feed "$feed" --profile release'
+        else:
+            # No argument means use Reader's saved source. An explicit file
+            # must stay one argument after changing to the package directory.
+            select_feed = '''if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ -z "$1" ]; }; then
+  echo "Usage: $0 [local-feed.xml]" >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ]; then
+  case "$1" in /*) feed=$1 ;; *) feed=$PWD/$1 ;; esac
+  set -- --feed "$feed"
+fi'''
+            flags += ' --web-listen 127.0.0.1:8788 "$@"'
     return name, f'''#!/bin/sh
 set -eu
 umask 077
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 data="${{XDG_DATA_HOME:-$HOME/.local/share}}/cavetto-core-dev/{key}"
-feed=${{1:-"$base/apps/foundation/welcome.xml"}}
-case "$feed" in /*) ;; *) feed="$PWD/$feed" ;; esac
+{select_feed}
 mkdir -p "$data"
 echo "Ready file in $data/ready.json"
 cd "$base"
