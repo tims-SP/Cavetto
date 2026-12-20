@@ -110,13 +110,18 @@ const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
 // Share a single table per application realm. Prefix-only modules such as
 // node:sqlite must never shadow an npm package of the same bare name.
-function resolver(available) { return {
+function resolver(available, mainFile = "") { return {
   name: "one-node-module-instance",
   setup(build) {
     build.onResolve({filter: /^(node:|[a-z_])/}, args => {
       const id = args.path;
       const key = names.has(id) ? id : id.replace(/^node:/, "");
       if (available.has(key) && !id.startsWith("node:node:")) {
+        // Only a registered CommonJS entry receives the runtime require binding.
+        // Let its loader dispatch hooks and traces on every call, including hits.
+        if (mainFile && args.importer === mainFile && args.kind === "require-call") {
+          return {path: id, external: true};
+        }
         const esm=args.kind==='import-statement'||args.kind==='dynamic-import';
         return {path: key, namespace: "core", suffix: esm ? '?esm' : ''};
       }
@@ -166,7 +171,8 @@ async function mainBanner(entries) {
   }
   const rows = [];
   for (const [entry, absolute, ext] of checked) {
-    const result = await esbuild.build({...base, entryPoints: [absolute], plugins: [app],
+    const plugin = ext === ".cjs" ? resolver(names, absolute) : app;
+    const result = await esbuild.build({...base, entryPoints: [absolute], plugins: [plugin],
       format: "cjs", write: false, bundle: true, sourcemap: false, logLevel: "silent"});
     const code = result.outputFiles[0].text.replace(/^#![^\n\r]*(\r?\n|$)/, "");
     rows.push("[" + JSON.stringify(entry) + "," + JSON.stringify(ext === ".mjs" ? "module" : "commonjs") +
