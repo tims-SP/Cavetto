@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use mozjs::rust::JSEngineHandle;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
@@ -26,12 +26,38 @@ enum Inbox {
 }
 
 struct Child {
+    loader: bool,
+    deferred: VecDeque<Value>,
     reference: TaskReference,
     tx: Option<SyncSender<Inbox>>,
     rx: Option<Receiver<Value>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     owner: Option<JoinHandle<Result<u8>>>,
+}
+
+fn wait_for_registration(
+    rx: &Receiver<Value>,
+    deferred: &mut VecDeque<Value>,
+    key: u64,
+) -> Result<Value> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(750);
+    while deferred.len() < 128 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let frame = rx.recv_timeout(left).map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => {
+                anyhow!("ERR_WORKER_INIT_FAILED: loader initialization timed out")
+            }
+            mpsc::RecvTimeoutError::Disconnected => {
+                anyhow!("ERR_WORKER_INIT_FAILED: loader closed")
+            }
+        })?;
+        if frame[0] == "message" && frame[1]["id"] == key {
+            return Ok(frame[1].clone());
+        }
+        deferred.push_back(frame);
+    }
+    bail!("ENOBUFS: pending loader events");
 }
 
 impl Child {
@@ -228,6 +254,8 @@ impl Threads {
                 self.children.insert(
                     id,
                     Child {
+                        loader: path == "cavetto:module-hooks",
+                        deferred: VecDeque::new(),
                         reference: TaskReference::new(&self.metrics),
                         tx: Some(tx),
                         rx: Some(rx),
@@ -244,6 +272,19 @@ impl Threads {
                 } else if !active {
                     self.broadcast_ref = None;
                 }
+            }
+            "worker_loader_wait" => {
+                // register() reports initialize errors to its caller synchronously.
+                // Leave online, service and earlier import replies in FIFO order
+                // for the ordinary event pump. Never execute guest code here.
+                let key = args[1].as_u64().context("EINVAL: loader request")?;
+                let child = self
+                    .children
+                    .get_mut(&id)
+                    .filter(|child| child.loader)
+                    .context("EINVAL: loader worker required")?;
+                let rx = child.rx.as_ref().context("EPIPE: loader closed")?;
+                return wait_for_registration(rx, &mut child.deferred, key);
             }
             "worker_ref" => {
                 if let Some(child) = self.children.get_mut(&id) {
@@ -289,7 +330,8 @@ impl Threads {
         self.children.retain(|&id, child| {
             if let Some(rx) = &child.rx {
                 for index in 0..16 {
-                    match rx.try_recv() {
+                    let next = child.deferred.pop_front().map_or_else(|| rx.try_recv(), Ok);
+                    match next {
                         Ok(message) => out.push(json!(["worker", id, message])),
                         Err(TryRecvError::Disconnected) => break,
                         Err(TryRecvError::Empty) => return true,
@@ -437,6 +479,36 @@ mod environment_tests {
         assert_eq!(other.access(&json!(["get", "a"]))?, Value::Null);
         env.access(&json!(["delete", "a"]))?;
         assert_eq!(env.access(&json!(["keys"]))?, json!(["b"]));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::*;
+
+    #[test]
+    fn synchronous_registration_preserves_other_frames() -> Result<()> {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let mut deferred = VecDeque::new();
+        let frames = [
+            json!(["online", null]),
+            json!(["message",{"id":1}]),
+            json!(["service",{"id":2}]),
+        ];
+        for frame in &frames {
+            tx.send(frame.clone())?;
+        }
+        tx.send(json!(["message",{"id":2,"ok":false}]))?;
+        tx.send(json!(["message",{"id":3}]))?;
+        drop(tx);
+        assert_eq!(
+            wait_for_registration(&rx, &mut deferred, 2)?,
+            json!({"id":2,"ok":false})
+        );
+        assert_eq!(deferred, frames);
+        assert_eq!(rx.try_recv()?, json!(["message",{"id":3}]));
+        assert!(wait_for_registration(&rx, &mut deferred, 4).is_err());
         Ok(())
     }
 }
