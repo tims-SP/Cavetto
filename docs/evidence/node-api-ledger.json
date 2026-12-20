@@ -1796,18 +1796,22 @@
       "reference_export_count": 6,
       "platform_limits": [],
       "restrictions": [
-        "纯 JS punycode 2.3.1，未模拟 Node 弃用警告"
+        "使用 punycode 2.3.1 库适配 Node 内置 2.1.0 接口。仅按入口识别 node_modules，未覆盖嵌套包边界。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/package.json"
+        "tools/node-compat/package.json",
+        "tools/node-compat/punycode.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/punycode-interop.mts"
       ],
       "tested_surfaces": [
-        "国际化域名 toASCII"
+        "国际化域名 toASCII",
+        "编解码、UCS-2、邮件地址、无效输入、模块身份和首次加载 DEP0040 警告的次数及顺序"
       ],
       "note": ""
     },
@@ -2046,7 +2050,8 @@
         "tools/node-compat/encoding-interop.mts"
       ],
       "tested_surfaces": [
-        "增量解码、截断序列、缓冲字节、end 重置及上游随机分片"
+        "增量解码、截断序列、缓冲字节、end 重置及上游随机分片",
+        "上游 test-string-decoder.js 对照"
       ],
       "note": ""
     },
@@ -2079,13 +2084,15 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/call-sites-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
-        "tools/node-compat/trace-sigint-interop.mts"
+        "tools/node-compat/trace-sigint-interop.mts",
+        "tools/node-compat/inspect-getters-interop.mts"
       ],
       "tested_surfaces": [
         "旧别名与 util 共享实例",
         "共享 util 的格式化、差异比较和中止信号接口",
         "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
-        "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝"
+        "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
+        "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。"
       ],
       "note": ""
     },
@@ -2402,7 +2409,8 @@
         "tools/node-compat/call-sites-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/format-interop.mts",
-        "tools/node-compat/trace-sigint-interop.mts"
+        "tools/node-compat/trace-sigint-interop.mts",
+        "tools/node-compat/inspect-getters-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2412,7 +2420,8 @@
         "transferableAbortController、transferableAbortSignal、重复转移、取消原因和延迟通知",
         "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
         "format 与 inspect 对类实例、无原型对象、稀疏数组尾部空位和额外属性的处理",
-        "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝"
+        "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
+        "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。"
       ],
       "note": ""
     },
