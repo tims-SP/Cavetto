@@ -787,6 +787,10 @@ impl Runtime {
             .map_err(|error| error.to_string())?;
             let mut node = NodeHost::new(config, io, tasks, server, threads);
             node.server_contexts = server_contexts;
+            if node.config.app_files {
+                node.cache = Some(self.cache.clone());
+                node.artifact_id = bundle.artifact_id.clone();
+            }
             (Some(std::cell::RefCell::new(node)), Some(observer))
         } else {
             (None, None)

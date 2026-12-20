@@ -138,6 +138,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 - [内置模块 ESM 同步对照](../../tools/node-compat/esm-interop.mts) 在 Linux 比较预打包的命名绑定、默认导出、命名空间和两种模块名。`module.syncBuiltinESMExports()` 刷新已绑定名称，删除的值变为 undefined，新增属性不扩展命名空间。Web 在浏览器中另测刷新与还原。
 - [JSON 包解析对照](../../tools/node-compat/module-resolution-interop.mts) 验证应用目录下的包入口、嵌套路径、目录索引、失效入口回退、清单错误和缓存身份。`createRequire` 的 `resolve(id, {paths})` 支持按给定目录解析相对请求，裸包名向上搜索 `node_modules`。未接入包导出条件和任意脚本加载。
+- [编译缓存互通对照](../../tools/node-compat/compile-cache-interop.mts) 仅覆盖原生 Node：在应用沙箱内的用户虚拟目录中，由受保护的宿主 StencilCache 按产物和虚拟目录划分作用域，不向应用暴露或接受访客字节码，默认启动与权限保持不变。
 - [同步加载钩子对照](../../tools/node-compat/module-hooks-interop.mts) 核对 `module.registerHooks` 的后注册先执行、上下文传递、短路、重复注销与错误传播。`createRequire` 可处理内建重定向和虚拟 JSON，支持共享缓存、显式删除、解析失败清理及重试。直接调用 `Module.prototype.load` 加载 JSON 时不自动写入缓存。已有静态导入、任意 CommonJS 与 ESM 源码及异步加载钩子尚未接入。WASI 仅验证内建模块透传和虚拟 JSON。
 - `util.getCallSites` 与 `sys.getCallSites` 共用一个函数。[原生调用栈](../../crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs) 读取当前线程的 SpiderMonkey SavedFrame，不解析错误堆栈字符串。[双端对照](../../tools/node-compat/call-sites-interop.mts) 核对 1 至 200 帧的边界、16 组参数错误、空原型、脚本标识及入口源码映射。Worker 和 WASI 另验帧字段。入口以外的动态脚本和 Node 命令行 TypeScript 转换未覆盖。
 - `util.markPromiseAsHandled` 与 `sys.markPromiseAsHandled` 共用一个函数。SpiderMonkey 在所属线程核验原生 Promise，再用 `SetAnyPromiseIsHandled` 通知已有拒绝跟踪器。该路径不读取用户的 `then` 或构造函数，也不创建派生 Promise。[主线程和 Worker 对照](../../tools/node-compat/worker-services-fixture.cjs) 验证别名、已拒绝、待决、重复标记及非 Promise 参数。WASI 另验已拒绝的 Promise。

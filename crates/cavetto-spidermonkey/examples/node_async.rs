@@ -54,6 +54,14 @@ fn main() -> Result<(), String> {
     if env::var("BENCH_SOURCE_MAPS").as_deref() == Ok("1") {
         fixture.insert("NODE_OPTIONS".to_owned(), "--enable-source-maps".to_owned());
     }
+    if let Ok(cache_dir) = env::var("BENCH_CACHE_DIR") {
+        if !cache_dir.is_empty() {
+            fixture.insert("NODE_COMPILE_CACHE".to_owned(), cache_dir);
+        }
+    }
+    if env::var("BENCH_DISABLE_CACHE").as_deref() == Ok("1") {
+        fixture.insert("NODE_DISABLE_COMPILE_CACHE".to_owned(), "1".to_owned());
+    }
     if child {
         match fs::read("environment.json") {
             Ok(bytes) => {
@@ -124,6 +132,9 @@ fn main() -> Result<(), String> {
             _ => Vec::new(),
         },
     )?;
+    if env::var("BENCH_CACHE_METRICS").as_deref() == Ok("1") {
+        report!("cache_hits={}", core.stencil_cache_stats().hits);
+    }
     let observer = core.node_observer(target)?;
     let mut revoked = false;
     let mut final_result = None;

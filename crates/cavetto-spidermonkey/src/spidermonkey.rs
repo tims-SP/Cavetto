@@ -728,13 +728,24 @@ pub(super) fn run(
 
     #[cfg(not(target_os = "wasi"))]
     if !state.isolated() {
+        // Prefer the generation's activated Node compile cache namespace when
+        // present; clone the Arc so no host borrow is held across JS execution.
+        #[cfg(feature = "node-compat")]
+        let active_cache = state
+            .host
+            .as_ref()
+            .and_then(|h| h.node.as_ref())
+            .and_then(|n| n.borrow().active_cache.clone());
+        #[cfg(not(feature = "node-compat"))]
+        let active_cache: Option<Arc<StencilCache>> = None;
+        let cache = active_cache.as_deref().or(state.cache.as_deref());
         load_or_compile_and_execute(
             cx,
             global,
             &name,
             &source,
             result.handle_mut(),
-            state.cache.as_deref(),
+            cache,
             state.cache_stats.as_deref(),
             exception,
         )?;
