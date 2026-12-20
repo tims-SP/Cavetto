@@ -513,6 +513,14 @@ pub fn parse_foundation(source: &str, bytes: &[u8]) -> Result<Channel, String> {
 }
 
 fn foundation_channel(title: String, articles: Vec<RawArticle>) -> Result<Channel, String> {
+    // Titles are shared by the Reader, Board and save dialog. Body text
+    // is paginated, titles are not. Reject instead of modifying user data.
+    if std::iter::once(&title)
+        .chain(articles.iter().map(|item| &item.title))
+        .any(|value| value.chars().nth(1024).is_some())
+    {
+        return Err("Feed and article titles must have at most 1024 characters.".into());
+    }
     let mut stories = Vec::new();
     let mut ids = BTreeSet::new();
     for article in articles {

@@ -6,7 +6,8 @@ use super::{foundation_channel, read_data, Channel, LIMIT};
 ///
 /// # Errors
 /// Reject non-UTF-8 data, unsupported formats, invalid or ambiguous articles,
-/// and files exceeding 2 MiB or 64 entries. Never quote private input in errors.
+/// titles over 1024 Unicode scalars, and files exceeding 2 MiB or 64 entries.
+/// Never quote private input in errors.
 pub fn read_local_feed(bytes: &[u8]) -> Result<Channel, String> {
     const INVALID: &str = "Choose a valid UTF-8 RSS or Atom feed with 1–64 articles.";
     if bytes.len() > LIMIT {
@@ -65,6 +66,24 @@ mod tests {
             "<!DOCTYPE feed>",
         ] {
             assert!(read_local_feed(format!("{prefix}{ATOM}").as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn title_limits_count_scalars_and_never_change_the_selected_article() {
+        let feed = |channel: &str, item: &str| {
+            format!(
+                "<feed><title>{channel}</title><entry><title>{item}</title><content>Tea</content></entry></feed>"
+            )
+        };
+        let title = "茶🍃".repeat(512);
+        let valid = read_local_feed(feed(&title, &title).as_bytes()).unwrap();
+        assert_eq!(valid.title, title);
+        assert_eq!(valid.stories[0].title, title);
+        let too_long = format!("{title}a");
+        for input in [feed(&too_long, "one"), feed("one", &too_long)] {
+            assert!(read_local_feed(input.as_bytes()).is_err());
+            assert!(crate::parse_foundation("feed.xml", input.as_bytes()).is_err());
         }
     }
 
