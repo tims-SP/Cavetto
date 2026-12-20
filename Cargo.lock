@@ -562,6 +562,7 @@ dependencies = [
  "cavetto-evidence-store",
  "cavetto-foundation",
  "cavetto-foundation-host",
+ "cavetto-host-feeds",
  "cavetto-install",
  "cavetto-motion",
  "cavetto-registry-client",
