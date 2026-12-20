@@ -37,7 +37,7 @@ function invalidArg(message: string) {
   return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
 }
 
-function validateOnceOptions(options: unknown): Options {
+function onceSignal(options: unknown): AbortSignal | undefined {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw invalidArg(`The "options" argument must be of type object. Received ${received(options)}`);
   }
@@ -45,22 +45,21 @@ function validateOnceOptions(options: unknown): Options {
   if (signal !== undefined && (typeof signal !== "object" || signal === null || !("aborted" in signal))) {
     throw invalidArg(`The "options.signal" property must be an instance of AbortSignal. Received ${received(signal)}`);
   }
-  return options as Options;
+  return signal;
 }
 
 function validateOnceTarget(target: unknown): asserts target is Emitter {
-  if ((typeof target !== "object" && typeof target !== "function") || target === null ||
-      !("on" in target || "addEventListener" in target)) {
-    throw invalidTarget("emitter", target);
+  const source = target as {on?:unknown;addEventListener?:unknown};
+  if (typeof source.on !== "function" && typeof source.addEventListener !== "function") {
+    throw invalidArg(`The "emitter" argument must be an instance of EventEmitter. Received ${received(target)}`);
   }
 }
 
-export function once(target: Emitter, name: Name, options: Options = {}) {
+export async function once(target: Emitter, name: Name, options: Options = {}) {
+  const signal = onceSignal(options);
+  if (signal?.aborted) throw abortError(signal);
   return new Promise<unknown[]>((resolve, reject) => {
-    validateOnceOptions(options);
     validateOnceTarget(target);
-    const {signal} = options;
-    if (signal?.aborted) throw abortError(signal);
     const off: (() => void)[] = [];
     function cleanup() { for (const remove of off) remove(); }
     function fail(error: unknown) { cleanup(); reject(error); }

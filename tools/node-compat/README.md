@@ -49,10 +49,10 @@ node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
-for probe in get-listeners tracing-channel listener-count event-limits readline-lines; do
+for probe in events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
   node "tools/node-compat/$probe-interop.mts" "$exe" > "$probe.json"
 done
-node tools/node-compat/official-extra.mts node-official "$exe" events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > input-events.jsonl
+node tools/node-compat/official-extra.mts node-official "$exe" events-once events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > input-events.jsonl
 node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > diagnostics-channel.jsonl
 node tools/node-compat/assert-location-test.mts
 node tools/node-compat/assert-ok-interop.mts "$exe" > assert-ok.json

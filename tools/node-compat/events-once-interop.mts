@@ -124,6 +124,19 @@ const script = String.raw`{
       state.targetAfter = getEventListeners(target, "tick").length;
     }
     await Promise.resolve();
+    {
+      const emitter = new EventEmitter();
+      let reads=0;
+      const order=[];
+      const waiting=once(emitter,"done",{get signal(){reads++;return undefined}});
+      waiting.then(()=>order.push("resolved"));
+      emitter.emit("done");
+      Promise.resolve().then(()=>order.push("microtask"));
+      await waiting;
+      await Promise.resolve();
+      state.signalReads=reads;
+      state.order=order;
+    }
     report({status:"PASS",state});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;

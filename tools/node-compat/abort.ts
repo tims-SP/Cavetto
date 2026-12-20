@@ -43,7 +43,9 @@ function trackAbortListeners(signal: EventTarget) {
   });
 }
 
-const abortFallbacks = new WeakMap<AbortSignal, Set<() => void>>();
+// Ordinary dispatch removes completed waits. Only waits skipped by
+// stopImmediatePropagation remain after the base controller returns.
+const abortFallbacks = new WeakMap<AbortSignal | BaseSignal, Set<() => void>>();
 
 export function resistAbort(signal: AbortSignal, listener: () => void) {
   let fallbacks = abortFallbacks.get(signal);

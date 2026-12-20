@@ -736,13 +736,14 @@
         "tools/node-compat/events-interop.mts",
         "tools/node-compat/listener-count-interop.mts",
         "tools/node-compat/get-listeners-interop.mts",
+        "tools/node-compat/events-once-interop.mts",
         "tools/node-compat/event-limits-interop.mts"
       ],
       "tested_surfaces": [
         "listenerCount 按函数身份统计重复、一次性和符号监听器",
         "getEventListeners 对原生 EventTarget 返回独立数组并保留监听器对象身份",
         "getMaxListeners 与 setMaxListeners 的 EventTarget、AbortSignal、初始化快照、参数错误与更新顺序",
-        "once 的 abort 清理及 on 的迭代与释放",
+        "once 的参数拒绝、事件与错误监听清理、已取消信号及阻止传播后的取消，on 的迭代与释放",
         "带 captureRejections 的构造与 domain 错误转发",
         "异步事件监听器拒绝转为 error 事件",
         "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查"
