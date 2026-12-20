@@ -76,4 +76,16 @@ python3 tools/docs_catalog.py --check
 
 Linux 验证 X11 与 Wayland、中文字体和输入法、滚动与虚拟列表、缩放、黑白主题切换、点击和动画中命中。Web 分别验证可用及不可用 WebGPU 的实际图形路径。Android 的 Vulkan 可用性、iOS 的输入与生命周期、Windows 和 macOS 的桌面集成需各自实测。模拟器和物理设备分开留档。缺少设备或无法确认覆盖时保留阻塞，不合入主线。
 
+[虚拟图片列表验收](../../tools/e2e/run-image-gallery.py)在一个独立 SDK 工程里验证原生窗口和 Web Preview。先将 Linux 开发套件解压到 `CAVETTO_DEV_HOME`，将 `CAVETTO_SDK_TGZ` 指向开发套件对应的 SDK 压缩包，并指定一个尚不存在的输出目录 `EVIDENCE_DIR`。需要 Xvfb、xfwm4、xdotool、ImageMagick、Pillow、Playwright 和 Chromium。以下命令强制 Linux 原生窗口使用软件光栅，浏览器按实际绘制路径记录。首次联网安装依赖时去掉 `--offline`。
+
+```sh
+RUNE_CPU_FIRST=1 VK_DRIVER_FILES=/dev/null \
+  python3 tools/e2e/run-image-gallery.py --dev-home "$CAVETTO_DEV_HOME" \
+    --sdk "$CAVETTO_SDK_TGZ" --out "$EVIDENCE_DIR" --executable /usr/bin/chromium --offline
+```
+
+滚动前后以 `render.stats.virtual_lists` 获取已经绘制的范围，再核对每次滚动后同一列的 192 个实际像素。必须依次显示 160 张不同的 PNG、返回开头，并在调整窗口大小后点中仅显示一半的按钮。缺少测量字段的旧版 WebAssembly 无法通过这项检查。只运行桌面时可加 `--native-only`，此时没有浏览器验收结果。
+
+[2026-12-20 的 Xvfb 与 Chromium 记录](../evidence/rune-linux-2026-12-19/images/summary.json)使用同一个调试包。Linux 和浏览器均为 CPU 绘制，每端各采 63 次。两份 `wheel.json` 保留可见行、实际图像序号、像素偏移、RGB 摘要和绘制序号，起点、终点、回程及调整窗口后的原图留在同目录。[修前对照](../evidence/rune-linux-2026-12-19/images/before.json)分别记录了 X11 的范围误报与隔离 CPU 帧中的图片失败。该次运行有并发编译负载，不能用于判定发布版性能、硬件 GPU、Wayland 或移动端。
+
 [迁移前目录](https://github.com/tims-SP/Cavetto/pull/172)中的建议与当前验收分开管理。旧版结果留在原文件，回放时使用对应提交的工具。当前版本独立收集验证、基准和截图，保留原 PR、Issue 及历史 ID。
