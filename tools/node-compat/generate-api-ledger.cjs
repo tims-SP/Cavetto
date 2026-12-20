@@ -160,7 +160,7 @@ function buildLedger(reference, registeredSet) {
     const ref = reference.modules[name];
     const entry = policy.modules[name];
     const canonical = name.replace(/^node:/, '');
-    const registered = registeredSet.has(canonical);
+    const registered = registeredSet.has(name);
     if (registered) {
       registeredModules += 1;
       registeredReferenceExports += ref.export_count;

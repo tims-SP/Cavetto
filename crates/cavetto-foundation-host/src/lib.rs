@@ -105,6 +105,14 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// Capture the trusted launch selection before accepting any reloads.
+    #[cfg(feature = "node-compat")]
+    pub fn node_artifacts(&self) -> impl Iterator<Item = &str> {
+        self.bundles.iter().chain(self.skins.values())
+            .filter(|bundle| bundle.requires_node())
+            .map(Bundle::artifact_id)
+    }
+
     pub fn with_skin(mut self, role: impl Into<String>, bundle: Bundle) -> Self {
         self.skins.insert(role.into(), bundle);
         self
@@ -569,6 +577,7 @@ pub struct Workspace {
     media: MediaState,
     video_access: Option<AppStorageLease>,
     projections: provider_storage::Projections,
+    storage_waker: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
     scene: Scene,
 }
 
@@ -677,6 +686,7 @@ impl Workspace {
                 media: std::mem::take(&mut staged.media),
                 video_access: None,
                 projections: provider_storage::Projections::default(),
+                storage_waker: None,
                 scene: Scene::default(),
             };
             app.refresh_reader_appearance(runtime)?;
@@ -710,7 +720,9 @@ impl Workspace {
                 return Err(error);
             }
         };
-        let staged_out = match on_staged(runtime, staged.targets[&SHELL]) {
+        let staged_out = match on_staged(runtime, staged.targets[&SHELL])
+            .and_then(|out| staged.validate_live(runtime).map(|()| out))
+        {
             Ok(output) => output,
             Err(error) => {
                 close_targets(runtime, staged.targets.into_values())?;
@@ -1224,6 +1236,19 @@ impl Workspace {
             chrome?;
         }
 
+        self.compose_scenes(runtime)
+    }
+
+    /// Publish asynchronous mutations only for a current workspace generation.
+    #[cfg(feature = "node-compat")]
+    pub fn sync_node_scene(&mut self, runtime: &Runtime, target: Target) -> Result<(), String> {
+        if !self.apps.values().any(|app| app.target == target) {
+            return Err("Node target outside workspace".into());
+        }
+        self.compose_scenes(runtime)
+    }
+
+    fn compose_scenes(&mut self, runtime: &Runtime) -> Result<(), String> {
         for app in self.apps.values() {
             let scene = runtime.scene(app.target)?.clone();
             self.core

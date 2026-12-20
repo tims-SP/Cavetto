@@ -40,6 +40,10 @@ use tokio::sync::Notify;
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
+    /// Restrict Node requests on every load to the selected debug targets.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "*",
+        conflicts_with_all = ["installation", "project"])]
+    node_compat: Option<String>,
     /// Open an independent SDK project using its verified debug outputs.
     #[arg(long, conflicts_with_all = ["installation", "data_dir", "bundle", "feed", "enable_preview_tests"])]
     project: Option<PathBuf>,
@@ -979,6 +983,7 @@ fn web_video_engine(root: &Path) -> &'static str {
 }
 
 struct PreviewAccess {
+    node_compat: Option<String>,
     page: String,
     tests: Option<String>,
     control_available: bool,
@@ -1159,6 +1164,36 @@ fn resolve_bundle_source(web_root: &Path, default_bundle: &Path, requested: Opti
     }
 }
 
+// A rebuild may replace a manifest while the Worker is still running.
+// Bind each Node request to both the selected role and its exact artifact.
+fn check_node_selection(selection: Option<&str>, name: &str, manifest: &str) -> Result<(), String> {
+    let data: Value = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
+    match data.get("node_compat") {
+        None | Some(Value::Bool(false)) => return Ok(()),
+        Some(Value::Bool(true)) => {}
+        _ => return Err("invalid Node request".into()),
+    }
+    let role = name.strip_suffix(".debug.js").ok_or("Node preview requires a debug bundle")?;
+    if role.is_empty() || data["artifact_id"] != format!("{role}:debug")
+        || !selection.is_some_and(|list| list == "*" || list.split(',').any(|id| id == role))
+    {
+        return Err("Node application is outside the preview selection".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn node_reload_cannot_enable_an_unselected_application() {
+    let manifest = r#"{"artifact_id":"books:debug","node_compat":true}"#;
+    let check = |selection| check_node_selection(selection, "books.debug.js", manifest);
+    assert!(check(None).is_err());
+    assert!(check(Some("feed-reader")).is_err());
+    assert!(check(Some("feed-reader,books")).is_ok());
+    assert!(check(Some("*")).is_ok());
+    assert!(check_node_selection(Some("*"), "images.debug.js", manifest).is_err());
+    assert!(check_node_selection(None, "books.debug.js", "{}").is_ok());
+}
+
 fn bundle_label_for_name(name: &str) -> String {
     match name {
         "uikit-showcase.debug.js" => "UIKit Showcase (81)".to_string(),
@@ -1277,6 +1312,7 @@ async fn handle_web_conn(
             }
             let manifest = fs::read_to_string(manifest).map_err(|e| e.to_string())?;
             let name = source.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            check_node_selection(access.node_compat.as_deref(), name, &manifest)?;
             let input = if matches!(name, "shell.js" | "shell.debug.js" | "shell.dev.js") {
                 Some(feed.as_deref().ok_or("start the Foundation shell to use Reader")?)
             } else {
@@ -1823,6 +1859,7 @@ async fn main() {
         control_available: args.control.enabled(),
         #[cfg(not(feature = "control-server"))]
         control_available: false,
+        node_compat: args.node_compat.clone(),
         video_engine: web_video_engine(&args.web_root),
         project: project.clone(),
     });
@@ -2015,7 +2052,7 @@ fn only_an_absent_reactor_selects_browser_playback() {
 fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     let address = "127.0.0.1:8788".parse().unwrap();
     let mut access = PreviewAccess { page: "page".into(), tests: None, control_available: false,
-        video_engine: "browser", project: None };
+        video_engine: "browser", project: None, node_compat: None };
     let mut request = HttpRequest {
         method: "POST".into(),
         path: "/bridge/reload".into(),

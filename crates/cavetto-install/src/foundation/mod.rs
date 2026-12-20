@@ -193,6 +193,15 @@ fn verify(public: &[u8], bytes: &[u8]) -> Result<Package> {
     Ok(package)
 }
 
+// The v1 signed contract has no Node authority field. Never silently
+// discard a runtime requirement while converting a development manifest.
+fn check_runtime(manifest: &serde_json::Value, role: &str) -> Result<()> {
+    if manifest.get("node_compat").is_some_and(|value| value != false) {
+        return Err(format!("signed Foundation v1 cannot declare Node for {role}"));
+    }
+    Ok(())
+}
+
 /// Only release JS is distributable. Sign source and named contracts together,
 /// independently of the Dev Host's hot-reload metadata.
 pub fn pack(dist: &Path, version: u64, secret: &Path, output: &Path) -> Result<String> {
@@ -205,6 +214,7 @@ pub fn pack(dist: &Path, version: u64, secret: &Path, output: &Path) -> Result<S
             serde_json::from_slice(&read(&path.with_extension("js.manifest.json"), 1 << 20)?)
                 .map_err(|e| e.to_string())?;
         let sha256 = hash(source.as_bytes());
+        check_runtime(&manifest, role)?;
         if manifest["artifact_id"] != format!("{role}:release")
             || manifest["artifact_digest"] != sha256
             || manifest["build_profile"] != "release"
@@ -229,6 +239,7 @@ pub fn pack(dist: &Path, version: u64, secret: &Path, output: &Path) -> Result<S
         )?)
         .map_err(|e| e.to_string())?;
         let sha256 = hash(source.as_bytes());
+        check_runtime(&manifest, "shell-deck")?;
         if manifest["artifact_id"] != "shell-deck:release"
             || manifest["artifact_digest"] != sha256
             || manifest["build_profile"] != "release"

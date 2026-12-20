@@ -51,6 +51,16 @@ fn installed_provider(
     version: Option<u64>,
     installation: Option<&str>,
 ) -> Bundle {
+    provider_script(name, buttons, version, installation, "")
+}
+
+fn provider_script(
+    name: &str,
+    buttons: &[&str],
+    version: Option<u64>,
+    installation: Option<&str>,
+    setup: &str,
+) -> Bundle {
     let script = r#"
         const role = "ROLE";
         if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
@@ -87,10 +97,11 @@ fn installed_provider(
             request = null;
             return JSON.stringify(value);
         };
-    "#
-    .replace("ROLE", name)
-    .replace("BUTTONS", &json!(buttons).to_string());
+    "#;
+    let script = format!("{setup}\n{script}").replace("ROLE", name)
+        .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
+        "node_compat": !setup.is_empty(),
         "artifact_id": format!("{name}:release"),
         "artifact_digest": format!("{:x}", Sha256::digest(script.as_bytes())),
         "version": version,
@@ -1927,6 +1938,71 @@ fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
     let reopened = app.workspace_state(&runtime);
     assert_eq!(reopened["latestSave"], json!({"status":"unknown"}));
     assert_eq!(reopened["tasks"][0]["phase"], "saved");
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[cfg(feature = "node-compat")]
+#[test]
+fn node_storage_follows_foundation_install_across_reload() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    runtime.configure_node_apps(
+        |_| {
+            Some(cavetto_spidermonkey::NodeConfig::sandboxed(include_str!(
+                "../../../tools/node-compat/dist/bootstrap.js"
+            )))
+        },
+        |_| {},
+    );
+    let sources = || -> Result<Sources, String> {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        for index in [READER, BOARD] {
+            bundles[index] = provider_script(
+                APPS[index],
+                &[],
+                None,
+                None,
+                r#"
+                const fs = require("node:fs");
+                const name = "generation.txt";
+                const prev = fs.existsSync(name) ? fs.readFileSync(name, "utf8") : "";
+                fs.writeFileSync(name, prev + "ROLE");
+                "#,
+            );
+        }
+        Ok(Sources {
+            default_feed: false,
+            bundles,
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
+        })
+    };
+    let mut app = Workspace::start(&mut runtime, sources()?, dir.path().join("library"))?;
+    let original = app.apps[&BOARD].target;
+    let mut candidate = sources()?;
+    // Exiting after emitting a valid frame must not replace the live board.
+    candidate.bundles[BOARD] = provider_script(
+        APPS[BOARD],
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#,
+    );
+    candidate.bundles[READER] = provider(APPS[READER]);
+    let failure = app.reload_with(&mut runtime, candidate, |_, _| Ok(())).unwrap_err();
+    assert!(failure.contains("retired generation"), "{failure}");
+    assert_eq!(app.apps[&BOARD].target, original);
+    assert!(runtime.subject(original)?.is_live());
+    assert!(runtime.scene(original)?.root_id().is_some());
+    app.reload_with(&mut runtime, sources()?, |_, _| Ok(()))?;
+    for index in [READER, BOARD] {
+        let file = app
+            .core
+            .app_sandbox_dir(APPS[index])?
+            .join("storage/node-files/generation.txt");
+        assert_eq!(fs::read_to_string(file).unwrap(), APPS[index].repeat(2));
+    }
     app.close(&mut runtime);
     Ok(())
 }

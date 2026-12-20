@@ -1,10 +1,78 @@
-const {Socket}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
-class TLSSocket extends Socket{constructor(){super({});this.encrypted=true;this.authorized=false}getPeerCertificate(){throw Error('ENOTSUP: certificate introspection')}getProtocol(){return this._tlsInfo?.protocol||null}isSessionReused(){return this._tlsInfo?.resumed===true}}
-function connect(o,cb){if(typeof o==='number')o={port:o};const s=new TLSSocket();if(typeof cb==='function')s.once('secureConnect',cb);
- s._scope=context.snapshot();s.connecting=true;s.remoteAddress=o.host||o.socket?.remoteAddress||'127.0.0.1';s.remotePort=o.port||o.socket?.remotePort;
- try{if(o.rejectUnauthorized===false)throw Error('EACCES: mandatory certificate verification');
- const name=o.servername||s.remoteAddress;
- if(o.socket){const old=o.socket;s._id=old._id;old._id=null;b.sockets.set(s._id,s);if(!b.rpc('command',s._id,'upgrade',name))throw Error('TLS upgrade rejected');s.once('close',()=>old.emit('close'))}
- else{s._id=b.rpc('connect',s.remoteAddress,+s.remotePort,name,true);b.sockets.set(s._id,s)}
- }catch(e){queueMicrotask(()=>s.destroy(e))}return s}
-module.exports={connect,TLSSocket,createSecureContext:o=>Object.freeze({...o}),rootCertificates:[]};
+const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
+class TLSSocket extends Socket{
+ #hasCA;#rejectUnauthorized;
+ constructor(options={}){
+  super(options);
+  this.encrypted=true;
+  this.authorized=false;
+  this.authorizationError=null;
+  this.#hasCA=options.ca!==undefined;
+  this.#rejectUnauthorized=options.rejectUnauthorized!==false;
+ }
+ hostConnected(info,local){
+  // Only a successful native chain and hostname check reaches this callback.
+  // A self-signed leaf pinned by the host is not an application trust root.
+  if(info?.localAlias){
+   this.authorizationError='ERR_TLS_CERT_ALTNAME_INVALID';
+  }else if(info?.selfSignedLeaf&&!this.#hasCA){
+   this.authorizationError='DEPTH_ZERO_SELF_SIGNED_CERT';
+   if(this.#rejectUnauthorized){
+    this.connecting=false;
+    this.destroy(Object.assign(Error('self-signed certificate'),{code:this.authorizationError}));
+    return;
+   }
+  }
+  super.hostConnected(info,local);
+ }
+ getPeerCertificate(){throw Error('ENOTSUP: certificate introspection')}
+ getProtocol(){return this._tlsInfo?.protocol||null}
+ isSessionReused(){return this._tlsInfo?.resumed===true}
+}
+function connect(...args){
+ const cb=typeof args.at(-1)==='function'?args.pop():undefined;
+ const port=args.shift();
+ const host=typeof args[0]==='string'?args.shift():undefined;
+ const o=typeof port==='object'?port:{port,host,...args[0]};
+ const s=new TLSSocket(o);
+ if(cb)s.once('secureConnect',cb);
+ try{
+  // Verification is mandatory. A request for a permissive policy still uses
+  // the same host-controlled trust store and hostname checks as every dial.
+  const name=o.servername||o.host||o.socket?.remoteAddress||'127.0.0.1';
+  if(o.ca!==undefined){
+   if(o.socket)throw Object.assign(Error('Custom CA for upgraded sockets unsupported'),{code:'ENOTSUP'});
+   const list=Array.isArray(o.ca)?o.ca:[o.ca];
+   const ca=list.map(cert=>{
+    if(typeof cert==='string')return cert;
+    if(Buffer.isBuffer(cert)||cert instanceof Uint8Array)return Buffer.from(cert).toString('utf8');
+    throw Object.assign(TypeError('Invalid CA certificate'),{code:'ERR_INVALID_ARG_TYPE'});
+   }).join('\n');
+   if(!ca.trim()||ca.length>256*1024)throw Object.assign(Error('Invalid CA bundle'),{code:'ERR_INVALID_ARG_VALUE'});
+   return s._connect(o,name,ca);
+  }
+  if(!o.socket)return s._connect(o,name);
+  const old=o.socket;
+  s._scope=context.snapshot();
+  s.connecting=true;
+  s._adoptEndpoints(old);
+  s._id=old._id;
+  old._id=null;
+  b.sockets.set(s._id,s);
+  if(!b.rpc('command',s._id,'upgrade',name))throw Error('TLS upgrade rejected');
+  s.once('close',()=>old.emit('close'));
+ }catch(e){queueMicrotask(()=>s.destroy(e))}
+ return s;
+}
+class Server extends TcpServer{
+ constructor(options,listener){
+  if(typeof options==='function'){listener=options;options={}}
+  if(options?.key||options?.cert||options?.pfx||options?.requestCert){
+   throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
+  }
+  super(options);
+  this._tls=true;
+  if(listener)this.on('secureConnection',listener);
+ }
+ _socket(){return new TLSSocket(this.options)}
+}
+module.exports={convertALPNProtocols:require('./alpn.ts').convertALPNProtocols,connect,TLSSocket,Server,createServer:(...args)=>new Server(...args),createSecureContext:o=>Object.freeze({...o}),rootCertificates:[]};

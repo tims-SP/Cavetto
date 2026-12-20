@@ -179,14 +179,14 @@ fn transcode_error(prefix: &str, code: TranscodeResult) -> String {
     format!("{prefix}: {reason}")
 }
 
-/// Compiles `source` into a serialized SpiderMonkey Stencil buffer without
-/// instantiating or executing any target script statements.
-pub(super) fn compile_to_stencil_bytes(
+/// Parse and compile without creating a script object. Syntax checks can
+/// discard the stencil without serializing it or touching the script cache.
+pub(super) fn compile_stencil(
     cx: &mut JSContext,
     name: &str,
     source: &str,
     error_fn: fn(&mut JSContext) -> String,
-) -> Result<Vec<u8>, String> {
+) -> Result<Stencil, String> {
     let c_name = CString::new(name).map_err(|e| e.to_string())?;
     let opts = CompileOptionsWrapper::new(cx, c_name, 1);
     let mut src_text = transform_str_to_source_text(source);
@@ -217,6 +217,18 @@ pub(super) fn compile_to_stencil_bytes(
     if stencil.is_null() {
         return Err(error_fn(cx));
     }
+    Ok(stencil)
+}
+
+/// Compiles `source` into a serialized SpiderMonkey Stencil buffer without
+/// instantiating or executing any target script statements.
+pub(super) fn compile_to_stencil_bytes(
+    cx: &mut JSContext,
+    name: &str,
+    source: &str,
+    error_fn: fn(&mut JSContext) -> String,
+) -> Result<Vec<u8>, String> {
+    let stencil = compile_stencil(cx, name, source, error_fn)?;
     let mut buffer = RawTranscodeBuffer::new();
     // SAFETY: `stencil` is non-null and live, `cx` is the context that compiled
     // it, and `buffer` has the `#[repr(C)]` layout expected by `EncodeStencil`

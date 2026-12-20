@@ -1,0 +1,388 @@
+// Spec: docs/specs/node-compat.md
+import {EventTarget} from "event-target-shim";
+export {createHistogram,importHistogram,createSlidingWindowHistogram,monitorEventLoopDelay} from "./histogram.ts";
+import {isRecordable} from "./histogram.ts";
+import {inspect} from "node:util";
+import {rpc} from "./bridge.cjs";
+import {recordPerformance} from "./trace-events.ts";
+
+export const constants = Object.freeze(require("./linux-constants.json").performance as Record<string,number>);
+
+type Kind = "mark" | "measure" | "function" | "resource";
+const createEntry = Symbol("createEntry");
+function illegal(): never {
+  throw Object.assign(new TypeError("Illegal constructor"), {code:"ERR_ILLEGAL_CONSTRUCTOR"});
+}
+
+type MarkOptions = {detail?: unknown; startTime?: number};
+type MeasureOptions = {start?: number | string; end?: number | string; duration?: number; detail?: unknown};
+
+function now(): number { return rpc("now"); }
+function duration(value: number) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw Object.assign(new RangeError("Invalid performance timestamp"), {code: "ERR_OUT_OF_RANGE"});
+  }
+  return value;
+}
+
+type EntryData = {name:string; entryType:Kind; startTime:number; duration:number; detail:unknown};
+const entryData = new WeakMap<PerformanceEntry,EntryData>();
+function entryValues(entry:PerformanceEntry) {
+  const data = entryData.get(entry);
+  if (!data) throw Object.assign(new TypeError("Expected a PerformanceEntry"),{code:"ERR_INVALID_THIS"});
+  return data;
+}
+
+export class PerformanceEntry {
+  constructor(token: symbol, type: Kind, name: string, start: number, length: number, detail: unknown) {
+    if (token !== createEntry) illegal();
+    entryData.set(this,{name:String(name),entryType:type,startTime:start,duration:length,detail});
+  }
+  get name() { return entryValues(this).name; }
+  get entryType() { return entryValues(this).entryType; }
+  get startTime() { return entryValues(this).startTime; }
+  get duration() { return entryValues(this).duration; }
+  toJSON(): Record<string,unknown> {
+    const {name,entryType,startTime,duration} = entryValues(this);
+    return {name,entryType,startTime,duration};
+  }
+}
+
+export class PerformanceMark extends PerformanceEntry {
+  constructor(name: string, options: MarkOptions = {}) {
+    super(createEntry,"mark",name,duration(options.startTime ?? now()),0,structuredClone(options.detail ?? null));
+  }
+  get detail() { return entryValues(this).detail; }
+  override toJSON() { return {...super.toJSON(),detail:this.detail}; }
+}
+
+export class PerformanceMeasure extends PerformanceEntry {
+  constructor(token: symbol, name: string, start: number, end: number, detail: unknown) {
+    super(token,"measure",name,start,end-start,structuredClone(detail ?? null));
+  }
+  get detail() { return entryValues(this).detail; }
+  override toJSON() { return {...super.toJSON(),detail:this.detail}; }
+}
+
+for (const key of ["name","entryType","startTime","duration","toJSON"]) {
+  Object.defineProperty(PerformanceEntry.prototype,key,{enumerable:true});
+}
+for (const type of [PerformanceMark,PerformanceMeasure]) {
+  Object.defineProperty(type.prototype,"detail",{enumerable:true});
+}
+
+type TimingInfo = {
+  startTime: number; endTime: number;
+  finalServiceWorkerStartTime?: number; redirectStartTime?: number; redirectEndTime?: number;
+  postRedirectStartTime?: number; finalNetworkRequestStartTime?: number;
+  finalNetworkResponseStartTime?: number; firstInterimNetworkResponseStartTime?: number;
+  encodedBodySize: number; decodedBodySize: number; renderBlocking?: boolean;
+  finalConnectionTimingInfo?: {
+    ALPNNegotiatedProtocol?: string; domainLookupStartTime?: number; domainLookupEndTime?: number;
+    connectionStartTime?: number; connectionEndTime?: number; secureConnectionStartTime?: number;
+  } | null;
+};
+type BodyInfo = {contentType?: string; contentEncoding?: string};
+function resourceFields(info: TimingInfo, initiatorType: string, cacheMode: string,
+                        body: BodyInfo | undefined, responseStatus: number | undefined, deliveryType: string) {
+  const conn = info.finalConnectionTimingInfo;
+  return {
+    initiatorType, nextHopProtocol:conn?.ALPNNegotiatedProtocol,
+    workerStart:info.finalServiceWorkerStartTime, redirectStart:info.redirectStartTime,
+    redirectEnd:info.redirectEndTime, fetchStart:info.postRedirectStartTime,
+    domainLookupStart:conn?.domainLookupStartTime, domainLookupEnd:conn?.domainLookupEndTime,
+    connectStart:conn?.connectionStartTime, connectEnd:conn?.connectionEndTime,
+    secureConnectionStart:conn?.secureConnectionStartTime, requestStart:info.finalNetworkRequestStartTime,
+    finalResponseHeadersStart:info.finalNetworkResponseStartTime,
+    firstInterimResponseStart:info.firstInterimNetworkResponseStartTime ?? 0,
+    responseStart:info.firstInterimNetworkResponseStartTime || info.finalNetworkResponseStartTime,
+    responseEnd:info.endTime, transferSize:cacheMode === "local" ? 0 : info.encodedBodySize+300,
+    encodedBodySize:info.encodedBodySize, decodedBodySize:info.decodedBodySize,
+    deliveryType, responseStatus, renderBlockingStatus:info.renderBlocking ? "blocking" : "non-blocking",
+    contentType:body?.contentType ?? "", contentEncoding:body?.contentEncoding ?? "",
+  };
+}
+type ResourceFields = ReturnType<typeof resourceFields>;
+const resources = new WeakMap<PerformanceResourceTiming, ResourceFields>();
+function resourceData(entry: PerformanceResourceTiming) {
+  const data = resources.get(entry);
+  if (!data) throw Object.assign(new TypeError("Expected a PerformanceResourceTiming"),{code:"ERR_INVALID_THIS"});
+  return data;
+}
+export interface PerformanceResourceTiming extends Readonly<ResourceFields> {}
+export class PerformanceResourceTiming extends PerformanceEntry {
+  constructor(token: symbol, name:string, info: TimingInfo, fields: ResourceFields) {
+    if (token !== createEntry) illegal();
+    super(token,"resource",name,info.startTime,info.endTime-info.startTime,undefined);
+    resources.set(this,fields);
+  }
+  override toJSON() {
+    const {name,entryType,startTime,duration} = this;
+    return {name,entryType,startTime,duration,...resourceData(this)};
+  }
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    const rows = Object.entries(this.toJSON()).map(([key,value])=>key+": "+inspect(value));
+    return "PerformanceResourceTiming {\n  " + rows.join(",\n  ") + "\n}";
+  }
+}
+Object.defineProperty(PerformanceResourceTiming.prototype, Symbol.toStringTag,
+  {value:"PerformanceResourceTiming",configurable:true});
+const fieldNames = Object.keys(resourceFields({startTime:0,endTime:0,encodedBodySize:0,decodedBodySize:0},
+  "","",undefined,undefined,"")) as (keyof ResourceFields)[];
+for (const name of fieldNames) {
+  Object.defineProperty(PerformanceResourceTiming.prototype,name,{
+    enumerable:true,configurable:true,get(this: PerformanceResourceTiming){ return resourceData(this)[name]; },
+  });
+}
+
+export class PerformanceObserverEntryList {
+  readonly #entries: PerformanceEntry[];
+  constructor(entries: PerformanceEntry[]) { this.#entries = entries; }
+  getEntries() {
+    return [...this.#entries].sort((a, b) => a.startTime - b.startTime);
+  }
+  getEntriesByType(type: string) {
+    return this.getEntries().filter(entry => entry.entryType === type);
+  }
+  getEntriesByName(name: string, type?: string) {
+    return this.getEntries().filter(entry => entry.name === name && (!type || type === entry.entryType));
+  }
+}
+
+const timeline: PerformanceEntry[] = [];
+const observers = new Set<PerformanceObserver>();
+const publish = Symbol("publish");
+type ObserverCallback = (list: PerformanceObserverEntryList, observer: PerformanceObserver) => void;
+
+export class PerformanceObserver {
+  static readonly supportedEntryTypes = Object.freeze(["mark", "measure", "function", "resource"]);
+  readonly #callback: ObserverCallback;
+  readonly #types = new Set<string>();
+  #pending: PerformanceEntry[] = [];
+  #scheduled = false;
+
+  constructor(callback: ObserverCallback) {
+    if (typeof callback !== "function") {
+      throw Object.assign(new TypeError("Expected observer callback"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    this.#callback = callback;
+  }
+
+  observe(options: {entryTypes?: string[]; type?: string; buffered?: boolean}) {
+    if ((options.type === undefined) === (options.entryTypes === undefined)) {
+      throw Object.assign(new TypeError("Specify either entryTypes or type"), {code: "ERR_INVALID_ARG_VALUE"});
+    }
+    if (options.entryTypes) this.#types.clear();
+    for (const kind of options.entryTypes ?? [options.type]) {
+      if (kind && PerformanceObserver.supportedEntryTypes.includes(kind)) this.#types.add(kind);
+    }
+    if (this.#types.size) observers.add(this);
+    if (options.buffered && options.type) {
+      for (const entry of timeline) if (entry.entryType === options.type) this[publish](entry);
+    }
+  }
+
+  [publish](entry: PerformanceEntry) {
+    if (!this.#types.has(entry.entryType)) return;
+    this.#pending.push(entry);
+    if (this.#scheduled) return;
+    this.#scheduled = true;
+    setImmediate(() => {
+      this.#scheduled = false;
+      if (this.#pending.length) this.#callback(new PerformanceObserverEntryList(this.takeRecords()), this);
+    });
+  }
+  takeRecords() { return this.#pending.splice(0); }
+  disconnect() {
+    observers.delete(this);
+    this.#types.clear();
+    this.#pending.length = 0;
+  }
+}
+
+function record<T extends PerformanceEntry>(entry: T): T {
+  if (entry.entryType !== "function") timeline.push(entry);
+  recordPerformance(entry);
+  for (const observer of observers) observer[publish](entry);
+  return entry;
+}
+function clear(type: string, name?: string) {
+  let count = 0;
+  for (const entry of timeline) {
+    if (entry.entryType !== type || (name !== undefined && name !== entry.name)) timeline[count++] = entry;
+  }
+  timeline.length = count;
+}
+
+function resolveMark(mark: string | number) {
+  if (typeof mark === "number") return duration(mark);
+  for (let index = timeline.length - 1; index >= 0; index--) {
+    const entry = timeline[index];
+    if (entry?.entryType === "mark" && entry.name === mark) return entry.startTime;
+  }
+  throw Object.assign(new Error("Unknown performance mark: " + mark), {name: "SyntaxError"});
+}
+
+class FunctionEntry extends PerformanceEntry {
+  get detail() { return entryValues(this).detail; }
+  override toJSON() { return {...super.toJSON(),detail:this.detail}; }
+}
+
+export function timerify<T extends unknown[], R>(fn: (...args: T) => R, options: {histogram?:unknown}={}) {
+  if (typeof fn !== "function") {
+    throw Object.assign(new TypeError('The "fn" argument must be of type function'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw Object.assign(new TypeError('The "options" argument must be of type object'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  const {histogram} = options;
+  if (histogram !== undefined && (!isRecordable(histogram) || typeof histogram.record !== "function")) {
+    throw Object.assign(new TypeError('The "options.histogram" property must be an instance of RecordableHistogram'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  const wrapped = function(this: unknown, ...args: T) {
+    const start = now();
+    const result: R = new.target ? Reflect.construct(fn,args) : Reflect.apply(fn,this,args);
+    const name = fn.name;
+    const finish = () => {
+      const elapsed = now()-start;
+      if (histogram) histogram.record(Math.max(1,Math.floor(elapsed*1e6)));
+      const entry = new FunctionEntry(createEntry,"function",name,start,elapsed,args);
+      record(Object.assign(entry,args));
+    };
+    const pending = result as {finally?: (callback:()=>void)=>unknown} | null;
+    if (!new.target && typeof pending?.finally === "function") return pending.finally(finish);
+    finish();
+    return result;
+  };
+  return Object.defineProperties(wrapped,{
+    name:{value:"timerified " + fn.name,configurable:false,enumerable:true},
+    length:{value:fn.length,configurable:false,enumerable:true},
+  });
+}
+
+type Utilization = {idle: number; active: number};
+type LoopTiming = Utilization & {loopStart:number; bootstrapComplete:number};
+function loopTiming(): LoopTiming { return rpc("loop_timing"); }
+
+export function eventLoopUtilization(first?: Utilization, second?: Utilization) {
+  const end = first && second ? first : loopTiming();
+  const start = second ?? first;
+  const active = end.active - (start?.active ?? 0);
+  const idle = end.idle - (start?.idle ?? 0);
+  const total = idle + active;
+  return {idle,active,utilization:total ? active/total : 0};
+}
+class NodeTiming {
+  readonly name = "node";
+  readonly entryType = "node";
+  readonly startTime = 0;
+  readonly nodeStart = 0;
+  readonly environment = now();
+  readonly loopExit = -1;
+  get duration() { return now(); }
+  get loopStart() { return loopTiming().loopStart; }
+  get idleTime() { return loopTiming().idle; }
+  get bootstrapComplete() { return loopTiming().bootstrapComplete; }
+  toJSON() {
+    const {loopStart,idle,bootstrapComplete} = loopTiming();
+    return {...this,duration:this.duration,loopStart,idleTime:idle,bootstrapComplete};
+  }
+}
+
+const timeOrigin = Date.now() - now();
+export class Performance extends EventTarget("resourcetimingbufferfull") {
+  declare readonly nodeTiming: NodeTiming;
+  declare readonly eventLoopUtilization: typeof eventLoopUtilization;
+  declare readonly timerify: typeof timerify;
+  constructor(token: symbol) {
+    if (token !== createEntry) illegal();
+    super();
+  }
+  readonly #list = new PerformanceObserverEntryList(timeline);
+  #capacity = 250;
+  #resourceCount = 0;
+  #waiting: PerformanceResourceTiming[] = [];
+  #pending = false;
+  getEntries() { return this.#list.getEntries(); }
+  getEntriesByType(type: string) { return this.#list.getEntriesByType(type); }
+  getEntriesByName(name: string,type?:string) { return this.#list.getEntriesByName(name,type); }
+  setResourceTimingBufferSize(maxSize: number) {
+    if (!arguments.length) throw Object.assign(new TypeError('The "maxSize" argument must be specified'),
+      {code:"ERR_MISSING_ARGS"});
+    if (typeof maxSize === "bigint" || typeof maxSize === "symbol") {
+      const type = typeof maxSize === "bigint" ? "BigInt" : "Symbol";
+      throw Object.assign(new TypeError("maxSize is a "+type+" and cannot be converted to a number."),
+        {code:"ERR_INVALID_ARG_TYPE"});
+    }
+    this.#capacity = Number(maxSize) >>> 0;
+  }
+  clearResourceTimings(name?: string) {
+    const before = timeline.length;
+    clear("resource",name);
+    this.#resourceCount -= before - timeline.length;
+  }
+  markResourceTiming(info: TimingInfo, url: string, initiatorType:string, _global:unknown, cacheMode:string,
+                     body?:BodyInfo, status?:number, deliveryType="") {
+    if (cacheMode !== "" && cacheMode !== "local") {
+      throw Object.assign(new TypeError("Invalid cache mode"),{code:"ERR_INVALID_ARG_VALUE"});
+    }
+    const entry = new PerformanceResourceTiming(createEntry,url,info,
+      resourceFields(info,initiatorType,cacheMode,body,status,deliveryType));
+    for (const observer of observers) observer[publish](entry);
+    if (!this.#pending && this.#resourceCount < this.#capacity) {
+      timeline.push(entry);
+      this.#resourceCount++;
+    } else {
+      this.#waiting.push(entry);
+      if (!this.#pending) {
+        this.#pending = true;
+        setImmediate(()=>this.#flushResources());
+      }
+    }
+    return entry;
+  }
+  #flushResources() {
+    // Listeners can make room by clearing entries or raising the limit.
+    // Observers already received every entry, including discarded ones.
+    try {
+      if (this.#resourceCount >= this.#capacity) this.dispatchEvent({type:"resourcetimingbufferfull"});
+      for (const entry of this.#waiting) {
+        if (this.#resourceCount >= this.#capacity) break;
+        timeline.push(entry);
+        this.#resourceCount++;
+      }
+    } finally {
+      this.#waiting.length = 0;
+      this.#pending = false;
+    }
+  }
+  get timeOrigin() { return timeOrigin; }
+
+  now() { return now(); }
+  mark(name: string, options?: MarkOptions) { return record(new PerformanceMark(name, options)); }
+  clearMarks(name?: string) { clear("mark", name); }
+  clearMeasures(name?: string) { clear("measure", name); }
+  measure(name: string, start?: string | MeasureOptions, end?: string) {
+    const options = typeof start === "object" ? start : {start, end, duration: undefined, detail: undefined};
+    const hasStart = options.start !== undefined;
+    const hasEnd = options.end !== undefined;
+    const length = options.duration === undefined ? undefined : duration(options.duration);
+    if ((typeof start === "object" && end !== undefined) || (length !== undefined && hasStart === hasEnd)) {
+      throw Object.assign(new TypeError("Invalid start, end and duration"), {code: "ERR_INVALID_ARG_VALUE"});
+    }
+    const from = options.start === undefined ? undefined : resolveMark(options.start);
+    const to = options.end === undefined ? undefined : resolveMark(options.end);
+    const finish = to ?? (length === undefined ? now() : (from ?? 0) + length);
+    const begin = from ?? (length === undefined ? 0 : finish - length);
+    return record(new PerformanceMeasure(createEntry,name, begin, finish, options.detail));
+  }
+  toJSON() { return {timeOrigin: this.timeOrigin,nodeTiming:this.nodeTiming.toJSON(),eventLoopUtilization:eventLoopUtilization()}; }
+}
+
+Object.defineProperties(Performance.prototype,{
+  timeOrigin:{enumerable:true},
+  nodeTiming:{value:new NodeTiming(),configurable:true,writable:true},
+  eventLoopUtilization:{value:eventLoopUtilization,configurable:true,writable:true},
+  timerify:{value:timerify,configurable:true,writable:true},
+});
+export const performance = new Performance(createEntry);

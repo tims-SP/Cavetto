@@ -234,3 +234,47 @@ fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Res
     app.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn storage_regrant_refreshes_the_current_board_and_reader_without_navigation() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join("library"))?;
+    let article = collect(&mut app, &mut runtime)?;
+    let board = app.apps[&BOARD].subject.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.set_storage_waker(move || { let _ = tx.send(()); });
+    for role in [BOARD, READER] {
+        if role == READER {
+            send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+        }
+        revoke(&app, BOARD)?;
+        rx.recv_timeout(Duration::from_secs(1)).expect("revoke wakes owner");
+        assert!(app.poll(&mut runtime)?);
+        assert!(!app.needs_poll(), "denied storage must not spin");
+        if role == READER {
+            assert!(app.projections.board_denied);
+        } else {
+            assert_eq!(app.provider_payload(BOARD)?.unwrap()["storageDenied"], true);
+        }
+        app.core.gateway(&board)?.grant(
+            board.generation(),
+            "storage.app",
+            serde_json::from_value(json!({"kind":"session"})).unwrap(),
+        )?;
+        rx.recv_timeout(Duration::from_secs(1)).expect("regrant wakes idle owner");
+        assert!(app.needs_poll(), "fresh grant on the visible surface");
+        assert!(app.poll(&mut runtime)?);
+        assert_eq!(app.active, role);
+        assert!(!app.needs_poll());
+        assert!(!app.poll(&mut runtime)?);
+        assert!(!app.projections.board_denied);
+        if role == BOARD {
+            assert_eq!(app.provider_payload(BOARD)?.unwrap()["items"][0]["id"], article);
+        }
+        assert!(app.picker.is_none() && !app.saving());
+        assert!(app.core.tasks().history(&board)?.is_empty());
+    }
+    app.close(&mut runtime);
+    Ok(())
+}

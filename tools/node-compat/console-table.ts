@@ -1,0 +1,63 @@
+// Spec: docs/specs/node-compat.md
+import {display} from "./util-format";
+
+function width(text:string) {
+  let cells=0;
+  for(const ch of text.normalize("NFC")) {
+    if (/[\p{Mark}\p{Cc}\p{Cf}]/u.test(ch)) continue;
+    cells+=/[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}\p{Emoji_Presentation}]/u.test(ch) ? 2 : 1;
+  }
+  return cells;
+}
+function render(headers:string[],rows:string[][]) {
+  const sizes=headers.map(width);
+  for(const row of rows) row.forEach((value,i)=>{sizes[i]=Math.max(sizes[i]??0,width(value));});
+  const line=(left:string,middle:string,right:string)=>left+sizes.map(n=>"─".repeat(n+2)).join(middle)+right;
+  const row=(values:string[])=>"│ "+values.map((value,i)=>value+" ".repeat((sizes[i]??0)-width(value))).join(" │ ")+" │";
+  return [line("┌","┬","┐"),row(headers),line("├","┼","┤"),...rows.map(row),line("└","┴","┘")].join("\n");
+}
+function cell(value:unknown) {
+  const depth=value && typeof value==="object" && Object.keys(value).length>2 ? -1 : 0;
+  return display(value,{depth,colors:false,compact:true,breakLength:Infinity,maxArrayLength:3});
+}
+function record(value:unknown):value is Record<string,unknown> {
+  return value!==null && typeof value==="object";
+}
+const mapCursor=Object.getPrototypeOf(new Map().entries());
+const setCursor=Object.getPrototypeOf(new Set().values());
+
+export function tableText(data:unknown,properties?:string[]) {
+  if(properties!==undefined && !Array.isArray(properties)) {
+    throw Object.assign(new TypeError('The "properties" argument must be an instance of Array'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if(!record(data)) return data;
+  const proto=Object.getPrototypeOf(data);
+  const iteration="(iteration index)";
+  if(data instanceof Map) {
+    return render([iteration,"Key","Values"],Array.from(data,([k,v],i)=>[String(i),cell(k),cell(v)]));
+  }
+  if(data instanceof Set || proto===setCursor || proto===mapCursor) {
+    // SpiderMonkey has no non-consuming iterator preview API.
+    const values=Array.from(data as unknown as Iterable<unknown>);
+    if(proto===mapCursor && values.length && values.every((v):v is [unknown,unknown]=>Array.isArray(v) && v.length===2)) {
+      return render([iteration,"Key","Values"],values.map(([k,v],i)=>[String(i),cell(k),cell(v)]));
+    }
+    return render([iteration,"Values"],values.map((v,i)=>[String(i),cell(v)]));
+  }
+  const entries=Object.entries(data);
+  const columns: Record<string,boolean>=Object.create(null);
+  const addValues = !properties && entries.some(([,v])=>!record(v));
+  if(properties) {
+    for(const key of properties) columns[key]=true;
+  } else {
+    for(const [,v] of entries) if(record(v)) for(const key of Object.keys(v)) columns[key]=true;
+  }
+  const keys=Object.keys(columns);
+  const headers=["(index)",...keys];
+  if(addValues) headers.push("Values");
+  return render(headers,entries.map(([name,v])=>{
+    const row=[name,...keys.map(k=>record(v) && Object.hasOwn(v,k) ? cell(v[k]) : "")];
+    if(addValues) row.push(record(v) ? "" : cell(v));
+    return row;
+  }));
+}

@@ -20,6 +20,7 @@ if [ "$example" = web ] && [ "${CAVETTO_WEB_DEVTOOLS:-1}" = 1 ]; then
   features+=(devtools)
 fi
 if [ "${CAVETTO_NODE_WEB:-0}" = 1 ]; then
+  node tools/node-compat/build.cjs --web --bootstrap-only
   features+=(node-compat-web)
   # Keep the broader Worker build debuggable. Crypto provider primitives
   # must be optimized, otherwise portable RSA dominates by an order of magnitude.

@@ -44,6 +44,13 @@ fn main() -> Result<(), String> {
             app_files: false,
             dns_hosts: vec![],
             listen: Some("127.0.0.1:0".parse().unwrap()),
+            entry: None,
+            commands: BTreeMap::new(),
+            dual_stack_loopback: false,
+            unix_listen: None,
+            udp: None,
+            local_tls_aliases: Default::default(),
+            allow_thread_priority: false,
             server_identity: identity,
         },
     )?;

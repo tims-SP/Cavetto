@@ -185,6 +185,9 @@ pub enum JsCmd {
         origin: Scene,
         events: Vec<HostEvent>,
     },
+    #[cfg(feature = "node-compat")]
+    NodeReady(cavetto_spidermonkey::Target),
+    StorageChanged,
     DispatchEvents {
         // RPC and replay can omit replies too, so origin is explicit.
         native: bool,

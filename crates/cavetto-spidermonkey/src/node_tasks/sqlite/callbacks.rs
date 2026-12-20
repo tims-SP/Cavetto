@@ -1,0 +1,227 @@
+//! The SQLite owner thread only transports values. Functions, thrown objects
+//! and accumulator state stay in the application's original JavaScript realm.
+use super::{handle, parameter, sql_value, InvalidQuery, MAX_RESULT};
+use rusqlite::{
+    functions::{Aggregate, Context, FunctionFlags, WindowAggregate},
+    hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
+    types::Value as SqlValue,
+    Connection, Result,
+};
+use serde_json::{json, Value};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::time::Duration;
+
+// Only expose the connection during its own statement, on its owner thread.
+// The scoped borrow is restored on every return, including nested callbacks.
+scoped_tls::scoped_thread_local!(pub(super) static CURRENT: Connection);
+
+pub(super) enum Reply {
+    Return(Option<Value>),
+    Query(String, Value),
+}
+pub(super) enum Frame {
+    Callback(Value, SyncSender<Reply>),
+    Done(super::super::TaskResult),
+}
+
+#[derive(Clone)]
+pub(super) struct Callbacks(pub SyncSender<Frame>);
+
+impl Callbacks {
+    fn invoke(&self, args: Value) -> Result<Value> {
+        let (send, recv) = sync_channel(1);
+        self.0
+            .send(Frame::Callback(args, send))
+            .map_err(|_| InvalidQuery)?;
+        loop {
+            match recv
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| InvalidQuery)?
+            {
+                Reply::Return(value) => return value.ok_or(InvalidQuery),
+                Reply::Query(op, params) => {
+                    if !CURRENT.is_set() {
+                        return Err(InvalidQuery);
+                    }
+                    let result = CURRENT
+                        .with(|db| super::execute(db, &op, &params))
+                        .map_err(super::message)
+                        .and_then(super::super::empty);
+                    self.0.send(Frame::Done(result)).map_err(|_| InvalidQuery)?;
+                }
+            }
+        }
+    }
+
+    pub(super) fn register(&self, db: &Connection, args: &Value) -> Result<()> {
+        let name = args[1]
+            .as_str()
+            .filter(|s| !s.contains('\0'))
+            .ok_or(InvalidQuery)?;
+        let arity = args[2]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|n| (-1..=1000).contains(n))
+            .ok_or(InvalidQuery)?;
+        let mut flags = FunctionFlags::SQLITE_UTF8;
+        if args[3]["deterministic"] == true {
+            flags |= FunctionFlags::SQLITE_DETERMINISTIC;
+        }
+        if args[3]["directOnly"] == true {
+            flags |= FunctionFlags::SQLITE_DIRECTONLY;
+        }
+        let f = Function {
+            id: handle(&args[4])?,
+            callbacks: self.clone(),
+        };
+        db.flush_prepared_statement_cache();
+        match args[5].as_str() {
+            Some("scalar") => db.create_scalar_function(name, arity, flags, move |ctx| {
+                parameter(&f.call("scalar", 0, Some(ctx))?)
+            }),
+            Some("aggregate") => db.create_aggregate_function(name, arity, flags, f),
+            Some("window") => db.create_window_function(name, arity, flags, f),
+            _ => Err(InvalidQuery),
+        }
+    }
+
+    pub(super) fn authorize(&self, ctx: AuthContext<'_>) -> Authorization {
+        use AuthAction::*;
+        // AuthAction loses the operation text for COMMIT (Unknown).
+        let operation = |op| match op {
+            TransactionOperation::Begin => "BEGIN",
+            TransactionOperation::Release => "RELEASE",
+            TransactionOperation::Rollback => "ROLLBACK",
+            _ => "COMMIT",
+        };
+        let (code, a, b) = match ctx.action {
+            CreateIndex {
+                index_name,
+                table_name,
+            } => (1, Some(index_name), Some(table_name)),
+            CreateTable { table_name } => (2, Some(table_name), None),
+            CreateTrigger {
+                trigger_name,
+                table_name,
+            } => (7, Some(trigger_name), Some(table_name)),
+            CreateView { view_name } => (8, Some(view_name), None),
+            Delete { table_name } => (9, Some(table_name), None),
+            DropIndex {
+                index_name,
+                table_name,
+            } => (10, Some(index_name), Some(table_name)),
+            DropTable { table_name } => (11, Some(table_name), None),
+            DropTrigger {
+                trigger_name,
+                table_name,
+            } => (16, Some(trigger_name), Some(table_name)),
+            DropView { view_name } => (17, Some(view_name), None),
+            Insert { table_name } => (18, Some(table_name), None),
+            Pragma {
+                pragma_name,
+                pragma_value,
+            } => (19, Some(pragma_name), pragma_value),
+            Read {
+                table_name,
+                column_name,
+            } => (20, Some(table_name), Some(column_name)),
+            Select => (21, None, None),
+            Transaction { operation: op } => (22, Some(operation(op)), None),
+            Update {
+                table_name,
+                column_name,
+            } => (23, Some(table_name), Some(column_name)),
+            AlterTable {
+                database_name,
+                table_name,
+            } => (26, Some(database_name), Some(table_name)),
+            Reindex { index_name } => (27, Some(index_name), None),
+            Function { function_name } => (31, None, Some(function_name)),
+            Savepoint {
+                operation: op,
+                savepoint_name,
+            } => (32, Some(operation(op)), Some(savepoint_name)),
+            Recursive => (33, None, None),
+            _ => return Authorization::Deny,
+        };
+        let request = json!([
+            "authorize",
+            0,
+            0,
+            [code, a, b, ctx.database_name, ctx.accessor]
+        ]);
+        match self.invoke(request).ok().and_then(|n| n.as_i64()) {
+            Some(0) => Authorization::Allow,
+            Some(2) => Authorization::Ignore,
+            _ => Authorization::Deny,
+        }
+    }
+}
+
+struct Function {
+    id: u32,
+    callbacks: Callbacks,
+}
+impl Function {
+    fn call(&self, phase: &str, key: u32, ctx: Option<&Context<'_>>) -> Result<Value> {
+        let mut values = Vec::new();
+        let mut budget = MAX_RESULT;
+        if let Some(ctx) = ctx {
+            for i in 0..ctx.len() {
+                let value = sql_value(ctx.get_raw(i));
+                budget = budget
+                    .checked_sub(value.to_string().len() + 1)
+                    .ok_or(InvalidQuery)?;
+                values.push(value);
+            }
+        }
+        self.callbacks.invoke(json!([phase, self.id, key, values]))
+    }
+    fn start(&self) -> Result<u32> {
+        handle(&self.call("start", 0, None)?)
+    }
+}
+
+// A numeric slot refers to a JS accumulator for one group. SQLite may
+// interleave several aggregates, even several uses of the same function.
+struct Group {
+    key: u32,
+    window: bool,
+}
+impl Aggregate<Group, SqlValue> for Function {
+    fn init(&self, _: &mut Context<'_>) -> Result<Group> {
+        Ok(Group {
+            key: self.start()?,
+            window: false,
+        })
+    }
+    fn step(&self, ctx: &mut Context<'_>, group: &mut Group) -> Result<()> {
+        self.call("step", group.key, Some(ctx))?;
+        Ok(())
+    }
+    fn finalize(&self, _: &mut Context<'_>, group: Option<Group>) -> Result<SqlValue> {
+        let key = match group {
+            Some(group) if group.window => {
+                self.call("release", group.key, None)?;
+                return Ok(SqlValue::Null);
+            }
+            Some(group) => group.key,
+            None => self.start()?,
+        };
+        parameter(&self.call("final", key, None)?)
+    }
+}
+impl WindowAggregate<Group, SqlValue> for Function {
+    fn value(&self, group: Option<&mut Group>) -> Result<SqlValue> {
+        if let Some(group) = group {
+            group.window = true;
+            parameter(&self.call("value", group.key, None)?)
+        } else {
+            parameter(&self.call("final", self.start()?, None)?)
+        }
+    }
+    fn inverse(&self, ctx: &mut Context<'_>, group: &mut Group) -> Result<()> {
+        self.call("inverse", group.key, Some(ctx))?;
+        Ok(())
+    }
+}

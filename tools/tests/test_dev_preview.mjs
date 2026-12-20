@@ -147,3 +147,13 @@ test("a second repository launcher cannot replace an in-progress Web build", asy
   }
   assert.equal(existsSync(file), false);
 });
+
+test("Web Node selection survives rebuilds and cannot override signed packages", () => {
+  const flag = "--node-compat=feed-reader";
+  assert.deepEqual(previewPlan([flag]).nodeFlags, [flag]);
+  assert.ok(previewPlan([flag]).bridgeArgs.includes(flag));
+  assert.ok(!previewPlan([]).bridgeArgs.includes(flag));
+  assert.throws(() => previewPlan([flag, "--installation=x", "--publisher-key=z"]), /Node/);
+  assert.throws(() => previewPlan([flag, flag]), /Node/);
+  assert.throws(() => previewPlan(["--node-compat=feed-reader,"]), /Node/);
+});

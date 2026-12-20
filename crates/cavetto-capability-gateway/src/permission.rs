@@ -193,6 +193,8 @@ struct EngineInner {
     lifecycle_phase: AppLifecyclePhase,
     grant_store_path: Option<PathBuf>,
     audit_seq: u64,
+    last_grant_seq: u64,
+    change_waker: Option<std::sync::Weak<dyn Fn(&str) + Send + Sync>>,
 }
 
 impl EngineInner {
@@ -265,6 +267,8 @@ impl DynamicPermissionEngine {
                 lifecycle_phase: AppLifecyclePhase::Active,
                 grant_store_path,
                 audit_seq: 0,
+                last_grant_seq: 0,
+                change_waker: None,
             }),
             evidence,
         })
@@ -274,6 +278,18 @@ impl DynamicPermissionEngine {
         let mut g = self.inner.lock();
         g.support.insert(desc.id.clone(), support);
         g.registry.insert(desc.id.clone(), desc);
+    }
+
+    /// Associate this generation with its owner queue. The callback may only
+    /// signal readiness. It cannot call back into the gateway or grant access.
+    pub fn set_change_waker(&self, wake: &Arc<dyn Fn(&str) + Send + Sync>) {
+        self.inner.lock().change_waker = Some(Arc::downgrade(wake));
+    }
+
+    /// A change hint scoped to this engine. A grant for any capability may
+    /// advance it. Callers must still request a fresh handle for every retry.
+    pub fn grant_revision(&self) -> u64 {
+        self.inner.lock().last_grant_seq
     }
 
     pub fn list_capabilities(
@@ -605,7 +621,7 @@ impl DynamicPermissionEngine {
         capability_id: &str,
         scope: GrantScope,
     ) -> Result<(), PermissionError> {
-        let seq = {
+        let (seq, wake) = {
             let mut g = self.inner.lock();
             g.require_supported(capability_id)?;
             g.pending_prompts
@@ -637,8 +653,12 @@ impl DynamicPermissionEngine {
             // A replacement grant can narrow scope while an old hop is in flight.
             g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             g.audit_seq += 1;
-            g.audit_seq
+            g.last_grant_seq = g.audit_seq;
+            (g.audit_seq, g.change_waker.as_ref().and_then(std::sync::Weak::upgrade))
         };
+        if let Some(wake) = wake {
+            wake(capability_id);
+        }
         self.emit_audit(
             ctx,
             capability_id,
@@ -701,7 +721,7 @@ impl DynamicPermissionEngine {
         } else {
             PermissionState::Denied
         };
-        let (terminated_handles, cancels, persist_res, seq) = {
+        let (terminated_handles, cancels, persist_res, seq, wake) = {
             let mut g = self.inner.lock();
             g.session_grants.remove(capability_id);
             g.pending_prompts
@@ -730,10 +750,13 @@ impl DynamicPermissionEngine {
             g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             let persist_res = Self::persist_grants(&g, true);
             g.audit_seq += 1;
-            (dropped, cancels, persist_res, g.audit_seq)
+            (dropped, cancels, persist_res, g.audit_seq, g.change_waker.as_ref().and_then(std::sync::Weak::upgrade))
         };
         for cancel in cancels {
             cancel();
+        }
+        if let Some(wake) = wake {
+            wake(capability_id);
         }
         persist_res?;
         self.emit_audit(

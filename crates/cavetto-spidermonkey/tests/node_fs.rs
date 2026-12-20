@@ -40,6 +40,13 @@ fn native_descriptors_streams_and_revoke() -> Result<(), String> {
             app_files: true,
             dns_hosts: vec![],
             listen: None,
+            entry: None,
+            commands: BTreeMap::new(),
+            dual_stack_loopback: false,
+            unix_listen: None,
+            udp: None,
+            local_tls_aliases: Default::default(),
+            allow_thread_priority: false,
             server_identity: None,
         },
     )?;
@@ -79,6 +86,13 @@ fn native_descriptors_streams_and_revoke() -> Result<(), String> {
                         app_files: true,
                         dns_hosts: vec![],
                         listen: None,
+                        entry: None,
+                        commands: BTreeMap::new(),
+                        dual_stack_loopback: false,
+                        unix_listen: None,
+                        udp: None,
+                        local_tls_aliases: Default::default(),
+                        allow_thread_priority: false,
                         server_identity: None,
                     },
                 )?;
@@ -152,6 +166,13 @@ fn native_descriptors_streams_and_revoke() -> Result<(), String> {
             app_files: true,
             dns_hosts: vec![],
             listen: None,
+            entry: None,
+            commands: BTreeMap::new(),
+            dual_stack_loopback: false,
+            unix_listen: None,
+            udp: None,
+            local_tls_aliases: Default::default(),
+            allow_thread_priority: false,
             server_identity: None,
         },
     )?;
@@ -228,6 +249,11 @@ fn three_space_storage_isolation_traversal_and_tiered_uninstall() -> Result<(), 
         symlinkHome: errCode(() => fs.readFileSync('/home_link/Documents/user-note.txt', 'utf8')),
         symlinkSibling: errCode(() => fs.readFileSync('/sibling_link/private.txt', 'utf8')),
         symlinkRootRead: errCode(() => fs.readFileSync('/home_link', 'utf8')),
+        externalLinkText: errCode(() => fs.readlinkSync('/home_link')),
+        externalHardLink: errCode(() => fs.linkSync('/home_link/Documents/user-note.txt', '/copy')),
+        escapingTarget: errCode(() => fs.symlinkSync('../../escape', '/sub/out')),
+        escapingParent: errCode(() => fs.symlinkSync('user-note.txt', '/home_link/Documents/out')),
+        externalOwner: errCode(() => fs.chownSync('/home_link/Documents/user-note.txt', -1, -1)),
       };
       const pass = report.readBack === 'alpha-secret'
         && report.dotdot === 'EACCES'
@@ -282,6 +308,13 @@ fn three_space_storage_isolation_traversal_and_tiered_uninstall() -> Result<(), 
         app_files: true,
         dns_hosts: vec![],
         listen: None,
+        entry: None,
+        commands: BTreeMap::new(),
+        dual_stack_loopback: false,
+        unix_listen: None,
+        udp: None,
+        local_tls_aliases: Default::default(),
+        allow_thread_priority: false,
         server_identity: None,
     };
 
@@ -295,6 +328,9 @@ fn three_space_storage_isolation_traversal_and_tiered_uninstall() -> Result<(), 
         assert_ne!(scene_a["report"]["symlinkHome"], "OK");
         assert_ne!(scene_a["report"]["symlinkSibling"], "OK");
         assert_ne!(scene_a["report"]["symlinkRootRead"], "OK");
+        for operation in ["externalLinkText", "externalHardLink", "escapingTarget", "escapingParent", "externalOwner"] {
+            assert_ne!(scene_a["report"][operation], "OK", "{operation}");
+        }
     }
     let scene_b: serde_json::Value =
         serde_json::from_str(&runtime.scene(tb)?.text_content(1)).map_err(|e| e.to_string())?;
@@ -352,4 +388,132 @@ fn three_space_storage_isolation_traversal_and_tiered_uninstall() -> Result<(), 
         b"keep-host-forever"
     );
     Ok(())
+}
+
+#[test]
+fn sandbox_paths_memory_database_addresses_and_codecs() {
+    let source = r#"
+      const {fs, net, zlib, 'node:sqlite': sqlite} = __cavettoNodeModules;
+      const check = (ok, label) => { if (!ok) throw Error(label) };
+      const rejects = (action, code) => {
+        try { action() } catch (e) { if (e.code === code) return; throw e }
+        throw Error("Expected " + code);
+      };
+      cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
+      const state = value => cavettoEmit(JSON.stringify([['text',2,value]]));
+      (async () => {
+        const p = fs.promises;
+        check(fs.mkdirSync('/nested/inner',{recursive:true}) === '/nested','recursive mkdir');
+        check(await p.mkdir('/nested/inner',{recursive:true}) === undefined,'idempotent mkdir');
+        fs.writeFileSync('/nested/inner/a','pages');
+        await p.copyFile('/nested/inner/a','/nested/b',fs.constants.COPYFILE_EXCL);
+        rejects(() => fs.copyFileSync('/nested/inner/a','/nested/b',fs.constants.COPYFILE_EXCL),'EEXIST');
+        rejects(() => fs.rmSync('/',{force:true,recursive:true}),'EACCES');
+        rejects(() => fs.rmSync('/nested'),'ERR_FS_EISDIR');
+        rejects(() => fs.realpathSync('../private'),'EACCES');
+        check(fs.realpathSync('/nested/./b') === '/nested/b','virtual realpath');
+        await p.truncate('/nested/b',2);
+        check(fs.readFileSync('/nested/b','utf8') === 'pa','truncate');
+        check(fs.readdirSync('/nested',{recursive:true}).includes('inner/a'),'recursive readdir');
+        const dir = await p.opendir('/nested',{recursive:true});
+        const entries = [];
+        for await (const item of dir) entries.push(item.parentPath + '/' + item.name);
+        check(entries.includes('/nested/inner/a'),'Dirent path');
+        rejects(() => dir.readSync(),'ERR_DIR_CLOSED');
+        const watcher = p.watch('/nested',{recursive:true});
+        const changed = watcher.next();
+        fs.writeFileSync('/nested/inner/a','updated and longer');
+        const event = await changed;
+        check(event.value.eventType==='change' && event.value.filename==='inner/a','recursive watch');
+        await watcher.return();
+        const controller = new AbortController();
+        const cancelled = p.watch('/nested', {signal:controller.signal});
+        const blocked = cancelled.next();
+        controller.abort();
+        await blocked.then(()=>{throw Error('watch abort ignored')},e=>check(e.code==='ABORT_ERR','abort reason'));
+        const created = new Promise((resolve,reject) => {
+          const monitor = fs.watch('/nested', (kind,filename)=>{
+            if (filename === 'new-file') { monitor.close(); resolve(kind); }
+          });
+          monitor.once('error',reject);
+        });
+        fs.writeFileSync('/nested/new-file','x');
+        check(await created === 'rename','watch create');
+        const tmp = await p.mkdtemp('/nested/tmp-');
+        check(fs.statSync(tmp).isDirectory(),'mkdtemp');
+        await p.rm('/nested',{recursive:true});
+        fs.rmSync('/nested',{force:true});
+        check(fs.statSync('/nested',{throwIfNoEntry:false}) === undefined,'recursive remove');
+        check(net.isIP('::1%eth0') === 6 && !net.isIP('1::2::3') && !net.isIP('1.02.3.4'),'IP syntax');
+        const list = new net.BlockList();
+        list.addSubnet('192.0.2.1',24);
+        list.addRange('::1','::5','ipv6');
+        check(list.check('::ffff:192.0.2.8','ipv6') && !list.check('192.0.3.1'),'mapped address');
+        check(list.check(net.SocketAddress.parse('[::3]:1234')) && !list.check('::6','ipv6'),'IPv6 ranges');
+        const {DatabaseSync} = sqlite;
+        rejects(() => new DatabaseSync('/host.sqlite'),'EACCES');
+        const db = new DatabaseSync(':memory:');
+        for (const sql of ["ATTACH 'disk.db' AS other", "PRAGMA temp_store=FILE", "SELECT load_extension('native')", "VACUUM INTO 'out.db'"]) {
+          rejects(() => db.exec(sql),'ERR_SQLITE_ERROR');
+        }
+        db.exec('CREATE TABLE docs(id INTEGER PRIMARY KEY, body BLOB); BEGIN');
+        const save = db.prepare('INSERT INTO docs(body) VALUES(:body)');
+        const row = save.run({body: new Uint8Array([1,2,255])});
+        check(row.changes === 1 && row.lastInsertRowid === 1 && db.isTransaction,'bound insert');
+        db.exec('COMMIT');
+        const select = db.prepare('SELECT id,body FROM docs WHERE id = ?');
+        check(select.get(1).body[2] === 255 && select.get(2) === undefined,'query blob');
+        select.setReadBigInts(true);
+        check(select.all(1)[0].id === 1n,'read bigint');
+        db.close();
+        db.open();
+        rejects(() => select.get(1),'ERR_INVALID_STATE');
+        rejects(() => db.prepare('SELECT * FROM docs'),'ERR_SQLITE_ERROR');
+        db.close();
+        for (const [method, fixture] of [['brotli','0b03806361766574746f03'], ['zstd','28b52ffd20073900006361766574746f']]) {
+          const decode = zlib[method+'DecompressSync'];
+          check(decode(Buffer.from(fixture,'hex')).toString() === 'cavetto',method+' Node fixture');
+          const compressed = await new Promise((resolve,reject) =>
+            zlib[method+'Compress']('payload',(error,result)=>error?reject(error):resolve(result)));
+          check(decode(compressed).toString() === 'payload',method+' round trip');
+          rejects(() => decode(compressed,{maxOutputLength:2}),'ERR_BUFFER_TOO_LARGE');
+        }
+      })().then(() => state('PASS'), error => state('FAIL: '+error+' '+error.stack));
+    "#;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut core = Runtime::new(tmp.path().into(), Duration::from_secs(10)).unwrap();
+    let manifest = serde_json::json!({
+        "artifact_id": "node-storage-compat",
+        "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes()))
+    });
+    let bundle = Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap();
+    let target = core
+        .activate_node_compat(
+            bundle,
+            NodeConfig {
+                bootstrap: BOOT.into(),
+                endpoint: None,
+                ca_pem: String::new(),
+                env: BTreeMap::new(),
+                app_files: true,
+                dns_hosts: vec![],
+                listen: None,
+                entry: None,
+                commands: BTreeMap::new(),
+                dual_stack_loopback: false,
+                unix_listen: None,
+                udp: None,
+                local_tls_aliases: Default::default(),
+                allow_thread_priority: false,
+                server_identity: None,
+            },
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while core.scene(target).unwrap().text_content(1) == "pending" && Instant::now() < deadline {
+        core.node_wait(target, deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+    }
+    assert_eq!(core.scene(target).unwrap().text_content(1), "PASS");
+    core.close(target).unwrap();
 }

@@ -1,6 +1,10 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
+mod links;
+mod sqlite;
+mod transcode;
+mod web_codec;
 use super::node_crypto::CryptoLease;
 use super::node_files::FileTable;
 use super::node_io::{Metrics, Wake};
@@ -14,7 +18,6 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    net::ToSocketAddrs,
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -31,10 +34,17 @@ const MAX_TASKS: usize = 8;
 const MAX_CRYPTO_TASKS: usize = 4096;
 const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
 const CRYPTO: &str = "compute.crypto";
+const SQLITE: &str = "compute.sqlite";
+const HISTOGRAM: &str = "compute.histogram";
+const TRANSCODE: &str = "compute.transcode";
 const CODEC: &str = "compute.zlib";
 const FILE_CLEANUP: &str = "storage.app.files.cleanup";
 type Scope = (String, Option<String>);
 pub(super) fn ioerr(e: std::io::Error) -> String {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return "ELOOP: too many symbolic links".into();
+    }
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
         std::io::ErrorKind::PermissionDenied => "EACCES",
@@ -42,6 +52,7 @@ pub(super) fn ioerr(e: std::io::Error) -> String {
         std::io::ErrorKind::InvalidInput => "EINVAL",
         std::io::ErrorKind::IsADirectory => "EISDIR",
         std::io::ErrorKind::NotADirectory => "ENOTDIR",
+        std::io::ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
         _ => "EIO",
     };
     // Don't expose real host paths (including paths inside OS error messages).
@@ -104,6 +115,24 @@ pub(super) fn open_regular(
     path: &Path,
     options: &mut OpenOptions,
 ) -> Result<cap_std::fs::File, String> {
+    open_regular_mode(dir, path, options, SyncMode::None)
+}
+
+pub(super) enum SyncMode {
+    None,
+    Data,
+    All,
+}
+pub(super) fn open_regular_mode(
+    dir: &Dir,
+    path: &Path,
+    options: &mut OpenOptions,
+    synchronous: SyncMode,
+) -> Result<cap_std::fs::File, String> {
+    #[cfg(not(unix))]
+    if !matches!(synchronous, SyncMode::None) {
+        return Err("ENOTSUP: synchronous flags unavailable".into());
+    }
     match dir.metadata(path) {
         Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
@@ -114,7 +143,15 @@ pub(super) fn open_regular(
     #[cfg(unix)]
     {
         use cap_std::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        let sync = match synchronous {
+            SyncMode::None => 0,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            SyncMode::Data => libc::O_DSYNC,
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            SyncMode::Data => libc::O_SYNC,
+            SyncMode::All => libc::O_SYNC,
+        };
+        options.custom_flags(libc::O_NONBLOCK | sync);
     }
     let file = dir.open_with(path, options).map_err(ioerr)?;
     if !file.metadata().map_err(ioerr)?.is_file() {
@@ -133,11 +170,55 @@ pub(super) fn bounded(mut f: impl Read) -> TaskResult {
     }
     body(bytes)
 }
+#[cfg(unix)]
+fn creation_mode(value: &Value, default: u32) -> Result<u32, &'static str> {
+    if value.is_null() {
+        return Ok(default);
+    }
+    value.as_u64().filter(|mode| *mode <= 0o777).map(|mode|mode as u32).ok_or("EINVAL: file mode")
+}
+
+#[cfg(unix)]
+pub(super) fn edit_metadata(file: &cap_std::fs::File, op: &str, args: &Value) -> TaskResult {
+    use cap_std::fs::{MetadataExt, PermissionsExt};
+    use std::time::Duration;
+    let meta = file.metadata().map_err(ioerr)?;
+    if meta.is_file() && meta.nlink() != 1 {
+        return Err("EACCES: linked file".into());
+    }
+    match op {
+        #[cfg(target_os = "linux")]
+        "fs.fd.chown" => return links::fchown(file, args),
+        "fs.chmod" | "fs.fd.chmod" => {
+            let mode = args[1].as_u64().filter(|m| *m <= 0o777).ok_or("EINVAL: invalid mode")?;
+            // Never expand group or other access to application data.
+            file.set_permissions(cap_std::fs::Permissions::from_mode(mode as u32 & 0o700))
+                .map_err(ioerr)?;
+        }
+        "fs.utimes" | "fs.lutimes" | "fs.fd.utimes" => {
+            let time = |value: &Value| {
+                let seconds = value.as_f64().ok_or("EINVAL: invalid timestamp")?;
+                let span = Duration::try_from_secs_f64(seconds.abs()).map_err(|_| "EINVAL: invalid timestamp")?;
+                if seconds < 0.0 { UNIX_EPOCH.checked_sub(span) } else { UNIX_EPOCH.checked_add(span) }
+                    .ok_or("EINVAL: timestamp out of range")
+            };
+            let times = std::fs::FileTimes::new()
+                .set_accessed(time(&args[1])?)
+                .set_modified(time(&args[2])?);
+            file.try_clone().map_err(ioerr)?.into_std().set_times(times).map_err(ioerr)?;
+        }
+        _ => return Err("ENOTSUP: unsupported metadata operation".into()),
+    }
+    empty(Value::Null)
+}
+
 pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
     let millis = |t: Result<cap_std::time::SystemTime, std::io::Error>| {
         t.ok()
-            .and_then(|t| t.into_std().duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64() * 1000.)
+            .map(|t| match t.into_std().duration_since(UNIX_EPOCH) {
+                Ok(d) => d.as_secs_f64() * 1000.,
+                Err(e) => -e.duration().as_secs_f64() * 1000.,
+            })
             .unwrap_or(0.)
     };
     #[cfg_attr(not(unix), allow(unused_mut))]
@@ -151,9 +232,47 @@ pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
         result["ino"] = json!(m.ino());
         result["dev"] = json!(m.dev());
         result["nlink"] = json!(m.nlink());
+        result["blksize"] = json!(m.blksize());
+        result["blocks"] = json!(m.blocks());
+        result["rdev"] = json!(m.rdev());
+        result["ctimeMs"] = json!(m.ctime() as f64 * 1000. + m.ctime_nsec() as f64 / 1e6);
     }
     result
 }
+/// The custom dictionary API writes to a sink. Limit allocation and detect
+/// overflow using one extra byte, just like the reader path below.
+fn brotli_dictionary(mut data: &[u8], dictionary: &[u8], quality: u32, max: usize) -> TaskResult {
+    use brotli::enc::{interface, StandardAlloc};
+    use brotli::{InputReferenceMut, IoReaderWrapper, IoWriterWrapper};
+    let mut out = vec![0; (max + 1).min(data.len() * 2 + 1024)];
+    let capacity = out.len();
+    let mut sink = out.as_mut_slice();
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: quality as i32,
+        lgwin: 20,
+        ..Default::default()
+    };
+    let result = brotli::BrotliCompressCustomIoCustomDict(
+        &mut IoReaderWrapper(&mut data),
+        &mut IoWriterWrapper(&mut sink),
+        &mut [0; 8192],
+        &mut [0; 8192],
+        &params,
+        StandardAlloc::default(),
+        &mut |_: &mut interface::PredictionModeContextMap<InputReferenceMut>,
+              _: &mut [interface::StaticCommand], _: interface::InputPair, _: &mut StandardAlloc| (),
+        dictionary,
+        std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+    );
+    let written = capacity - sink.len();
+    if written > max {
+        return Err("ERR_BUFFER_TOO_LARGE: bounded codec output".into());
+    }
+    result.map_err(|_| "ERR_COMPRESSION_FAILED: Brotli dictionary")?;
+    out.truncate(written);
+    body(out)
+}
+
 /// Bounded native codec for common one-shot operations. Streaming stays on
 /// the shared JS implementation until a stateful native codec is justified.
 fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
@@ -164,7 +283,12 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         Compression,
     };
     let level = args[0].as_i64().unwrap_or(-1);
-    if !(-1..=9).contains(&level) {
+    let highest = match op {
+        "zlib.zstdCompress" => 22,
+        "zlib.brotliCompress" => 11,
+        _ => 9,
+    };
+    if !(-1..=highest).contains(&level) {
         return Err("ERR_OUT_OF_RANGE: compression level".into());
     }
     let max = args[1]
@@ -177,8 +301,40 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         Compression::new(level as u32)
     };
     let gzip = input.starts_with(&[0x1f, 0x8b]);
-    let data = input.as_slice();
+    let dict_len = args[2].as_u64().unwrap_or(0);
+    if dict_len > input.len() as u64 || (dict_len != 0 && !matches!(op, "zlib.brotliCompress" | "zlib.brotliDecompress")) {
+        return Err("EINVAL: invalid dictionary".into());
+    }
+    let (dictionary, data) = input.split_at(dict_len as usize);
+    if let Some(method) = op.strip_prefix("zlib.web.") {
+        return web_codec::decode(method, data, max);
+    }
     let reader: Box<dyn Read> = match op {
+        "zlib.brotliCompress" => {
+            let quality = if level < 0 { 4 } else { level as u32 };
+            if !dictionary.is_empty() {
+                return brotli_dictionary(data, dictionary, quality, max);
+            }
+            Box::new(brotli::CompressorReader::new(data, 8192, quality, 20))
+        }
+        "zlib.brotliDecompress" => Box::new(brotli::Decompressor::new_with_custom_dict(
+            data, 8192, dictionary.to_vec().into(),
+        )),
+        "zlib.zstdCompress" => {
+            let mut encoder = zstd::stream::read::Encoder::new(data, if level < 0 { 3 } else { level as i32 })
+                .map_err(|_| "Z_DATA_ERROR: zstd encoder")?;
+            encoder.set_pledged_src_size(Some(data.len() as u64)).map_err(|_| "Z_DATA_ERROR: zstd size")?;
+            encoder.window_log(23).map_err(|_| "Z_DATA_ERROR: zstd window")?;
+            Box::new(encoder)
+        }
+        "zlib.zstdDecompress" => {
+            let mut decoder =
+                zstd::stream::read::Decoder::new(data).map_err(|_| "Z_DATA_ERROR: zstd decoder")?;
+            decoder
+                .window_log_max(23)
+                .map_err(|_| "Z_DATA_ERROR: zstd window")?;
+            Box::new(decoder)
+        }
         "zlib.gzip" => Box::new(GzEncoder::new(data, compression)),
         "zlib.gunzip" => Box::new(MultiGzDecoder::new(data)),
         "zlib.deflate" => Box::new(ZlibEncoder::new(data, compression)),
@@ -200,6 +356,7 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
     body(out)
 }
 struct Authority {
+    stdout: Option<std::sync::Mutex<Arc<std::fs::File>>>,
     root: Option<Dir>,
     files: FileTable,
     metrics: Arc<Metrics>,
@@ -211,6 +368,9 @@ impl Authority {
     fn allowed(&self, scope: &Scope) -> bool {
         !self.closed.load(Ordering::Acquire)
             && (scope.0 == CODEC
+                || scope.0 == SQLITE
+                || scope.0 == HISTOGRAM
+                || scope.0 == TRANSCODE
                 || scope.0 == CRYPTO
                 || scope.0 == FILE_CLEANUP
                 || self
@@ -235,24 +395,74 @@ impl Authority {
             return Err("EACCES: capability not granted".into());
         }
         let input_len = input.len();
-        let result = if op.starts_with("fs.fd.") {
+        let result = if op.starts_with("fs.fd.") && args[0].as_u64() == Some(1) {
+            // Only an explicitly redirected child receives stdout. Do not
+            // expose the host descriptor table or allow reads, seeks or chmod.
+            let guard = self.stdout.as_ref().ok_or("EBADF: stdout unavailable")?
+                .lock().map_err(|_|"EIO: stdout lock")?;
+            let mut out = guard.as_ref();
+            match op {
+                "fs.fd.write" if args[1].is_null() => {
+                    if out.metadata().map_err(ioerr)?.len() + input_len as u64 > 262144 {
+                        return Err("EFBIG: child output limit".into());
+                    }
+                    empty(json!(out.write(&input).map_err(ioerr)?))
+                }
+                "fs.fd.sync" => {
+                    out.sync_all().map_err(ioerr)?;
+                    empty(Value::Null)
+                }
+                _ => Err("EBADF: unsupported stdout operation".into()),
+            }
+        } else if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {
             super::node_crypto::task(args, input, key)
+        } else if op.starts_with("histogram.") {
+            super::node_histogram::run(op, args, &input)
+        } else if op == "buffer.transcode" {
+            transcode::convert(args, &input)
         } else if op.starts_with("zlib.") {
             codec(op, args, input)
+        } else if op == "dns.lookupService" {
+            let ip = args[0].as_str().and_then(|s| s.parse().ok()).ok_or("EINVAL: IP address")?;
+            let port = args[1].as_u64().and_then(|v| u16::try_from(v).ok()).ok_or("EINVAL: port")?;
+            let addr = std::net::SocketAddr::new(ip, port);
+            let (hostname, service) = dns_lookup::getnameinfo(&addr, 0)
+                .map_err(|_| "ENOTFOUND: DNS reverse lookup failed")?;
+            empty(json!({ "hostname": hostname, "service": service }))
         } else if op == "dns.lookup" {
             let host = args[0].as_str().ok_or("EINVAL: hostname")?;
             let family = args[1].as_u64().unwrap_or(0);
             if !matches!(family, 0 | 4 | 6) {
                 return Err("EINVAL: DNS family".into());
             }
+            use dns_lookup::{AddrFamily, AddrInfoHints, SockType};
+            let requested = args[2].as_u64().unwrap_or(0);
+            if requested & !56 != 0 {
+                return Err("EINVAL: DNS hints".into());
+            }
+            #[cfg(unix)]
+            let flags = (if requested & 8 != 0 { libc::AI_V4MAPPED } else { 0 })
+                | (if requested & 16 != 0 { libc::AI_ALL } else { 0 })
+                | (if requested & 32 != 0 { libc::AI_ADDRCONFIG } else { 0 });
+            #[cfg(not(unix))]
+            let flags = if requested != 0 { return Err("ENOTSUP: DNS hints".into()) } else { 0 };
+            let hints = AddrInfoHints {
+                address: match family {
+                    4 => AddrFamily::Inet.into(),
+                    6 => AddrFamily::Inet6.into(),
+                    _ => 0,
+                },
+                flags,
+                socktype: SockType::Stream.into(),
+                ..Default::default()
+            };
             let mut addresses = Vec::new();
-            for a in (host, 0)
-                .to_socket_addrs()
-                .map_err(|_| "ENOTFOUND: DNS lookup failed")?
-            {
-                let ip = a.ip();
+            let results = dns_lookup::getaddrinfo(Some(host), None, Some(hints))
+                .map_err(|_| "ENOTFOUND: DNS lookup failed")?;
+            for result in results {
+                let ip = result.map_err(|_| "ENOTFOUND: invalid DNS result")?.sockaddr.ip();
                 let f = if ip.is_ipv4() { 4 } else { 6 };
                 if family != 0 && family != f {
                     continue;
@@ -282,6 +492,11 @@ impl Authority {
                 "fs.write" => {
                     let mut options = OpenOptions::new();
                     options.write(true).create(true);
+                    #[cfg(unix)]
+                    {
+                        use cap_std::fs::OpenOptionsExt;
+                        options.mode(creation_mode(&args[2], 0o666)?);
+                    }
                     let append = args[1].as_str() == Some("a") || args[1].as_str() == Some("ax");
                     match args[1].as_str().unwrap_or("w") {
                         "a" | "ax" => {
@@ -320,23 +535,185 @@ impl Authority {
                     .map_err(ioerr)?;
                     empty(metadata_json(m))
                 }
-                "fs.mkdir" => {
-                    if args[1].as_bool() == Some(true) {
-                        dir.create_dir_all(&p)
-                    } else {
-                        dir.create_dir(&p)
+                "fs.link" => links::hard_link(dir, &p, args),
+                "fs.symlink" => links::symlink(dir, &p, args),
+                "fs.readlink" => links::readlink(dir, &p),
+                #[cfg(target_os = "linux")]
+                "fs.chown" | "fs.lchown" => links::chown(dir, &p, op == "fs.chown", args),
+                "fs.realpath" => {
+                    // cap-std returns a path relative to the directory capability.
+                    let canonical = dir.canonicalize(&p).map_err(ioerr)?;
+                    let components: Vec<_> = canonical
+                        .components()
+                        .filter_map(|c| match c {
+                            Component::Normal(part) => Some(part.to_string_lossy()),
+                            _ => None,
+                        })
+                        .collect();
+                    empty(json!(format!("/{}", components.join("/"))))
+                }
+                "fs.truncate" => {
+                    let length = args[1].as_u64().ok_or("EINVAL: invalid file length")?;
+                    if length > MAX_BINARY as u64 {
+                        return Err("EFBIG: truncate budget".into());
                     }
-                    .map_err(ioerr)?;
+                    open_regular(dir, &p, OpenOptions::new().write(true))?
+                        .set_len(length)
+                        .map_err(ioerr)?;
                     empty(Value::Null)
                 }
-                "fs.readdir" => {
+                "fs.rm" => {
+                    if p == Path::new(".") {
+                        return Err("EACCES: protected root".into());
+                    }
+                    let force = args[2].as_bool() == Some(true);
+                    // Never traverse a symbolic link supplied as the target.
+                    let removal = match dir.symlink_metadata(&p) {
+                        Ok(m) if m.is_dir() && args[1].as_bool() == Some(true) => {
+                            dir.remove_dir_all(&p)
+                        }
+                        Ok(m) if m.is_dir() => {
+                            return Err("ERR_FS_EISDIR: directory requires recursive".into())
+                        }
+                        Ok(_) => dir.remove_file(&p),
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = removal {
+                        if !force || error.kind() != std::io::ErrorKind::NotFound {
+                            return Err(ioerr(error));
+                        }
+                    }
+                    empty(Value::Null)
+                }
+                #[cfg(target_os = "linux")]
+                "fs.statfs" => {
+                    use cap_std::fs::OpenOptionsExt;
+                    let mut options = OpenOptions::new();
+                    options.read(true).custom_flags(libc::O_NONBLOCK);
+                    let entry = dir.open_with(&p, &options).map_err(ioerr)?;
+                    let stats = rustix::fs::fstatfs(&entry).map_err(|err| ioerr(err.into()))?;
+                    // Keep counters exact until the caller selects bigint or number.
+                    empty(json!({
+                        "type": stats.f_type.to_string(), "bsize": stats.f_bsize.to_string(),
+                        "frsize": stats.f_frsize.to_string(), "blocks": stats.f_blocks.to_string(),
+                        "bfree": stats.f_bfree.to_string(), "bavail": stats.f_bavail.to_string(),
+                        "files": stats.f_files.to_string(), "ffree": stats.f_ffree.to_string(),
+                    }))
+                }
+                #[cfg(unix)]
+                "fs.chmod" | "fs.utimes" | "fs.lutimes" => {
+                    use cap_std::fs::OpenOptionsExt;
+                    use cap_std::fs::MetadataExt;
+                    let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                    if p == Path::new(".") || !(meta.is_dir() || meta.is_file()) {
+                        return Err("ENOTSUP: private file or subdirectory required".into());
+                    }
+                    let mut options = OpenOptions::new();
+                    let flags = if meta.is_dir() { libc::O_DIRECTORY } else { 0 };
+                    options.read(true).custom_flags(flags | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+                    let entry = dir.open_with(&p, &options).map_err(ioerr)?;
+                    let actual = entry.metadata().map_err(ioerr)?;
+                    if actual.dev() != meta.dev() || actual.ino() != meta.ino()
+                        || (actual.is_file() && actual.nlink() != 1) {
+                        return Err("EACCES: linked or replaced file".into());
+                    }
+                    edit_metadata(&entry, op, args)
+                }
+                "fs.mkdir" => {
+                    let mut builder = cap_std::fs::DirBuilder::new();
+                    #[cfg(unix)]
+                    {
+                        use cap_std::fs::DirBuilderExt;
+                        builder.mode(creation_mode(&args[2], 0o777)?);
+                    }
+                    if args[1].as_bool() != Some(true) {
+                        dir.create_dir_with(&p, &builder).map_err(ioerr)?;
+                        empty(Value::Null)
+                    } else {
+                        let mut first = Value::Null;
+                        let mut current = PathBuf::new();
+                        for component in p.components() {
+                            current.push(component);
+                            match dir.create_dir_with(&current, &builder) {
+                                Ok(()) if first.is_null() => {
+                                    let prefix =
+                                        if args[0].as_str().is_some_and(|s| s.starts_with('/')) {
+                                            "/"
+                                        } else {
+                                            ""
+                                        };
+                                    first = json!(format!(
+                                        "{prefix}{}",
+                                        current.to_string_lossy().replace('\\', "/")
+                                    ));
+                                }
+                                Ok(()) => {}
+                                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                    if !dir.metadata(&current).map_err(ioerr)?.is_dir() {
+                                        return Err(if current == p {
+                                            "EEXIST: path exists"
+                                        } else {
+                                            "ENOTDIR: non-directory parent"
+                                        }
+                                        .into());
+                                    }
+                                }
+                                Err(e) => return Err(ioerr(e)),
+                            }
+                        }
+                        empty(first)
+                    }
+                }
+                "fs.readdir" | "fs.watchSnapshot" => {
+                    let snapshot = op == "fs.watchSnapshot";
                     let mut entries = Vec::new();
-                    for e in dir.read_dir(&p).map_err(ioerr)? {
-                        let e = e.map_err(ioerr)?;
-                        let t = e.file_type().map_err(ioerr)?;
-                        entries.push(json!({"name":e.file_name().to_string_lossy(),"file":t.is_file(),"directory":t.is_dir(),"symlink":t.is_symlink()}));
-                        if entries.len() > 16384 {
-                            return Err("EFBIG: directory entry budget".into());
+                    let mut parents = vec![PathBuf::new()];
+                    if snapshot {
+                        let root = dir.metadata(&p).map_err(ioerr)?;
+                        if !root.is_dir() {
+                            let name = p.file_name().ok_or("EINVAL: watch path")?;
+                            entries.push(json!([name.to_string_lossy(), metadata_json(root)]));
+                            parents.clear();
+                        }
+                    }
+                    let mut bytes = 0;
+                    while let Some(parent) = parents.pop() {
+                        if !self.allowed(scope) {
+                            return Err("EACCES: capability revoked".into());
+                        }
+                        let prefix = parent.to_string_lossy().replace('\\', "/");
+                        for e in dir.read_dir(p.join(&parent)).map_err(ioerr)? {
+                            let e = e.map_err(ioerr)?;
+                            let t = e.file_type().map_err(ioerr)?;
+                            let name = e.file_name();
+                            bytes += name.len() + prefix.len();
+                            if entries.len() >= 16384 || bytes > MAX_BINARY {
+                                return Err("EFBIG: directory entry budget".into());
+                            }
+                            if args[1].as_bool() == Some(true) && t.is_dir() {
+                                parents.push(parent.join(&name));
+                            }
+                            if snapshot {
+                                if entries.len() >= 2048 || bytes > 1024 * 1024 {
+                                    return Err("EFBIG: watch snapshot budget".into());
+                                }
+                                let relative = parent.join(&name);
+                                let meta = match dir.symlink_metadata(p.join(&relative)) {
+                                    Ok(meta) => meta,
+                                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                                    Err(e) => return Err(ioerr(e)),
+                                };
+                                entries.push(json!([
+                                    relative.to_string_lossy().replace('\\', "/"),
+                                    metadata_json(meta)
+                                ]));
+                            } else {
+                                #[cfg(unix)]
+                                let socket = cap_std::fs::FileTypeExt::is_socket(&t);
+                                #[cfg(not(unix))]
+                                let socket = false;
+                                entries.push(json!({"name":name.to_string_lossy(),"prefix":prefix,"file":t.is_file(),"directory":t.is_dir(),"symlink":t.is_symlink(),"socket":socket}));
+                            }
                         }
                     }
                     empty(json!(entries))
@@ -364,7 +741,22 @@ impl Authority {
                     empty(Value::Null)
                 }
                 "fs.access" => {
-                    dir.metadata(&p).map_err(ioerr)?;
+                    use cap_primitives::fs::{access, AccessModes, AccessType, FollowSymlinks};
+                    let mode = args[1].as_u64().unwrap_or(0);
+                    if mode > 7 {
+                        return Err("EINVAL: access mode".into());
+                    }
+                    let check = if mode == 0 {
+                        AccessType::Exists
+                    } else {
+                        AccessType::Access(AccessModes {
+                            readable: mode & 4 != 0,
+                            writable: mode & 2 != 0,
+                            executable: mode & 1 != 0,
+                        })
+                    };
+                    let root = dir.try_clone().map_err(ioerr)?.into_std_file();
+                    access(&root, &p, check, FollowSymlinks::Yes).map_err(ioerr)?;
                     empty(Value::Null)
                 }
                 _ => Err("ENOTSUP: filesystem operation".into()),
@@ -401,6 +793,7 @@ struct Pending {
     crypto_reservation: usize,
 }
 pub struct NodeTasks {
+    databases: sqlite::Databases,
     authority: Arc<Authority>,
     runtime: Handle,
     wake: Arc<Wake>,
@@ -415,24 +808,68 @@ pub struct NodeTasks {
     crypto_workers: Arc<tokio::sync::Semaphore>,
     data: HashMap<u64, (Scope, Vec<u8>)>,
 }
+// Resolve both components from directory handles. A redirected child must
+// never become the ambient root of the application's filesystem authority.
+fn open_node_files(sandbox: &Path) -> Result<Dir, String> {
+    std::fs::create_dir_all(sandbox).map_err(ioerr)?;
+    let mut dir = Dir::open_ambient_dir(sandbox, ambient_authority()).map_err(ioerr)?;
+    for name in ["storage", "node-files"] {
+        match dir.create_dir(name) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(ioerr(error)),
+            _ => {}
+        }
+        let child = cap_primitives::fs::open_dir_nofollow(&dir.into_std_file(), Path::new(name))
+            .map_err(ioerr)?;
+        dir = Dir::from_std_file(child);
+    }
+    Ok(dir)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn node_files_reject_redirected_storage_and_private_directory() {
+    for prefix in ["storage", "storage/node-files"] {
+        let sandbox = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let link = sandbox.path().join(prefix);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(other.path(), link).unwrap();
+        assert!(open_node_files(sandbox.path()).is_err());
+        assert_eq!(std::fs::read_dir(other.path()).unwrap().count(), 0);
+    }
+}
+
 impl NodeTasks {
+    #[cfg(target_os = "linux")]
+    pub(super) fn socket_parent(&self, path: &str) -> Result<Dir, String> {
+        if !self.authority.allowed(&(FS_CAPABILITY.into(), None)) {
+            return Err("EACCES: app files revoked".into());
+        }
+        let dir = self.authority.root.as_ref().ok_or("EACCES: no app files")?;
+        let relative = virtual_path(path)?;
+        let parent = relative.parent().ok_or("EINVAL: socket parent")?;
+        if parent.as_os_str().is_empty() {
+            dir.try_clone().map_err(ioerr)
+        } else {
+            dir.open_dir(parent).map_err(ioerr)
+        }
+    }
+
     pub fn new(
         root: Option<&Path>,
+        stdout: Option<Arc<std::fs::File>>,
         permissions: Arc<DynamicPermissionEngine>,
         ctx: ExecutionContext,
         runtime: Handle,
         wake: Arc<Wake>,
         metrics: Arc<Metrics>,
     ) -> Result<Self, String> {
-        let root = root
-            .map(|root| {
-                std::fs::create_dir_all(root).map_err(ioerr)?;
-                Dir::open_ambient_dir(root, ambient_authority()).map_err(ioerr)
-            })
-            .transpose()?;
+        let root = root.map(open_node_files).transpose()?;
         let (tx, rx) = mpsc::channel();
         Ok(Self {
+            databases: sqlite::Databases::default(),
             authority: Arc::new(Authority {
+                stdout: stdout.map(std::sync::Mutex::new),
                 root,
                 files: FileTable::new(
                     permissions.clone(),
@@ -460,7 +897,7 @@ impl NodeTasks {
         })
     }
     fn scope(op: &str, args: &Value) -> Result<Scope, String> {
-        if op == "dns.lookup" {
+        if matches!(op, "dns.lookup" | "dns.lookupService") {
             let host = args[0]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 253 && !s.contains('\0'))
@@ -468,6 +905,10 @@ impl NodeTasks {
             Ok((DNS_CAPABILITY.into(), Some(host.to_string())))
         } else if op == "crypto.execute" {
             Ok((CRYPTO.into(), None))
+        } else if matches!(op, "histogram.import" | "histogram.export" | "histogram.stats" | "histogram.qrde" | "histogram.ranks") {
+            Ok((HISTOGRAM.into(), None))
+        } else if op == "buffer.transcode" {
+            Ok((TRANSCODE.into(), None))
         } else if op.starts_with("zlib.") {
             Ok((CODEC.into(), None))
         } else if op == "fs.fd.close" {
@@ -522,6 +963,13 @@ impl NodeTasks {
         input: Vec<u8>,
         async_job: bool,
     ) -> Result<Value, String> {
+        if op.starts_with("sqlite.") {
+            if async_job || self.authority.closed.load(Ordering::Acquire) {
+                return Err("ERR_INVALID_STATE: synchronous database unavailable".into());
+            }
+            let result = self.databases.call(op, args, input);
+            return self.deliver(id, (SQLITE.into(), None), result);
+        }
         self.submit_inner(id, op, args, input, async_job, None)
     }
     pub(super) fn submit_crypto(
@@ -571,6 +1019,12 @@ impl NodeTasks {
             MAX_CRYPTO_TASKS
         } else if scope.0 == FILE_CLEANUP {
             MAX_TASKS + 128
+        } else if matches!(op.as_str(), "fs.access" | "fs.fd.open" | "fs.symlink" | "fs.link" | "fs.lchown" | "fs.chown")
+            && input.is_empty() && args[1].as_str().is_none_or(|v| v.len() <= 4096)
+            && args[0].as_str().is_some_and(|p| p.len() <= 4096) {
+            // These path and metadata jobs carry no binary payload or returned buffers. Keep a
+            // separate ceiling for bursts while reserving room for closes.
+            MAX_TASKS + 32
         } else {
             MAX_TASKS
         };

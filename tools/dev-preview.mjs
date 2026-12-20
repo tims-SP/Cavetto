@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 /** Build the Web Preview hosts, then supervise one isolated application session. */
+import { nodeOptions } from "./node-options.mjs";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,8 @@ export function previewPlan(args) {
   if (args.includes("--hermes") || args.includes("--rebuild-hermes-wasm")) {
     throw Error("Web Preview requires SpiderMonkey WASI. Remove the retired Hermes options.");
   }
+  const { options: nodeFlags } = nodeOptions(args);
+  args = args.filter(arg => !nodeFlags.includes(arg));
   const { values, tokens } = parseArgs({
     args, strict: true, allowPositionals: false, tokens: true,
     options: {
@@ -38,11 +41,13 @@ export function previewPlan(args) {
     if (typeof val === "string" && !val.trim()) throw Error("Missing value for --" + key);
   }
   const options = {
+    nodeFlags,
     tls: !!values.tls, noWatch: !!values["no-watch"], rebuildWasm: !!values["rebuild-wasm"],
     binDir: path.resolve(process.env.CARGO_TARGET_DIR || "target", "debug"),
     wasm: path.resolve(process.env.CARGO_TARGET_DIR || "target", "wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"),
   };
   if (values.project) {
+    if (nodeFlags.length) throw Error("Node flags require a bundled application");
     if (values.target || values.feed || values.installation || values["publisher-key"] || values.port) {
       throw Error("--project uses its own manifest, sandbox and loopback port");
     }
@@ -56,6 +61,7 @@ export function previewPlan(args) {
   }
   const foundation = target === "shell";
   const installation = values.installation;
+  if (installation && nodeFlags.length) throw Error("Signed Foundation packages do not support Node");
   const publisher = values["publisher-key"];
   if ((installation || publisher) && (!foundation || !installation || !publisher)) {
     throw Error("Use --installation=DIR and --publisher-key=FILE together with the Foundation target");
@@ -69,6 +75,7 @@ export function previewPlan(args) {
   const bundle = installation ? "dist/shell.js" : "dist/" + target + ".debug.js";
   const ready = path.resolve(".cavetto/web-runtime-ready.json");
   const bridgeArgs = [
+    ...nodeFlags,
     "--bundle", bundle, "--framework", framework,
     "--listen", "127.0.0.1:0", "--web-listen", "127.0.0.1:" + port, "--ready-file", ready,
     ...(values.feed ? ["--feed", path.resolve(values.feed)] : []),
@@ -197,7 +204,7 @@ async function launchBundled(plan) {
     try {
       while (pending && !abort.signal.aborted) {
         pending = false;
-        await execute(process.execPath, debugBuild, { signal: abort.signal });
+        await execute(process.execPath, [...debugBuild, ...plan.nodeFlags], { signal: abort.signal });
         if (pending) continue;
         if (readInfo(plan.ready)?.session_id !== session) throw Error("Web Preview session changed");
         await acquire(cli, plan.ready, abort.signal);
@@ -217,7 +224,7 @@ async function launchBundled(plan) {
     const previous = readInfo(plan.ready);
     if (previous && alive(previous.pid)) throw Error("Already running: " + plan.ready);
     if (previous) fs.unlinkSync(plan.ready);
-    if (!plan.installation) run(process.execPath, debugBuild);
+    if (!plan.installation) run(process.execPath, [...debugBuild, ...plan.nodeFlags]);
     const proc = spawn(bridge, plan.bridgeArgs, { stdio: ["ignore", "pipe", "inherit"] });
     child = proc;
     const prefix = "CAVETTO_WEB_BRIDGE_READY:";
@@ -282,6 +289,7 @@ async function launchBundled(plan) {
 /** @param {string[]} args */
 async function main(args) {
   const plan = previewPlan(args);
+  if (plan.nodeFlags.length) process.env.CAVETTO_NODE_WEB = "1";
   await preparePreview(plan);
   if ("project" in plan) {
     await launchProject({ project: plan.project, web: true, binDir: plan.binDir, webRoot: process.cwd(),

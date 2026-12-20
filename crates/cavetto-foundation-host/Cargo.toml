@@ -13,6 +13,9 @@ role = "多应用隔离、跨应用 Exchange 与可替换 Shell/Skin 组装宿�
 specs = ["docs/specs/runtime-and-core.md", "docs/product/features/FTR-ECO-003-article-save.md"]
 contracts = ["CTR-APP-ECOSYSTEM-ARCH"]
 concepts = ["CON-FOUNDATION-SLICE", "CON-CORE-IDENTITY"]
+[features]
+node-compat = ["cavetto-spidermonkey/node-compat"]
+
 [dependencies]
 cavetto-core = { path = "../cavetto-core" }
 cavetto-host-feeds = { path = "../cavetto-host-feeds" }

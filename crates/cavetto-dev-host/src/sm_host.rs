@@ -487,6 +487,24 @@ impl App {
                 }
                 self.handle(JsCmd::DispatchEvents { generation, events, reply: None, native: true });
             }
+            // The next owner turn calls poll_workspace before waiting again.
+            JsCmd::StorageChanged => {}
+            #[cfg(feature = "node-compat")]
+            JsCmd::NodeReady(target) => {
+                let previous = self.core.scene(target).ok().map(Scene::revision);
+                let pumped = self.core.pump_node_ready(target).and_then(|ready| {
+                    if !ready || previous == Some(self.core.scene(target)?.revision()) {
+                        return Ok(());
+                    }
+                    if let Some(workspace) = &mut self.workspace {
+                        workspace.sync_node_scene(&self.core, target)?;
+                    }
+                    self.publish(None)
+                });
+                if let Err(error) = pumped {
+                    self.record_publish_error(error);
+                }
+            }
             JsCmd::DispatchEvents {
                 generation,
                 mut events,
@@ -799,6 +817,9 @@ pub(super) fn spawn(
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (mut tx, rx) = js_queue::channel();
     tx.workspace_find = matches!(&bundle, RuntimeBundle::Foundation(_));
+    #[cfg(feature = "node-compat")]
+    let notify = tx.node_waker();
+    let storage_wake = tx.storage_waker();
     let (ready, startup) = mpsc::sync_channel(1);
     let owner = std::thread::Builder::new()
         .name("cavetto-core".into())
@@ -811,6 +832,24 @@ pub(super) fn spawn(
                 drop(services.source);
                 let spaces = Workspace::native_spaces(root, system_root)?;
                 let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
+                #[cfg(feature = "node-compat")]
+                let selected: Vec<String> = match &bundle {
+                    RuntimeBundle::App(app) if app.script.requires_node() => vec![app.script.artifact_id().to_owned()],
+                    RuntimeBundle::App(_) => Vec::new(),
+                    RuntimeBundle::Foundation(sources) => sources.node_artifacts().map(str::to_owned).collect(),
+                };
+                #[cfg(feature = "node-compat")]
+                core.configure_node_apps(
+                    move |candidate| {
+                        if !selected.iter().any(|id| id == candidate.artifact_id()) {
+                            return None;
+                        }
+                        Some(cavetto_spidermonkey::NodeConfig::sandboxed(include_str!(
+                            "../../../tools/node-compat/dist/bootstrap.js"
+                        )))
+                    },
+                    notify,
+                );
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
                         let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
@@ -822,6 +861,7 @@ pub(super) fn spawn(
                     }
                     RuntimeBundle::Foundation(sources) => {
                         let mut app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
+                        app.set_storage_waker(storage_wake);
                         desktop.project(&mut app, &mut core)?;
                         let target = app.shell();
                         (Some(app), target)
@@ -1031,6 +1071,51 @@ mod responsiveness {
         RuntimeBundle::from(
             Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap(),
         )
+    }
+
+    #[cfg(feature = "node-compat")]
+    #[test]
+    fn idle_node_callback_publishes_without_input() {
+        let source = r#"
+            cavettoEmit(JSON.stringify([
+                ["create",1,"fragment","",""], ["create",2,"text","","pending"], ["insert",1,2,null]
+            ]));
+            setImmediate(async () => {
+                const fs = require("node:fs/promises");
+                await fs.writeFile("answer", "ready");
+                cavettoEmit(JSON.stringify([["text",2,await fs.readFile("answer", "utf8")]]));
+            });
+        "#;
+        let manifest = json!({
+            "artifact_id": "idle-node",
+            "node_compat": true,
+            "artifact_digest": format!("{:x}", Sha256::digest(source)),
+        });
+        let bundle = Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap();
+        let root = std::env::temp_dir().join(format!("cavetto-node-{}", uuid::Uuid::new_v4()));
+        let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
+        let (wake, _rx) = async_channel::bounded(1);
+        let (tx, _, owner) = spawn(
+            RuntimeBundle::from(bundle),
+            root.join("app"),
+            shared.clone(),
+            wake,
+            super::HostServices::default(),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut state = shared.0.lock();
+        while state.scene.text_content(1) != "ready" {
+            assert!(
+                !shared.1.wait_until(&mut state, deadline).timed_out(),
+                "idle Node publication failed: {:?}",
+                state.last_publish_error
+            );
+        }
+        drop(state);
+        tx.close();
+        owner.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     // A process owns a single Runtime. Exercise the real owner, including fault

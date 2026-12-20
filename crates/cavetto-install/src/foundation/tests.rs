@@ -403,3 +403,24 @@ fn redirected_profile_is_rejected_before_changing_selection() {
         b"owned by the user"
     );
 }
+
+#[test]
+fn signed_v1_rejects_node_requirements_before_writing_a_package() {
+    for role in ["feed-reader", "shell-deck"] {
+        let fixture = Fixture::new();
+        let dist = fixture.root.path();
+        let source = "require('node:fs')";
+        let manifest = serde_json::json!({
+            "artifact_id": format!("{role}:release"),
+            "build_profile": "release",
+            "artifact_digest": hash(source.as_bytes()),
+            "node_compat": true
+        });
+        fs::write(dist.join(format!("{role}.js")), source).unwrap();
+        fs::write(dist.join(format!("{role}.js.manifest.json")), manifest.to_string()).unwrap();
+        let output = dist.join("unsupported.cavetto");
+        let error = pack(dist, 1, &fixture.secret, &output).unwrap_err();
+        assert!(error.contains("Node") && error.contains(role));
+        assert!(!output.exists());
+    }
+}

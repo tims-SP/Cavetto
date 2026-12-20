@@ -143,13 +143,22 @@ impl Staged {
             {
                 return Err("invalid workspace shell surface contract".to_owned());
             }
-            Ok(())
+            candidate.validate_live(runtime)
         })();
         if let Err(error) = prepared {
             close_targets(runtime, candidate.targets.into_values())?;
             return Err(error);
         }
         Ok(candidate)
+    }
+
+    // A Node process can emit a final frame before exiting. Only a live
+    // generation can back a new provider or accept events after commit.
+    pub(super) fn validate_live(&self, runtime: &Runtime) -> Result<(), String> {
+        for target in self.targets.values() {
+            runtime.subject(*target)?;
+        }
+        Ok(())
     }
 
     fn prepare_shell(

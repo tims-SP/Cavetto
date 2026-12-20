@@ -4,7 +4,7 @@
 // Cohort membership and denominators come from official-cohorts.json; a cohort
 // is frozen once added and new scope is only appended under a new cohort key.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),esbuild=require('esbuild');
-const {base,app}=require('./build.cjs');
+const {base,app,workerSource}=require('./build.cjs');
 const [checkout,exe,out]=process.argv.slice(2).map(x=>path.resolve(x));
 const here=__dirname,root=path.join(checkout,'test','parallel');
 const manifest=JSON.parse(fs.readFileSync(path.join(here,'official-cohorts.json'),'utf8'));
@@ -83,6 +83,9 @@ fs.mkdirSync(out, { recursive: true });
 const pending = fs.mkdtempSync(path.join(out, "run-"));
 const checkpoint = path.join(pending, "report.partial.json");
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "official-core-"));
+const loopback=process.platform==='win32'?/Loopback Pseudo-Interface/:/lo/;
+const hasIPv6=Object.entries(os.networkInterfaces()).some(([name,entries])=>
+ loopback.test(name)&&entries?.some(entry=>entry.family==='IPv6'));
 const shimPath=path.join(here,'official-common.cjs');
 const fixtureDir=path.join(checkout,'test','fixtures');
 // Isolate the original test tree from Cavetto's parent package.json type=module.
@@ -100,14 +103,32 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
   const source=path.join(root,name);const target=path.join(pending,name+'.bundle.js');
   const fixtures={};
   const sourceText=fs.readFileSync(source,'utf8');
-  for(const match of sourceText.matchAll(/fixtures\.path\(['"]([^'"]+)['"]\)/g)){
+  const tlsEnv={};
+  if(name.startsWith('test-https-')){
+   const read=leaf=>fs.readFileSync(path.join(fixtureDir,'keys',leaf),'utf8');
+   // Use only the pinned upstream test identities. the TLS provider still verifies peers.
+   if(sourceText.includes('agent1-key.pem')){
+    tlsEnv.BENCH_SERVER_CERT=read('agent1-cert.pem');
+    tlsEnv.BENCH_SERVER_KEY=read('agent1-key.pem');
+    tlsEnv.BENCH_HOST_CA=read('ca1-cert.pem');
+    // Host-owned DNS aliases for this loopback service. SNI stays unchanged.
+    tlsEnv.BENCH_TLS_ALIASES=JSON.stringify({localhost:'agent1','example.org':'agent1'});
+   }else if(sourceText.includes('rsa_private.pem')&&sourceText.includes('rsa_cert.crt')){
+    tlsEnv.BENCH_SERVER_CERT=read('rsa_cert.crt');
+    tlsEnv.BENCH_SERVER_KEY=read('rsa_private.pem');
+    // The localhost fixture is its own issuer. Trust only the pinned test
+    // identity, across the entire fixture group, with hostname checks on.
+    tlsEnv.BENCH_HOST_CA=read('rsa_cert.crt');
+   }
+  }
+  for(const match of sourceText.matchAll(/fixtures\.(?:path|readSync)\(['"]\/?([^'"]+)['"]\)/g)){
    const f=path.resolve(fixtureDir,match[1]);
    if(!f.startsWith(fixtureDir+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()||fs.statSync(f).size>1024*1024)continue;
    fixtures[match[1]]=fs.readFileSync(f).toString('base64');
   }
   // Some crypto tests load dynamically named key fixtures. Stage the
   // original, bounded key fixture directory for the new cohort.
-  if(r7Selection.includes(name)){
+  if(r7Selection.includes(name)||/fixtures\.(?:readKeys?|readSync|path)\(\s*(?:\[\s*)?['"](?:keys\b|[^'"]+\.(?:pem|crt|der))/.test(sourceText)){
    let total=0;
    for(const leaf of fs.readdirSync(path.join(fixtureDir,'keys'))){
     const f=path.join(fixtureDir,'keys',leaf),st=fs.lstatSync(f);
@@ -120,25 +141,79 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
   if(!fs.readFileSync(reference).equals(fs.readFileSync(source)))throw Error('official source copy mismatch '+name);
   const flags=[...sourceText.matchAll(/^\/\/ Flags:\s*(.*)$/gm)].flatMap(m=>m[1].trim().split(/\s+/));
   const allowedFlags=new Set(['--expose-internals','--expose-gc','--no-warnings','--no-deprecation','--pending-deprecation','--unhandled-rejections=strict','--dns-result-order=ipv4first','--dns-result-order=ipv6first','--dns-result-order=verbatim']);
+  const dnsOrder=flags.find(f=>f.startsWith("--dns-result-order="))?.split("=")[1];
   const badFlag=flags.find(f=>!allowedFlags.has(f));
   const node=badFlag?{status:null,error:'REFERENCE_FLAG_UNSUPPORTED',output:'unsupported Node test flag '+badFlag}:run(process.execPath,[...flags,reference],{NODE_TEST_DIR:dataRoot},4000);
   let core;
   const harness={name:'official-common-adapter',setup(b){
+    if(flags.includes('--expose-internals')){
+     b.onResolve({filter:/^internal\/test\/binding$/},()=>({path:'test-binding',namespace:'common'}));
+     b.onResolve({filter:/^internal\/fs\/utils$/},()=>({path:path.join(here,'fs-flags.ts')}));
+     b.onResolve({filter:/^internal\/crypto\/util$/},()=>({path:'hash-handle',namespace:'common'}));
+    }
+    // Nested crypto fixtures resolve the same upstream test/common helpers.
+    b.onResolve({filter:/^\.\.\/\.\.\/common(\/.*)?$/},args=>{
+     if(args.importer.startsWith(fixtureDir+path.sep))return {path:args.path.slice(3),namespace:'common'};
+    });
+    b.onResolve({filter:/^_http_server$/},()=>({path:'http-server-symbols',namespace:'common'}));
+    b.onResolve({filter:/^\.\.\/common\/(dns|internet)$/},args=>({path:path.join(checkout,'test/common',path.basename(args.path)+'.js')}));
+    b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:path.join(checkout,'test/common/countdown.js')}));
+    b.onResolve({filter:/^\.\/$/},args=>args.importer===path.join(checkout,'test/common/countdown.js')?{path:'../common',namespace:'common'}:undefined);
     b.onResolve({filter:/^(\.\.\/common)(\/.*)?$/},args=>({path:args.path,namespace:'common'}));
     b.onLoad({filter:/.*/,namespace:'common'},args=>{
+     if(args.path==='test-binding')return {contents:`
+       const bindings=require('dns')[Symbol.for('cavetto.dns.bindings')];
+       process.emitWarning('These APIs are for internal testing only. Do not use them.','internal/test/binding');
+       exports.internalBinding=name=>{
+        if(Object.hasOwn(bindings,name))return bindings[name];
+        throw Object.assign(Error('unsupported internal binding '+name),{code:'HARNESS_UNSUPPORTED'});
+       };`,resolveDir:here};
+     if(args.path==='hash-handle')return {contents:"exports.kHandle=Symbol.for('cavetto.crypto.hashHandle')"};
+     if(args.path==='http-server-symbols')return {contents:"exports.kConnectionsCheckingInterval=Symbol.for('cavetto.http.connectionsCheckingInterval')"};
      if(args.path==='../common')return {contents:'module.exports=require('+JSON.stringify(shimPath)+').common',resolveDir:here};
+     if(args.path==='../common/net')return {contents:`const net=require('net');
+       exports.hasMultiLocalhost=()=>net[Symbol.for('cavetto.net.canBindLoopback')]('127.0.0.2');`,resolveDir:here};
      if(args.path==='../common/tmpdir')return {contents:`const fs=require('fs'),path=require('path');let refreshed=false;const root='/official-tmp';module.exports={path:root,resolve:(...parts)=>path.resolve(root,...parts),refresh(){if(refreshed)throw Object.assign(Error('repeat tmpdir refresh unsupported'),{code:'HARNESS_UNSUPPORTED'});refreshed=true;fs.mkdirSync(root,{recursive:true})}}`,resolveDir:here};
-     // Actual provider facts, not forged OpenSSL version or warning results.
-     // Cavetto uses ring/RustCrypto (or explicit AWS-LC for TLS), not OpenSSL,
-     // and no FIPS validation is configured.
-     if(args.path==='../common/crypto')return {contents:'module.exports={hasOpenSSL:()=>false,hasOpenSSL3:false,isBoringSSL:false,hasFIPS:()=>false};',resolveDir:here};
+     if(args.path==='../common/crypto')return {contents:`
+       const version=process.versions.openssl?.split('.').map(v=>parseInt(v,10));
+       function hasOpenSSL(major=0,minor=0,patch=0){
+        if(!version)return false;
+        const target=[major,minor,patch];
+        for(let i=0;i<3;i++)if(version[i]!==target[i])return version[i]>target[i];
+        return true;
+       }
+       module.exports={hasOpenSSL,hasOpenSSL3:hasOpenSSL(3),isBoringSSL:false,hasFIPS:()=>false};`,resolveDir:here};
      if(args.path==='../common/fixtures')return {contents:`const path=require('path');const fs=require('fs'),root='/official-fixtures';const p=(...s)=>path.join(root,...s);module.exports={path:p,fixturesDir:root,readKey:(n,e)=>fs.readFileSync(p('keys',n),e),readKeys:(e,...n)=>n.map(v=>fs.readFileSync(p('keys',v),e)),readSync:(n,e)=>fs.readFileSync(p(...(Array.isArray(n)?n:[n])),e)}`,resolveDir:here};
      return {contents:'throw Object.assign(Error('+JSON.stringify('unsupported '+args.path)+'),{code:"HARNESS_UNSUPPORTED"})',resolveDir:here};
     });
   }};
   try{
-   await esbuild.build({...base,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(fs.readFileSync(source).toString('base64'))});require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,define:{__filename:JSON.stringify('/official-source/'+name),__dirname:JSON.stringify('/official-source')},plugins:[harness,app],logLevel:'silent'});
-   const r=run(exe,[bootstrap,target,path.join(dataRoot,name)],{BENCH_DENY:'1',BENCH_OFFICIAL_LISTEN:(r5Selection.includes(name)||name.startsWith('test-async-local-storage-http'))?'1':'0',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_PLATFORM:process.platform},4000);
+   let banner;
+   // Predeclare same-file workers at bundle time. Run the original entry
+   // again in its own realm, with independent mustCall/exit assertions.
+   if(/\bnew\s+Worker\(\s*__filename\b/.test(sourceText)){
+    const filename='/official-source/'+name;
+    const fixtureFs={name:'worker-fixture-view',setup(b){
+     b.onResolve({filter:/^(node:)?fs$/},()=>({path:'fixtures',namespace:'worker-fixtures'}));
+     b.onLoad({filter:/.*/,namespace:'worker-fixtures'},()=>({contents:`
+      const files=${JSON.stringify(fixtures)};
+      exports.readFileSync=(file,enc)=>{
+       const prefix='/official-fixtures/';
+       const key=file.slice(prefix.length);
+       if(!file.startsWith(prefix)||!Object.hasOwn(files,key))throw Error('Unavailable worker fixture');
+       const data=Buffer.from(files[key],'base64');
+       return enc?data.toString(enc):data;
+      };`}));
+    }};
+    const child=await workerSource(source,{plugins:[harness,fixtureFs],
+     define:{__filename:JSON.stringify(filename),__dirname:JSON.stringify('/official-source')},
+     after:`const h=require(${JSON.stringify(shimPath)});
+      const take=globalThis.__cavettoThreadTake;
+      globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
+    banner={js:'// cavetto-workers '+JSON.stringify({[filename]:child}).replaceAll('\u2028','\\u2028').replaceAll('\u2029','\\u2029')};
+   }
+   await esbuild.build({...base,banner,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{process.execArgv=${JSON.stringify(flags)};h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(fs.readFileSync(source).toString('base64'))});${dnsOrder?'require("dns").setDefaultResultOrder('+JSON.stringify(dnsOrder)+');':''}require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,define:{__filename:JSON.stringify('/official-source/'+name),__dirname:JSON.stringify('/official-source')},plugins:[harness,app],logLevel:'silent'});
+   const r=run(exe,[bootstrap,target,path.join(dataRoot,name)],{...tlsEnv,...(process.platform==='linux'&&/\bPIPE\b/.test(sourceText)?{BENCH_UNIX_LISTEN:'/official-tmp/node.sock'}:{}),BENCH_DENY:'1',BENCH_UDP_LOCAL:/^test-(dns-|https-autoselectfamily)/.test(name)?'1':'0',BENCH_OFFICIAL_LISTEN:(r5Selection.includes(name)||/^test-(?:https?\-|async-local-storage-http)/.test(name))?'1':'0',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_IPV6:hasIPv6?'1':'0',BENCH_TEST_PLATFORM:process.platform},4000);
    const item=r.output.match(/^result=(\{.*\})$/m);
    let result;try{result=item?JSON.parse(item[1]):null}catch{}
    core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),result,output:r.output.slice(-2000)};

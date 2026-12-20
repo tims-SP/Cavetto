@@ -7,6 +7,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument('--binary',type=pathlib.Path,default=root/'crates/cavetto-spidermonkey/target/release/examples/node_server')
 parser.add_argument('--output',type=pathlib.Path,default=root/'results/node-compat/r5.json')
 parser.add_argument('--count',type=int,default=1000)
+parser.add_argument('--tls-fixture',type=pathlib.Path,help='Prebuilt node_tls_fixture example')
 parser.add_argument('--tls-key',choices=['rsa','ecdsa'],default='rsa')
 parser.add_argument('--frameworks',nargs='+',default=['express','koa','ws'])
 parser.add_argument('--protocols',nargs='+',default=['http','https'])
@@ -38,9 +39,13 @@ def ready(p):
   if v.get('status')=='ERROR':raise RuntimeError(v)
  raise TimeoutError('listener not ready')
 with tempfile.TemporaryDirectory() as tmp:
- tmp=pathlib.Path(tmp);cert=tmp/'cert.pem';key=tmp/'key.pem'
- key_args=['rsa:2048'] if args.tls_key=='rsa' else ['ec','-pkeyopt','ec_paramgen_curve:P-256']
- subprocess.run(['openssl','req','-x509','-newkey',*key_args,'-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',str(key),'-out',str(cert)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ tmp=pathlib.Path(tmp);cert=tmp/'server.pem';key=tmp/'server.key'
+ if 'https' in args.protocols:
+  manifest=root/'crates/cavetto-spidermonkey/Cargo.toml'
+  generator = [str(args.tls_fixture.resolve())] if args.tls_fixture else [
+    'cargo','run','--locked','--release','--manifest-path',str(manifest),
+    '--features','node-compat','--example','node_tls_fixture','--']
+  subprocess.run([*generator,str(tmp),args.tls_key],check=True)
  for protocol in args.protocols:
   for framework in args.frameworks:
    for engine in ['node','core']:

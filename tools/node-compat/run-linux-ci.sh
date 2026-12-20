@@ -3,10 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out="$PWD/results/node-compat";mkdir -p "$out";T="$(mktemp -d)"
 trap 'docker rm -f cavetto-node-redis cavetto-node-pg cavetto-node-mysql >/dev/null 2>&1 ||true;rm -rf "$T"' EXIT
-openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -subj '/CN=Cavetto test CA' -addext 'basicConstraints=critical,CA:TRUE' -keyout "$T/ca.key" -out "$T/ca.pem" >/dev/null 2>&1
-openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$T/server.key" -out "$T/server.csr" >/dev/null 2>&1
-printf 'basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$T/ext.cnf"
-openssl x509 -req -in "$T/server.csr" -CA "$T/ca.pem" -CAkey "$T/ca.key" -CAcreateserial -days 2 -extfile "$T/ext.cnf" -out "$T/server.pem" >/dev/null 2>&1
+cargo run --locked --release --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features node-compat --example node_tls_fixture -- "$T"
 chmod 755 "$T";chmod 644 "$T/server.key" "$T/server.pem" "$T/ca.pem"
 docker run -d --name cavetto-node-redis -p 127.0.0.1:16379:16379 -v "$T:/tls:ro" redis:8.0.2 --bind 0.0.0.0 --port 0 --tls-port 16379 --tls-cert-file /tls/server.pem --tls-key-file /tls/server.key --tls-ca-cert-file /tls/ca.pem --tls-auth-clients no --requirepass isolated-lab-only --save '' --appendonly no --maxclients 3000
 docker run -d --name cavetto-node-pg -p 127.0.0.1:15432:5432 -e POSTGRES_USER=lab -e POSTGRES_PASSWORD=isolated-lab-only -v "$T:/tls:ro" postgres:17 bash -c 'cp /tls/server.key /tmp/cavetto.key;chown postgres:postgres /tmp/cavetto.key;chmod 600 /tmp/cavetto.key;exec docker-entrypoint.sh postgres -c max_connections=1100 -c ssl=on -c ssl_cert_file=/tls/server.pem -c ssl_key_file=/tmp/cavetto.key'

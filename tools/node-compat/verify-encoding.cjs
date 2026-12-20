@@ -10,7 +10,15 @@ const nativeFrom = reference.from;
 const nativeDecode = reference.prototype.toString;
 require('./encoding-smoke.cjs');
 
-require('./host-globals.cjs').installEncoding();
+// Bundle the browser adapter just as the guest does. Direct Node resolution
+// would use the reference process's own builtin Buffer.
+const { outputFiles } = require('esbuild').buildSync({
+  entryPoints: [require.resolve('./host-globals.cjs')], platform: 'browser',
+  bundle: true, write: false, format: 'cjs',
+});
+const guestModule = { exports: {} };
+new Function('module', 'exports', outputFiles[0].text)(guestModule, guestModule.exports);
+guestModule.exports.installEncoding();
 const { Buffer: guest, TextEncoder: GuestEncoder } = globalThis;
 assert.notEqual(guest, reference);
 assert.notEqual(GuestEncoder, NativeEncoder);

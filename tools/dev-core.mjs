@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // @ts-check
+import { nodeOptions } from "./node-options.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -14,7 +15,11 @@ function run(program, args) {
 
 /** @param {string[]} argv */
 export function nativePlan(argv) {
-  const args = argv.filter(arg => arg !== "--control");
+  const { options, targets } = nodeOptions(argv);
+  const workers = argv.filter(arg => arg.startsWith("--node-worker="));
+  if (workers.length && targets?.size !== 1) throw Error("Workers require one native Node target");
+  const nodeFlags = [...options, ...workers];
+  const args = argv.filter(arg => arg !== "--control" && !nodeFlags.includes(arg));
   /** @param {string} key */
   function option(key) {
     const index = args.findIndex(arg => arg === key || arg.startsWith(key + "="));
@@ -27,6 +32,7 @@ export function nativePlan(argv) {
 
   const project = option("--project");
   if (project) {
+    if (nodeFlags.length) throw Error("Node flags require a bundled application");
     const rest = args.filter(arg => arg !== "--no-watch" && arg !== "--tls");
     if (!(rest.length === 1 && rest[0] === "--project=" + project) &&
         !(rest.length === 2 && rest[0] === "--project" && rest[1] === project)) {
@@ -48,6 +54,8 @@ export function nativePlan(argv) {
   const installed = option("--installation");
   const bundle = option("--bundle");
   const foundation = !!installed || !!option("--feed") || option("--framework") === "foundation" || !bundle;
+  if (installed && nodeFlags.length) throw Error("Signed Foundation packages do not support Node");
+  if (bundle && foundation && nodeFlags.length) throw Error("Use Node selection when building Foundation");
   let profile = option("--profile");
   if (foundation) {
     profile ??= "release";
@@ -58,6 +66,10 @@ export function nativePlan(argv) {
     // An explicit standalone bundle must never be rebuilt or routed through
     // the Foundation feed loader. The host verifies the bytes and permissions.
     const manifest = JSON.parse(readFileSync(bundle + ".manifest.json", "utf8"));
+    if (options.length && (manifest.node_compat !== true || (targets &&
+        (targets.size !== 1 || !targets.has(manifest.artifact_id?.split(":")[0]))))) {
+      throw Error("Node selection does not match the prebuilt application");
+    }
     profile ??= manifest.build_profile === "debug" ? "debug" : "release";
     fallback("--framework", typeof manifest.framework === "string" ? manifest.framework : "solid");
   }
@@ -67,14 +79,19 @@ export function nativePlan(argv) {
     fallback("--listen", "127.0.0.1:0");
     fallback("--ready-file", ".cavetto/runtime-ready.json");
   }
-  return { control, buildProfile: !bundle && !installed ? profile : null, hostArgs: [...defaults, ...args] };
+  if (bundle && workers.length) {
+    throw Error("Worker entries must be bundled before installation");
+  }
+  return { control, nodeFlags, buildProfile: !bundle && !installed ? profile : null, hostArgs: [...defaults, ...args] };
 }
 
 /** @param {string[]} argv */
 async function main(argv) {
   const plan = nativePlan(argv);
-  if (plan.buildProfile) run(process.execPath, ["tools/build.mjs", "--all", "--profile=" + plan.buildProfile]);
+  if (plan.buildProfile) run(process.execPath, ["tools/build.mjs", "--all", "--profile=" + plan.buildProfile, ...plan.nodeFlags]);
+  else if (plan.nodeFlags?.length) run(process.execPath, ["tools/node-compat/build.cjs", "--bootstrap-only"]);
   const binaries = ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-dev-host"];
+  if (plan.nodeFlags?.length) binaries.push("--features", "cavetto-dev-host/node-compat");
   if (plan.control) binaries.push("-p", "cavetto-dev-cli", "--bin", "cavetto-dev");
   run("cargo", binaries);
   const binDir = path.resolve(process.env.CARGO_TARGET_DIR || "target", "debug");

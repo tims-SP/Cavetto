@@ -1,0 +1,329 @@
+// Spec: docs/specs/node-compat.md
+// Independent from the frozen 142-file baseline. Use the upstream files intact.
+import {execFileSync, spawnSync} from "node:child_process";
+import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
+import {join, resolve} from "node:path";
+import {networkInterfaces,tmpdir} from "node:os";
+import {build, type Plugin} from "esbuild";
+import config from "./build.cjs";
+
+const [, , checkout, executable, ...selection] = process.argv;
+if (!checkout || !executable) throw Error("Expected Node checkout and node_async executable");
+const binary = resolve(executable);
+const here = import.meta.dirname;
+const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf8"));
+const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
+if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
+const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
+const cases = selection.length ? selection : [
+  "http-agent-keepalive", "http-agent-keepalive-delay",
+  "http-header-value-relaxed", "http-outgoing-renderHeaders",
+  "http-raw-headers", "http-set-trailers",
+  "net-socket-no-halfopen-enforcer",
+  "http2-perform-server-handshake", "http2-generic-streams",
+  "http2-generic-streams-sendfile", "http2-stream-backpressure-unread-peer",
+  "http2-backpressure", "http2-respond-file",
+  "http2-respond-file-204", "http2-respond-file-304",
+  "http2-respond-file-404", "http2-respond-file-compat",
+  "http2-respond-file-error-dir", "http2-respond-file-errors",
+  "http2-respond-file-fd", "http2-respond-file-fd-errors",
+  "http2-respond-file-fd-invalid", "http2-respond-file-fd-leak",
+  "http2-respond-file-fd-range", "http2-respond-file-filehandle",
+  "http2-respond-file-push", "http2-respond-file-range",
+  "http2-compat-aborted", "http2-compat-client-upload-reject",
+  "http2-compat-errors", "http2-compat-expect-continue",
+  "http2-compat-expect-continue-check", "http2-compat-expect-handling",
+  "http2-compat-get-headers", "http2-compat-method-connect",
+  "http2-compat-serverrequest", "http2-compat-serverrequest-end",
+  "http2-compat-serverrequest-headers", "http2-compat-serverrequest-host",
+  "http2-compat-serverrequest-pause", "http2-compat-serverrequest-pipe",
+  "http2-compat-serverrequest-settimeout", "http2-compat-serverrequest-trailers",
+  "http2-compat-serverresponse", "http2-compat-serverresponse-close",
+  "http2-compat-serverresponse-createpushresponse", "http2-compat-serverresponse-destroy",
+  "http2-compat-serverresponse-drain", "http2-compat-serverresponse-end",
+  "http2-compat-serverresponse-end-after-statuses-without-body", "http2-compat-serverresponse-finished",
+  "http2-compat-serverresponse-flushheaders", "http2-compat-serverresponse-headers",
+  "http2-compat-serverresponse-headers-after-destroy", "http2-compat-serverresponse-headers-send-date",
+  "http2-compat-serverresponse-settimeout", "http2-compat-serverresponse-statuscode",
+  "http2-compat-serverresponse-statusmessage", "http2-compat-serverresponse-statusmessage-property",
+  "http2-compat-serverresponse-statusmessage-property-set", "http2-compat-serverresponse-trailers",
+  "http2-compat-serverresponse-write", "http2-compat-serverresponse-writehead",
+  "http2-compat-serverresponse-writehead-array", "http2-compat-short-stream-client-server",
+  "http2-compat-socket", "http2-compat-socket-destroy-delayed",
+  "http2-compat-socket-set", "http2-compat-write-early-hints",
+  "http2-compat-write-early-hints-invalid-argument-type", "http2-compat-write-early-hints-invalid-argument-value",
+  "http2-compat-write-early-hints-invalid-header", "http2-compat-write-head-after-close",
+  "http2-compat-write-head-destroyed", "http2-compat-write-information",
+  "report-config", "http-agent-reuse-drained-socket-only",
+  "http-agent-abort-controller", "http-agent-close", "http-agent-destroyed-socket",
+  "http-agent-error-on-idle", "http-agent-false",
+  "http-agent-getname", "http-agent-keep-alive-timeout-buffer",
+  "http-agent-maxsockets", "http-agent-maxsockets-respected",
+  "http-agent-maxtotalsockets", "http-agent-no-protocol",
+  "http-agent-null", "http-agent-remove",
+  "http-agent-scheduling", "http-agent-timeout",
+  "http-agent-timeout-option", "http-agent-uninitialized",
+  "http-agent-uninitialized-with-handle", "http-client-agent-abort-close-event",
+  "http-client-agent-end-close-event", "http-dont-set-default-headers-with-set-header",
+  "http-early-hints", "http-early-hints-invalid-argument",
+  "http-headers-distinct-proto", "http-incoming-message-connection-setter",
+  "http-incoming-message-destroy", "http-incoming-message-options",
+  "http-information-headers", "http-information-processing",
+  "http-outgoing-finished", "http-outgoing-writableFinished",
+  "http-outgoing-properties", "http-outgoing-proto",
+  "http-outgoing-settimeout", "http-request-join-authorization-headers",
+  "http-request-signal", "http-response-setheaders",
+  "http-response-splitting", "http-server-close-idle",
+  "http-server-close-idle-wait-response", "http-server-de-chunked-trailer",
+  "http-server-options-incoming-message", "http-server-raw-header-lookup",
+  "http-set-header-chain", "http-write-head-after-set-header",
+  "http-write-information", "https-agent-constructor",
+  "https-agent-getname", "https-server-options-incoming-message",
+  "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
+  "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
+  "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
+  "fs-read-stream-patch-open", "fs-read-stream-resume",
+  "fs-read-stream-throw-type-error", "fs-read-stream", "fs-stat-abort-test",
+  "fs-stat", "fs-write-stream-autoclose-option", "fs-write-stream-change-open",
+  "fs-write-stream-double-close", "fs-write-stream-encoding",
+  "fs-write-stream-end", "fs-write-stream-err", "fs-write-stream-file-handle-2",
+  "fs-write-stream-file-handle", "fs-write-stream-flush", "fs-write-stream-fs",
+  "fs-write-stream-patch-open", "fs-write-stream-throw-type-error", "fs-write-stream",
+  "module-globalpaths-nodepath", "module-setsourcemapssupport", "process-setsourcemapsenabled",
+  "dgram-bind-sync", "dgram-connect-sync", "dgram-setTTL", "dgram-multicast-setTTL",
+  "dgram-setBroadcast", "dgram-multicast-loopback", "dgram-createSocket-type", "dgram-sendto",
+  "dgram-connect-send-callback-buffer", "dgram-connect-send-callback-buffer-length",
+  "dgram-connect-send-callback-multi-buffer", "dgram-connect-send-multi-buffer-copy",
+  "dgram-connect-send-empty-buffer", "dgram-connect-send-empty-array",
+  "dgram-connect-send-default-host", "dgram-connect-send-empty-packet",
+  "dgram-connect-send-multi-string-array", "dgram-address", "dgram-bind-default-address",
+  "net-local-address-port", "net-remote-address", "net-remote-address-port",
+  "net-socket-local-address", "net-socket-byteswritten", "net-bytes-read", "net-bytes-stats",
+  "net-socket-ready-without-cb", "net-access-byteswritten", "net-reconnect",
+  "net-bytes-written-large",
+  "net-blocklist", "net-server-blocklist", "dgram-blocklist",
+  "blocklist", "blocklist-clone", "eventemitter-asyncresource", "asyncresource-bind",
+  "async-hooks-asyncresource-constructor", "async-hooks-constructor", "async-hooks-enable-disable",
+  "abortsignal-cloneable", "process-exception-capture-errors", "domain-load-after-set-uncaught-exception-capture",
+  "buffer-ascii", "buffer-badhex", "buffer-bigint64", "buffer-write", "buffer-tostring",
+  "buffer-tostring-range", "buffer-isencoding", "buffer-isascii", "buffer-isutf8",
+  "buffer-slice", "buffer-sharedarraybuffer", "buffer-swap", "buffer-generic-methods",
+  "string-decoder-end", "string-decoder-fuzz", "file", "whatwg-encoding-custom-api-basics",
+  "whatwg-encoding-custom-fatal-streaming",
+  "whatwg-encoding-custom-textdecoder-api-invalid-label",
+  "whatwg-encoding-custom-textdecoder-fatal", "whatwg-encoding-custom-textdecoder-ignorebom",
+  "whatwg-encoding-custom-textdecoder-invalid-arg",
+  "whatwg-encoding-custom-textdecoder-streaming",
+  "whatwg-encoding-custom-textdecoder-utf16-surrogates", "util-text-decoder",
+  "whatwg-encoding-custom-interop", "whatwg-encoding-custom-textdecoder",
+  "sqlite-transactions", "sqlite-statement-sync-columns", "sqlite-typed-array-and-data-view",
+  "sqlite-named-parameters", "sqlite-data-types", "sqlite-limits", "sqlite-config",
+  "sqlite-custom-functions", "sqlite-aggregate-function", "sqlite-authz", "sqlite-udf-close",
+  "assert-calltracker-calls", "assert-calltracker-report", "assert-calltracker-verify", "assert-class-destructuring",
+  "whatwg-webstreams-compression", "webstreams-compression-bad-chunks",
+  "webstreams-compression-buffer-source", "webstreams-decompression-reject-trailing",
+  "blob-file-backed", "fs-watchfile-ref-unref", "fs-watch-file-enoent-after-deletion", "fs-watchfile",
+  "fs-statfs", "fs-promises-statfs-validate-path", "fs-fchmod",
+  "util-stripvtcontrolcharacters", "icu-transcode", "readline-emit-keypress-events",
+  "blob-createobjecturl", "mime-api", "util-types-exists", "urlpattern", "urlpattern-types", "urlpattern-invalidthis",
+  "net-socket-connect-invalid-autoselectfamily", "net-socket-connect-invalid-autoselectfamilyattempttimeout",
+  "dns-resolve-null-bytes", "http2-getpackedsettings", "path-glob", "stream-duplexpair", "os-eol", "os-constants-signals", "http-is-valid-header", "domain-add-remove", "domain-ee-error-listener", "domain-ee-implicit", "domain-ee",
+  "domain-enter-exit", "domain-intercept", "querystring-escape", "querystring-maxKeys-non-finite",
+  "querystring-multichar-separator", "sea-assets-not-in-sea", "sea-get-asset-keys", "util-parse-env",
+  "process-available-memory", "process-constrained-memory",
+  "process-release", "process-cpuUsage",
+  "process-threadCpuUsage-main-thread", "resource-usage",
+  "process-getactiveresources", "process-getactiveresources-track-interval-lifetime",
+  "process-getactiveresources-track-multiple-timers", "process-getactiveresources-track-timer-lifetime",
+  "process-getactiveresources-track-active-requests", "process-umask-mask",
+  "process-umask", "process-getactiveresources-track-active-handles",
+  "process-env-delete", "process-env-ignore-getter-setter",
+  "process-env-symbols", "process-chdir",
+  "process-chdir-errormessage", "process-ref-unref",
+  "process-emit", "process-uptime",
+  "os", "os-process-priority",
+  "diff", "console", "console-table", "console-clear", "console-instance", "console-methods",
+  "console-log-throw-primitive", "console-async-write-error", "console-sync-write-error",
+  "console-not-call-toString", "console-count", "console-stdio-setters", "console-self-assign",
+  "console-assign-undefined", "console-tty-colors-per-stream", "console-tty-colors", "console-group",
+  "cluster-setup-primary-argv", "cluster-setup-primary-cumulative",
+  "cluster-setup-primary-emit", "cluster-setup-primary-multiple",
+  "cluster-worker-constructor", "cluster-disconnect-with-no-workers",
+  "fastutf8stream-destroy", "fastutf8stream-end", "fastutf8stream-flush-mocks",
+  "fastutf8stream-flush-sync", "fastutf8stream-flush", "fastutf8stream-fsync",
+  "fastutf8stream-full-write-utf8", "fastutf8stream-minlength", "fastutf8stream-mode",
+  "fastutf8stream-partial-write-utf8", "fastutf8stream-periodicflush", "fastutf8stream-reopen",
+  "fastutf8stream-retry", "fastutf8stream-sync", "fastutf8stream-write-arraybufferview",
+  "fastutf8stream-write-buffer", "fastutf8stream-write",
+  "fs-chown-negative-one", "fs-chown-type-check", "fs-fchown-negative-one",
+  "fs-fchown", "fs-lchown-negative-one", "fs-lchown",
+  "fs-link", "fs-readlink-type-check", "fs-symlink-buffer-path",
+  "fs-symlink-dir", "fs-symlink-longpath", "fs-symlink",
+  "fs-readdir-types-symlinks", "fs-symlink-dir-junction", "fs-symlink-dir-junction-relative",
+  "http-import-websocket", "websocket", "http-proxy",
+  "event-target", "worker-message-event", "broadcastchannel-custom-inspect",
+  "worker-broadcastchannel-wpt", "diagnostics-channel-web-locks",
+  "worker-messaging-errors-handler", "worker-messaging-errors-invalid", "worker-messaging-errors-timeout",
+  "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
+  "worker-message-mark-as-uncloneable", "worker-message-port-constructor",
+  "worker-message-port-receive-message", "global-domexception",
+  "domexception-cause", "domexception-subclass",
+  "structuredClone-domexception", "btoa-atob",
+  "global-encoder",
+  "runner-aliases", "runner-custom-assertions", "runner-get-test-context",
+  "runner-option-precedence", "runner-option-validation", "runner-root-after-with-refed-handles",
+  "runner-subtest-after-hook", "runner-test-fullname", "runner-typechecking", "runner-wait-for",
+  "perf-hooks-histogram", "perf-hooks-histogram-diff", "perf-hooks-histogram-import",
+  "perf-hooks-histogram-qrde", "perf-hooks-histogram-qrde-oracle",
+  "perf-hooks-histogram-snapshot", "perf-hooks-sliding-window-histogram",
+  "perf-hooks-timerify-basic", "perf-hooks-timerify-constructor", "perf-hooks-timerify-error",
+  "perf-hooks-timerify-invalid-args", "perf-hooks-timerify-multiple-wrapping",
+  "perf-hooks-timerify-return-value",
+  "perf-hooks-resourcetiming", "perf-hooks-resourcetiming-attributes",
+  "performance-resourcetimingbuffersize", "performance-resourcetimingbufferfull",
+  "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
+  "repl-tab-complete-on-editor-mode", "wasi-options-validation",
+];
+if (!selection.length) {
+  const cohorts = Object.values(manifest.cohorts) as {selection:string[]}[];
+  const seen = new Set(cohorts.flatMap(c => c.selection.map(name => name.replace(/^test-|\.m?js$/g,""))));
+  for (const test of cases) {
+    if (seen.has(test)) throw Error("Duplicate upstream case: "+test);
+    seen.add(test);
+  }
+}
+const harness: Plugin = {
+  name: "extra-upstream-helpers",
+  setup(b) {
+    b.onResolve({filter:/^_http_agent$/},()=>({path:"_http_agent",namespace:"extra-agent"}));
+    b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));
+    b.onResolve({filter:/^internal\/http$/},()=>({path:join(here,"http-symbols.ts")}));
+    b.onResolve({filter:/^_http_common$/},()=>({path:join(here,"http-validation.ts")}));
+    // The socket test inspects the live session timer via this internal key.
+    b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
+    b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
+    b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
+    b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));
+    b.onLoad({filter:/.*/,namespace:"extra-inspect"}, () => ({
+      contents:'module.exports={customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
+    }));
+    b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
+      ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
+    b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
+      resolveDir:here,loader:"js",
+      contents:args.path.endsWith("/tmpdir") ?
+        'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
+        : args.path.endsWith("fixtures")
+        ? 'module.exports={fixturesDir:"/official-fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/official-fixtures",...names)),path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
+        : 'module.exports=require("./official-common.cjs").common',
+    }));
+  }
+};
+const dir = mkdtempSync(join(tmpdir(),"cavetto-official-extra-"));
+let failures = 0;
+try {
+  for (const test of cases) {
+    if (!/^[a-z0-9_-]+$/i.test(test)) throw Error("Invalid case");
+    const folder = resolve(checkout,"test",test.startsWith("wasi-") ? "wasi" : test.startsWith("report-") ? "report" : "parallel");
+    const esm = !existsSync(join(folder,"test-"+test+".js"));
+    const name = "test-"+test+(esm ? ".mjs" : ".js");
+    const source = join(folder,name);
+    const text = readFileSync(source,"utf8");
+    const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
+    // The embedded application has no Node CLI. Translate diagnostic
+    // startup flags to their public setters before running the test body.
+    const reports = new Map([
+      ["--report-on-fatalerror","reportOnFatalError"],["--report-on-signal","reportOnSignal"],
+      ["--report-uncaught-exception","reportOnUncaughtException"],["--report-compact","compact"],
+      ["--report-exclude-env","excludeEnv"],["--report-exclude-network","excludeNetwork"],
+    ]);
+    const reportSettings = flags.flatMap(flag=>reports.has(flag)?[reports.get(flag)!]:[]);
+    if (flags.some(flag=>!reports.has(flag)&&!["--no-warnings","--expose-internals"].includes(flag))) throw Error("Unsupported flags: "+name);
+    // Pipes themselves add a PipeWrap to getActiveResourcesInfo. Redirect
+    // output to a regular file so that the reference sees no extra handles.
+    const log = join(dir,name+".log");
+    const fd = openSync(log,"w");
+    let reference;
+    try {
+      reference = spawnSync(process.execPath,[...flags,source],{stdio:["ignore",fd,fd],timeout:5000});
+    } finally {closeSync(fd);}
+    const referenceOutput = readFileSync(log,"utf8");
+    const cycles=join(checkout,"test/fixtures/cycles/root.js");
+    const needsCycle=text.includes("fixtures.path('/cycles/root.js')") || text.includes("fixtures.path('cycles')");
+    const fixtures = text.includes("packages/root-types-field") ?
+      Object.fromEntries(["index.js","package.json"].map(file => {
+        const path = "packages/root-types-field/"+file;
+        return [path,readFileSync(join(checkout,"test/fixtures",path),"base64")];
+      })) : needsCycle ? {"cycles/root.js":readFileSync(cycles,"base64")} :
+      text.includes("fixtures.fixturesDir") ? {"x.txt":readFileSync(join(checkout,"test/fixtures/x.txt"),"base64")} :
+      test === "perf-hooks-histogram-qrde-oracle" ?
+      {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
+      test === "util-parse-env" ?
+      {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
+    for (const file of ["elipses.txt","printA.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+      if (text.includes("fixtures.path('"+file+"')")) {
+        Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+      }
+    }
+    for (const match of text.matchAll(/fixtures\.readKey\(['"]([\w.-]+)['"]/g)) {
+      const file = "keys/"+match[1];
+      Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
+    // Install only the pinned test identity in the loopback host. The
+    // application still has to match the certificate and key fingerprints.
+    const tls:Record<string,string> = {};
+    if (test.startsWith("https-") && text.includes("agent1-key.pem")) {
+      const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
+      tls.BENCH_SERVER_CERT = key("agent1-cert.pem");
+      tls.BENCH_SERVER_KEY = key("agent1-key.pem");
+      tls.BENCH_HOST_CA = key("ca1-cert.pem");
+      tls.BENCH_TLS_ALIASES = JSON.stringify({localhost:"agent1","example.org":"agent1"});
+    }
+    const outfile = join(dir,name);
+    const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
+    const contents = `const h=require("./official-common.cjs");
+      try {
+        h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))});
+        ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/official-fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
+        for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
+        ${entry}
+        h.bodyDone();
+      } catch(e) {h.fail(e)}`;
+    const data=join(dir,test);
+    mkdirSync(data);
+    const filename="/official-source/"+name;
+    const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify("/official-source")};
+    let banner;
+    if(/\bnew\s+Worker\(\s*__filename\b/.test(text)) {
+      const child=await config.workerSource(source,{plugins:[harness],define,
+        after:`const h=require("./official-common.cjs"),take=globalThis.__cavettoThreadTake;
+          globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
+      banner={js:"// cavetto-workers "+JSON.stringify({[filename]:child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+    }
+    const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
+      plugins:[harness,config.app]};
+    if (esm) {
+      // Resolve ESM and top-level await together, then run the self-contained
+      // entry in an async scope on the classic-script host.
+      const {outputFiles} = await build({...bundle, format:"esm",write:false});
+      const [file] = outputFiles;
+      if (!file || outputFiles.length !== 1) throw Error("Expected a single bundled entry");
+      writeFileSync(outfile, "(async () => {\n"+file.text+"\n})();");
+    } else await build(bundle);
+    const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
+      env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
+          test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
+        BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
+        BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+    });
+    const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
+    const result = line ? JSON.parse(line) : {};
+    const ref = reference.status !== 0 ? "FAIL" : /#\s*skip/i.test(referenceOutput) ? "SKIP" : "PASS";
+    const verdict = run.error?.message.includes("ETIMEDOUT") ? "TIMEOUT" : run.status === 0 ? result.verdict ?? "FAIL" : "FAIL";
+    if (verdict !== "PASS" || ref !== "PASS") failures++;
+    console.log(JSON.stringify({name,ref,verdict,reason:ref !== "PASS" ? referenceOutput.slice(0,400) : result.error ?? result.reason ?? run.error?.message ?? run.stderr.slice(-250)}));
+  }
+} finally { rmSync(dir,{recursive:true,force:true}); }
+if (failures) process.exitCode = 1;

@@ -26,6 +26,10 @@ mod node_files;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_host;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_histogram;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_quantiles;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_io;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_server;
@@ -33,9 +37,11 @@ mod node_server;
 mod node_tasks;
 #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
 mod picker;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_threads;
 mod spidermonkey;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-pub use node_host::{NodeConfig, NodeObserver};
+pub use node_host::{NodeConfig, NodeEntry, NodeObserver};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;
@@ -108,6 +114,7 @@ fn storage_request_projects_only_the_bounded_key_and_value() {
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
 #[derive(Clone)]
 pub struct Bundle {
+    node_compat: bool,
     artifact_id: String,
     #[cfg(not(target_os = "wasi"))]
     installation: String,
@@ -117,6 +124,11 @@ pub struct Bundle {
 }
 
 impl Bundle {
+    /// A request for the host's Node profile. It never conveys grants or executable bootstrap code.
+    pub fn requires_node(&self) -> bool {
+        self.node_compat
+    }
+
     pub fn artifact_id(&self) -> &str {
         &self.artifact_id
     }
@@ -124,6 +136,8 @@ impl Bundle {
     pub fn from_trusted_manifest(manifest: &str, source: String) -> Result<Self, String> {
         #[derive(Deserialize)]
         struct Manifest {
+            #[serde(default)]
+            node_compat: bool,
             artifact_id: String,
             artifact_digest: String,
             #[cfg(not(target_os = "wasi"))]
@@ -145,6 +159,7 @@ impl Bundle {
                 .unwrap_or_else(|| format!("bundled:{}", m.artifact_id)),
             #[cfg(not(target_os = "wasi"))]
             version: m.version.unwrap_or(0),
+            node_compat: m.node_compat,
             artifact_id: m.artifact_id,
             source,
         })
@@ -234,7 +249,15 @@ fn run_worker_inner(
         mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let version = spidermonkey::version();
     #[cfg(feature = "node-compat-web")]
-    let state = spidermonkey::State::new_web();
+    let state = if bundle.requires_node() {
+        spidermonkey::State::new_web()
+    } else {
+        spidermonkey::State::default()
+    };
+    #[cfg(not(feature = "node-compat-web"))]
+    if bundle.requires_node() {
+        return Err("Node application requires the node-compat-web host feature".into());
+    }
     #[cfg(not(feature = "node-compat-web"))]
     let state = spidermonkey::State::default();
     #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
