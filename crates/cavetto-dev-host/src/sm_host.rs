@@ -890,6 +890,7 @@ mod reload_tests {
 ))]
 mod responsiveness {
     use super::*;
+    use cavetto_scene_mutation::ui_backend::UiEventSink;
     use sha2::{Digest, Sha256};
 
     fn bundle() -> RuntimeBundle {
@@ -949,7 +950,7 @@ mod responsiveness {
         let initial = shared.0.lock().scene.clone();
         let mut event_seq = 0u64;
         let start_t = Instant::now();
-        let mut send = |phase: &str, position: u64, reply| {
+        let mut send = |phase: &str, position: u64| {
             let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
                 &initial,
                 2,
@@ -966,20 +967,16 @@ mod responsiveness {
                 true,
                 start_t.elapsed().as_nanos() as u64,
             );
-            tx.send(JsCmd::DispatchEvents {
-                native: false,
-                generation: 1,
-                events,
-                reply,
-            })
-            .unwrap();
+            // Exercise the same ingress as a captured drag in the window.
+            // Control/replay observations must remain individually visible.
+            tx.dispatch_native_events(1, &initial, events).unwrap();
         };
         let guard = inspector.lock();
-        send("start", 0, None);
+        send("start", 0);
         for x in 1..=4096 {
-            send("move", x, None);
+            send("move", x);
         }
-        send("end", 4097, None);
+        send("end", 4097);
         assert_eq!(tx.telemetry()["coalesced_observations"], 4095);
         assert!(tx.telemetry()["peak"].as_u64().unwrap() <= 3);
         drop(guard);
@@ -1046,13 +1043,7 @@ mod responsiveness {
             start_t.elapsed().as_nanos() as u64,
         );
         let (reply, result) = mpsc::channel();
-        tx.send(JsCmd::DispatchEvents {
-            native: false,
-            generation: 1,
-            events,
-            reply: Some(reply),
-        })
-        .unwrap();
+        tx.dispatch_events(1, events, Some(reply)).unwrap();
         let error = result.recv_timeout(timeout).unwrap().unwrap_err();
         assert!(error.contains("IR dispatch failed"), "{error}");
         assert_eq!(shared.0.lock().failed_dispatches, 1);

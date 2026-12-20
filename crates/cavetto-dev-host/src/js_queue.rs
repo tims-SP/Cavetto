@@ -228,6 +228,36 @@ impl Drop for Commands {
 mod tests {
     use super::*;
     use cavetto_scene_mutation::contract::EventPhase;
+    use cavetto_scene_mutation::ui_backend::UiEventSink;
+
+    #[test]
+    fn replay_motion_retains_every_sample_and_cannot_bypass_admission() {
+        let (queue, receiver) = channel();
+        let replay = |n| {
+            let JsCmd::DispatchEvents { events, .. } = drag("move", n, 1, 1) else {
+                unreachable!()
+            };
+            queue.dispatch_events(1, events, None)
+        };
+        for n in 1..=REQUEST_LIMIT as u64 {
+            replay(n).unwrap();
+        }
+        assert!(replay(REQUEST_LIMIT as u64 + 1)
+            .unwrap_err()
+            .starts_with("JS_QUEUE_OVERLOADED"));
+        assert_eq!(queue.telemetry()["coalesced_observations"], 0);
+        for n in 1..=REQUEST_LIMIT as u64 {
+            let JsCmd::DispatchEvents {
+                events,
+                native: false,
+                ..
+            } = receiver.recv().unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(events[0].sequence, n);
+        }
+    }
 
     #[test]
     fn delegated_motion_is_coalesced_only_for_the_same_bubbling_origin() {
