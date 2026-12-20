@@ -17928,7 +17928,8 @@
           "本机签名 Foundation 双端各 5 次启动，JavaScript-C153.9.0，首版、故障更新与修复版打包输入一致。Linux 54 次控制、20 张窗口截图，Chromium 44 次控制、17 张画布截图。首次 Web 导航超时，后续通过。脚本批次不同，不能视作同一提交的联合验收。见 docs/evidence/rune-linux-2026-12-20/signed-checks.json。",
           "同一示例 rev-aa60eb936019 在 Linux 和 Web Preview 分别完成 58 次动作、69 个控件标识及各 12 张截图。Web 使用优化的 Rune WASM，保留两次切换面板的绘制超时。调试工具未作同提交重建。见 docs/evidence/rune-linux-2026-12-20/scope.json。",
           "088a2794 · Linux Rune Dev Host 与 Chromium Web Preview 运行同一 UI Kit 调试包，均覆盖 69 个控件、58 次输入、10 个浮层和 12 张截图，分别滚动 10 次、4 次。双端在线与离线复核通过。见 docs/evidence/rune-linux-2026-12-20/select/dual-host.json。",
-          "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。Linux X11、Chromium Web Preview 同一 UI Kit 调试包。完整套件各 62 次输入、71 个控件、18 幅画面，含两种下拉选择。输入日志和报告摘要一致。两端分别有 6、0 次操作在输入返回时尚未绘制，均已核实 Rune 下一帧与目标修订一致。复用既有宿主二进制，非正式包。Cavetto-Rune-P0-round7.zip SHA-256 727742872e53cd6224ed109e7c4de7afd4be51d02fe67f8d32ba8120aaead1fd。"
+          "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。Linux X11、Chromium Web Preview 同一 UI Kit 调试包。完整套件各 62 次输入、71 个控件、18 幅画面，含两种下拉选择。输入日志和报告摘要一致。两端分别有 6、0 次操作在输入返回时尚未绘制，均已核实 Rune 下一帧与目标修订一致。复用既有宿主二进制，非正式包。Cavetto-Rune-P0-round7.zip SHA-256 727742872e53cd6224ed109e7c4de7afd4be51d02fe67f8d32ba8120aaead1fd。",
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。同一 SDK 在两个临时项目分别运行 Linux X11 和 Chromium Web Preview 笔记，发布包摘要均为 ded780e3 开头。使用已有调试宿主。Cavetto-Rune-P0-round8.zip SHA-256 840f30a7b5aa6f7ac9bc66554ba6376eac932bd826a18cd5118212e82673fff9。"
         ],
         "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
         "next": "在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。",
@@ -17991,7 +17992,11 @@
           "1891d9b2 临时诊断副本 · docs/evidence/rune-linux-2026-12-20/web-release-failures/app-diagnostic-1.json。Chromium 应用窗口第 5 次输入后等待修订 6，33970 毫秒开始等待，35212 毫秒收到第 30 帧，耗时约 1242 毫秒。该帧动画回调约 1246 毫秒。同一诊断脚本复测约 682 毫秒，见 app-diagnostic-2.json。保留超时，未证明具体瓶颈或物理呈现。",
           "7e1a258e · docs/evidence/rune-linux-2026-12-20/worker-startup/chromium-samples.json。隔离浏览器配置、Rune CPU 及同一 UI Kit 调试包，共 14 次启动。原版和仅优化摘要各 4 次，可交互时间中位数 16.11 秒和 14.65 秒，各有 1 次第 5 步进入集合面板晚帧。两项同时优化另有 1 次晚帧。独立完整 Web 套件第 5 步仍失败，见 web-ui-kit-failure/error.json。仅为本机观察，未证明因果或稳定性。",
           "088a2794 · docs/evidence/rune-linux-2026-12-20/select/instrumented.json。Web 进入集合面板时，旧标记在 3 轮各触发 3 次画布字形测量，随包标记在 2 轮均为 0 次。后两次帧等待为 953 和 1100 毫秒。完整套件另有一次 Web 通过第 5 步，不能据此认定时延改善或消除间歇超时。",
-          "d382c7c5 · 一轮 Web Preview 在并发构建下首次内容帧被检测到的耗时为 27584 毫秒，未分离机器负载。早期验收环境的资源符号链接指向根目录外，首次启动未取得节点与画面。改用目录内资源副本后实测通过。"
+          "d382c7c5 · 一轮 Web Preview 在并发构建下首次内容帧被检测到的耗时为 27584 毫秒，未分离机器负载。早期验收环境的资源符号链接指向根目录外，首次启动未取得节点与画面。改用目录内资源副本后实测通过。",
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。启动模块图加载失败时原页面一直提示加载中。改用预览页加载并捕获错误，保留原控制器锁与开发包清单。Chromium、Firefox、WebKit GTK 分别依次阻断三个 JS 模块、两份 WASM 与 Worker，恢复后保留错误历史，184 个节点、1 个应用 Worker，实际滚动与点击后场景值从 65 到 70。重试前即使画出背景，也未标记应用可操作。",
+          "8a5c5514 · 独立复核 Chromium 与 Firefox 页面截图均显示 65 → 70。WebKit GTK 显示验收失败。Rune 帧为 70，Playwright 与 X11 窗口在读回前后仍为 65，继续排查 CPU 上传路径。",
+          "8a5c5514 · Chromium 新配置与刷新按旧、新、新、旧顺序实测，8 次均完成前 5 次输入。新版两次冷启动可交互分别为 15.33 秒和 16.39 秒，刷新为 7.27 秒和 7.42 秒。并发构建下的本地 CPU 数据，不能推断时延改善。原 1200 毫秒交互绘制门槛不变。",
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/cache-experiment.json。试验仅为两份引擎 WASM 增加按内容校验的私有缓存。Chromium 临时配置刷新仍传输 70.8 MB，持久配置刷新两项均返回 304，Resource Timing 合计 600 字节。持久配置刷新到可交互候选为 7.93 秒，基线为 5.32 秒，各一次且有并发构建。未证明本地启动提速，撤回该试验，保留 no-store。"
         ],
         "limits": "未建立空载性能结论。",
         "next": "保留 1200 毫秒门槛，复测空载和高负载时的冷启动、进入集合面板首帧，区分分发、提交、布局和绘制成本。补物理 GPU 与空目录独立工具包验收。",
@@ -18782,7 +18787,8 @@
           "#175 继续更新至 29845b2c，新增 SQLite 标量、聚合、窗口函数和授权回调。相对 0899ded0 变更 14 个文件，与 #174 保持 25 个文件冲突。待在 Rune 下核对回调生命周期和重入限制。",
           "#175 的 29845b2c 在旧 GPUI 运行时门禁 50597917534 等待 compositor-rotated-label 超时。后续 28610dfc、2b365784 各有两项工作流取消。aee996e7 补充事件和网络地址兼容性，仍与 #174 和本地 7e1a258e 各有 25 个文件冲突，未合入 Rune。",
           "#175 · 0fb899fe 的 3 项工作流通过。1734c28a 新增 HTTP 连接池、中间响应及尾部字段，仍与 #174 和本轮 Rune 工作分支各有 25 个文件冲突。未合入。",
-          "#175 · 1734c28a 两项工作流取消。后续 e0f173e9、967f72cb 各 3 项工作流通过，新增 HTTP 连接复用、异步上下文、响应头与写入错误处理。967f72cb 与 #174 和 d382c7c5 各有 25 个文件冲突，未合入。"
+          "#175 · 1734c28a 两项工作流取消。后续 e0f173e9、967f72cb 各 3 项工作流通过，新增 HTTP 连接复用、异步上下文、响应头与写入错误处理。967f72cb 与 #174 和 d382c7c5 各有 25 个文件冲突，未合入。",
+          "#175 · 27994b41、1db91d69、69b852d5 各 3 个工作流通过。新增 process.report 和 HTTP/2，后者改用 h2。69b852d5 与 #174、8a5c5514 各有 25 个冲突文件，未合入。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
         "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
@@ -19057,7 +19063,8 @@
         "acceptance": "同时启动、关闭、重复打开，另一端可继续观察和操作，未授权调用被拒绝",
         "evidence": [
           "bb896a0 · 两端 ready 文件已分离。检查开发凭据、并发会话与关闭时归属。",
-          "20:37 开发 Host、CLI 和 Web Bridge 联编，临时凭据下原生 matrix 和 Web SIGINT/SIGTERM 清理分别通过。连接记录不包含令牌。"
+          "20:37 开发 Host、CLI 和 Web Bridge 联编，临时凭据下原生 matrix 和 Web SIGINT/SIGTERM 清理分别通过。连接记录不包含令牌。",
+          "8a5c5514 · 独立 Chromium 笔记在模块缺失、连接中断后按原地址重试。第二个标签被拒绝，原控制器未变，重载按钮遵守租约，项目隔离和调试映射过期实测通过。"
         ],
         "limits": "远程入口另需安全契约",
         "next": "复核凭据脱敏、权限降级、失效目标与并发发布",
@@ -19087,7 +19094,8 @@
         "evidence": [
           "独立 SDK 工程在新 Linux Host 通过编译失败保留、修改重载、保存数据恢复和 TSX 重新定位。",
           "23:22 · 外部 SDK 87dce68f 同一目录同时运行，错误 TSX 被两端拒绝，源映射共同从 rev-2531eca74939 第 33 行切换到 rev-8aeb11f89c0a 第 37 行。各自保存并恢复不同笔记。",
-          "e0c43094 · sdk-0426 的笔记、偏好控件和日历。离线 npm 初始化、实际输入、热重载、恢复、两宿主关闭。"
+          "e0c43094 · sdk-0426 的笔记、偏好控件和日历。离线 npm 初始化、实际输入、热重载、恢复、两宿主关闭。",
+          "8a5c5514 · Chromium 笔记实测输入、保存、重开、构建失败后恢复、权限撤销与调试重载。Linux 初次运行缺 xclip，补齐现有用户环境工具后实测多行输入、保存、高分屏、键盘选择和偏好控件。未据此声称同工程同时编辑。"
         ],
         "limits": "WASI 暂停栈不可用",
         "next": "补浏览器与原生持续编辑、撤销重做、项目重新打开和长会话内存实测。",
@@ -19173,7 +19181,8 @@
           "ea5cfd9 · 0351 离线缓存创建两份独立笔记项目，Release、初次调试包摘要逐对一致。Linux X11 拼音输入、保存重启、源映射、1.5 倍缩放和 Chromium CPU 预览热更、撤权、项目隔离通过。缺失 JS 导出在构建前拒绝。见 docs/evidence/rune-linux-2026-12-19.md 的 SDK 联测。",
           "8afb7b7d · 0404 解包后 40 项内容校验通过，38 个运行与 SDK 文件与实测一致。6e788f46、5a626632 拒绝缺默认初始化、错误 URL 和未知导入。Linux 与 Chromium 的新笔记工程均通过，中文摘录项目同目录原生和 Web 操作与双构建摘要通过。见 docs/evidence/rune-linux-2026-12-19.md。",
           "0411 开发包 · 复用已验证的 Linux 工具及 V14 WASM，在仓库根目录重新打包 SDK 和平台脚本。解包校验、同一工程的中文摘录操作、Chromium 项目完整回归通过。参见 docs/evidence/rune-linux-2026-12-19/sdk-0411。无缓存依赖安装未验。",
-          "本地 Linux 开发套件解包核对 41 项。公开 SDK 阅读计划示例在仓库外同一工程的 Linux Xvfb 和 Chromium Web Preview 运行，调试包 bdbb3def24e1、引擎 JavaScript-C153.9.0。三处源码双向映射、选择跨年、闰日与四张图表像素复核通过。见 docs/evidence/rune-linux-2026-12-20/calendar。使用 npm 缓存，未计入正式安装分发。"
+          "本地 Linux 开发套件解包核对 41 项。公开 SDK 阅读计划示例在仓库外同一工程的 Linux Xvfb 和 Chromium Web Preview 运行，调试包 bdbb3def24e1、引擎 JavaScript-C153.9.0。三处源码双向映射、选择跨年、闰日与四张图表像素复核通过。见 docs/evidence/rune-linux-2026-12-20/calendar。使用 npm 缓存，未计入正式安装分发。",
+          "8a5c5514 · 原计划新增独立启动文件使旧开发包预检失败，已撤回该文件依赖。新生成的 0.1.0 SDK 搭配旧版开发包通过 Chromium 输入、保存、重载及读回。"
         ],
         "limits": "发布到外部 npm 未授权",
         "next": "同一发布提交重建双宿主，复测无缓存首次安装、调试会话切换、签名安装授权和受控分发。",
