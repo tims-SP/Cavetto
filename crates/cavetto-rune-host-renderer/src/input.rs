@@ -50,11 +50,32 @@ impl InputState {
         self.slider_preview.clear();
         self.sync_fields(scene);
         if let Some(id) = self.focused {
-            if scene.node(id).is_none_or(|node| !focusable(node)) {
+            if scene
+                .node(id)
+                .is_none_or(|node| !focusable(node) && !self.keeps_busy_focus(scene, node))
+            {
                 self.focused = None;
             }
         }
         self.scene = scene.clone();
+    }
+
+    // A temporary loading state must not redirect the user's next Space
+    // press to Rune's fallback control. Keep the existing focus path only
+    // while this is the very same mounted button, never by public id.
+    fn keeps_busy_focus(&self, scene: &Scene, node: &SceneNode) -> bool {
+        flag(node, "busy")
+            && flag(node, "disabled")
+            && scene.same_button_binding(&self.scene, node.id)
+            && parse_focus_props(&node.attrs).focusable != Some(false)
+            && self.scene.node(node.id).is_some_and(|old| {
+                old.parent == node.parent && old.attrs.get("id") == node.attrs.get("id")
+            })
+            && node
+                .parent
+                .is_some_and(|parent| scene.input_path(parent, parent))
+            && !flag(node, "hidden")
+            && !node.attrs.get("display").is_some_and(|v| v == "none")
     }
 }
 
@@ -338,13 +359,15 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
 
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     let mut el = grid::navigation(view, node, accessible(node, el));
-    if flag(node, "disabled") {
-        let el = el.disabled(true);
-        return if node.attrs.contains_key("opacity") {
-            el
-        } else {
-            el.opacity(0.58)
-        };
+    let disabled = flag(node, "disabled");
+    if disabled {
+        if !node.attrs.contains_key("opacity") {
+            el = el.opacity(0.58);
+        }
+        if view.inputs.focused != Some(node.id) || !flag(node, "busy") {
+            return el.disabled(true);
+        }
+        el = el.aria_disabled(true);
     }
     // Only a terminal text run carries Rune's read-only selection state.
     // Explicit child elements keep their own hit targets, focus and bounds.
@@ -357,13 +380,13 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     if category(node) == NodeCategory::Button {
         el = context_action(view, node, el);
     }
-    if !focusable(node) {
+    if !disabled && !focusable(node) {
         return el.focusable(false);
     }
     let id = node.id;
     let generation = view.generation;
     let props = parse_focus_props(&node.attrs);
-    if props.auto_focus && in_modal(&view.scene, node) {
+    if !disabled && props.auto_focus && in_modal(&view.scene, node) {
         el = el.autofocus();
     }
     el = el
@@ -381,6 +404,9 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
             }
             view.emit(id, if focused { "focus" } else { "blur" }, |_| {});
         });
+    if disabled {
+        return el;
+    }
     if matches!(
         category(node),
         NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch

@@ -4,7 +4,7 @@
 
 ## 1. Core Focus & Keyboard Semantics
 
-- Button、Checkbox、Switch、Input 和 Textarea 默认可聚焦。普通容器按需显式声明 focusable。disabled 阻止聚焦、激活和编辑，readOnly 允许选区、复制和焦点。loading 按钮同时暴露 busy 和 disabled。
+- Button、Checkbox、Switch、Input 和 Textarea 默认可聚焦。普通容器按需显式声明 focusable。disabled 阻止聚焦、激活和编辑，readOnly 允许选区、复制和焦点。loading 按钮同时暴露 busy 和 disabled。只有已经聚焦的同一挂载按钮进入 loading 时，Rune 保留原焦点，同时将控件标为不可用。按空格、回车、菜单键或再次点击均不会重复触发。Tab 可移走焦点，焦点已转移、弹层接管、监听器重绑、组件移除或应用代次变化时不自动返回。
 - Tab 正向、Shift+Tab 逆向遍历当前作用域。负 tabIndex 排除顺序访问，保留显式定位。默认以界面顺序为准。避免正 tabIndex 打乱阅读次序。键盘焦点可见，选中项、悬停项和焦点可以不同。
 - 模态层打开时记住触发点。初始焦点优先放在唯一的、已启用且设置 autoFocus 的后代，通常选择取消或首个可编辑控件。未指定时由宿主选取可聚焦项。普通页面上的 autoFocus 不应抢焦点。
 - Tab 在最上层模态范围内循环。背景不能收到激活事件。Esc 和外部点击分别按 dismissOnEscape 和 dismissOnOutside 发出 dismiss，由应用更新 open。禁止两种退出方式时，必须提供可达的关闭控件。
