@@ -438,7 +438,7 @@
       ],
       "restrictions": [
         "仅宿主固定程序别名及参数，需要 process.exec.fixed。每代并发至多 4 个，最长 5 秒，stdout 与 stderr 每路 256 KiB，完成后交付。禁止 shell、动态参数、继承操作系统环境与 stdin",
-        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。尚无进程间通信。",
+        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。普通入口没有 IPC，cluster.fork 的专用通道例外。",
         "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
         "应用重入默认复制调用者的虚拟环境，也可显式替换。工作线程只能同步重入，主线程和工作线程共用进程配额。"
       ],
@@ -483,20 +483,32 @@
       "target_phase": "R13",
       "reference_export_count": 13,
       "platform_limits": [
-        "原生端主进程配置与事件"
+        "主进程配置与事件可用于原生端。仅 Linux 显式配置的打包入口可创建工作进程。"
       ],
       "restrictions": [
-        "尚未支持 fork、子进程 IPC 或多进程共享监听器。"
+        "仅允许固定入口、完整参数和独立进程组。沿用 4 个进程槽与 5 秒上限。JSON 数据包上限 64 KiB，管道由 IPC 复用。",
+        "监听需独立授权。单个回环监听器可用于父子互连，尚不支持通用句柄传递和多个工作进程共享端口调度。"
       ],
       "source_refs": [
-        "tools/node-compat/cluster.ts"
+        "tools/node-compat/cluster.ts",
+        "tools/node-compat/cluster-channel.ts",
+        "tools/node-compat/cluster-pipe.ts",
+        "tools/node-compat/child-process.ts",
+        "tools/node-compat/net.cjs",
+        "tools/node-compat/http-server.cjs",
+        "tools/node-compat/bridge.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io/ipc.rs",
+        "crates/cavetto-spidermonkey/src/node_io/process.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/cluster-fork-interop.mts"
       ],
       "tested_surfaces": [
-        "setupPrimary 与 setupMaster、累计配置、异步 setup 事件、Worker 构造和无工作进程时断开连接"
+        "setupPrimary 与 setupMaster、累计配置、异步 setup 事件、Worker 构造和无工作进程时断开连接",
+        "Linux cluster.fork 的隔离进程、双向消息、额外管道、环境、回环监听、断开与退出次序、信号与权限拒绝"
       ],
       "note": ""
     },

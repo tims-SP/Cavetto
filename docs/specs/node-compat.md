@@ -116,10 +116,12 @@ npm run test:node:engine
 - **客户端上传**。无显式 Content-Length 的非空请求体使用分块传输。套接字保留写入视图并按最多 1 MiB 一片的方式交给 Rust。首个响应提前结束时，仍有积压写入的连接不会被复用。固定长度的客户端请求仍有限额，服务端的接收限额不变。
 - **进程身份**。Linux 仅允许独占一个进程的宿主显式选择 `NodeEntry::IsolatedCredentials`。此时 `setuid`、`seteuid`、`setgid`、`setegid`、`setgroups` 和 `initgroups` 经 Rust nix 改变整个进程的身份，包括 I/O 线程。不能与其他应用共享进程，也不继承子进程启动授权。普通宿主对有效的修改请求返回 `EACCES`，Worker 不提供这些修改入口。测试程序只在外层设置 `BENCH_CREDENTIALS=1` 时选择独占模式，使用独立进程对照本机身份、名称查询、非法参数和权限错误。Node 24.24.0 在 Linux 对 `initgroups(-0, 0)` 触发内部断言，宿主把负零按零处理，不复现进程崩溃。
 - **进程替换**。Linux 独占应用宿主显式选择 `NodeEntry::IsolatedExec`，由宿主提供替换回调。仅允许通过 `process.exec.fixed` 授权的 `/cavetto` 和完整参数。示例宿主通过 `BENCH_EXEC_ARGV` 指定入口与参数，使用 Rust 的 `CommandExt::exec` 替换原进程，保持 PID 和应用目录。应用环境和参数通过匿名文件传递，宿主环境不会从应用导入。替换后的实例没有再次替换进程的权限。原先仅有一个有效的本地监听时，宿主可重新授权这个端口，端口来源为原生监听记录。未授权的路径在查找文件前返回 `ERR_ACCESS_DENIED`，任意原生程序及目标不存在时的 ENOENT 终止行为仍未覆盖。见[进程替换对照](../../tools/node-compat/process-execve-interop.mts)。
-- **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。暂不支持共享文件偏移、任意脚本路径、IPC 通道或 `cluster.fork`。
+- **Linux 集群**。仅专用宿主可显式设置 `NodeEntry::ClusterParent`，示例入口同时指定 `BENCH_CLUSTER=1` 与 `BENCH_NODE_ENTRY_ARGV`。每次 `cluster.fork` 沿用固定入口、参数校验、进程配额与撤权机制。工作进程使用独立目录和环境，不能继续派生进程。每条 Unix 顺序包通道传送至多 64 KiB 的 JSON 帧，接收队列每路至多 16 个待处理数据帧。额外管道复用该通道，不向应用开放宿主文件描述符。
+- **集群监听**。示例宿主另以 `BENCH_CLUSTER_LISTEN=1` 授权工作进程监听回环临时端口。允许回环自连接的两端可以通过通道传递真实监听器引用。连接端按内核地址核对，权限检查和进程有效期仍适用。当前仅覆盖单个监听器的父子互连，不支持通用句柄传递或多个工作进程共享端口调度。见[集群进程对照](../../tools/node-compat/cluster-fork-interop.mts)。
+- **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。普通应用重入不支持共享文件偏移、任意脚本路径或 IPC。
 - **工作线程启动应用子进程**。Linux 上的预打包 Worker 允许通过 spawnSync 和 execFileSync 启动宿主指定的应用入口，参数必须与授权一致。主线程和工作线程共用四个进程名额。每轮仅单独计算已启动子进程的原生等待时间，累计最多五秒，JavaScript 执行预算不变。工作线程仍不能启动外部程序或异步子进程。专用宿主需在启动应用前读取并移除临时目录下可选的 environment.json，将字符串键值对填入 NodeConfig.env。操作系统环境保持清空。
 
-- **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。`cluster` 支持主进程设置、事件和 Worker 包装，未接入 fork、子进程 IPC 或多进程端口调度。工作线程的逻辑名称通过启动数据传入。
+- **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。工作线程的逻辑名称通过启动数据传入。
 - **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。DOMException 的顶层结构化克隆保留消息、名称、代码及堆栈。不可克隆标记检查数据属性，未覆盖访问器动态返回的嵌套对象。标记不可转移的对象会拒绝转移，一般转移列表仍未实现。
 - **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。Web 端仅注册 33 个模块，排除原生文件、网络、定时器、Worker、子进程、SQLite 等能力。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
 
