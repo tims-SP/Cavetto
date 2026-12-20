@@ -5,6 +5,7 @@
 //! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
 pub mod contract;
 mod edit;
+mod motion;
 mod surface;
 mod text;
 pub mod ui_backend;
@@ -18,7 +19,7 @@ use contract::{
     NodeCategory,
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// A trimmed prefix makes even the surviving commands unsafe to replay.
@@ -338,7 +339,8 @@ struct SceneData {
     motion_policy: Option<cavetto_motion::ReduceMotionPolicy>,
     motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
-    motion_elements: BTreeSet<String>,
+    // Explicit numeric owner, or a public-name reference from a global command.
+    motion_elements: BTreeMap<String, Option<u64>>,
     diagnostics: Vec<HostDiagnostic>,
 }
 
@@ -382,6 +384,8 @@ impl Scene {
             }
             candidate.apply(mutation)?;
         }
+        let mut detached_names = BTreeMap::new();
+        let mut pruned = false;
         for id in removed_candidates {
             if candidate
                 .nodes
@@ -389,8 +393,12 @@ impl Scene {
                 .is_some_and(|n| n.parent.is_none() && Some(n.id) != candidate.root)
             {
                 needs_diag_recompute = true;
-                candidate.prune_detached_subtree(id);
+                candidate.prune_detached_subtree(id, &mut detached_names);
+                pruned = true;
             }
+        }
+        if pruned {
+            candidate.prune_motion(&detached_names);
         }
         candidate.revision += 1;
         if needs_diag_recompute {
@@ -441,7 +449,7 @@ impl SceneData {
         seq
     }
 
-    fn prune_detached_subtree(&mut self, root_id: u64) {
+    fn prune_detached_subtree(&mut self, root_id: u64, detached: &mut BTreeMap<String, u64>) {
         let mut stack = vec![root_id];
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.remove(&id) {
@@ -451,27 +459,10 @@ impl SceneData {
                         stack.push(child);
                     }
                 }
-                if !self.motion_tracks.is_empty() {
-                    let track_keys: Vec<String> = self
-                        .motion_tracks
-                        .iter()
-                        .filter(|(_, (nid, _))| *nid == Some(id))
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    for k in track_keys {
-                        self.motion_tracks.remove(&k);
-                    }
-                }
                 if !self.motion_elements.is_empty() {
-                    if let Some(pid) = extract_public_id(&node.attrs) {
-                        if self.motion_elements.remove(&pid) {
-                            self.push_motion_log(
-                                Some(id),
-                                MotionOp::EvictElement {
-                                    element_id: pid,
-                                    reason: "node detached from scene".into(),
-                                },
-                            );
+                    if let Some(name) = extract_public_id(&node.attrs) {
+                        if self.motion_elements.get(&name) == Some(&None) {
+                            detached.insert(name, id);
                         }
                     }
                 }
@@ -674,49 +665,7 @@ impl SceneData {
                     node.listeners.remove(event);
                 }
             }
-            Mutation::Motion { id, command } => {
-                if surface::addresses_surface(command) {
-                    return Err("the @surface/ prefix is reserved for host motion".into());
-                }
-                if let Some(nid) = id {
-                    if matches!(
-                        command,
-                        MotionOp::RegisterIdentity { .. } | MotionOp::SubmitTrack { .. }
-                    ) && !self.nodes.contains_key(nid)
-                    {
-                        return Err(format!("motion target missing {nid}"));
-                    }
-                }
-                match command {
-                    MotionOp::UpdateEnvironment { reduce_motion: Some(policy) } => {
-                        self.motion_policy = Some(*policy);
-                    }
-                    MotionOp::RegisterIdentity { identity, .. } => {
-                        self.motion_elements.insert(identity.element_id.clone());
-                    }
-                    MotionOp::SubmitTrack { track } => {
-                        self.motion_elements.insert(track.identity.element_id.clone());
-                        self.motion_tracks
-                            .insert(track.track_id.clone(), (*id, track.clone()));
-                    }
-                    MotionOp::SharedTransition {
-                        source_element_id,
-                        target_element_id,
-                        ..
-                    } => {
-                        self.motion_elements.insert(source_element_id.clone());
-                        self.motion_elements.insert(target_element_id.clone());
-                    }
-                    MotionOp::ControlTrack {
-                        track_id,
-                        action: cavetto_motion::TrackControlOp::Cancel,
-                    } => {
-                        self.motion_tracks.remove(track_id);
-                    }
-                    _ => {}
-                }
-                self.push_motion_log(*id, command.clone());
-            }
+            Mutation::Motion { id, command } => self.apply_motion(*id, command)?,
         }
         self.operations += 1;
         Ok(())
