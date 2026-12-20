@@ -1416,16 +1416,20 @@
       "source_refs": [
         "tools/node-compat/test-runner.ts",
         "tools/node-compat/test-mock.ts",
-        "tools/node-compat/test-assertions.ts"
+        "tools/node-compat/test-assertions.ts",
+        "tools/node-compat/assert-location.mts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/test-runner-interop.mts"
+        "tools/node-compat/test-runner-interop.mts",
+        "tools/node-compat/assert-location-test.mts",
+        "tools/node-compat/assert-ok-interop.mts"
       ],
       "tested_surfaces": [
         "异步 test 与嵌套子测试",
+        "t.assert.ok 的源表达式、显式消息、generatedMessage 与缺失源码回退",
         "自定义断言、计划计数、异步等待、预期失败和选项优先级",
         "调用历史、属性读写、按次数恢复、子测试作用域清理和断言匹配器",
         "快照字面量比对和文件快照序列化",

@@ -49,6 +49,9 @@ node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
+node tools/node-compat/assert-location-test.mts
+node tools/node-compat/assert-ok-interop.mts "$exe" > assert-ok.json
+node tools/node-compat/official-extra.mts node-official "$exe" runner-assert > runner-assert.jsonl
 node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
 node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
 node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > http-proxy-interop.json

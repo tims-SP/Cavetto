@@ -192,7 +192,8 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 原生 `node:http` 提供与全局对象相同的 `MessageEvent` 和 `CloseEvent` 构造器。消息端口和广播的回调接收带目标的消息事件。原生 `WebSocket` 使用 Rust 的 tokio-tungstenite 在已授权的 TCP 或 rustls 流上握手。每条消息和待发字节各限 8 MiB，最多排队 4096 项。[回环对照](../../tools/node-compat/websocket-interop.mts) 检查子协议、文本、Blob、跨块二进制及两端发起的关闭。未协商压缩扩展，尚未对照 wss 或自定义 dispatcher。
 - 原生 HTTP 客户端按应用复用响应解析器，`setMaxIdleHTTPParsers` 调整空闲数量上限。`setGlobalProxyFromEnv` 可替换和恢复 HTTP、HTTPS 默认 Agent。代理与目标均须通过相同范围的 TCP 授权。转发请求和 CONNECT 使用已核验的数字地址，保留原 Host 与 TLS 主机名。[代理对照](../../tools/node-compat/http-proxy-interop.mts) 覆盖 HTTP 代理认证、绕过、HTTPS 隧道和还原，未覆盖代理本身使用 TLS 的情况。
 - `node:test` 支持进程内套件、子测试、断言注册、计划计数、条件等待、预期失败和作用域内模拟。快照通过应用文件权限读取，仅按 Node 生成的字面量格式或普通文件内容进行比对，不执行快照源码。可用 `snapshot.setResolveSnapshotPath` 指定路径。文件发现、多进程、模拟时钟、模块替换和命令行更新快照尚未接入。
-- 另行诊断的 `test-runner-mocking.js` 和 `test-runner-assert.js` 分别因私有字段访问异常文案与断言堆栈缺少源表达式而失败。两者均未计入通过数。`test-runner-aftereach-runtime-skip.js` 在 SpiderMonkey 通过，参考端显式跳过两个子测试，也未计入双端通过数。
+- `test-runner-assert.js` 原先因缺少源表达式而失败，修复后单独运行双端通过，不计入 510 项。[断言对照](../../tools/node-compat/assert-ok-interop.mts) 检查 `t.assert.ok` 的显式消息和 `generatedMessage`。省略消息时，原生宿主按调用位置从应用文件系统读取不超过 512 KiB 的源文件，在 64 KiB 内定位点号调用链。源码不可读或定位失败时保留原错误。复杂表达式及跨行接收者尚未完整支持。
+- 单独诊断的 `test-runner-mocking.js` 仍因私有字段访问异常文案而失败。`test-runner-aftereach-runtime-skip.js` 在 SpiderMonkey 通过，参考端显式跳过两个子测试，也未计入双端通过数。
 - `node:test/reporters` 的五个公开名称均可加载。双端冒烟用合成事件检查 JUnit 嵌套和转义、Spec 缩进与诊断、LCOV 多文件覆盖率输出。未接入 Node CLI 加载报告器和重定向输出的流程，因此未将上游 CLI 测试计为通过。TAP 仍为简化实现，Spec 覆盖率表、颜色和错误堆栈尚未对齐。
 - 原生 `node:perf_hooks` 支持手动记录资源计时，含网络阶段、响应体属性、缓冲区溢出事件与观察者。事件循环利用率按当前应用进入宿主事件循环后等待下一次输入的时长计算，应用内同步操作计为活跃时间。未接入 fetch 自动采集。常量表用于读取参考数值，不采集 V8 垃圾回收事件。
 - 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。直方图共享仅覆盖同一应用内的顶层结构化克隆，尚未覆盖嵌套对象和跨 Worker 传递。
