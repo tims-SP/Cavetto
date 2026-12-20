@@ -3,10 +3,100 @@ const here=__dirname;
 const codecBudgets=require('./codec-budget-plugin.cjs');
 const registry=require('./builtin-registry.json');
 const pure=registry.pure;
+/** @type {import('esbuild').BuildOptions} */
 const base={absWorkingDir:here,bundle:true,format:'iife',target:'es2022',platform:'browser',logLevel:'warning'};
-const makeBoot=web=>({name:'shared-pure-modules',setup(b){if(web){b.onResolve({filter:/^\.\/bridge\.cjs$/},a=>path.basename(a.importer)==='crypto.cjs'?{path:path.join(here,'web-crypto-bridge.cjs')}:undefined);b.onResolve({filter:/^(node:)?(?:crypto|async_hooks)$/},a=>({path:path.join(here,a.path.replace(/^node:/,'')==='crypto'?'crypto.cjs':'async-hooks.cjs')}));}b.onResolve({filter:/^(?:node:)?(?:buffer|events|stream(?:\/promises)?|string_decoder|path|util|assert|abort-controller|process|url)\/?$/},a=>{const n=a.path.replace(/^node:/,'').replace(/\/$/,'');return {path:n==='process'?path.join(here,web?'pure-process.cjs':'process.cjs'):path.join(here,'node_modules',pure[n])}})}});
-const names=new Set(registry.registered);
-const app={name:'one-node-module-instance',setup(b){b.onResolve({filter:/^(node:)?[a-z_][a-z_0-9]*(\/[a-z_]+)?\/?$/},a=>{const n=a.path.replace(/^node:/,'').replace(/\/$/,'');if(names.has(n))return {path:n,namespace:'core'};if(a.path.startsWith('node:'))return {errors:[{text:'Unsupported builtin '+a.path}]}});
- b.onLoad({filter:/.*/,namespace:'core'},a=>({contents:'module.exports = globalThis.__cavettoNodeModules['+JSON.stringify(a.path)+'];',loader:'js'}))}};
-module.exports={base,app};
-if(require.main===module)(async()=>{fs.mkdirSync(path.join(here,'dist'),{recursive:true});await esbuild.build({...base,entryPoints:['bootstrap.cjs'],outfile:'dist/bootstrap.js',plugins:[codecBudgets,makeBoot(false)],minify:true});await esbuild.build({...base,entryPoints:['driver.cjs','pool.cjs','p0-smoke.cjs','fs-handles-smoke.cjs','api-inventory.cjs','r5-express.cjs','r5-koa.cjs','r5-fastify.cjs','r5-ws.cjs','r6-crypto.cjs','r6-context.cjs','r6-api-inventory.cjs','r7-asym.cjs','r81-cipher.cjs','r82-rsa.cjs','r83-ecdh.cjs','r84-scrypt-hkdf.cjs','r85-encrypted-keys.cjs'],outdir:'dist',plugins:[app],minify:false});await esbuild.build({...base,entryPoints:['web.cjs'],outfile:'dist/web.js',plugins:[codecBudgets,makeBoot(true)],minify:true});console.log('bundled',fs.statSync(path.join(here,'dist/bootstrap.js')).size,fs.statSync(path.join(here,'dist/driver.js')).size)})().catch(e=>{console.error(e);process.exitCode=1});
+function makeBoot(web) {
+  return {
+    name: "shared-pure-modules",
+    setup(build) {
+      if (web) {
+        build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
+          if (path.basename(args.importer) === "crypto.cjs") {
+            return {path: path.join(here, "web-crypto-bridge.cjs")};
+          }
+        });
+      } else {
+        build.onResolve({filter: /^(http|https|zlib)$/}, args => {
+          if (!args.importer.endsWith("/node-fetch/lib/index.js")) return;
+          return {path:path.join(here,args.path==="zlib"?"zlib-native.cjs":args.path+".cjs")};
+        });
+        build.onResolve({filter: /^node:http$/}, () => ({path: path.join(here, "http.cjs")}));
+      }
+      build.onResolve({filter: /^(?:node:)?[a-z_-]+(?:\/promises)?\/?$/}, args => {
+        const id = args.path.replace(/^node:/, "").replace(/\/$/, "");
+        if (id === "events") return {path: path.join(here, "event-emitter.cjs")};
+        if (id === "process") return {path: path.join(here, web ? "pure-process.cjs" : "process.cjs")};
+        if (Object.hasOwn(pure, id)) return {path: path.join(here, "node_modules", pure[id])};
+      });
+    },
+  };
+}
+const nativeOnly = new Set(["fs", "fs/promises", "constants", "net", "tls", "http", "https", "http2",
+  "dns", "dns/promises", "timers", "timers/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster"]);
+const names = new Set(registry.registered);
+const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
+// Share a single table per application realm. Prefix-only modules such as
+// node:sqlite must never shadow an npm package of the same bare name.
+function resolver(available) { return {
+  name: "one-node-module-instance",
+  setup(build) {
+    build.onResolve({filter: /^(node:|[a-z_])/}, args => {
+      const id = args.path;
+      const key = names.has(id) ? id : id.replace(/^node:/, "");
+      if (available.has(key) && !id.startsWith("node:node:")) {
+        return {path: key, namespace: "core"};
+      }
+      if (id.startsWith("node:") || names.has(key)) return {errors: [{text: "Unsupported builtin " + id}]};
+    });
+    build.onLoad({filter: /.*/, namespace: "core"}, args => ({
+      contents: "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];",
+      loader: "js",
+    }));
+  },
+}; }
+const app = resolver(names);
+const webApp = resolver(webNames);
+
+async function buildBootstrap(web = false) {
+  fs.mkdirSync(path.join(here, "dist"), {recursive: true});
+  await esbuild.build({...base, entryPoints: ["bootstrap.cjs"], outfile: web ? "dist/bootstrap-web.js" : "dist/bootstrap.js",
+    define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
+    plugins: [codecBudgets, makeBoot(web)], minify: true});
+}
+// Worker inputs are compiled separately and covered by the parent bundle digest.
+// They run in isolated SpiderMonkey realms without ambient host callbacks.
+/** @param {string} entry
+ * @param {{plugins?: import('esbuild').Plugin[], define?: Record<string,string>, after?: string}} options
+ */
+async function workerSource(entry, {plugins = [], define = {}, after = ""} = {}) {
+  const workerPort = {name: "worker-port", setup(build) {
+    build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
+    build.onResolve({filter: /^(node:)?worker_threads$/}, () => ({path: path.join(here, "child-port.ts")}));
+  }};
+  const start = `
+    globalThis.process=require('./pure-process.cjs');
+    globalThis.Buffer=require('buffer').Buffer;
+    globalThis.crypto=require('crypto').webcrypto;
+    require('worker_threads');
+    require(${JSON.stringify(path.resolve(entry))});
+    ${after}
+  `;
+  const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
+    define:{__CAVETTO_WEB__:"false",...define},
+    plugins: [workerPort,...plugins,makeBoot(true)], minify: true, write: false,
+    banner: {js: "globalThis.__cavettoThreadStart = input => { globalThis.__cavettoThreadInput = input;"},
+    footer: {js: "};"}});
+  return result.outputFiles[0].text;
+}
+module.exports = {base, app, webApp, buildBootstrap, workerSource};
+if (require.main === module) (async () => {
+  await buildBootstrap(process.argv.includes("--web"));
+  if (process.argv.includes("--bootstrap-only")) return;
+  await esbuild.build({...base, entryPoints: ['driver.cjs','pool.cjs','p0-smoke.cjs','fs-handles-smoke.cjs','api-inventory.cjs','r5-express.cjs','r5-koa.cjs','r5-fastify.cjs','r5-ws.cjs','r6-crypto.cjs','r6-context.cjs','r6-api-inventory.cjs','r7-asym.cjs','r81-cipher.cjs','r82-rsa.cjs','r83-ecdh.cjs','r84-scrypt-hkdf.cjs','r85-encrypted-keys.cjs', "portable-smoke.ts"],
+    outdir: "dist", plugins: [app], minify: false});
+  await buildBootstrap(true);
+  await esbuild.build({...base, entryPoints: ["web.cjs"], outfile: "dist/web.js",
+    plugins: [webApp], minify: true});
+  console.log("bundled", fs.statSync(path.join(here, "dist/bootstrap.js")).size,
+    fs.statSync(path.join(here, "dist/driver.js")).size);
+})().catch(error => {console.error(error); process.exitCode = 1;});

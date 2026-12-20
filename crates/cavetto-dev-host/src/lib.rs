@@ -107,6 +107,8 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
 }
 
 pub enum JsCmd {
+    #[cfg(feature = "node-compat")]
+    NodeReady(cavetto_spidermonkey::Target),
     DispatchEvents {
         generation: u64,
         events: Vec<HostEvent>,

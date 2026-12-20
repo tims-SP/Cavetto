@@ -1,7 +1,7 @@
-//! Scoped native HTTP/1 listener. Hyper owns parsing, framing and persistence;
+//! Scoped native HTTP/1 and HTTP/2 listener. Hyper owns parsing, framing and persistence;
 //! the JS adapter owns Node request/response semantics. No JSAPI on reactor
 //! threads. Native listener and response resources are bounded and cancellable.
-use super::node_io::{Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
+use super::node_io::{Acceptor, Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
 use bytes::Bytes;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use cavetto_evidence_store::ExecutionContext;
@@ -24,12 +24,15 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
     runtime::Handle,
     sync::{mpsc, oneshot, watch},
 };
 use tokio_rustls::TlsAcceptor;
 
+#[cfg(target_os = "linux")]
+mod unix;
+pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
 const REQUEST_LIMIT: usize = 1024 * 1024;
@@ -79,6 +82,7 @@ impl Events {
     }
 }
 struct ListenerGrant {
+    stop_accepting: watch::Sender<bool>,
     permissions: Arc<DynamicPermissionEngine>,
     handle: String,
     generation: String,
@@ -96,6 +100,12 @@ impl Drop for ListenerGrant {
             .release_generation_handle(&self.handle, &self.generation);
     }
 }
+// Fields drop in declaration order, including when Tokio cancels the task.
+// A zero listener count or a close event must imply the OS socket is closed.
+struct BoundListener {
+    socket: Arc<tokio::net::TcpListener>,
+    _guard: ListenerGuard,
+}
 struct ListenerGuard {
     metrics: Arc<Metrics>,
     events: Events,
@@ -104,10 +114,14 @@ struct ListenerGuard {
 }
 impl Drop for ListenerGuard {
     fn drop(&mut self) {
-        self.grant.cancel.send_replace(true);
-        self.grant
-            .permissions
-            .release_generation_handle(&self.grant.handle, &self.grant.generation);
+        // Normal server.close stops accepting while existing requests finish.
+        // A permission revocation must still interrupt all of those requests.
+        if !*self.grant.stop_accepting.borrow() {
+            self.grant.cancel.send_replace(true);
+            self.grant.permissions.release_generation_handle(
+                &self.grant.handle, &self.grant.generation,
+            );
+        }
         self.metrics.active_listeners.fetch_sub(1, Ordering::AcqRel);
         let _ = self.events.send(Event::ListenerClosed(self.listener));
     }
@@ -172,7 +186,9 @@ struct ReplyHead {
 struct RequestSlot {
     grant: Arc<ListenerGrant>,
     head: Option<oneshot::Sender<ReplyHead>>,
+    pending_head: Option<ReplyHead>,
     output: Option<mpsc::Sender<Chunk>>,
+    read_credit: Option<mpsc::Sender<()>>,
     body: SharedInput,
     abort: watch::Sender<bool>,
     upgrade: Option<hyper::upgrade::OnUpgrade>,
@@ -192,7 +208,10 @@ pub struct UpgradeTicket {
     pub lease: Arc<SocketLease>,
 }
 enum Event {
+    Connection(u64, u64, Value),
+    ConnectionClosed(u64, u64),
     Request(u64, Value, RequestSlot),
+    Data(u64, usize),
     Write(u64, u64),
     Done(u64, bool),
     ListenerClosed(u64),
@@ -288,11 +307,43 @@ fn reject(status: StatusCode) -> Response<ReplyBody> {
 fn latin1(v: &[u8]) -> String {
     v.iter().map(|x| char::from(*x)).collect()
 }
+// One frame per readable-stream demand. Do not drain an unbounded body into JS.
+async fn read_upload(
+    mut body: Incoming,
+    mut requests: mpsc::Receiver<()>,
+    id: u64,
+    events: Events,
+    output: SharedInput,
+) -> Result<(), ()> {
+    let mut received = 0usize;
+    while requests.recv().await.is_some() {
+        let data = loop {
+            let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+                return events.send(Event::Data(id, 0)).map_err(|_| ());
+            };
+            if let Ok(data) = frame.map_err(|_| ())?.into_data() {
+                if !data.is_empty() { break data; }
+            }
+        };
+        let n = data.len();
+        received = received.checked_add(n).ok_or(())?;
+        if received > 8 * 1024 * 1024 || !reserve(&events.metrics, n) {
+            return Err(());
+        }
+        events.metrics.read.fetch_add(n as u64, Ordering::Relaxed);
+        let input = BodyInput { bytes: data.to_vec(), metrics: events.metrics.clone() };
+        *output.lock().unwrap_or_else(|e| e.into_inner()) = Some(input);
+        events.send(Event::Data(id, n)).map_err(|_| ())?;
+    }
+    Ok(())
+}
+
 async fn service(
     mut req: Request<Incoming>,
+    connection: u64,
     server: u64,
-    local: SocketAddr,
-    peer: SocketAddr,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
     encrypted: bool,
     grant: Arc<ListenerGrant>,
     events: Events,
@@ -304,8 +355,8 @@ async fn service(
     }
     // This is an origin HTTP server, not CONNECT/forward proxy.
     if req.method() == hyper::Method::CONNECT
-        || req.uri().scheme().is_some()
-        || req.uri().authority().is_some()
+        || (req.version() != hyper::Version::HTTP_2
+            && (req.uri().scheme().is_some() || req.uri().authority().is_some()))
     {
         return reject(StatusCode::BAD_REQUEST);
     }
@@ -323,7 +374,7 @@ async fn service(
                     v.split(',')
                         .any(|x| x.trim().eq_ignore_ascii_case("upgrade"))
                 });
-        if !websocket
+        if local.is_none() || !websocket
             || req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
             || req
                 .headers()
@@ -347,12 +398,14 @@ async fn service(
     if lengths > 1 || lengths > 0 && req.headers().contains_key(hyper::header::TRANSFER_ENCODING) {
         return reject(StatusCode::BAD_REQUEST);
     }
+    let streaming = req.headers().contains_key(hyper::header::TRANSFER_ENCODING);
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
         bytes: Vec::new(),
         metrics: metrics.clone(),
     };
     let mut cancel = grant.cancel.subscribe();
+    if !streaming {
     let result = tokio::select! {biased; _=cancelled(&mut cancel)=>Err(StatusCode::FORBIDDEN),r=tokio::time::timeout(IO_TIMEOUT,async{
         loop{
             let frame=std::future::poll_fn(|cx|Pin::new(&mut body).poll_frame(cx)).await;
@@ -370,13 +423,14 @@ async fn service(
     if let Err(status) = result {
         return reject(status);
     }
+    }
     if !grant.valid() {
         return reject(StatusCode::FORBIDDEN);
     }
     let rid = id();
     metrics.active_http_requests.fetch_add(1, Ordering::AcqRel);
     let input_len = input.bytes.len();
-    let input = Arc::new(Mutex::new(Some(input)));
+    let input = Arc::new(Mutex::new((!streaming).then_some(input)));
     let mut guard = RequestGuard {
         id: rid,
         metrics: metrics.clone(),
@@ -392,10 +446,33 @@ async fn service(
         .iter()
         .flat_map(|(k, v)| [k.as_str().to_string(), latin1(v.as_bytes())])
         .collect();
-    let meta = json!({"server":server,"method":parts.method.as_str(),"url":parts.uri.to_string(),"version":if parts.version==hyper::Version::HTTP_10{"1.0"}else{"1.1"},"rawHeaders":raw,"body":input_len,"remoteAddress":peer.ip().to_string(),"remotePort":peer.port(),"localAddress":local.ip().to_string(),"localPort":local.port(),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let meta = json!({"server":server,"connection":connection,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let read_credit = if streaming {
+        let (credit, requests) = mpsc::channel(1);
+        let output = input.clone();
+        let events = events.clone();
+        let stop = abort.clone();
+        let mut cancel = grant.cancel.subscribe();
+        let mut aborted = abort.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancelled(&mut cancel) => {},
+                _ = cancelled(&mut aborted) => {},
+                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, rid, events, output)) => {
+                    if !matches!(result, Ok(Ok(()))) { stop.send_replace(true); }
+                }
+            }
+        });
+        Some(credit)
+    } else {
+        None
+    };
     let slot = RequestSlot {
+        read_credit,
         grant: grant.clone(),
         head: Some(head_tx),
+        pending_head: None,
         output: Some(tx),
         body: input,
         abort: abort.clone(),
@@ -432,20 +509,79 @@ async fn service(
     *response.headers_mut() = head.headers;
     response
 }
+// Hyper owns parsing. Retain access to the transport on a header deadline
+// so the server can send a 408 after Hyper relinquishes the connection.
+// The lock is never held across await or shared between concurrent writers.
+struct HttpTransport<I>(Arc<Mutex<I>>);
+impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.0.lock().unwrap()).poll_read(cx, dst)
+    }
+}
+impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut *self.0.lock().unwrap()).poll_write(cx, src)
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.0.lock().unwrap()).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.0.lock().unwrap()).poll_shutdown(cx)
+    }
+}
+
+struct ConnectionGuard(Events, u64, u64);
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(Event::ConnectionClosed(self.1, self.2));
+    }
+}
+
 async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
+    h2: bool,
     server: u64,
-    local: SocketAddr,
-    peer: SocketAddr,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
     encrypted: bool,
+    server_name: Option<String>,
     grant: Arc<ListenerGrant>,
     events: Events,
     metrics: Arc<Metrics>,
     lease: Arc<SocketLease>,
+    header_deadline: Duration,
 ) {
+    let connection = id();
+    let _connection = if !h2 {
+        let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
+            "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
+        if events.send(Event::Connection(server, connection, meta)).is_err() { return; }
+        Some(ConnectionGuard(events.clone(), server, connection))
+    } else { None };
     let mut cancel = grant.cancel.subscribe();
+    let mut stop = grant.stop_accepting.subscribe();
+    // An ordinary close drains in-flight replies. Revocation always wins.
+    macro_rules! drive_connection {
+        ($conn:ident) => {{
+            tokio::pin!($conn);
+            tokio::select! {
+                biased;
+                _ = cancelled(&mut cancel) => false,
+                _ = cancelled(&mut stop) => {
+                    $conn.as_mut().graceful_shutdown();
+                    tokio::select! {
+                        biased;
+                        _ = cancelled(&mut cancel) => {},
+                        _ = tokio::time::timeout(IO_TIMEOUT, &mut $conn) => {},
+                    }
+                    false
+                },
+                result = &mut $conn => result.is_err_and(|e| e.is_timeout()),
+            }
+        }};
+    }
     let weak = Arc::downgrade(&lease);
-    let svc = service_fn(|req| {
+    let svc = service_fn(move |req| {
         let grant = grant.clone();
         let events = events.clone();
         let metrics = metrics.clone();
@@ -453,25 +589,53 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         async move {
             Ok::<_, Infallible>(
                 service(
-                    req, server, local, peer, encrypted, grant, events, metrics, lease,
+                    req, connection, server, local, peer, encrypted, grant, events, metrics, lease,
                 )
                 .await,
             )
         }
     });
+    if h2 {
+        let mut builder =
+            hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
+        builder
+            .max_concurrent_streams(32)
+            .max_header_list_size(32768);
+        let conn = builder.serve_connection(TokioIo::new(stream), svc);
+        drive_connection!(conn);
+        return;
+    }
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
-        .header_read_timeout(IO_TIMEOUT)
+        .header_read_timeout(header_deadline)
         .keep_alive(true)
         .max_buf_size(16384)
         .half_close(false);
-    let conn = builder
-        .serve_connection(TokioIo::new(stream), svc)
-        .with_upgrades();
-    tokio::select! {biased;_=cancelled(&mut cancel)=>{},_=conn=>{}}
+    let io = Arc::new(Mutex::new(stream));
+    let timed_out = {
+        let conn = builder
+            .serve_connection(TokioIo::new(HttpTransport(io.clone())), svc)
+            .with_upgrades();
+        drive_connection!(conn)
+    };
+    if timed_out {
+        let mut stream = HttpTransport(io);
+        let reply = async {
+            stream.write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n").await?;
+            stream.shutdown().await
+        };
+        tokio::select! {
+            biased;
+            _ = cancelled(&mut cancel) => {},
+            _ = tokio::time::timeout(IO_TIMEOUT, reply) => {},
+        }
+    }
 }
 struct Listener {
+    #[cfg(target_os = "linux")]
+    unix: Option<Weak<std::fs::File>>,
+    tcp: Option<(SocketAddr, Weak<tokio::net::TcpListener>)>,
     grant: Arc<ListenerGrant>,
 }
 pub struct NodeServer {
@@ -483,6 +647,8 @@ pub struct NodeServer {
     events: Events,
     rx: mpsc::Receiver<Event>,
     metrics: Arc<Metrics>,
+    dual_stack: bool,
+    listener_limit: usize,
     listeners: HashMap<u64, Listener>,
     requests: HashMap<u64, RequestSlot>,
 }
@@ -492,6 +658,8 @@ impl NodeServer {
         permissions: Arc<DynamicPermissionEngine>,
         ctx: ExecutionContext,
         endpoint: Option<SocketAddr>,
+        self_dial: bool,
+        dual_stack: bool,
         identity: Option<(String, String)>,
         wake: Arc<Wake>,
         metrics: Arc<Metrics>,
@@ -512,37 +680,31 @@ impl NodeServer {
             },
             rx,
             metrics,
+            dual_stack,
+            listener_limit: if self_dial { 8 } else { 1 },
             listeners: HashMap::new(),
             requests: HashMap::new(),
         }
     }
-    pub fn listen(&mut self, host: &str, port: u16, tls: bool) -> Result<Value, String> {
-        if self.metrics.event_overflow.load(Ordering::Acquire) {
-            return Err("EIO: event queue failed".into());
-        }
-        let ip: std::net::IpAddr = host
-            .parse()
-            .map_err(|_| "EINVAL: numeric loopback listener required")?;
-        let requested = SocketAddr::new(ip, port);
-        if !ip.is_loopback()
-            || self.endpoint != Some(requested)
-            || !self
-                .permissions
-                .evaluate(
-                    &self.ctx,
-                    LISTEN_CAPABILITY,
-                    Some(&requested.to_string()),
-                    None,
-                    false,
-                )
-                .allowed
-        {
-            return Err("EACCES: listener endpoint not granted".into());
-        }
-        if self.listeners.len() >= 1 {
-            return Err("EMFILE: one listener per generation".into());
-        }
-        let tls = if tls {
+    pub(super) fn paired_ipv6(&self, addr: SocketAddr) -> bool {
+        self.dual_stack && addr.is_ipv6() && addr.ip().is_loopback()
+    }
+
+    // Pin the actual bound socket through the connect handshake so another
+    // process cannot replace it between checking ownership and dialing.
+    pub(super) fn own_listener(&self, addr: SocketAddr) -> Option<Arc<tokio::net::TcpListener>> {
+        self.listeners.values().find_map(|entry| {
+            let (local, socket) = entry.tcp.as_ref()?;
+            if *local == addr && !*entry.grant.stop_accepting.borrow() && entry.grant.valid() {
+                socket.upgrade()
+            } else {
+                None
+            }
+        })
+    }
+
+    fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
+        Ok(if tls {
             let (cert, key) = self
                 .identity
                 .as_ref()
@@ -557,7 +719,7 @@ impl NodeServer {
             // experiment showed P-384 causes a HelloRetryRequest for clients
             // offering only an initial X25519 share; reordering kx_groups
             // does not override rustls 0.23.49 NamedGroup::rank().
-            let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+            let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
                 super::node_crypto::tls_provider(),
             ))
             .with_safe_default_protocol_versions()
@@ -565,10 +727,71 @@ impl NodeServer {
             .with_no_client_auth()
             .with_single_cert(cert, key)
             .map_err(|_| "EINVAL: TLS identity")?;
+            if h2 {
+                cfg.alpn_protocols = vec![b"h2".to_vec()];
+            } else if !raw {
+                cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+            }
             Some(TlsAcceptor::from(Arc::new(cfg)))
         } else {
             None
+        })
+    }
+
+    pub fn listen(
+        &mut self,
+        host: &str,
+        port: u16,
+        tls: bool,
+        raw: Option<Acceptor>,
+        h2: bool,
+        timeouts: [u64; 2],
+    ) -> Result<Value, String> {
+        let header_deadline = timeouts.into_iter().filter(|v| *v != 0)
+            .map(Duration::from_millis).fold(IO_TIMEOUT, Duration::min);
+        if self.metrics.event_overflow.load(Ordering::Acquire) {
+            return Err("EIO: event queue failed".into());
+        }
+        let ip: std::net::IpAddr = host
+            .parse()
+            .map_err(|_| "EINVAL: numeric loopback listener required")?;
+        let requested = SocketAddr::new(ip, port);
+        if port != 0 && self.own_listener(requested).is_some() {
+            return Err("EADDRINUSE: listener in use".into());
+        }
+        // Keep the IPv4 listener alive through bind. An ephemeral grant never
+        // authorizes selecting a free, unrelated fixed port on the other family.
+        let _mirror = if self.paired_ipv6(requested) && port != 0 {
+            let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+            Some(self.own_listener(v4).ok_or("EACCES: no matching IPv4 listener")?)
+        } else {
+            None
         };
+        let scope = if self.paired_ipv6(requested) {
+            "[::1]:0".to_owned()
+        } else if self.endpoint == Some(requested) {
+            requested.to_string()
+        } else {
+            return Err("EACCES: listener endpoint not granted".into());
+        };
+        if !ip.is_loopback()
+            || !self
+                .permissions
+                .evaluate(
+                    &self.ctx,
+                    LISTEN_CAPABILITY,
+                    Some(&scope),
+                    None,
+                    false,
+                )
+                .allowed
+        {
+            return Err("EACCES: listener endpoint not granted".into());
+        }
+        if self.listeners.len() >= self.listener_limit {
+            return Err("EMFILE: listener budget".into());
+        }
+        let tls = self.accept_tls(tls, raw.is_some(), h2)?;
         let (cancel, _) = watch::channel(false);
         let signal = cancel.clone();
         let handle = self
@@ -576,18 +799,23 @@ impl NodeServer {
             .register_host_locked_handle(
                 LISTEN_CAPABILITY,
                 &self.ctx.generation_id,
-                &requested.to_string(),
-                "http.listener",
+                &scope,
+                if raw.is_some() {
+                    "tcp.listener"
+                } else {
+                    "http.listener"
+                },
                 Arc::new(move || {
                     signal.send_replace(true);
                 }),
             )
             .map_err(|error| error.to_string())?;
         let grant = Arc::new(ListenerGrant {
+            stop_accepting: watch::channel(false).0,
             permissions: self.permissions.clone(),
             handle,
             generation: self.ctx.generation_id.clone(),
-            scope: requested.to_string(),
+            scope,
             cancel,
         });
         // std::net::TcpListener uses a platform default backlog (128 on this
@@ -619,38 +847,80 @@ impl NodeServer {
             let _entered = self.runtime.enter();
             tokio::net::TcpListener::from_std(socket).map_err(|_| "EIO: listener registration")?
         };
+        let listener = Arc::new(listener);
         let sid = id();
         self.listeners.insert(
             sid,
             Listener {
+                #[cfg(target_os = "linux")]
+                unix: None,
+                tcp: Some((local, Arc::downgrade(&listener))),
                 grant: grant.clone(),
             },
         );
         let events = self.events.clone();
         let metrics = self.metrics.clone();
         metrics.active_listeners.fetch_add(1, Ordering::AcqRel);
+        let bound = BoundListener {
+            socket: listener,
+            _guard: ListenerGuard {
+                metrics: metrics.clone(),
+                events: events.clone(),
+                listener: sid,
+                grant: grant.clone(),
+            },
+        };
         self.runtime.spawn(async move{
-            let _guard=ListenerGuard{metrics:metrics.clone(),events:events.clone(),listener:sid,grant:grant.clone()};
+            let listener = bound;
+            let mut stop = grant.stop_accepting.subscribe();
             let mut cancel=grant.cancel.subscribe();let mut overflow=events.overflow.subscribe();
             loop{
-                let accepted=tokio::select!{biased;_=cancelled(&mut cancel)=>break,_=cancelled(&mut overflow)=>{grant.cancel.send_replace(true);break},r=listener.accept()=>r};
+                let accepted=tokio::select!{biased;_=cancelled(&mut stop)=>break,_=cancelled(&mut cancel)=>break,_=cancelled(&mut overflow)=>{grant.cancel.send_replace(true);break},r=listener.socket.accept()=>r};
                 let Ok((stream,peer))=accepted else{break};
                 if !grant.valid(){break}
                 metrics.accepted_sockets.fetch_add(1,Ordering::Relaxed);
                 let Ok(lease)=SocketLease::admit(&metrics) else{drop(stream);continue};
-                let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();
+                let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone();
                 tokio::spawn(async move{
                     if stream.set_nodelay(true).is_err(){return}
+                    let metadata = || json!({
+                        "server": sid, "remoteAddress":peer.ip().to_string(), "remotePort":peer.port(),
+                        "remoteFamily": if peer.is_ipv4(){"IPv4"}else{"IPv6"},
+                        "localAddress":local.ip().to_string(), "localPort": local.port(),
+                        "localFamily":if local.is_ipv4(){"IPv4"}else{"IPv6"},
+                    });
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
                         let handshake_started=std::time::Instant::now();
                         let stream=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),tls.accept(stream))=>match r{Ok(Ok(s))=>s,_=>return}};
+                        if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") { return; }
                         let handshake_ns=handshake_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
                         metrics.tls_handshake_ns.fetch_add(handshake_ns,Ordering::Relaxed);
                         metrics.tls_handshake_max_ns.fetch_max(handshake_ns,Ordering::Relaxed);
-                        serve(stream,sid,local,peer,true,grant,events,metrics,lease).await;
-                    }else{serve(stream,sid,local,peer,false,grant,events,metrics,lease).await}
+                        if let Some(acceptor) = raw {
+                            if grant.valid() {
+                                let mut info = metadata();
+                                let tls = stream.get_ref().1;
+                                info["servername"] = json!(tls.server_name());
+                                info["protocol"] = json!(match tls.protocol_version() {
+                                    Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
+                                    Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
+                                    _ => "unknown",
+                                });
+                                acceptor.serve(id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
+                            }
+                        } else {
+                            let name = stream.get_ref().1.server_name().map(str::to_owned);
+                            serve(stream,h2,sid,Some(local),Some(peer),true,name,grant,events,metrics,lease,header_deadline).await;
+                        }
+                    } else if let Some(acceptor) = raw {
+                        if grant.valid() {
+                            acceptor.serve(id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
+                        }
+                    } else {
+                        serve(stream,h2,sid,Some(local),Some(peer),false,None,grant,events,metrics,lease,header_deadline).await
+                    }
                 });
             }
         });
@@ -660,7 +930,7 @@ impl NodeServer {
     }
     pub fn close(&mut self, id: u64) -> bool {
         if let Some(listener) = self.listeners.get(&id) {
-            listener.grant.cancel.send_replace(true);
+            listener.grant.stop_accepting.send_replace(true);
             true
         } else {
             false
@@ -672,12 +942,16 @@ impl NodeServer {
         status: u16,
         headers: &Value,
         rejection: Option<&str>,
+        defer: bool,
     ) -> Result<Option<UpgradeTicket>, String> {
         let slot = self
             .requests
             .get_mut(&id)
             .filter(|r| r.valid())
             .ok_or("EACCES: response unavailable")?;
+        if slot.head.is_none() || slot.pending_head.is_some() {
+            return Err("EINVAL: headers already sent".into());
+        }
         let status = StatusCode::from_u16(status).map_err(|_| "EINVAL: HTTP status")?;
         if status.is_informational()
             && !(status == StatusCode::SWITCHING_PROTOCOLS && slot.upgrade.is_some())
@@ -784,16 +1058,23 @@ impl NodeServer {
         } else {
             None
         };
-        slot.head
-            .take()
-            .ok_or("EINVAL: headers already sent")?
-            .send(ReplyHead {
-                status,
-                headers: out,
-                rejection,
-            })
-            .map_err(|_| "ECONNRESET: response ended")?;
+        // Queue a validated header until flushHeaders, the first write, or end.
+        // Hyper can then transmit headers and the first payload in the same poll.
+        let flush = !defer || ticket.is_some() || rejection.is_some();
+        slot.pending_head = Some(ReplyHead { status, headers: out, rejection });
+        if flush {
+            self.flush_head(id)?;
+        }
         Ok(ticket)
+    }
+    pub fn flush_head(&mut self, id: u64) -> Result<(), String> {
+        let slot = self.requests.get_mut(&id).filter(|r| r.valid())
+            .ok_or("EACCES: response unavailable")?;
+        if let Some(head) = slot.pending_head.take() {
+            slot.head.take().ok_or("EINVAL: missing header sender")?
+                .send(head).map_err(|_| "ECONNRESET: response ended")?;
+        }
+        Ok(())
     }
     pub fn active(&self, id: u64) -> bool {
         self.requests.get(&id).is_some_and(RequestSlot::valid)
@@ -802,7 +1083,7 @@ impl NodeServer {
         let Some(slot) = self
             .requests
             .get(&id)
-            .filter(|r| r.valid() && r.head.is_none())
+            .filter(|r| r.valid() && (r.head.is_none() || r.pending_head.is_some()))
         else {
             return false;
         };
@@ -836,6 +1117,11 @@ impl NodeServer {
             false
         }
     }
+    pub fn read_upload(&self, id: u64) -> bool {
+        self.requests.get(&id).filter(|slot| slot.valid())
+            .and_then(|slot| slot.read_credit.as_ref())
+            .is_some_and(|tx| tx.try_send(()).is_ok())
+    }
     pub fn take_read(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
         self.requests
             .get_mut(&id)
@@ -852,6 +1138,12 @@ impl NodeServer {
         for _ in 0..EVENT_LIMIT {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
+                Event::Connection(server, id, info) => {
+                    if self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                        out.push(json!(["http_connection", server, [id, info]]));
+                    }
+                }
+                Event::ConnectionClosed(server, id) => out.push(json!(["http_disconnected", server, id])),
                 Event::Request(id, meta, slot) => {
                     if slot.valid() {
                         self.requests.insert(id, slot);
@@ -860,6 +1152,11 @@ impl NodeServer {
                             Value::from(id),
                             meta,
                         ]));
+                    }
+                }
+                Event::Data(id, n) => {
+                    if self.requests.get(&id).is_some_and(RequestSlot::valid) {
+                        out.push(json!(["http_data", id, n]));
                     }
                 }
                 Event::Write(id, cb) => {

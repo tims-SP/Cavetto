@@ -1,4 +1,7 @@
-// The Node API must not expose the internal Map snapshots or scheduler
-// operations. Host resources import async-context.cjs privately.
-const {AsyncLocalStorage,AsyncResource,createHook}=require('./async-context.cjs');
-module.exports={AsyncLocalStorage,AsyncResource,createHook};
+// Do not expose native scope snapshots or scheduler operations.
+const {
+  AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId,
+} = require("./async-context.cjs");
+module.exports = {
+  AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId,
+};

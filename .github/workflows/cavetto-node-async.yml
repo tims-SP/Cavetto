@@ -102,13 +102,15 @@ jobs:
       - name: Build pinned module bundles
         run: |
           npm ci --prefix tools/node-compat --no-audit --no-fund
-          node tools/node-compat/build.cjs
+          npm ci --no-audit --no-fund
+          npm run build:node
+          npx tsc -p tools/node-compat --noEmit
       - name: Native Core permissions and lifecycle (actual engine)
         run: |
           mkdir -p results/node-compat
           set -o pipefail
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
           node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
           node tools/node-compat/r81-verify-node.cjs results/node-compat/core-test.log
       - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
@@ -138,6 +140,15 @@ jobs:
         run: |
           set -o pipefail
           node tools/node-compat/official-baseline.cjs node-official crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official | tee results/node-compat/official.log
+      - name: Public API inventory and supplemental Node checks
+        if: matrix.platform == 'linux'
+        run: |
+          set -o pipefail
+          exe=crates/cavetto-spidermonkey/target/release/examples/node_async
+          node tools/node-compat/generate-constants.cjs --check
+          node tools/node-compat/runtime-gaps.mts "$exe" > results/node-compat/runtime-gaps.json
+          node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
+          node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'
         run: |

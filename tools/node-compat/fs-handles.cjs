@@ -3,13 +3,14 @@
 const {Buffer}=require('buffer');
 const {Readable,Writable}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
+const {permissions,descriptor,timestamp,creationMode}=require('./fs-metadata.ts');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
-const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
-function checkFlags(v){if(typeof v!=='string'&&!Number.isSafeInteger(v))throw fail('invalid file flags');return v}
+const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v!=='number'&&typeof v!=='string')throw fail('invalid file mode');if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
+const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
-const id=v=>{if(!Number.isSafeInteger(v)||v<3)throw fail('invalid file descriptor','EBADF');return v};
-const view=v=>{if(!ArrayBuffer.isView(v))throw fail('buffer must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
+const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||v<3)throw fail('invalid file descriptor','EBADF');return v};
+const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
 const wrap=(start,cb,unpack)=>{mustCallback(cb);start().then(v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
 const wrapVoid=(start,cb)=>{mustCallback(cb);start().then(()=>cb(null),e=>cb(e))};
@@ -19,7 +20,7 @@ function checkRange(b,offset,length){
 function readArgs(buffer,offset,length,position){
  if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer??Buffer.alloc(16384);offset=o.offset;length=o.length;position=o.position}
  else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- const bytes=view(buffer);offset=offset??0;length=length??bytes.length-offset;checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
+ const bytes=view(buffer);offset=offset??0;length=Number(length??bytes.length-offset);checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
 }
 function writeArgs(data,offset,length,position){
  if(typeof data==='string'){const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
@@ -29,8 +30,8 @@ function writeArgs(data,offset,length,position){
 function sync(op,fd,args=[],bytes){return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
 function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes)}
 function install(fs,promises,Stats,name,decorate,output,gather,abort){
- function openS(p,flags='r',m){p=name(p);try{return taskSync('fs.fd.open',[p,flags,mode(m)])}catch(e){throw decorate(e,'open',p)}}
- async function openA(p,flags='r',m){p=name(p);try{return await taskAsync('fs.fd.open',[p,flags,mode(m)])}catch(e){throw decorate(e,'open',p)}}
+ function openS(p,flags='r',m){p=name(p);try{return taskSync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
+ async function openA(p,flags='r',m){p=name(p);try{return await taskAsync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
  function readS(fd,r){const data=sync('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return data.length}
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
@@ -43,9 +44,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
  async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
  const RAW_READ=Symbol("Cavetto internal stream read");
- class FileHandle{
+ class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=new Set();
-   constructor(fd){this.#fd=id(fd)}
+   constructor(fd){super();this.#fd=id(fd)}
    get fd(){return this.#fd}
    #run(f){if(this.#fd<0)return Promise.reject(fail('file handle closed','EBADF'));let p;try{p=Promise.resolve(f(this.#fd))}catch(e){return Promise.reject(e)}this.#pending.add(p);p.then(()=>this.#pending.delete(p),()=>this.#pending.delete(p));return p}
    [RAW_READ](length,position){return this.#run(async fd=>{const bytes=await call('read',fd,[length,pos(position)]);return Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)})}
@@ -53,6 +54,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    write(data,offset,length,position){return this.#run(fd=>writeA(fd,writeArgs(data,offset,length,position)))}
    readv(buffers,p){return this.#run(fd=>readvA(fd,buffers,p))}
    writev(buffers,p){return this.#run(fd=>writevA(fd,buffers,p))}
+   chmod(mode){return this.#run(async fd=>{await call('chmod',fd,[permissions(mode)])})}
+   utimes(at,mt){return this.#run(async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
    stat(){return this.#run(async fd=>new Stats(await call('stat',fd)))}
    truncate(length=0){return this.#run(async fd=>{await call('truncate',fd,[length])})}
    sync(){return this.#run(async fd=>{await call('sync',fd)})}
@@ -63,7 +66,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    close(){
      if(this.#closePromise)return this.#closePromise;
      const fd=this.#fd;this.#fd=-1;
-     this.#closePromise=(async()=>{await Promise.allSettled([...this.#pending]);await call('close',fd)})();
+     this.#closePromise=(async()=>{await Promise.allSettled([...this.#pending]);await call('close',fd);this.emit('close')})();
      return this.#closePromise;
    }
    createReadStream(o){return new ReadStream(null,{...o,fd:this})}
@@ -71,7 +74,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  Object.assign(fs,{
    openSync:openS,open(p,flags,m,cb){if(typeof flags==='function'){cb=flags;flags='r';m=undefined}else if(typeof m==='function'){cb=m;m=undefined}mustCallback(cb);p=name(p);flags=checkFlags(flags??'r');m=mode(m);wrap(()=>openA(p,flags,m),cb)},
-   closeSync(fd){sync('close',fd)},close(fd,cb){wrapVoid(()=>call('close',fd),cb)},
+   closeSync(fd){sync('close',fd)},close(fd,cb){id(fd);wrapVoid(()=>call('close',fd),cb)},
    readSync(fd,buffer,offset,length,position){return readS(fd,readArgs(buffer,offset,length,position))},
    read(fd,buffer,offset,length,position,cb){
      // Node supports positional form, (fd, buffer, options, cb),
@@ -91,7 +94,17 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    },
    readvSync:readvS,writevSync:writevS,
    readv(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}wrap(()=>readvA(fd,buffers,p),cb,r=>[r.bytesRead,r.buffers])},
-   writev(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}wrap(()=>writevA(fd,buffers,p),cb,r=>[r.bytesWritten,r.buffers])},
+   writev(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}const bytes=writevBytes(buffers);wrap(()=>call('write',fd,[pos(p)],bytes),cb,n=>[n,buffers])},
+   fchmodSync(fd,mode){sync('chmod',descriptor(fd),[permissions(mode)])},
+   fchmod(fd,mode,cb){
+     descriptor(fd);const bits=permissions(mode);
+     wrapVoid(()=>call('chmod',fd,[bits]),cb);
+   },
+   futimesSync(fd,at,mt){sync('utimes',descriptor(fd),[timestamp(at),timestamp(mt)])},
+   futimes(fd,at,mt,cb){
+     descriptor(fd);const times=[timestamp(at),timestamp(mt)];
+     wrapVoid(()=>call('utimes',fd,times),cb);
+   },
    fstatSync(fd){return new Stats(sync('stat',fd))},fstat(fd,o,cb){if(typeof o==='function')cb=o;wrap(()=>call('stat',fd).then(m=>new Stats(m)),cb)},
    ftruncateSync(fd,n=0){sync('truncate',fd,[n])},ftruncate(fd,n,cb){if(typeof n==='function'){cb=n;n=0}wrapVoid(()=>call('truncate',fd,[n]),cb)},
    fsyncSync(fd){sync('sync',fd)},fsync(fd,cb){wrapVoid(()=>call('sync',fd),cb)},

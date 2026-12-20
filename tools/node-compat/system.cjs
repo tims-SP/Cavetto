@@ -1,0 +1,30 @@
+// Spec: docs/specs/node-compat.md. Keep paths in the application namespace.
+const {rpc}=require('./bridge.cjs');
+module.exports=function install(os,proc) {
+ const arch=rpc('architecture');
+ Object.defineProperty(proc,'arch',{value:arch,enumerable:true,configurable:true});
+ Object.assign(os,{
+  arch:()=>arch,availableParallelism:()=>rpc('parallelism'),
+  devNull:'/dev/null',
+  tmpdir(){
+   const dir=proc.env.TMPDIR||proc.env.TMP||proc.env.TEMP||'/tmp';
+   return dir.length>1&&dir.endsWith('/')?dir.slice(0,-1):dir;
+  },
+ });
+ if(typeof proc.getuid!=='function')return;
+ const info=rpc('os_info');
+ proc.umask=require('./fs-metadata.ts').umask;
+ proc.umask(info.umask);
+ const {machineInfo,processMetrics}=require('./process-metrics.ts');
+ Object.assign(os,machineInfo);
+ Object.assign(proc,processMetrics);
+ for(const name of ['pid','ppid'])Object.defineProperty(proc,name,{value:info[name],enumerable:true,configurable:true});
+ for(const name of ['euid','gid','egid','groups'])proc['get'+name]=()=>rpc('process_ids')[name];
+ for(const name of ['machine','type','release','version'])os[name]=()=>info[name];
+ for(const name of ['uptime','totalmem','loadavg'])os[name]=()=>rpc('os_stats')[name];
+ for(const name of ['hostname','homedir','release','type','endianness','tmpdir','arch','platform',
+                    'machine','version','uptime','availableParallelism','freemem','totalmem']){
+  const fn=os[name];
+  Object.defineProperty(fn,Symbol.toPrimitive,{value:()=>fn(),configurable:true});
+ }
+};

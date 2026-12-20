@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 // deliberately reuses local button 2. A click forwards its value as a request,
 // so both legitimate and disallowed requests cross the normal drain boundary.
 fn provider(name: &str) -> Bundle {
+    provider_with_setup(name, "")
+}
+
+fn provider_with_setup(name: &str, setup: &str) -> Bundle {
     let script = r#"
         const role = "ROLE";
         if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
@@ -36,9 +40,10 @@ fn provider(name: &str) -> Bundle {
             request = null;
             return JSON.stringify(value);
         };
-    "#
-    .replace("ROLE", name);
+    "#;
+    let script = format!("{setup}\n{script}").replace("ROLE", name);
     let manifest = json!({
+        "node_compat": !setup.is_empty(),
         "artifact_id": format!("{name}:release"),
         "artifact_digest": format!("{:x}", Sha256::digest(script.as_bytes())),
     });
@@ -569,5 +574,50 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert_eq!(deleted_receipt["sandbox_retained"], false);
     assert!(!image_file.exists());
     deleted.close(&mut core);
+    Ok(())
+}
+
+#[cfg(feature = "node-compat")]
+#[test]
+fn node_storage_follows_foundation_install_across_reload() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    runtime.configure_node_apps(
+        |_| {
+            Some(cavetto_spidermonkey::NodeConfig::sandboxed(include_str!(
+                "../../../tools/node-compat/dist/bootstrap.js"
+            )))
+        },
+        |_| {},
+    );
+    let sources = || -> Result<Sources, String> {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        for index in [READER, BOARD] {
+            bundles[index] = provider_with_setup(
+                APPS[index],
+                r#"
+                const fs = require("node:fs");
+                const name = "generation.txt";
+                const prev = fs.existsSync(name) ? fs.readFileSync(name, "utf8") : "";
+                fs.writeFileSync(name, prev + "ROLE");
+                "#,
+            );
+        }
+        Ok(Sources {
+            bundles,
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
+        })
+    };
+    let mut app = Workspace::start(&mut runtime, sources()?, dir.path().join("library"))?;
+    app.reload_with(&mut runtime, sources()?, |_, _| Ok(()))?;
+    for index in [READER, BOARD] {
+        let file = app
+            .core
+            .app_sandbox_dir(APPS[index])?
+            .join("storage/node-files/generation.txt");
+        assert_eq!(fs::read_to_string(file).unwrap(), APPS[index].repeat(2));
+    }
+    app.close(&mut runtime);
     Ok(())
 }

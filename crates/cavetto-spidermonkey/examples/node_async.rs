@@ -24,13 +24,16 @@ fn main() -> Result<(), String> {
         "BENCH_TLS",
         "BENCH_REVOKE",
         "BENCH_TEST_PLATFORM",
+        "BENCH_TEST_IPV6",
     ]
     .into_iter()
     .map(|k| (k.to_owned(), env::var(k).unwrap_or_default()))
     .filter(|(_, v)| !v.is_empty())
     .collect();
+    let local = (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
+        .then_some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
     let endpoint = if env::var("BENCH_DENY").as_deref() == Ok("1") {
-        None
+        local
     } else {
         Some(
             format!(
@@ -54,9 +57,21 @@ fn main() -> Result<(), String> {
             ca_pem,
             env: fixture,
             app_files: env::var("BENCH_APP_FILES").as_deref() == Ok("1"),
-            listen: (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
-                .then(|| "127.0.0.1:0".parse().unwrap()),
-            server_identity: None,
+            listen: local,
+            commands: BTreeMap::new(),
+            dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1") && local.is_some(),
+            unix_listen: env::var("BENCH_UNIX_LISTEN").ok(),
+            udp: (env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")).then(|| {
+                let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+                (local, local)
+            }),
+            local_tls_aliases: env::var("BENCH_TLS_ALIASES")
+                .ok().map(|s| serde_json::from_str(&s)).transpose().map_err(|e| e.to_string())?.unwrap_or_default(),
+            allow_thread_priority: true,
+            server_identity: match (env::var("BENCH_SERVER_CERT"), env::var("BENCH_SERVER_KEY")) {
+                (Ok(cert), Ok(key)) => Some((cert, key)),
+                _ => None,
+            },
             dns_hosts: env::var("BENCH_DNS_HOSTS")
                 .unwrap_or_default()
                 .split(",")
@@ -70,26 +85,57 @@ fn main() -> Result<(), String> {
     let mut final_result = None;
     let mut pre_blocked = None;
     let mut official_quiet = 0;
+    let mut official = serde_json::from_str::<serde_json::Value>(&core.scene(target)?.text_content(1))
+        .is_ok_and(|v| v["status"] == "OFFICIAL_BODY_DONE");
+    let idle = |snap: &serde_json::Value| {
+        snap["active_tasks"] == 0
+            && snap["active_sockets"] == 0
+            && snap["active_listeners"] == 0
+            && snap["active_http_requests"] == 0
+            && snap["referenced_timers"] == 0
+            && snap["queued_bytes"] == 0
+    };
     while start.elapsed() < Duration::from_secs(180) {
-        let advanced = core.node_wait(target, Duration::from_millis(50))?;
+        // A timer with unref() must not extend the script lifetime by the
+        // host poll timeout. Drain already queued completions without waiting.
+        let only_unref = official && {
+            let snap = observer.snapshot();
+            snap["active_timers"] != 0 && idle(&snap)
+        };
+        let advanced = if only_unref {
+            core.pump_node_ready(target)?
+        } else {
+            core.node_wait(target, Duration::from_millis(50))?
+        };
+        let exit_code = core.node_exit_code(target)?;
+        if let Some(code) = exit_code.filter(|code| *code != 0) {
+            let message = core.scene(target)?.text_content(1);
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&message) {
+                if value["status"] == "FAIL" {
+                    println!("result={value}");
+                }
+            }
+            return Err(format!("application exited with code {code}"));
+        }
         let s = core.scene(target)?.text_content(1);
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
             if v["status"] == "OFFICIAL_BODY_DONE" {
+                official = true;
                 let snap = observer.snapshot();
-                if !advanced
-                    && snap["active_tasks"] == 0
-                    && snap["active_sockets"] == 0
-                    && snap["active_listeners"] == 0
-                    && snap["active_http_requests"] == 0
-                    && snap["active_timers"] == 0
-                    && snap["queued_bytes"] == 0
-                {
+                if !advanced && idle(&snap) {
                     official_quiet += 1;
                 } else {
                     official_quiet = 0;
                 }
                 if official_quiet >= 2 {
-                    core.message(target, &json!({"finishOfficial":true}))?;
+                    // A standalone Node script exits when its last referenced
+                    // handle finishes. Let the instance run its exit listeners
+                    // before checking resource counters, including open FDs.
+                    if let Err(error) = core.message(target, &json!({"finishOfficial":true})) {
+                        if core.node_exit_code(target)?.is_none() {
+                            return Err(error);
+                        }
+                    }
                 }
             }
             if v["status"] == "P0_READY_REVOKE" && !revoked {
@@ -130,6 +176,9 @@ fn main() -> Result<(), String> {
                 break;
             }
         }
+        if exit_code.is_some() {
+            return Err("application exited without a completed driver result".into());
+        }
     }
     let result = final_result.ok_or("driver timeout")?;
     println!("result={result}");
@@ -153,6 +202,9 @@ fn main() -> Result<(), String> {
     // require two quiet turns; do not conflate an early PASS with cleanup.
     while drain_start.elapsed() < Duration::from_secs(5) {
         let advanced = core.node_wait(target, Duration::from_millis(10))?;
+        if core.node_exit_code(target)?.is_some() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         if !advanced && !active(&observer.snapshot()) {
             quiet += 1;
             if quiet >= 2 {

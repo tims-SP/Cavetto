@@ -7,33 +7,47 @@ const rpc=(op,...args)=>result(control(JSON.stringify([op,args])));
 const tasks=new Map();
 function decodeTask(id,r){const v=result(r);if(v.bytes===null)return v.value;const data=read(id,v.bytes,true);if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});return data;}
 function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()));}
-function taskAsync(op,args,input){const id=next++;return new Promise((resolve,reject)=>{try{result(task(JSON.stringify({id,op,args,async:true}),input||new Uint8Array()));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
+function taskAsync(op,args,input){const id=next++;return new Promise((resolve,reject)=>{try{result(task(JSON.stringify({id,op,args,async:true}),input||new Uint8Array()));tasks.set(id,{resolve,reject,op});}catch(e){reject(e)}});}
 
 const zero=new Uint8Array();
 function cryptoSync(op,args=[],a=zero,b=zero,c=zero,d=zero){const r=crypto(JSON.stringify({op,args}),a,b,c,d);return r instanceof Uint8Array?r:result(r)}
 function cryptoAsync(op,args=[],a=zero,b=zero,c=zero,d=zero){const id=next++;return new Promise((resolve,reject)=>{try{result(crypto(JSON.stringify({id,op,args,async:true}),a,b,c,d));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
 function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=null){const id=next++;return new Promise((resolve,reject)=>{try{result(crypto(JSON.stringify({id,op,args,async:true,key,usage,derive}),a,b,c,d));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
 
-const timers=new Map(),sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
-function timer(fn,ms=1,repeat=false,args=[]){if(typeof fn!=='function')throw TypeError('callback must be a function');ms=Math.trunc(+ms)||1;ms=ms>0&&ms<=2147483647?ms:1;const id=next++;
- const t={id,fn:context.bind(fn),args,repeat,ms,ref(){return this},unref(){return this},hasRef(){return true},refresh(){rpc('clear',id);timers.set(id,t);rpc('timer',id,ms,repeat);return this},[Symbol.toPrimitive](){return id}};
- if(!rpc('timer',id,ms,repeat))throw Error('timer budget');timers.set(id,t);return t;}
-function clear(t){const id=typeof t==='object'?t?.id:+t;if(timers.delete(id))rpc('clear',id)}
+const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
+const {timer, clear, fire, activeTimers}=require("./timer-handles.ts").createTimers(rpc, () => next++);
+const workerEvents = new Map();
+const childEvents=new Map();
 function pump(){
  const events=rpc('poll');
  // Rust has already removed terminal request slots while building the
  // batch. Do not allow an earlier write ack to start a new write on one.
  for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}
  for(const [kind,id,value] of events){
+ if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
+ if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}}continue}
- if(kind==='timer'){const t=timers.get(id);if(t){if(!t.repeat)clear(t);t.fn(...t.args)}continue}
+ if(kind==='timer'){fire(id);continue}
+ if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
+ if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}
+ if(kind==='http_disconnected'){servers.get(id)?._disconnected(value);continue}
  if(kind==='http_request'){const server=servers.get(value.server);if(server)server._request(id,value);else rpc('http_abort',id);continue}
+ if(kind==='http_data'){
+  const req=responses.get(id)?.req;
+  if(!req||req.destroyed)continue;
+  if(!value){req.complete=true;req.push(null);continue}
+  const data=read(id,value);
+  if(!data){req.destroy();continue}
+  req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));continue
+ }
  if(kind==='http_write'){const res=responses.get(id),cb=res?._pending.get(value);if(cb){res._pending.delete(value);cb()}continue}
  if(kind==='http_done'){const res=responses.get(id);responses.delete(id);res?._complete(value);continue}
  if(kind==='listener_closed'){const server=servers.get(id);servers.delete(id);server?._closed();continue}
  const s=sockets.get(id);if(!s)continue;
  const handle=()=>{
- if(kind==='data'){const data=read(id,value);if(data!==null)s.hostData(data)}
+ if(kind==='http2')s.hostResponse(value);
+ else if(kind==='packet'){const data=read(id,value[0]);if(data!==null)s.hostData(data,value[1])}
+ else if(kind==='data'){const data=read(id,value);if(data!==null)s.hostData(data)}
  else if(kind==='connect')s.hostConnected(value);
  else if(kind==='write')s.hostWritten(value);
  else if(kind==='end')s.push(null);
@@ -43,4 +57,20 @@ function pump(){
 
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
-module.exports={rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+function startWorker(id,filename,input,ids,buffers){
+ return result(control(JSON.stringify(['worker_start',[id,filename,input,ids]]),buffers));
+}
+function activeResources() {
+ const active=[];
+ for(const {op} of tasks.values()) {
+  if(op?.startsWith('fs.'))active.push('FSReqCallback');
+  else if(op?.startsWith('dns.'))active.push(op==='dns.lookup'?'GetAddrInfoReqWrap':'GetNameInfoReqWrap');
+  else if(op?.startsWith('zlib.'))active.push('Zlib');
+ }
+ for(const socket of sockets.values())if(!socket.destroyed)active.push(socket.path?'PipeWrap':'TCPSocketWrap');
+ for(const server of servers.values())if(server.listening)active.push(server.path?'PipeServerWrap':'TCPServerWrap');
+ for(const child of childEvents.values())if(child.referenced)active.push('ProcessWrap');
+ for(const worker of workerEvents.values())if(worker.referenced)active.push('Worker');
+ return active.concat(activeTimers());
+}
+module.exports={activeResources,childEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};

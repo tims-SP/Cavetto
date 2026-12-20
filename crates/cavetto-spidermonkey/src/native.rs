@@ -1,5 +1,5 @@
 #[cfg(feature = "node-compat")]
-use super::node_server::{NodeServer, LISTEN_CAPABILITY};
+use super::node_server::{NodeServer, LISTEN_CAPABILITY, UNIX_LISTEN};
 #[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
 use super::spidermonkey::{self, Input, Worker};
@@ -13,7 +13,7 @@ use super::{
 #[cfg(feature = "node-compat")]
 use super::{
     node_host::{NodeConfig, NodeHost, NodeObserver},
-    node_io::{NodeIo, TCP_CAPABILITY},
+    node_io::{udp_scope, NodeIo, PROCESS_CAPABILITY, TCP_CAPABILITY, UDP_CAPABILITY},
 };
 #[cfg(feature = "node-compat")]
 use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
@@ -91,6 +91,19 @@ struct Instance {
     sandbox_dir: PathBuf,
     #[cfg(feature = "node-compat")]
     node_observer: Option<NodeObserver>,
+    #[cfg(feature = "node-compat")]
+    exit_code: Option<i32>,
+}
+
+#[cfg(feature = "node-compat")]
+impl Instance {
+    // Retain the final scene and status for the host until close/reload.
+    // Joining this one worker drops its NodeHost and all owned resources.
+    fn finish_exit(&mut self, code: i32) {
+        self.exit_code = Some(code);
+        self.generation.retire();
+        self.worker.take();
+    }
 }
 
 struct EngineHolder(JSEngine);
@@ -143,7 +156,15 @@ fn shared_engine_handle() -> Result<JSEngineHandle, String> {
     Ok(handle)
 }
 
+#[cfg(feature = "node-compat")]
+struct NodeAppHost {
+    configure: Box<dyn Fn(&Bundle) -> Option<NodeConfig> + Send + Sync>,
+    wake: Arc<dyn Fn(Target) + Send + Sync>,
+}
+
 pub struct Runtime {
+    #[cfg(feature = "node-compat")]
+    node_apps: Option<NodeAppHost>,
     // Workers must join before releasing their JSEngineHandle clones.
     instances: BTreeMap<u64, Instance>,
     engine: JSEngineHandle,
@@ -179,6 +200,8 @@ impl Runtime {
             turn_budget,
             #[cfg(feature = "node-compat")]
             reactor: None,
+            #[cfg(feature = "node-compat")]
+            node_apps: None,
         })
     }
 
@@ -249,6 +272,29 @@ impl Runtime {
     }
 
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
+        self.activate_in_sandbox(bundle, declarations, None)
+    }
+
+    /// Install the trusted configuration factory and the owner's nonblocking wake
+    /// notification. The factory runs again for each new generation.
+    #[cfg(feature = "node-compat")]
+    pub fn configure_node_apps(
+        &mut self,
+        configure: impl Fn(&Bundle) -> Option<NodeConfig> + Send + Sync + 'static,
+        wake: impl Fn(Target) + Send + Sync + 'static,
+    ) {
+        self.node_apps = Some(NodeAppHost {
+            configure: Box::new(configure),
+            wake: Arc::new(wake),
+        });
+    }
+
+    pub fn activate_in_sandbox(
+        &mut self,
+        bundle: Bundle,
+        declarations: &[&str],
+        sandbox: Option<PathBuf>,
+    ) -> Result<Target, String> {
         let target = Target {
             instance: self.next_instance,
             generation: 1,
@@ -257,7 +303,7 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start(target, bundle, declarations, None)
+        self.start(target, bundle, declarations, sandbox)
     }
 
     /// Prepare the new generation before replacing the old one. Access is
@@ -270,7 +316,7 @@ impl Runtime {
     ) -> Result<Target, String> {
         let app = self.lookup(old)?;
         #[cfg(feature = "node-compat")]
-        if app.node_observer.is_some() {
+        if app.node_observer.is_some() && (!bundle.requires_node() || self.node_apps.is_none()) {
             return Err("Node application requires explicit trusted reload configuration".into());
         }
         if app.artifact_id != bundle.artifact_id {
@@ -351,6 +397,11 @@ impl Runtime {
     }
 
     #[cfg(feature = "node-compat")]
+    pub fn node_exit_code(&self, target: Target) -> Result<Option<i32>, String> {
+        Ok(self.lookup(target)?.exit_code)
+    }
+
+    #[cfg(feature = "node-compat")]
     pub fn node_observer(&self, target: Target) -> Result<NodeObserver, String> {
         Ok(self
             .lookup(target)?
@@ -373,7 +424,13 @@ impl Runtime {
     ) -> Result<(), String> {
         if !matches!(
             capability,
-            FS_CAPABILITY | DNS_CAPABILITY | TCP_CAPABILITY | LISTEN_CAPABILITY
+            FS_CAPABILITY
+                | DNS_CAPABILITY
+                | TCP_CAPABILITY
+                | LISTEN_CAPABILITY
+                | UNIX_LISTEN
+                | UDP_CAPABILITY
+                | PROCESS_CAPABILITY
         ) {
             return Err("unknown Node capability".into());
         }
@@ -389,10 +446,36 @@ impl Runtime {
     /// Headless host waits for real reactor readiness; never call this on a UI thread.
     #[cfg(feature = "node-compat")]
     pub fn node_wait(&mut self, target: Target, timeout: Duration) -> Result<bool, String> {
+        if self.node_exit_code(target)?.is_some() {
+            return Ok(false);
+        }
         let observer = self.node_observer(target)?;
         if !observer.wait(timeout) {
             return Ok(false);
         }
+        self.pump_node(target, observer)
+    }
+
+    /// Called only on the owning thread. Stale wake messages after close/reload
+    /// are harmless. Consume readiness before polling so new work re-arms it.
+    #[cfg(feature = "node-compat")]
+    pub fn pump_node_ready(&mut self, target: Target) -> Result<bool, String> {
+        let Some(observer) = self
+            .instances
+            .get(&target.instance)
+            .filter(|app| app.target == target)
+            .and_then(|app| app.node_observer.clone())
+        else {
+            return Ok(false);
+        };
+        if self.node_exit_code(target)?.is_some() || !observer.wake.take() {
+            return Ok(false);
+        }
+        self.pump_node(target, observer)
+    }
+
+    #[cfg(feature = "node-compat")]
+    fn pump_node(&mut self, target: Target, observer: NodeObserver) -> Result<bool, String> {
         let started = std::time::Instant::now();
         let result = self.turn(
             target,
@@ -422,10 +505,22 @@ impl Runtime {
     ) -> Result<Target, String> {
         #[cfg(feature = "node-compat")]
         {
-            self.start_inner(target, bundle, declarations, sandbox_override, None)
+            let config = if bundle.requires_node() {
+                let host = self
+                    .node_apps
+                    .as_ref()
+                    .ok_or("Node compatibility disabled by host")?;
+                Some((host.configure)(&bundle).ok_or("Node application denied by host policy")?)
+            } else {
+                None
+            };
+            self.start_inner(target, bundle, declarations, sandbox_override, config)
         }
         #[cfg(not(feature = "node-compat"))]
         {
+            if bundle.requires_node() {
+                return Err("Node application requires the node-compat host feature".into());
+            }
             self.start_inner(target, bundle, declarations, sandbox_override)
         }
     }
@@ -476,14 +571,22 @@ impl Runtime {
                     backend: "Tokio TCP + rustls".into(),
                 },
             );
+            let dual_stack = config.dual_stack_loopback
+                && config.endpoint == config.listen
+                && config.listen == Some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+            let tcp_scopes = |endpoint: std::net::SocketAddr| {
+                let mut hosts = vec![endpoint.to_string()];
+                if dual_stack {
+                    hosts.push("[::1]:0".into());
+                }
+                GrantScope::HostLocked { hosts }
+            };
             if let Some(endpoint) = config.endpoint {
                 permissions
                     .grant(
                         &context,
                         TCP_CAPABILITY,
-                        GrantScope::HostLocked {
-                            hosts: vec![endpoint.to_string()],
-                        },
+                        tcp_scopes(endpoint),
                     )
                     .map_err(|error| error.to_string())?;
             }
@@ -503,13 +606,17 @@ impl Runtime {
                     .grant(
                         &context,
                         LISTEN_CAPABILITY,
-                        GrantScope::HostLocked {
-                            hosts: vec![endpoint.to_string()],
-                        },
+                        tcp_scopes(endpoint),
                     )
                     .map_err(|error| error.to_string())?;
             }
             for (id, category, description, backend) in [
+                (
+                    UDP_CAPABILITY,
+                    "network",
+                    "Single scoped UDP endpoint pair",
+                    "Tokio UDP",
+                ),
                 (
                     FS_CAPABILITY,
                     "storage",
@@ -535,6 +642,64 @@ impl Runtime {
                     },
                 );
             }
+            #[cfg(target_os = "linux")]
+            if !config.commands.is_empty() {
+                permissions.register_capability(
+                    CapabilityDescriptor {
+                        id: PROCESS_CAPABILITY.into(),
+                        category: "process".into(),
+                        requires_permission: true,
+                        description: "Host-approved fixed commands".into(),
+                    },
+                    CapabilitySupport::Supported {
+                        backend: "Tokio process".into(),
+                    },
+                );
+                permissions
+                    .grant(&context, PROCESS_CAPABILITY, GrantScope::Session)
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(path) = &config.unix_listen {
+                if !cfg!(target_os = "linux") {
+                    return Err("ENOTSUP: Unix listener requires Linux".into());
+                }
+                let relative = super::node_tasks::virtual_path(path)?;
+                if !config.app_files || !path.starts_with('/') || path.ends_with('/')
+                    || relative.file_name().is_none() || relative != std::path::Path::new(&path[1..])
+                {
+                    return Err("EINVAL: expected an absolute app-private socket path".into());
+                }
+                permissions.register_capability(
+                    CapabilityDescriptor {
+                        id: UNIX_LISTEN.into(),
+                        category: "network".into(),
+                        description: "App-private Unix domain socket listener".into(),
+                        requires_permission: true,
+                    },
+                    CapabilitySupport::Supported { backend: "Tokio Unix".into() },
+                );
+                permissions.grant(&context, UNIX_LISTEN, GrantScope::HostLocked {
+                    hosts: vec![path.clone()],
+                }).map_err(|error| error.to_string())?;
+            }
+            if let Some((local, peer)) = config.udp {
+                if !local.ip().is_loopback()
+                    || !peer.ip().is_loopback()
+                    || (peer.port() == 0 && local != peer)
+                    || local.is_ipv4() != peer.is_ipv4()
+                {
+                    return Err("EINVAL: expected a loopback UDP endpoint pair".into());
+                }
+                permissions
+                    .grant(
+                        &context,
+                        UDP_CAPABILITY,
+                        GrantScope::HostLocked {
+                            hosts: vec![udp_scope(local, peer)],
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
             if config.app_files {
                 permissions
                     .grant(&context, FS_CAPABILITY, GrantScope::Session)
@@ -558,6 +723,10 @@ impl Runtime {
                 context.clone(),
                 config.endpoint,
                 &config.ca_pem,
+                #[cfg(target_os = "linux")]
+                config.server_identity.as_ref().map(|(cert, _)| cert.as_str()),
+                #[cfg(target_os = "linux")]
+                config.local_tls_aliases.clone(),
             )?;
             let observer =
                 NodeObserver::new(&io, permissions.clone(), context.generation_id.clone());
@@ -576,11 +745,20 @@ impl Runtime {
                 permissions,
                 context,
                 config.listen,
+                config.endpoint == config.listen && config.listen.is_some_and(|a| a.port() == 0),
+                dual_stack,
                 config.server_identity.clone(),
                 io.wake.clone(),
                 io.metrics.clone(),
             );
-            let node = NodeHost::new(config, io, tasks, server);
+            let threads = super::node_threads::Threads::new(
+                self.engine.clone(),
+                &bundle.source,
+                io.wake.clone(),
+                io.metrics.clone(),
+            )
+            .map_err(|error| error.to_string())?;
+            let node = NodeHost::new(config, io, tasks, server, threads);
             (Some(std::cell::RefCell::new(node)), Some(observer))
         } else {
             (None, None)
@@ -591,7 +769,7 @@ impl Runtime {
             node,
         };
         let artifact_id = bundle.artifact_id.clone();
-        let (worker, scene) = Worker::start(
+        let (worker, startup) = Worker::start(
             self.engine.clone(),
             bundle,
             host,
@@ -599,19 +777,29 @@ impl Runtime {
             Some(self.cache.clone()),
             Some(self.cache_stats.clone()),
         )?;
-        self.instances.insert(
-            target.instance,
-            Instance {
-                target,
-                artifact_id,
-                generation,
-                worker: Some(worker),
-                scene,
-                sandbox_dir,
-                #[cfg(feature = "node-compat")]
-                node_observer,
-            },
-        );
+        #[cfg(feature = "node-compat")]
+        if let (Some(host), Some(observer)) = (&self.node_apps, &node_observer) {
+            let wake = host.wake.clone();
+            observer.wake.attach(move || wake(target));
+        }
+        #[cfg_attr(not(feature = "node-compat"), allow(unused_mut))]
+        let mut app = Instance {
+            target,
+            artifact_id,
+            generation,
+            worker: Some(worker),
+            scene: startup.scene,
+            sandbox_dir,
+            #[cfg(feature = "node-compat")]
+            node_observer,
+            #[cfg(feature = "node-compat")]
+            exit_code: None,
+        };
+        #[cfg(feature = "node-compat")]
+        if let Some(code) = startup.exit_code {
+            app.finish_exit(code);
+        }
+        self.instances.insert(target.instance, app);
         Ok(target)
     }
 
@@ -637,6 +825,10 @@ impl Runtime {
 
     pub fn scene(&self, target: Target) -> Result<&Scene, String> {
         let app = self.lookup(target)?;
+        #[cfg(feature = "node-compat")]
+        if app.exit_code.is_some() {
+            return Ok(&app.scene);
+        }
         app.worker
             .as_ref()
             .ok_or("failed application requires reload")?;
@@ -703,6 +895,10 @@ impl Runtime {
         pending.map(|pending| {
             let (target, start) = pending?;
             let reply = self.receive(target, start)?;
+            #[cfg(feature = "node-compat")]
+            if self.node_exit_code(target)?.is_some() {
+                return Err("application exited before replying".into());
+            }
             serde_json::from_str(&reply).map_err(|e| e.to_string())
         })
     }
@@ -753,6 +949,10 @@ impl Runtime {
             .get_mut(&target.instance)
             .filter(|a| a.target == target)
             .ok_or("stale or closed application target")?;
+        #[cfg(feature = "node-compat")]
+        if app.exit_code.is_some() {
+            return Err("application exited".into());
+        }
         // Transfer ownership for the turn instead of copying an entire Scene.
         let worker = app
             .worker
@@ -773,6 +973,10 @@ impl Runtime {
         match worker.receive(start) {
             Ok(completed) => {
                 app.scene = completed.scene;
+                #[cfg(feature = "node-compat")]
+                if let Some(code) = completed.exit_code {
+                    app.finish_exit(code);
+                }
                 completed.value
             }
             Err(error) => {

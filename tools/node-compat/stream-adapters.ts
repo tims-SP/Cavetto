@@ -1,0 +1,129 @@
+// Spec: docs/specs/node-compat.md
+import {ReadableStream, WritableStream} from "web-streams-polyfill";
+import {Duplex, Readable, Writable} from "node:stream";
+import type {ReadableOptions, WritableOptions} from "node:stream";
+
+function asError(reason: unknown) {
+  return reason instanceof Error ? reason : new Error(String(reason));
+}
+
+function toReadable(stream: Readable, options?: {strategy?: {highWaterMark?: number}}) {
+  const iterator = stream[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      const result = await iterator.next();
+      if (result.done) controller.close();
+      else controller.enqueue(result.value);
+    },
+    async cancel() {
+      await iterator.return?.();
+      stream.destroy();
+    },
+  }, options?.strategy);
+}
+
+function fromReadable(stream: ReadableStream, options?: ReadableOptions) {
+  // Readable.from preserves backpressure and cancels the async iterator on destroy.
+  return Readable.from(stream, {objectMode: false, ...options});
+}
+
+function toWritable(stream: Writable) {
+  let onError: (error: Error) => void;
+  return new WritableStream({
+    start(controller) {
+      onError = error => controller.error(error);
+      stream.on("error", onError);
+      stream.once("close", () => stream.off("error", onError));
+    },
+    write(chunk) {
+      return new Promise<void>((resolve, reject) => {
+        stream.write(chunk, error => error ? reject(error) : resolve());
+      });
+    },
+    close() {
+      return new Promise<void>((resolve, reject) => {
+        stream.end((error?: Error) => error ? reject(error) : resolve());
+      });
+    },
+    abort(reason) {
+      stream.destroy(asError(reason));
+    },
+  });
+}
+
+function fromWritable(stream: WritableStream, options?: WritableOptions) {
+  const writer = stream.getWriter();
+  return new Writable({
+    ...options,
+    write(chunk, _encoding, callback) {
+      void writer.write(chunk).then(() => callback(), error => callback(asError(error)));
+    },
+    final(callback) {
+      void writer.close().then(() => callback(), error => callback(asError(error)));
+    },
+    destroy(error, callback) {
+      const complete = (reason: Error | null) => {
+        writer.releaseLock();
+        callback(reason);
+      };
+      void writer.abort(error).then(() => complete(error), reason => complete(asError(reason)));
+    },
+  });
+}
+
+export function installAdapters() {
+  // The browser build of readable-stream leaves these static adapters unbound.
+  Object.assign(Readable, {toWeb: toReadable, fromWeb: fromReadable});
+  Object.assign(Writable, {toWeb: toWritable, fromWeb: fromWritable});
+  Object.assign(Duplex, {
+    toWeb: (stream: Duplex) => ({readable: toReadable(stream), writable: toWritable(stream)}),
+    fromWeb(pair: {readable: ReadableStream; writable: WritableStream}, options?: {objectMode?: boolean; highWaterMark?: number}) {
+      // readable-stream also accepts Node pairs, missing from @types/node 22.
+      const from = Duplex.from as typeof Duplex.from & ((pair: {readable: Readable; writable: Writable}) => Duplex);
+      return from({
+        readable: fromReadable(pair.readable, options),
+        writable: fromWritable(pair.writable, options),
+      });
+    },
+  });
+}
+
+// One side's write callback is released by the peer's read when its queue
+// reaches highWaterMark. Closing the write half does not close the read half.
+export function duplexPair(options: import("node:stream").DuplexOptions = {}) {
+  type Complete = (error?: Error | null) => void;
+  const blocked = new WeakMap<Duplex,Complete>();
+  function side() {
+    return new Duplex({
+      ...options,
+      read(this: Duplex) {
+        const done = blocked.get(this);
+        blocked.delete(this);
+        done?.();
+      },
+      write(this: Duplex, chunk, _encoding, done) {
+        const peer = this === left ? right : left;
+        if (peer.destroyed) {
+          done(Object.assign(new Error("Peer stream destroyed"), {code:"ERR_STREAM_DESTROYED"}));
+        } else if (peer.push(chunk)) {
+          done();
+        } else {
+          blocked.set(peer,done);
+        }
+      },
+      final(this: Duplex, done) {
+        (this === left ? right : left).push(null);
+        done();
+      },
+      destroy(this: Duplex, error, done) {
+        const pending = blocked.get(this);
+        blocked.delete(this);
+        pending?.(error ?? Object.assign(new Error("Peer stream destroyed"),{code:"ERR_STREAM_DESTROYED"}));
+        done(error);
+      },
+    });
+  }
+  const left: Duplex = side();
+  const right: Duplex = side();
+  return [left,right] as const;
+}

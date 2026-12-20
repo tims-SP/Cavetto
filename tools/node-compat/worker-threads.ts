@@ -1,0 +1,174 @@
+// Spec: docs/specs/node-compat.md
+import {EventEmitter} from "node:events";
+
+import {checkTransfer} from "./clone-policy";
+export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
+export const isMainThread = true;
+export const isInternalThread = false;
+export const threadName = "";
+export const resourceLimits = {};
+export const threadId = 0;
+export const parentPort = null;
+export const workerData = null;
+const environment = new Map<unknown, unknown>();
+
+export function setEnvironmentData(key: unknown, value?: unknown) {
+  if (value === undefined) environment.delete(key);
+  else environment.set(key, value);
+}
+export function getEnvironmentData(key: unknown) { return environment.get(key); }
+
+const token = Symbol("MessageChannel");
+type Entry = {message: unknown};
+const queues = new WeakMap<MessagePort, Entry[]>();
+
+/** Entangled, realm-local ports. Each message is cloned at send time. */
+class Port extends EventEmitter {
+  #peer: MessagePort | undefined;
+  #started = false;
+  #referenced = false;
+  #scheduled = false;
+  #handler: ((event: {data: unknown}) => void) | null = null;
+  constructor(secret: symbol, peer?: MessagePort) {
+    super();
+    if (secret !== token) throw invalidPort();
+    queues.set(this, []);
+    if (peer) {
+      this.#peer = peer;
+      peer.#peer = this;
+    }
+    this.on("newListener", name => {
+      if (name === "message") { this.ref(); this.start(); }
+    });
+    this.on("removeListener", name => {
+      if (name === "message" && !this.listenerCount("message")) {
+        this.unref();
+        this.#started = false;
+      }
+    });
+  }
+  postMessage(message: unknown, transferList: readonly unknown[] = []) {
+    checkTransfer(transferList);
+    if (transferList.length) throw Object.assign(new Error("Port transfers unsupported"), {code: "ENOTSUP"});
+    const peer = this.#peer;
+    if (!peer) return;
+    const queue = queues.get(peer);
+    if (!queue) return;
+    if (queue.length >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
+    queue.push({message: structuredClone(message)});
+    peer.#schedule();
+  }
+  #schedule() {
+    if (this.#scheduled || !this.#started || !queues.get(this)?.length) return;
+    this.#scheduled = true;
+    setImmediate(() => {
+      this.#scheduled = false;
+      if (!this.#started) return;
+      const entry = queues.get(this)?.shift();
+      if (!entry) return;
+      try { this.emit("message", entry.message); }
+      finally { this.#schedule(); }
+    });
+  }
+  #dispatch = (data: unknown) => this.#handler?.({data});
+  set onmessage(fn: ((event: {data: unknown}) => void) | null) {
+    if (this.#handler) this.off("message", this.#dispatch);
+    this.#handler = fn;
+    if (fn) this.on("message", this.#dispatch);
+  }
+  get onmessage() { return this.#handler; }
+  start() { this.#started = true; this.#schedule(); }
+  ref() { this.#referenced = true; }
+  unref() { this.#referenced = false; }
+  hasRef() { return this.#referenced; }
+  close(callback?: () => void) {
+    const peer = this.#peer;
+    if (!peer) return;
+    if (callback) this.once("close", callback);
+    for (const port of [this, peer]) {
+      port.#peer = undefined;
+      port.unref();
+      setImmediate(() => {
+        queues.delete(port);
+        port.emit("close");
+      });
+    }
+  }
+}
+
+function invalidPort() {
+  return Object.assign(new TypeError("Illegal constructor"),{code:"ERR_CONSTRUCT_CALL_INVALID"});
+}
+type MessagePort=Port;
+export const MessagePort=new Proxy(Port,{apply(){throw invalidPort();}});
+class Channel {
+  readonly port1 = new MessagePort(token);
+  readonly port2 = new MessagePort(token, this.port1);
+}
+export const MessageChannel=new Proxy(Channel,{apply(){
+  throw Object.assign(new TypeError("MessageChannel requires new"),{code:"ERR_CONSTRUCT_CALL_REQUIRED"});
+}});
+for(const [ctor,name] of [[MessagePort,"MessagePort"],[MessageChannel,"MessageChannel"]] as const) {
+  Object.defineProperty(ctor,"name",{value:name,configurable:true});
+  Object.defineProperty(ctor.prototype,"constructor",{value:ctor,configurable:true,writable:true});
+}
+export function receiveMessageOnPort(port: MessagePort) {
+  if (!(port instanceof MessagePort)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
+  return queues.get(port)?.shift();
+}
+
+import {packWorkerData} from "./worker-data.ts";
+import {nextId, rpc, startWorker, workerEvents} from "./bridge.cjs";
+import {encodeMessage} from "./thread-message.ts";
+
+interface Options { name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[] }
+
+/** Executes only entries packaged by the host build. Never accepts source text. */
+export class Worker extends EventEmitter {
+  #id = nextId();
+  #stopping = false;
+  readonly #name: string;
+  constructor(filename: string, options: Options = {}) {
+    super();
+    if (typeof filename !== "string" || options.eval) {
+      throw Object.assign(new TypeError("Expected a bundled worker path"), {code: "ERR_WORKER_PATH"});
+    }
+    if(options.name!=null && typeof options.name!=="string")
+      throw Object.assign(new TypeError("Expected a worker name"),{code:"ERR_INVALID_ARG_TYPE"});
+    this.#name=options.name?.trim() || "WorkerThread";
+    const {data, buffers, ids} = packWorkerData(options.workerData ?? null);
+    const input = encodeMessage({
+      id: this.#id, name:this.#name, data, environment: Array.from(environment),
+    }, options.transferList);
+    startWorker(this.#id, filename, input, ids, buffers);
+    workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
+      if (kind === "exit") {
+        workerEvents.delete(this.#id);
+        this.#id = -1;
+      }
+      this.emit(kind, kind === "error" ? new Error(String(value)) : value);
+    },{referenced:true}));
+  }
+  #reference(active:boolean) {
+    const entry=workerEvents.get(this.#id);
+    if(entry && entry.referenced!==active) {
+      rpc("worker_ref",this.#id,active);
+      entry.referenced=active;
+    }
+  }
+  ref(){this.#reference(true);}
+  unref(){this.#reference(false);}
+  get threadName(){return this.#id===-1 ? null : this.#name;}
+  get threadId() { return this.#id; }
+  postMessage(value: unknown, transferList: readonly unknown[] = []) {
+    if (!this.#stopping && this.#id !== -1) rpc("worker_post", this.#id, encodeMessage(value, transferList));
+  }
+  async terminate(): Promise<number> {
+    if (this.#id === -1) return 0;
+    if (!this.#stopping) {
+      rpc("worker_stop", this.#id);
+      this.#stopping = true;
+    }
+    return new Promise(resolve => this.once("exit", resolve));
+  }
+}

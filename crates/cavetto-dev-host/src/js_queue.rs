@@ -24,6 +24,8 @@ struct State {
 }
 
 enum Signal {
+    #[cfg(feature = "node-compat")]
+    NodeReady(cavetto_spidermonkey::Target),
     Command,
     Close,
 }
@@ -31,7 +33,7 @@ enum Signal {
 #[derive(Clone)]
 pub struct JsQueue {
     state: Arc<Mutex<State>>,
-    ready: mpsc::Sender<Signal>,
+    ready: Arc<mpsc::Sender<Signal>>,
 }
 
 pub(super) struct Commands {
@@ -45,7 +47,7 @@ pub(super) fn channel() -> (JsQueue, Commands) {
     (
         JsQueue {
             state: state.clone(),
-            ready: wake,
+            ready: Arc::new(wake),
         },
         Commands { state, ready },
     )
@@ -101,6 +103,21 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
 }
 
 impl JsQueue {
+    // One signal per readiness edge, independent of admission for control
+    // requests. A generation must never keep its own owner thread alive.
+    #[cfg(feature = "node-compat")]
+    pub(super) fn node_waker(
+        &self,
+    ) -> impl Fn(cavetto_spidermonkey::Target) + Send + Sync + 'static {
+        let sender = Arc::downgrade(&self.ready);
+        move |target| {
+            if let Some(tx) = sender.upgrade() {
+                // A disconnected receiver means the owner already shut down.
+                drop(tx.send(Signal::NodeReady(target)));
+            }
+        }
+    }
+
     pub fn send(&self, command: JsCmd) -> Result<(), String> {
         let mut state = self.state.lock();
         if state.closed {
@@ -160,6 +177,8 @@ impl JsQueue {
 impl Commands {
     pub fn recv(&self) -> Result<JsCmd, mpsc::RecvError> {
         match self.ready.recv()? {
+            #[cfg(feature = "node-compat")]
+            Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
             Signal::Command => Ok(self.take()),
             Signal::Close => Err(mpsc::RecvError),
         }
@@ -167,6 +186,8 @@ impl Commands {
 
     pub fn recv_timeout(&self, wait: Duration) -> Result<JsCmd, mpsc::RecvTimeoutError> {
         match self.ready.recv_timeout(wait)? {
+            #[cfg(feature = "node-compat")]
+            Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
             Signal::Command => Ok(self.take()),
             Signal::Close => Err(mpsc::RecvTimeoutError::Disconnected),
         }

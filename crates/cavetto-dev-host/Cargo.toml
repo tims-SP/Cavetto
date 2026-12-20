@@ -16,6 +16,7 @@ concepts = ["CON-DEV-RUNTIME", "CON-HOST-EVENT-BRIDGE"]
 [features]
 default = ["spidermonkey", "control-server"]
 control-server = ["dep:cavetto-dev-mcp"]
+node-compat = ["spidermonkey", "cavetto-spidermonkey/node-compat", "cavetto-foundation/node-compat"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation"]
 
 [dependencies]

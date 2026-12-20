@@ -1,0 +1,124 @@
+// Spec: docs/specs/node-compat.md
+// Independent from the frozen 142-file baseline. Use the upstream files intact.
+import {execFileSync, spawnSync} from "node:child_process";
+import {openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {join, resolve} from "node:path";
+import {tmpdir} from "node:os";
+import {build, type Plugin} from "esbuild";
+import config from "./build.cjs";
+
+const [, , checkout, executable, ...selection] = process.argv;
+if (!checkout || !executable) throw Error("Expected Node checkout and node_async executable");
+const binary = resolve(executable);
+const here = import.meta.dirname;
+const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf8"));
+const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
+if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
+const cases = selection.length ? selection : [
+  "assert-calltracker-calls", "assert-calltracker-report", "assert-calltracker-verify", "assert-class-destructuring",
+  "whatwg-webstreams-compression", "webstreams-compression-bad-chunks",
+  "webstreams-compression-buffer-source", "webstreams-decompression-reject-trailing",
+  "blob-file-backed", "fs-watchfile-ref-unref", "fs-watch-file-enoent-after-deletion", "fs-watchfile",
+  "fs-statfs", "fs-promises-statfs-validate-path", "fs-fchmod",
+  "util-stripvtcontrolcharacters", "icu-transcode", "readline-emit-keypress-events",
+  "blob-createobjecturl", "mime-api", "util-types-exists", "urlpattern", "urlpattern-types", "urlpattern-invalidthis",
+  "net-socket-connect-invalid-autoselectfamily", "net-socket-connect-invalid-autoselectfamilyattempttimeout",
+  "dns-resolve-null-bytes", "http2-getpackedsettings", "path-glob", "stream-duplexpair", "os-eol", "os-constants-signals", "http-is-valid-header", "domain-add-remove", "domain-ee-error-listener", "domain-ee-implicit", "domain-ee",
+  "domain-enter-exit", "domain-intercept", "querystring-escape", "querystring-maxKeys-non-finite",
+  "querystring-multichar-separator", "sea-assets-not-in-sea", "sea-get-asset-keys", "util-parse-env",
+  "process-available-memory", "process-constrained-memory",
+  "process-release", "process-cpuUsage",
+  "process-threadCpuUsage-main-thread", "resource-usage",
+  "process-getactiveresources", "process-getactiveresources-track-interval-lifetime",
+  "process-getactiveresources-track-multiple-timers", "process-getactiveresources-track-timer-lifetime",
+  "process-getactiveresources-track-active-requests", "process-umask-mask",
+  "process-umask", "process-getactiveresources-track-active-handles",
+  "process-env-delete", "process-env-ignore-getter-setter",
+  "process-env-symbols", "process-chdir",
+  "process-chdir-errormessage", "process-ref-unref",
+  "process-emit", "process-uptime",
+  "os", "os-process-priority",
+  "diff", "console", "console-table", "console-clear", "console-instance", "console-methods",
+  "console-log-throw-primitive", "console-async-write-error", "console-sync-write-error",
+  "console-not-call-toString", "console-count", "console-stdio-setters", "console-self-assign",
+  "console-assign-undefined", "console-tty-colors-per-stream", "console-tty-colors", "console-group",
+  "cluster-setup-primary-argv", "cluster-setup-primary-cumulative",
+  "cluster-setup-primary-emit", "cluster-setup-primary-multiple",
+  "cluster-worker-constructor", "cluster-disconnect-with-no-workers",
+  "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
+  "worker-message-mark-as-uncloneable", "worker-message-port-constructor",
+  "worker-message-port-receive-message", "global-domexception",
+  "domexception-cause", "domexception-subclass",
+  "structuredClone-domexception", "btoa-atob",
+  "global-encoder",
+];
+const harness: Plugin = {
+  name: "extra-upstream-helpers",
+  setup(b) {
+    b.onResolve({filter:/^\.\.\/(?:common|common\/tmpdir|\.\.\/test\/common\/fixtures)$/}, arg =>
+      ({path:arg.path,namespace:"extra-helper"}));
+    b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
+      resolveDir:here,loader:"js",
+      contents:args.path.endsWith("/tmpdir") ?
+        'const path="/official-tmp";module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
+        : args.path.endsWith("fixtures")
+        ? 'module.exports={path:(...names)=>require("path").join("/official-fixtures",...names)}'
+        : 'module.exports=require("./official-common.cjs").common',
+    }));
+  }
+};
+const dir = mkdtempSync(join(tmpdir(),"cavetto-official-extra-"));
+let failures = 0;
+try {
+  for (const test of cases) {
+    if (!/^[a-z0-9_-]+$/i.test(test)) throw Error("Invalid case");
+    const name = 'test-'+test+'.js';
+    const source = resolve(checkout,"test/parallel",name);
+    const text = readFileSync(source,"utf8");
+    const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
+    // These two reference flags do not enable any engine API in the bundle.
+    if (flags.some(flag=>!["--no-warnings","--expose-internals"].includes(flag))) throw Error("Unsupported flags: "+name);
+    // Pipes themselves add a PipeWrap to getActiveResourcesInfo. Redirect
+    // output to a regular file so that the reference sees no extra handles.
+    const log = join(dir,name+".log");
+    const fd = openSync(log,"w");
+    let reference;
+    try {
+      reference = spawnSync(process.execPath,[...flags,source],{stdio:["ignore",fd,fd],timeout:5000});
+    } finally {closeSync(fd);}
+    const referenceOutput = readFileSync(log,"utf8");
+    const fixtures = test === "util-parse-env" ?
+      {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
+    const outfile = join(dir,name);
+    const contents = `const h=require("./official-common.cjs");
+      try {
+        h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))});
+        require(${JSON.stringify(source)});
+        h.bodyDone();
+      } catch(e) {h.fail(e)}`;
+    const data=join(dir,test);
+    mkdirSync(data);
+    const filename="/official-source/"+name;
+    const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify("/official-source")};
+    let banner;
+    if(/\bnew\s+Worker\(\s*__filename\b/.test(text)) {
+      const child=await config.workerSource(source,{plugins:[harness],define,
+        after:`const h=require("./official-common.cjs"),take=globalThis.__cavettoThreadTake;
+          globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
+      banner={js:"// cavetto-workers "+JSON.stringify({[filename]:child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+    }
+    await build({...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
+      plugins:[harness,config.app]});
+    const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
+      env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_OFFICIAL_LISTEN:(test === "process-getactiveresources-track-active-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+    });
+    const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
+    const result = line ? JSON.parse(line) : {};
+    const ref = reference.status !== 0 ? "FAIL" : /#\s*skip/i.test(referenceOutput) ? "SKIP" : "PASS";
+    const verdict = run.error?.message.includes("ETIMEDOUT") ? "TIMEOUT" : run.status === 0 ? result.verdict ?? "FAIL" : "FAIL";
+    if (verdict !== "PASS" || ref !== "PASS") failures++;
+    console.log(JSON.stringify({name,ref,verdict,reason:ref !== "PASS" ? referenceOutput.slice(0,400) : result.error ?? result.reason ?? run.error?.message ?? run.stderr.slice(-250)}));
+  }
+} finally { rmSync(dir,{recursive:true,force:true}); }
+if (failures) process.exitCode = 1;

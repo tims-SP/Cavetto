@@ -22,6 +22,14 @@ use tokio::{
     sync::{mpsc, watch},
 };
 use tokio_rustls::{client::TlsStream, TlsConnector};
+mod datagram;
+#[cfg(target_os = "linux")]
+mod explicit_ca;
+#[cfg(target_os = "linux")]
+mod process;
+pub const PROCESS_CAPABILITY: &str = "process.exec.fixed";
+pub(super) use datagram::scope as udp_scope;
+pub const UDP_CAPABILITY: &str = "network.udp.datagram";
 pub const TCP_CAPABILITY: &str = "network.tcp.client";
 pub(super) const MAX_SOCKETS: usize = 1200;
 const MAX_QUEUE: usize = 32;
@@ -31,14 +39,39 @@ const MAX_EVENTS: usize = 32768;
 #[derive(Default)]
 pub struct Wake {
     ready: Mutex<bool>,
+    callback: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     cv: Condvar,
 }
 impl Wake {
+    /// Bind after successful activation, including events queued during startup.
+    pub(super) fn attach(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let ready = self.ready.lock().expect("Node readiness lock poisoned");
+        self.callback
+            .set(Box::new(wake))
+            .unwrap_or_else(|_| unreachable!("one owner per generation"));
+        let pending = *ready;
+        drop(ready);
+        if pending {
+            if let Some(callback) = self.callback.get() {
+                callback();
+            }
+        }
+    }
+
+    pub(super) fn take(&self) -> bool {
+        std::mem::take(&mut *self.ready.lock().expect("Node readiness lock poisoned"))
+    }
+
     pub fn notify(&self) {
         let mut ready = self.ready.lock().unwrap();
         if !*ready {
             *ready = true;
             self.cv.notify_one();
+            let callback = self.callback.get();
+            drop(ready);
+            if let Some(wake) = callback {
+                wake();
+            }
         }
     }
     pub fn wait(&self, timeout: Duration) -> bool {
@@ -52,11 +85,47 @@ impl Wake {
         was
     }
 }
+// One event-loop reference per live process or worker. Closing the handle
+// releases its reference even on generation retirement or failed dispatch.
+pub(super) struct TaskReference {
+    metrics: Arc<Metrics>,
+    active: bool,
+}
+
+impl TaskReference {
+    pub(super) fn new(metrics: &Arc<Metrics>) -> Self {
+        metrics.active_tasks.fetch_add(1, Ordering::Relaxed);
+        Self {
+            metrics: metrics.clone(),
+            active: true,
+        }
+    }
+
+    pub(super) fn set(&mut self, active: bool) {
+        if self.active == active {
+            return;
+        }
+        self.active = active;
+        if active {
+            self.metrics.active_tasks.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.metrics.active_tasks.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for TaskReference {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 #[derive(Default)]
 pub struct Metrics {
     pub live: AtomicUsize,
     pub peak: AtomicUsize,
     pub active_timers: AtomicUsize,
+    pub referenced_timers: AtomicUsize,
     pub active_tasks: AtomicUsize,
     pub active_files: AtomicUsize,
     pub active_listeners: AtomicUsize,
@@ -93,7 +162,7 @@ impl Metrics {
                 self.$k.load(Ordering::Relaxed)
             };
         }
-        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"crypto_key_imported":get!(crypto_key_imported),"crypto_cipher_direct":get!(crypto_cipher_direct),"crypto_inplace_bytes":get!(crypto_inplace_bytes),"crypto_cipher_buffered":get!(crypto_cipher_buffered),"crypto_cipher_buffered_peak":get!(crypto_cipher_buffered_peak),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)})
+        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"referenced_timers":get!(referenced_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"crypto_key_imported":get!(crypto_key_imported),"crypto_cipher_direct":get!(crypto_cipher_direct),"crypto_inplace_bytes":get!(crypto_inplace_bytes),"crypto_cipher_buffered":get!(crypto_cipher_buffered),"crypto_cipher_buffered_peak":get!(crypto_cipher_buffered_peak),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)})
     }
 }
 /// One admission per physical socket, shared across protocol ownership transfer.
@@ -127,17 +196,37 @@ impl Drop for Payload {
             .fetch_sub(self.data.len(), Ordering::Relaxed);
     }
 }
+mod http2;
 enum Command {
+    Http2(Value, tokio::sync::OwnedSemaphorePermit),
     Write(u64, Payload),
+    Datagram(u64, Payload, Arc<tokio::net::UdpSocket>),
     Resume,
     Upgrade(String),
     End,
 }
 struct Timer {
+    referenced: bool,
+    metrics: Arc<Metrics>,
     cancel: watch::Sender<bool>,
     pending: Arc<AtomicBool>,
     seq: u64,
     repeat: bool,
+}
+impl Timer {
+    fn reference(&mut self, value: bool) {
+        if self.referenced != value {
+            self.referenced = value;
+            if value {
+                self.metrics.referenced_timers.fetch_add(1, Ordering::Relaxed);
+            } else {
+                self.metrics.referenced_timers.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+impl Drop for Timer {
+    fn drop(&mut self) { self.reference(false); }
 }
 struct TimerGuard(Arc<Metrics>);
 impl Drop for TimerGuard {
@@ -151,9 +240,14 @@ struct Socket {
     handle: String,
     read_credit: bool,
 }
-pub enum Event {
+enum Event {
+    #[cfg(target_os = "linux")]
+    Child(u64, Value),
+    Http2(u64, Value, tokio::sync::OwnedSemaphorePermit),
+    Accepted(u64, Socket, Value),
     Connected(u64, Value),
     Data(u64, Vec<u8>),
+    Packet(u64, Vec<u8>, SocketAddr),
     Write(u64, u64),
     End(u64),
     Closed(u64, String),
@@ -198,15 +292,97 @@ impl Drop for Resource {
             .send(Event::Closed(self.id, std::mem::take(&mut self.error)));
     }
 }
+trait Incoming: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Incoming for T {}
+
+/// Accepted sockets get their own revocable handles. A graceful listener close
+/// stops accepting connections without terminating clients that are draining.
+#[derive(Clone)]
+pub(super) struct Acceptor {
+    emitter: Emitter,
+    permissions: Arc<DynamicPermissionEngine>,
+    generation: String,
+}
+
+impl Acceptor {
+    pub(super) async fn serve(
+        self,
+        id: u64,
+        stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
+        capability: &str,
+        scope: &str,
+        lease: Arc<SocketLease>,
+        info: Value,
+    ) {
+        let (cancel, mut rx) = watch::channel(false);
+        let signal = cancel.clone();
+        let Ok(handle) = self.permissions.register_host_locked_handle(
+            capability,
+            &self.generation,
+            scope,
+            if capability == super::node_server::UNIX_LISTEN { "unix.accept" } else { "tcp.accept" },
+            Arc::new(move || {
+                signal.send_replace(true);
+            }),
+        ) else {
+            // Revocation can race the accept or TLS handshake.
+            return;
+        };
+        let (tx, mut commands) = mpsc::channel(MAX_QUEUE);
+        let mut resource = Resource {
+            _lease: lease,
+            id,
+            handle: handle.clone(),
+            generation: self.generation,
+            permissions: self.permissions,
+            metrics: self.emitter.metrics.clone(),
+            emitter: self.emitter,
+            error: String::new(),
+        };
+        resource.emitter.send(Event::Accepted(
+            id,
+            Socket {
+                tx,
+                cancel,
+                handle,
+                read_credit: false,
+            },
+            info,
+        ));
+        let result = tokio::select! {
+            biased;
+            _ = cancelled(&mut rx) => Err("EACCES: accepted socket revoked".into()),
+            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, &mut commands) => result,
+        };
+        if let Err(error) = result {
+            resource.error = error;
+        }
+    }
+}
+
 enum Stream {
+    Accepted(Box<dyn Incoming>),
     Tcp(TcpStream),
     Tls(Box<TlsStream<TcpStream>>),
+    #[cfg(target_os = "linux")]
+    ExplicitCa(Box<tokio_rustls::client::TlsStream<Box<dyn Incoming>>>, bool),
     Upgraded(Box<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>),
 }
 impl Stream {
     fn tls_info(&self) -> Value {
         match self {
-            Self::Tcp(_) | Self::Upgraded(_) => Value::Null,
+            Self::Tcp(_) | Self::Upgraded(_) | Self::Accepted(_) => Value::Null,
+            #[cfg(target_os = "linux")]
+            Self::ExplicitCa(s, alias) => json!({
+                "localAlias": alias,
+                "protocol": match s.get_ref().1.protocol_version() {
+                    Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
+                    Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
+                    _ => "unknown",
+                },
+                "resumed": s.get_ref().1.handshake_kind()==Some(rustls::HandshakeKind::Resumed),
+                "selfSignedLeaf": explicit_ca::self_signed_leaf(&s.get_ref().1),
+            }),
             Self::Tls(s) => {
                 let c = s.get_ref().1;
                 json!({"resumed":c.handshake_kind()==Some(rustls::HandshakeKind::Resumed),"protocol":match c.protocol_version(){Some(rustls::ProtocolVersion::TLSv1_3)=>"TLSv1.3",Some(rustls::ProtocolVersion::TLSv1_2)=>"TLSv1.2",_=>"unknown"}})
@@ -223,7 +399,10 @@ impl AsyncRead for Stream {
         match &mut *self {
             Self::Tcp(s) => Pin::new(s).poll_read(cx, b),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, b),
+            #[cfg(target_os = "linux")]
+            Self::ExplicitCa(s, _) => Pin::new(s.as_mut()).poll_read(cx, b),
             Self::Upgraded(s) => Pin::new(s.as_mut()).poll_read(cx, b),
+            Self::Accepted(s) => Pin::new(s.as_mut()).poll_read(cx, b),
         }
     }
 }
@@ -236,21 +415,30 @@ impl AsyncWrite for Stream {
         match &mut *self {
             Self::Tcp(s) => Pin::new(s).poll_write(cx, b),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, b),
+            #[cfg(target_os = "linux")]
+            Self::ExplicitCa(s, _) => Pin::new(s.as_mut()).poll_write(cx, b),
             Self::Upgraded(s) => Pin::new(s.as_mut()).poll_write(cx, b),
+            Self::Accepted(s) => Pin::new(s.as_mut()).poll_write(cx, b),
         }
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
         match &mut *self {
             Self::Tcp(s) => Pin::new(s).poll_flush(cx),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
+            #[cfg(target_os = "linux")]
+            Self::ExplicitCa(s, _) => Pin::new(s.as_mut()).poll_flush(cx),
             Self::Upgraded(s) => Pin::new(s.as_mut()).poll_flush(cx),
+            Self::Accepted(s) => Pin::new(s.as_mut()).poll_flush(cx),
         }
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
         match &mut *self {
             Self::Tcp(s) => Pin::new(s).poll_shutdown(cx),
             Self::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
+            #[cfg(target_os = "linux")]
+            Self::ExplicitCa(s, _) => Pin::new(s.as_mut()).poll_shutdown(cx),
             Self::Upgraded(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
+            Self::Accepted(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
         }
     }
 }
@@ -280,25 +468,56 @@ async fn cancelled(rx: &mut watch::Receiver<bool>) {
         }
     }
 }
+struct TlsTarget {
+    name: String,
+    #[cfg(target_os = "linux")]
+    explicit_ca: Option<(Arc<str>, bool, Option<explicit_ca::Alias>)>,
+}
+
 async fn run_socket(
     mut resource: Resource,
+    bound: Option<Arc<tokio::net::TcpListener>>,
+    http2: bool,
     addr: SocketAddr,
-    tls: Option<String>,
+    source: Option<std::net::IpAddr>,
+    tls: Option<TlsTarget>,
     tls_config: Option<Arc<rustls::ClientConfig>>,
     mut commands: mpsc::Receiver<Command>,
     mut cancel: watch::Receiver<bool>,
 ) {
     let result = async {
-        let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
+        let dial = async {
+            if let Some(source) = source {
+                let socket = if source.is_ipv4() {
+                    tokio::net::TcpSocket::new_v4()?
+                } else {
+                    tokio::net::TcpSocket::new_v6()?
+                };
+                socket.bind(SocketAddr::new(source, 0))?;
+                socket.connect(addr).await
+            } else {
+                TcpStream::connect(addr).await
+            }
+        };
+        let tcp = tokio::time::timeout(Duration::from_secs(5), dial)
             .await
             .map_err(|_| "TCP timeout")?
             .map_err(|e| e.to_string())?;
+        drop(bound);
         tcp.set_nodelay(true).map_err(|e| e.to_string())?;
-        let stream = if let Some(name) = tls {
-            handshake(tcp, tls_config.clone(), name).await?
-        } else {
-            Stream::Tcp(tcp)
+        let stream = match tls {
+            #[cfg(target_os = "linux")]
+            Some(TlsTarget { name, explicit_ca: Some((ca, direct, alias)) }) => {
+                explicit_ca::connect(tcp, &name, &ca, direct, alias).await?
+            }
+            Some(target) => handshake(tcp, tls_config.clone(), target.name).await?,
+            None => Stream::Tcp(tcp),
         };
+        if http2 {
+            return http2::drive(&resource, stream, &mut commands)
+                .await
+                .map_err(|error| error.to_string());
+        }
         drive_socket(&resource, stream, tls_config, &mut commands).await
     };
     let result = tokio::select! {biased;_=cancelled(&mut cancel)=>Err("EACCES: capability revoked or closed".into()),r=result=>r};
@@ -313,9 +532,11 @@ async fn drive_socket(
     commands: &mut mpsc::Receiver<Command>,
 ) -> Result<(), String> {
     let id = resource.id;
-    resource
-        .emitter
-        .send(Event::Connected(id, stream.tls_info()));
+    if !matches!(stream, Stream::Accepted(_)) {
+        resource
+            .emitter
+            .send(Event::Connected(id, stream.tls_info()));
+    }
     let (mut reader, mut writer) = tokio::io::split(stream);
     let mut capacity = 4096usize;
     let mut resume = false;
@@ -363,6 +584,8 @@ async fn drive_socket(
           Some(Command::Resume)=>resume=true,
           Some(Command::Write(cb,p))=>{if ending{return Err("write after end".into())}if p.data.is_empty(){resource.emitter.send(Event::Write(id,cb))}else{pending.push_back((cb,p,0));}}
           Some(Command::Upgrade(name))=>{upgrade=Some(name);resume=false;}
+          Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
+          Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
           Some(Command::End)=>ending=true
          },
          result=async {if let Some((_,p,offset))=pending.front(){writer.write(&p.data[*offset..]).await.map(Written::Bytes)}else{writer.flush().await.map(|_|Written::Flushed)}},if writing=>match result{
@@ -405,16 +628,26 @@ async fn run_upgrade(
     }
 }
 pub struct NodeIo {
+    h2_limit: Arc<tokio::sync::Semaphore>,
     pub(super) runtime: Handle,
     permissions: Arc<DynamicPermissionEngine>,
     ctx: ExecutionContext,
     endpoint: Option<SocketAddr>,
     tls: Option<Arc<rustls::ClientConfig>>,
+    host_ca: Arc<str>,
+    #[cfg(target_os = "linux")]
+    direct_identity: bool,
+    #[cfg(target_os = "linux")]
+    local_aliases: std::collections::BTreeMap<String, explicit_ca::Alias>,
     pub wake: Arc<Wake>,
     pub metrics: Arc<Metrics>,
     emitter: Emitter,
     rx: mpsc::Receiver<Event>,
     sockets: HashMap<u64, Socket>,
+    udp_id: Option<u64>,
+    local_udp: HashMap<u64, Arc<tokio::net::UdpSocket>>,
+    #[cfg(target_os = "linux")]
+    children: HashMap<u64, process::Running>,
     timers: HashMap<u64, Timer>,
     next: u64,
     timer_seq: u64,
@@ -427,6 +660,8 @@ impl NodeIo {
         ctx: ExecutionContext,
         endpoint: Option<SocketAddr>,
         ca: &str,
+        #[cfg(target_os = "linux")] local_identity: Option<&str>,
+        #[cfg(target_os = "linux")] aliases: std::collections::BTreeMap<String, String>,
     ) -> Result<Self, String> {
         let tls = if ca.is_empty() {
             None
@@ -463,12 +698,22 @@ impl NodeIo {
             permissions,
             ctx,
             endpoint,
+            host_ca: Arc::from(ca),
+            #[cfg(target_os = "linux")]
+            local_aliases: explicit_ca::aliases(local_identity, aliases).map_err(|e| e.to_string())?,
+            #[cfg(target_os = "linux")]
+            direct_identity: !ca.is_empty() && local_identity.is_some_and(|cert| cert.trim() == ca.trim()),
             tls,
             wake,
             metrics,
             emitter,
             rx,
             sockets: HashMap::new(),
+            h2_limit: Arc::new(tokio::sync::Semaphore::new(16)),
+            udp_id: None,
+            local_udp: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            children: HashMap::new(),
             timers: HashMap::new(),
             next: 1,
             timer_seq: 1,
@@ -480,7 +725,49 @@ impl NodeIo {
             .get(&id)
             .filter(|s| !*s.cancel.borrow() && self.permissions.is_handle_active(&s.handle))
     }
-    pub fn connect(&mut self, host: &str, port: u16, tls: Option<String>) -> Result<u64, String> {
+    pub fn h2_request(&self, id: u64, request: &Value) -> Result<(), String> {
+        let socket = self.valid(id).ok_or("EACCES: HTTP/2 session unavailable")?;
+        if request.to_string().len() > 384 * 1024 {
+            return Err("EFBIG: HTTP/2 request exceeds budget".into());
+        }
+        let permit = self
+            .h2_limit
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?;
+        socket
+            .tx
+            .try_send(Command::Http2(request.clone(), permit))
+            .map_err(|_| "ENOBUFS: HTTP/2 session unavailable".into())
+    }
+
+    // The same loopback-only source restriction applies to interface probes
+    // and live dials. No outbound connection is made by this probe.
+    pub(super) fn can_bind_loopback(&self, address:&str) -> Result<bool,String> {
+        let source = address.parse::<std::net::IpAddr>().map_err(|_|"EINVAL: localAddress")?;
+        let scope = self.endpoint.filter(|peer| peer.port()==0 && peer.ip().is_loopback()
+            && source.is_loopback() && source.is_ipv4()==peer.is_ipv4())
+            .ok_or("EACCES: loopback binding not authorized")?;
+        if !self.permissions.evaluate(&self.ctx,TCP_CAPABILITY,Some(&scope.to_string()),None,false).allowed {
+            return Err("EACCES: TCP grant revoked".into());
+        }
+        let endpoint=SocketAddr::new(source,0);
+        let socket=socket2::Socket::new(socket2::Domain::for_address(endpoint),socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP)).map_err(|_|"EIO: socket unavailable")?;
+        Ok(socket.bind(&endpoint.into()).is_ok())
+    }
+
+    pub fn connect(
+        &mut self,
+        host: &str,
+        port: u16,
+        tls: Option<String>,
+        http2: bool,
+        ca: Option<&str>,
+        local_address: Option<&str>,
+        allow_local_alias: bool,
+        server: &super::node_server::NodeServer,
+    ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: event queue exhausted".into());
         }
@@ -488,33 +775,84 @@ impl NodeIo {
             .parse()
             .map_err(|_| "ENOTSUP: DNS provider not installed")?;
         let addr = SocketAddr::new(ip, port);
-        if self.endpoint != Some(addr)
-            || !self
-                .permissions
-                .evaluate(
-                    &self.ctx,
-                    TCP_CAPABILITY,
-                    Some(&addr.to_string()),
-                    None,
-                    false,
-                )
-                .allowed
+        let endpoint = self.endpoint.ok_or("EACCES: endpoint not granted")?;
+        let paired = server.paired_ipv6(addr);
+        let bound = if endpoint.port() == 0 && ip.is_loopback() && (ip == endpoint.ip() || paired) {
+            Some(
+                server
+                    .own_listener(addr)
+                    .ok_or("EACCES: not an owned listener")?,
+            )
+        } else if endpoint == addr && port != 0 {
+            None
+        } else {
+            return Err("EACCES: endpoint not granted".into());
+        };
+        // An explicit source can only select a loopback address when the
+        // destination is an owned listener. It never expands the peer grant.
+        let source = local_address.map(|value| value.parse::<std::net::IpAddr>())
+            .transpose().map_err(|_| "EINVAL: invalid localAddress")?;
+        if let Some(local) = source {
+            if bound.is_none() || !local.is_loopback() || local.is_ipv4() != ip.is_ipv4() {
+                return Err("EACCES: source address not authorized".into());
+            }
+        }
+        let scope = if paired { "[::1]:0".to_owned() } else { endpoint.to_string() };
+        if !self
+            .permissions
+            .evaluate(&self.ctx, TCP_CAPABILITY, Some(&scope), None, false)
+            .allowed
         {
             return Err("EACCES: endpoint not granted".into());
         }
         if self.sockets.len() >= MAX_SOCKETS {
             return Err("EMFILE: socket budget".into());
         }
+        if let Some(pem) = ca {
+            if tls.is_none() || http2 || pem.trim().is_empty() || pem.trim() != self.host_ca.trim() {
+                return Err("EACCES: requested TLS trust roots do not match host configuration".into());
+            }
+        }
+        let tls = tls.map(|name| TlsTarget {
+            #[cfg(target_os = "linux")]
+            // On Linux the supplied host trust bundle also applies when the
+            // caller uses the default CA option. rustls validates DNS and IP
+            // identities, including legacy certificates without SANs.
+            explicit_ca: (!http2 && !self.host_ca.is_empty() && (ca.is_some() || bound.is_some()))
+                .then(|| {
+                    let alias = if bound.is_some() && allow_local_alias && !self.direct_identity {
+                        self.local_aliases.get(&name.to_ascii_lowercase()).cloned()
+                    } else {
+                        None
+                    };
+                    (self.host_ca.clone(), bound.is_some() && self.direct_identity, alias)
+                }),
+            name,
+        });
+        let (id,resource,commands,rx)=self.outbound(TCP_CAPABILITY,&scope,"tcp")?;
+        let mut tls_config = self.tls.clone();
+        if http2 {
+            if let Some(config) = &mut tls_config {
+                Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()];
+            }
+        }
+        self.runtime.spawn(run_socket(
+            resource, bound, http2, addr, source, tls, tls_config, commands, rx,
+        ));
+        Ok(id)
+    }
+    fn outbound(&mut self, capability:&str, scope:&str, kind:&str)
+        ->Result<(u64, Resource, mpsc::Receiver<Command>, watch::Receiver<bool>), String> {
         let lease = SocketLease::admit(&self.metrics)?;
         let (cancel, rx) = watch::channel(false);
         let c = cancel.clone();
         let handle = self
             .permissions
             .register_host_locked_handle(
-                TCP_CAPABILITY,
+                capability,
                 &self.ctx.generation_id,
-                &addr.to_string(),
-                "tcp",
+                scope,
+                kind,
                 Arc::new(move || {
                     c.send_replace(true);
                 }),
@@ -542,15 +880,53 @@ impl NodeIo {
                 read_credit: false,
             },
         );
-        self.runtime.spawn(run_socket(
-            resource,
-            addr,
-            tls,
-            self.tls.clone(),
-            commands,
-            rx,
-        ));
+        Ok((id,resource,commands,rx))
+    }
+
+    #[cfg(target_os="linux")]
+    pub(super) fn connect_unix(&mut self,path:&str,pin:Arc<std::fs::File>,tls:Option<String>,ca:Option<&str>)->Result<u64,String>{
+        use std::os::fd::AsRawFd;
+        if self.sockets.len()>=MAX_SOCKETS || self.metrics.event_overflow.load(Ordering::Acquire) {
+            return Err("ENOBUFS: Unix socket budget".into());
+        }
+        if tls.is_some() && (self.host_ca.is_empty() || ca.is_some_and(|pem|pem.trim()!=self.host_ca.trim())) {
+            return Err("EACCES: Unix TLS requires host-approved trust roots".into());
+        }
+        let (id,mut resource,mut commands,mut cancel)=self.outbound(super::node_server::UNIX_LISTEN,path,"unix.connect")?;
+        let roots=self.host_ca.clone();
+        let direct=self.direct_identity;
+        self.runtime.spawn(async move {
+            let work=async {
+                // Connect via the pinned socket inode, even if the path is concurrently replaced.
+                let name=format!("/proc/self/fd/{}",pin.as_raw_fd());
+                let socket=tokio::time::timeout(Duration::from_secs(5),tokio::net::UnixStream::connect(name))
+                    .await.map_err(|_|"Unix socket timeout")?.map_err(|e|e.to_string())?;
+                drop(pin);
+                let stream=if let Some(name)=tls {
+                    explicit_ca::connect(socket,&name,&roots,direct,None).await?
+                }else{
+                    resource.emitter.send(Event::Connected(id, Value::Null));
+                    Stream::Accepted(Box::new(socket))
+                };
+                drive_socket(&resource,stream,None,&mut commands).await
+            };
+            let result=tokio::select! {
+                biased;
+                _=cancelled(&mut cancel)=>Err("EACCES: Unix socket revoked".into()),
+                result=work=>result,
+            };
+            if let Err(message)=result{resource.error=message}
+            drop(resource);
+        });
         Ok(id)
+    }
+
+    pub(super) fn acceptor(&self) -> Acceptor {
+        Acceptor {
+            emitter: self.emitter.clone(),
+            permissions: self.permissions.clone(),
+            generation: self.ctx.generation_id.clone(),
+        }
     }
     pub fn contains(&self, id: u64) -> bool {
         self.sockets.contains_key(&id)
@@ -608,7 +984,24 @@ impl NodeIo {
         Ok(())
     }
     pub fn write(&self, id: u64, cb: u64, bytes: &[u8]) -> bool {
-        if bytes.len() > 1024 * 1024 {
+        self.write_to(id, cb, bytes, None)
+    }
+    pub(super) fn write_to(&self, id: u64, cb: u64, bytes: &[u8], port: Option<u16>) -> bool {
+        // Hold the receiver open until send_to completes. An application
+        // cannot redirect a queued write by closing and reusing a port.
+        let peer = match (self.local_udp.contains_key(&id), port) {
+            (true, Some(port)) => {
+                let Some((_, socket)) = self.local_udp.iter().find(|(other, socket)| {
+                    socket.local_addr().is_ok_and(|a| a.port() == port) && self.valid(**other).is_some()
+                }) else { return false };
+                Some(socket.clone())
+            }
+            (false, None) => None,
+            _ => return false,
+        };
+        if bytes.len() > 1024 * 1024
+            || ((self.udp_id == Some(id) || peer.is_some()) && bytes.len() > datagram::MAX_PAYLOAD)
+        {
             return false;
         }
         let Some(s) = self.valid(id) else {
@@ -628,17 +1021,15 @@ impl NodeIo {
         self.metrics
             .write_copy
             .fetch_add(n as u64, Ordering::Relaxed);
-        s.tx.try_send(Command::Write(
-            cb,
-            Payload {
-                data: bytes.to_vec(),
-                metrics: self.metrics.clone(),
-            },
-        ))
-        .is_ok()
+        let payload = Payload { data: bytes.to_vec(), metrics: self.metrics.clone() };
+        s.tx.try_send(match peer {
+            Some(dest) => Command::Datagram(cb, payload, dest),
+            None => Command::Write(cb, payload),
+        }).is_ok()
     }
     pub fn command(&mut self, id: u64, op: &str, name: &str) -> bool {
         if op == "close" {
+            self.local_udp.remove(&id);
             if let Some(s) = self.sockets.remove(&id) {
                 s.cancel.send_replace(true);
             }
@@ -681,20 +1072,34 @@ impl NodeIo {
         let seq = self.timer_seq;
         self.timer_seq += 1;
         let pending = Arc::new(AtomicBool::new(false));
+        self.metrics.referenced_timers.fetch_add(1, Ordering::Relaxed);
         self.timers.insert(
             id,
             Timer {
+                referenced: true,
+                metrics: self.metrics.clone(),
                 cancel: t,
                 pending: pending.clone(),
                 seq,
                 repeat,
             },
         );
+        // Immediate callbacks enter the next host poll in insertion order. No
+        // clock tick or background task is needed, and clear still checks seq.
+        if ms == 0 && !repeat {
+            self.emitter.send(Event::Timer(id, seq));
+            return true;
+        }
         let emitter = self.emitter.clone();
         self.metrics.active_timers.fetch_add(1, Ordering::Relaxed);
         let guard = TimerGuard(self.metrics.clone());
         self.runtime.spawn(async move{let _guard=guard;loop{tokio::select!{biased;_=cancelled(&mut c)=>break,_=tokio::time::sleep(Duration::from_millis(ms.max(1)))=>{if !pending.swap(true,Ordering::AcqRel){emitter.send(Event::Timer(id,seq));}if !repeat{break}}}}});
         true
+    }
+    pub fn reference_timer(&mut self, id: u64, value: bool) {
+        if let Some(timer) = self.timers.get_mut(&id) {
+            timer.reference(value);
+        }
     }
     pub fn clear_timer(&mut self, id: u64) {
         if let Some(t) = self.timers.remove(&id) {
@@ -720,9 +1125,40 @@ impl NodeIo {
         for _ in 0..8192 {
             let Ok(e) = self.rx.try_recv() else { break };
             match e {
+                #[cfg(target_os = "linux")]
+                Event::Child(id, result) => {
+                    if let Some(child) = self.children.remove(&id) {
+                        out.push(json!(["child", id, child.finish(self, result)]));
+                    }
+                }
+                Event::Accepted(id, socket, info) => {
+                    if self.permissions.is_handle_active(&socket.handle) && !*socket.cancel.borrow()
+                    {
+                        self.sockets.insert(id, socket);
+                        out.push(json!(["tcp_accept", id, info]));
+                    }
+                }
+                Event::Http2(id, message, _permit) => {
+                    if self.valid(id).is_some() {
+                        out.push(json!(["http2", id, message]));
+                    }
+                }
                 Event::Connected(id, tls) => {
                     if self.valid(id).is_some() {
                         out.push(json!(["connect", id, tls]));
+                    }
+                }
+                Event::Packet(id, bytes, source) => {
+                    if self.valid(id).is_none() { continue; }
+                    self.sockets.get_mut(&id).unwrap().read_credit = false;
+                    if self.local_udp.iter().any(|(other, s)| {
+                        s.local_addr().ok() == Some(source) && self.valid(*other).is_some()
+                    }) {
+                        let n = bytes.len();
+                        self.read_data.insert(id, bytes);
+                        out.push(json!(["packet", id, [n, source.port()]]));
+                    } else {
+                        self.command(id, "resume", "");
                     }
                 }
                 Event::Data(id, bytes) => {
@@ -740,6 +1176,7 @@ impl NodeIo {
                 }
                 Event::End(id) => out.push(json!(["end", id])),
                 Event::Closed(id, reason) => {
+                    self.local_udp.remove(&id);
                     self.sockets.remove(&id);
                     self.read_data.remove(&id);
                     out.push(json!(["close", id, reason]));

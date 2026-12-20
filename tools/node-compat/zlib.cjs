@@ -24,3 +24,21 @@ for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','u
  exportsWithBudgets[k]=(d,o,cb)=>{if(typeof o==='function'){cb=o;o={}}if(typeof cb!=='function')throw TypeError('callback required');return zlib[k](oneShotInput(d),oneShot(o),cb)};
 }
 module.exports=exportsWithBudgets;
+
+const {deflateOptions,numeric}=require('./codec-options.ts');
+exportsWithBudgets.constants=Object.freeze(Object.fromEntries(
+ Object.entries(zlib).filter(([name])=>name.startsWith('Z_'))));
+for(const name of ['Deflate','DeflateRaw']){
+ const Base=zlib[name];
+ class Compressor extends Base{
+  constructor(options){super(deflateOptions(options??{}))}
+  params(level,strategy,cb){
+   numeric('level',level,-1,9,false);
+   numeric('strategy',strategy,0,4,false);
+   return super.params(level,strategy,cb);
+  }
+ }
+ Object.defineProperty(Compressor,'name',{value:name});
+ exportsWithBudgets[name]=new Proxy(Compressor,{apply:(ctor,_,args)=>Reflect.construct(ctor,args)});
+ exportsWithBudgets['create'+name]=options=>new Compressor(options);
+}

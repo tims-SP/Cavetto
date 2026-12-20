@@ -1,0 +1,127 @@
+// Spec: docs/specs/node-compat.md
+import {Buffer} from "node:buffer";
+import {ReadableStream} from "web-streams-polyfill";
+
+type Part = string | ArrayBuffer | ArrayBufferView | Blob;
+function view(part: ArrayBuffer | ArrayBufferView): Uint8Array {
+  if (part instanceof ArrayBuffer) return new Uint8Array(part);
+  if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
+  throw Object.assign(new TypeError("Expected a binary view"), {code: "ERR_INVALID_ARG_TYPE"});
+}
+
+export function isAscii(input: ArrayBuffer | ArrayBufferView): boolean {
+  return view(input).every(byte => byte < 128);
+}
+
+export function isUtf8(input: ArrayBuffer | ArrayBufferView): boolean {
+  const bytes = view(input);
+  try {
+    new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+    return true;
+  } catch (error) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
+}
+
+import {storage, type Segment} from "./blob-storage.ts";
+// Each segment is immutable. File segments revalidate the descriptor on every read.
+export class Blob {
+  readonly #type: string;
+  constructor(parts: Iterable<Part> = [], options: {type?: string} = {}) {
+    if (typeof parts === "string" || !parts?.[Symbol.iterator]) {
+      throw Object.assign(new TypeError("Expected iterable blob parts"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    const type = String(options.type ?? "");
+    this.#type = /[^ -~]/.test(type) ? "" : type.toLowerCase();
+    const segments: Segment[] = [];
+    for (const part of parts) {
+      if (part instanceof Blob) {
+        for (const segment of storage.get(part)!) segments.push(segment);
+      } else {
+        const bytes = part instanceof ArrayBuffer || ArrayBuffer.isView(part) ?
+          new Uint8Array(view(part)) : Buffer.from(String(part));
+        segments.push({file:false,size:bytes.length,read:(offset,n)=>bytes.subarray(offset,offset+n)});
+      }
+    }
+    storage.set(this,segments);
+  }
+  get size() { return storage.get(this)!.reduce((sum,item)=>sum+item.size,0); }
+  get type() { return this.#type; }
+  get [Symbol.toStringTag]() { return "Blob"; }
+  *#chunks() {
+    for (const piece of storage.get(this)!) {
+      if (!piece.size && piece.file) piece.read(0,0);
+      for (let i=0;i<piece.size;i+=65536)
+        yield piece.read(i,Math.min(65536,piece.size-i));
+    }
+  }
+  async bytes() {
+    const buffer = new Uint8Array(this.size);
+    let offset = 0;
+    for (const piece of this.#chunks()) {
+      buffer.set(piece,offset);
+      offset += piece.length;
+    }
+    return buffer;
+  }
+  async arrayBuffer() { return (await this.bytes()).buffer; }
+  async text() { return new TextDecoder().decode(await this.bytes()); }
+  slice(start=0, end=this.size, type = "") {
+    const size = this.size;
+    const normalize = (v:number) => {
+      const n = Math.trunc(v) || 0;
+      return n < 0 ? Math.max(0,size+n) : Math.min(size,n);
+    };
+    const first = normalize(start), last = normalize(end);
+    const segments: Segment[] = [];
+    let position = 0;
+    for (const part of storage.get(this)!) {
+      const offset = Math.max(0,first-position);
+      const length = Math.min(last-position,part.size)-offset;
+      if (length > 0) segments.push({file:part.file,size:length,read:(i,n)=>part.read(i+offset,n)});
+      position += part.size;
+    }
+    const result = new Blob([],{type});
+    storage.set(result,segments);
+    return result;
+  }
+  stream() {
+    const parts = this.#chunks();
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = parts.next();
+        if (next.done) controller.close();
+        else controller.enqueue(new Uint8Array(next.value));
+      },
+    });
+  }
+  textStream() {
+    const decoder = new TextDecoder();
+    const parts = this.#chunks();
+    return new ReadableStream<string>({
+      pull(controller) {
+        // A chunk can end midway through a UTF-8 scalar. Keep reading until
+        // we have text or EOF so that a pending reader is always settled.
+        for (;;) {
+          const next = parts.next();
+          const text = next.done ? decoder.decode() : decoder.decode(next.value,{stream:true});
+          if (text) controller.enqueue(text);
+          if (next.done) controller.close();
+          if (text || next.done) return;
+        }
+      },
+    });
+  }
+}
+
+export class File extends Blob {
+  readonly name: string;
+  readonly lastModified: number;
+  constructor(parts: Iterable<Part>, name: string, options: {type?: string; lastModified?: number} = {}) {
+    super(parts, options);
+    this.name = String(name);
+    this.lastModified = options.lastModified === undefined ? Date.now() : Number(options.lastModified);
+  }
+  override get [Symbol.toStringTag]() { return "File"; }
+}

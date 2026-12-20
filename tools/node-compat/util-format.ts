@@ -1,0 +1,151 @@
+// Spec: docs/specs/node-compat.md
+import {inspect, type InspectOptions} from "node:util";
+
+const defaults = {colors:false,depth:2,numericSeparator:false,showHidden:false,customInspect:true};
+const legacyInspect = inspect;
+const defaultOptions = legacyInspect.defaultOptions ?? defaults;
+
+function numeric(value:number | bigint, options: InspectOptions) {
+  const raw = Object.is(value,-0) ? "-0" : String(value);
+  const suffix = typeof value === "bigint" ? "n" : "";
+  if (!(options.numericSeparator ?? defaultOptions.numericSeparator) || raw.includes("e")) return raw+suffix;
+  const [integer="",fraction] = raw.split(".");
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g,"_") +
+    (fraction ? "."+fraction.replace(/\d{3}(?=\d)/g,"$&_") : "") + suffix;
+}
+
+const custom=Symbol.for("nodejs.util.inspect.custom");
+export function display(value:unknown, options:InspectOptions):string {
+  if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
+    const hook=Reflect.get(value,custom);
+    if(typeof hook==="function" && hook!==inspectValue) {
+      const result:unknown=Reflect.apply(hook,value,[options.depth ?? 2,options,inspectValue]);
+      if(typeof result==="string") return result;
+      if(result!==value) return display(result,{...options,customInspect:false});
+    }
+  }
+  if (typeof value==="symbol") return String(value);
+  if (typeof value==="bigint" || typeof value==="number") {
+    const text = numeric(value,options);
+    return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
+  }
+  if(value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  if(typeof value==="function" && !value.name && !options.showHidden && !Object.keys(value).length) return "[Function (anonymous)]";
+  if(value && typeof value==="object" && options.customInspect===false && Object.getOwnPropertySymbols(value).length &&
+      Object.getPrototypeOf(value)===Object.prototype) return shallow(value,options);
+  const result=legacyInspect(value,options);
+  if(result.startsWith("{ ") && result.endsWith(" }") && result.includes("\n") && options.compact!==true)
+    return "{\n  "+result.slice(2,-2)+"\n}";
+  return result;
+}
+
+// At depth zero, collapse non-empty children without invoking their getters.
+function shallow(value:object,options:InspectOptions):string {
+  const array=Array.isArray(value);
+  const proto=Object.getPrototypeOf(value);
+  const constructor=proto && Object.getOwnPropertyDescriptor(proto,"constructor")?.value;
+  const name=typeof constructor==="function" ? constructor.name : "";
+  const prefix=!proto ? "[Object: null prototype] " : name && name!=="Object" && name!=="Array" ?
+    name+(array ? "("+value.length+")" : "")+" " : "";
+  const fields:string[]=[];
+  let index=0;
+  const skip=(next:number)=>{
+    const gap=next-index;
+    if(gap>0) fields.push("<"+gap+" empty item"+(gap>1?"s":"")+">");
+  };
+  const opts={...options,depth:0,colors:false};
+  for(const key of Reflect.ownKeys(value)){
+    const d=Object.getOwnPropertyDescriptor(value,key);
+    if(!d?.enumerable) continue;
+    let label="";
+    if(array && typeof key==="string" && String(Number(key))===key && Number(key)>=0 && Number(key)<value.length && Number.isInteger(+key)) {
+      skip(+key);
+      index=+key+1;
+    } else {
+      label=(typeof key==="symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key)?key:display(key,opts))+": ";
+    }
+    const item:unknown=d.value;
+    const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" :
+      item && typeof item==="object" && Object.keys(item).length ?
+      (Array.isArray(item) ? "[Array]" : "[Object]") : display(item,opts);
+    fields.push(label+text);
+  }
+  if(array) skip(value.length);
+  if(!array && fields.join(", ").length+prefix.length+4>(options.breakLength??80))
+    return prefix+"{\n  "+fields.join(",\n  ")+"\n}";
+  return prefix+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
+}
+
+function stringValue(value:unknown, options:InspectOptions) {
+  if (typeof value==="number" || typeof value==="bigint") return numeric(value,options);
+  if (value===null || typeof value!=="object" || Symbol.toPrimitive in value && !(value instanceof Date)) return String(value);
+  const convert = value.toString;
+  if (typeof convert==="function" && convert!==Object.prototype.toString &&
+      convert!==Array.prototype.toString && convert!==Date.prototype.toString &&
+      !ArrayBuffer.isView(value)) return String(value);
+  if(value instanceof Set || value instanceof Map) {
+    const entries=value instanceof Map ?
+      Array.from(value,([k,v])=>display(k,options)+" => "+display(v,options)) : Array.from(value,v=>display(v,options));
+    return (value instanceof Map?"Map":"Set")+"("+value.size+") {"+(value.size?" "+entries.join(", ")+" ":"")+"}";
+  }
+  if (Object.prototype.toString.call(value)==="[object Object]" || Array.isArray(value)) return shallow(value,options);
+  return display(value,{...options,depth:0,colors:false,compact:3});
+}
+
+// Detect the host's own cycle diagnostic. Exceptions from a user toJSON
+// method (including TypeError) must otherwise escape unchanged.
+const cycleMessage = (() => {
+  const cycle: unknown[] = [];
+  cycle.push(cycle);
+  try { JSON.stringify(cycle); } catch(e) { if(e instanceof TypeError) return e.message.split("\n")[0]; }
+})();
+function json(value:unknown) {
+  try {return String(JSON.stringify(value));}
+  catch (e) {
+    if(e instanceof TypeError && e.message.split("\n")[0]===cycleMessage) return "[Circular]";
+    throw e;
+  }
+}
+export function optionError(name:string, value:unknown) {
+  const received = value==null ? String(value) : typeof value==="function" ?
+    "function "+value.name : "type "+typeof value+" ("+display(value,{colors:false})+")";
+  return Object.assign(new TypeError('The "' + name + '" ' + (name.includes(".") ? "property" : "argument")+
+    " must be of type object. Received "+received), {code:"ERR_INVALID_ARG_TYPE"});
+}
+export function formatWithOptions(options:InspectOptions, ...args:unknown[]):string {
+  if (!options || typeof options!=="object") throw optionError("inspectOptions",options);
+  const first=args[0];
+  let next=0;
+  const parts:string[]=[];
+  if (typeof first==="string") {
+    next++;
+    parts.push(first.replace(/%[%sdifjoOc]/g, token=>{
+      if(token==="%%") return args.length>1?"%":token;
+      if(next===args.length) return token;
+      const value=args[next++];
+      switch(token) {
+        case "%s": return stringValue(value,options);
+        case "%c": return "";
+        case "%j": return json(value);
+        case "%o": return display(value,{...options,depth:4,showHidden:true,showProxy:true});
+        case "%O": return display(value,options);
+        default:
+          if (typeof value==="symbol") return "NaN";
+          if (typeof value==="bigint" && token!=="%f") return numeric(value,options);
+          return numeric(token==="%d" ? Number(value) : token==="%i" ?
+            parseInt(String(value)) : parseFloat(String(value)), options);
+      }
+    }));
+  }
+  for(;next<args.length;next++){
+    const value=args[next];
+    parts.push(typeof value==="string"?value:display(value,options));
+  }
+  return parts.join(" ");
+}
+export function format(...args:unknown[]) {return formatWithOptions({},...args);}
+
+export const inspectValue = Object.assign(function inspect(value:unknown,options?: InspectOptions|boolean,depth?:number,colors?:boolean) {
+  if(typeof options==="boolean" || arguments.length>2) return legacyInspect(value,!!options,depth,colors);
+  return display(value,{...defaultOptions,...options});
+},legacyInspect,{defaultOptions,custom:Symbol.for("nodejs.util.inspect.custom")});

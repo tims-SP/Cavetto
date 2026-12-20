@@ -40,6 +40,12 @@ fn config(endpoint: Option<SocketAddr>) -> NodeConfig {
         app_files: false,
         dns_hosts: vec![],
         listen: None,
+        commands: BTreeMap::new(),
+        dual_stack_loopback: false,
+        unix_listen: None,
+        udp: None,
+        local_tls_aliases: Default::default(),
+        allow_thread_priority: false,
         server_identity: None,
     }
 }

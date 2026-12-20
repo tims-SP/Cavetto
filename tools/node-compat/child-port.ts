@@ -1,0 +1,52 @@
+// Spec: docs/specs/node-compat.md
+// Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {EventEmitter} from "node:events";
+import {encodeMessage} from "./thread-message.ts";
+
+import {unpackWorkerData, type Payload} from "./worker-data.ts";
+export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
+type WorkerInput = {id: number; name?: string; data: Payload; environment: [unknown, unknown][]};
+const host = globalThis as typeof globalThis & {
+  __cavettoThreadInput: WorkerInput;
+  __cavettoThreadControl?: (op: string, message?: string) => unknown[];
+  __cavettoThreadReceive: (message: unknown) => void;
+  __cavettoThreadTake: () => string;
+};
+const input = host.__cavettoThreadInput;
+export const isMainThread = false;
+export const isInternalThread = false;
+export const threadName = input.name ?? "WorkerThread";
+export const threadId = input.id;
+const control = host.__cavettoThreadControl;
+delete host.__cavettoThreadControl;
+if (!control) throw new Error("Worker channel unavailable");
+const post = control;
+export const workerData = unpackWorkerData(input.data, control("buffers"), control("keys"));
+const env = new Map(input.environment);
+export function getEnvironmentData(key: unknown) { return env.get(key); }
+export function setEnvironmentData(key: unknown, value?: unknown) {
+  if (value === undefined) env.delete(key);
+  else env.set(key, value);
+}
+let count = 0;
+let closed = false;
+let size = 0;
+class ParentPort extends EventEmitter {
+  postMessage(value: unknown, transfer: readonly unknown[] = []) {
+    if (closed) return;
+    const text = encodeMessage(value, transfer);
+    if (count >= 128 || size + text.length > 262144) throw new Error("Worker outbox full");
+    post("post", text);
+    ++count;
+    size += text.length;
+  }
+  close() { closed = true; }
+}
+export const parentPort = new ParentPort();
+host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
+host.__cavettoThreadTake = () => {
+  count = 0;
+  size = 0;
+  const done = closed || !parentPort.listenerCount("message");
+  return JSON.stringify({done, messages: []});
+};

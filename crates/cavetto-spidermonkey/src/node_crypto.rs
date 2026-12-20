@@ -2,14 +2,14 @@
 //! dependencies; synchronous inputs are borrowed for the duration of JSAPI's
 //! no-GC scope. No JS references or borrowed pointers cross a worker boundary.
 use super::node_asymmetric::{self, AsymKey};
-use super::node_binary::{BinaryMetrics, MAX_BINARY, TaskResult, body, empty};
+use super::node_binary::{body, empty, BinaryMetrics, TaskResult, MAX_BINARY};
 use hmac::{Hmac, Mac};
 use ring::rand::{SecureRandom, SystemRandom};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::Digest;
 use std::{
     collections::HashMap,
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
 };
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -33,6 +33,9 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
 trait HashState: Send {
     fn update(&mut self, input: &[u8]);
     fn finish(self: Box<Self>) -> Vec<u8>;
+    fn finish_length(self: Box<Self>, _length: usize) -> Vec<u8> {
+        self.finish()
+    }
     fn duplicate(&self) -> Box<dyn HashState>;
 }
 struct DigestState<D>(D);
@@ -45,6 +48,27 @@ impl<D: Digest + Clone + Send + 'static> HashState for DigestState<D> {
     }
     fn duplicate(&self) -> Box<dyn HashState> {
         Box::new(Self(self.0.clone()))
+    }
+}
+struct XofState<D>(D, usize);
+impl<D> HashState for XofState<D>
+where
+    D: sha3::digest::ExtendableOutput + Clone + Send + 'static,
+{
+    fn update(&mut self, input: &[u8]) {
+        self.0.update(input);
+    }
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        let length = self.1;
+        self.finish_length(length)
+    }
+    fn finish_length(self: Box<Self>, length: usize) -> Vec<u8> {
+        let mut result = vec![0; length];
+        self.0.finalize_xof_into(&mut result);
+        result
+    }
+    fn duplicate(&self) -> Box<dyn HashState> {
+        Box::new(Self(self.0.clone(), self.1))
     }
 }
 struct MacState<M>(M);
@@ -72,16 +96,43 @@ fn state(algorithm: &str, key: Option<&[u8]>) -> Result<Box<dyn HashState>, Stri
     }
     Ok(
         match algorithm.to_ascii_lowercase().replace('-', "").as_str() {
+            "shake128" if key.is_none() => Box::new(XofState(sha3::Shake128::default(), 16)),
+            "shake256" if key.is_none() => Box::new(XofState(sha3::Shake256::default(), 32)),
             "sha1" => digest!(sha1::Sha1),
             "sha224" => digest!(sha2::Sha224),
             "sha256" => digest!(sha2::Sha256),
             "sha384" => digest!(sha2::Sha384),
             "sha512" => digest!(sha2::Sha512),
             "md5" => digest!(md5::Md5),
+            "whirlpool" => digest!(whirlpool::Whirlpool),
+            "sha3224" => digest!(sha3::Sha3_224),
+            "sha3256" => digest!(sha3::Sha3_256),
+            "sha3384" => digest!(sha3::Sha3_384),
+            "sha3512" => digest!(sha3::Sha3_512),
             _ => return Err("ERR_CRYPTO_INVALID_DIGEST: unsupported digest".into()),
         },
     )
 }
+// Fixed-output digests supported by the Node KDF APIs. XOFs are excluded.
+macro_rules! kdf_digest {
+    ($alg:expr, $op:ident) => {
+        match $alg {
+            "sha1" => $op!(sha1::Sha1),
+            "sha224" => $op!(sha2::Sha224),
+            "sha256" => $op!(sha2::Sha256),
+            "sha384" => $op!(sha2::Sha384),
+            "sha512" => $op!(sha2::Sha512),
+            "sha3224" => $op!(sha3::Sha3_224),
+            "sha3256" => $op!(sha3::Sha3_256),
+            "sha3384" => $op!(sha3::Sha3_384),
+            "sha3512" => $op!(sha3::Sha3_512),
+            "md5" => $op!(md5::Md5),
+            "whirlpool" => $op!(whirlpool::Whirlpool),
+            _ => Err("ERR_CRYPTO_INVALID_DIGEST: KDF digest".into()),
+        }
+    };
+}
+
 fn algorithm(args: &Value) -> Result<&str, String> {
     args[0].as_str().ok_or_else(|| "EINVAL: digest".into())
 }
@@ -109,7 +160,8 @@ impl CryptoLease {
         }
     }
 }
-struct AsymEntry {
+#[derive(Clone)]
+pub(crate) struct AsymEntry {
     key: Arc<AsymKey>,
     spec: Value,
     weight: usize,
@@ -169,7 +221,12 @@ impl CryptoTable {
         let extractable = args[1].as_bool().ok_or("EINVAL: key extractability")?;
         let allowed: &[&str] = match algorithm {
             "HMAC" => &["sign", "verify"],
-            "AES-GCM" if matches!(bytes.len(), 16 | 32) => &["encrypt", "decrypt"],
+            "CHACHA20-POLY1305" if bytes.len() == 32 => {
+                &["encrypt", "decrypt", "wrapKey", "unwrapKey"]
+            }
+            #[cfg(target_os = "linux")]
+            "AES-OCB" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
+            "AES-GCM" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
             "AES-CBC" | "AES-CTR" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
             "NODE-SECRET" if extractable => &["sign", "verify", "encrypt", "decrypt", "deriveBits"],
             "PBKDF2" | "HKDF" if !extractable => &["deriveBits", "deriveKey"],
@@ -223,7 +280,12 @@ impl CryptoTable {
     pub fn key_material(&self, id: u64, op: &str, usage: &str) -> Result<CryptoLease, String> {
         let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
         let valid = match (k.algorithm.as_str(), op, usage) {
-            ("HMAC", "hmac", "sign" | "verify")
+            ("HMAC", "hmac", "sign")
+            | ("HMAC", "hmac.verify", "verify")
+            | ("CHACHA20-POLY1305", "chacha20-poly1305.encrypt", "encrypt" | "wrapKey")
+            | ("CHACHA20-POLY1305", "chacha20-poly1305.decrypt", "decrypt" | "unwrapKey")
+            | ("AES-OCB", "aes-ocb.encrypt", "encrypt")
+            | ("AES-OCB", "aes-ocb.decrypt", "decrypt")
             | ("AES-GCM", "aes-gcm.encrypt", "encrypt")
             | ("AES-GCM", "aes-gcm.decrypt", "decrypt")
             | ("AES-CBC", "aes-cbc.encrypt", "encrypt")
@@ -239,6 +301,39 @@ impl CryptoTable {
         }
         Ok(CryptoLease::Secret(k.bytes.clone(), self.metrics.clone()))
     }
+    #[cfg(not(target_os = "wasi"))]
+    pub(crate) fn worker_keys(&self, ids: &Value) -> Result<Vec<AsymEntry>, String> {
+        let ids = ids.as_array().ok_or("EINVAL: worker key list")?;
+        if ids.len() > 128 {
+            return Err("ENOBUFS: worker key count".into());
+        }
+        ids.iter()
+            .map(|id| {
+                let id = id.as_u64().ok_or("EINVAL: worker key")?;
+                self.asym
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| "EINVAL: unknown worker key".into())
+            })
+            .collect()
+    }
+
+    #[cfg(not(target_os = "wasi"))]
+    pub(crate) fn adopt_worker_keys(&mut self, keys: Vec<AsymEntry>) -> Result<Value, String> {
+        let mut output = Vec::with_capacity(keys.len());
+        for entry in keys {
+            // Preserve usages and extractability. Never serialize the import
+            // options, passphrase or key material into the child descriptor.
+            let spec = &entry.spec;
+            let desc = self.insert_asym_arc(entry.key, spec)?.value;
+            output.push(json!([desc, {
+                "algorithm":spec["algorithm"], "curve":spec["curve"], "hash":spec["hash"],
+                "usages":spec["usages"], "extractable":spec["extractable"]
+            }]));
+        }
+        Ok(Value::Array(output))
+    }
+
     fn insert_asym(&mut self, key: AsymKey, spec: &Value) -> TaskResult {
         self.insert_asym_arc(Arc::new(key), spec)
     }
@@ -290,7 +385,7 @@ impl CryptoTable {
         if spec["algorithm"] != "NODE" {
             let usages = spec["usages"].as_array().ok_or("EINVAL: key usages")?;
             let algorithm = spec["algorithm"].as_str().unwrap_or("");
-            let agreement = matches!(algorithm, "ECDH" | "X25519");
+            let agreement = matches!(algorithm, "ECDH" | "X25519" | "X448");
             let (private_usage, public_usage) = if spec["algorithm"] == "RSA-OAEP" {
                 ("decrypt", "encrypt")
             } else if agreement {
@@ -428,16 +523,18 @@ impl CryptoTable {
                         && args["padding"] == "oaep"
                 }
                 "ECDSA" => args["encoding"] == "p1363",
-                "ED25519" => args["hash"] == "",
+                "ED25519" | "ED448" => {
+                    matches!(op, "asym.sign" | "asym.verify") && args["hash"] == ""
+                }
                 "ECDH" => {
                     matches!(op, "asym.derive")
                         && args["curve"] == k.spec["curve"]
                         && k.key.description()["curve"] == k.spec["curve"]
                 }
-                "X25519" => {
+                "X25519" | "X448" => {
                     matches!(op, "asym.derive")
-                        && args["curve"] == "X25519"
-                        && k.spec["curve"] == "X25519"
+                        && args["curve"] == algorithm
+                        && k.spec["curve"] == algorithm
                 }
                 _ => false,
             };
@@ -525,6 +622,17 @@ impl CryptoTable {
             }
             "asym.import" => self.insert_asym(node_asymmetric::import(args, a)?, args),
             "asym.generate" => self.generated_pair(args, &node_asymmetric::generate(args)?),
+            "asym.web_public" => {
+                let entry = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
+                if !entry.key.private() || entry.spec["algorithm"] == "NODE" {
+                    return Err("EINVAL: WebCrypto private key required".into());
+                }
+                let mut spec = entry.spec.clone();
+                spec["type"] = json!("public");
+                spec["extractable"] = json!(true);
+                spec["usages"] = args[1].clone();
+                self.insert_asym(entry.key.public_only(), &spec)
+            }
             "asym.public" => {
                 let k = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
                 if k.spec["algorithm"] != "NODE" {
@@ -534,6 +642,14 @@ impl CryptoTable {
                     k.key.public_only(),
                     &json!({"algorithm":"NODE","type":"public","extractable":true,"usages":[]}),
                 )
+            }
+            #[cfg(target_os = "linux")]
+            "asym.privateEncrypt" | "asym.publicDecrypt" => {
+                let entry = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
+                if entry.spec["algorithm"] != "NODE" || entry.spec["extractable"] != true {
+                    return Err("EACCES: Node key required".into());
+                }
+                entry.key.rsa_recovery(op == "asym.privateEncrypt", a)
             }
             "asym.equals" => {
                 let a = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
@@ -565,7 +681,13 @@ impl CryptoTable {
                     .asym
                     .get(&args["id"].as_u64().unwrap_or(0))
                     .ok_or("EINVAL: asymmetric key handle")?;
-                if k.spec["extractable"] != true && args["internal"] != true {
+                // Derivation reads the peer's public point. It never needs
+                // private key material, even when flagged as internal.
+                let peer_point = args["internal"] == true
+                    && !k.key.private()
+                    && args["type"] == "raw"
+                    && args["format"] == "der";
+                if k.spec["extractable"] != true && !peer_point {
                     return Err("EACCES: key is nonextractable".into());
                 }
                 k.key.export(
@@ -701,11 +823,16 @@ impl CryptoTable {
                     .duplicate();
                 self.insert(s)
             }
-            "hash.digest" => body(
-                self.remove(id)
-                    .ok_or("ERR_CRYPTO_HASH_FINALIZED: invalid hash")?
-                    .finish(),
-            ),
+            "hash.digest" => {
+                let state = self
+                    .remove(id)
+                    .ok_or("ERR_CRYPTO_HASH_FINALIZED: invalid hash")?;
+                if args[1].is_null() {
+                    body(state.finish())
+                } else {
+                    body(state.finish_length(number(&args[1], 0, MAX_BINARY as u64)?))
+                }
+            }
             "hash.drop" => {
                 self.remove(id);
                 empty(Value::Null)
@@ -743,10 +870,16 @@ pub(super) fn stateless(
             fill(&mut out)?;
             body(out)
         }
-        "digest" | "hmac" => {
-            let mut s = state(algorithm(args)?, (op == "hmac").then_some(b))?;
+        "digest" | "hmac" | "hmac.verify" => {
+            let mut s = state(algorithm(args)?, (op != "digest").then_some(b))?;
             s.update(a);
-            body(s.finish())
+            let output = s.finish();
+            if op == "hmac.verify" {
+                // The message and tag are from the same job submission. Never
+                // return a computed MAC to a caller with a verify-only key.
+                return empty(json!(bool::from(output.as_slice().ct_eq(c))));
+            }
+            body(output)
         }
         "equal" => {
             if a.len() != b.len() {
@@ -758,40 +891,38 @@ pub(super) fn stateless(
             // Bound blocking work, including derived-block count. The async
             // path uses the existing bounded native job queue.
             let iterations = number(&args[1], 1, 1_000_000)?;
-            let len = number(&args[2], 1, 512)?;
+            let len = number(&args[2], 0, 512)?;
             let mut out = vec![0; len];
             let alg = algorithm(args)?.to_ascii_lowercase().replace('-', "");
-            let size = match alg.as_str() {
-                "sha1" => 20,
-                "sha224" => 28,
-                "sha256" => 32,
-                "sha384" => 48,
-                "sha512" => 64,
-                _ => return Err("ERR_CRYPTO_INVALID_DIGEST: PBKDF2 digest".into()),
-            };
-            if iterations * len.div_ceil(size) > 2_000_000 {
-                return Err("ERR_OUT_OF_RANGE: PBKDF2 work budget".into());
+            macro_rules! derive {
+                ($digest:ty) => {{
+                    let size = <$digest as sha2::Digest>::output_size();
+                    if iterations * len.div_ceil(size) > 2_000_000 {
+                        return Err("ERR_OUT_OF_RANGE: PBKDF2 work budget".into());
+                    }
+                    // Prefer ring's optimized native PBKDF2 for the common hashes.
+                    let native = match alg.as_str() {
+                        "sha1" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA1),
+                        "sha256" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA256),
+                        "sha384" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA384),
+                        "sha512" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA512),
+                        _ => None,
+                    };
+                    if let Some(native) = native {
+                        ring::pbkdf2::derive(
+                            native,
+                            std::num::NonZeroU32::new(iterations as u32).unwrap(),
+                            b,
+                            a,
+                            &mut out,
+                        );
+                    } else {
+                        pbkdf2::pbkdf2_hmac::<$digest>(a, b, iterations as u32, &mut out);
+                    }
+                    body(out)
+                }};
             }
-            // ring's optimized implementation for its supported algorithms.
-            let r = match alg.as_str() {
-                "sha1" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA1),
-                "sha256" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA256),
-                "sha384" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA384),
-                "sha512" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA512),
-                _ => None,
-            };
-            if let Some(alg) = r {
-                ring::pbkdf2::derive(
-                    alg,
-                    std::num::NonZeroU32::new(iterations as u32).unwrap(),
-                    b,
-                    a,
-                    &mut out,
-                );
-            } else {
-                pbkdf2::pbkdf2_hmac::<sha2::Sha224>(a, b, iterations as u32, &mut out);
-            }
-            body(out)
+            kdf_digest!(alg.as_str(), derive)
         }
         "scrypt" => {
             let n = number(&args[0], 2, 1 << 20)?;
@@ -814,36 +945,22 @@ pub(super) fn stateless(
             body(out)
         }
         "hkdf" => {
-            use ring::hkdf;
-            struct Length(usize);
-            impl hkdf::KeyType for Length {
-                fn len(&self) -> usize {
-                    self.0
-                }
-            }
-            let (alg, hashlen) = match algorithm(args)?
-                .to_ascii_lowercase()
-                .replace('-', "")
-                .as_str()
-            {
-                "sha1" => (hkdf::HKDF_SHA1_FOR_LEGACY_USE_ONLY, 20),
-                "sha256" => (hkdf::HKDF_SHA256, 32),
-                "sha384" => (hkdf::HKDF_SHA384, 48),
-                "sha512" => (hkdf::HKDF_SHA512, 64),
-                _ => return Err("ERR_CRYPTO_INVALID_DIGEST: HKDF digest".into()),
-            };
-            let n = number(&args[1], 0, hashlen * 255)?;
             if c.len() > 1024 {
                 return Err("ERR_OUT_OF_RANGE: HKDF info".into());
             }
-            let prk = hkdf::Salt::new(alg, b).extract(a);
-            let info = [c];
-            let mut out = vec![0; n];
-            prk.expand(&info, Length(n))
-                .map_err(|_| "EINVAL: HKDF length")?
-                .fill(&mut out)
-                .map_err(|_| "EIO: HKDF expansion")?;
-            body(out)
+            macro_rules! expand {
+                ($digest:ty) => {{
+                    let size = <$digest as sha2::Digest>::output_size();
+                    let n = number(&args[1], 0, size as u64 * 255)?;
+                    let mut out = vec![0; n];
+                    hkdf::Hkdf::<$digest>::new(Some(b), a)
+                        .expand(c, &mut out)
+                        .map_err(|_| "EINVAL: HKDF length")?;
+                    body(out)
+                }};
+            }
+            let alg = algorithm(args)?.to_ascii_lowercase().replace('-', "");
+            kdf_digest!(alg.as_str(), expand)
         }
         _ => Err("ENOTSUP: crypto operation".into()),
     }
@@ -851,7 +968,11 @@ pub(super) fn stateless(
 pub(super) fn is_cipher(op: &str) -> bool {
     matches!(
         op,
-        "aes-gcm.encrypt"
+        "chacha20-poly1305.encrypt"
+            | "chacha20-poly1305.decrypt"
+            | "aes-ocb.encrypt"
+            | "aes-ocb.decrypt"
+            | "aes-gcm.encrypt"
             | "aes-gcm.decrypt"
             | "aes-cbc.encrypt"
             | "aes-cbc.decrypt"
@@ -882,7 +1003,7 @@ pub(super) fn lease_sync(
                 }
                 m.crypto_input_copied
                     .fetch_add(input.len() as u64, Ordering::Relaxed);
-                super::node_cipher::owned(op, k.as_slice(), input, a.len(), c.len(), &m)
+                super::node_cipher::owned(op, k.as_slice(), input, a.len(), c.len(), &m, args)
             } else {
                 let (a, b) = if matches!(op, "pbkdf2" | "hkdf") {
                     (k.as_slice(), b)
@@ -918,7 +1039,7 @@ pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<CryptoLease>) -> Ta
             }
             let al = a.len();
             let cl = c.len();
-            return super::node_cipher::owned(op, k.as_slice(), input, al, cl, m);
+            return super::node_cipher::owned(op, k.as_slice(), input, al, cl, m, &args[1]);
         }
     }
     if op == "asym.generate" {

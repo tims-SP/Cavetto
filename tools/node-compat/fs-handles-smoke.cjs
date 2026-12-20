@@ -9,6 +9,62 @@ const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()
 async function main(){
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
+ const tmp=fs.mkdtempDisposableSync(p+'/tree-');
+ const root=tmp.path;
+ try{
+  fs.mkdirSync(root+'/src/sub',{recursive:true});
+  fs.writeFileSync(root+'/src/sub/a.txt','from source');
+  fs.writeFileSync(root+'/src/skip.js','excluded');
+  if (typeof process.getuid === 'function') {
+    const previous=process.umask(0o200);
+    try {
+      fs.writeFileSync(root+'/mask','sample');
+      assert.strictEqual(fs.statSync(root+'/mask').mode & 0o700,0o400);
+      const masked=await fsp.open(root+'/mask-async','wx');
+      try {
+        assert.strictEqual((await masked.stat()).mode & 0o700,0o400);
+      } finally {await masked.close();}
+      await fsp.mkdir(root+'/maskedDir');
+      assert.strictEqual((await fsp.stat(root+'/maskedDir')).mode & 0o700,0o500);
+    } finally {process.umask(previous);}
+    assert.strictEqual(process.umask(),previous);
+    const file=root+'/src/sub/a.txt';
+    const handle=await fsp.open(file,'r+');
+    try {
+      await handle.chmod('600');
+      assert.strictEqual((await handle.stat()).mode & 0o777,0o600);
+      fs.fchmodSync(handle.fd,0o400);
+      assert.strictEqual(fs.statSync(file).mode & 0o777,0o400);
+      await new Promise((res,rej)=>fs.fchmod(handle.fd,0o600,e=>e?rej(e):res()));
+      await handle.utimes(100,200);
+      assert.strictEqual((await handle.stat()).mtimeMs,200000);
+      fs.futimesSync(handle.fd,200,300);
+      assert.strictEqual(fs.statSync(file).mtimeMs,300000);
+    } finally {await handle.close();}
+    await fsp.utimes(file,new Date(100000),'400');
+    assert.strictEqual(fs.statSync(file).mtimeMs,400000);
+    assert((await fsp.statfs(root,{bigint:true})).bsize > 0n);
+  }
+  fs.cpSync(root+'/src',root+'/sync',{recursive:true,preserveTimestamps:typeof process.getuid === 'function'});
+  if (typeof process.getuid === 'function')assert.strictEqual(fs.statSync(root+'/sync/sub/a.txt').mtimeMs,400000);
+  assert.strictEqual(fs.readFileSync(root+'/sync/sub/a.txt','utf8'),'from source');
+  assert.throws(()=>fs.cpSync(root+'/src',root+'/src/new',{recursive:true}),{code:'ERR_FS_CP_EINVAL'});
+  assert.throws(()=>fs.cpSync(root+'/src/sub/a.txt',root+'/sync/sub/a.txt',{force:false,errorOnExist:true}),{code:'ERR_FS_CP_EEXIST'});
+  await fsp.cp(root+'/src',root+'/async',{recursive:true,filter:async file=>!file.endsWith('skip.js')});
+  assert(!fs.existsSync(root+'/async/skip.js'));
+  await new Promise((resolve,reject)=>fs.cp(root+'/src',root+'/cb',{recursive:true},err=>err?reject(err):resolve()));
+  assert.deepStrictEqual(fs.globSync('**/*.txt',{cwd:root}).sort(),['async/sub/a.txt','cb/sub/a.txt','src/sub/a.txt','sync/sub/a.txt']);
+  const files=[];
+  for await(const entry of fsp.glob('**/*.js',{cwd:root,exclude:['sync/**']}))files.push(entry);
+  assert.deepStrictEqual(files.sort(),['cb/skip.js','src/skip.js']);
+  const found=await new Promise((resolve,reject)=>fs.glob('sub/*',{cwd:root+'/src',withFileTypes:true},(e,v)=>e?reject(e):resolve(v)));
+  assert.strictEqual(found[0].name,'a.txt');
+  assert(found[0].isFile());
+  assert.strictEqual(fs.constants,fsp.constants);
+  assert.strictEqual(fs.FileReadStream,fs.ReadStream);
+ }finally{tmp.remove()}
+ assert(!fs.existsSync(root));
+
  for(let i=0;i<16;i++)assert.throws(()=>fs.open(p+'/invalid-callback','w',null),e=>e.code==='ERR_INVALID_ARG_TYPE');
  assert(!fs.existsSync(p+'/invalid-callback'),'invalid callback must not start file mutation');
 

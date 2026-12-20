@@ -7,6 +7,8 @@ import {createHash} from "node:crypto";
 const args = process.argv.slice(2);
 const profileArg = args.find((a) => a.startsWith("--profile="))?.split("=")[1] || "release";
 const targetArg = args.find((a) => a.startsWith("--target="))?.split("=")[1] || null;
+const nodeFlag = args.find(arg => arg === "--node-compat" || arg.startsWith("--node-compat="));
+const nodeTargets = nodeFlag?.includes("=") ? new Set(nodeFlag.slice(14).split(",")) : null;
 const includeDemos = args.includes("--all");
 const isRelease = profileArg === "release";
 const solidPlugin={
@@ -52,26 +54,50 @@ const demoTargets = [
   ["uikit-showcase", "apps/uikit-showcase/main.tsx", [solidPlugin]],
 ];
 
+// Keep the integration fixture outside the default application list.
+const testTargets = [["node-smoke", "tests/node/application.ts", []]];
 let selected = baselineTargets;
 if (targetArg) {
-  selected = [...baselineTargets, ...demoTargets].filter(([n]) => n === targetArg);
+  selected = [...baselineTargets, ...demoTargets, ...testTargets].filter(([n]) => n === targetArg);
   if (!selected.length) throw new Error(`Unknown build target '${targetArg}'`);
 } else if (includeDemos) {
   selected = [...baselineTargets, ...demoTargets];
 }
 
+if (nodeTargets) {
+  for (const name of nodeTargets) {
+    if (!selected.some(([id]) => id === name)) throw new Error("Unknown or unselected Node target: " + name);
+  }
+}
+if (targetArg === "node-smoke" && !nodeFlag) throw new Error("node-smoke requires --node-compat");
+const compat = nodeFlag ? (await import("./node-compat/build.cjs")).default : null;
+const webNode = process.env.CAVETTO_NODE_WEB === "1";
+if (compat) await compat.buildBootstrap(webNode);
+const workerEntries = args.filter(arg => arg.startsWith("--node-worker=")).map(arg => arg.slice(14));
+if (targetArg === "node-smoke") workerEntries.push("./tests/node/calculator.ts");
+if (workerEntries.length && (webNode || !compat || (nodeTargets?.size ?? selected.length) !== 1)) {
+  throw new Error("Workers require exactly one native Node application");
+}
+const workers = Object.create(null);
+for (const entry of workerEntries) {
+  if (!entry.startsWith("./") || Object.hasOwn(workers, entry)) throw new Error("Expected a unique ./worker path");
+  workers[entry] = await compat.workerSource(entry);
+}
+const banner = workerEntries.length ? {js: "// cavetto-workers " + JSON.stringify(workers)
+  .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")} : {};
 await fs.mkdir("dist",{recursive:true});
 for(const [name,entry,plugins] of selected){
+ const enableNode = Boolean(compat && (!nodeTargets || nodeTargets.has(name)));
  const outFile = !isRelease && !targetArg ? `dist/${name}.${profileArg}.js` : targetArg && !isRelease ? `dist/${name}.${profileArg}.js` : `dist/${name}.js`;
  const res = await build({absWorkingDir:process.cwd(),entryPoints:[entry],outfile:outFile,
-   bundle:true,format:"iife",platform:"neutral",target:"es2020",minify:isRelease,
+   banner: enableNode ? banner : {}, bundle:true,format:"iife",platform:"neutral",target:"es2020",minify:isRelease,
    sourcemap:isRelease ? false : "inline",
    metafile:true,
    define:{
      "process.env.NODE_ENV":JSON.stringify(isRelease ? "production" : "development"),
    },
    conditions:isRelease ? ["browser","module","default"] : ["development","browser","module","default"],
-   plugins,logLevel:"info"});
+   plugins: enableNode ? [...plugins, webNode ? compat.webApp : compat.app] : plugins,logLevel:"info"});
  const bundleBytes = await fs.readFile(outFile);
  const bundleText = bundleBytes.toString("utf8");
  const artifactDigest = createHash("sha256").update(bundleBytes).digest("hex");
@@ -101,6 +127,7 @@ for(const [name,entry,plugins] of selected){
    framework: name.replace(/^settings-/, ""),
    build_profile: profileArg,
    artifact_format: "source_js",
+   ...(enableNode ? {node_compat: true} : {}),
    sourcemap_file: sourcemapFile,
    sourcemap_digest: isRelease ? null : (sourcemapDigest || artifactDigest),
    modules,

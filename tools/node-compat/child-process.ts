@@ -1,0 +1,147 @@
+// Spec: docs/specs/node-compat.md. Only host-approved command aliases are valid.
+// stdout and stderr are bounded by the native host before crossing the bridge.
+import { EventEmitter } from "node:events";
+import { Buffer } from "node:buffer";
+import { Readable } from "node:stream";
+import { childEvents, rpc } from "./bridge.cjs";
+import { bind } from "./async-context.cjs";
+
+import {promisify} from "node:util";
+import {commandLine,decode,failure,normalize,signalName,type Options,type Result} from "./command-options";
+export {spawnSync,execSync,execFileSync} from "./command-sync";
+
+type Callback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
+export class ChildProcess extends EventEmitter {
+  readonly stdin = null;
+  stdout?: Readable | null;
+  stderr?: Readable | null;
+  stdio?: (Readable | null)[];
+  spawnfile:string|null=null;
+  spawnargs?:string[];
+  readonly connected=false;
+  declare pid?:number;
+  exitCode: number | null = null;
+  signalCode: string | null = null;
+  killed = false;
+  #id: number | undefined;
+  #complete = false;
+
+  constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback) {
+    super();
+    if(arguments.length) {
+      if(typeof file!=="string") throw Object.assign(new TypeError("Expected file"),{code:"ERR_INVALID_ARG_TYPE"});
+      this.#start(file,args,options,callback);
+    }
+  }
+  spawn(options:Options & {file:string,args?:string[],envPairs?:string[]}) {
+    if(!options || typeof options!=="object" || Array.isArray(options))
+      throw Object.assign(new TypeError("Expected an options object"),{code:"ERR_INVALID_ARG_TYPE"});
+    const {file,args=[],envPairs,...opts}=options;
+    if(envPairs!==undefined && !Array.isArray(envPairs) || !Array.isArray(args))
+      throw Object.assign(new TypeError("Expected an array"),{code:"ERR_INVALID_ARG_TYPE"});
+    if(envPairs?.length) throw failure("EACCES");
+    if(this.spawnfile!==null) throw failure("EBUSY");
+    // ChildProcess.spawn receives the low-level argv, including argv[0].
+    return this.#start(file,args.slice(1),opts);
+  }
+  #start(file:string,args:string[],options:Options,callback?:Callback) {
+    const {argv,options:opts}=normalize(file,args,options);
+    options=opts;
+    const {signal,encoding="utf8",stdio}=options;
+    const output=(data:Buffer)=>decode(data,encoding);
+    this.spawnfile=file;
+    this.spawnargs=[file,...argv];
+    this.stdout=stdio==="ignore"?null:new Readable({read() {}});
+    this.stderr=stdio==="ignore"?null:new Readable({read() {}});
+    this.stdio=[this.stdin,this.stdout,this.stderr];
+    const abort = () => this.kill();
+    const finish = bind((result: Result) => {
+      if (this.#complete) return;
+      this.#complete = true;
+      signal?.removeEventListener("abort", abort);
+      const stdout = Buffer.from(result.stdout ?? "", "base64");
+      const stderr = Buffer.from(result.stderr ?? "", "base64");
+      if (stdout.length) this.stdout?.push(stdout);
+      if (stderr.length) this.stderr?.push(stderr);
+      this.stdout?.push(null);
+      this.stderr?.push(null);
+      this.exitCode = result.code ?? null;
+      this.signalCode=signalName(result.signal);
+      const reason = signal?.aborted ? "ABORT_ERR" : result.error;
+      const error = reason ? failure(reason) : this.exitCode === 0 ? null :
+        Object.assign(Error("Child process exited unsuccessfully"), {code:this.exitCode});
+      if (reason) {
+        if (!callback || this.listenerCount("error")) this.emit("error", error);
+      } else this.emit("exit", this.exitCode, this.signalCode);
+      if (callback) callback(error, output(stdout), output(stderr));
+      queueMicrotask(() => this.emit("close", this.exitCode, this.signalCode));
+    });
+    if (signal?.aborted) { queueMicrotask(() => finish({error:"ABORT_ERR"})); return -require("./linux-constants.json").os.errno.ECANCELED; }
+    try {
+      const launch:{id:number,pid:number}=rpc("child_spawn",file,argv,options.timeout || 5000,options.maxBuffer ?? 262144);
+      this.#id=launch.id;
+      this.pid=launch.pid;
+    } catch (error) {
+      const code = (error as {code?:string}).code ?? "EIO";
+      queueMicrotask(() => finish({error:code}));
+      const errno:Record<string,number>=require("./linux-constants.json").os.errno;
+      return -(errno[code]??errno.EIO!);
+    }
+    childEvents.set(this.#id, Object.assign(finish,{referenced:true}));
+    signal?.addEventListener("abort", abort, {once:true});
+    queueMicrotask(() => this.emit("spawn"));
+    return 0;
+  }
+  #reference(active:boolean) {
+    if(this.#complete || this.#id===undefined) return;
+    const entry=childEvents.get(this.#id);
+    if(entry && entry.referenced!==active) {
+      rpc("child_ref",this.#id,active);
+      entry.referenced=active;
+    }
+  }
+  ref(){this.#reference(true);}
+  unref(){this.#reference(false);}
+  kill(signal = "SIGTERM") {
+    if(!["SIGKILL","SIGTERM","SIGINT","SIGHUP"].includes(signal)) {
+      if(!Object.hasOwn(require("./linux-constants.json").os.signals,signal)) {
+        throw Object.assign(new TypeError("Unknown signal: "+signal),{code:"ERR_UNKNOWN_SIGNAL"});
+      }
+      throw failure("ENOTSUP");
+    }
+    if (this.#complete || this.#id === undefined) return false;
+    const sent:boolean = rpc("child_kill", this.#id,signal);
+    this.killed ||= sent;
+    return sent;
+  }
+}
+
+export function spawn(file: string, args: string[] | Options = [], options: Options = {}) {
+  return Array.isArray(args) ? new ChildProcess(file, args, options) : new ChildProcess(file, [], args);
+}
+
+export function execFile(file: string, args: string[] | Options | Callback = [], options: Options | Callback = {}, callback?: Callback) {
+  if (typeof args === "function") return new ChildProcess(file, [], {}, args);
+  if (typeof options === "function") { callback = options; options = {}; }
+  return Array.isArray(args) ? new ChildProcess(file, args, options, callback) : new ChildProcess(file, [], args, callback);
+}
+
+export function exec(command:string,options:Options|Callback={},callback?:Callback) {
+  const {file,args}=commandLine(command);
+  return execFile(file,args,options,callback);
+}
+
+function withOutput(start:(cb:Callback)=>ChildProcess) {
+  let child:ChildProcess|undefined;
+  const completion=new Promise<{stdout:string|Buffer,stderr:string|Buffer}>((resolve,reject)=>{
+    child=start((err,stdout,stderr)=>{
+      if(err) reject(Object.assign(err,{stdout,stderr}));
+      else resolve({stdout,stderr});
+    });
+  });
+  return Object.assign(completion,{child});
+}
+Object.defineProperty(execFile,promisify.custom,{value:(file:string,args?:string[]|Options,opts?:Options)=>
+  withOutput(cb=>execFile(file,args,opts,cb))});
+Object.defineProperty(exec,promisify.custom,{value:(command:string,options?:Options)=>
+  withOutput(cb=>exec(command,options,cb))});

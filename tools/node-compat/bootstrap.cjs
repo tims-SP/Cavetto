@@ -1,14 +1,140 @@
-globalThis.global=globalThis;
-globalThis.process=require('./process.cjs');
-Object.assign(globalThis,require('./timers.cjs'));
-const buffer=require('buffer'),globals=require('./host-globals.cjs');globals.installEncoding();
-const abort=require('abort-controller');globalThis.AbortController=abort.AbortController;globalThis.AbortSignal=abort.AbortSignal;
-const url=require('whatwg-url');globalThis.URL=url.URL;globalThis.URLSearchParams=url.URLSearchParams;
-const crypto=require('./crypto.cjs');globals.installCrypto(crypto);const {rpc}=require('./bridge.cjs');globalThis.performance={now:()=>rpc('now')};
-const o=require('./optional.cjs');
-const modules={buffer,events:require('events'),stream:require('stream'),'stream/promises':require('stream/promises'),string_decoder:require('string_decoder'),path:require('path'),util:require('util'),assert:require('assert'),process:globalThis.process,timers:require('./timers.cjs'),'timers/promises':require('./timer-promises.cjs'),net:require('./net.cjs'),tls:require('./tls.cjs'),crypto,url:{...require('url'),...url},constants:require('./fs.cjs').constants,fs:require('./fs.cjs'),'fs/promises':require('./fs.cjs').promises,http:require('./http.cjs'),https:require('./https.cjs'),os:o.os,dns:require('./dns.cjs'),'dns/promises':require('./dns.cjs').promises,'diagnostics_channel':o.diagnostics,async_hooks:o.async_hooks,zlib:require('./zlib-native.cjs'),perf_hooks:{performance:globalThis.performance}};
-modules.querystring=require('./querystring.cjs');
-modules.http2={createServer:o.unsupported,createSecureServer:o.unsupported,connect:o.unsupported};
-modules['util/types']=modules.util.types||{};
-modules['assert/strict']=modules.assert.strict||modules.assert;
-Object.defineProperty(globalThis,'__cavettoNodeModules',{value:Object.freeze(modules),writable:false,configurable:false});
+// Spec: docs/specs/node-compat.md
+// Each realm installs exactly one implementation per builtin, before application evaluation.
+globalThis.global = globalThis;
+globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("./process.cjs");
+if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
+const buffer = require("buffer");
+const globals = require("./host-globals.cjs");
+globals.installEncoding();
+const abort = require("./abort.ts");
+globalThis.AbortController = abort.AbortController;
+globalThis.AbortSignal = abort.AbortSignal;
+const url = require("whatwg-url");
+globalThis.URL = url.URL;
+globalThis.URLSearchParams = url.URLSearchParams;
+const crypto = require("./crypto.cjs");
+globals.installCrypto(crypto);
+const epoch = Date.now();
+const perf = __CAVETTO_WEB__ ? {performance: {now: () => Date.now() - epoch}} : require("./performance.ts");
+globalThis.performance = perf.performance;
+globalThis.console = require("./console.ts").createConsole(globalThis.console);
+const optional = require("./optional.cjs");
+const path = require("path");
+const {matchesGlob}=require("./path-glob.ts");
+path.posix.matchesGlob=matchesGlob(false);
+path.win32.matchesGlob=matchesGlob(true);
+path.matchesGlob=path.posix.matchesGlob;
+const resolvePath = path.resolve;
+path.resolve = (...parts) => resolvePath(globalThis.process.cwd(), ...parts);
+const {TextEncoderStream, TextDecoderStream} = require("@exodus/bytes/encoding-lite.js");
+const web = {...require("web-streams-polyfill"), TextEncoderStream, TextDecoderStream};
+const binary = require("./binary.ts");
+Object.assign(globalThis, web, {Blob: binary.Blob, File: binary.File});
+Object.assign(buffer, binary, {atob: globalThis.atob, btoa: globalThis.btoa});
+const objectURLs = new Map();
+url.URL.createObjectURL = blob => {
+  if (!(blob instanceof binary.Blob)) throw Object.assign(new TypeError('Expected a Blob'),{code:'ERR_INVALID_ARG_TYPE'});
+  const id = "blob:nodedata:" + crypto.randomUUID();
+  objectURLs.set(id,blob);
+  return id;
+};
+url.URL.revokeObjectURL = id => {objectURLs.delete(String(id));};
+buffer.resolveObjectURL = id => {
+  const blob=objectURLs.get(id);
+  return blob?.slice(0,blob.size,blob.type);
+};
+const stream = require("stream");
+const adapters = require("./stream-adapters.ts");
+adapters.installAdapters();
+const streamState = require("readable-stream/lib/internal/streams/state.js");
+const streamUtils = require("readable-stream/lib/internal/streams/utils.js");
+streamState.setDefaultHighWaterMark(false,65536);
+Object.assign(stream,{
+  getDefaultHighWaterMark:streamState.getDefaultHighWaterMark,
+  setDefaultHighWaterMark:streamState.setDefaultHighWaterMark,
+  isDestroyed:streamUtils.isDestroyed, isWritable:streamUtils.isWritable,
+  duplexPair:adapters.duplexPair,
+});
+Object.defineProperty(stream, "promises", {value: require("stream/promises")});
+const events = require("events");
+const eventApi = require("./events.ts");
+Object.assign(events, {
+  EventEmitterAsyncResource: eventApi.EventEmitterAsyncResource,
+  once: eventApi.once, on: eventApi.on, addAbortListener: eventApi.addAbortListener,
+  getEventListeners: eventApi.getEventListeners, getMaxListeners: eventApi.getMaxListeners,
+  setMaxListeners: eventApi.setMaxListeners,
+});
+const readline = require("./readline.ts");
+
+const util = require("util");
+const formatting = require("./util-format.ts");
+Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
+Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
+const viewTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
+Object.assign(util.types,{
+  isFloat16Array:value=>viewTag.call(value)==="Float16Array",
+  isKeyObject:value=>value instanceof crypto.KeyObject,
+  isCryptoKey:value=>value instanceof crypto.CryptoKey,
+});
+const assert = require("assert");
+util.isDeepStrictEqual = require("assert/build/internal/util/comparisons.js").isDeepStrictEqual;
+Object.assign(util,require("./assertions.ts").installAssertions(util.isDeepStrictEqual));
+const {createTracing, getEnabledCategories} = require("./trace-events.ts");
+Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});
+const modules = {
+  "node:sea": require("./sea.ts"), domain: require("./domain.ts").installDomains(),
+  tty: require("./tty.ts"), trace_events: {createTracing, getEnabledCategories},
+  buffer, events, stream, "stream/promises": require("stream/promises"),
+  "stream/web": web, "stream/consumers": require("./stream-consumers.ts"),
+  string_decoder: require("string_decoder"),
+  path, "path/posix": path.posix, "path/win32": path.win32, punycode: require("punycode/"),
+  util, "util/types": util.types, sys: util, assert, "assert/strict": assert.strict,
+  process: globalThis.process, crypto, url: {...require("url"), ...url, URLPattern:require("./url-pattern.cjs"), ...require("./url-helpers.ts")},
+  os: optional.os, diagnostics_channel: optional.diagnostics, async_hooks: optional.async_hooks,
+  zlib: __CAVETTO_WEB__ ? require("./zlib.cjs") : require("./zlib-native.cjs"),
+  perf_hooks: perf, querystring: require("./querystring.cjs"),
+  console: globalThis.console, readline, "readline/promises": readline.promises,
+  "node:test": require("./test-runner.ts").runner,
+  "node:test/reporters": require("./test-reporters.ts"),
+  module: Object.assign(require("./module.ts").Module,require("./module.ts")),
+};
+globalThis.URLPattern = modules.url.URLPattern;
+if (!__CAVETTO_WEB__) {
+  Object.assign(globalThis.process,require("./stdio.ts").stdio());
+  const {Console} = require("./console.ts");
+  modules.console = globalThis.console = Object.assign(new Console(process.stdout,process.stderr),{Console});
+  Object.assign(buffer,require("./transcode.ts"));
+  require("./blob-storage.ts").installBlobClone();
+  const codecs = require("./web-codec.ts");
+  Object.assign(web,codecs);
+  Object.assign(globalThis,{CompressionStream:codecs.CompressionStream,DecompressionStream:codecs.DecompressionStream});
+  const fs = require("./fs.cjs");
+  const dns = require("./dns.cjs");
+  const {os, extra,systemErrors} = require("./linux-constants.json");
+  Object.assign(util,require("./system-errors.ts").systemErrors(systemErrors,os.signals));
+  for(const group of Object.values(os))if(typeof group==="object")Object.freeze(group);
+  optional.os.constants = Object.freeze(os);
+  require("./system.cjs")(optional.os,globalThis.process);
+  const constants = Object.assign({}, fs.constants, os.errno, os.signals, os.dlopen, os.priority, extra);
+  Object.assign(modules, {
+    timers: require("./timers.cjs"), "timers/promises": require("./timer-promises.cjs"),
+    net: require("./net.cjs"), tls: require("./tls.cjs"),
+    constants, fs, "fs/promises": fs.promises,
+    http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
+    child_process: require("./child-process.ts"),
+    cluster: require("./cluster.ts").cluster,
+    dgram: require("./dgram.ts"), dns, "dns/promises": dns.promises,
+    "node:sqlite": require("./sqlite.ts"), worker_threads: require("./worker-threads.ts"),
+  });
+  const {MessageChannel,MessagePort}=modules.worker_threads;
+  const fetch=require("node-fetch/lib/index.js");
+  Object.assign(globalThis,{MessageChannel,MessagePort,fetch,Headers:fetch.Headers,Request:fetch.Request,Response:fetch.Response});
+}
+if (Object.keys(modules).length !== modules.module.builtinModules.length ||
+    modules.module.builtinModules.some(id => modules[id] == null)) {
+  throw new Error("Node registry and host bootstrap disagree");
+}
+Object.defineProperty(globalThis, "__cavettoNodeModules", {
+  value: Object.freeze(modules), writable: false, configurable: false,
+});
+Object.defineProperty(globalThis, "require", {value: modules.module.createRequire("/app/index.js")});

@@ -1,0 +1,244 @@
+// Spec: docs/specs/node-compat.md. Check the capability for every sample.
+// Poll virtual paths only, keeping no host directory handle between samples.
+import {EventEmitter} from "node:events";
+import {resolve} from "node:path";
+import {Buffer} from "node:buffer";
+import {taskAsync, taskSync} from "./bridge.cjs";
+import {setTimeout, clearTimeout} from "./timers.cjs";
+
+type Options = {recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean};
+type Entry = {size: number, mtimeMs: number, ino?: number, mode: number};
+type Snapshot = [string, Entry][];
+type Change = {eventType: "change" | "rename", filename: string | Buffer};
+type Listener = (eventType: Change["eventType"], filename: Change["filename"]) => void;
+// Same-app unlinks can happen entirely between two directory snapshots.
+// Keep bounded hints, delivered only after the next authorized snapshot.
+const watchers = new Set<(absolute: string) => void>();
+export function noteUnlink(path: string) {
+  if (!watchers.size) return;
+  const absolute = resolve("/", path);
+  for (const note of watchers) note(absolute);
+}
+const interval = 150;
+const maxWatchers = 16;
+const maxPending = 256;
+
+export class FSWatcher extends EventEmitter {
+  #closed = false;
+  #prefix: string;
+  #unlinked = new Set<string>();
+  readonly #note = (path: string) => {
+    if (!path.startsWith(this.#prefix) || this.#unlinked.size >= maxPending) return;
+    const name = path.slice(this.#prefix.length);
+    if (name && (this.#args[1] || !name.includes("/"))) this.#unlinked.add(name);
+  };
+  #args: [string, boolean];
+  #previous: Map<string, Entry>;
+  #options: Options;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #referenced: boolean;
+  readonly #abort = () => this.close();
+
+  constructor(path: string, options: Options, listener?: Listener) {
+    super();
+    if (watchers.size >= maxWatchers) throw Object.assign(Error("watcher limit"), {code: "EMFILE"});
+    if (options.encoding && options.encoding !== "buffer" && !Buffer.isEncoding(options.encoding)) {
+      throw Object.assign(new TypeError("Unknown encoding"), {code: "ERR_INVALID_ARG_VALUE"});
+    }
+    this.#prefix = resolve("/", path).replace(/\/?$/, "/");
+    this.#options = {...options};
+    this.#args = [path, !!options.recursive];
+    this.#referenced = options.persistent !== false;
+    if (listener) this.on("change", listener);
+    this.#previous = new Map(taskSync("fs.watchSnapshot", this.#args) as Snapshot);
+    watchers.add(this.#note);
+    if (options.signal?.aborted) { this.close(); return; }
+    options.signal?.addEventListener("abort", this.#abort, {once: true});
+    this.#schedule();
+  }
+  #schedule() {
+    if (this.#closed) return;
+    this.#timer = setTimeout(() => {
+      taskAsync("fs.watchSnapshot", this.#args).then(
+        entries => this.#diff(new Map(entries as Snapshot)),
+        error => {
+          if (this.#closed) return;
+          if (error.code === "ENOENT") this.#diff(new Map(), true);
+          else {
+            this.close();
+            this.emit("error", error);
+          }
+        },
+      );
+    }, interval);
+    if (!this.#referenced) this.#timer.unref();
+  }
+  #diff(current: Map<string, Entry>, removed = false) {
+    if (this.#closed) return;
+    const unlinked = this.#unlinked;
+    this.#unlinked = new Set();
+    for (const name of new Set([...current.keys(), ...this.#previous.keys(), ...unlinked])) {
+      const before = this.#previous.get(name), after = current.get(name);
+      const encoding = this.#options.encoding;
+      const filename = !encoding || encoding === "utf8" ? name :
+        encoding === "buffer" ? Buffer.from(name) : Buffer.from(name).toString(encoding as BufferEncoding);
+      if (unlinked.has(name) || !before || !after || before.ino !== after.ino) this.emit("change", "rename", filename);
+      else if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.mode !== after.mode) {
+        this.emit("change", "change", filename);
+      }
+      if (this.#closed) return;
+    }
+    this.#previous = current;
+    if (removed) this.close();
+    else this.#schedule();
+  }
+  ref() { this.#referenced = true; this.#timer?.ref(); return this; }
+  unref() { this.#referenced = false; this.#timer?.unref(); return this; }
+  close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    watchers.delete(this.#note);
+    this.#unlinked.clear();
+    this.#previous.clear();
+    this.#options.signal?.removeEventListener("abort", this.#abort);
+    if (this.#timer) clearTimeout(this.#timer);
+    queueMicrotask(() => this.emit("close"));
+  }
+}
+
+export function watch(path: string, options: Options | Listener | string = {}, listener?: Listener) {
+  if (typeof options === "function") return new FSWatcher(path, {}, options);
+  return new FSWatcher(path, typeof options === "string" ? {encoding: options} : options, listener);
+}
+
+export function changes(path: string, options: Options = {}) {
+  const queue: Change[] = [];
+  let finished = false;
+  let failed: unknown;
+  let wake: (() => void) | undefined;
+  const watcher = new FSWatcher(path, options, (eventType, filename) => {
+    if (queue.length >= maxPending) {
+      failed = Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"});
+      watcher.close();
+    } else queue.push({eventType, filename});
+    wake?.();
+  });
+  watcher.once("error", error => { failed = error; wake?.(); });
+  watcher.once("close", () => { finished = true; wake?.(); });
+  const iterator = async function*() {
+    try {
+      for (;;) {
+        if (options.signal?.aborted) throw Object.assign(Error("The operation was aborted"), {name: "AbortError", code: "ABORT_ERR"});
+        if (failed) throw failed;
+        const change = queue.shift();
+        if (change) yield change;
+        else if (finished) return;
+        else await new Promise<void>(resolve => { wake = resolve; });
+      }
+    } finally {
+      watcher.close();
+    }
+  }();
+  return {
+    [Symbol.asyncIterator]() { return this; },
+    next: () => iterator.next(),
+    return() {
+      watcher.close();
+      return iterator.return(undefined);
+    },
+  };
+}
+
+type FileStat = import("node:fs").Stats;
+type StatListener = (current: FileStat, previous: FileStat) => void;
+type WatchOptions = {interval?: number; persistent?: boolean; bigint?: boolean};
+type StatProvider = {
+  statSync(path: string,options: {throwIfNoEntry:false}): FileStat | undefined;
+  promises: {stat(path: string): Promise<FileStat>};
+};
+export function polling(fs: StatProvider, missing: () => FileStat) {
+  const files = new Map<string,StatWatcher>();
+  class StatWatcher extends EventEmitter {
+    #timer: ReturnType<typeof setTimeout> | undefined;
+    #previous: FileStat | undefined;
+    #closed = false;
+    #referenced: boolean;
+    readonly #path: string;
+    readonly #interval: number;
+    readonly #bigint: boolean;
+    constructor(path: string, options: WatchOptions) {
+      super();
+      this.#path = path;
+      this.#interval = Math.max(1,options.interval ?? 5007);
+      this.#bigint = !!options.bigint;
+      this.#referenced = options.persistent !== false;
+      this.#previous = fs.statSync(path,{throwIfNoEntry:false});
+      if (!this.#previous) process.nextTick(() => {
+        if (!this.#closed) this.emit("change",this.#copy(),this.#copy());
+      });
+      this.#schedule();
+    }
+    #copy(stat?: FileStat) {
+      const original = stat ?? missing();
+      const result = Object.assign(Object.create(Object.getPrototypeOf(original)),original) as FileStat;
+      if (this.#bigint) {
+        for (const [key,value] of Object.entries(original)) {
+          if (typeof value === "number") Reflect.set(result,key,BigInt(Math.trunc(value)));
+        }
+      }
+      return result;
+    }
+    #schedule() {
+      if (this.#closed) return;
+      this.#timer = setTimeout(() => {
+        void fs.promises.stat(this.#path).then(value=>this.#update(value),error=>{
+          if (this.#closed) return;
+          if (error.code === "ENOENT") this.#update(undefined);
+          else {this.stop(); this.emit("error",error);}
+        });
+      },this.#interval);
+      if (!this.#referenced) this.#timer.unref();
+    }
+    #update(next: FileStat | undefined) {
+      if (this.#closed) return;
+      const prev = this.#previous;
+      this.#previous = next;
+      if (next?.ino !== prev?.ino || next?.size !== prev?.size || next?.mtimeMs !== prev?.mtimeMs ||
+          next?.mode !== prev?.mode || next?.nlink !== prev?.nlink)
+        this.emit("change",this.#copy(next),this.#copy(prev));
+      this.#schedule();
+    }
+    ref() {this.#referenced=true; this.#timer?.ref(); return this;}
+    unref() {this.#referenced=false; this.#timer?.unref(); return this;}
+    stop() {
+      if (this.#closed) return;
+      this.#closed = true;
+      files.delete(this.#path);
+      if (this.#timer) clearTimeout(this.#timer);
+      process.nextTick(()=>this.emit("stop"));
+    }
+  }
+  function watchFile(file: string, options: WatchOptions | StatListener = {}, listener?: StatListener) {
+    if (typeof options === "function") {listener=options; options={};}
+    if (typeof listener !== "function" || !options || typeof options !== "object")
+      throw Object.assign(new TypeError("Expected a change listener and options"),{code:"ERR_INVALID_ARG_TYPE"});
+    if (options.interval !== undefined && (!Number.isInteger(options.interval) || options.interval < 0 || options.interval > 0x7fffffff))
+      throw Object.assign(new RangeError("Invalid polling interval"),{code:"ERR_OUT_OF_RANGE"});
+    const path = resolve(file);
+    let watcher = files.get(path);
+    if (!watcher) {
+      if (files.size >= maxWatchers) throw Object.assign(Error("Watcher limit"),{code:"EMFILE"});
+      watcher = new StatWatcher(path,options);
+      files.set(path,watcher);
+    }
+    return watcher.on("change",listener);
+  }
+  function unwatchFile(file: string, listener?: StatListener) {
+    const watcher = files.get(resolve(file));
+    if (!watcher) return;
+    if (listener) watcher.removeListener("change",listener);
+    else watcher.removeAllListeners("change");
+    if (!watcher.listenerCount("change")) watcher.stop();
+  }
+  return {watchFile,unwatchFile};
+}

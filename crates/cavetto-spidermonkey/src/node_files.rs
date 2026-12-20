@@ -4,7 +4,7 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, metadata_json, open_regular, virtual_path, TaskResult,
+        body, bounded, empty, ioerr, metadata_json, open_regular_mode, SyncMode, virtual_path, TaskResult,
         FS_CAPABILITY, MAX_BINARY,
     },
 };
@@ -151,7 +151,7 @@ pub(super) struct FileTable {
     metrics: Arc<Metrics>,
     closed: AtomicBool,
 }
-fn flags(v: &Value) -> Result<(OpenOptions, bool), String> {
+fn flags(v: &Value) -> Result<(OpenOptions, bool, SyncMode), String> {
     // Public numbers are Cavetto's virtual POSIX flag constants; no host
     // native integer flags or c-string modes are forwarded unvalidated.
     const WR: u64 = 1;
@@ -160,24 +160,11 @@ fn flags(v: &Value) -> Result<(OpenOptions, bool), String> {
     const EXCL: u64 = 128;
     const TRUNC: u64 = 512;
     const APPEND: u64 = 1024;
-    let bits = if let Some(s) = v.as_str() {
-        match s {
-            "r" => 0,
-            "r+" => RW,
-            "w" => WR | CREAT | TRUNC,
-            "w+" => RW | CREAT | TRUNC,
-            "wx" | "xw" => WR | CREAT | EXCL,
-            "wx+" | "xw+" => RW | CREAT | EXCL,
-            "a" => WR | CREAT | APPEND,
-            "a+" => RW | CREAT | APPEND,
-            "ax" | "xa" => WR | CREAT | EXCL | APPEND,
-            "ax+" | "xa+" => RW | CREAT | EXCL | APPEND,
-            _ => return Err("ENOTSUP: file open flags".into()),
-        }
-    } else {
-        v.as_u64().ok_or("EINVAL: file flags")?
-    };
-    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND) != 0
+    const DSYNC: u64 = 4096;
+    const SYNC: u64 = 1052672;
+    let bits = v.as_u64().ok_or("EINVAL: file flags")?;
+    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND | SYNC) != 0
+        || !matches!(bits & SYNC, 0 | DSYNC | SYNC)
         || bits & 3 == 3
         || (bits & EXCL != 0 && bits & CREAT == 0)
         || (bits & 3 == 0 && bits & (TRUNC | APPEND | CREAT) != 0)
@@ -192,7 +179,12 @@ fn flags(v: &Value) -> Result<(OpenOptions, bool), String> {
         .truncate(bits & TRUNC != 0)
         .create(bits & CREAT != 0)
         .create_new(bits & EXCL != 0);
-    Ok((o, append))
+    let sync = match bits & SYNC {
+        SYNC => SyncMode::All,
+        DSYNC => SyncMode::Data,
+        _ => SyncMode::None,
+    };
+    Ok((o, append, sync))
 }
 fn amount(v: &Value) -> Result<usize, String> {
     v.as_u64()
@@ -265,7 +257,7 @@ impl FileTable {
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
         }
-        let (options, append) = flags(flag)?;
+        let (options, append, synchronous) = flags(flag)?;
         let mode = if mode.is_null() {
             0o666
         } else {
@@ -332,7 +324,7 @@ impl FileTable {
             if slot.cancelled.load(Ordering::Acquire) {
                 return Err("EACCES: file grant revoked".into());
             }
-            let file = open_regular(root, &path, &mut options)?;
+            let file = open_regular_mode(root, &path, &mut options, synchronous)?;
             let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
             if slot.cancelled.load(Ordering::Acquire) {
                 return Err("EACCES: file grant revoked".into());
@@ -424,6 +416,8 @@ impl FileTable {
                 f.file.write_all(&input).map_err(ioerr)?;
                 empty(Value::Null)
             }
+            #[cfg(unix)]
+            "fs.fd.chmod" | "fs.fd.utimes" => super::node_tasks::edit_metadata(&f.file, op, args),
             "fs.fd.stat" => empty(metadata_json(f.file.metadata().map_err(ioerr)?)),
             "fs.fd.truncate" => {
                 let size = args[1]

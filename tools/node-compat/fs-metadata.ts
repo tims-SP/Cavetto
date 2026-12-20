@@ -1,0 +1,45 @@
+// Spec: docs/specs/node-compat.md
+import {received} from "./argument-errors.ts";
+
+export function statfsCounters(input: Record<string,string>, options?: {bigint?: boolean}) {
+  return Object.fromEntries(Object.entries(input).map(([name,count]) =>
+    [name,options?.bigint ? BigInt(count) : Number(count)]));
+}
+
+function numberInRange(value: unknown, label: string, max: number) {
+  if (typeof value !== "number") {
+    throw Object.assign(new TypeError(`The "${label}" argument must be of type number. Received ${received(value)}`),
+      {code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (!Number.isInteger(value) || value < 0 || value > max) {
+    const constraint = Number.isInteger(value) ? ">= 0 && <= "+max : "an integer";
+    throw Object.assign(new RangeError(`The value of "${label}" is out of range. It must be ${constraint}. Received ${value}`),
+      {code:"ERR_OUT_OF_RANGE"});
+  }
+  return value;
+}
+export function descriptor(fd: unknown) { return numberInRange(fd,"fd",0x7fffffff); }
+export function permissions(mode: unknown) {
+  if (typeof mode === "string") {
+    if (!/^[0-7]+$/.test(mode)) throw Object.assign(new TypeError("Invalid mode"),{code:"ERR_INVALID_ARG_VALUE"});
+    mode = parseInt(mode,8);
+  }
+  return numberInRange(mode,"mode",0xffffffff) & 0o777;
+}
+export function timestamp(value: unknown) {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime()/1000;
+  if (typeof value === "string" && Number.isFinite(Number(value))) return Number(value);
+  if (typeof value === "number" && Number.isFinite(value)) return value < 0 ? Date.now()/1000 : value;
+  throw Object.assign(new TypeError("Expected timestamp, numeric string or Date"),{code:"ERR_INVALID_ARG_TYPE"});
+}
+
+// This mask only affects files created by this application realm.
+let mask = 0o077;
+export function umask(next?: number | string) {
+  const old = mask;
+  if (next !== undefined) mask = permissions(next);
+  return old;
+}
+export function creationMode(mode: unknown, fallback: number) {
+  return (mode === undefined ? fallback : permissions(mode)) & ~mask;
+}
