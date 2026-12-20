@@ -557,7 +557,7 @@ try {
       writeFileSync(outfile,js.text+"\n//# sourceMappingURL=data:application/json;base64,"+payload+"\n");
     } else await build(bundle);
     const clusterSupervisor=test==="cluster-fork-windowsHide";
-    const clusterEntry=!clusterSupervisor && test.startsWith("cluster-") && text.includes("cluster.fork");
+    const clusterEntry=!clusterSupervisor && (test.startsWith("cluster-") || test==="diagnostics-channel-process") && text.includes("cluster.fork");
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_EXEC_ARGV:(permissionExec ? flags.includes("--allow-child-process")
@@ -566,7 +566,7 @@ try {
         BENCH_CREDENTIALS:["process-euid-egid","process-uid-gid","process-initgroups","process-setgroups"].includes(test)?"1":"0",
         BENCH_SOURCE_MAPS:sourceMaps?"1":undefined,
         BENCH_CLUSTER_PRIMARY:clusterSupervisor?"1":"0",
-        BENCH_CLUSTER_LISTEN:clusterEntry?"1":"0",
+        BENCH_CLUSTER_LISTEN:clusterEntry && test.startsWith("cluster-")?"1":"0",
         BENCH_CLUSTER:clusterEntry?"1":"0",
         BENCH_DRIVER:childFixture?"official-parent":process.env.BENCH_DRIVER,
         BENCH_NODE_ENTRY_ARGV:childFixture?JSON.stringify([childFixture]):clusterSupervisor?JSON.stringify([filename,"--cluster"]):clusterEntry?JSON.stringify([filename]):test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
@@ -578,7 +578,7 @@ try {
         BENCH_DNS_HOSTS:test.startsWith("net-") ? "localhost" : process.env.BENCH_DNS_HOSTS,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:(test.startsWith("dgram-") || test==="net-boundsocket") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(clusterEntry || tls.BENCH_SERVER_CERT || test === "process-execve-socket" || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:((clusterEntry && test.startsWith("cluster-")) || tls.BENCH_SERVER_CERT || test === "process-execve-socket" || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

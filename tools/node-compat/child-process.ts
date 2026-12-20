@@ -5,6 +5,7 @@ import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
 import { childEvents, rpc } from "./bridge.cjs";
 import { bind } from "./async-context.cjs";
+import {channel,tracingChannel} from "./diagnostics.ts";
 
 import {fileURLToPath} from "./url-helpers.ts";
 import {promisify} from "node:util";
@@ -13,6 +14,8 @@ import {launched,exited} from "./process-signals.ts";
 export {spawnSync,execSync,execFileSync} from "./command-sync";
 
 type Callback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
+const dcChannel=channel("child_process");
+const spawnChannel=tracingChannel("child_process.spawn");
 export class ChildProcess extends EventEmitter {
   readonly stdin = null;
   stdout?: Readable | null;
@@ -30,6 +33,7 @@ export class ChildProcess extends EventEmitter {
 
   constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback, clusterId?: number) {
     super();
+    if(dcChannel.hasSubscribers) dcChannel.publish({process:this});
     if(arguments.length) {
       if(typeof file!=="string") throw Object.assign(new TypeError("Expected file"),{code:"ERR_INVALID_ARG_TYPE"});
       this.#start(file,args,options,callback,clusterId);
@@ -54,6 +58,7 @@ export class ChildProcess extends EventEmitter {
     const output=(data:Buffer)=>decode(data,encoding);
     this.spawnfile=file;
     this.spawnargs=[file,...argv];
+    if(spawnChannel.hasSubscribers) spawnChannel.start.publish({process:this,options:{file,args:this.spawnargs}});
     this.stdout=stdio==="ignore"||entryIpc?null:new Readable({read() {}});
     this.stderr=stdio==="ignore"||entryIpc?null:new Readable({read() {}});
     this.stdio=entryIpc?[null,null,null,null]:[this.stdin,this.stdout,this.stderr];
@@ -102,10 +107,12 @@ export class ChildProcess extends EventEmitter {
       if(clusterId!==undefined || entryIpc) require("./cluster-channel.ts").attachCluster(this,launch.id);
     } catch (error) {
       const code = (error as {code?:string}).code ?? "EIO";
+      if(spawnChannel.hasSubscribers) spawnChannel.error.publish({process:this,error:failure(code)});
       queueMicrotask(() => finish({error:code}));
       const errno:Record<string,number>=require("./linux-constants.json").os.errno;
       return -(errno[code]??errno.EIO!);
     }
+    if(spawnChannel.hasSubscribers) spawnChannel.end.publish({process:this});
     childEvents.set(this.#id, Object.assign(finish,{referenced:true}));
     signal?.addEventListener("abort", abort, {once:true});
     queueMicrotask(() => this.emit("spawn"));
