@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 const execute = promisify(execFile);
 const WEB_FILES = [
   "platforms/web/cavetto-foundation.js",
+  "platforms/web/cavetto-local-file.js",
   "platforms/web/cavetto-spidermonkey-worker.js",
   "platforms/web/cavetto-spidermonkey.js",
   "platforms/web/cavetto-wasi.js",

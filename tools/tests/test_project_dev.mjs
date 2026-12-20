@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { alive, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
+import { alive, launchProject, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
 
 function project(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto 调试 "));
@@ -59,6 +59,22 @@ test("ready descriptors require a process and session, malformed contents stay p
   }
   writeFileSync(file, "sensitive text " + randomUUID());
   assert.throws(() => readInfo(file), error => error.message === "Invalid ready descriptor " + file);
+});
+
+test("Web preflight requires the isolated file chooser before building or starting", async t => {
+  const root = project(t);
+  const web = path.join(root, "platforms", "web");
+  mkdirSync(web, { recursive: true });
+  for (const name of ["cavetto-dev", "cavetto-web-bridge"]) {
+    writeFileSync(path.join(root, name + (process.platform === "win32" ? ".exe" : "")), "", { mode: 0o700 });
+  }
+  for (const name of ["foundation", "spidermonkey-worker", "spidermonkey", "wasi", "web-runtime"]) {
+    writeFileSync(path.join(web, "cavetto-" + name + ".js"), "export {}");
+  }
+  writeFileSync(path.join(web, "cavetto-web-runtime.html"), "<!doctype html>");
+  await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
+    error => error.code === "ENOENT" && path.basename(error.path) === "cavetto-local-file.js");
+  assert(!existsSync(path.join(root, ".cavetto")));
 });
 
 function assets(t) {
