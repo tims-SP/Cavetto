@@ -154,7 +154,8 @@ impl Tree {
 
     fn library(&mut self, parent: u64, manager: &Manager) {
         let row = self.row(parent);
-        if FileDialog::can_select_for_installation() {
+        let chooser = FileDialog::can_select_for_installation();
+        if chooser {
             let label = if manager.unavailable == 0 {
                 "Install or update"
             } else {
@@ -163,10 +164,9 @@ impl Tree {
             self.button(row, label, Action::Add, Tone::Primary);
         }
         self.button(row, "Refresh", Action::Library, Tone::Normal);
-        if FileDialog::can_select_for_installation() {
+        if chooser {
             self.button(row, "Browse registry", Action::Browse, Tone::Normal);
-        }
-        if !FileDialog::can_select_for_installation() {
+        } else {
             self.text(parent, "A system file chooser is unavailable. Open Cavetto with --install and --publisher-key to review a package.", 14, DIM);
         }
         if manager.unavailable > 0 {
@@ -181,7 +181,10 @@ impl Tree {
         } else if manager.library.is_empty() {
             let card = self.card(parent);
             self.text(card, "No installed apps", 18, INK);
-            self.text(card, "To add an app, get its signed package from the publisher and verify the public key through a separate, trusted source.", 15, DIM);
+            if chooser {
+                self.text(card, "Choose Install or update for a signed package. If you have a local registry access file, choose Browse registry.", 15, INK);
+            }
+            self.text(card, "Always get the publisher’s public key and fingerprint from a separate, trusted source.", 15, DIM);
         }
         for (index, entry) in manager.library.iter().enumerate() {
             let card = self.card(parent);
@@ -359,12 +362,13 @@ impl Tree {
 
     fn listing(&mut self, card: u64, offer: &cavetto_registry_client::Entry, library: &[Entry]) {
         self.app_name(card, &offer.name, 18);
-        self.text(card, &offer.id, 14, DIM);
         let installed = library
             .iter()
             .find(|entry| entry.status.id == offer.id)
             .and_then(|entry| entry.status.version);
-        let mut description = format!("Listed version {}", offer.version);
+        // A single wrapping label keeps short IDs beside their versions.
+        // Long IDs and smaller windows retain every character in the scroll view.
+        let mut description = format!("{}   ·   Listed version {}", offer.id, offer.version);
         if let Some(version) = installed {
             description.push_str(&format!("   ·   Installed version {version}"));
         }
