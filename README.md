@@ -8,7 +8,7 @@ Cavetto runs Solid applications in SpiderMonkey and draws the resulting Scene wi
 
 The [Linux guide](platforms/linux/README.txt) covers the Debian package, the per-user installer, rollback and removal. Open **Cavetto** from the applications menu. The desktop contains the workspace and welcome feed, runs without the checkout or Node, and starts no control server. Locally generated archives have checksums but no distribution signature. Other platform packages still require separate acceptance.
 
-To build both formats on Linux, install the [native build prerequisites](docs/specs/devtools-and-ci-runbook.md), Python 3.11 or later, `binutils`, `desktop-file-utils` and `dpkg-dev`. Run these commands in the checkout. Omit `--deb` for the portable archive alone. Rune can render on the CPU. A working Vulkan driver enables the GPU path, including transforms and blur that the CPU renderer omits.
+To build both formats on Linux, install the [native build prerequisites](docs/specs/devtools-and-ci-runbook.md), Python 3.11 or later, `binutils`, `desktop-file-utils` and `dpkg-dev`. Run these commands in the checkout. Omit `--deb` for the portable archive alone. Rune supports CPU rendering without Vulkan. The CPU path handles right-angle rotations and bounded blur effects. A working Vulkan driver enables a wider range of transforms and filters. See the [Linux window measurements](docs/evidence/rune-linux-2026-12-19/effects/README.md) for the tested cases.
 
 ```sh
 npm ci

@@ -17,7 +17,8 @@ Display and runtime
   libstdc++6, zlib1g, libgcc-s1 and fonts such as fonts-dejavu-core.
   The desktop can draw on the CPU. For GPU rendering install libvulkan1
   and your GPU's Vulkan driver, for example mesa-vulkan-drivers. CPU mode
-  omits content blur and some transforms. If graphics startup fails, try
+  supports right-angle rotations and common blur effects. Some transforms
+  and large blur effects may be omitted. If graphics startup fails, try
     RUNE_CPU_FIRST=only cavetto
   The automated installation check uses X11 on a virtual display. It
   cannot verify Wayland or graphics hardware on your machine.
