@@ -22,7 +22,8 @@ DRIVER = (
     "platforms/linux/install.py",
     "tools/linux_desktop.py", "tools/verify_package.py", "tools/verify_mozjs_prebuilt.py",
     "tools/e2e/run-linux-desktop.py", "tools/e2e/linux_packages.py", "tools/e2e/manager_x11.py",
-    "tools/e2e/project_x11.py", "tools/e2e/project_sdk.py", "tools/e2e/dev_credentials.py",
+    "tools/e2e/project_x11.py", "tools/e2e/x11_supervisor.py",
+    "tools/e2e/project_sdk.py", "tools/e2e/dev_credentials.py",
     "tools/e2e/android_elf.py", "tools/e2e/foundation_exports.py", "tools/e2e/linux_dpkg.py",
 )
 WAYLAND = ("tools/e2e/run-linux-wayland.py", "tools/e2e/wayland_socket.py")

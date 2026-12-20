@@ -149,6 +149,7 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
         (self.temp / "dpkg").mkdir()
         with patch.object(isolated.linux_packages, "copy_dpkg_inventory"):
             files = isolated.stage(self.temp, [], True)
+        self.assertIn("tools/e2e/x11_supervisor.py", files)
         for path in files:
             self.assertTrue(path.endswith(".py"))
             self.assertNotIn(path.split("/")[0], ("apps", "packages", "node_modules", "crates", "dist"))

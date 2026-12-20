@@ -18,6 +18,7 @@ SOURCES = [
     "tools/bench/run_panel_cost.py",
     "tools/bench/benchmark_display.py",
     "tools/e2e/project_x11.py",
+    "tools/e2e/x11_supervisor.py",
     "crates/cavetto-bench-core/examples/panel_cost.rs",
     "crates/cavetto-rune-host-renderer/src/renderer.rs",
     "crates/cavetto-rune-host-renderer/src/harness/benchmark.rs",

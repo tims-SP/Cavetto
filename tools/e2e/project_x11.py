@@ -3,8 +3,10 @@
 from contextlib import contextmanager
 import io
 import os
+from pathlib import Path
 import signal
 import subprocess
+import sys
 
 from PIL import Image
 
@@ -54,11 +56,17 @@ def desktop(temp, environment, *, size=(1920, 1300)):
     settings = runtime / "display"
     script = ('printf "%s\\n" "$DISPLAY" "$XAUTHORITY" "$DBUS_SESSION_BUS_ADDRESS" > "$1.tmp" && '
               'mv "$1.tmp" "$1" && exec xfwm4 --compositor=off')
+    command = [
+        "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24 -noreset +extension GLX +render",
+        "dbus-run-session", "--", "sh", "-eu", "-c", script, "desktop", settings,
+    ]
+    supervised = sys.platform == "linux"
+    if supervised:
+        helper = Path(__file__).resolve().with_name("x11_supervisor.py")
+        command = [sys.executable, "-I", helper, str(os.getpid()), *command]
     with (temp / "desktop.log").open("w") as log:
-        server = subprocess.Popen([
-            "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24 -noreset +extension GLX +render",
-            "dbus-run-session", "--", "sh", "-eu", "-c", script, "desktop", settings,
-        ], env=dict(env, TMPDIR=str(runtime)), start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
+        server = subprocess.Popen(command, env=dict(env, TMPDIR=str(runtime)), start_new_session=True,
+                                  stdout=log, stderr=subprocess.STDOUT)
     try:
         until(lambda: server.poll() is not None or settings.exists(), "private display", timeout=25)
         require(server.poll() is None, "could not launch xvfb-run with D-Bus")
@@ -72,14 +80,20 @@ def desktop(temp, environment, *, size=(1920, 1300)):
 
         until(managed, "xfwm4", timeout=30)
         yield env
+        require(server.poll() is None, "private X11 session stopped unexpectedly")
     finally:
         if server.poll() is None:
-            os.killpg(server.pid, signal.SIGTERM)
+            if supervised:
+                server.terminate()
+            else:
+                os.killpg(server.pid, signal.SIGTERM)
             try:
-                server.wait(timeout=10)
+                code = server.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 os.killpg(server.pid, signal.SIGKILL)
                 server.wait()
+                raise TimeoutError("Private X11 session did not shut down") from None
+            require(not supervised or code == 0, "Could not clean up the private X11 session")
 
 
 class X11:
