@@ -185,6 +185,8 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [Punycode 对照](../../tools/node-compat/punycode-interop.mts) 以 2.3.1 软件包适配 Node 的 2.1.0 内置接口。编码、解码、邮件域名及错误消息使用同一组输入。两个导入名称共享对象和每个应用上下文的首次警告状态。内部域名转换不触发该警告。只验证入口路径的包识别。
 - [访问器对照](../../tools/node-compat/inspect-getters-interop.mts) 验证 util 与 sys 共享的 inspect 在指定 getters 选项时如何访问实例、隐藏原型属性、遮蔽属性、异常与循环引用。未选择的 getter 不执行。清空实例原型后恢复旧类名的上游格式化断言仍未通过。
 - [URL 转换对照](../../tools/node-compat/url-convert-interop.mts) 验证文件 URL 的字符串和原始字节路径、UNC、非法转义、空选项和 HTTP 参数。相对路径对照使用与虚拟根相同的工作目录。纯转换不授予文件访问权限。
+- [Promise 计时器对照](../../tools/node-compat/timer-promises-interop.mts) 区分 Scheduler 方法接收者错误与计时器参数拒绝，验证微任务和 yield 顺序、预先取消和间隔迭代中止。计时与引用状态仍由原生定时器管理。
+- [Buffer 字节操作](../../tools/node-compat/buffer-compare.ts) 统一静态和实例比较。比较接受 Buffer 或 Uint8Array，复制按底层字节范围处理类型数组和重叠视图。通过官方 compare、compare-offset、equals 和 copy 文件对照。
 - [子进程输出对照](../../tools/node-compat/child-stdio-interop.mts) 验证 Linux 专用 `NodeEntry::PipedChild` 的标准输出和错误输出、非 UTF-8 字节、控制台与 exit 和 close 的顺序。独立子进程在已有的固定打包入口和参数授权下取得两路输出。标准输出使用已授权的常规文件，错误输出使用由父进程并发读取并限制长度的管道。默认嵌入模式仍使用宿主日志，未开放宿主描述符表或额外执行权限。
 - [URL 警告对照](../../tools/node-compat/url-warning-interop.mts) 验证应用入口的 DEP0169、DEP0170 内容、次数与 nextTick 次序，另验无效参数和主机名。官方 test-url-parse-deprecation.js 通过 spawnPromisified 启动真实子进程运行原始依赖包文件。仅按入口路径识别 node_modules，未覆盖同一进程内的嵌套依赖包。
 - [表单编解码对照](../../tools/node-compat/querystring-interop.mts) 覆盖 `parse` 与 `decode`、`stringify` 与 `encode` 两组共享实现。对照自定义回调顺序、异常回退、空值、重复键及键数边界。官方 test-querystring.js 引用 VM，整文件未通过打包。

@@ -405,7 +405,8 @@
         "crates/cavetto-spidermonkey/src/node_tasks/transcode.rs",
         "tools/node-compat/blob-storage.ts",
         "tools/node-compat/dom-exception.ts",
-        "tools/node-compat/buffer-codecs.ts"
+        "tools/node-compat/buffer-codecs.ts",
+        "tools/node-compat/buffer-compare.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -422,7 +423,8 @@
         "文件 Blob、跨分段 UTF-8 解码、流读取与组合",
         "atob、btoa 和 DOMException 错误，顶层 DOMException 结构化克隆与继承",
         "Buffer 常量描述符与字符串长度越界异常",
-        "七种字节编解码器、BigUint64 别名、视图借用、File 属性与单独克隆"
+        "七种字节编解码器、BigUint64 别名、视图借用、File 属性与单独克隆",
+        "Buffer.compare、实例 compare、equals 和 copy，偏移与边界错误、字节视图、重叠和多字节类型数组复制"
       ],
       "note": ""
     },
@@ -2153,11 +2155,13 @@
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/timer-promises-interop.mts"
       ],
       "tested_surfaces": [
         "AbortSignal 取消、setInterval 迭代、setImmediate 和 scheduler.wait/yield",
-        "AbortSignal.any 的中止原因与 timeout"
+        "AbortSignal.any 的中止原因与 timeout",
+        "Scheduler 构造器和接收者错误、yield 与微任务顺序、wait 取消、计时器选项拒绝和间隔迭代中止"
       ],
       "note": ""
     },
