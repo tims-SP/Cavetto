@@ -151,9 +151,25 @@ export class EventTarget {
     };
   }
   #listeners=new Map<string,Set<Registration>>();
+  static #checkThis(value:unknown):void {
+    if (typeof value!=="object" || value===null || !(#listeners in (value))) {
+      throw Object.assign(new TypeError('Value of "this" must be of type EventTarget'),{code:"ERR_INVALID_THIS"});
+    }
+  }
+  static #checkListener(value:unknown):void {
+    if (value!=null && typeof value!=="function" && typeof value!=="object") {
+      throw Object.assign(new TypeError(`The "listener" argument must be an instance of EventListener. Received ${received(value)}`),{code:"ERR_INVALID_ARG_TYPE"});
+    }
+  }
   addEventListener(type:string,listener:Listener|null,opts:AddEventListenerOptions|boolean={}) {
+    EventTarget.#checkThis(this);
+    EventTarget.#checkListener(listener);
+    type=`${type}`;
     if (!listener) return;
-    const {capture=false,once=false,signal}=typeof opts==="boolean"?{capture:opts}:opts??{};
+    if(typeof opts!=="boolean" && typeof opts!=="function") options(opts);
+    const capture=typeof opts==="boolean"?opts:!!opts?.capture;
+    const once=typeof opts!=="boolean" && !!opts?.once;
+    const signal=typeof opts!=="boolean" ? opts?.signal : undefined;
     if (signal?.aborted) return;
     const list=this.#listeners.get(type)??new Set<Registration>();
     for(const r of list) if(r.listener===listener && r.capture===capture)return;
@@ -167,6 +183,9 @@ export class EventTarget {
     this.#listeners.set(type,list);
   }
   removeEventListener(type:string,listener:Listener|null,opts:EventListenerOptions|boolean={}) {
+    EventTarget.#checkThis(this);
+    EventTarget.#checkListener(listener);
+    type=`${type}`;
     const capture=typeof opts==="boolean"?opts:!!opts?.capture;
     const list=this.#listeners.get(type);
     if (!list) return;
@@ -177,8 +196,9 @@ export class EventTarget {
     if (!list.size) this.#listeners.delete(type);
   }
   dispatchEvent(event:Event) {
+    EventTarget.#checkThis(this);
     const state=states.get(event);
-    if (!state) throw Object.assign(new TypeError("Expected an Event"),{code:"ERR_INVALID_ARG_TYPE"});
+    if (!state) throw Object.assign(new TypeError('The "event" argument must be an instance of Event. Received '+received(event)),{code:"ERR_INVALID_ARG_TYPE"});
     if (state.current) throw new DomError("Already dispatching","InvalidStateError");
     state.current=state.target=this;
     const list=this.#listeners.get(event.type);
