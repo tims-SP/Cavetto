@@ -142,6 +142,7 @@ Object.defineProperty(proc, "exitCode", {
 proc.reallyExit = function reallyExit(code) {
   terminateInstance(code | 0);
 };
+proc.abort = {abort(){rpc("abort_instance");terminateInstance(134);}}.abort;
 proc.exit = function exit(code) {
   if (arguments.length) proc.exitCode = code;
   if (!exiting) {

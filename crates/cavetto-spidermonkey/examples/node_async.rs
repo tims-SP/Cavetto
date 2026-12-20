@@ -162,6 +162,12 @@ fn main() -> Result<(), String> {
             core.node_wait(target, Duration::from_millis(50))?
         };
         let exit_code = core.node_exit_code(target)?;
+        if exit_code.is_some() && observer.aborted() {
+            if child {
+                std::process::abort();
+            }
+            return Err("application aborted with signal SIGABRT".into());
+        }
         if let Some(code) = exit_code.filter(|code| *code != 0) {
             let message = core.scene(target)?.text_content(1);
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&message) {

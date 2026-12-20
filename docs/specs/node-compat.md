@@ -48,7 +48,7 @@
 
 ### 原生实例退出
 
-`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
+`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。`process.abort()` 仅在原生应用主线程上按实例标记中止（`Metrics.aborted`，经 `abort_instance` 设置）并终止该实例（退出码 134），不触发 `exit` 监听、不抛出可捕获异常，也不在核心或普通宿主中调用 OS abort/kill；宿主不终止其他实例或继续运行。在隔离的子入口（`NodeEntry::Child`）中，宿主观察到中止标志后以 SIGABRT 终止该子进程；共享运行时与普通应用宿主只上报 `application aborted with signal SIGABRT`。
 
 ## 2. 阶段策略与密码学选型（R8–R13）
 
