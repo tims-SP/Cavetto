@@ -146,3 +146,24 @@ python3 "$p/measure.py" --summarize "$lab/paired.jsonl"
 ```
 
 此样本只用于判断开发时加载与校验的开销。它没有创建桌面窗口，尚不能证明重载超时消失，也不能作为首次可交互时间或生产版本性能的验收数据。
+
+## 12 月 20 日续测，Linux 工作台与分屏
+
+在独立的 Xvfb 和 xfwm4 中运行 23:49 批次的开发宿主 `92867ac7`、CLI `ca0fcba4`。工作台 JS 对应 `0c2c932`，Reader 和 Board 使用 `ec20504` 的布局。后续设置页、手势和其他变更需要重新验证。应用包使用 release JS 不代表 Rust 发行包已通过验收。
+
+- [桌面首页](rune-linux-2026-12-19/workspace/home.png)的逻辑尺寸为 960 × 680，X11 缩放设为 1.5，客户区实测 1440 × 1020。通过会话卡进入 Control，继续切换 Apps、Activity、Settings 和 Home。按钮各有独立命中区域。
+- [键盘查找](rune-linux-2026-12-19/workspace/search.png)输入 Reader 后按 Tab、Enter 打开，再用 Esc 关闭下一次查找。切到浅色后从[最近打开](rune-linux-2026-12-19/workspace/recent.png)返回同一篇文章。核对深浅两套主题下的中英文标题与正文，检查文字像素和连续缺字方框。两次 Alt+F4 均正常退出，[重启后](rune-linux-2026-12-19/workspace/restarted.png)保留浅色，最近打开列表已清空。[完整报告](rune-linux-2026-12-19/workspace/report.json)包含 11 次点击前后场景版本、两次退出状态、控件位置和 11 张原始截图摘要。
+- 另在 320 × 568 的[单列首页](rune-linux-2026-12-19/workspace/narrow-home.png)内滚轮向下，触达[看板和会话卡](rune-linux-2026-12-19/workspace/narrow-session.png)，点击 Inspect runtime 后进入[运行状态](rune-linux-2026-12-19/workspace/narrow-control.png)。[该轮局部记录](rune-linux-2026-12-19/workspace/narrow.json)仅覆盖上述步骤，使用改版前的 Reader 和 Board。该轮随后在按钮下划线动画尚未结束时读取宽度，导致浅色截图定位失败。驱动现等待指示线到达 34 个逻辑像素，并比对实际缩放。
+- 分屏时每个内容区仅高 175 个逻辑像素。[修复前](rune-linux-2026-12-19/workspace/deck-before.png)能在场景里查到文章标题，却完全没有可见几何。调整按钮和标题顺序后，[两行标题与保存操作](rune-linux-2026-12-19/workspace/deck-after.png)可同时看到。[分屏输入摘要](rune-linux-2026-12-19/workspace/deck.json)分别记录修复前 release JS 的 X11 截图、修复后 debug JS 的原生读取画面。修复后的调试流程继续完成取消和保存，但在应用重载时返回 `HOST_ERROR`，未通过整套调试验收。
+
+安装 Linux 桌面验证依赖并构建当前分支的应用后，在仓库根目录使用以下入口复跑。检查程序只在私有 X11 显示器上发送鼠标和键盘事件，CLI 用于读取控件状态。每次使用空的输出目录。
+
+```sh
+node tools/build.mjs --all --profile=release
+cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli --bins
+python3 tools/e2e/run-linux-workspace.py --feed tests/fixtures/foundation.xml \
+  --width 960 --height 680 --scale 1.5 --out "$(mktemp -d)"
+python3 tools/e2e/run-linux-workspace.py --feed tests/fixtures/foundation.xml \
+  --width 320 --height 568 --out "$(mktemp -d)"
+python3 tools/e2e/run-linux-reading.py --out "$(mktemp -d)"
+```

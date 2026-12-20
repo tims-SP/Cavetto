@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Verify Home, keyboard search, all five pages and app history through a Linux window.
+
+Use --width 320 --height 568 for the wrapped canvas, --scale 1.5 for X11
+display scaling and --feed tests/fixtures/foundation.xml for mixed Han/Latin text.
+"""
+import json
+from xml.etree import ElementTree
+
+from PIL import Image, ImageStat
+
+from foundation_pixels import reader_pixels
+from foundation_x11 import FoundationWindow, run_linux_check
+from project_sdk import require, until
+
+
+def navigation(view):
+    slots = {}
+    for section in ("home", "apps", "activity", "control", "settings"):
+        button = view.node("nav-" + section, section.title())[0]
+        x, y, width, height = view.bounds(button)
+        require(x >= 0 and y >= 0 and width > 0 and height >= 39 * view.scale
+                and x + width <= view.client[0] + 1, f"Incomplete {section} at {button['bounds']}")
+        for left, top, w, h in slots.values():
+            require(x >= left + w or y >= top + h, f"Overlapping navigation at {section}")
+        slots[section] = [x, y, width, height]
+    view.report["navigation"] = slots
+
+
+def scroll_to_session(view):
+    """Wheel over the first provider. The second must be reachable on the same canvas."""
+    width, height = view.client
+    control = "home-control"
+    before = view.cli("query", "--id", control)
+    # The CLI also lists semantic nodes beyond the clip. Only a visible
+    # layout rectangle can be a target for physical input.
+    require(before["boundsConsistent"] and len(before["matches"]) == 1, "Missing runtime shortcut")
+    first = before["matches"][0].get("bounds")
+    if view.options.width <= 480 and view.options.height <= 640:
+        require(not first, "Expected the session below the fold")
+    if not first or first["height"] < 25:
+        view.window.active()
+        point = [width // 3, height // 2]
+        view.window.command("mousemove", "--window", view.window.wid, *point,
+                            "click", "--repeat", 16, "--delay", 90, 5)
+        view.report["scroll"] = {"point": point, "direction": "down"}
+    for name in ("home-runtime", "home-running", "board-empty", control):
+        text = "running" if name == "home-running" else ""
+        until(lambda: view.node(name, text)[0].get("bounds"), f"visible {name}", timeout=30)
+    button = view.node(control)[0]
+    require(view.bounds(button)[3] >= 25 * view.scale, "Partially clipped runtime shortcut")
+    view.snapshot("session")
+    view.click(control, "workspace-control")
+
+
+def search(view, title):
+    view.click("workspace-find", "find-input")
+    view.window.type("reader", delay=120)
+    until(lambda: not view.cli("query", "--id", "find-board")["matches"], "filtered app search")
+    view.node("find-reader", "Reader")
+    view.window.key("Tab")
+    view.snapshot("search")
+    view.window.key("Return")
+    view.node("article-title", title)
+    view.click("workspace-find", "find-input")
+    view.window.key("Escape")
+    until(lambda: not view.cli("query", "--id", "find-input")["matches"], "dismissed search")
+    view.node("article-title", title)
+    view.report["keys"] = ["reader", "Tab", "Return", "Escape"]
+
+
+def reader(view, name, mixed):
+    if mixed:
+        view.node("article-body", "测试文章。")
+    def settled():
+        marker = view.node("indicator-reader")[0].get("bounds")
+        return marker if marker and abs(marker["width"] - 34) < 0.1 else None
+
+    # Input can commit while the 180 ms indicator is still growing. A
+    # mid-animation width cannot register the final screenshot geometry.
+    bounds = {"indicator-reader": until(settled, "full Reader indicator", timeout=30)}
+    for node in ("article-title", "article-body"):
+        bounds[node] = view.node(node)[0]["bounds"]
+    path = view.snapshot(name)
+    pixels = reader_pixels(path, bounds, check_cjk=mixed)
+    require(abs(pixels["scale"] - view.scale) <= 0.125, "Reader indicator has the wrong scale")
+    require(all(abs(v) < 3 for v in pixels["offset"]), "Reader marker moved outside the expected client")
+    view.report[name] = {"layout": bounds, **pixels}
+
+
+def surface(view, name, *, light):
+    with Image.open(view.snapshot(name)) as image:
+        require(image.size == view.client, "Captured a different window size")
+        luminance = ImageStat.Stat(image.convert("L")).median[0]
+        require((luminance > 190) if light else (luminance < 65),
+                f"Unexpected {name} brightness {luminance}")
+        view.report.setdefault("appearance", {})[name] = luminance
+
+
+def drive(options, env, *, host, cli, **_):
+    view = FoundationWindow(options, env, host, cli)
+    first = ElementTree.parse(options.feed).find("./channel/item")
+    require(first is not None and first.findtext("title"), "No first RSS article")
+    title = first.findtext("title")
+    mixed = "测试文章。" in first.findtext("description", "")
+    view.report["mixedScript"] = mixed
+    try:
+        with view.session():
+            navigation(view)
+            view.node("home-brand")
+            view.node("nav-reader")
+            surface(view, "home", light=False)
+            scroll_to_session(view)
+            view.snapshot("control")
+            view.click("nav-apps", "workspace-apps")
+            view.snapshot("apps")
+            view.click("nav-activity", "workspace-activity")
+            view.snapshot("activity")
+            view.click("nav-settings", "workspace-settings")
+            view.snapshot("settings")
+            view.click("nav-home", "nav-reader")
+            search(view, title)
+            reader(view, "reader-dark", mixed)
+            view.click("nav-settings", "workspace-settings")
+            view.click("theme-light", "appearance-summary", "Light theme")
+            view.click("nav-home", "home-recent-reader")
+            surface(view, "recent", light=True)
+            view.click("home-recent-reader", "article-title", title)
+            reader(view, "reader-light", mixed)
+        with view.session():
+            view.node("nav-reader")
+            require(not cli("query", "--id", "home-recent-reader")["matches"], "Old session history leaked")
+            surface(view, "restarted", light=True)
+    except Exception:
+        (options.out / "failure.json").write_text(json.dumps(view.report, indent=2) + "\n")
+        raise
+    (options.out / "report.json").write_text(json.dumps(view.report, indent=2) + "\n")
+    print("LINUX_WORKSPACE_PASS", len(view.report["clicks"]), "controls", view.client, view.scale)
+
+
+if __name__ == "__main__":
+    run_linux_check(drive, __doc__, 960, 680, resize=True, scaling=True)
