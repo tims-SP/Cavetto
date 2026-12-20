@@ -5,9 +5,9 @@ import shutil
 import tempfile
 
 if __package__:
-    from .package_core import DESKTOP, WEB_ASSETS, copy_rune_assets, verified_bundle
+    from .package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle
 else:
-    from package_core import DESKTOP, WEB_ASSETS, copy_rune_assets, verified_bundle
+    from package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle
 
 
 # Only these bundles start independently. Foundation components run together
@@ -79,11 +79,7 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
                 shutil.copy2(asset, root / "dist")
         if target == "web":
             names = ["cavetto-web-bridge"]
-            (root / "platforms/web").mkdir(parents=True)
-            (root / "pkg").mkdir()
-            for name in WEB_ASSETS:
-                shutil.copy2(source / "platforms/web" / ("cavetto-" + name), root / "platforms/web")
-            copy_rune_assets(source / "pkg", root / "pkg")
+            stage_web_assets(source, root)
             filename, text = "serve-web.py", WEB
             hint = ("Web Preview for Linux x86_64. Run python3 serve-web.py [port] and open the printed URL.\n"
                     "Keep the local bridge running. Static file hosting alone cannot serve this preview.\n")

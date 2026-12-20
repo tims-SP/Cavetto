@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import zipfile
@@ -93,10 +94,41 @@ exec ./bin/{host} --listen 127.0.0.1:0 --ready-file "$data/ready.json" --data-di
 '''
 
 
-def stage(root, target):
-    if target == "web" and not video_assets(Path("pkg")):
+def _require_video(root: Path) -> None:
+    if not video_assets(root):
         raise ValueError("Missing Web video reactor. Run python3 tools/build_media.py wasm "
                          "--out pkg/cavetto_video.wasm before packaging")
+
+
+def stage_web_assets(source: Path, root: Path) -> None:
+    """Publish only a matching host, runtime and static video module."""
+    web = root / "platforms/web"
+    web.mkdir(parents=True, exist_ok=True)
+    for name in WEB_ASSETS:
+        file = source / "platforms/web" / ("cavetto-" + name)
+        if file.is_symlink() or not file.is_file() or file.stat().st_size == 0:
+            raise ValueError(f"Missing or invalid Web runtime asset: {file.name}")
+        shutil.copy2(file, web)
+    pkg = root / "pkg"
+    copy_rune_assets(source / "pkg", pkg)
+    _require_video(pkg)
+    # Inspect the staged bytes. Do not assume CI ran, execute the WASM or
+    # require Node for desktop packaging and the browser benchmark.
+    command = ["node", str(Path(__file__).resolve().with_name("verify-web-abi.mjs")),
+               f"--wasm={pkg / 'cavetto_rune_web_host_bg.wasm'}",
+               f"--video={pkg / 'cavetto_video.wasm'}",
+               f"--runtime={web / 'cavetto-web-runtime.js'}"]
+    try:
+        check = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"Cannot verify the Web ABI with Node.js: {error}") from error
+    if check.returncode:
+        raise ValueError(f"Invalid Web package ABI: {check.stderr.strip()}")
+
+
+def stage(root, target):
+    if target == "web":
+        _require_video(Path("pkg"))
 
     def copy(source, dest=None):
         path = root / (dest if dest else source)
@@ -117,9 +149,7 @@ def stage(root, target):
         copy(source)
         copy(manifest)
     if target == "web":
-        for name in WEB_ASSETS:
-            copy("platforms/web/cavetto-" + name)
-        copy_rune_assets(Path("pkg"), root / "pkg")
+        stage_web_assets(Path("."), root)
     for motion in ([False, True] if target in DESKTOP else [False]):
         name, text = launcher(target, motion)
         path = root / name

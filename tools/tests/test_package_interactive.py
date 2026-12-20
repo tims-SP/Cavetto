@@ -8,6 +8,26 @@ import unittest
 from tools.package_interactive import APPS, WEB_ASSETS, stage
 
 
+def wasm_fixture(*, video=False):
+    """Structural WASM only. Staging inspects imports and exports without running code."""
+    def field(data):
+        n = len(data)
+        size = bytes([n]) if n < 128 else bytes([128 | (n & 127), n >> 7])
+        return size + data
+
+    names = ("_initialize cv_open cv_close cv_duration_us cv_has_audio cv_seek cv_next "
+             "cv_pts_us cv_data cv_len cv_width cv_height") if video else (
+             "cavetto_web_test cavettocaptions_new cavettocaptions_text_at __wbg_cavettocaptions_free")
+    module = b"\0asm\1\0\0\0\1" + field(b"\1\x60\0\0")
+    if video:
+        module += b"\2" + field(b"\1" + field(b"cavetto_media") + field(b"read_at") + b"\0\0")
+    module += b"\3" + field(b"\1\0") + b"\5" + field(b"\1\0\1")
+    exports = [field(b"memory") + b"\2\0"]
+    exports.extend(field(name.encode()) + bytes([0, int(video)]) for name in names.split())
+    module += b"\7" + field(bytes([len(exports)]) + b"".join(exports))
+    return module + b"\x0a" + field(b"\1\2\0\x0b")
+
+
 class InteractivePackageTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -33,8 +53,13 @@ class InteractivePackageTests(unittest.TestCase):
         pkg = self.root / "pkg"
         for name in ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt"):
             (pkg / name).write_text(name)
-        for name in ("cavetto_rune_web_host_bg.wasm", "cavetto_spidermonkey.wasm"):
-            (pkg / name).write_bytes(b"\x00asm\x01\x00\x00\x00")
+        (self.root / "platforms/web/cavetto-web-runtime.js").write_text(
+            "import { cavetto_web_test } from '/pkg/cavetto_rune_web_host.js';")
+        (pkg / "cavetto_spidermonkey.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+        (pkg / "cavetto_rune_web_host_bg.wasm").write_bytes(wasm_fixture())
+        (pkg / "cavetto_video.wasm").write_bytes(wasm_fixture(video=True))
+        for notice in ("LICENSE", "RELINK"):
+            (pkg / f"cavetto_video.{notice}.txt").write_text(notice)
         self.binding = pkg / "cavetto_rune_web_host.js"
         self.binding.write_text("import * as a from './snippets/rune-web-01234567/inline0.js';")
         self.snippet = pkg / "snippets" / "rune-web-01234567" / "inline0.js"
@@ -96,6 +121,31 @@ class InteractivePackageTests(unittest.TestCase):
                     stage("web", dest, self.root)
                 self.assertFalse(dest.exists())
                 path.write_bytes(original)
+
+    def test_web_refuses_missing_video_and_stale_abi_before_publish(self):
+        dest = self.root / "preview"
+        for asset, broken, reason in (
+            ("platforms/web/cavetto-video-static.js", b"", "Web runtime asset"),
+            ("pkg/cavetto_video.RELINK.txt", b" ", "video notice"),
+            ("pkg/cavetto_video.wasm", wasm_fixture(), "Unsupported Web video decoder ABI"),
+            ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(video=True), "Missing subtitle timeline ABI"),
+            ("platforms/web/cavetto-web-runtime.js", b"import {cavetto_web_new} from './host.js'", "ABI drift"),
+        ):
+            with self.subTest(asset=asset):
+                path = self.root / asset
+                original = path.read_bytes()
+                path.write_bytes(broken)
+                with self.assertRaisesRegex(ValueError, reason):
+                    stage("web", dest, self.root)
+                self.assertFalse(dest.exists())
+                path.write_bytes(original)
+        for asset in (self.root / "pkg").glob("cavetto_video.*"):
+            asset.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing Web video reactor"):
+            stage("web", dest, self.root)
+        self.assertFalse(dest.exists())
+        stage("linux", dest, self.root)
+        self.assertFalse((dest / "pkg").exists())
 
     def test_web_staging_only_copies_referenced_modules(self):
         stale = self.snippet.with_name("unused.js")
