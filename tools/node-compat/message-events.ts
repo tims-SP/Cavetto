@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {setTargetLimit} from "./event-target-limits.ts";
+import {received} from "./argument-errors.ts";
 import {DomError} from "./dom-exception.ts";
 
 function required(name:string):never {
@@ -60,13 +61,11 @@ for(const [key,value] of Object.entries({NONE:0,CAPTURING_PHASE:1,AT_TARGET:2,BU
 function options(value:unknown):void {
   if (value===null || value===undefined) return;
   if (typeof value!=="object") {
-    const detail=typeof value==="function" ? "function " :
-      typeof value==="string" ? `type string ('${value}')` :
-      `type ${typeof value} (${String(value)})`;
+    const detail=received(value);
     throw Object.assign(new TypeError(`The "options" argument must be of type object. Received ${detail}`),{code:"ERR_INVALID_ARG_TYPE"});
   }
 }
-type CustomInit = {bubbles?:boolean; cancelable?:boolean; composed?:boolean; detail?:unknown};
+type CustomInit = Init & {detail?:unknown};
 const details = new WeakMap<Event,unknown>();
 export class CustomEvent extends Event {
   get detail() {
@@ -207,12 +206,6 @@ export function notifyPort(target:object,type:string,data:unknown,fn:((e:Message
 
 for(const [name,ctor] of Object.entries({Event,EventTarget,MessageEvent,CloseEvent,CustomEvent})) {
   Object.defineProperty(ctor,"name",{value:name,configurable:true});
-  if (ctor===CustomEvent) {
-    for(const key of Object.getOwnPropertyNames(ctor.prototype)) {
-      if (key!=="constructor" && Object.getOwnPropertyDescriptor(ctor.prototype,key)?.configurable) Object.defineProperty(ctor.prototype,key,{enumerable:true,configurable:true});
-    }
-    continue;
-  }
   for(const key of Object.getOwnPropertyNames(ctor.prototype)) {
     if (key!=="constructor" && Object.getOwnPropertyDescriptor(ctor.prototype,key)?.configurable) Object.defineProperty(ctor.prototype,key,{enumerable:true,configurable:key!=="isTrusted"});
   }
