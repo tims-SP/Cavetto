@@ -38,6 +38,7 @@ mod chunked;
 mod validation;
 mod field_case;
 mod http2;
+mod accepted;
 mod hello;
 pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
@@ -299,6 +300,8 @@ pub struct UpgradeTicket {
     pub lease: Arc<SocketLease>,
 }
 enum Event {
+    RawConnection(u64, u64, Value, accepted::Gate),
+    RawClosed(u64, u64),
     ClientHello(u64, u64, Value, hello::Reply),
     HelloFailed(u64, u64),
     Connection(u64, u64, Value, ConnectionControl),
@@ -965,6 +968,7 @@ pub struct NodeServer {
     unix_reserved: HashMap<u64, bound::Held<unix::Reservation>>,
     listeners: HashMap<u64, Listener>,
     hellos: HashMap<u64, hello::Reply>,
+    raw_tls: HashMap<u64, accepted::Gate>,
     requests: HashMap<u64, RequestSlot>,
     connections: HashMap<u64, ConnectionControl>,
     draining: HashSet<u64>,
@@ -1005,6 +1009,7 @@ impl NodeServer {
             listener_limit: if self_dial { 16 } else { 1 },
             listeners: HashMap::new(),
             hellos: HashMap::new(),
+            raw_tls: HashMap::new(),
             requests: HashMap::new(),
             connections: HashMap::new(),
             draining: HashSet::new(),
@@ -1109,6 +1114,12 @@ impl NodeServer {
             .as_ref()
             .ok_or("EACCES: SNI contexts require a raw TCP TLS listener")?;
         resolver.set(pattern, identity)
+    }
+
+    pub(super) fn raw_tls_decision(&mut self, token: u64, allow: bool) -> bool {
+        let Some(gate) = self.raw_tls.get(&token) else { return false };
+        if allow && gate.borrow().is_some() {return false;}
+        gate.send(Some(allow)).is_ok()
     }
 
     pub(super) fn reply_hello(
@@ -1278,6 +1289,17 @@ impl NodeServer {
                             stream, raw.as_ref().map(|(acceptor,_)|acceptor), &lease, trace,
                         );
                         let handshake_started=std::time::Instant::now();
+                        let mut connection = if raw.is_some() {
+                            let Ok(mut tcp) = accepted::Guard::new(sid, metadata(), &events) else {return};
+                            tokio::select! {
+                                biased;
+                                _ = cancelled(&mut c) => return,
+                                allow = tokio::time::timeout(Duration::from_secs(5), tcp.accepted()) => {
+                                    if !matches!(allow, Ok(true)) { return; }
+                                }
+                            }
+                            Some(tcp)
+                        } else { None };
                         let mut token = None;
                         let accepted = {
                             let handshake = async {
@@ -1290,6 +1312,7 @@ impl NodeServer {
                             tokio::select! {
                                 biased;
                                 _ = cancelled(&mut c) => None,
+                                _ = accepted::cancelled(&mut connection) => None,
                                 result = tokio::time::timeout(Duration::from_secs(5), contexts::with_leaf(handshake)) => result.ok(),
                             }
                         };
@@ -1309,6 +1332,7 @@ impl NodeServer {
                                 let mut info = metadata();
                                 let tls = stream.get_ref().1;
                                 info["servername"] = json!(tls.server_name());
+                                if let Some(tcp) = &connection {info["rawToken"] = json!(tcp.token);}
                                 if let Some(token) = token { info["helloToken"] = json!(token); }
                                 if let Some(leaf) = leaf {
                                     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -1698,6 +1722,16 @@ impl NodeServer {
         for _ in 0..EVENT_LIMIT {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
+                Event::RawConnection(server, token, info, gate) => {
+                    if !gate.is_closed() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                        self.raw_tls.insert(token, gate);
+                        out.push(json!(["tls_raw", server, info]));
+                    }
+                }
+                Event::RawClosed(server, token) => {
+                    self.raw_tls.remove(&token);
+                    out.push(json!(["tls_raw_closed", server, token]));
+                }
                 Event::ClientHello(server, token, info, reply) => {
                     if !reply.is_closed() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
                         self.hellos.insert(token, reply);

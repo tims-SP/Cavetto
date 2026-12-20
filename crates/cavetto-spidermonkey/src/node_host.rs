@@ -545,6 +545,7 @@ impl NodeHost {
             // Select an installed identity for one raw TCP TLS listener. The
             // application supplies only a digest; the host resolves it against
             // its own configuration, so a forged digest cannot install a key.
+            "tls_raw" => json!(self.server.raw_tls_decision(id, a[1] == true)),
             "tls_accept" => {
                 let acceptor = self.server.upgrade_acceptor(alpn::decode(&a[1])?)?;
                 self.io.accept_tls(id, acceptor, a[2] == true)?;
