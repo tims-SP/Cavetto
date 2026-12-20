@@ -86,6 +86,7 @@ const script = String.raw`{
       for (const call of invalid) {
         try {
           const result = call();
+          if (!(result instanceof Promise)) throw new Error("Expected promise");
           await result;
           state.invalid.push("resolved");
         } catch (e) {
@@ -126,7 +127,18 @@ const script = String.raw`{
     report({status:"PASS",state});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
-type Packet = {status:string,state?:unknown};
+type Packet = {
+  status:string;
+  state:{
+    args:unknown[];
+    abortResult:[string,string];
+    invalid:unknown[];
+    stopResult:[string,string];
+    stopAfterReady:number;
+    invalidError:number;
+    invalidReady:number;
+  };
+};
 function run(cmd:string,args:string[]) {
   const r = spawnSync(cmd, args, {cwd:dir, encoding:"utf8", timeout:9000,
     env:{...process.env,NODE_OPTIONS:"",BENCH_DENY:"1",BENCH_APP_FILES:"1"}});
@@ -143,6 +155,10 @@ try {
   assert.equal(ref.state.abortResult[0], "AbortError");
   assert.equal(ref.state.abortResult[1], "ABORT_ERR");
   assert.deepEqual(ref.state.invalid[2], ["TypeError", "ERR_INVALID_ARG_TYPE"]);
+  assert.deepEqual(ref.state.stopResult,["AbortError","ABORT_ERR"]);
+  assert.equal(ref.state.stopAfterReady,0);
+  assert.equal(ref.state.invalidReady,0);
+  assert.equal(ref.state.invalidError,0);
   const actual = run(resolve(executable), [join(import.meta.dirname,"dist/bootstrap.js"), probe, join(dir,"app")]);
   assert.deepEqual(actual, ref);
   console.log(JSON.stringify({status:"PASS",cases:Object.keys(ref.state ?? {}).length}));
