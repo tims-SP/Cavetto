@@ -110,6 +110,14 @@ python3 tools/e2e/run-linux-manager.py --repair \
 
 默认安装流程还会主动选取一个损坏的签名包副本，核对拒绝提示和空安装列表，随后通过系统选择器选回原包。普通 `--repair` 场景会在复核与点击确认之间将故障文件原子替换为内容相同的另一文件。过期确认必须被拒绝，重新验证后才能修复。
 
+单独运行[窄窗预选和保留数据清理](../../tools/e2e/manager_compact.py)时，使用新目录并传入 `--compact`。这个场景使用 `cavetto --install` 和 `--publisher-key` 预选独立文件。它仍要求在 320×568 的管理窗口核对应用身份和完整指纹、滚动并点击确认。应用窗口保持默认大小。保存笔记并保留数据卸载后，先取消删除，再重新确认删除。退出管理器，重启并重装同一版本，核对应用打开时没有已保存的笔记。此模式不调用文件选择器，系统选择器仍需通过默认流程单独验证。
+
+```sh
+python3 tools/e2e/run-linux-manager.py --compact \
+  --desktop "$CAVETTO_DESKTOP" --dev-home "$CAVETTO_DEV_HOME" \
+  --sdk "$SDK_TARBALL" --out target/reports/linux-manager-compact
+```
+
 保留 `summary.json` 和客户区截图，核对各阶段、构建摘要和最终退出。文字识别不确定时应查看失败阶段的原图，不能把无法确认的指纹计为通过。此流程使用虚拟显示器和临时签名，在报告中分别标明宿主实际构建配置、套件来源以及是否从正式安装环境运行。远端分发、物理屏幕和发行签名仍需各自的验收记录。
 
 同一项目的双端开发、受控发布、下载后另一个用户通过图形界面安装和两次宿主重启，见[独立应用完整验收](../product/features/FTR-ECO-005-independent-apps.md#acceptance)。

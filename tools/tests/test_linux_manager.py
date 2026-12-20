@@ -1,6 +1,7 @@
 """Guard the Linux GUI test's acceptance criteria independently of a running desktop."""
 
 import importlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -14,12 +15,22 @@ from PIL import Image, ImageDraw
 
 DRIVERS = Path(__file__).resolve().parents[1] / "e2e"
 with patch.object(sys, "path", [str(DRIVERS), *sys.path]):
+    import manager_compact as compact
     import manager_repair as recovery
     import manager_x11 as x11
     manager = importlib.import_module("run-linux-manager")
 
 
 class ManagerScreenTest(unittest.TestCase):
+    def test_narrow_window_keeps_wide_destructive_actions_but_ignores_backgrounds(self):
+        image = Image.new("L", (320, 568), 11)
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((24, 24, 295, 374), radius=12, fill=53)
+        draw.rectangle((0, 388, 319, 425), fill=48)
+        draw.rounded_rectangle((24, 482, 206, 519), radius=9, fill=51)
+        draw.rounded_rectangle((24, 528, 214, 565), radius=9, fill=72)
+        self.assertEqual(x11.manager_buttons(image), [(24, 482, 207, 520), (24, 528, 215, 566)])
+
     def test_missing_portal_has_setup_guidance(self):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaisesRegex(AssertionError, "xdg-desktop-portal-gtk.*--portal-prefix"):
@@ -161,6 +172,34 @@ class ManagerScreenTest(unittest.TestCase):
 
 
 class InstallationStateTest(unittest.TestCase):
+    def test_preselection_needs_no_chooser_service_and_is_separate_from_repair(self):
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / "evidence"
+            arguments = ["test", "--dev-home", root, "--desktop", root, "--sdk", root,
+                         "--out", str(out), "--compact"]
+            with patch.object(manager, "portal_services") as portal, patch.object(manager, "run") as run:
+                for flag in ("--repair", "--oversized"):
+                    with patch.object(sys, "argv", arguments + [flag]), patch.object(sys, "stderr", io.StringIO()):
+                        with self.subTest(flag=flag), self.assertRaises(SystemExit):
+                            manager.main()
+                    self.assertFalse(out.exists())
+                with patch.object(sys, "argv", arguments):
+                    manager.main()
+                self.assertTrue(run.call_args.args[0].compact)
+                run.assert_called_once()
+                portal.assert_not_called()
+
+    def test_purge_requires_a_separate_confirmation_after_cancel(self):
+        driver = Mock()
+        compact.purge_retained(driver)
+        self.assertEqual([c.args[0] for c in driver.click.call_args_list], [
+            "Manage", "Delete retained data", "Cancel", "Delete retained data", "Delete retained data",
+        ])
+        self.assertEqual(len(driver.state.call_args_list), 2)
+        for previous in driver.state.call_args_list:
+            self.assertEqual(previous.args, (None,))
+            self.assertTrue(previous.kwargs["retained"])
+
     def test_broken_copy_is_offered_then_original_is_selected_unchanged(self):
         with tempfile.TemporaryDirectory() as root:
             driver = object.__new__(manager.Manager)
@@ -295,7 +334,7 @@ class InstallationStateTest(unittest.TestCase):
         failure = subprocess.CalledProcessError(2, ["tool", "--secret", "/private/key.pk8"])
         with tempfile.TemporaryDirectory() as root, patch.object(manager, "Publisher", side_effect=failure):
             out = Path(root)
-            args = SimpleNamespace(out=out, desktop=Path(__file__), repair=False)
+            args = SimpleNamespace(out=out, desktop=Path(__file__), repair=False, compact=False)
             with self.assertRaises(SystemExit) as error:
                 manager.run(args)
             summary = (out / "summary.json").read_text()

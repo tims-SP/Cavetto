@@ -107,6 +107,13 @@ def focus(window):
     window.active()
 
 
+def scroll_actions(window):
+    """Scroll the 320 × 568 window to the controls after a wrapped section."""
+    window.active()
+    window.command("mousemove", "--window", window.wid, 174, 425,
+                   "click", "--repeat", 6, "--delay", 100, 5)
+
+
 @contextmanager
 def app_child(owner, executable):
     """Keep the owning window alive until it has reaped the child."""
@@ -173,22 +180,29 @@ def manager_buttons(image, *, min_width=72, height_range=(35, 40)):
     raw, width, height = gray.tobytes(), gray.width, gray.height
     require(min_width >= 24 and 12 <= height_range[0] <= height_range[1], "Invalid button dimensions")
     runs = re.compile(rb"(.)\1{" + str(min_width - 18).encode() + rb",}", re.DOTALL)
+
+    # A narrow window can have one button occupying most of a row.
+    # Limit the vertical scan of cards and backgrounds to one pixel
+    # beyond the tallest action we can accept.
+    def span(probe, top, bottom, shade):
+        while top > 0 and bottom - top <= height_range[1] and raw[(top - 1) * width + probe] == shade:
+            top -= 1
+        while bottom < height and bottom - top <= height_range[1] and raw[bottom * width + probe] == shade:
+            bottom += 1
+        return top, bottom
+
     found = []
     for y in range(height):
         row = raw[y * width:(y + 1) * width]
         for run in runs.finditer(row):
             x, end = run.span()
             shade = row[x]
-            if shade < 26 or end - x > width // 2 or any(a <= x < c and b <= y < d for a, b, c, d in found):
+            if shade < 26 or end - x == width or any(a <= x < c and b <= y < d for a, b, c, d in found):
                 continue
             # At the outer end of a wide uninterrupted run, measure the
             # vertical extent. Skip borders, text and the surrounding cards.
             probe = x + 2
-            top = bottom = y
-            while top > 0 and gray.getpixel((probe, top - 1)) == shade:
-                top -= 1
-            while bottom < height and gray.getpixel((probe, bottom)) == shade:
-                bottom += 1
+            top, bottom = span(probe, y, y, shade)
             if not height_range[0] <= bottom - top <= height_range[1]:
                 continue
             inset = (top + min(9, (bottom - top) // 4)) * width
@@ -202,10 +216,7 @@ def manager_buttons(image, *, min_width=72, height_range=(35, 40)):
             center = (left + right) // 2
             if right - left < min_width:
                 continue
-            while top > 0 and gray.getpixel((center, top - 1)) == shade:
-                top -= 1
-            while bottom < height and gray.getpixel((center, bottom)) == shade:
-                bottom += 1
+            top, bottom = span(center, top, bottom, shade)
             if not height_range[0] <= bottom - top <= height_range[1]:
                 continue
             found.append((left, top, right, bottom))

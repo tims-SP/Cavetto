@@ -5,6 +5,8 @@ Run on an isolated X11 desktop with the real GTK FileChooser and a temporary
 publisher. The default flow only signs test releases and reads public status
 with the CLI. The separate repair scenario prepares two isolated installations
 with the public CLI and uses the GUI to restore an intentionally damaged file.
+The compact scenario starts with preselected files and tests explicit cleanup
+of retained data, including cancellation and a fresh process after cleanup.
 No release credentials, pre-existing profile or development endpoint are used.
 """
 import argparse
@@ -17,7 +19,7 @@ import tempfile
 
 from dev_credentials import control_env
 from manager_publisher import Publisher, package
-from manager_x11 import Screen, app_child, choose, fingerprint, portal_desktop, portal_services, running
+from manager_x11 import Screen, app_child, choose, fingerprint, portal_desktop, portal_services, running, scroll_actions
 from project_sdk import require, sha256
 from project_x11 import X11
 from shell_x11 import selected_command
@@ -109,8 +111,7 @@ class Manager:
         self.window.resize(*compact)
         self.screen.read(self.window, "compact-review", conditions=terms, size=compact)
         fingerprint(self.screen.image, self.publisher, self.env)
-        self.window.command("mousemove", "--window", self.window.wid, 174, 425,
-                            "click", "--repeat", 6, "--delay", 100, 5)
+        scroll_actions(self.window)
         self.screen.read(self.window, "compact-actions", size=compact, buttons=("Cancel", label))
         self.record("compact", width=compact[0], height=compact[1], fingerprint=self.publisher)
         self.window.resize(*regular)
@@ -330,18 +331,22 @@ def main():
     parser.add_argument("--portal-prefix", type=Path, default=Path("/usr"),
                         help="Installation prefix containing GTK portal libexec and share directories")
     parser.add_argument("--offline", action="store_true", help="Use a pre-filled npm cache")
-    parser.add_argument("--repair", action="store_true",
-                        help="Run the two-app file repair scenario separately")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--repair", action="store_true",
+                      help="Run the two-app file repair scenario separately")
+    mode.add_argument("--compact", action="store_true",
+                      help="Review preselected files and delete retained data at 320 × 568")
     parser.add_argument("--oversized", action="store_true",
                         help="With --repair, extend the selected temporary file beyond the package limit")
     args = parser.parse_args()
     if args.oversized and not args.repair:
         parser.error("--oversized requires --repair")
     args.out = args.out.resolve()
-    try:
-        portal_services(args.portal_prefix.resolve())
-    except AssertionError as error:
-        parser.error(str(error))
+    if not args.compact:
+        try:
+            portal_services(args.portal_prefix.resolve())
+        except AssertionError as error:
+            parser.error(str(error))
     try:
         args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
     except OSError:
@@ -362,8 +367,11 @@ def run(args):
             with tempfile.TemporaryDirectory(prefix="cavetto-publisher-") as publishing:
                 phase = "sdk"
                 target = "linux-manager-repair" if args.repair else "linux-manager"
+                if args.compact:
+                    target = "linux-manager-compact"
                 project = Publisher(args, Path(publishing), target, ["bin/cavetto-dev"], report={
-                    "desktop_sha256": sha256(executable), "display": "Linux Xvfb", "chooser": "XDG GTK",
+                    "desktop_sha256": sha256(executable), "display": "Linux Xvfb",
+                    "chooser": "CLI preselection" if args.compact else "XDG GTK",
                 })
                 phase = "signing"
                 project.sign(files, alternate=args.repair)
@@ -372,10 +380,18 @@ def run(args):
                 phase = "neighbor"
                 publish_neighbor(args, files)
             phase = "desktop"
-            with portal_desktop(root, control_env(), args.portal_prefix.resolve(strict=True)) as env:
+            if args.compact:
+                from manager_compact import compact, compact_desktop
+                display = compact_desktop(root)
+            else:
+                display = portal_desktop(root, control_env(), args.portal_prefix.resolve(strict=True))
+            with display as env:
                 phase = "manager"
-                manager = Manager(project, executable, files, env)
-                if args.repair:
+                manager = Manager(project, executable, files, env, versions=(1,) if args.compact else (1, 2))
+                if args.compact:
+                    phase = "compact"
+                    compact(manager, FIRST)
+                elif args.repair:
                     phase = "repair"
                     repair(manager, oversized=args.oversized)
                 else:
