@@ -54,6 +54,9 @@
 
 ## 3. 几何投影、语义查询与 GCP 边界
 
+- **内嵌媒体绑定**。应用只声明 `media_surface` 的布局和同名 `id`、`surfaceId`。受信宿主先校验主体、资源权限和当前挂载，再在每次场景发布时调用 [`UiHostState::bind_media`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiHostState::bind_media)。当前每个宿主状态最多绑定一个显示槽。首次绑定确定代次、应用生产者、挂载命名空间和槽名，未合成的独立应用使用命名空间零。槽名在所属根内必须唯一。同名的其他应用、旧代和只含 Scene 的离屏渲染均不能取得帧。换源、重新开播或换代需新建流，停播或撤权时立即解除绑定并停止生产。
+- **视频画面**。[`UiMediaStream`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiMediaStream) 只保留最新完整帧。输入为自上而下紧密排列的直通 alpha、sRGB RGBA8，每边 1–8192 像素，总像素不超过 3840 × 2160。拒绝的帧保留上一幅有效画面。使用 [Rune 媒体适配器](../../crates/cavetto-rune-host-renderer/src/media.rs) 的窗口通过 `Pixels::set_shared` 直接更新纹理，按完整布局等比居中，随后服从祖先裁剪。日常界面刷新复用纹理，解除绑定或释放最后一个生产者时清空画面。帧不随 Mutation、Scene 或状态查询传输。真实窗口截图仍可包含可见画面。成功接收一帧只说明输入有效，解码、窗口绘制、显示和声音各自验收。
+
 - **Web 媒体平面**。宿主的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 在 `mediaSlots` 中给出当前已绘制的 `media_surface`。每个已挂载应用只允许一个可见槽，`surfaceId` 必须与应用内唯一的公共 ID 一致。宿主按 Surface 编号和绘制代次复核归属。[`media_slots`](../../crates/cavetto-rune-web-host/src/lib.rs::media_slots) 同时给出完整逻辑矩形 `bounds` 和实际可见矩形 `clip`，滚动时只裁剪可见区域。帧代次过期、槽位有歧义或 Rune 弹层可见时隐藏媒体。此投影不授予文件访问权限，也不包含源文件、帧数据或音频。
 
 - **真实布局观测**：几何边界采用窗口内容区逻辑坐标（附 `scale_factor`、`window_dimensions`、`scene_revision`、`frame_id` 及可见/裁剪状态）。共享的 [`frame_drawn`](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn) 从 Rune 已绘制的元素读取裁剪后可见区域。布局之外、退出中、虚拟占位和无可见面积的节点没有可点击边界。Web 预览的工具栏位于内容窗口顶部，其高度由 Rune 布局预留，调试工具直接使用窗口坐标。

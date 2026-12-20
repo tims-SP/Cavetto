@@ -212,6 +212,9 @@ fn element(
         }
     };
     if !projecting {
+        if category == NodeCategory::Surface {
+            el = view.media.attach(id, el);
+        }
         el = el.key(node_key(view.generation, id));
     }
     if depth == 0 {

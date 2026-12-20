@@ -127,7 +127,9 @@ pub struct UiDispatchResult {
     pub js_replies: Vec<mpsc::Receiver<Result<(), String>>>,
 }
 
+mod media;
 mod permit;
+pub use media::{UiMediaBinding, UiMediaFrame, UiMediaSink, UiMediaStream};
 pub use permit::UiInputPermit;
 
 pub struct UiInputJob {
@@ -195,6 +197,9 @@ pub struct UiGenerationFrame {
 #[derive(Default)]
 pub struct UiHostState {
     pub scene: Scene,
+    /// Session-only display authority. Set with [`Self::bind_media`] on each
+    /// trusted publication. Cloning a Scene never carries this authority.
+    pub media: Option<UiMediaBinding>,
     pub bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub local_bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub transforms_by_node: BTreeMap<u64, TransformMatrix2d>,
@@ -276,6 +281,9 @@ pub fn publish_ui_host_state(
             state.painted_scene.take(),
         )
     });
+    // A stale owner must not survive a shell change, even when the new
+    // provider reuses exactly the same node numbers and public selectors.
+    state.media = None;
     update(&mut state);
     state.last_publish_wait_ns = acquired.duration_since(before).as_nanos() as u64;
     state.last_publish_hold_ns = acquired.elapsed().as_nanos() as u64;

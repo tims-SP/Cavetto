@@ -12,6 +12,7 @@ mod compositor;
 pub mod harness;
 mod images;
 mod input;
+mod media;
 mod motion;
 mod renderer;
 mod shared_layout;
@@ -43,6 +44,7 @@ pub struct RuneView {
     shared: SharedHost,
     sink: Arc<dyn UiEventSink>,
     images: images::Images,
+    media: media::Media,
     inputs: input::InputState,
     lists: virtual_list::Windows,
     motion: Arc<Mutex<MotionDomain>>,
@@ -77,6 +79,7 @@ impl RuneView {
             shared,
             sink,
             images: images::Images::new(Arc::new(|| {})),
+            media: media::Media::default(),
             inputs: input::InputState::default(),
             lists: virtual_list::Windows::default(),
             motion: Arc::new(Mutex::new(MotionDomain::new(capabilities::renderer()))),
@@ -174,10 +177,15 @@ impl RuneView {
     /// Refresh the view from the latest publication. A forced refresh is also
     /// used after advancing a deterministic timeline without changing Scene.
     pub fn refresh(&mut self, force: bool) -> bool {
-        let (scene, generation) = {
+        let (scene, generation, media) = {
             let host = self.shared.0.lock();
-            (host.scene.clone(), host.generation)
+            (
+                host.scene.clone(),
+                host.generation,
+                host.media_binding().cloned(),
+            )
         };
+        let media_changed = self.media.sync(media);
         let changed = self.generation != generation || !self.scene.same_snapshot(&scene);
         let mut domain = self.motion.lock();
         if generation != self.generation {
@@ -195,6 +203,7 @@ impl RuneView {
         }
         if !force
             && !changed
+            && !media_changed
             && !self.images.completed()
             && (domain.clock.mode == ClockMode::DeterministicTest || !domain.needs_frame())
         {
