@@ -17,7 +17,16 @@ fn main() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let data = PathBuf::from(args.next().ok_or("data root required")?);
     #[cfg(target_os = "linux")]
-    let entry = if args.next().as_deref() == Some("--node-compat-child") {
+    let mut replacement_env = None;
+    #[cfg(target_os = "linux")]
+    let mode = args.next();
+    #[cfg(target_os = "linux")]
+    let entry = if mode.as_deref() == Some("--node-compat-replaced") {
+        let (argv, values): (Vec<String>, BTreeMap<String, String>) =
+            serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())?;
+        replacement_env = Some(values);
+        Some(NodeEntry::Replaced { argv })
+    } else if mode.as_deref() == Some("--node-compat-child") {
         use std::os::fd::AsFd;
         let argv = serde_json::from_str(&args.next().ok_or("child argv required")?)
             .map_err(|e| e.to_string())?;
@@ -27,6 +36,9 @@ fn main() -> Result<(), String> {
             return Err("regular output required".into());
         }
         Some(NodeEntry::Child { argv, stdout: std::sync::Arc::new(file) })
+    } else if let Ok(json) = env::var("BENCH_EXEC_ARGV") {
+        let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        Some(NodeEntry::IsolatedExec { argv, replace: replace_entry })
     } else if env::var("BENCH_TRACE_SIGINT").as_deref() == Ok("1") {
         // Only this standalone process owns its signal disposition. All
         // runtime and engine threads must inherit the blocked mask.
@@ -82,10 +94,21 @@ fn main() -> Result<(), String> {
             Err(error) => return Err(error.to_string()),
         }
     }
+    #[cfg(target_os = "linux")]
+    if let Some(values) = replacement_env {
+        fixture = values;
+    }
     let local = (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
         .then_some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+    #[cfg(target_os = "linux")]
+    let local = if matches!(entry, Some(NodeEntry::Replaced { .. })) && local.is_some() {
+        let port = env::var("BENCH_REPLACED_PORT").ok()
+            .and_then(|value| value.parse::<u16>().ok()).unwrap_or(0);
+        Some(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+    } else { local };
     let endpoint = if child || env::var("BENCH_DENY").as_deref() == Ok("1") {
-        local
+        // A reclaimed listener is not an outbound connection grant.
+        local.filter(|addr| addr.port() == 0)
     } else {
         Some(
             format!(
@@ -327,3 +350,43 @@ fn main() {
 }
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 use serde_json::json;
+
+// Only the operator chooses the executable, bootstrap, entry and storage root.
+// Carry the replacement's argument list and environment in an anonymous file,
+// never in the native environment or the process command line.
+#[cfg(all(feature = "node-compat", target_os = "linux"))]
+fn replace_entry(
+    argv: &[String],
+    env: std::collections::BTreeMap<String, String>,
+    listener: Option<std::net::SocketAddr>,
+) -> std::io::Error {
+    use std::io::Seek;
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    let mut input = match tempfile::tempfile() {
+        Ok(file) => file,
+        Err(error) => return error,
+    };
+    if let Err(error) = serde_json::to_writer(&mut input, &(argv, env)) {
+        return std::io::Error::other(error);
+    }
+    if let Err(error) = input.rewind() {
+        return error;
+    }
+    let mut cmd = Command::new("/proc/self/exe");
+    cmd.args(std::env::args_os().skip(1).take(3))
+        .arg("--node-compat-replaced")
+        .env_clear()
+        .env("BENCH_DENY", "1")
+        .stdin(input);
+    for grant in ["BENCH_APP_FILES", "BENCH_OFFICIAL_LISTEN"] {
+        if std::env::var(grant).as_deref() == Ok("1") {
+            cmd.env(grant, "1");
+        }
+    }
+    if let Some(addr) = listener {
+        cmd.env("BENCH_REPLACED_PORT", addr.port().to_string());
+    }
+    cmd.exec()
+}

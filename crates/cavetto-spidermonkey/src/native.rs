@@ -659,7 +659,10 @@ impl Runtime {
                 );
             }
             #[cfg(target_os = "linux")]
-            if !config.commands.is_empty() || matches!(&config.entry, Some(super::node_host::NodeEntry::Parent { .. })) {
+            if !config.commands.is_empty() || matches!(
+                &config.entry,
+                Some(super::node_host::NodeEntry::Parent { .. } | super::node_host::NodeEntry::IsolatedExec { .. })
+            ) {
                 permissions.register_capability(
                     CapabilityDescriptor {
                         id: PROCESS_CAPABILITY.into(),

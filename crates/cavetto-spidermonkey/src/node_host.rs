@@ -29,6 +29,16 @@ pub enum NodeEntry {
     /// block SIGINT before creating any threads, including the runtime.
     #[cfg(target_os = "linux")]
     IsolatedSignals,
+    /// One-shot replacement of a dedicated host. The callback owns the
+    /// executable and transports the guest environment as application data.
+    #[cfg(target_os = "linux")]
+    IsolatedExec {
+        argv: Vec<String>,
+        replace: fn(&[String], BTreeMap<String, String>, Option<SocketAddr>) -> std::io::Error,
+    },
+    /// A replacement starts without a new launch grant.
+    #[cfg(target_os = "linux")]
+    Replaced { argv: Vec<String> },
     Parent { argv: Vec<String>, source: String },
     Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
 }
@@ -272,6 +282,10 @@ impl NodeHost {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
+                Some(NodeEntry::IsolatedExec { argv, .. }) => json!([argv.first()]),
+                #[cfg(target_os = "linux")]
+                Some(NodeEntry::Replaced { argv }) => json!(argv),
+                #[cfg(target_os = "linux")]
                 Some(NodeEntry::IsolatedCredentials | NodeEntry::IsolatedSignals) => json!([]),
                 None => json!([]),
             },
@@ -361,6 +375,15 @@ impl NodeHost {
                     "freemem": stats.freeram as u64 * unit,
                     "loadavg": loads,
                 })
+            }
+            #[cfg(target_os = "linux")]
+            "process_execve" => {
+                let Some(NodeEntry::IsolatedExec { argv, replace }) = &self.config.entry else {
+                    return Err("EACCES: process replacement not granted".into());
+                };
+                let env = self.io.exec_environment(argv, a)?;
+                let error = replace(argv, env, self.server.replacement_listener());
+                return Err(format!("EIO: process replacement failed: {error}"));
             }
             #[cfg(target_os = "linux")]
             "trace_sigint" => {

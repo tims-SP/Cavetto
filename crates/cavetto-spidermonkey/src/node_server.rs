@@ -1019,6 +1019,20 @@ impl NodeServer {
         self.dual_stack && addr.is_ipv6() && addr.ip().is_loopback()
     }
 
+    /// The standalone replacement may reclaim a single live loopback
+    /// listener. Never derive a port grant from guest environment variables.
+    #[cfg(target_os = "linux")]
+    pub(super) fn replacement_listener(&self) -> Option<SocketAddr> {
+        if self.listeners.len() != 1 {
+            return None;
+        }
+        let addr = self.listeners.values().next()?.tcp.as_ref()?.0;
+        if self.endpoint?.ip() != addr.ip() || !addr.ip().is_loopback() {
+            return None;
+        }
+        self.own_listener(addr).map(|_| addr)
+    }
+
     // Pin the actual bound socket through the connect handshake so another
     // process cannot replace it between checking ownership and dialing.
     pub(super) fn own_listener(&self, addr: SocketAddr) -> Option<Arc<tokio::net::TcpListener>> {

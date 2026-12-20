@@ -211,6 +211,32 @@ impl NodeIo {
         })
     }
 
+    /// The replacement gets only the operator-selected entry and an
+    /// application environment. Never interpret guest strings as host flags.
+    pub(crate) fn exec_environment(
+        &self,
+        argv: &[String],
+        request: &Value,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let args = request[1].as_array().ok_or("EINVAL: exec arguments")?;
+        if argv.is_empty()
+            || request[0] != "/cavetto"
+            || args.first().and_then(Value::as_str) != Some("/cavetto")
+            || args.len() != argv.len() + 1
+            || args[1..].iter().zip(argv).any(|(a, b)| a.as_str() != Some(b.as_str()))
+            || !self.permissions.evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false).allowed
+        {
+            return Err("EACCES: process replacement not granted".into());
+        }
+        let mut env = std::collections::BTreeMap::new();
+        for entry in request[2].as_array().ok_or("EINVAL: exec environment")? {
+            let (key, value) = entry.as_str().filter(|s| !s.contains('\0'))
+                .and_then(|s| s.split_once('=')).ok_or("EINVAL: exec environment entry")?;
+            env.insert(key.to_owned(), value.to_owned());
+        }
+        Ok(env)
+    }
+
     pub(crate) fn spawn_command(
         &mut self,
         path: &Path,
