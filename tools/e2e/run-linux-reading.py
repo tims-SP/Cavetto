@@ -19,7 +19,9 @@ def inside(view, panel, *controls):
     left, top, width, height = surface
     area = {"surface": surface}
     for control in controls:
-        bounds = view.bounds(view.node(control)[0])
+        item = view.node(control)[0]
+        require(item.get("bounds"), f"{control} exists but is outside the visible {panel}")
+        bounds = view.bounds(item)
         x, y, w, h = bounds
         require(w > 0 and h > 0 and left <= x and top <= y
                 and x + w <= left + width + 1 and y + h <= top + height + 1,
@@ -88,7 +90,16 @@ def drive(options, env, *, host, cli, **_):
             view.click("skin-switch", "skin-switch", "Sidebar")
             view.click("skin-deck", "skin-switch", "Standard Shell")
             view.click("article-prev", "article-title", first)
+            # The title can remain in the semantic tree even when a wrapped
+            # toolbar pushes all of its text below the split-pane clip.
+            view.report["deckFirst"] = inside(view, "app-surface", "article-prev", "article-next", "article-title")
             view.click("article-next", "article-title", second)
+            view.report["deckSecond"] = inside(view, "app-surface", "article-prev", "article-next", "article-title")
+            view.report["deckBoard"] = inside(view, "aux-surface", "board-prev", "board-next", "board-title")
+            for key, title in (("deckFirst", "article-title"), ("deckSecond", "article-title"),
+                               ("deckBoard", "board-title")):
+                require(view.report[key][title][3] >= 27 * view.scale,
+                        f"{key} needs one complete line of title text")
             view.snapshot("deck")
     except Exception:
         (options.out / "failure.json").write_text(json.dumps(view.report, indent=2) + "\n")

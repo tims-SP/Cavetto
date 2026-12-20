@@ -41,7 +41,7 @@ start<BoardState>({ items: [] }, (state, request) => {
         <Heading>Staging board</Heading>
         <Show when={!state().unavailable}>
           <label id="board-count" color={theme().muted} fontSize={14}>
-            {"Collected articles  ·  " + state().items.length}
+            {"Articles  ·  " + state().items.length}
           </label>
         </Show>
       </row>
@@ -59,7 +59,7 @@ start<BoardState>({ items: [] }, (state, request) => {
             <label color={theme().muted}>Use Add to board in Reader. You can save a copy to Documents or Archive here.</label>
           </column>
         }>
-          <row width="full" minWidth={0} gap={18} align="start" flexWrap={true}>
+          <row width="full" minWidth={0} gap={12} align="start" flexWrap={true}>
             <Show when={state().items.length > 1}>
               <column width={260} flexGrow={1} flexShrink={1} minWidth={236} radius={12}
                 padding={8} gap={10} background={theme().group}>
@@ -80,12 +80,9 @@ start<BoardState>({ items: [] }, (state, request) => {
               </column>
             </Show>
             <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={15} padding={6}>
-              <label color={theme().muted} fontSize={13} fontWeight="medium">Article reference</label>
               <label id="board-title" width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
                 {item()?.title}
               </label>
-              <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
-              <panel height={1} width="full" background={theme().line} />
               <row flexWrap={true} gap={8} align="center" justify="between">
                 <Action id="save-as" primary disabled={state().saveBlocked === true}
                   onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
@@ -94,6 +91,8 @@ start<BoardState>({ items: [] }, (state, request) => {
               <Show when={state().saveBlocked === true}>
                 <label id="save-blocked" width="full" color={theme().warn}>Save access is off. Review connections in Apps.</label>
               </Show>
+              <panel height={1} width="full" background={theme().line} />
+              <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
               <label color={theme().muted} fontSize={13}>Removing a reference keeps all saved copies.</label>
             </column>
           </row>

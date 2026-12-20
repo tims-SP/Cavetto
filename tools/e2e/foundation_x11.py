@@ -22,13 +22,15 @@ class FoundationWindow:
     def __init__(self, options, env, host, cli):
         self.options, self.env = options, env
         self.host, self.cli = host, cli
+        self.scale = getattr(options, "scale", 1.0)
+        self.client = tuple(round(n * self.scale) for n in (options.width, options.height))
         suffix = ".js" if options.profile == "release" else ".debug.js"
         apps = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
                 "home", "images", "books", "video")
         files = [options.host, options.cli, options.feed, *(Path("dist") / (app + suffix) for app in apps)]
         self.report = {
             "bundleProfile": options.profile, "display": "Xvfb", "input": "X11 XTEST",
-            "width": options.width, "height": options.height,
+            "width": options.width, "height": options.height, "scale": self.scale,
             "inputs": {path.name: sha256(path) for path in files},
             "captures": {}, "clicks": [], "exits": [],
         }
@@ -42,9 +44,8 @@ class FoundationWindow:
                 geometry = self.window.command("getwindowgeometry", "--shell", self.window.wid)
                 fields = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
                 actual = (int(fields["WIDTH"]), int(fields["HEIGHT"]))
-                requested = (self.options.width, self.options.height)
                 self.report.setdefault("clientSizes", []).append(actual)
-                require(actual == requested, f"Requested {requested} but the X11 client opened at {actual}")
+                require(actual == self.client, f"Requested {self.client} but the X11 client opened at {actual}")
                 engine = self.cli("engine", "--expect", "spidermonkey")
                 self.report.update(engine=engine["engine"], engineVersion=engine["engine_version"],
                                    host=engine["execution_mode"])
@@ -85,10 +86,11 @@ class FoundationWindow:
 
     def click(self, name, expected, text=""):
         target, before = self.node(name)
+        require(target["bounds"]["scaleFactor"] == self.scale, f"Unexpected input scale for {name}")
         x, y, width, height = self.bounds(target)
         point = [x + width // 2, y + height // 2]
-        require(width > 0 and height > 0 and 0 < point[0] < self.options.width
-                and 0 < point[1] < self.options.height, f"{name} outside the visible desktop")
+        require(width > 0 and height > 0 and 0 < point[0] < self.client[0]
+                and 0 < point[1] < self.client[1], f"{name} outside the visible desktop")
         self.window.click(*point)
         item, committed = self.node(expected, text, before + 1)
         self.report["clicks"].append({"id": name, "point": point, "before": before,
@@ -103,7 +105,7 @@ class FoundationWindow:
         return path
 
 
-def run_linux_check(driver, description, width, height, *, resize=False):
+def run_linux_check(driver, description, width, height, *, resize=False, scaling=False):
     require(__debug__, "Foundation checks require Python assertions")
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--host", type=Path, default=Path("target/debug/cavetto-dev-host"))
@@ -116,6 +118,8 @@ def run_linux_check(driver, description, width, height, *, resize=False):
         parser.add_argument("--height", type=int, default=height)
     else:
         parser.set_defaults(width=width, height=height)
+    if scaling:
+        parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 2), default=1.0)
     options = parser.parse_args()
     options.android_serial = options.ios_udid = None
     options.signed = False
@@ -123,5 +127,9 @@ def run_linux_check(driver, description, width, height, *, resize=False):
     require(not any(options.out.iterdir()), "Use an empty evidence directory")
     with tempfile.TemporaryDirectory(prefix="cavetto-foundation-") as temp:
         root = Path(temp)
-        with desktop(root, os.environ) as env:
+        scale = getattr(options, "scale", 1.0)
+        screen = (max(1920, round(options.width * scale) + 96),
+                  max(1300, round(options.height * scale) + 96))
+        with desktop(root, os.environ, size=screen) as env:
+            env["WINIT_X11_SCALE_FACTOR"] = str(scale)
             foundation.verify(options, env, root, driver=lambda **kw: driver(options, env, **kw))
