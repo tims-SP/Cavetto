@@ -164,6 +164,9 @@ jobs:
           node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
           node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
+          for probe in module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
+            node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
+          done
           node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'
