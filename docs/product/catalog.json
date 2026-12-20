@@ -17922,10 +17922,11 @@
           "543db4f · Rune 原生分隔线默认绘制和显式覆盖像素通过，b1cc150 校验 wasm-bindgen 未引用模块。cd52a8d 后 43 项独立 L4 测试通过。",
           "23:15 联编 98ceba76、f934af09、a18fee35、9ae25ded。Scene 37+1，上一轮 Host、L4、工作台、Web 共 130 项，另用 mpv 播放真实 8 秒素材。",
           "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。",
-          "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。"
+          "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。",
+          "6fc57bbd · Linux 构建环境，verify_rune_dependencies.py 核对全目标锁定依赖图。cargo test --locked -p cavetto-scene-mutation --lib 与 -p cavetto-runtime --lib 分别通过 47、45 项，覆盖过期布局与零面积观测。未计双端 GUI 验收。"
         ],
         "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
-        "next": "对照 #172 验收剩余项，补物理 GPU、多 DPI、长期输入及其他平台。",
+        "next": "在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。",
         "decisions": [
           "release",
           "render",
@@ -17950,7 +17951,8 @@
           "3bb0886、31b7392、9f47a3f · Chromium 的 Worker 与存储流程、调试读权限和失焦处理单独检验，仍缺联编后画面验收。",
           "Chromium 156 CPU 路径 · OPFS、IndexedDB 各 3 次启动，每次 8 个 WASI Worker，每种存储共 40 次画布点击。755d9d0 媒体检查各 50 次点击、6 份原件。",
           "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。",
-          "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。"
+          "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。",
+          "6023c3d4 的运行时源码 · Chromium 156.0.8078.79 执行 crates/cavetto-spidermonkey/tests/browser.py chromium。Solid 与 Redux 的独立 Worker 均从 Light Mode 切到 Dark Mode，修订 1→2。该测试不含 Rune 画面与 OS 输入。"
         ],
         "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
         "next": "核对新 JS、独立应用、浏览器 GPU 和设备恢复。",
@@ -18729,7 +18731,7 @@
       {
         "id": "M3-NODE",
         "title": "Linux Node 兼容台账和分阶段交付",
-        "source": "Goal §§5–8 · #59",
+        "source": "Goal §§5–8 · #59 · #175",
         "feature": "FTR-FRM-010",
         "value": "明确可移植模块和受限能力",
         "platforms": "六端",
@@ -18740,10 +18742,11 @@
         "acceptance": "API 来源、状态、测试、权限和跨端差异逐项可查。",
         "evidence": [
           "Node 24.24.0 台账覆盖 72 个模块、1480 个导出。Node 22.12.0 与 24.24.0 的独立 SDK 项目 Debug 与 Release 输出摘要相符。",
-          "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json"
+          "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json",
+          "草案 #175 c0579b9b 基于 main。与 #174 6023c3d4 的 git merge-tree 检出 25 处文件冲突，涉及宿主、Worker、权限、构建及台账。该分支报告的样本与 Rune 分开记账。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
-        "next": "按 #59 逐项处理 63 FAIL、27 BUNDLE_UNSUPPORTED、14 HARNESS_UNSUPPORTED 和 3 SKIP，复核 DNS 参考超时。",
+        "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
         "decisions": [
           "runtime",
           "node"
