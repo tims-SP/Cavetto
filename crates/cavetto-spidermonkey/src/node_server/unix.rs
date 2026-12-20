@@ -164,9 +164,11 @@ impl NodeServer {
             return Err("EACCES: listener revoked".into());
         }
         let sid = id();
+        let reference=Arc::new(super::NetworkRef::new(&self.metrics));
         self.listeners.insert(
             sid,
             Listener {
+                reference:Arc::downgrade(&reference),
                 tcp: None,
                 unix: Some(Arc::downgrade(&binding.pin)),
                 grant: grant.clone(),
@@ -174,6 +176,7 @@ impl NodeServer {
         );
         self.metrics.active_listeners.fetch_add(1, Ordering::AcqRel);
         let guard = ListenerGuard {
+            _reference:reference,
             metrics: self.metrics.clone(),
             events: self.events.clone(),
             listener: sid,

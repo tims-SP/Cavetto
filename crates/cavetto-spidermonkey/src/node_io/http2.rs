@@ -1,6 +1,7 @@
 //! HTTP/2 prior knowledge and negotiated h2 on an already-authorized connection.
 //! Each admitted request keeps its permit through delivery or cancellation.
 use super::{Command, Emitter, Event, Stream};
+use crate::node_hpack::{self, Kind, Marks};
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
@@ -27,12 +28,7 @@ async fn upload(output: &mut h2::SendStream<Bytes>, request: &Value) -> Result<(
     if let Some(pairs) = request["trailers"].as_array() {
         let mut headers = hyper::HeaderMap::new();
         for pair in pairs {
-            let name = hyper::header::HeaderName::from_bytes(
-                pair[0].as_str().context("missing trailer name")?.as_bytes(),
-            )?;
-            let value = hyper::header::HeaderValue::from_str(
-                pair[1].as_str().context("missing trailer value")?,
-            )?;
+            let (name, value) = field(pair)?;
             headers.append(name, value);
         }
         output.send_trailers(headers)?;
@@ -42,7 +38,18 @@ async fn upload(output: &mut h2::SendStream<Bytes>, request: &Value) -> Result<(
     Ok(())
 }
 
+fn field(pair: &Value) -> Result<(hyper::header::HeaderName, hyper::header::HeaderValue)> {
+    let name = hyper::header::HeaderName::from_bytes(
+        pair[0].as_str().context("missing name")?.as_bytes(),
+    )?;
+    let mut value =
+        hyper::header::HeaderValue::from_str(pair[1].as_str().context("missing value")?)?;
+    node_hpack::mark(&name, &mut value, pair[2] == true);
+    Ok((name, value))
+}
+
 async fn fetch(
+    marks: Marks,
     sender: client::SendRequest<Bytes>,
     request: Value,
     deferred: Option<oneshot::Receiver<Value>>,
@@ -55,12 +62,26 @@ async fn fetch(
         .method(method)
         .version(hyper::Version::HTTP_2)
         .uri(request["url"].as_str().context("missing URL")?);
-    for (name, value) in request["headers"].as_object().context("missing headers")? {
-        builder = builder.header(name, value.as_str().context("invalid header")?);
+    for pair in request["headers"].as_array().context("missing headers")? {
+        let (name, value) = field(pair)?;
+        builder = builder.header(name, value);
     }
-    let end = deferred.is_none() && request["body"] == "" && request["trailers"].is_null();
+    let end = deferred.is_none()
+        && request["endStream"] == true
+        && request["body"] == ""
+        && request["trailers"].is_null();
     let mut ready = sender.ready().await?;
-    let (mut response, mut output) = ready.send_request(builder.body(())?, end)?;
+    let head = builder.body(())?;
+    let order = request["order"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    let headers = head.headers().clone();
+    let (mut response, mut output) = ready.send_request(head, end)?;
+    let stream_id = output.stream_id().as_u32();
+    marks.send(stream_id, &order, &headers, true);
     let mut promises = response.push_promises();
     let receive = async {
         // Poll the informational queue first even when the final HEADERS
@@ -71,7 +92,7 @@ async fn fetch(
             headers[":status"] = json!(head.status().as_u16());
             emitter.send(Event::Http2(
                 socket,
-                json!([request_id,{"information":headers}]),
+                json!([request_id,{"information":headers,"sensitive":marks.take(stream_id, Kind::Response(head.status().as_u16()),head.headers())}]),
                 None,
             ));
         }
@@ -115,11 +136,11 @@ async fn fetch(
             let key = json!(-(i64::from(id)));
             emitter.send(Event::Http2(
                 socket,
-                json!([key,{"promised":headers}]),
+                json!([key,{"promised":headers,"sensitive":marks.take(id,Kind::Request,req.headers())}]),
                 None,
             ));
             let value = match result.await {
-                Ok(response) => deliver(response, &emitter, socket, &key)
+                Ok(response) => deliver(response, &marks, &emitter, socket, &key)
                     .await
                     .unwrap_or_else(stream_error),
                 Err(e) => stream_error(e.into()),
@@ -128,20 +149,39 @@ async fn fetch(
         }
         Ok::<_, anyhow::Error>(())
     };
-    let (value, ()) = tokio::try_join!(deliver(response, &emitter, socket, &request_id), pushed)?;
+    let (value, ()) = tokio::try_join!(
+        deliver(response, &marks, &emitter, socket, &request_id),
+        pushed
+    )?;
     Ok(value)
 }
 
 async fn deliver(
     response: hyper::Response<h2::RecvStream>,
+    marks: &Marks,
     emitter: &Emitter,
     socket: u64,
     request_id: &Value,
 ) -> Result<Value> {
     let mut headers = fields(response.headers())?;
     headers[":status"] = json!(response.status().as_u16());
+    let stream_id = response.body().stream_id().as_u32();
+    let ended = marks
+        .ended(stream_id, Kind::Response(response.status().as_u16()))
+        .unwrap_or_else(|| response.body().is_end_stream());
+    let order = marks.order(stream_id, Kind::Response(response.status().as_u16()));
+    let mut raw = vec![":status".to_owned(), response.status().as_str().to_owned()];
+    for (name, value) in response.headers() {
+        raw.extend([name.to_string(), value.to_str()?.to_owned()]);
+    }
+    let sensitive = marks.take(
+        stream_id,
+        Kind::Response(response.status().as_u16()),
+        response.headers(),
+    );
     let mut body = response.into_body();
-    let head = json!({"headers":headers,"endStream":body.is_end_stream()});
+    let head =
+        json!({"headers":headers,"order":order,"raw":raw,"sensitive":sensitive,"endStream":ended});
     emitter.send(Event::Http2(socket, json!([request_id, head]), None));
     let mut remaining = 256 * 1024usize;
     while let Some(data) = body.data().await {
@@ -168,8 +208,11 @@ async fn deliver(
         emitter.wake.notify();
         body.flow_control().release_capacity(data.len())?;
     }
-    let trailers = body.trailers().await?.as_ref().map(fields).transpose()?;
-    Ok(json!({"trailers":trailers}))
+    let trailers = body.trailers().await?;
+    let sensitive = trailers
+        .as_ref()
+        .map(|h| marks.take(stream_id, Kind::Trailers, h));
+    Ok(json!({"trailers":trailers.as_ref().map(fields).transpose()?,"sensitive":sensitive}))
 }
 
 fn stream_error(error: anyhow::Error) -> Value {
@@ -216,16 +259,13 @@ pub(super) async fn drive(
             bail!("HTTP/2 ALPN negotiation failed");
         }
     }
+    let (stream, marks) = node_hpack::observe(stream, false);
     let (sender, connection) = client::Builder::new()
         .max_header_list_size(32768)
         .handshake::<_, Bytes>(stream)
         .await
         .context("HTTP/2 handshake")?;
-    emitter.send(Event::Connected(
-        socket,
-        json!({"alpnProtocol":"h2"}),
-        None,
-    ));
+    emitter.send(Event::Connected(socket, json!({"alpnProtocol":"h2"}), None));
     let mut active = FuturesUnordered::new();
     let mut uploads = HashMap::<u64, oneshot::Sender<Value>>::new();
     // A clean GOAWAY can finish the connection before the per-stream
@@ -256,9 +296,10 @@ pub(super) async fn drive(
                         Some(rx)
                     } else { None };
                     let sender = sender.clone();
+                    let marks = marks.clone();
                     let emitter = emitter.clone();
                     active.push(async move {
-                        let value = match tokio::time::timeout(Duration::from_secs(15), fetch(sender, request, deferred, emitter, socket)).await {
+                        let value = match tokio::time::timeout(Duration::from_secs(15), fetch(marks, sender, request, deferred, emitter, socket)).await {
                             Ok(Ok(value)) => value,
                             Ok(Err(error)) => stream_error(error),
                             Err(_) => json!({"error":"HTTP/2 request timed out"}),

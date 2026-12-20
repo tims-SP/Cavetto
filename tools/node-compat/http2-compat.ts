@@ -5,20 +5,26 @@ import {Duplex, Readable, Stream} from "node:stream";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
 import {validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse, type Server} from "node:http";
+import {rpc} from "./bridge.cjs";
 import {kTimeout} from "./timer-key.ts";
 import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
 
 type Value = string | number | string[];
-type Fields = Record<string, Value>;
+import {snapshot,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type Input,type Pair} from "./http2-headers.ts";
 type Done = (error?: Error | null) => void;
 type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
-type Message = {pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string};
-type ResponseOptions = {sendDate?:boolean; endStream?:boolean};
+type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string};
+type ResponseOptions = {waitForTrailers?:boolean; sendDate?:boolean; endStream?:boolean};
 type Http2Stream = Duplex & FileMethods & {
   id:number;
+  priority:typeof priority;
   session:ServerSession;
-  respond(headers:Fields, options?:ResponseOptions):void;
+  respond(headers:Input, options?:ResponseOptions):void;
+  endAfterHeaders:boolean;
+  sentHeaders?:Fields;
+  sentInfoHeaders?:Fields[];
+  sentTrailers?:Fields;
   sendTrailers(headers:Fields):void;
   additionalHeaders(fields:Fields):void;
   pushStream(fields:Fields,callback:(err:Error|null,stream?:Http2Stream)=>void):void;
@@ -30,6 +36,14 @@ type Http2Stream = Duplex & FileMethods & {
   rstCode?:number;
   closedByUser?:boolean;
 };
+
+let warnedPriority=false;
+export function priority() {
+  if(warnedPriority) return;
+  warnedPriority=true;
+  process.emitWarning("http2Stream.priority is longer supported after priority signalling was deprecated in RFC 9113",
+    "DeprecationWarning","DEP0194");
+}
 
 function error(code:string, message:string, Kind:ErrorConstructor = Error) {
   return Object.assign(new Kind(message),{code});
@@ -57,7 +71,20 @@ class ServerSession extends Stream {
   destroyed=false;
   get encrypted() { return !!(this.socket as Socket & {encrypted?:boolean}).encrypted; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
-  constructor(readonly socket:Socket,readonly supplied=false) { super(); }
+  constructor(readonly socket:Socket,readonly connection:number,readonly supplied=false) { super(); }
+  close(callback?:()=>void) {
+    if(callback) this.once("close",callback);
+    if(this.closed) return;
+    this.closed=true;
+    rpc("http_end_connection",this.connection);
+  }
+  destroy(reason?:Error) {
+    if(this.destroyed) return;
+    this.destroyed=this.closed=true;
+    clearTimeout(this[kTimeout]);
+    rpc("http_destroy_connection",this.connection);
+    if(reason) process.nextTick(()=>this.emit("error",reason));
+  }
   setTimeout(ms:number,cb?:()=>void) {
     if(!Number.isSafeInteger(ms)||ms<0) throw error("ERR_OUT_OF_RANGE","Invalid socket timeout",RangeError);
     clearTimeout(this[kTimeout]);
@@ -82,7 +109,7 @@ export function sessionFor(server:Server,connection:number,socket:Socket,announc
   if(!active) { active=new Map(); sessions.set(server,active); }
   let session=active.get(connection);
   if(!session) {
-    session=new ServerSession(socket,!announce);
+    session=new ServerSession(socket,connection,!announce);
     active.set(connection,session);
     if(announce) server.emit("session",session);
   }
@@ -237,7 +264,12 @@ export class Http2ServerResponse extends Stream {
   getHeaders():Fields { return Object.assign(Object.create(null),this.#fields); }
   setHeader(name:string,value:Value) {
     this.#check();
-    this.#fields[field(name,value)]=value;
+    const key=field(name,value);
+    if(key==="connection") {
+      process.emitWarning("The provided connection header is not valid, the value will be dropped from the header and will never be in use.","UnsupportedWarning");
+      return this;
+    }
+    this.#fields[key]=value;
     return this;
   }
   appendHeader(name:string,value:Value) {
@@ -342,12 +374,18 @@ export class Http2ServerResponse extends Stream {
   uncork() { this.stream.uncork(); }
 }
 
-export function dispatch(this:Server, input:IncomingMessage, output:ServerResponse, meta:Message) {
-  const pseudo:Fields = {":path":meta.url, ":method":meta.method, ":scheme":meta.encrypted?"https":"http"};
+export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input:IncomingMessage, output:ServerResponse, meta:Message) {
+  const pseudo:Fields = {":method":meta.method};
   if(!input.headers.host && meta.authority) pseudo[":authority"]=meta.authority;
-  const headers:Fields = Object.assign(Object.create(null),pseudo,input.headers);
-  const raw=Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders);
+  if(meta.method!=="CONNECT") {
+    pseudo[":scheme"]=meta.encrypted?"https":"http";
+    pseudo[":path"]=meta.url;
+  }
+  const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
+  const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
   let timer:ReturnType<typeof setTimeout>|undefined;
+  let waitForTrailers=false;
+  let finishTrailers:(()=>void)|undefined;
   const stream=new Duplex({
     read() { input.resume(); },
     write(chunk,encoding,done) {
@@ -359,7 +397,14 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
         output.write(chunk,encoding,err=>setImmediate(done,err));
       } else output.write(chunk,encoding,done);
     },
-    final(done) { process.nextTick(()=>output.end(done)); },
+    final(done) {
+      process.nextTick(()=>{
+        if(waitForTrailers && !stream.sentTrailers && stream.listenerCount("wantTrailers")) {
+          finishTrailers=()=>output.end(done);
+          stream.emit("wantTrailers");
+        } else output.end(done);
+      });
+    },
     destroy(err,done) {
       if(!output.writableFinished && !stream.writableEnded) {
         stream.emit("aborted");
@@ -381,8 +426,12 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
     if(!stream.push(chunk)) input.pause();
   });
   input.once("end",()=>{
-    if(input.rawTrailers.length) stream.emit("trailers",input.trailers,input.rawTrailers);
+    if(input.rawTrailers.length) {
+      const names=(input as IncomingMessage & {_sensitiveTrailers?:string[]})._sensitiveTrailers;
+      stream.emit("trailers",receivedFields(Object.assign(Object.create(null),input.trailers),names),input.rawTrailers);
+    }
     stream.push(null);
+    if(!stream.readableLength) stream.read(0);
   });
   input.once("aborted",()=>stream.destroy());
   output.once("error",(err)=>stream.destroy(err));
@@ -390,6 +439,7 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
     if(!output.writableFinished && !stream.destroyed) stream.destroy();
   });
   stream.id=meta.streamId;
+  stream.endAfterHeaders=meta.endAfterHeaders;
   stream.session=sessionFor(this,meta.connection,input.socket);
   Object.assign(stream.session.socket,{_server:this});
   stream.socket=socketFor(stream,stream.session.socket);
@@ -413,21 +463,47 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
     } catch(err) { process.nextTick(cb,err); }
   };
   Object.defineProperty(stream,"headersSent",{get:()=>output.headersSent});
-  stream.respond=(fields={},options={})=>{
-    const {":status":status=200,...rest}=fields;
-    if(options.sendDate!==false && rest.date===undefined) rest.date=new Date().toUTCString();
-    output.writeHead(Number(status),rest);
+  stream.priority=priority;
+  stream.respond=(input={},options={})=>{
+    const fields=snapshot(input);
+    validateFields(fields,"response",this.strictSingleValueFields);
+    const status=Number(fields[":status"] ?? 200)|0;
+    if(status<200 || status>599) throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
+    fields[":status"]=status;
+    if(options.sendDate!==false && !Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
+      fields.date=new Date().toUTCString();
+    }
+    output.writeHead(status,outgoing(fields));
+    stream.sentHeaders=fields;
+    waitForTrailers=!!options.waitForTrailers;
     output.flushHeaders();
     if(options.endStream) stream.end();
-    else if(meta.method==="HEAD" || [204,205,304].includes(Number(status))) {
+    else if(meta.method==="HEAD" || [204,205,304].includes(status)) {
       process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
     }
   };
   Object.assign(stream,fileMethods(stream));
-  stream.sendTrailers=fields=>output.addTrailers(fields);
+  stream.sendTrailers=fields=>{
+    if(stream.destroyed) throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
+    if(stream.sentTrailers) throw error("ERR_HTTP2_TRAILERS_ALREADY_SENT","Trailers have already been sent");
+    if(waitForTrailers && !finishTrailers) throw error("ERR_HTTP2_TRAILERS_NOT_READY","Trailers are not ready");
+    validateFields(fields,"trailers",this.strictSingleValueFields);
+    output.addTrailers(fields);
+    const response=output as ServerResponse & {_trailers:[string,string][]|Pair[]};
+    response._trailers=markPairs(fields,response._trailers.map(([key,value])=>[key,value]));
+    stream.sentTrailers=snapshot(fields);
+    finishTrailers?.();
+    finishTrailers=undefined;
+  };
   stream.additionalHeaders=fields=>{
-    const {":status":status,...values}=fields;
-    output.writeInformation(Number(status),values);
+    if(stream.headersSent) throw error("ERR_HTTP2_HEADERS_AFTER_RESPOND","Cannot specify additional headers after response initiated");
+    validateFields(fields,"response",this.strictSingleValueFields);
+    const status=Number(fields[":status"]);
+    if(status===101) throw error("ERR_HTTP2_STATUS_101","HTTP status code 101 (Switching Protocols) is forbidden in HTTP/2");
+    if(!Number.isInteger(status) || status<100 || status>=200)
+      throw error("ERR_HTTP2_INVALID_INFO_STATUS","Invalid informational status code: "+status,RangeError);
+    output.writeInformation(status,outgoing(fields));
+    (stream.sentInfoHeaders??=[]).push(snapshot(fields));
   };
   function resetTimer() {
     clearTimeout(timer);
@@ -447,6 +523,8 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
   stream.close=(code=0,cb)=>{
     if(cb) stream.once("close",cb);
     stream.closedByUser=true;
+    finishTrailers?.();
+    finishTrailers=undefined;
     stream.rstCode=code;
     if(!stream.headersSent || code!==0) stream.destroy();
     else stream.end();

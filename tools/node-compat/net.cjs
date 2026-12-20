@@ -55,6 +55,10 @@ class Socket extends Duplex{
   this._bytesRead=0;
   this._bytesWritten=0;
   this._inFlight=0;
+  this._unref=false;
+  this._pipe=false;
+  this._noDelay=opts.noDelay;
+  if(opts.keepAlive)this.setKeepAlive(true,opts.keepAliveInitialDelay);
  }
  emit(event,...args){
   if(event==='close'&&!args.length)return super.emit(event,!!this._hadError);
@@ -83,6 +87,9 @@ class Socket extends Duplex{
    this._wantRead=false;
   }
   this._scope=context.snapshot();
+  this._pipe=o.path!==undefined;
+  if(o.noDelay!==undefined)this._noDelay=!!o.noDelay;
+  if(o.keepAlive!==undefined)this.setKeepAlive(o.keepAlive,o.keepAliveInitialDelay);
   const signal=o.signal;
   if(signal!==undefined){
    if(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function')
@@ -97,13 +104,14 @@ class Socket extends Duplex{
    try{
     this._id=b.rpc('unix_connect',o.path,name,ca);
     b.sockets.set(this._id,this);
+    if(this._unref)this._option("ref",false);
     if(this._wantRead)this._read();
    }catch(e){queueMicrotask(()=>this.destroy(e))}
    return this;
   }
   const port=portNumber(o.port);
   this.connecting=true;
-  const host=o.host||'127.0.0.1';
+  const host=o.host||'localhost';
   const open=(ip,family)=>{
    if(this.destroyed)return;
    const type=family===6?'IPv6':'IPv4';
@@ -111,6 +119,7 @@ class Socket extends Duplex{
    this._destination={address:ip,port,family:type};
    this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route]);
    b.sockets.set(this._id,this);
+   if(this._unref)this._option("ref",false);
    if(this._wantRead)this._read();
   };
   const family=addresses.isIP(host);
@@ -119,8 +128,12 @@ class Socket extends Duplex{
   }else{
    // Resolving a name never grants TCP. Each address is rechecked by the host.
    const all=(o.autoSelectFamily??selectFamily)&&!o.family&&!o.localAddress;
+   // The implicit loopback address needs no DNS permission. Preserve the
+   // lookup turn so a synchronous server.close() runs before the connect.
    const resolve=o.lookup===undefined
-    ?dns.lookup(host,{family:o.family,all}).then(value=>Array.isArray(value)?value:[value])
+    ?(!o.host
+      ?Promise.resolve([o.family===6 ? {address:"::1",family:6} : {address:"127.0.0.1",family:4}])
+      :dns.lookup(host,{family:o.family,all}).then(value=>Array.isArray(value)?value:[value]))
     :new Promise((resolve,reject)=>{
       o.lookup(host,{family:o.family||0,hints:o.hints||0,all},(err,value,family)=>{
        if(err){reject(err);return}
@@ -155,6 +168,7 @@ class Socket extends Duplex{
   if(local)this._local=local;
   if(this._destination)this._peer=this._destination;
   this.connecting=false;this._touch();
+  this._applyOptions();
   if(tls){this.authorized=!this.authorizationError;this._tlsInfo=tls;this.emit('secureConnect')}
   else this.emit('connect');
   this.emit('ready');if(this._wantRead)this._read();else if(!this.destroyed&&!this.isPaused())this.read(0);
@@ -196,9 +210,59 @@ class Socket extends Duplex{
   cb();
  }
  _destroy(err,cb){this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
- _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs)}}
+ _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs).unref()}}
  setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this.timeout=this._timeoutMs=ms;this._touch();return this}
- setNoDelay(){return this}setKeepAlive(){return this}ref(){return this}unref(){return this}destroySoon(){this.end();return this}
+ _option(key,value){
+  if(this._id!==null)return b.rpc('socket_option',this._id,key,value);
+ }
+ _applyOptions(){
+  if(this._pipe)return;
+  if(this._tos!==undefined)this._option('tos',this._tos);
+  if(this._noDelay!==undefined)this._option('nodelay',this._noDelay);
+  if(this._keepAlive)this._option('keepalive',this._keepAlive);
+ }
+ setNoDelay(enabled=true){
+  this._noDelay=!!enabled;
+  if(!this.connecting&&!this._pipe)this._option('nodelay',this._noDelay);
+  return this;
+ }
+ setKeepAlive(enabled=false,delay=0){
+  this._keepAlive=[!!enabled,Math.max(0,Math.trunc(delay))];
+  if(!this.connecting&&!this._pipe)this._option('keepalive',this._keepAlive);
+  return this;
+ }
+ setTypeOfService(tos){
+  if(typeof tos!=='number'||Number.isNaN(tos)){
+   throw Object.assign(TypeError('The "tos" argument must be of type number. Received '+require('./argument-errors.ts').received(tos)),{code:'ERR_INVALID_ARG_TYPE'});
+  }
+  if(!Number.isInteger(tos)||tos<0||tos>255){
+   const expected=Number.isInteger(tos)?'>= 0 && <= 255':'an integer';
+   throw Object.assign(RangeError('The value of "tos" is out of range. It must be '+expected+'. Received '+tos),{code:'ERR_OUT_OF_RANGE'});
+  }
+  this._tos=tos;
+  if(!this.connecting&&!this._pipe)this._option('tos',tos);
+  return this;
+ }
+ getTypeOfService(){
+  const current=!this.connecting&&!this._pipe?this._option('tos',null):null;
+  return current??this._tos??0;
+ }
+ resetAndDestroy(){
+  if(this._pipe)throw Object.assign(TypeError('This handle type cannot be sent'),{code:'ERR_INVALID_HANDLE_TYPE'});
+  if(this.destroyed)return this;
+  if(this.connecting){
+   const reset=()=>this.resetAndDestroy();
+   this.once('connect',reset);
+   this.once('close',()=>this.removeListener('connect',reset));
+   return this;
+  }
+  if(this._id===null)return this.destroy(error('Socket is closed','ERR_SOCKET_CLOSED'));
+  this._option('reset',true);
+  return this.destroy();
+ }
+ ref(){this._unref=false;this._option('ref',true);return this}
+ unref(){this._unref=true;this._option('ref',false);return this}
+ destroySoon(){this.end();return this}
  address(){return this.localAddress ? {...this._local} : {}}
  get pending(){return this.connecting||this._id===null}
  get readyState(){
@@ -244,6 +308,7 @@ class Server extends EventEmitter{
   const endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls)
    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true);
   this._id=endpoint.id;
+  if(this._unref)this.unref();
   this._address=endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
   this._scope=context.snapshot();
   this._listening=true;
@@ -264,6 +329,8 @@ class Server extends EventEmitter{
   const socket=this._socket();
   socket._adoptEndpoints(info);
   Object.assign(socket,{server:this,_scope:this._scope,_id:id});
+  socket._pipe=typeof this._address==="string";
+  socket._applyOptions();
   if(this._tls){socket._tlsInfo=info;socket.servername=info.servername??false}
   if(this.options.pauseOnConnect)socket.pause();
   b.sockets.set(id,socket);
@@ -275,6 +342,8 @@ class Server extends EventEmitter{
    if(!socket.destroyed&&!socket.isPaused())socket.read(0);
   },undefined,[]);
  }
+ ref(){this._unref=false;if(this._id!==null)b.rpc('server_ref',this._id,true);return this}
+ unref(){this._unref=true;if(this._id!==null)b.rpc('server_ref',this._id,false);return this}
  getConnections(callback){queueMicrotask(()=>callback(null,this._connections.size))}
  address(){return this._address}
  close(cb){

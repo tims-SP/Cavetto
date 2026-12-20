@@ -23,6 +23,8 @@ use tokio::{
 };
 use tokio_rustls::{client::TlsStream, TlsConnector};
 mod datagram;
+mod tcp;
+pub(super) use tcp::NetworkRef;
 #[cfg(target_os = "linux")]
 mod explicit_ca;
 #[cfg(target_os = "linux")]
@@ -123,6 +125,7 @@ impl Drop for TaskReference {
 #[derive(Default)]
 pub struct Metrics {
     pub live: AtomicUsize,
+    referenced_network: AtomicUsize,
     pub peak: AtomicUsize,
     pub active_timers: AtomicUsize,
     pub referenced_timers: AtomicUsize,
@@ -162,12 +165,17 @@ impl Metrics {
                 self.$k.load(Ordering::Relaxed)
             };
         }
-        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"referenced_timers":get!(referenced_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"crypto_key_imported":get!(crypto_key_imported),"crypto_cipher_direct":get!(crypto_cipher_direct),"crypto_inplace_bytes":get!(crypto_inplace_bytes),"crypto_cipher_buffered":get!(crypto_cipher_buffered),"crypto_cipher_buffered_peak":get!(crypto_cipher_buffered_peak),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)})
+        let mut snapshot = json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"referenced_timers":get!(referenced_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"crypto_key_imported":get!(crypto_key_imported),"crypto_cipher_direct":get!(crypto_cipher_direct),"crypto_inplace_bytes":get!(crypto_inplace_bytes),"crypto_cipher_buffered":get!(crypto_cipher_buffered),"crypto_cipher_buffered_peak":get!(crypto_cipher_buffered_peak),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)});
+        snapshot["referenced_network"]=Value::from(get!(referenced_network));
+        snapshot
     }
 }
 /// One admission per physical socket, shared across protocol ownership transfer.
 /// Only native transport actors hold strong references (request slots use Weak).
-pub(super) struct SocketLease(Arc<Metrics>);
+pub(super) struct SocketLease {
+    reference: NetworkRef,
+    tcp: std::sync::OnceLock<socket2::Socket>,
+}
 impl SocketLease {
     pub(super) fn admit(metrics: &Arc<Metrics>) -> Result<Arc<Self>, String> {
         let previous = metrics
@@ -177,12 +185,12 @@ impl SocketLease {
             })
             .map_err(|_| "EMFILE: socket budget")?;
         metrics.peak.fetch_max(previous + 1, Ordering::Relaxed);
-        Ok(Arc::new(Self(metrics.clone())))
+        Ok(Arc::new(Self {reference:NetworkRef::new(metrics),tcp:Default::default()}))
     }
 }
 impl Drop for SocketLease {
     fn drop(&mut self) {
-        self.0.live.fetch_sub(1, Ordering::AcqRel);
+        self.reference.metrics.live.fetch_sub(1, Ordering::AcqRel);
     }
 }
 struct Payload {
@@ -238,6 +246,7 @@ impl Drop for TimerGuard {
     }
 }
 struct Socket {
+    lease: std::sync::Weak<SocketLease>,
     tx: mpsc::Sender<Command>,
     cancel: watch::Sender<bool>,
     handle: String,
@@ -339,6 +348,7 @@ impl Acceptor {
             return;
         };
         let (tx, mut commands) = mpsc::channel(MAX_QUEUE);
+        let weak = Arc::downgrade(&lease);
         let mut resource = Resource {
             lease: Some(lease),
             id,
@@ -352,6 +362,7 @@ impl Acceptor {
         resource.emitter.send(Event::Accepted(
             id,
             Socket {
+                lease: weak,
                 tx,
                 cancel,
                 handle,
@@ -517,6 +528,9 @@ async fn run_socket(
             .map_err(|_| "TCP timeout")?
             .map_err(|e| e.to_string())?;
         drop(bound);
+        if !http2 && ws.is_none() && proxy.is_none() {
+            if let Some(lease) = &resource.lease { lease.attach(&tcp); }
+        }
         tcp.set_nodelay(true).map_err(|e| e.to_string())?;
         let local = tcp.local_addr().map_err(|e| e.to_string())?;
         let transport = if let Some(proxy) = proxy {
@@ -620,6 +634,7 @@ async fn drive_socket(
          n=reader.read(&mut data),if reading=>match n{
           Ok(0)=>{eof=true;resource.emitter.send(Event::End(id));if ended{return Ok(())}},
           Ok(n)=>{data.truncate(n);resource.metrics.read.fetch_add(n as u64,Ordering::Relaxed);resource.emitter.send(Event::Data(id,data));resume=false;if n==capacity{capacity=(capacity*2).min(65536)}else if n<capacity/4{capacity=(capacity/2).max(1024)}},
+          Err(e) if e.kind()==std::io::ErrorKind::ConnectionReset=>return Err("read ECONNRESET".into()),
           Err(e)=>return Err(e.to_string()),
          }
         }
@@ -913,6 +928,7 @@ impl NodeIo {
         let id = self.next;
         self.next += 1;
         let (tx, commands) = mpsc::channel(MAX_QUEUE);
+        let weak = Arc::downgrade(&lease);
         let resource = Resource {
             lease: Some(lease),
             id,
@@ -926,6 +942,7 @@ impl NodeIo {
         self.sockets.insert(
             id,
             Socket {
+                lease: weak,
                 tx,
                 cancel,
                 handle,
@@ -1012,6 +1029,7 @@ impl NodeIo {
             )
             .map_err(|error| error.to_string())?;
         let (tx, commands) = mpsc::channel(MAX_QUEUE);
+        let weak = Arc::downgrade(&lease);
         let resource = Resource {
             lease: Some(lease),
             id,
@@ -1025,6 +1043,7 @@ impl NodeIo {
         self.sockets.insert(
             id,
             Socket {
+                lease: weak,
                 tx,
                 cancel,
                 handle,
@@ -1302,6 +1321,20 @@ impl Drop for NodeIo {
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+    #[test]
+    fn socket_reference_does_not_release_quota() {
+        let metrics = Arc::new(Metrics::default());
+        let lease = SocketLease::admit(&metrics).expect("first socket");
+        for active in [false, false, true, true] {
+            lease.reference.set(active);
+            assert_eq!(metrics.referenced_network.load(Ordering::Acquire), usize::from(active));
+            assert_eq!(metrics.live.load(Ordering::Acquire), 1);
+        }
+        drop(lease);
+        assert_eq!(metrics.referenced_network.load(Ordering::Acquire), 0);
+        assert_eq!(metrics.live.load(Ordering::Acquire), 0);
+    }
+
     #[test]
     fn lease_quota_and_protocol_transfer() {
         let metrics = Arc::new(Metrics::default());

@@ -148,6 +148,7 @@ impl NodeIo {
             .map_err(|_| denied())?;
         let id = self.next;
         self.next += 1;
+        let weak = Arc::downgrade(&lease);
         let resource = Resource {
             lease: Some(lease),
             id,
@@ -173,6 +174,7 @@ impl NodeIo {
         self.sockets.insert(
             id,
             Socket {
+                lease: weak,
                 tx,
                 cancel,
                 handle,
