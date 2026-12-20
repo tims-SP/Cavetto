@@ -4,14 +4,10 @@
 Requires the tools from run-native-project.py and run-web-project.py. Uses an
 isolated X11 server, Chromium, the SDK archive and a packaged development kit.
 """
-import argparse
-from importlib import import_module
 import json
 from pathlib import Path
-import tempfile
 
-from project_sdk import require, sha256
-from project_x11 import desktop
+from project_sdk import require, run_guide, sha256
 
 
 def jsx_line(source, name):
@@ -47,7 +43,7 @@ def check_pair(public_id, line, revision, direct, reverse, visible):
     ]}
 
 
-def exercise(project, click, escape, capture):
+def exercise(project, click, key, capture):
     revision = json.loads(Path(str(project.bundle) + ".manifest.json").read_text())["code_revision"]
     source = project.source.read_text()
     for name in ("picker", "section"):
@@ -74,7 +70,7 @@ def exercise(project, click, escape, capture):
         previous = current
         if cycle == 1:
             capture(project.output / f"{project.target}-opened.png")
-        escape()
+        key("Escape")
         project.expect_state("picker-trigger", "expanded", False)
         lookup("picker-option-page", "picker", False)
         click("section-notes")
@@ -88,40 +84,5 @@ def exercise(project, click, escape, capture):
     project.record("ownership-passed", source_sha256=sha256(project.source), bundle_sha256=sha256(project.bundle))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("dev-home", "sdk", "out"):
-        parser.add_argument("--" + flag, type=Path, required=True)
-    parser.add_argument("--executable", help="installed Chromium executable")
-    parser.add_argument("--offline", action="store_true", help="require cached npm packages")
-    parser.set_defaults(ime=False)
-    args = parser.parse_args()
-    from playwright.sync_api import sync_playwright
-
-    args.out.mkdir(parents=True, exist_ok=False)
-    with tempfile.TemporaryDirectory(prefix="cavetto-sources-") as scratch:
-        temp = Path(scratch)
-        native = import_module("run-native-project").NativeNotes(args, temp)
-        native.example("layout")
-        original_env = native.env
-        with desktop(temp, native.env) as env:
-            native.env = env
-            with native.start("native", 1, False, controls=("layout",)):
-                exercise(native, native.click, lambda: native.window.key("Escape"), native.window.screenshot)
-        native.env = original_env
-        inputs = sha256(native.source), sha256(native.bundle)
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=args.executable)
-            try:
-                web = import_module("run-web-project").Project(args, temp, browser, existing=native)
-                with web.start(False, control="layout"):
-                    exercise(web, web.pointer, lambda: web.page.keyboard.press("Escape"),
-                             lambda path: web.page.screenshot(path=path))
-            finally:
-                browser.close()
-        require(inputs == (sha256(web.source), sha256(web.bundle)), "The two hosts tested different artifacts")
-        native.record("same-project-passed", source_sha256=inputs[0], bundle_sha256=inputs[1])
-
-
 if __name__ == "__main__":
-    main()
+    run_guide(__doc__, "layout", exercise)

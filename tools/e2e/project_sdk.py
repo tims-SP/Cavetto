@@ -145,3 +145,44 @@ class NotesProject:
         self.record("source", id=public_id, revision=revision, file=locations[0]["source_file"],
                     line=locations[0]["source_line"], reverse=reverse)
         return revision
+
+
+def run_guide(description, control, exercise):
+    """Compile one published SDK example and use its controls on both real hosts."""
+    import argparse
+    from importlib import import_module
+    import tempfile
+    from project_x11 import desktop
+
+    parser = argparse.ArgumentParser(description=description)
+    for flag in ("dev-home", "sdk", "out"):
+        parser.add_argument("--" + flag, type=Path, required=True)
+    parser.add_argument("--executable", help="installed Chromium executable")
+    parser.add_argument("--offline", action="store_true", help="require cached npm packages")
+    parser.set_defaults(ime=False)
+    args = parser.parse_args()
+    from playwright.sync_api import sync_playwright
+
+    args.out.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="cavetto-guide-") as scratch:
+        temp = Path(scratch)
+        native = import_module("run-native-project").NativeNotes(args, temp)
+        native.example(control)
+        original_env = native.env
+        with desktop(temp, native.env) as env:
+            native.env = env
+            with native.start("native", 1, False, controls=(control,)):
+                exercise(native, native.click, native.window.key, native.window.screenshot)
+        native.env = original_env
+        inputs = sha256(native.source), sha256(native.bundle)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=args.executable)
+            try:
+                web = import_module("run-web-project").Project(args, temp, browser, existing=native)
+                with web.start(False, control=control):
+                    exercise(web, web.pointer, web.page.keyboard.press,
+                             lambda path: web.page.screenshot(path=path))
+            finally:
+                browser.close()
+        require(inputs == (sha256(web.source), sha256(web.bundle)), "The two hosts tested different artifacts")
+        native.record("same-project-passed", source_sha256=inputs[0], bundle_sha256=inputs[1])
