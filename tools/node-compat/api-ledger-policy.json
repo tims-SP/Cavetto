@@ -1080,7 +1080,7 @@
         "JavaScript 仍需静态打包。同步加载支持内建模块、应用私有文件系统中的 JSON 与钩子提供的 JSON，不执行运行时提供的 JavaScript。",
         "不要求生成或读取 V8 编译缓存格式",
         "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、异步加载钩子或 CLI 子进程的模块解析。",
-        "JSON 包解析支持包内 main 和 index.json，未接入 exports 条件。",
+        "JSON 包解析支持包内 main 和 index.json，未接入 exports 条件。module.runMain 仅验证 JSON 文件和包入口，不执行任意 CommonJS 与 ESM 入口。",
         "名称取自 Node 24.24.0 快照，限已注册内置模块，不提供运行时源码加载。",
         "编译缓存仅限原生应用入口的 SpiderMonkey 受保护 stencil，按虚拟目录和产物归属，需要应用文件授权；不提供通用 JS 模块缓存",
         "module.stripTypeScriptTypes 仅返回转换文本，不加载或执行结果，不提供文件模块分析"
@@ -1114,7 +1114,8 @@
         "tools/node-compat/esm-interop.mts",
         "tools/node-compat/web-esm.mjs",
         "tools/node-compat/compile-cache-interop.mts",
-        "tools/node-compat/strip-types-interop.mts"
+        "tools/node-compat/strip-types-interop.mts",
+        "tools/node-compat/run-main-interop.mts"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
@@ -1122,6 +1123,7 @@
         "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置",
         "registerHooks 同步链及注销、内建模块重定向、虚拟 JSON、Module.load 的 JSON 分支、缓存失效及加载失败后的恢复",
         "JSON 包入口与回退、搜索目录、清单错误、钩子顺序和缓存复用",
+        "module.runMain 加载 JSON 文件与包入口，核对主模块身份、与 createRequire/registerHooks 共享缓存、缺失及无效入口重试",
         "syncBuiltinESMExports 刷新预打包的内置模块命名绑定、命名空间、删除及新增属性",
         "enableCompileCache、flushCompileCache、getCompileCacheDir 的启用和禁用、重复调用、路径冲突、冷启动、热启动及失效",
         "module.stripTypeScriptTypes 按 Node 24.24.0 的 36 组源文本和 17 组转换输入核对空白、注释、枚举、语法与选项诊断、sourceURL 和内联源码映射"
