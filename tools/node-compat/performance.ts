@@ -223,24 +223,41 @@ function resolveMark(mark: string | number) {
   throw Object.assign(new Error("Unknown performance mark: " + mark), {name: "SyntaxError"});
 }
 
-export function timerify<T extends unknown[], R>(fn: (...args: T) => R, {histogram}: {histogram?:unknown}={}) {
-  if (typeof fn!=="function" || (histogram!==undefined && !isRecordable(histogram))) {
-    throw Object.assign(new TypeError("Invalid function or histogram"),{code:"ERR_INVALID_ARG_TYPE"});
+class FunctionEntry extends PerformanceEntry {
+  get detail() { return entryValues(this).detail; }
+  override toJSON() { return {...super.toJSON(),detail:this.detail}; }
+}
+
+export function timerify<T extends unknown[], R>(fn: (...args: T) => R, options: {histogram?:unknown}={}) {
+  if (typeof fn !== "function") {
+    throw Object.assign(new TypeError('The "fn" argument must be of type function'),{code:"ERR_INVALID_ARG_TYPE"});
   }
-  return function(this: unknown, ...args: T) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw Object.assign(new TypeError('The "options" argument must be of type object'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  const {histogram} = options;
+  if (histogram !== undefined && (!isRecordable(histogram) || typeof histogram.record !== "function")) {
+    throw Object.assign(new TypeError('The "options.histogram" property must be an instance of RecordableHistogram'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  const wrapped = function(this: unknown, ...args: T) {
     const start = now();
+    const result: R = new.target ? Reflect.construct(fn,args) : Reflect.apply(fn,this,args);
+    const name = fn.name;
     const finish = () => {
-      const elapsed=now()-start;
+      const elapsed = now()-start;
       if (histogram) histogram.record(Math.max(1,Math.floor(elapsed*1e6)));
-      const entry=new PerformanceEntry(createEntry,"function",fn.name,start,elapsed,args);
-      Object.defineProperty(entry,"detail",{value:args,enumerable:true});
-      record(entry);
+      const entry = new FunctionEntry(createEntry,"function",name,start,elapsed,args);
+      record(Object.assign(entry,args));
     };
-    const result = Reflect.apply(fn, this, args);
-    if (result instanceof Promise) return result.finally(finish);
+    const pending = result as {finally?: (callback:()=>void)=>unknown} | null;
+    if (!new.target && typeof pending?.finally === "function") return pending.finally(finish);
     finish();
     return result;
   };
+  return Object.defineProperties(wrapped,{
+    name:{value:"timerified " + fn.name,configurable:false,enumerable:true},
+    length:{value:fn.length,configurable:false,enumerable:true},
+  });
 }
 
 type Utilization = {idle: number; active: number};

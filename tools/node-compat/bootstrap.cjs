@@ -111,7 +111,7 @@ if (!__CAVETTO_WEB__) {
   const {Console} = require("./console.ts");
   modules.console = globalThis.console = Object.assign(new Console(process.stdout,process.stderr),{Console});
   Object.assign(buffer,require("./transcode.ts"));
-  require("./blob-storage.ts").installBlobClone();
+  require("./blob-storage.ts").installBlobClone(require("./histogram.ts").cloneHistogram);
   const codecs = require("./web-codec.ts");
   Object.assign(web,codecs);
   Object.assign(globalThis,{CompressionStream:codecs.CompressionStream,DecompressionStream:codecs.DecompressionStream});

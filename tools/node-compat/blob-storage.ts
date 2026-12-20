@@ -1,5 +1,4 @@
 // Spec: docs/specs/node-compat.md
-import {cloneHistogram} from "./histogram.ts";
 // Keep the file read capability private, including when Blobs are sliced.
 import {DomError} from "./dom-exception";
 import {checkGraph,checkTransfer} from "./clone-policy";
@@ -9,7 +8,7 @@ export type Segment = {
   file: boolean;
 };
 export const storage = new WeakMap<object, Segment[]>();
-export function installBlobClone() {
+export function installBlobClone(cloneHistogram: typeof import("./histogram.ts").cloneHistogram) {
   const clone = globalThis.structuredClone;
   if (!clone) return;
   globalThis.structuredClone = function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
