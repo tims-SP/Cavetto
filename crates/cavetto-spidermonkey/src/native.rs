@@ -765,7 +765,14 @@ impl Runtime {
                 match &config.entry {
                     Some(super::node_host::NodeEntry::Child { stdout, .. }) => Some(stdout.clone()),
                     #[cfg(target_os = "linux")]
-                    Some(super::node_host::NodeEntry::ClusterChild { stdout, .. } | super::node_host::NodeEntry::ClusterPrimary { stdout, .. }) => Some(stdout.clone()),
+                    Some(super::node_host::NodeEntry::ClusterChild { stdout, .. }
+                        | super::node_host::NodeEntry::ClusterPrimary { stdout, .. }
+                        | super::node_host::NodeEntry::PipedChild { stdout, .. }) => Some(stdout.clone()),
+                    _ => None,
+                },
+                match &config.entry {
+                    #[cfg(target_os = "linux")]
+                    Some(super::node_host::NodeEntry::PipedChild { stderr, .. }) => Some(stderr.clone()),
                     _ => None,
                 },
                 permissions.clone(),

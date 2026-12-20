@@ -381,6 +381,7 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
 }
 struct Authority {
     stdout: Option<std::sync::Mutex<Arc<std::fs::File>>>,
+    stderr: Option<std::sync::Mutex<Arc<std::fs::File>>>,
     root: Option<Dir>,
     files: FileTable,
     metrics: Arc<Metrics>,
@@ -438,6 +439,16 @@ impl Authority {
                 }
                 _ => Err("EBADF: unsupported stdout operation".into()),
             }
+        } else if op.starts_with("fs.fd.") && args[0].as_u64() == Some(2) {
+            // Only the child gets a write-only pipe. The parent drains it
+            // concurrently and enforces its per-stream output bound.
+            let guard = self.stderr.as_ref().ok_or("EBADF: stderr unavailable")?
+                .lock().map_err(|_| "EIO: stderr lock")?;
+            if op != "fs.fd.write" || !args[1].is_null() {
+                return Err("EBADF: unsupported stderr operation".into());
+            }
+            let mut err = guard.as_ref();
+            empty(json!(err.write(&input).map_err(ioerr)?))
         } else if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {
@@ -864,6 +875,7 @@ impl NodeTasks {
     pub fn new(
         root: Option<&Path>,
         stdout: Option<Arc<std::fs::File>>,
+        stderr: Option<Arc<std::fs::File>>,
         permissions: Arc<DynamicPermissionEngine>,
         ctx: ExecutionContext,
         runtime: Handle,
@@ -881,6 +893,7 @@ impl NodeTasks {
             databases: sqlite::Databases::default(),
             authority: Arc::new(Authority {
                 stdout: stdout.map(std::sync::Mutex::new),
+                stderr: stderr.map(std::sync::Mutex::new),
                 root,
                 files: FileTable::new(
                     permissions.clone(),

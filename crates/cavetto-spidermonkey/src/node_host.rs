@@ -62,6 +62,14 @@ pub enum NodeEntry {
     },
     Parent { argv: Vec<String>, source: String },
     Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
+    /// A dedicated application child whose operator supplied both output
+    /// handles. This role grants no authority to launch another child.
+    #[cfg(target_os = "linux")]
+    PipedChild {
+        argv: Vec<String>,
+        stdout: Arc<std::fs::File>,
+        stderr: Arc<std::fs::File>,
+    },
 }
 
 pub struct NodeConfig {
@@ -299,6 +307,10 @@ impl NodeHost {
             "strip_types" => typescript::strip(a)?,
             "entry_name" => json!(self.entry_name.take()),
             "entry_map" => self.entry_map.take().unwrap_or(Value::Null),
+            #[cfg(target_os = "linux")]
+            "entry_piped" => json!(matches!(&self.config.entry, Some(NodeEntry::PipedChild { .. }))),
+            #[cfg(not(target_os = "linux"))]
+            "entry_piped" => json!(false),
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
@@ -307,7 +319,7 @@ impl NodeHost {
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::ClusterChild { argv, .. } | NodeEntry::ClusterPrimary { argv, .. }) => json!(argv),
                 #[cfg(target_os = "linux")]
-                Some(NodeEntry::Replaced { argv }) => json!(argv),
+                Some(NodeEntry::Replaced { argv } | NodeEntry::PipedChild { argv, .. }) => json!(argv),
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::IsolatedCredentials | NodeEntry::IsolatedSignals) => json!([]),
                 None => json!([]),

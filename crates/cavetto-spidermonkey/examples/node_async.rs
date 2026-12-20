@@ -54,7 +54,14 @@ fn main() -> Result<std::process::ExitCode, String> {
                 Some(NodeEntry::ClusterChild { argv, stdout, worker, channel })
             }
         } else {
-            Some(NodeEntry::Child { argv, stdout })
+            use std::os::unix::fs::FileTypeExt;
+            let fd = std::io::stderr().as_fd().try_clone_to_owned().map_err(|e| e.to_string())?;
+            let stderr = fs::File::from(fd);
+            if stderr.metadata().map_err(|e| e.to_string())?.file_type().is_fifo() {
+                Some(NodeEntry::PipedChild { argv, stdout, stderr: std::sync::Arc::new(stderr) })
+            } else {
+                Some(NodeEntry::Child { argv, stdout })
+            }
         }
     } else if let Ok(json) = env::var("BENCH_EXEC_ARGV") {
         let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
@@ -97,6 +104,9 @@ fn main() -> Result<std::process::ExitCode, String> {
     let cluster_child = matches!(&entry, Some(NodeEntry::ClusterChild { .. } | NodeEntry::ClusterPrimary { .. }));
     #[cfg(not(target_os = "linux"))]
     let cluster_child = false;
+    #[cfg(target_os = "linux")]
+    let child = cluster_child || matches!(&entry, Some(NodeEntry::Child { .. } | NodeEntry::PipedChild { .. }));
+    #[cfg(not(target_os = "linux"))]
     let child = cluster_child || matches!(&entry, Some(NodeEntry::Child { .. }));
     macro_rules! report {
         ($($arg:tt)*) => { if !child { println!($($arg)*); } }
