@@ -131,7 +131,21 @@ export function display(value:unknown, options:InspectOptions):string {
     const text = numeric(value,options);
     return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
   }
-  if(value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  if (value instanceof Date) {
+    try {
+      return Number.isFinite(Date.prototype.getTime.call(value))
+        ? Date.prototype.toISOString.call(value) : "Invalid Date";
+    } catch {
+      // A Date prototype alone does not confer a Date internal slot.
+      return shallow(value,options);
+    }
+  }
+  if (options.compact === false && !options.showHidden && value && typeof value === "object" &&
+      Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length &&
+      Object.keys(value).every(key => {
+        const d = Object.getOwnPropertyDescriptor(value,key);
+        return d && "value" in d && (d.value === null || typeof d.value !== "object");
+      })) return shallow(value,{...options,breakLength:0});
   if(typeof value==="function" && !value.name && !options.showHidden && !Object.keys(value).length) return "[Function (anonymous)]";
   if(value && typeof value==="object" && options.customInspect===false && Object.getOwnPropertySymbols(value).length &&
       Object.getPrototypeOf(value)===Object.prototype) return shallow(value,options);
