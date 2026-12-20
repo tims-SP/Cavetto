@@ -70,7 +70,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     playlist.pin(entry);
   }
   return (
-    <column id="video" gap={15} width="full" minWidth={0} flexShrink={0}>
+    <column id="video" gap={10} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Video player</Heading>
         <label id="video-count" color={theme().muted} fontSize={14}>{"Playlist · " + playlist.count()}</label>
@@ -80,38 +80,38 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       <panel height={1} width="full" background={theme().line} />
       <row id="video-desk" gap={18} minWidth={0} align="start" flexWrap={true}>
         <Show when={current()}>
-          <column width={392} flexGrow={4} flexShrink={1} minWidth={236} gap={14}>
-            <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
-              {"Current · " + current()?.name}
-            </label>
+          <column width={392} flexGrow={4} flexShrink={1} minWidth={236} gap={10}>
+            <row id="video-transport" flexWrap={true} align="center" gap={8}>
+              <Show when={canPlay() && transition()}>
+                <label width={78} color={theme().muted}>{transition()}</label>
+              </Show>
+              <Show when={canPlay() && !transition() && !state().playing}>
+                <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
+              </Show>
+              <Show when={canPlay() && !transition() && state().playing}>
+                <Action id="video-pause" primary onClick={() => request("video_pause")}>Pause</Action>
+              </Show>
+              <Show when={state().position > 0}>
+                <Action id="video-back" disabled={!!transition()}
+                  onClick={() => request("video_seek", { position: Math.max(0, state().position - 10) })}>Back 10s</Action>
+              </Show>
+              <Show when={state().position < 86400}>
+                <Action id="video-forward" disabled={!!transition()}
+                  onClick={() => request("video_seek", { position: Math.min(86400, state().position + 10) })}>Forward 10s</Action>
+              </Show>
+              <Show when={playlist.count() > 1}>
+                <Action id="video-playlist-previous" onClick={() => switchVideo(-1)}>Previous video</Action>
+                <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
+              </Show>
+            </row>
             <Show when={canPlay() && state().surface}>
               <media_surface id="video-output" surfaceId="video-output" width="full"
                 aspectRatio={16 / 9} minHeight={144} maxHeight={360} flexShrink={0} background="#08080A" />
             </Show>
             <column minWidth={0} padding={14} gap={12} background={theme().group} radius={12}>
-              <row id="video-transport" flexWrap={true} align="center" gap={8}>
-                <Show when={canPlay() && transition()}>
-                  <label width={78} color={theme().muted}>{transition()}</label>
-                </Show>
-                <Show when={canPlay() && !transition() && !state().playing}>
-                  <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
-                </Show>
-                <Show when={canPlay() && !transition() && state().playing}>
-                  <Action id="video-pause" primary onClick={() => request("video_pause")}>Pause</Action>
-                </Show>
-                <Show when={state().position > 0}>
-                  <Action id="video-back" disabled={!!transition()}
-                    onClick={() => request("video_seek", { position: Math.max(0, state().position - 10) })}>Back 10s</Action>
-                </Show>
-                <Show when={state().position < 86400}>
-                  <Action id="video-forward" disabled={!!transition()}
-                    onClick={() => request("video_seek", { position: Math.min(86400, state().position + 10) })}>Forward 10s</Action>
-                </Show>
-                <Show when={playlist.count() > 1}>
-                  <Action id="video-playlist-previous" onClick={() => switchVideo(-1)}>Previous video</Action>
-                  <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
-                </Show>
-              </row>
+              <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
+                {"Current · " + current()?.name}
+              </label>
               <column id="video-details" gap={8} minWidth={0}>
                 <label id="video-position" color={theme().ink} fontWeight="medium" fontSize={18}>
                   {state().position.toFixed(1) + "s · " + playbackStatus()}

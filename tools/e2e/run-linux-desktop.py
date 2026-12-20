@@ -112,12 +112,12 @@ def launcher(image, label, session):
                 line = (x, (y + edge) // 2 if count == 3 else y, end, edge)
                 if words(ocr(button_text(image, line), session, 7)) == words(label):
                     return (x + end) // 2, (y + edge) // 2
-            return None
+            row = []
 
 
 def button(image, label, session):
     """Use the visible label on a real button, never an occurrence in the article body."""
-    if label in ("Reader", "Files"):
+    if label in ("Reader", "Files", "Video"):
         return launcher(image, label, session)
     controls = manager_buttons(image, min_width=32, height_range=(24, 40))
     for bounds in controls:
