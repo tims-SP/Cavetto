@@ -532,6 +532,7 @@ dependencies = [
  "base64 0.22.1",
  "cavetto-control",
  "cavetto-core",
+ "cavetto-evidence-store",
  "cavetto-install",
  "clap",
  "http-body-util",

@@ -2,6 +2,7 @@
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
 mod package;
+mod png_output;
 mod registry;
 mod release;
 
@@ -184,8 +185,8 @@ enum Cmd {
         timeout_ms: u64,
     },
     Capture {
-        #[arg(long, default_value = "window")]
-        mode: String, // window | offscreen
+        #[arg(long, default_value = "window", value_parser = ["window", "offscreen", "render", "annotated"])]
+        mode: String,
         #[arg(long)]
         width: Option<u32>,
         #[arg(long)]
@@ -1167,48 +1168,24 @@ fn run(cli: &Cli) -> Result<Value, String> {
             scale,
             out,
         } => {
-            let mut res = if mode == "offscreen" || mode == "render" {
-                rpc(
-                    cli,
-                    "capture.render",
-                    json!({
-                        "width": width,
-                        "height": height,
-                        "scaleFactor": scale,
-                    }),
-                )?
-            } else if mode == "annotated" {
-                rpc(
-                    cli,
-                    "capture.annotated",
-                    json!({
-                        "width": width,
-                        "height": height,
-                        "scaleFactor": scale,
-                    }),
-                )?
-            } else {
-                rpc(cli, "ui.capture_frame", json!({}))?
+            let (method, kind) = match mode.as_str() {
+                "window" => ("ui.capture_frame", "frame_png"),
+                "offscreen" | "render" => ("capture.render", "render_png"),
+                "annotated" => ("capture.annotated", "annotated_png"),
+                _ => return Err(format!("unknown capture mode '{mode}'")),
             };
-            if let Some(p) = out {
-                if let Some(rel_key) = res["data"]["artifact"]["relative_key"].as_str() {
-                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
-                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
-                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
-                            if let Some(parent) = p.parent() {
-                                if !parent.as_os_str().is_empty() {
-                                    let _ = fs::create_dir_all(parent);
-                                }
-                            }
-                            fs::write(p, &bytes).map_err(|e| format!("write PNG '{}': {e}", p.display()))?;
-                            if let Some(obj) = res["data"].as_object_mut() {
-                                obj.insert("savedPath".into(), json!(p.to_string_lossy()));
-                            }
-                        }
-                    }
+            let params = if mode == "window" {
+                if width.is_some() || height.is_some() || scale.is_some() {
+                    return Err("window capture uses actual dimensions; omit --width, --height and --scale".into());
                 }
-                let txt = serde_json::to_string_pretty(&res).unwrap();
-                let _ = fs::write(p.with_extension("json"), txt);
+                json!({})
+            } else {
+                json!({ "width": width, "height": height, "scaleFactor": scale })
+            };
+            let mut res = rpc(cli, method, params)?;
+            if let Some(path) = out {
+                png_output::save(cli, &mut res, path, kind)
+                    .map_err(|e| format!("save capture '{}': {e:#}", path.display()))?;
             }
             Ok(res)
         }
@@ -1223,7 +1200,15 @@ fn run(cli: &Cli) -> Result<Value, String> {
             max_channel_diff,
             max_mismatch_ratio,
         } => {
-            let res = match sub.as_str() {
+            if sub == "update" && out_diff.is_some() {
+                return Err("golden update has no diff output; use compare or diff".into());
+            }
+            if let Some(output) = out_diff {
+                for input in [expected, actual, manifest].into_iter().flatten() {
+                    png_output::protect_input(output, input).map_err(|e| e.to_string())?;
+                }
+            }
+            let mut res = match sub.as_str() {
                 "compare" => rpc(
                     cli,
                     "golden.compare",
@@ -1232,6 +1217,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                         "entryName": entry,
                         "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
                         "allowMismatch": *allow_mismatch,
+                        "persistArtifacts": out_diff.is_some(),
                     }),
                 )?,
                 "diff" => rpc(
@@ -1255,20 +1241,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 )?,
                 other => return Err(format!("unknown golden subcommand '{other}' (expected compare|diff|update)")),
             };
-            if let Some(p) = out_diff {
-                if let Some(rel_key) = res["data"]["diffArtifact"]["relative_key"].as_str() {
-                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
-                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
-                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
-                            if let Some(parent) = p.parent() {
-                                if !parent.as_os_str().is_empty() {
-                                    let _ = fs::create_dir_all(parent);
-                                }
-                            }
-                            fs::write(p, &bytes).map_err(|e| format!("write diff PNG '{}': {e}", p.display()))?;
-                        }
-                    }
-                }
+            if let Some(path) = out_diff {
+                png_output::save(cli, &mut res, path, "golden_diff_png")
+                    .map_err(|e| format!("save diff '{}': {e:#}", path.display()))?;
             }
             Ok(res)
         }

@@ -21,6 +21,7 @@ path = "src/main.rs"
 anyhow = "1"
 cavetto-core = { path = "../cavetto-core" }
 cavetto-control = { path = "../cavetto-control" }
+cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 cavetto-install = { path = "../cavetto-install" }
 base64 = "0.22"
 clap = { version = "4.4", features = ["derive", "env"] }
