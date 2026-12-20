@@ -2557,7 +2557,9 @@
         "tests/ts/run-contract-and-parity.ts",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/tests/test_uikit_parity.mjs#runDemoConformance",
-        "tools/e2e/run-ecosystem.py"
+        "tools/e2e/run-ecosystem.py",
+        "tools/e2e/project_sdk.py",
+        "tools/e2e/run-project-calendar.py"
       ],
       "evidence": [
         "npm run ci (CAVETTO_MUTATION_PROTOCOL_OK, NODE_FRAMEWORK_OK:solid, TS_CONTRACT_AND_PARITY_PASS uikit_components=81)",
@@ -7015,7 +7017,10 @@
         "tools/tests/test_node_api_ledger.py::TestNodeApiLedger::test_reference_inventory_is_pinned_node_24_24_with_72_modules",
         "tools/tests/test_node_api_ledger.py::TestNodeApiLedger::test_policy_covers_every_reference_module_with_valid_status",
         "tools/node-compat/verify-encoding.cjs",
-        "tools/node-compat/fs-arguments-smoke.cjs"
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "tools/verify_mozjs_prebuilt.py",
+        "tools/e2e/project_sdk.py",
+        "tools/e2e/run-ecosystem.py"
       ],
       "evidence": [
         "docs/evidence/CORE_VERIFICATION.zh-CN.md",
@@ -7593,7 +7598,9 @@
         "tools/e2e/run-linux-audio-loss.py",
         "tests/ts/foundation-bundle.ts",
         "tools/e2e/run-linux-pause.py",
-        "crates/cavetto-foundation-host/src/permissions/provider_storage_tests.rs"
+        "crates/cavetto-foundation-host/src/permissions/provider_storage_tests.rs",
+        "tools/e2e/run-linux-installed-video.py",
+        "tools/e2e/video_window.py"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
@@ -17017,7 +17024,7 @@
   "delivery": {
     "objective": "2026-12-19 Cavetto Goal §§0–22。Linux 本地生产可用优先，Web Preview 同期。普通用户可安装、使用并恢复，第三方用公开 SDK、Solid、UI Kit、CLI 和文档从空工程开发、调试、签名、上传、分发、安装、更新和卸载。最终六端独立交付，§20 全部条件有可复核证据才完成。",
     "baseline": "2026-12-19 UTC · tims-SP/Cavetto · work 从 475bfca 快进至 d3570cc095b9d5b8c6c1c8ae689e320605c059a9。Debian 13 x86_64，Rust 1.100.1，Node 24.22.3，GPUI v1.30.2，Xvfb/Mesa llvmpipe。开发包与浏览器实测不代表正式发布。",
-    "resume": "2026-12-19 20:52 UTC 起按用户指示优先后端切换、前端及开放问题。在 refactor/rune-desktop 从 7a5f19c 继续。检查 git、任务、PR/Issue、依赖与验收变化，读取 python3 tools/docs_catalog.py --queue。先做可执行项，依赖继承更高优先级，同级按此表顺序。并行改造的结果须通过共同验收。旧后端记录仅为对照。每轮复测，重大变更或约十项后重审。保护用户修改，限本地受控分发，不公开发布。",
+    "resume": "2026-12-19 20:52 UTC 起按用户指示优先后端切换、前端及开放问题。在 refactor/rune-desktop 从本地最新提交继续，先读 docs/evidence/rune-linux-2026-12-19.md 的 12 月 20 日 0442 交接记录。桌面包基于 d5b0d93b，独立开发套件为 0426。检查 git、任务、PR/Issue、依赖与验收变化，读取 python3 tools/docs_catalog.py --queue。先做可执行项，依赖继承更高优先级，同级按此表顺序。并行改造的结果须通过共同验收。旧后端记录仅为对照。每轮复测，重大变更或约十项后重审。保护用户修改，限本地受控分发，不公开发布。",
     "principle": "每项架构与技术选型均在本队列先审六端。优先评估可嵌入、静态链接的共享实现，包括编入 WebAssembly 的路径。跨端不能照搬时需说明约束和替代方案。每项共用一份契约，逐端列出落地路径、宿主适配、证据和未验证项。Linux 可以先验证，结果只归属 Linux。Web Preview 与 Web 产品分别验收。",
     "decisions": {
       "video": {
@@ -17914,10 +17921,11 @@
           "6149db6、4609e90、46de606、2a0b653 · docs/evidence/rune-linux-2026-12-19.md。Linux X11 首页、阅读、暂存、另存、重启和 320×568 实测。",
           "543db4f · Rune 原生分隔线默认绘制和显式覆盖像素通过，b1cc150 校验 wasm-bindgen 未引用模块。cd52a8d 后 43 项独立 L4 测试通过。",
           "23:15 联编 98ceba76、f934af09、a18fee35、9ae25ded。Scene 37+1，上一轮 Host、L4、工作台、Web 共 130 项，另用 mpv 播放真实 8 秒素材。",
-          "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。"
+          "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。",
+          "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。"
         ],
-        "limits": "开发 ELF 在 Debian 13 的虚拟显示运行，尚需完整六端迁移复查，保留独立分支。",
-        "next": "以本分支新版本验六端、独立安装和长期输入，合并前对照 #172 所有条件。",
+        "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
+        "next": "对照 #172 验收剩余项，补物理 GPU、多 DPI、长期输入及其他平台。",
         "decisions": [
           "release",
           "render",
@@ -17997,10 +18005,12 @@
           "Linux 开发宿主 37bccbb 及配套 TSX，6 包 281 项常规测试及 5 项带依赖用例通过。真实窗口 2 × 63 次 XTEST 后，压力重测第 4 次在字幕切换漏点。docs/evidence/rune-linux-2026-12-19/media-0316/README.md",
           "Web Preview 归档 44d024a8 两次启动确认非静音，9 帧中显示 3 帧、丢弃 6 帧。新布局独立开发构建 a15f371 实测 33 次 Chromium 点击，播放中重载退出前代 9 个 Worker。docs/evidence/rune-web-2026-12-19/video-responsive/report.json",
           "a24f04e · 0342 开发宿主 63 次媒体操作，25 次字幕压力操作和 16 次音频故障操作通过。6 包 289 项常规测试和另跑 5 项媒体测试通过。docs/evidence/rune-linux-2026-12-19/media-0342/README.md",
-          "576c8c7e · 0342 宿主加强验收。字幕和暂停按钮场景修订一致，覆盖单行、三行和空档，10 次单击均生效。参见 media-0342/pause/consistent.json。"
+          "576c8c7e · 0342 宿主加强验收。字幕和暂停按钮场景修订一致，覆盖单行、三行和空档，10 次单击均生效。参见 media-0342/pause/consistent.json。",
+          "d5b0d93b · 960×680 播放后暂停按钮越界。调换共享控件与画面顺序，保持时钟、字幕与输入校验契约。Linux 开发窗口与 Chromium 同一 video.js。",
+          "media-0442 · Web Preview 与安装版同一 video.js、影片和 960×680 内容区。两端实际点按、暂停画面保持和恢复出帧。开发宿主另验字幕、进度恢复和十次单击。"
         ],
-        "limits": "未通过完整安装后交互验收。浏览器开发预览和 ALSA 文件设备不证明实体输出。其余四端只有配置路径，需原生构建和真机验证。",
-        "next": "用包含 a24f04e 的新 Release 重做安装后播放，检查多 DPI 缩放、实机音频、持续播放和高载 Web 归档。",
+        "limits": "安装版只验画面和 ALSA FIFO，时间读数来自开发宿主与预览。未证明物理输出或其他四端运行。",
+        "next": "补安装版精确续播时间和默认窗口字幕可见性、物理音频和多 DPI、长播放及其他宿主。",
         "decisions": [
           "video"
         ]
@@ -18252,7 +18262,8 @@
           "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。",
           "3bb0886、31b7392、9f47a3f · Chromium 的 Worker 与存储流程、调试读权限和失焦处理单独检验，仍缺联编后画面验收。",
           "Chromium 156 CPU 路径 · OPFS、IndexedDB 各 3 次启动，每次 8 个 WASI Worker，每种存储共 40 次画布点击。755d9d0 媒体检查各 50 次点击、6 份原件。",
-          "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。"
+          "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。",
+          "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。"
         ],
         "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
         "next": "核对新 JS、独立应用、浏览器 GPU 和设备恢复。",
@@ -18439,9 +18450,11 @@
         "status": "开发中",
         "requirement": "调试、帧观测、录制回放、平台源及发布校验。",
         "acceptance": "实际 Linux 与 Worker 调试，热替换可定位到源码，发布端无调试后门，其他平台逐一验收。",
-        "evidence": [],
+        "evidence": [
+          "4108b5b9 / e0c43094 · 核对两个 Cargo.lock 的本地适配器、mozjs 和 mozjs_sys。SDK 0426 同源日历实测 Linux 原生与 Chromium Preview 的 Rune、JavaScript-C153.9.0、调试包与源码映射。"
+        ],
         "limits": "部分真机不可用。",
-        "next": "先验证开发宿主事件与生产入口隔离。",
+        "next": "复验移动端、Windows、macOS 调试器和正式包隔离。Web Preview 仅验 Worker 与源码映射，未验 WASI 暂停栈。",
         "decisions": [
           "runtime"
         ]
@@ -18466,10 +18479,11 @@
           "2c626e8 · 10 项安装器测试通过。Debug ELF c7ee29db16d2 独立安装至带空格、中文和 % 的 HOME。经 GIO 启动，X11 实际保存 193 字节文章，重启及卸载后文件 SHA-256 仍为 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。",
           "225814b · 18 个 Linux 测试通过，8d25bddf 在隔离 XDG 与 dpkg 安装场景均实际启动、保存、重启、卸载后原件仍可读。",
           "15492cb · docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json。冻结构建 0115 的 Release 便携安装后实际管理签名应用，标准与紧凑版均通过。",
-          "0344 Release · dc39ba0 加 31b8009 打包改动。67 项安装测试和断网隔离安装通过，便携包与 Debian 包重启可用，卸载保留 193 字节导出。构建复用缓存。docs/evidence/rune-linux-2026-12-19/installation-0344/README.md"
+          "0344 Release · dc39ba0 加 31b8009 打包改动。67 项安装测试和断网隔离安装通过，便携包与 Debian 包重启可用，卸载保留 193 字节导出。构建复用缓存。docs/evidence/rune-linux-2026-12-19/installation-0344/README.md",
+          "d5b0d93b · installation-0442。脱离源码的 Release 便携安装、私有 dpkg、桌面入口、保存、重启、卸载保留文件。相同 ELF 另跑视频与签名应用。"
         ],
-        "limits": "Xvfb + Mesa，Debug 嵌入发行 JS。Debian 仅解包试跑，Rust Release 和系统包升级待验。 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "在主开发版本重新打包，复验同一安装树的文件、视频、签名应用更新与回退。",
+        "limits": "Debian 13 x86_64 隔离根，Xvfb 和嵌套 Sway 软件呈现。系统包原位升级和物理桌面待验。",
+        "next": "验证旧版至新版的系统包升级、回退和断电恢复，复查已有用户的文件、应用和权限。",
         "decisions": [
           "release",
           "render",
@@ -19024,10 +19038,11 @@
         "acceptance": "同项目两端改 UI 和业务、错误恢复、日志观测、保存重启",
         "evidence": [
           "独立 SDK 工程在新 Linux Host 通过编译失败保留、修改重载、保存数据恢复和 TSX 重新定位。",
-          "23:22 · 外部 SDK 87dce68f 同一目录同时运行，错误 TSX 被两端拒绝，源映射共同从 rev-2531eca74939 第 33 行切换到 rev-8aeb11f89c0a 第 37 行。各自保存并恢复不同笔记。"
+          "23:22 · 外部 SDK 87dce68f 同一目录同时运行，错误 TSX 被两端拒绝，源映射共同从 rev-2531eca74939 第 33 行切换到 rev-8aeb11f89c0a 第 37 行。各自保存并恢复不同笔记。",
+          "e0c43094 · sdk-0426 的笔记、偏好控件和日历。离线 npm 初始化、实际输入、热重载、恢复、两宿主关闭。"
         ],
         "limits": "WASI 暂停栈不可用",
-        "next": "复核新 SDK 包与动态组件控制、错误、两端退出。",
+        "next": "补浏览器与原生持续编辑、撤销重做、项目重新打开和长会话内存实测。",
         "decisions": [
           "runtime",
           "debug",
@@ -19050,7 +19065,8 @@
         "acceptance": "正常与受压切换后每次都有对应的新帧或明确失败且可恢复",
         "evidence": [
           "e82df489 signed-5 返回 committed gen-2: hot reload has no paint for the requested generation。",
-          "c1b1156 · 按 Rune 绘制通知核对代次和布局。独立工程双宿主修复 TSX 后热更新和 HUD 重载均通过。"
+          "c1b1156 · 按 Rune 绘制通知核对代次和布局。独立工程双宿主修复 TSX 后热更新和 HUD 重载均通过。",
+          "e0c43094 · sdk-0426/web.json 记录第 1 至 4 代、构建失败、错误源映射和控制租约拒绝。"
         ],
         "limits": "另有编译期间历史 1.2 秒和 5 秒失效回执，尚须重跑原负荷。",
         "next": "在锁定构建上重跑高负荷、多代、错代和失败恢复。",
@@ -19541,10 +19557,11 @@
           "23:26 · 同一工作目录预览、源映射和首版 release 的 TSX 摘要均为 288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2。受控本地服务上传与安装 v1，v2 试写被拒，v3 原文恢复。",
           "b8939da · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json 163 条事件、59 张原始截图，修改后同一源码 288d61ad 贯穿 X11、Chromium 和 v1 发布，v1/v3 分别给 CLI 和独立桌面用户，3 次桌面正常退出。",
           "6acdc9b · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json。初次完整双接收环境有 163 事件、59 帧，五组离线验证通过，人工审查发现 M1-CJK。",
-          "b1973fb · docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json，169 事件和 63 张画面。第 1 与第 3 版审核首帧至 4 秒后均可读。"
+          "b1973fb · docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json，169 事件和 63 张画面。第 1 与第 3 版审核首帧至 4 秒后均可读。",
+          "ecosystem-0442 · 170 个事件，63 张截图。SDK 0426 同目录双宿主、受控签名分发、CLI 失败恢复和图形安装更新重启卸载，与 installation-0442 同一 ELF。"
         ],
-        "limits": "本机测试签名，受控回环，Linux 调试宿主与 Web Preview。发行版管理器另有独立记录。",
-        "next": "使用最新发行安装包复跑，合并核对权限、受控目录与桌面安装。",
+        "limits": "本地测试签名、回环服务。两名接收者独立，失败版本由 CLI 验证。非公网或六端验收。",
+        "next": "复测离线、网络中断、安装权限变化及宿主跨版本升级，继续逐项核对场景 A–F。",
         "decisions": [
           "install",
           "documents",
@@ -19593,10 +19610,11 @@
           "首轮编译期间新增 same-file 依赖，旧依赖图在 cavetto-core 失败。已核实锁文件与直接依赖，按 --no-default-features --features bundled-desktop 重新构建。",
           "1c37df1 · 拒绝 Debug、错误 feature、路径、手动调试断言和 opt-level=0。续期中断后冻结 0115 构建，e4e6084 加 22d0c3a 的套接字与验收脚本变更，npm ci 离线，预检 644 条模块记录。",
           "冻结 0115 · Cargo ELF 7706c4bd，安装 ELF 25878af6，target/linux-desktop-0115 中 tar 4868eb6f、deb 295a6e03。隔离实测 4 次 X11、5 次嵌套 Sway。完整性验证和封装分步执行。该版本未启用监听，但传递依赖仍含调试脚本。",
-          "docs/evidence/rune-linux-2026-12-19/installation-0115/summary.json 及 release-manager/standard/summary.json、release-manager/compact/summary.json 记录安装后升级、回退与数据保留。"
+          "docs/evidence/rune-linux-2026-12-19/installation-0115/summary.json 及 release-manager/standard/summary.json、release-manager/compact/summary.json 记录安装后升级、回退与数据保留。",
+          "d5b0d93b · target/linux-desktop-0442 和 rebuild 的摘要见 installation-0442。复用构建缓存，实际安装并测试。"
         ],
         "limits": "硬件呈现与多发行版需目标环境",
-        "next": "最小引擎 Release 重建。嵌入式播放器接通后再验脱离系统播放器与源码的安装、权限和长期运行。",
+        "next": "重建干净环境与宿主包升级基线，测实体设备首帧、输入、音频、内存与长期负载。",
         "decisions": [
           "video",
           "render",

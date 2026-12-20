@@ -188,7 +188,22 @@ class ReceiptChecks(unittest.TestCase):
 
     def test_cold_review_titles_and_every_developer_and_recipient_capture(self):
         # Preserve the earlier first-frame failure above as a separate run.
-        root = self.root.with_name("ecosystem-verified")
+        for name in ("ecosystem-verified", "ecosystem-0442"):
+            with self.subTest(run=name):
+                self.check_complete(self.root.with_name(name))
+
+    def test_latest_release_uses_the_tested_desktop_and_same_developer_tools(self):
+        def read(path):
+            return json.loads((self.root.parent / path).read_bytes())
+
+        run = read("ecosystem-0442/summary.json")
+        self.assertEqual(run["versions"], read("sdk-0426/calendar.json")["versions"])
+        self.assertEqual(run["desktop_sha256"], read("installation-0442/installed/report.json")["elf_sha256"])
+        self.assertEqual(run["desktop_sha256"], read("media-0442/installed/report.json")["desktop_sha256"])
+        revisions = [row for row in run["events"] if row["event"] == "shared-revision"]
+        self.assertEqual([row["engine"] for row in revisions], ["JavaScript-C153.9.0"] * 2)
+
+    def check_complete(self, root):
         events = json.loads((root / "summary.json").read_bytes())["events"]
         captures = self.check_frames(root, events)
         self.assertEqual(len(captures), 58)

@@ -164,6 +164,19 @@ class NativeMedia(FoundationWindow):
             self.node("video-device", "Leaving this page")
         baseline = self.audio.snapshot()
         active = self.click("video-play", "video-position", "Playing")
+        if name == "resumed":
+            # Sample the clock and cue in one painted scene before additional
+            # audio and file checks can move playback into the next segment.
+            details, revision = self.node("video-details")
+            clock, = [item for item in details["children"] if item["id"] == "video-position"]
+            caption, = [item for item in details["children"] if item["id"] == "video-caption-text"]
+            segment = int(self.seconds(active) // 10)
+            require("Playing" in clock["name"] and int(self.seconds(clock) // 10) == segment,
+                    "Resume sample crossed a segment boundary")
+            require(caption["name"] == cue(segment), "Resumed caption does not match the clock")
+            self.report["resumedCaption"] = dict(revision=revision, position=self.seconds(clock),
+                                                 text=caption["name"])
+            self.frame("resumed", segment=segment)
         self.absent("video-device")
         self.absent("video-audio-unavailable")
         require(self.source_open(), "No video source held by the native host")
@@ -312,8 +325,6 @@ class NativeMedia(FoundationWindow):
         resumed = self.seconds(active)
         require(position - .2 <= resumed <= position + 4, "Playback did not resume from the saved position")
         self.report["resumed"] = resumed
-        self.frame("resumed", segment=int(resumed // 10))
-        self.node("video-caption-text", cue(int(resumed // 10)))
         stopped = self.seconds(self.click("video-pause", "video-position", "Paused"))
         self.paused_picture("restored-pause", stopped)
         self.play("unpaused", from_pause=True)

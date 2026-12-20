@@ -44,19 +44,29 @@ def rapid_track():
 def pause_sample(view, lines):
     # Wait before clicking, never retry input. Never attribute a cue from
     # another revision to the button we are about to click.
-    query = view.cli("query", "--id", "video-caption-text")
+    # Query the subtree once. Two independent CLI round trips can straddle
+    # every clock tick on a busy host, even while the button stays still.
+    query = view.cli("query", "--id", "video-desk")
     if not query["boundsConsistent"]:
         return None
-    matches = query["matches"]
-    require(len(matches) <= 1, "Ambiguous subtitle text")
+    nodes = list(query["matches"])
+    buttons, matches = [], []
+    while nodes:
+        node = nodes.pop()
+        if node["id"] == "video-pause":
+            buttons.append(node)
+        elif node["id"] == "video-caption-text":
+            matches.append(node)
+        nodes.extend(node["children"])
+    require(len(matches) <= 1 and len(buttons) <= 1, "Ambiguous video controls")
+    if not buttons:
+        return None
     cue = matches[0]["name"] if matches else None
     if matches:
         require(cue and cue.startswith("第") and "条 字幕" in cue, "Unexpected subtitle")
     if lines is not None and (len(cue.splitlines()) if cue else 0) != lines:
         return None
-    button, revision = view.node("video-pause")
-    if revision == query["sceneRevision"]:
-        return button, revision, cue
+    return buttons[0], query["sceneRevision"], cue
 
 
 def exercise(view):

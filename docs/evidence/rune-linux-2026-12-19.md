@@ -8,6 +8,18 @@
 - 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
 - [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
 
+### 12 月 20 日 0442 交接记录
+
+接续 `refactor/rune-desktop` 最新提交。桌面 Release 来自 `d5b0d93b`，复用 Cargo 缓存并核对 866 个输入文件，开发套件 0426 来自 `a77ed895`，`e0c43094` 加强两端引擎及热更新检查。本轮未声称从空缓存构建。当前工作区的 `target/linux-desktop-0442`、其 `rebuild` 子目录和 `target/sdk-0426` 各有 `SHA256SUMS`。压缩包在本机，Git 保存源码、[重建材料摘要](rune-linux-2026-12-19/installation-0442/sources.sha256)、[安装包摘要](rune-linux-2026-12-19/installation-0442/isolation.json)和测试证据。
+
+- [安装与卸载](rune-linux-2026-12-19/installation-0442/installed/report.json)在断网隔离环境使用便携安装和私有 dpkg 根，桌面入口、阅读、暂存、另存、重启和卸载后核对 193 字节原件。X11 四次窗口退出码均为零。另有[嵌套 Sway](rune-linux-2026-12-19/installation-0442/installed/wayland/summary.json)的软件合成运行记录。
+- 旧安装版[播放画面](rune-linux-2026-12-19/media-0442/before/blue.png)底部截断且暂停控件不可见。将共享应用的控制行移至画面上方，同步宿主输入校验。新[安装版](rune-linux-2026-12-19/media-0442/installed/report.json)和[浏览器预览](rune-linux-2026-12-19/media-0442/web-window/report.json)同用摘要 `2f28c1a8…` 的 video.js 与同一影片。在 960×680 内容区，四次共用操作坐标相差不超过 1 像素，完整画面均为 640×360。[复验命令](../product/features/FTR-ECO-002-foundation-workspace.md)核对 ELF 内嵌字节和 15 张截图。预览暂停 2.203 秒读数保持 2.3 秒，重放首读 2.3 秒，随后 3.3 秒。安装版暂停画面不变、ALSA FIFO 无非零采样，恢复后有画面变化和非零采样。该窗口未测精确续播时间。
+- [Linux 开发窗口](rune-linux-2026-12-19/media-0442/linux/report.json)的 63 次点击包含进度恢复 26.3 → 27.1 秒及第三段字幕。[暂停压力测试](rune-linux-2026-12-19/media-0442/pause/report.json)在同一次场景读取中取字幕和按钮，十次单击成功，派发可在后续修订发生。[Chromium 静态解码](rune-linux-2026-12-19/media-0442/web/report.json)另有 62 次点击。两项原采样失败源于多次独立读取跨过播放修订，已改为同次读取，保留单击限制。
+- [独立笔记项目](rune-linux-2026-12-19/ecosystem-0442/summary.json)保存 170 个事件、63 张截图。与 0426 日历核对 38 项工具摘要，与视频和隔离安装核对同一 ELF。Linux 窗口和 Chromium 监视同目录，Rune 与 JavaScript-C153.9.0，拒绝错误 TSX 并共同切换到修订 `rev-741750a58515`。测试密钥和回环服务完成签名、上传、下载。CLI 验证第 2 版试运行失败恢复，第 3 版更新和卸载。独立桌面用户通过文件选择器安装第 1 版、更新至第 3 版、重启读回并卸载。两条路径单独记录。
+- 独立复核发现早期配对漏检操作截图和持续暂停。已补校验并拒绝 9 个篡改或错误观测样本。首次工具套件 480 项中有三项因 SDK 指南漏引引擎实现而失败，补引后目录检查和五项针对性测试通过。完整复跑结果见交接 PR。
+
+下次从 `python3 tools/docs_catalog.py --queue` 继续。优先对照 #172 复核 Rune 迁移、安装版多语言名称、授权恢复后当前页面刷新、默认窗口字幕可见性和续播时间。当前主机未验证物理 GPU、音频设备、高 DPI、多发行版升级与长时间稳定性。其他四个原生平台和正式 Web 各自待验。Web Preview 仅作开发验证。
+
 ### 12 月 20 日开发套件 0426
 
 从 `a77ed895` 重新构建三个 Linux 开发二进制、Rune Web 绑定、WASI SpiderMonkey 与静态视频模块，按[套件说明](../specs/devtools-and-ci-runbook.md#linux-开发套件和-web-preview)打包，解包后核对 40 项校验和。[SDK 与压缩包摘要](rune-linux-2026-12-19/sdk-0426/artifacts.sha256)对应以下运行。验收使用 Node 24.24.0、离线 npm 缓存、独立项目目录和 Rune CPU。仅代表 Linux X11 与 Chromium Preview。

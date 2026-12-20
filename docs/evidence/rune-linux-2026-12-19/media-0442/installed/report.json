@@ -1,0 +1,104 @@
+{
+  "desktop_sha256": "99e05b88bd0c0b64d684966431409087509cf7e61a5a53a880b0b66ff3d4dc33",
+  "status": "passed",
+  "clip_sha256": "96626a97439401c6f40ef84a624cdcfe444cb7b821813b3820d1bd236c99a1f6",
+  "display": "Xvfb + xfwm4",
+  "input": "XTEST",
+  "audio_target": "ALSA null + FIFO",
+  "frames": [
+    {
+      "image": "home.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "click": "Video",
+      "point": [
+        519,
+        254
+      ]
+    },
+    {
+      "image": "candidate.png",
+      "sha256": "5b4c62323fa11e6034f3713533061a91e5edaf836b53ef77f6d53e4a9ca62fde",
+      "click": "Add video",
+      "point": [
+        895,
+        178
+      ]
+    },
+    {
+      "image": "ready.png",
+      "sha256": "eaac8821eda91f133488b6cac0cb5170f5a1791c55cc17c925737a7ff5ff1638",
+      "click": "Play",
+      "point": [
+        45,
+        243
+      ]
+    },
+    {
+      "image": "red.png",
+      "sha256": "0881de4bb45b54ddbe514c55b1a08302ccc36f3bb9030b01d42331b5074eb3aa",
+      "bounds": [
+        44,
+        271,
+        684,
+        631
+      ]
+    },
+    {
+      "image": "blue.png",
+      "sha256": "8061f803a865b5699ff2527366d866c46365a7f6c6eb68e821b0bf76aee00d5d",
+      "bounds": [
+        44,
+        271,
+        684,
+        631
+      ]
+    },
+    {
+      "image": "playing.png",
+      "sha256": "8061f803a865b5699ff2527366d866c46365a7f6c6eb68e821b0bf76aee00d5d",
+      "click": "Pause",
+      "point": [
+        51,
+        243
+      ]
+    },
+    {
+      "image": "paused.png",
+      "sha256": "3b01fb0a11b39e75f1f82aec30a54ff3cc6e08939ca04c73ab485cef78b1161c",
+      "bounds": [
+        44,
+        271,
+        684,
+        631
+      ]
+    },
+    {
+      "image": "resume.png",
+      "sha256": "3b01fb0a11b39e75f1f82aec30a54ff3cc6e08939ca04c73ab485cef78b1161c",
+      "click": "Play",
+      "point": [
+        45,
+        243
+      ]
+    },
+    {
+      "image": "resumed.png",
+      "sha256": "8061f803a865b5699ff2527366d866c46365a7f6c6eb68e821b0bf76aee00d5d",
+      "bounds": [
+        44,
+        271,
+        684,
+        631
+      ]
+    }
+  ],
+  "pause_seconds": 2.027940189000219,
+  "paused_samples": 0,
+  "exit_status": 0,
+  "audio": {
+    "samples": 397157760,
+    "nonzero_samples": 723388,
+    "invalid_samples": 0,
+    "peak": 0.092247873544693
+  }
+}

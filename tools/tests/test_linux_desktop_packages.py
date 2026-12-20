@@ -20,6 +20,7 @@ if sys.platform == "linux":
     with patch.object(sys, "path", [str(tools), str(tools / "e2e"), *sys.path]):
         import linux_desktop as desktop
         import linux_packages as packages
+        import video_window
         from package_core import verified_bundle
         installed = importlib.import_module("run-linux-desktop")
 
@@ -36,6 +37,43 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(data)
         return path
+
+    def test_video_probe_rejects_clipping_icons_empty_interiors_and_wrong_window_size(self):
+        image = Image.new("RGB", (960, 680))
+        image.paste("blue", (44, 271, 684, 631))
+        self.assertEqual(video_window.surface(image, "blue"), (44, 271, 684, 631))
+        self.assertIsNone(video_window.surface(image, "red"))
+        image.paste("black", (44, 623, 684, 631))
+        self.assertIsNone(video_window.surface(image, "blue"))
+        image.paste("red", (6, 6, 24, 24))
+        self.assertIsNone(video_window.surface(image, "red"))
+        image = Image.new("RGB", image.size)
+        ImageDraw.Draw(image).rectangle((44, 271, 683, 630), outline="blue")
+        self.assertIsNone(video_window.surface(image, "blue"))
+        with self.assertRaisesRegex(AssertionError, "application size"):
+            video_window.surface(image.resize((1152, 1040)), "blue")
+
+    def test_default_window_capture_pair_rejects_changed_frames_and_restart(self):
+        archive = tools.parent / "docs/evidence/rune-linux-2026-12-19/media-0442"
+        web = shutil.copytree(archive / "web-window", self.root / "web")
+        linux = shutil.copytree(archive / "installed", self.root / "linux")
+        bundle = "2f28c1a8a5db5ea85c2313aba5bcebf313dc1d21948c2405893176a1f0a0b2c5"
+        report = json.loads((linux / "report.json").read_bytes())
+        self.assertEqual(video_window.compare(web, linux, bundle), report["desktop_sha256"])
+        for folder, name in ((web, "ready"), (linux, "ready"), (linux, "playing")):
+            path = folder / (name + ".png")
+            original = path.read_bytes()
+            path.write_bytes(original + b"changed")
+            with self.subTest(frame=path), self.assertRaisesRegex(AssertionError, "changed " + path.name):
+                video_window.compare(web, linux, bundle)
+            path.write_bytes(original)
+        path = web / "report.json"
+        source = json.loads(path.read_bytes())
+        for field, value in (("held", 3), ("held_seconds", 0), ("first", 0),
+                             ("first_elapsed", 4), ("advanced", 2), ("toolbar", {})):
+            path.write_text(json.dumps({**source, field: value}))
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                video_window.compare(web, linux, bundle)
 
     def test_devkit_binaries_require_native_executable_files(self):
         if platform.machine() not in desktop.ARCHITECTURES:

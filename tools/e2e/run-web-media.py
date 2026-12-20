@@ -11,11 +11,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from PIL import Image, ImageChops, ImageStat
 
 from media_scenario import check_preview, exercise_libraries, start_playlist, trim_playlist, verify_libraries
-from video_window import make_clip, surface
+from video_window import check_clock, check_still, make_clip, surface
 from web_canvas import Canvas, canvas_parser, foundation, run_canvas
 
 SEED = r"""
@@ -538,11 +539,28 @@ def desktop_window(options, browser, clip, *, host, cli, boots, **_):
         view.snapshot("paused", rect)
         with Image.open(options.out / "paused.png") as image:
             color = next(c for c in ("red", "blue") if surface(image, c) == red)
-        view.click("video-play", "video-pause")
+        started = time.monotonic()
+        view.page.wait_for_timeout(2100)  # Longer than one color interval.
+        held = float(view.node("video-position", "Paused")[0]["name"].split("s")[0])
+        held_seconds = time.monotonic() - started
+        view.snapshot("resume", rect)
+        check_still(options.out, red)
+        started = time.monotonic()
+        first = float(view.click("video-play", "video-position", "Playing")["name"].split("s")[0])
+        first_elapsed = time.monotonic() - started
+        view.node("video-pause")
         assert observe("resumed", "blue" if color == "red" else "red") == red
-        foundation.until(lambda: float(view.node("video-position", "Playing")[0]["name"].split("s")[0]) > paused, 15)
+
+        def progressed():
+            position = float(view.node("video-position", "Playing")[0]["name"].split("s")[0])
+            return position if position > max(first, paused) else None
+
+        clock = dict(paused=paused, held=held, held_seconds=held_seconds, first=first,
+                     first_elapsed=first_elapsed, advanced=foundation.until(progressed, 15))
+        check_clock(**clock)
+        view.report.update(clock)
         assert any(w.url.endswith("/cavetto-video-worker.js") for w in view.page.workers)
-        view.report.update(bounds=red, paused=paused)
+        view.report.update(bounds=red)
     view.finish("WEB_DESKTOP_VIDEO_PASS")
 
 

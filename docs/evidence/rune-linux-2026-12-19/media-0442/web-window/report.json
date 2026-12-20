@@ -1,0 +1,184 @@
+{
+  "profile": "release",
+  "browser": "156.0.8078.79",
+  "boots": [
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 36.42500000447035,
+        "hostAndAppsMs": 3675.140000000596,
+        "modulesMs": 1816.054999999702,
+        "storageCheckMs": 142.01499999314547,
+        "waitForPaintMs": 632.1599999964237,
+        "workerBootMs": 3617.045000001788
+      },
+      "toHostFrameMs": 7246
+    }
+  ],
+  "clicks": [
+    {
+      "id": "nav-files",
+      "point": [
+        519.109375,
+        199.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "files-import"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 2,
+      "committed": 4,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        356.90625,
+        115.75
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        895.4296875,
+        218.0
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        44.9296875,
+        282.75
+      ],
+      "before": 6,
+      "committed": 8,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        51.3203125,
+        282.75
+      ],
+      "before": 10,
+      "committed": 11,
+      "observed": "video-play"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        44.9296875,
+        282.75
+      ],
+      "before": 11,
+      "committed": 13,
+      "observed": "video-position"
+    }
+  ],
+  "captures": {
+    "ready": "78365cb19076d6c73cf44aeef930f38d3fa6b4ecadeeb17d540a08330fa53455",
+    "red": "7564c3a850e0e80b4338c10a77b346cdcd0f7238d4253b53163e68bccd7e313b",
+    "blue": "61e523e04a7279cd1ccd6a0f1da9ae1d62ee3ddb97631f0203cbb77a2afb4383",
+    "paused": "53a6a338d63d7a8a9dde5563bc17a2eba3295f110ba94e3be17a374307ad8b72",
+    "resume": "53a6a338d63d7a8a9dde5563bc17a2eba3295f110ba94e3be17a374307ad8b72",
+    "resumed": "f0b3729f39247c288a767f2302746f9fe1da51f1b9d86737eade6a7c514a02fc"
+  },
+  "inputs": {
+    "cavetto-web-bridge": "a95f2389722aae8760872e6684b1a6d612bb1e0e9dc1cfe62054dbc1057fb627",
+    "cavetto-dev": "92cccced9253ceda3ed4437e2338fa073eaff155e9a9077a54ceaec7fb350f0e",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "cavetto_video.LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    "cavetto_video.RELINK.txt": "5264bb7963966b4544b0abf6c5cb3cb5ec66708717302933bf29a046abdb6c20",
+    "cavetto_video.wasm": "f69f6b055a8481c3fbbeb663ad3a30b7f5706f6a2e56704ae6636de1c3bfdc70",
+    "cavetto-foundation.js": "cc1a699500b4c8d4e8b721150912552628402dd19e324be61137de0587d68c9c",
+    "cavetto-local-file.js": "f25184be4d0a859a4febd7deeafb7f5ef7e6e49bbfdff8f1819ace2ad38c8774",
+    "cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+    "cavetto-spidermonkey.js": "0efd587a59f3aaf5b5b9c9f90db249778bf0e7a9ee08c8987c3f8812e1aca1f4",
+    "cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+    "cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+    "cavetto-video.js": "6bdecb7dbdee87f4620859b27902e5217fb5fbd27445f7435ab4511017a02cf0",
+    "cavetto-wasi.js": "85ef91a857897a272c9540096be586a47444a5995994b56349f6b3b27a39d2f4",
+    "cavetto-web-runtime.html": "37b4a64e2221b228ab290d6590e702f0b38aea91e70772f80f98e471e8c18738",
+    "cavetto-web-runtime.js": "f6362ec52666c9f69865004f6f9e6d2d48e79e7bf1e59c9820324a83cb232474",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "cavetto_spidermonkey.wasm": "093ea916fee44369d3794f04c3467fe9afe47cbd7e3e11f88dfb8fc7ea05879e",
+    "cavetto_rune_web_host.js": "2b53ff48c10afce5f439f03af68468ad88040ab606859f1ca4f833c1c22493f0",
+    "cavetto_rune_web_host_bg.wasm": "a1c4bb8e30b74ff153dceb45027acc9c5926945e2f6b3d2ba5c67eb9e4f22690",
+    "shell.js": "d92920556f01fb2ebaefc84dedf49da20f6e015bb75024a26fe8508473c85ab1",
+    "feed-reader.js": "3c4ce6b438aa238ad10b255414da6ec87f4177fe5536d68bc5e6a0b7fe89f275",
+    "staging-board.js": "3b41c558f55d9b6faeca58449da57c7deca5b5ace1245d7d8a0f64385c5e1c30",
+    "file-manager.js": "1a9429b325dec1e6af3923d1a8564e0b99d8bd33935211dd821ad108e241f6b1",
+    "home.js": "e43c3e3f32db56da92e08421f2631be82f89b6f1d1a9d8c77bdf946394ece60c",
+    "images.js": "e9bceee00eebbdc0184e8f123dee7818f2aa18c2933267a7c9aa981d3b47fe93",
+    "books.js": "2ec23232b15062eb095013377cdbe953d27fbc5c109dff6c6c1666fb338a9390",
+    "video.js": "2f28c1a8a5db5ea85c2313aba5bcebf313dc1d21948c2405893176a1f0a0b2c5",
+    "shell-deck.js": "76f9a27303422969aafc2453ac624148d8b55a0a0a6eb7254e2ba54653fe0b1d"
+  },
+  "clip_sha256": "96626a97439401c6f40ef84a624cdcfe444cb7b821813b3820d1bd236c99a1f6",
+  "canvas": {
+    "x": 0,
+    "y": 0,
+    "width": 960,
+    "height": 720
+  },
+  "toolbar": {
+    "x": 0,
+    "y": 0,
+    "width": 960,
+    "height": 40
+  },
+  "content": {
+    "x": 0,
+    "y": 40,
+    "width": 960,
+    "height": 680
+  },
+  "paused": 2.3,
+  "held": 2.3,
+  "held_seconds": 2.202735005004797,
+  "first": 2.3,
+  "first_elapsed": 0.31977968999854056,
+  "advanced": 3.3,
+  "bounds": [
+    44,
+    271,
+    684,
+    631
+  ]
+}
