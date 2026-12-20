@@ -32,6 +32,20 @@ Follow the [publisher and registry instructions](../../../crates/cavetto-dev-cli
 4. Retain data across removal and reinstall. Remove application data explicitly and verify an empty state after reinstall. Verify the other application's data and any Home files are unchanged.
 5. Repeat the user operations from the graphical entry. Check cancellation, stale confirmation, damaged downloads, wrong keys, authentication failures and interrupted writes. A CLI-only path cannot establish graphical usability.
 
+### Discover and update in the Linux manager
+
+The [local registry instructions](../../../crates/cavetto-dev-cli/README.md#在-linux-窗口里发现应用和更新) show how an operator issues temporary read access. The manager uses the same [bounded registry client](../../../crates/cavetto-registry-client/src/transport.rs::Client) as the CLI. A host file chooser opens a private invitation for one server process. Selection does not connect. The recipient checks the numeric loopback destination and explicitly requests the catalog. No invitation goes to application JS. Unverified catalog entries can only start a separate review. The manager checks the exact requested version with an independent public key, compares the downloaded metadata against the selected listing and uses the [existing confirmation flow](../../../crates/cavetto-dev-host/src/bin/cavetto/manager/model.rs::Draft::commit).
+
+Use the [registry window test](../../../tools/e2e/run-linux-registry.py) with the [manager prerequisites](../../../tools/e2e/run-linux-manager.py). It creates a disposable publisher, operator, GUI profile and two releases. A local file chooser supplies only the invitation and independent keys. The CLI publishes the releases and checks resulting selection metadata. Only the GUI discovers and downloads the packages, authorizes installation and selects the update.
+
+```sh
+python3 tools/e2e/run-linux-registry.py \
+  --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" \
+  --desktop "$(command -v cavetto)" --out "$PWD/target/registry-window"
+```
+
+Require an empty profile after cancellation and wrong-key rejection. During the update, stop the service after choosing the version and key, verify the error and reopen the installed app offline. With a fresh invitation, update and read the saved note, edit it, roll back and check the new text again. Finish by uninstalling and confirming deletion of private application data. No test credential, private key, system picker contents or raw command line belongs in the report.
+
 ### One project from development to installation
 
 Run the [combined acceptance test](../../../tools/e2e/run-ecosystem.py) from the repository root. Use the unpacked development kit with its Web assets, a packed SDK and the **installed** desktop executable. Follow the [desktop test prerequisites](../../../tools/e2e/run-linux-manager.py) and install Python Playwright, Chromium, Tesseract with English data, Pillow, Node and npm. Pass `--portal-prefix` for a nonstandard installation of the GTK portal. Use `--offline` only with a populated npm cache. The evidence directory must be new.

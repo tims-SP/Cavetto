@@ -93,6 +93,24 @@ wait "$server_pid"
 
 在装有 Cavetto 桌面程序的 Linux 上运行 `cavetto --app "$id" --data-dir "$profile"`。输入笔记，点击 Save，待提示已保存后正常关窗。用同一命令重新打开，应显示上次内容。关窗后运行 `"$cli" package status --id "$id" --data-dir "$profile"`，首帧确认成功时 `needs_confirmation` 为 `false`。使用默认目录时，安装和启动两边都省略 `--data-dir`。
 
+### 在 Linux 窗口里发现应用和更新
+
+为同一台电脑上的受控测试提供临时只读入口。先按上面的步骤发布第 1 版并正常停止服务，保留原来的服务目录、公钥与操作令牌。服务管理员在有权限的终端执行以下命令。
+
+~~~sh
+access="$lab/reader/desktop.access"
+"$cli" registry serve --listen 127.0.0.1:0 --root "$lab/operator/releases" \
+  --trust "$id=$lab/operator/trusted.pub" --publish-token-file "$writer" \
+  --read-token-file "$reader" --ready-file "$lab/ready.json" \
+  --desktop-access "$access"
+~~~
+
+`--desktop-access` 可选。请指定服务数据目录之外、尚不存在的路径。文件包含本次进程的回环地址和独立的临时只读凭据。持有者在本次服务结束前可以列举和下载所有已发布版本，不能上传。请只交给获准使用该服务的同机账户，使用受控方式保存为接收者拥有的普通私有文件，Unix 权限为 `0600`，不得链接。不要把访问文件放进 SDK 项目、公开目录、日志、截图或版本控制。公开的 `ready.json` 只用于就绪通知。
+
+普通用户按 [Linux 指南](../../platforms/linux/README.txt) 进入 **Apps → Manage packages → Browse registry**。选择访问文件后先和管理员核对窗口显示的数字回环地址，按 **Connect** 才读取目录。选择版本，另行取得并选择发布者公钥。**Download and verify** 在本机核查签名、应用 ID、版本、摘要、名称、发布者和能力声明。下载成功后仍需独立核对完整公钥指纹，再确认安装或更新。已安装应用的更新和回退遵循相同的发布者、版本与权限限制。更新前请关闭该应用。
+
+按 Ctrl+C 停止服务，进程退出后访问凭据失效。正常关闭会清理仍匹配的临时文件。服务重启后需重新取得访问文件。若遇中断或地址变更，返回应用列表，重新选择文件、核对地址和版本。桌面不会保存该凭据，也不会自动连接或更新。
+
 ### 恢复损坏的已安装包
 
 如果已经正常启动过的应用提示安装包损坏或丢失，请关闭这个应用，取回当前选中版本的原始签名包，并独立核对发布者公钥。以下命令适用于仍选中上文第 1 版的读者配置。

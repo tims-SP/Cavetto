@@ -82,6 +82,28 @@ First steps
   --check verifies the embedded resources without creating your profile.
   --check --app APP_ID instead verifies that user's installed application.
 
+Find an app in a registry running on this computer
+  Ask the operator for a private desktop access file and confirm the
+  address with them. Keep the file private. Anyone holding it can read
+  the catalog and packages until that registry process stops.
+
+  1. Open Apps, Manage packages, Browse registry. Choose the access file.
+     Check the displayed address with the operator before clicking Connect.
+  2. Choose a version from the unverified list. Obtain the publisher's
+     public key through a separate trusted channel. Choose that key,
+     then Download and verify. Never select a private signing key.
+  3. Check the app ID, version, permissions and full publisher fingerprint.
+     If they match what you expect, choose Trust and install or Trust and
+     update. Use Cancel to leave the current installation unchanged.
+  4. Open the application to confirm the new version. To return to the
+     previous version, close the app, choose Manage and then Restore
+     previous version. This keeps the app's current private data.
+
+  No registry runs by default. You can still install signed files with
+  Install or update and open installed apps offline. If the service stops,
+  ask for a new access file before trying to download again. Browse registry
+  requires a working system file chooser.
+
 Your profile lives in $XDG_DATA_HOME/cavetto, normally ~/.local/share/cavetto.
 Reader exports are under apps/foundation/Documents or apps/foundation/Archive
 inside this profile.

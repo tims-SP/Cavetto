@@ -52,7 +52,8 @@ class Distribution:
     def cli(self, actor, *arguments, reject=False):
         result = subprocess.run([self.project.cli, *arguments], cwd=actor, env=self.env,
                                 capture_output=True, text=True, timeout=60)
-        require("cvreg1_" not in result.stderr + result.stdout, "credential exposed in CLI output")
+        require(not any(prefix in result.stderr + result.stdout for prefix in ("cvreg1_", "cvdesk1_")),
+                "credential exposed in CLI output")
         if reject:
             require(result.returncode != 0 and not result.stdout, "expected CLI rejection")
             return None
@@ -73,19 +74,29 @@ class Distribution:
         self.project.record("provisioned", publisher=identity["publisher"])
 
     @contextmanager
-    def serving(self):
+    def serving(self, *, access=None):
         ready = self.server / "ready.json"
         command = [self.project.cli, "registry", "serve", "--listen", "127.0.0.1:0",
                    "--root", "store", "--ready-file", ready, "--trust", f"{APP}=trusted.pub",
                    "--publish-token-file", self.publisher / "registry.token",
                    "--read-token-file", self.reader / "registry.token"]
+        if access is not None:
+            require(not os.path.lexists(access), "Expected a fresh registry invitation")
+            command.extend(["--desktop-access", access])
         server = subprocess.Popen(command, cwd=self.server, env=self.env, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True)
         try:
             until(lambda: ready.exists() or server.poll() is not None, "registry startup", timeout=20)
             require(server.poll() is None, "registry failed to start")
-            self.url = json.loads(ready.read_text())["url"]
+            description = json.loads(ready.read_text())
+            require(set(description) == {"url", "session"}, "Unexpected registry descriptor")
+            self.url = description["url"]
             require(self.url.startswith("http://127.0.0.1:"), "registry is not loopback")
+            if access is not None:
+                info = access.lstat()
+                require(not access.is_symlink() and access.is_file() and info.st_nlink == 1
+                        and info.st_uid == os.geteuid() and not info.st_mode & 0o077
+                        and 0 < info.st_size <= 512, "Unsafe registry invitation")
             yield
         finally:
             if server.poll() is None:
@@ -97,7 +108,10 @@ class Distribution:
                 server.wait()
                 raise
             require(server.returncode == 0 and not ready.exists(), "registry did not close cleanly")
-            require("cvreg1_" not in output + errors, "credential exposed by service")
+            require(not any(prefix in output + errors for prefix in ("cvreg1_", "cvdesk1_")),
+                    "credential exposed by service")
+            if access is not None:
+                require(not os.path.lexists(access), "Registry left a live invitation after shutdown")
 
     def remote(self, actor, operation, *args, reject=False):
         return self.cli(actor, "registry", operation, "--url", self.url,
