@@ -114,6 +114,7 @@ npm run test:node:engine
 - **HTTP/2 双工流验证**。关闭监听和外部连接权限，在 Node.js 24 和 SpiderMonkey 上比较协议前言、两个 POST 请求的流编号、20,000 和 40,000 字节正文、响应和双方关闭。另测 `test-http2-sensitive-headers.js` 未通过，原始首部数组及 sentHeaders、敏感字段标记仍有差异，未计入扩展组。
 - **诊断报告**。Linux 的 process.report 支持配置、快照和应用私有目录写入。报告通过既有 Rust 资源接口读取 CPU 和内存，列出应用侧的套接字、监听器与定时器。excludeEnv 隐藏应用环境，excludeNetwork 移除网络接口列表。宿主进程环境、V8 堆、原生堆栈和共享库清单不在报告内。信号触发仅限应用事件，未捕获异常仅覆盖宿主事件回调与 nextTick。reportOnFatalError 仅保存配置。上游配置用例的启动参数由测试入口映射到相应公开属性，未验证 Node CLI。
 - **客户端上传**。无显式 Content-Length 的非空请求体使用分块传输。套接字保留写入视图并按最多 1 MiB 一片的方式交给 Rust。首个响应提前结束时，仍有积压写入的连接不会被复用。固定长度的客户端请求仍有限额，服务端的接收限额不变。
+- **进程身份**。Linux 仅允许独占一个进程的宿主显式选择 `NodeEntry::IsolatedCredentials`。此时 `setuid`、`seteuid`、`setgid`、`setegid`、`setgroups` 和 `initgroups` 经 Rust nix 改变整个进程的身份，包括 I/O 线程。不能与其他应用共享进程，也不继承子进程启动授权。普通宿主对有效的修改请求返回 `EACCES`，Worker 不提供这些修改入口。测试程序只在外层设置 `BENCH_CREDENTIALS=1` 时选择独占模式，使用独立进程对照本机身份、名称查询、非法参数和权限错误。Node 24.24.0 在 Linux 对 `initgroups(-0, 0)` 触发内部断言，宿主把负零按零处理，不复现进程崩溃。
 - **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。暂不支持共享文件偏移、任意脚本路径、IPC 通道或 `cluster.fork`。
 - **工作线程启动应用子进程**。Linux 上的预打包 Worker 允许通过 spawnSync 和 execFileSync 启动宿主指定的应用入口，参数必须与授权一致。主线程和工作线程共用四个进程名额。每轮仅单独计算已启动子进程的原生等待时间，累计最多五秒，JavaScript 执行预算不变。工作线程仍不能启动外部程序或异步子进程。专用宿主需在启动应用前读取并移除临时目录下可选的 environment.json，将字符串键值对填入 NodeConfig.env。操作系统环境保持清空。
 

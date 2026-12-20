@@ -166,9 +166,10 @@ jobs:
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
           node tools/node-compat/assert-location-test.mts
-          for probe in custom-event event-registration tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace events-once get-listeners tracing-channel listener-count event-limits readline-lines assert-ok strip-types run-main main-script main-build domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
+          for probe in process-credentials custom-event event-registration tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace events-once get-listeners tracing-channel listener-count event-limits readline-lines assert-ok strip-types run-main main-script main-build domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
+          node tools/node-compat/official-extra.mts node-official "$exe" process-euid-egid process-uid-gid process-initgroups process-setgroups > results/node-compat/process-credentials.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" domain-set-uncaught-exception-capture-after-load > results/node-compat/domain-capture.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" runner-assert > results/node-compat/runner-assert.jsonl

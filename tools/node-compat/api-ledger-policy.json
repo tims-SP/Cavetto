@@ -1377,7 +1377,8 @@
         "独立脚本通过 node_async 的空闲通知结束，常驻应用空闲时不退出。未验证依赖 --expose-gc 的回收时机。",
         "process.kill 只查询和控制当前应用登记的活动子进程，仅支持信号 0、SIGTERM、SIGKILL、SIGHUP 和 SIGINT。",
         "process.reallyExit 仅终止当前应用实例，跳过监听器，不终止宿主进程",
-        "应用中止只终止该实例，只有独立的 Linux 子入口测试进程发出 SIGABRT"
+        "应用中止只终止该实例，只有独立的 Linux 子入口测试进程发出 SIGABRT",
+        "仅 Linux 独占进程显式选择 IsolatedCredentials 后可以修改进程身份，授权仍受操作系统限制。特权切换到另一用户及组尚未验证。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1412,7 +1413,9 @@
         "tools/node-compat/module.ts",
         "tools/node-compat/linux-constants.json",
         "tools/node-compat/generate-constants.cjs",
-        "tools/node-compat/process-signals.ts"
+        "tools/node-compat/process-signals.ts",
+        "tools/node-compat/process-credentials.ts",
+        "crates/cavetto-spidermonkey/src/node_host/credentials.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1430,7 +1433,8 @@
         "tools/node-compat/worker-finalization-fixture.cjs",
         "tools/node-compat/process-kill-interop.mts",
         "tools/node-compat/really-exit-interop.mts",
-        "tools/node-compat/process-abort-interop.mts"
+        "tools/node-compat/process-abort-interop.mts",
+        "tools/node-compat/process-credentials-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1448,7 +1452,8 @@
         "finalization 的退出阶段、注销和 Worker 隔离。独立脚本 beforeExit 可安排定时器、微任务和网络监听，显式退出与无引用计时器单独核对。",
         "子进程信号名称和编号、信号 0、参数错误及退出与关闭顺序",
         "process.reallyExit 终止当前应用实例并跳过退出监听器",
-        "process.abort 的不可构造性、隔离子进程 SIGABRT 和 exit、close 顺序"
+        "process.abort 的不可构造性、隔离子进程 SIGABRT 和 exit、close 顺序",
+        "Linux 独占进程对照 setuid、seteuid、setgid、setegid、setgroups 和 initgroups，覆盖当前身份、未知名称、参数边界和默认宿主拒绝"
       ],
       "note": ""
     },
