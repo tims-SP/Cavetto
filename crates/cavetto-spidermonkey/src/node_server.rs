@@ -141,6 +141,9 @@ impl Drop for ListenerGuard {
 }
 type SharedInput = Arc<Mutex<Option<BodyInput>>>;
 struct RequestGuard {
+    // HTTP/2 can complete its response before the request EOF is polled.
+    // The upload task orders pending read credits before the final Done.
+    after_reads: Option<oneshot::Sender<RequestGuard>>,
     _busy: Arc<()>,
     id: u64,
     referenced: Option<Arc<Metrics>>,
@@ -148,6 +151,16 @@ struct RequestGuard {
     finished: bool,
     input: SharedInput,
 }
+impl RequestGuard {
+    fn finish(mut self) {
+        self.finished = true;
+        if let Some(upload) = self.after_reads.take() {
+            // A closed or cancelled upload drops the guard immediately.
+            let _ = upload.send(self);
+        }
+    }
+}
+
 impl Drop for RequestGuard {
     fn drop(&mut self) {
         self.input.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -317,9 +330,8 @@ impl ReplyBody {
         }
     }
     fn finish(&mut self) {
-        if let Some(mut guard) = self.guard.take() {
-            guard.finished = true;
-            drop(guard)
+        if let Some(guard) = self.guard.take() {
+            guard.finish();
         }
     }
 }
@@ -399,13 +411,28 @@ fn latin1(v: &[u8]) -> String {
 async fn read_upload<B: Body<Data = Bytes> + Unpin>(
     mut body: B,
     mut requests: mpsc::Receiver<()>,
+    mut after_reads: Option<oneshot::Receiver<RequestGuard>>,
     id: u64,
     events: Events,
     output: SharedInput,
     original: Option<chunked::Request>,
 ) -> Result<(), ()> {
     let mut received = 0usize;
-    while requests.recv().await.is_some() {
+    loop {
+        // Once a response is finished, service already granted reads first.
+        // Do not wait for a new read when the application ignored the body.
+        let request = if let Some(done) = after_reads.as_mut() {
+            tokio::select! {
+                biased;
+                request = requests.recv() => request,
+                _ = done => break,
+            }
+        } else {
+            requests.recv().await
+        };
+        if request.is_none() {
+            break;
+        }
         let data = loop {
             let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
                 return events.send(Event::Data(id, 0)).map_err(|_| ());
@@ -553,6 +580,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let input_len = input.bytes.len();
     let input = Arc::new(Mutex::new((!streaming).then_some(input)));
     let mut guard = RequestGuard {
+        after_reads: None,
         _busy: busy,
         id: rid,
         referenced: grant.reference(&metrics),
@@ -570,6 +598,11 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
+        let after_reads = h2_reply.as_ref().map(|_| {
+            let (done, completion) = oneshot::channel();
+            guard.after_reads = Some(done);
+            completion
+        });
         let output = input.clone();
         let events = events.clone();
         let stop = abort.clone();
@@ -580,7 +613,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
                 biased;
                 _ = cancelled(&mut cancel) => {},
                 _ = cancelled(&mut aborted) => {},
-                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, rid, events, output, original)) => {
+                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, after_reads, rid, events, output, original)) => {
                     if !matches!(result, Ok(Ok(()))) { stop.send_replace(true); }
                 }
             }
@@ -649,8 +682,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         || head.status == StatusCode::NO_CONTENT
         || head.status == StatusCode::NOT_MODIFIED;
     let mut response = if suppressed {
-        guard.finished = true;
-        drop(guard);
+        guard.finish();
         Response::new(ReplyBody::empty())
     } else {
         Response::new(ReplyBody {
@@ -1651,6 +1683,52 @@ impl Drop for NodeServer {
 #[cfg(test)]
 mod event_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn http2_response_waits_for_credited_eof_only() {
+        for (read, cancelled) in [(true, false), (false, false), (true, true)] {
+            let (tx, mut rx) = mpsc::channel(2);
+            let events = Events {
+                tx,
+                wake: Arc::new(Wake::default()),
+                metrics: Arc::new(Metrics::default()),
+                overflow: watch::channel(false).0,
+            };
+            let (credit, requests) = mpsc::channel(1);
+            let (done, completion) = oneshot::channel();
+            let input = Arc::new(Mutex::new(None));
+            let guard = RequestGuard {
+                after_reads: Some(done),
+                _busy: Arc::new(()),
+                id: 7,
+                referenced: None,
+                events: events.clone(),
+                finished: false,
+                input: input.clone(),
+            };
+            if read {
+                assert!(credit.try_send(()).is_ok());
+                assert!(credit.try_send(()).is_err());
+            }
+            // Deliberately finish before the upload task has been scheduled.
+            if cancelled {
+                drop(completion);
+                guard.finish();
+                assert!(matches!(rx.try_recv(), Ok(Event::Done(7, true))));
+                continue;
+            }
+            guard.finish();
+            assert!(rx.try_recv().is_err());
+            let body = http_body_util::Empty::<Bytes>::new();
+            let result = read_upload(body, requests, Some(completion), 7, events, input, None).await;
+            assert!(result.is_ok());
+            if read {
+                assert!(matches!(rx.try_recv(), Ok(Event::Data(7, 0))));
+            }
+            assert!(matches!(rx.try_recv(), Ok(Event::Done(7, true))));
+            assert!(rx.try_recv().is_err());
+        }
+    }
 
     #[test]
     fn teardown_and_overflow_are_distinct() {
