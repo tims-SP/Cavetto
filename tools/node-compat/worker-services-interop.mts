@@ -37,5 +37,6 @@ try {
   await compare("worker-services-fixture.cjs");
   await compare("worker-net-fixture.cjs",true);
   await compare("worker-env-fixture.cjs");
+  await compare("worker-finalization-fixture.cjs");
   if(process.platform==="linux") await compare("worker-child-fixture.cjs");
 } finally {rmSync(dir,{recursive:true,force:true});}

@@ -71,7 +71,7 @@ export function createRequire(filename: string | URL) {
     }
     return host.__cavettoNodeModules[key];
   };
-  return Object.assign(load, {resolve: Object.assign((id:string) => resolve(id), {paths: (id: string) => lookupPaths(file,id)})});
+  return Object.assign(load, {main:process.mainModule,resolve: Object.assign((id:string) => resolve(id), {paths: (id: string) => lookupPaths(file,id)})});
 }
 
 import {posix} from "node:path";

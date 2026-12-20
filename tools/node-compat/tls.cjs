@@ -1,3 +1,4 @@
+const {getCACertificates,setDefaultCACertificates,hasDefaultOverride}=require("./tls-ca.ts");
 const tlsContext=require("./tls-context.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 class TLSSocket extends Socket{
@@ -7,7 +8,7 @@ class TLSSocket extends Socket{
   this.encrypted=true;
   this.authorized=false;
   this.authorizationError=null;
-  this.#hasCA=options.ca!==undefined;
+  this.#hasCA=options.ca!==undefined||hasDefaultOverride();
   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
  }
  hostConnected(info,local){
@@ -83,5 +84,6 @@ module.exports={
  convertALPNProtocols:require('./alpn.ts').convertALPNProtocols,
  connect,TLSSocket,Server,createServer:(...args)=>new Server(...args),
  SecureContext:tlsContext.SecureContext,createSecureContext:tlsContext.createSecureContext,
- rootCertificates:[],
+ getCACertificates,setDefaultCACertificates,
+ get rootCertificates(){return getCACertificates("bundled")},
 };

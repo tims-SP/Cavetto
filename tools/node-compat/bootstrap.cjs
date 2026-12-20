@@ -178,7 +178,18 @@ if (!__CAVETTO_WEB__) {
 Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,
 });
-Object.defineProperty(globalThis, "require", {value: modules.module.createRequire("/app/index.js")});
+const filename=!__CAVETTO_WEB__ && process.argv[1] ? path.resolve(process.argv[1]) : "/app/index.js";
+const appRequire=modules.module.createRequire(filename);
+Object.defineProperty(globalThis, "require", {value:appRequire});
+if (!__CAVETTO_WEB__) {
+  require("./process-capabilities.ts").installCapabilities(process,process.arch,Object.keys(modules));
+  require("./process-finalization.ts").installFinalization(process);
+  const main=new modules.module.Module(".");
+  main.filename=filename;
+  main.paths=appRequire.resolve.paths("entry");
+  appRequire.main=process.mainModule=main;
+  process.nextTick(()=>{main.loaded=true;});
+}
 if (!__CAVETTO_WEB__) {
   require("./source-map-cache.ts").installSourceMaps(require("./bridge.cjs").rpc("entry_map"));
 }

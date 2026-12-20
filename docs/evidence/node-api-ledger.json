@@ -1586,7 +1586,9 @@
         "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
         "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。",
         "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。",
-        "诊断报告只枚举应用连接和定时器，未提供 V8 堆、原生栈和共享库清单。信号使用应用内事件，reportOnFatalError 仅保留配置，未接入宿主崩溃处理。"
+        "诊断报告只枚举应用连接和定时器，未提供 V8 堆、原生栈和共享库清单。信号使用应用内事件，reportOnFatalError 仅保留配置，未接入宿主崩溃处理。",
+        "config 记录宿主提供的构建信息。参数清单用于查询 Node 24 的名称，未增加命令行执行能力。mainModule 描述预打包入口，moduleLoadList 记录预加载的公开模块。",
+        "独立脚本通过 node_async 的空闲通知结束，常驻应用空闲时不退出。未验证依赖 --expose-gc 的回收时机。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1614,7 +1616,13 @@
         "tools/node-compat/command-provider.ts",
         "tools/node-compat/worker-command-provider.ts",
         "tools/node-compat/worker-control.ts",
-        "crates/cavetto-spidermonkey/examples/node_async.rs"
+        "crates/cavetto-spidermonkey/examples/node_async.rs",
+        "tools/node-compat/process-capabilities.ts",
+        "tools/node-compat/process-finalization.ts",
+        "tools/node-compat/standalone-entry.ts",
+        "tools/node-compat/module.ts",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/generate-constants.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1627,7 +1635,9 @@
         "tools/node-compat/report-interop.mts",
         "tools/node-compat/worker-env-fixture.cjs",
         "tools/node-compat/worker-services-interop.mts",
-        "tools/node-compat/worker-child-fixture.cjs"
+        "tools/node-compat/worker-child-fixture.cjs",
+        "tools/node-compat/process-interop.mts",
+        "tools/node-compat/worker-finalization-fixture.cjs"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1640,7 +1650,9 @@
         "Linux process.report 配置校验、报告快照和应用目录内 JSON 写入、隐藏环境和网络接口、单行错误栈",
         "Linux 原生平台标识与系统类型一致",
         "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
-        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝"
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
+        "allowedNodeEnvironmentFlags 的别名、带值形式、只读集合及枚举。config 的只读属性、mainModule 与 require.main、moduleLoadList 的内置入口。",
+        "finalization 的退出阶段、注销和 Worker 隔离。独立脚本 beforeExit 可安排定时器、微任务和网络监听，显式退出与无引用计时器单独核对。"
       ],
       "note": ""
     },
@@ -2005,7 +2017,8 @@
         "宿主授权端点和信任根。显式 ca 须匹配宿主 PEM。Linux 使用 rustls，宿主为自有监听器同时配置信任和服务端身份的同一张自签名证书时使用精确证书匹配。会话和证书细节不完整",
         "TLS 身份由 Rust 持有，不向 JS 暴露密钥",
         "rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链。Linux 的 Unix 域套接字仍需要有效的服务器名称",
-        "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。"
+        "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。",
+        "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -2019,7 +2032,10 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/tls-identity.ts",
         "tools/node-compat/net-address.ts",
-        "tools/node-compat/url-helpers.ts"
+        "tools/node-compat/url-helpers.ts",
+        "tools/node-compat/tls-ca.ts",
+        "crates/cavetto-spidermonkey/src/node_io/trust.rs",
+        "tools/node-compat/x509.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2029,7 +2045,8 @@
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
         "tools/node-compat/tls-interop.mts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/tls-ca-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -2039,7 +2056,8 @@
         "convertALPNProtocols 对 HTTP/1.1 协议列表的编码",
         "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
         "checkServerIdentity 的 DNS、IP、IDNA、通配符、CN 回退、引号与错误字段，SecureContext 构造、ALPN 与会话时间校验",
-        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性"
+        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性",
+        "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝"
       ],
       "note": ""
     },

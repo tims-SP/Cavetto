@@ -221,6 +221,8 @@ impl NodeHost {
                 self.io.spawn_entry(&self.config.bootstrap, source, argv, a, op == "entry_spawn_sync")
                     .map_err(|_| "EACCES: cannot start child application")?
             }
+            "tls_get_ca" => json!(self.io.ca_inventory(a[0].as_str().ok_or("EINVAL: CA source")?)?),
+            "tls_set_ca" => json!(self.io.set_ca(a[0].as_array().ok_or("EINVAL: CA entries")?)?),
             "tls_capabilities" => {
                 let provider = super::node_crypto::tls_provider();
                 let suites: Vec<_> = provider.cipher_suites.iter()

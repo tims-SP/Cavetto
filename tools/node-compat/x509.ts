@@ -51,15 +51,31 @@ function decode(input: Input) {
 }
 
 export function certificateClass(provider: Provider) {
+  // A CA list is commonly compared several times. Reuse only immutable PEM
+  // inputs and private parsed data. Never share KeyObjects or returned Buffers.
+  const parsed = new Map<string,{raw:Buffer;cert:Certificate}>();
   return class X509Certificate {
     readonly #raw: Buffer;
     readonly #cert: Certificate;
     #key: KeyObject | undefined;
     constructor(input: Input) {
+      const cached = typeof input === "string" ? parsed.get(input) : undefined;
+      if (cached) {
+        this.#raw = cached.raw;
+        this.#cert = cached.cert;
+        return;
+      }
       this.#raw = decode(input);
       this.#cert = AsnParser.parse(this.#raw, Certificate);
       if (!Buffer.from(AsnSerializer.serialize(this.#cert)).equals(this.#raw)) {
         throw new Error("Invalid certificate encoding");
+      }
+      if (typeof input === "string" && input.length <= 4096) {
+        if (parsed.size >= 192) {
+          const first = parsed.keys().next();
+          if (!first.done) parsed.delete(first.value);
+        }
+        parsed.set(input,{raw:this.#raw,cert:this.#cert});
       }
     }
 

@@ -284,6 +284,7 @@ impl NodeServer {
         let grant = slot.grant.clone();
         let mut cancel = grant.cancel.subscribe();
         let guard = RequestGuard {
+            after_reads: None,
             _busy: Arc::new(()),
             id: rid,
             referenced: grant.reference(&self.metrics),
