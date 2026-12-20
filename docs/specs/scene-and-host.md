@@ -55,6 +55,7 @@
 ## 3. 几何投影、语义查询与 GCP 边界
 
 - **内嵌媒体绑定**。应用只声明 `media_surface` 的布局和同名 `id`、`surfaceId`。受信宿主先校验主体、资源权限和当前挂载，再在每次场景发布时调用 [`UiHostState::bind_media`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiHostState::bind_media)。当前每个宿主状态最多绑定一个显示槽。首次绑定确定代次、应用生产者、挂载命名空间和槽名，未合成的独立应用使用命名空间零。槽名在所属根内必须唯一。同名的其他应用、旧代和只含 Scene 的离屏渲染均不能取得帧。换源、重新开播或换代需新建流，停播或撤权时立即解除绑定并停止生产。
+- **原生媒体撤权**。宿主持有 [`UiMediaStream::revoke_on_drop`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiMediaStream::revoke_on_drop) 返回的守卫，生命周期与本次媒体授权相同。释放守卫会同步清空最后一帧、停用当前显示槽，并拒绝旧生产者、延迟订阅和再次绑定。显示适配器收到退役通知后须丢弃已在途的帧。撤权后重新播放须重新审查权限并创建新流。此守卫仅控制画面，宿主还须同步发出解码、音频的取消请求。回归入口见[媒体绑定测试](../../crates/cavetto-scene-mutation/src/ui_backend/media/tests.rs)。
 - **视频画面**。[`UiMediaStream`](../../crates/cavetto-scene-mutation/src/ui_backend/media.rs::UiMediaStream) 只保留最新完整帧。输入为自上而下紧密排列的直通 alpha、sRGB RGBA8，每边 1–8192 像素，总像素不超过 3840 × 2160。拒绝的帧保留上一幅有效画面。使用 [Rune 媒体适配器](../../crates/cavetto-rune-host-renderer/src/media.rs) 的窗口通过 `Pixels::set_shared` 直接更新纹理，按完整布局等比居中，随后服从祖先裁剪。日常界面刷新复用纹理，解除绑定或释放最后一个生产者时清空画面。帧不随 Mutation、Scene 或状态查询传输。真实窗口截图仍可包含可见画面。成功接收一帧只说明输入有效，解码、窗口绘制、显示和声音各自验收。
 
 - **Web 媒体平面**。宿主的 [`cavetto_web_snapshot`](../../crates/cavetto-rune-web-host/src/page.rs::cavetto_web_snapshot) 在 `mediaSlots` 中给出当前已绘制的 `media_surface`。每个已挂载应用只允许一个可见槽，`surfaceId` 必须与应用内唯一的公共 ID 一致。宿主按 Surface 编号和绘制代次复核归属。[`media_slots`](../../crates/cavetto-rune-web-host/src/lib.rs::media_slots) 同时给出完整逻辑矩形 `bounds` 和实际可见矩形 `clip`，滚动时只裁剪可见区域。帧代次过期、槽位有歧义或 Rune 弹层可见时隐藏媒体。此投影不授予文件访问权限，也不包含源文件、帧数据或音频。

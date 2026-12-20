@@ -170,3 +170,52 @@ fn subscriber_callbacks_are_reentrant_and_lifetime_is_view_owned() {
     drop(stream);
     assert_eq!(*sink.deliveries.lock(), [2, 3, 0]);
 }
+
+#[test]
+fn revocation_clears_even_a_paused_texture_and_rejects_all_delayed_producers() {
+    struct Display(Weak<Mutex<Slot>>, Mutex<Vec<u64>>);
+    impl UiMediaSink for Display {
+        fn present(&self, frame: UiMediaFrame) {
+            self.1.lock().push(frame.serial);
+        }
+        fn retire(&self) {
+            if let Some(stream) = self.0.upgrade() {
+                assert!(stream.try_lock().is_some(), "reentrant retire");
+            }
+            self.1.lock().push(0);
+        }
+    }
+    let stream = UiMediaStream::new();
+    let delayed = stream.clone();
+    let guard = stream.revoke_on_drop();
+    let pixels: Arc<[u8]> = Arc::from([44, 55, 66, 255]);
+    assert!(stream.publish(1, 1, pixels.clone()));
+    let mut host = UiHostState {
+        scene: provider("media_surface"),
+        ..Default::default()
+    };
+    assert!(host.bind_media(0, NAME, Some(&stream)));
+    let old = host.media_binding().unwrap().clone();
+    let display = Arc::new(Display(Arc::downgrade(&stream.0), Mutex::default()));
+    old.subscribe(&(display.clone() as Arc<dyn UiMediaSink>));
+    assert_eq!(*display.1.lock(), [1]);
+    drop(guard);
+    assert_eq!(*display.1.lock(), [1, 0]);
+    assert_eq!(Arc::strong_count(&pixels), 1);
+    assert!(host.media_binding().is_none());
+    assert!(!delayed.publish(1, 1, pixels));
+    assert!(!host.bind_media(0, NAME, Some(&delayed)));
+    let late = Arc::new(Display(Arc::downgrade(&stream.0), Mutex::default()));
+    old.subscribe(&(late.clone() as Arc<dyn UiMediaSink>));
+    assert_eq!(*late.1.lock(), [0]);
+    drop(stream);
+    drop(delayed);
+    assert_eq!(*display.1.lock(), [1, 0], "retirement is one-way");
+    assert_eq!(*late.1.lock(), [0]);
+    let replacement = UiMediaStream::new();
+    let weak = replacement.revoke_on_drop();
+    assert!(host.bind_media(0, NAME, Some(&replacement)));
+    drop(replacement);
+    assert!(host.media_binding().is_none(), "a guard is not a producer");
+    drop(weak);
+}

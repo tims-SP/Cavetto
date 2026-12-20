@@ -33,6 +33,7 @@ struct Owner {
 
 #[derive(Default)]
 struct Slot {
+    retired: bool,
     owner: Option<Owner>,
     latest: Option<UiMediaFrame>,
     sinks: Arc<[Weak<dyn UiMediaSink>]>,
@@ -57,6 +58,31 @@ impl UiMediaStream {
         Self::default()
     }
 
+    /// Give a capability owner a one-way stop that does not keep playback
+    /// alive. Dropping it also clears subscribed, paused displays before the
+    /// next scene is published. A producer cannot revive a revoked stream.
+    #[must_use = "dropping the guard immediately revokes the stream"]
+    pub fn revoke_on_drop(&self) -> impl Send + Sync + 'static {
+        struct Revoker(Weak<Mutex<Slot>>);
+        impl Drop for Revoker {
+            fn drop(&mut self) {
+                let Some(stream) = self.0.upgrade() else {
+                    return;
+                };
+                let (sinks, latest) = {
+                    let mut slot = stream.lock();
+                    slot.retired = true;
+                    (std::mem::take(&mut slot.sinks), slot.latest.take())
+                };
+                drop(latest);
+                for sink in sinks.iter().filter_map(Weak::upgrade) {
+                    sink.retire();
+                }
+            }
+        }
+        Revoker(Arc::downgrade(&self.0))
+    }
+
     /// Accept only tightly packed RGBA8 up to UHD pixel count, including
     /// portrait or panoramic content. A rejected frame never displaces the
     /// previous frame. Success says nothing about visibility or presentation.
@@ -72,6 +98,9 @@ impl UiMediaStream {
         }
         let (sinks, frame, previous) = {
             let mut slot = self.0.lock();
+            if slot.retired {
+                return false;
+            }
             let current = slot.latest.as_ref().map_or(0, |frame| frame.serial);
             let Some(serial) = current.checked_add(1) else {
                 return false;
@@ -124,6 +153,11 @@ impl UiMediaBinding {
         };
         let latest = {
             let mut slot = stream.lock();
+            if slot.retired {
+                drop(slot);
+                sink.retire();
+                return;
+            }
             let mut live: Vec<_> = slot
                 .sinks
                 .iter()
@@ -185,6 +219,9 @@ impl UiHostState {
             return false;
         };
         let mut slot = stream.0.lock();
+        if slot.retired {
+            return false;
+        }
         let owner = slot.owner.get_or_insert_with(|| Owner {
             producer: provider.producer(),
             generation: self.generation,
@@ -213,6 +250,10 @@ impl UiHostState {
         self.media.as_ref().filter(|binding| {
             binding.generation == self.generation
                 && std::ptr::eq(binding.snapshot.as_ptr(), Arc::as_ptr(&self.scene.data))
+                && binding
+                    .stream
+                    .upgrade()
+                    .is_some_and(|stream| !stream.lock().retired)
         })
     }
 }
