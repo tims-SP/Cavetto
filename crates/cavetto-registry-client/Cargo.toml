@@ -1,0 +1,33 @@
+[package]
+name = "cavetto-registry-client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L3-core"
+owner_domain = "DOM-ECO"
+component = "CMP-CAVETTO-CORE"
+role = "受控回环应用仓库的目录读取、定版下载和应用签名核验"
+specs = ["docs/specs/runtime-and-core.md"]
+contracts = ["CTR-APP-ECOSYSTEM-ARCH", "CTR-APP-UPDATE-0.1"]
+concepts = ["CON-INSTALL-TRUST"]
+
+[features]
+publisher = []
+
+[dependencies]
+anyhow = "1"
+cavetto-core = { path = "../cavetto-core" }
+reqwest = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

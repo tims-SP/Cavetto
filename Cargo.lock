@@ -534,6 +534,7 @@ dependencies = [
  "cavetto-core",
  "cavetto-evidence-store",
  "cavetto-install",
+ "cavetto-registry-client",
  "clap",
  "http-body-util",
  "hyper",
@@ -563,6 +564,7 @@ dependencies = [
  "cavetto-foundation-host",
  "cavetto-install",
  "cavetto-motion",
+ "cavetto-registry-client",
  "cavetto-rune-host-renderer",
  "cavetto-runtime",
  "cavetto-scene-mutation",
@@ -750,6 +752,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "cavetto-registry-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cavetto-core",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

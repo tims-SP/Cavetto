@@ -62,4 +62,7 @@ Core 只提供协调机制，**不持有应用业务状态**，不维护全局�
   - [管理器清单](../../crates/cavetto-core/src/install/status.rs::Core::installation_inventory) 区分根目录读失败和单条记录无效。前者禁止对旧列表操作，后者明确计数并保留其他应用的管理入口。要求完整视图的调用继续使用严格的 `installations()`。
   - [原包修复](../../crates/cavetto-core/src/install/repair.rs::Core::repair_app) 只覆盖已确认的签名版本。宿主重新提供独立公钥和原包，必须匹配当前选择的签名、身份、版本、摘要、清单和存储模式。不能用另一个版本或已撤销版本修复。确认前后核对记录与故障文件的身份、长度和修改时间。对大小在正常包上限之内的故障文件还要比对内容摘要。超长故障文件不能执行，恢复时只核对其文件标记，避免无界读取。安装记录读写限 512 KiB，可容纳三个 64 KiB 的版本清单及其他元数据。超限的记录保持隔离。持有安装租约并检查应用空闲后，原子替换缺失或损坏的程序文件，再次核验。不会根据输入包重建安装记录。版本上限、停用状态、运行身份和私有数据均不改变。
   - **交互式变更**。宿主在显示确认页时调用 [`Core::review_installation`](../../crates/cavetto-core/src/install/status.rs::Core::review_installation)，只为当前请求持有 [`InstallReview`](../../crates/cavetto-core/src/install/status.rs::InstallReview)。用户确认时在执行变更的同一个 Core 租约中再次读取并比较。由于每次提交用新文件替换安装记录，重装相同签名版本或再次卸载保留数据也会使原确认失效。记录的文件身份与路径均不交给 JS，不在等待用户时持有存储写锁。
+  - **受控分发**。桌面宿主与 CLI 共用 L3 的 [应用仓库客户端](../../crates/cavetto-registry-client/src/lib.rs)。两者依赖同一份版本、目录和包校验代码。Core 继续负责安装信任和用户数据，桌面不引入 CLI、发布服务或后台更新任务。
+  - 只有用户选择当前服务会话的私有只读文件并确认目标后，管理器才能连接数字回环地址。客户端禁用代理及重定向，限定响应类型、体积和时间。服务关闭后应重新签发访问文件。应用无权读取访问凭据。
+  - 每次下载固定应用 ID 和精确版本。目录条目只供发现，不能指定公钥和其他下载地址。用用户另选的发布者公钥验证包，并核对名称、发布者、能力、版本、ID 与摘要。进入原安装审核后还需要用户确认。取消、过期选择和校验失败均不提交安装。
 - **上层 UI 与状态约定**：Solid 2 为唯一现行 UI 框架；第一方应用默认按“每应用实例独立 [Redux](evidence-replay-and-testing.md) Store”（不建全局共享 Store），瞬时 UI/动画状态留在 Solid 信号或 [Motion](motion.md) 域，网络请求走 [Network Gateway](capability-and-platform.md)。

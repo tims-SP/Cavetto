@@ -15,7 +15,7 @@ contracts = ["CTR-HOST-CONTRACT-0.1", "CTR-DEV-RUNTIME-DESIGN"]
 concepts = ["CON-DEV-RUNTIME", "CON-HOST-EVENT-BRIDGE"]
 [features]
 default = ["spidermonkey", "control-server"]
-bundled-desktop = ["spidermonkey"]
+bundled-desktop = ["spidermonkey", "dep:cavetto-registry-client"]
 control-server = ["dep:cavetto-dev-mcp"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation"]
 
@@ -30,6 +30,7 @@ path = "src/bin/cavetto-web-bridge.rs"
 required-features = ["spidermonkey"]
 
 [dependencies]
+cavetto-registry-client = { path = "../cavetto-registry-client", optional = true }
 anyhow = "1"
 cavetto-core = { path = "../cavetto-core" }
 cavetto-install = { path = "../cavetto-install", optional = true }

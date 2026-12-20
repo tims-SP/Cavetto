@@ -1080,6 +1080,10 @@
       "owner_domain": "DOM-ECO",
       "source_paths": [
         "crates/cavetto-core/Cargo.toml",
+        "crates/cavetto-registry-client/Cargo.toml",
+        "crates/cavetto-registry-client/src/lib.rs",
+        "crates/cavetto-registry-client/src/credential.rs",
+        "crates/cavetto-registry-client/src/transport.rs",
         "crates/cavetto-core/src/exchange.rs",
         "crates/cavetto-core/src/execution.rs",
         "crates/cavetto-core/src/install.rs",
@@ -4820,7 +4824,8 @@
         "tools/tests/test_linux_desktop.py",
         "tools/tests/test_linux_desktop_packages.py",
         "tools/e2e/run-linux-desktop.py",
-        "tools/e2e/run-portable-upgrade.py"
+        "tools/e2e/run-portable-upgrade.py",
+        "tools/e2e/wayland_socket.py"
       ],
       "evidence": [
         "Run 46936065076 (19/19 Release packages verified)"
@@ -7861,7 +7866,12 @@
         "crates/cavetto-dev-host/src/sm_host/desktop.rs::Desktop",
         "crates/cavetto-core/src/app.rs::Core::review_app_repair",
         "crates/cavetto-core/src/install/repair.rs::Core::repair_app",
-        "crates/cavetto-core/src/install/status.rs::Core::installation_inventory"
+        "crates/cavetto-core/src/install/status.rs::Core::installation_inventory",
+        "crates/cavetto-registry-client/src/lib.rs::Release",
+        "crates/cavetto-registry-client/src/lib.rs::Entry::matches",
+        "crates/cavetto-registry-client/src/credential.rs::invitation",
+        "crates/cavetto-registry-client/src/transport.rs::Client::for_desktop",
+        "crates/cavetto-registry-client/src/transport.rs::Client::download"
       ]
     }
   ],

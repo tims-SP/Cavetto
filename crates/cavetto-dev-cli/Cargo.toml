@@ -18,6 +18,7 @@ name = "cavetto-dev"
 path = "src/main.rs"
 
 [dependencies]
+cavetto-registry-client = { path = "../cavetto-registry-client", features = ["publisher"] }
 anyhow = "1"
 cavetto-core = { path = "../cavetto-core" }
 cavetto-control = { path = "../cavetto-control" }
