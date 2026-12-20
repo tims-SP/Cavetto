@@ -136,6 +136,14 @@ impl Tree {
                 MUTED,
             );
         }
+        if info.capabilities.iter().any(|cap| cap == "file.picker") {
+            self.text(
+                parent,
+                "This app can read the contents of an RSS or Atom feed you select in the system dialog (up to 2 MiB). You choose each time. It does not receive a path.",
+                13,
+                MUTED,
+            );
+        }
         self.text(
             parent,
             "Capabilities that need your permission still require approval.",
