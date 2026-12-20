@@ -89,7 +89,7 @@ start<BoardState>({ items: [] }, (state, request) => {
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
               <Show when={state().saveBlocked === true}>
-                <label id="save-blocked" width="full" color={theme().warn}>Save access is off. Review connections in Apps.</label>
+                <label id="save-blocked" width="full" color={theme().warn}>Saving requires both connections. Review Reader to Board and Board to Files in Apps.</label>
               </Show>
               <panel height={1} width="full" background={theme().line} />
               <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>

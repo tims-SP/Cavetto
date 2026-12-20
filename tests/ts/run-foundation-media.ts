@@ -126,7 +126,7 @@ async function verifyReading() {
   await board.click("board-pick-5");
   await board.click("save-as", { action: "save_as", id: "5" });
   await board.load({ items: entries, saveBlocked: true });
-  board.rendered("Save access is off. Review connections in Apps.");
+  board.rendered("Saving requires both connections. Review Reader to Board and Board to Files in Apps.");
   await board.click("save-as");
   await board.load({ items: entries, saveBlocked: false });
   await board.click("save-as", { action: "save_as", id: "5" });
