@@ -17,6 +17,8 @@ type Options = {
 type QuestionOptions = {signal?: AbortSignal};
 type Answer = (line: string) => void;
 
+const isBreak = (ch: string | undefined) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+
 class LineReader extends EventEmitter {
   readonly input: NodeJS.ReadableStream;
   readonly output: NodeJS.WritableStream | undefined;
@@ -68,11 +70,10 @@ class LineReader extends EventEmitter {
   #data = (chunk: string | Buffer) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
     if (!text) return;
-    const isBreak = (ch: string) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
     let start = text[0] === "\n" && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.#closed; i++) {
-      if (this.terminal && !isBreak(text[i])) {
+      if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
         if (text[i] === "\x04") { this.endInput(); return; }
         if (text[i] === "\x7f" || text[i] === "\b") {
           if (this.line) {
