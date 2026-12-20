@@ -314,6 +314,7 @@ impl StencilCache {
     /// Derive a scoped subdirectory for one application's Node compile cache.
     /// The virtual directory is hashed into a single safe path component; no
     /// guest-supplied string ever reaches the filesystem as a path.
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     pub(crate) fn node_namespace(&self, artifact_id: &str, virtual_dir: &str) -> Result<Self, String> {
         if artifact_id.is_empty() || artifact_id.len() > 512 {
             return Err("EINVAL: compile cache artifact identity".into());
@@ -341,6 +342,7 @@ impl StencilCache {
     /// invalid source is left untouched (never invalidated here) and yields
     /// `Ok(false)`. The copy is written through a unique temp file and an
     /// atomic rename so no partial entry is ever visible.
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     pub(crate) fn mirror_from(&self, source: &StencilCache, name: &str) -> Result<bool, String> {
         let source_path = source.path_for(name);
         let bytes = match fs::read(&source_path) {
@@ -358,6 +360,7 @@ impl StencilCache {
     /// Flush every cached entry in the active namespace to stable storage by
     /// syncing each entry file descriptor, then the directory metadata. A
     /// missing directory is treated as already flushed.
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     pub(crate) fn flush(&self) -> Result<(), String> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -385,6 +388,7 @@ impl StencilCache {
         Ok(())
     }
 
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     fn valid_header(bytes: &[u8], engine_tag: &[u8; 32]) -> bool {
         if bytes.len() < 112 || &bytes[0..8] != MAGIC || &bytes[8..40] != engine_tag {
             return false;
