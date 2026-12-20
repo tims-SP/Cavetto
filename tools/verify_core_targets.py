@@ -237,6 +237,8 @@ def check_flow(z, target, name):
                 "stale or overwritten article")
     else:
         result.update(check_save(z, prefix, target, flow))
+        if name.startswith("signed-"):
+            result["pack_inputs"] = [e.get("input_sha256") for e in flow["lifecycle"] if e["operation"] == "pack"]
     if target == "web":
         check_web_boots(flow, name)
         result["instances"] = flow["boots"][0]["instances"]
@@ -421,9 +423,29 @@ def verify(path, expected_revision):
         return target, result
 
 
+def verify_pair(reports):
+    """Cross-check already validated native and browser archives."""
+    missing = {"linux", "web"} - reports.keys()
+    require(not missing, f"missing paired targets: {sorted(missing)}")
+    linux, web = reports["linux"], reports["web"]
+    require(linux["revision"] == web["revision"], "different Linux and Preview revisions")
+    versions = {flow["engine_version"] for report in (linux, web) for flow in report["flows"].values()}
+    require(len(versions) == 1, "different Linux and Preview engine versions")
+    # Compare v1, the failing trial and the corrected v2 in activation order.
+    reference = linux["flows"]["signed-native"].get("pack_inputs")
+    require(isinstance(reference, list) and len(reference) == 3
+            and all(isinstance(d, str) and re.fullmatch("[0-9a-f]{64}", d) for d in reference)
+            and len(set(reference)) == 3, "incomplete Foundation pack inputs")
+    for name, flow in web["flows"].items():
+        if name.startswith("signed-"):
+            require(flow.get("pack_inputs") == reference, f"different Foundation pack inputs for {name}")
+    verify_remount_pair(reports)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True, help="Expected 40-character Git commit")
+    parser.add_argument("--pair", action="store_true", help="Require both Linux and Web Preview")
     parser.add_argument("--all", action="store_true", help="Require all six platforms in this run")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
@@ -434,7 +456,8 @@ def main():
         target, summary = verify(path, args.revision)
         require(target not in reports, f"duplicate target: {target}")
         reports[target] = summary
-    verify_remount_pair(reports)
+    if args.pair or args.all or {"linux", "web"} <= reports.keys():
+        verify_pair(reports)
     if args.all:
         require(reports.keys() == TARGETS, f"missing targets: {sorted(TARGETS - reports.keys())}")
     print(json.dumps(reports, indent=2, sort_keys=True))

@@ -112,6 +112,33 @@ jobs:
     with:
       target: web
       runner: ubuntu-24.04
+  rune-pair:
+    name: Linux Desktop and Web Preview acceptance
+    needs: [linux, linux-desktop, web]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify both Rune hosts from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m pip install -r tools/tests/requirements.txt
+          api="repos/$GITHUB_REPOSITORY/actions"
+          for target in linux web; do
+            name="core-$target-$GITHUB_SHA"
+            id=$(gh api "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[] | select(.expired == false) | .id')
+            [[ "$id" =~ ^[0-9]+$ ]] || { echo "Missing or ambiguous $name"; exit 1; }
+            gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/$target.zip"
+          done
+          python tools/verify_core_targets.py --pair --revision "$GITHUB_SHA" \
+            "$RUNNER_TEMP/linux.zip" "$RUNNER_TEMP/web.zip"
   windows:
     name: windows
     if: >-

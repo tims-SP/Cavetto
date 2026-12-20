@@ -82,6 +82,17 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 
 [离线校验](../../tools/verify_core_targets.py)读取 `anchored-press.json`，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 12 幅截图。其他桌面依旧核对既有的 8 幅截图和 CLI 序列。复查早期 Rune 记录请在生成该记录的提交上使用对应校验器。
 
+### Linux Desktop 与 Web Preview 联合验收
+
+在同一轮 Core 工作流中，Linux、安装版 Linux Desktop 和 Web 三个作业均成功后，`rune-pair` 从该轮取得 Linux 和 Web 两份 Core 归档。下载原始 ZIP 并按 Actions 归档摘要核对后，可在本地复查。
+
+```bash
+sha=$(git rev-parse HEAD)
+python3 tools/verify_core_targets.py --pair --revision "$sha" "core-linux-$sha.zip" "core-web-$sha.zip"
+```
+
+联合校验要求两份归档匹配同一提交，核对 Foundation 的 SpiderMonkey 版本、首次安装、故障试装与修复更新的打包输入，以及 UI Kit 重挂载的包摘要与轮次。每次测试独立创建发布密钥，打包输入取签名前的源码与清单摘要。单端检查只覆盖该端。安装版桌面仍须单独核对安装与使用记录，Web Preview 的结果不能计入正式 Web。
+
 ### 同一进程中的卸载、重挂与重载
 
 用上述构建分别启动下列[重复挂载验收](../../tools/e2e/uikit_remount.py)。每次运行使用新的输出目录，保留首次失败的输入回执、已完成轮次与原图。CI 将两个平台分别放入各自归档的 `remount/`，同时保留上面的完整套件。

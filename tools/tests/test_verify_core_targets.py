@@ -191,3 +191,47 @@ class CoreTargetChecks(unittest.TestCase):
         for key, value in (("bounds", 18), ("resolved", 19), ("delta_ms", 90)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 check_reader_progress([*samples[:2], dict(samples[-1], **{key: value})], 2)
+
+
+class PairedDeliveryChecks(unittest.TestCase):
+    def setUp(self):
+        self.reports = {
+            target: {"revision": "a" * 40,
+                     "flows": {"signed-" + host: {"engine_version": "JavaScript-C153.9.0",
+                                                   "pack_inputs": ["1" * 64, "2" * 64, "3" * 64]}},
+                     "remount": {"cycles": 3, "bundle_sha256": "b" * 64}}
+            for target, host in (("linux", "native"), ("web", "chromium"))
+        }
+
+    def test_both_targets_required(self):
+        from tools.verify_core_targets import verify_pair
+        verify_pair(self.reports)
+        for target in self.reports:
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "missing"):
+                verify_pair({target: self.reports[target]})
+
+    def test_mixed_revisions_bundles_and_engines_rejected(self):
+        from tools.verify_core_targets import verify_pair
+        import copy
+        for key in ("revision", "bundle", "engine"):
+            reports = copy.deepcopy(self.reports)
+            web = reports["web"]
+            if key == "revision":
+                web["revision"] = "c" * 40
+            elif key == "bundle":
+                web["remount"]["bundle_sha256"] = "d" * 64
+            else:
+                web["flows"]["references-webkit"] = {"engine_version": "JavaScript-C153.8.0"}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_pair(reports)
+
+    def test_missing_reordered_or_different_signed_inputs_fail(self):
+        from tools.verify_core_targets import verify_pair
+        import copy
+        for inputs in ([], ["1" * 64] * 3, ["1" * 64, "3" * 64, "2" * 64], ["1" * 64, "2" * 64, "d" * 64]):
+            reports = copy.deepcopy(self.reports)
+            reports["web"]["flows"]["signed-webkit"] = {
+                "engine_version": "JavaScript-C153.9.0", "pack_inputs": inputs,
+            }
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(ValueError, "pack inputs"):
+                verify_pair(reports)
