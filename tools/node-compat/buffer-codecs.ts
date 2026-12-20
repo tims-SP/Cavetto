@@ -3,10 +3,16 @@
 // method on another ArrayBufferView. Keep their bounds rules separate from
 // the clamping done by public write() and toString().
 import {Buffer} from "buffer";
+import {received} from "./argument-errors.ts";
 import {installBufferCompare} from "./buffer-compare.ts";
 
 const codecs = ["ascii","base64","base64url","hex","latin1","ucs2","utf8"] as const;
 type Codec = typeof codecs[number];
+
+function invalidSource(value: unknown): never {
+  throw Object.assign(new TypeError('The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received ' + received(value)),{code:"ERR_INVALID_ARG_TYPE"});
+}
+const getBufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,"byteLength")!.get!;
 
 function encoding(input: unknown): Codec {
   const name = String(input).toLowerCase();
@@ -67,7 +73,32 @@ export function installBufferCodecs() {
         }
         if (url(enc)) return from(value,"base64");
       }
-      return Reflect.apply(from, Buffer, [value,enc,len]) as Buffer;
+      if (value === null || (typeof value !== "string" && typeof value !== "object")) invalidSource(value);
+      if (value instanceof ArrayBuffer) {
+        let size = 0;
+        try {
+          size = getBufferSize.call(value) as number;
+        } catch {
+          invalidSource(value);
+        }
+        let offset = +(enc ?? 0);
+        if (Number.isNaN(offset)) offset = 0;
+        if (offset <= -1) throw new RangeError("Start offset " + offset + " is outside the bounds of the buffer");
+        if (offset > size) outOfBounds("offset");
+        if (len === undefined) return from(value,Math.trunc(offset));
+        let length = +len;
+        if (Number.isNaN(length) || length < 0) length = 0;
+        if (length > size - offset) outOfBounds("length");
+        offset = Math.trunc(offset);
+        length = Math.trunc(length);
+        return from(value, offset, length);
+      }
+      try {
+        return Reflect.apply(from, Buffer, [value,enc,len]) as Buffer;
+      } catch (error) {
+        if (error instanceof TypeError && error.message.startsWith("The first argument must be one of type")) invalidSource(value);
+        throw error;
+      }
     }
   });
 

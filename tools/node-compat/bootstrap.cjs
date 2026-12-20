@@ -4,6 +4,17 @@ globalThis.global = globalThis;
 globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("./process.cjs");
 if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
 const buffer = require("buffer");
+// buffer@6 closes over its own from(), bypassing the Node ArrayBuffer checks.
+function legacyBuffer(target,args) {
+  if (args[0] instanceof ArrayBuffer) return target.from(...args);
+  return Reflect.apply(target,undefined,args);
+}
+buffer.Buffer = new Proxy(buffer.Buffer,{
+  apply(target,receiver,args) { return legacyBuffer(target,args); },
+  construct:legacyBuffer,
+});
+Object.defineProperty(buffer.Buffer,"name",{value:"Buffer",configurable:true});
+buffer.Buffer.prototype.constructor = buffer.Buffer;
 // buffer@6 enforces its own typed-array cap. The string bound comes from
 // JS::MaxStringLength in SpiderMonkey 153 (js/public/String.h).
 buffer.kStringMaxLength = 2 ** 30 - 2;
