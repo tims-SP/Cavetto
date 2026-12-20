@@ -140,7 +140,12 @@ class InteractivePackageTests(unittest.TestCase):
             ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(wrong_kind=True),
              "Missing subtitle timeline ABI cavettocaptions_text_at"),
             ("platforms/web/cavetto-web-runtime.js",
-             b"import {cavetto_web_new} from '/pkg/cavetto_rune_web_host.js'", "ABI drift"),
+             b"import init, {cavetto_web_test} from './cavetto_rune_web_host.js'", "wrong host URL"),
+            ("platforms/web/cavetto-web-runtime.js",
+             b"import init, {cavetto_web_test, CavettoOldCaptions} from '/pkg/cavetto_rune_web_host.js'",
+             "missing from host: CavettoOldCaptions"),
+            ("platforms/web/cavetto-web-runtime.js",
+             b"import init, {cavetto_web_new} from '/pkg/cavetto_rune_web_host.js'", "ABI drift"),
         ):
             with self.subTest(asset=asset):
                 path = self.root / asset

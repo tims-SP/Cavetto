@@ -30,13 +30,17 @@ export function checkWebImports(functions, runtime) {
   const imported = new Set();
   let init = false;
   for (const node of moduleBody(runtime, "Web Preview ABI drift")) {
-    if (node.type !== "ImportDeclaration" ||
-        !["/pkg/cavetto_rune_web_host.js", "./cavetto_rune_web_host.js"].includes(node.source.value)) continue;
+    if (node.type !== "ImportDeclaration") continue;
+    const path = node.source.value;
+    if (path !== "/pkg/cavetto_rune_web_host.js") {
+      if (path.endsWith("/cavetto_rune_web_host.js")) throw Error("Web Preview ABI drift: wrong host URL " + path);
+      continue;
+    }
     for (const spec of node.specifiers) {
       if (spec.type === "ImportDefaultSpecifier") init = true;
       if (spec.type !== "ImportSpecifier") continue;
       const name = spec.imported.name ?? spec.imported.value;
-      if (name.startsWith("cavetto_web_")) imported.add(name);
+      imported.add(name);
     }
   }
   if (!init) throw Error("Web Preview ABI drift: missing default Web host import");

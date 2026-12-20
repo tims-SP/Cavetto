@@ -24,7 +24,14 @@ test("Runtime imports must bind exactly the functions exposed by the paired Rune
     assert.throws(() => checkWebImports(host, changed), /unused by runtime: cavetto_web_snapshot/);
   }
   const fake = "const fake = `\n" + runtime + "`;";
-  for (const stale of [fake, runtime.replace("import init, ", "import "), runtime.replace("snapshot", "snapshot_0123456789abcdef")]) {
+  for (const stale of [
+    fake,
+    runtime.replace("import init, ", "import "),
+    runtime.replace("snapshot", "snapshot_0123456789abcdef"),
+    runtime.replaceAll("/pkg/", "./"),
+    runtime.replace("/pkg/", "./"),
+    runtime.replace("import init, {", "import init, { CavettoOldCaptions,"),
+  ]) {
     assert.throws(() => checkWebImports(host, stale), /ABI drift/);
   }
   assert.throws(() => checkWebImports(host, runtime.replaceAll("cavetto_rune_web_host", "unrelated")),

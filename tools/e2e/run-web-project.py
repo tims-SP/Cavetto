@@ -350,11 +350,17 @@ class Project(NotesProject):
             rejects("Missing Web JS binding default initializer")
             binding.write_text(valid_js)
             runtime = kit / "platforms/web/cavetto-web-runtime.js"
-            runtime.write_text(runtime.read_text().replace("cavetto_web_start", "cavetto_web_removed"))
-            rejects("Web Preview ABI drift")
+            source = runtime.read_text()
+            for original, replacement in (
+                    ("cavetto_web_start", "cavetto_web_removed"),
+                    ("/pkg/cavetto_rune_web_host.js", "./cavetto_rune_web_host.js"),
+                    ("import initWasm, {", "import initWasm, { CavettoOldCaptions,")):
+                require(original in source, f"Missing Web runtime test target {original}")
+                runtime.write_text(source.replace(original, replacement))
+                rejects("Web Preview ABI drift")
         self.record("preflight-rejections", missing=[p.name for p in absent],
                     blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True, js_host=True,
-                    js_captions=True, js_init=True)
+                    js_captions=True, js_init=True, host_url=True, unknown_import=True)
 
     def scenario(self):
         release = project_artifact(self, "release")
