@@ -1,0 +1,223 @@
+// Spec: docs/specs/node-compat.md
+// A pool is local to one application realm. Never reuse a socket across a
+// proxy route, destination, client identity or TLS policy boundary.
+const {EventEmitter}=require('events');
+const {Buffer}=require('buffer');
+const {route,proxyConfig}=require('./http-proxy.ts');
+const {callable}=require('./crypto-options.ts');
+const net=require('./net.cjs');
+const idle=Symbol("idle listeners");
+const objects=new WeakMap();
+let serial=0;
+
+function sequence(items,encode){
+  return 'a'+items.length+Array.from(items,item=>{
+    const encoded=encode(item);
+    return ':'+encoded.length+':'+encoded;
+  }).join('');
+}
+function option(value){
+  if(value===undefined)return '';
+  if(value===null)return 'n';
+  if(Array.isArray(value))return sequence(value,option);
+  if(ArrayBuffer.isView(value)){
+    const bytes=Buffer.from(value.buffer,value.byteOffset,value.byteLength);
+    return 'v'+bytes.length+':'+bytes.toString('base64');
+  }
+  const type=typeof value;
+  if(type==='object'||type==='function'){
+    if(!objects.has(value))objects.set(value,++serial);
+    return 'o'+objects.get(value);
+  }
+  const text=String(value);
+  return type[0]+text.length+':'+text;
+}
+function material(value,password,field){
+  if(!value)return '';
+  if(!Array.isArray(value))return option(value)+':'+option(password);
+  return sequence(value,item=>{
+    const get=(key,fallback)=>{
+      if(!item||typeof item!=='object'||ArrayBuffer.isView(item))return fallback;
+      return field==='buf'?item[key]||fallback:item[key]===undefined?fallback:item[key];
+    };
+    return option(get(field,item))+':'+option(get('passphrase',password));
+  });
+}
+function tlsName(o){
+  const present=v=>v?option(v):'';
+  return [present(o.ca),present(o.cert),o.clientCertEngine,o.ciphers,
+    material(o.key,o.passphrase,'pem'),material(o.pfx,o.passphrase,'buf'),
+    o.rejectUnauthorized,o.servername!==o.host?o.servername:'',o.minVersion,o.maxVersion,o.secureProtocol,
+    present(o.crl),o.honorCipherOrder,o.ecdhCurve,o.dhparam,o.secureOptions,o.sessionIdContext,
+    o.sigalgs?JSON.stringify(o.sigalgs):'',o.privateKeyIdentifier,o.privateKeyEngine,
+    present(o.secureContext),option(o.allowPartialTrustChain),present(o.ALPNProtocols),
+    present(o.certificateCompression),option(o.minDHSize),present(o.pskCallback),
+    option(o.requestOCSP),present(o.session)].join(':');
+}
+function remove(table,key,item){
+  const list=table[key];
+  if(!list)return;
+  const index=list.indexOf(item);
+  if(index!==-1)list.splice(index,1);
+  if(!list.length)delete table[key];
+}
+class Agent extends EventEmitter {
+  static defaultMaxSockets=Infinity;
+  constructor(options={},protocol='http:'){
+    super();
+    this.options=Object.assign(Object.create(null),{noDelay:true},options,{path:null});
+    this.protocol=protocol;
+    this.defaultPort=protocol==='https:'?443:80;
+    this.keepAlive=!!options.keepAlive;
+    this.keepAliveMsecs=options.keepAliveMsecs||1000;
+    this.maxSockets=options.maxSockets||Agent.defaultMaxSockets;
+    this.maxTotalSockets=options.maxTotalSockets??Infinity;
+    if(typeof this.maxTotalSockets!=='number'){
+      throw require('./module-errors.ts').invalidType('maxTotalSockets','number',this.maxTotalSockets);
+    }
+    if(!(this.maxTotalSockets>=1)){
+      throw Object.assign(RangeError('The value of "maxTotalSockets" is out of range. It must be >= 1. Received '+this.maxTotalSockets),
+        {code:'ERR_OUT_OF_RANGE'});
+    }
+    this.maxFreeSockets=options.maxFreeSockets||256;
+    this.totalSocketCount=0;
+    this.scheduling=options.scheduling??'lifo';
+    if(!['fifo','lifo'].includes(this.scheduling))throw Object.assign(
+      TypeError("The argument 'scheduling' must be one of: 'fifo', 'lifo'. Received '"+this.scheduling+"'"),
+      {code:'ERR_INVALID_ARG_VALUE'});
+    const buffer=options.agentKeepAliveTimeoutBuffer;
+    this.agentKeepAliveTimeoutBuffer=Number.isFinite(buffer)&&buffer>=0?buffer:1000;
+    this.sockets=Object.create(null);
+    this.freeSockets=Object.create(null);
+    this.requests=Object.create(null);
+    this[route]=proxyConfig(options.proxyEnv,protocol);
+    this.on('free',(socket,options)=>this._free(socket,options));
+  }
+  #queued=new WeakMap();
+  getName(o={}){
+    let name=[o.host||'localhost',o.port||'',o.localAddress||''].join(':');
+    if(o.family===4||o.family===6)name+=':'+o.family;
+    if(o.socketPath)name+=':'+o.socketPath;
+    return name;
+  }
+  createConnection(options,callback){
+    const host=options._resolvedHost||options.host;
+    const local=host==='localhost'&&!options.lookup;
+    return net.createConnection({...options,host:local?(options.family===6?'::1':'127.0.0.1'):host},callback);
+  }
+  keepSocketAlive(socket){
+    socket.setKeepAlive(true,this.keepAliveMsecs);
+    socket.unref();
+    let timeout=this.options.timeout||0;
+    const hint=/^timeout=(\d+)/i.exec(socket._httpMessage?.res?.headers?.['keep-alive']||'');
+    if(hint){
+      const margin=Number(hint[1])*1000-this.agentKeepAliveTimeoutBuffer;
+      if(margin<=0)return false;
+      if(timeout>margin)timeout=margin;
+    }
+    if(socket.timeout!==timeout)socket.setTimeout(timeout);
+    return true;
+  }
+  reuseSocket(socket,request){
+    socket[idle]?.();
+    socket.ref();
+    request.reusedSocket=true;
+  }
+  addRequest(req,options,port,localAddress){
+    if(typeof options==='string')options={host:options,port,localAddress};
+    const o={host:req.host,port:req.port,...this.options,...options};
+    if(o.path===null)delete o.path;
+    const name=this.getName(o);
+    const pool=this.freeSockets[name];
+    while(pool?.length){
+      const socket=this.scheduling==='fifo'?pool.shift():pool.pop();
+      if(!pool.length)delete this.freeSockets[name];
+      if(socket.destroyed||!socket.writable)continue;
+      this.reuseSocket(socket,req);
+      (this.sockets[name]??=[]).push(socket);
+      req.onSocket(socket);
+      return;
+    }
+    if((this.sockets[name]?.length||0)<this.maxSockets&&this.totalSocketCount<this.maxTotalSockets){
+      this.createSocket(req,o,(err,socket)=>req.onSocket(socket,err));
+    }else{
+      (this.requests[name]??=[]).push(req);
+      this.#queued.set(req,o);
+      req.once('close',()=>remove(this.requests,name,req));
+      if(this.totalSocketCount>=this.maxTotalSockets){
+        // A free socket for a different origin can otherwise block this
+        // queue indefinitely when the agent has no idle timeout.
+        Object.values(this.freeSockets)[0]?.[0]?.destroy();
+      }
+    }
+  }
+  createSocket(req,options,cb){
+    const key=this.getName(options);
+    let called=false;
+    const done=(err,socket)=>{
+      if(called)return;
+      called=true;
+      if(err)return cb(err);
+      (this.sockets[key]??=[]).push(socket);
+      this.totalSocketCount++;
+      const free=()=>this.emit('free',socket,options);
+      const timeout=()=>{if(socket[idle])socket.destroy()};
+      const detach=()=>{
+        socket[idle]?.();
+        socket.removeListener('agentRemove',detach);
+        socket.removeListener('close',detach);
+        socket.removeListener('timeout',timeout);
+        socket.removeListener('free',free);
+        this.totalSocketCount--;
+        this.removeSocket(socket,options);
+      };
+      socket.once('close',detach);
+      socket.once('agentRemove',detach);
+      socket.on('timeout',timeout);
+      socket.on('free',free);
+      cb(null,socket);
+    };
+    const socket=this.createConnection(options,done);
+    if(socket)done(null,socket);
+  }
+  _free(socket,options){
+    const name=this.getName(options);
+    if(!socket.writable||socket.destroyed)return socket.destroy();
+    remove(this.sockets,name,socket);
+    const waiting=this.requests[name]?.[0];
+    if(waiting){
+      remove(this.requests,name,waiting);
+      (this.sockets[name]??=[]).push(socket);
+      waiting.onSocket(socket);
+      return;
+    }
+    if(!this.keepAlive||(this.totalSocketCount>=this.maxTotalSockets&&Object.keys(this.requests).length)||
+       (this.freeSockets[name]?.length||0)>=this.maxFreeSockets||
+       this.totalSocketCount>this.maxTotalSockets||!this.keepSocketAlive(socket))return socket.destroy();
+    socket._httpMessage=null;
+    const discard=()=>socket.destroy();
+    for(const event of ['data','error','timeout','end'])socket.once(event,discard);
+    socket[idle]=()=>{
+      for(const event of ['data','error','timeout','end'])socket.removeListener(event,discard);
+      delete socket[idle];
+    };
+    (this.freeSockets[name]??=[]).push(socket);
+  }
+  removeSocket(socket,options){
+    const name=this.getName(options);
+    remove(this.sockets,name,socket);
+    remove(this.freeSockets,name,socket);
+    const next=this.requests[name]?.[0]||Object.values(this.requests)[0]?.[0];
+    if(next){
+      const o=this.#queued.get(next);
+      remove(this.requests,this.getName(o),next);
+      if(!next.destroyed)this.addRequest(next,o);
+    }
+  }
+  destroy(){
+    for(const table of [this.sockets,this.freeSockets]){
+      for(const group of Object.values(table))for(const socket of group.slice())socket.destroy();
+    }
+  }
+}
+module.exports={Agent:callable(Agent),tlsName};

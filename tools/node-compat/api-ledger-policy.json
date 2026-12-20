@@ -812,8 +812,8 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Hyper HTTP/1.1 客户端和获授权的回环服务，支持分块响应 cork 与请求头超时，未实现完整连接池和 keep-alive 语义",
-        "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB，每个连接处理一个请求。未实现 HTTP/2 或转发代理",
+        "HTTP/1.1 支持单个进程内的连接复用。已关闭套接字的排队事件时序和响应完成事件仍有差异。",
+        "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB。Hyper 发送尾字段要求客户端声明 TE 和响应声明 Trailer。原始字段的大小写和顺序仅在首个请求头上保留。",
         "严格 CSP 下 Fastify 5.6 因 new Function 被拒绝",
         "分块上传按读取需求传递数据，可在请求结束前读取响应。Linux 可通过授权的 socketPath 通信",
         "原生 fetch 复用 node-fetch 2 和同一 HTTP 授权通道。响应体是 Node 流，未覆盖完整 WHATWG Fetch 行为。",
@@ -836,7 +836,10 @@
         "tools/node-compat/http-proxy.ts",
         "crates/cavetto-spidermonkey/src/node_io/proxy.rs",
         "tools/node-compat/websocket.ts",
-        "crates/cavetto-spidermonkey/src/node_io/websocket.rs"
+        "crates/cavetto-spidermonkey/src/node_io/websocket.rs",
+        "tools/node-compat/http-agent.cjs",
+        "tools/node-compat/net.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -852,7 +855,8 @@
         "tools/node-compat/worker-services-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/http-proxy-interop.mts",
-        "tools/node-compat/websocket-interop.mts"
+        "tools/node-compat/websocket-interop.mts",
+        "tools/node-compat/http-interop.mts"
       ],
       "tested_surfaces": [
         "HTTP/1.1 客户端与服务端",
@@ -866,7 +870,8 @@
         "通过全局 fetch 读取分块 gzip 响应，验证未授权端口被拒绝",
         "MessageEvent 与 CloseEvent 的全局构造器、只读属性与初始化参数",
         "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道",
-        "HTTP 响应解析器空闲上限及重复请求、WebSocket 全局构造器、子协议、文本、Blob、跨块二进制和双向关闭"
+        "HTTP 响应解析器空闲上限及重复请求、WebSocket 全局构造器、子协议、文本、Blob、跨块二进制和双向关闭",
+        "HTTP/1.1 Agent 排队、复用与调度，取消信号、重复字段、分块尾字段、临时响应与关闭空闲连接"
       ],
       "note": ""
     },
@@ -906,7 +911,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "复用 TLS/HTTP 子集；必须校验证书，无完整 Agent/连接池配置",
+        "HTTPS 复用 HTTP 连接池，TLS 身份须由宿主配置。尚未覆盖完整的会话缓存和 Agent 配置。",
         "仅支持宿主指定的身份和 HTTP/1.1 协商，监听不支持自定义 ALPN 回调",
         "Linux 支持授权的 socketPath 和回环源地址绑定。rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链",
         "代理和目标须在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。"
@@ -925,20 +930,23 @@
         "tools/node-compat/net.cjs",
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/http-proxy.ts",
-        "crates/cavetto-spidermonkey/src/node_io/proxy.rs"
+        "crates/cavetto-spidermonkey/src/node_io/proxy.rs",
+        "tools/node-compat/http-agent.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
-        "tools/node-compat/http-proxy-interop.mts"
+        "tools/node-compat/http-proxy-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "HTTPS 构造参数与 HTTP/1.1 默认 ALPN、宿主证书匹配及超时属性",
         "AbortSignal 取消与监听器释放、服务端套接字超时销毁和关闭",
         "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
-        "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道"
+        "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道",
+        "HTTPS Agent 构造和按 TLS 选项区分连接名称"
       ],
       "note": ""
     },

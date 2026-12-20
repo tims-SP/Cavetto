@@ -155,6 +155,7 @@ jobs:
           node tools/node-compat/events-interop.mts "$exe" > results/node-compat/events-interop.json
           node tools/node-compat/socket-interop.mts "$exe" > results/node-compat/socket-interop.json
           node tools/node-compat/module-interop.mts "$exe" > results/node-compat/module-interop.json
+          node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
           node tools/node-compat/fork-entry.mts "$exe" > results/node-compat/fork-entry.json
           node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json
           node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json

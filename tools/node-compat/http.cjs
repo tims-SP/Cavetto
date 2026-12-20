@@ -5,7 +5,7 @@ const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
 const {HTTPParser}=require('http-parser-js');
 const {IncomingMessage:UpstreamIncomingMessage}=require('./vendor/gjsify-http/incoming-message.ts');
 const {STATUS_CODES,METHODS:UPSTREAM_METHODS}=require('./vendor/gjsify-http/constants.ts');
-const {validateHeaderValue,isValidHeaderName,isValidHeaderValue}=require('./http-headers.ts');
+const {validateHeaderValue,isValidHeaderName,isValidHeaderValue,distinct,joined,trailers}=require('./http-headers.ts');
 const {validateHeaderName}=require('./vendor/gjsify-http/validators.ts');
 const net=require('./net.cjs'),tls=require('./tls.cjs'),dns=require('./dns.cjs');
 const {URL}=require('whatwg-url');
@@ -34,21 +34,40 @@ function releaseParser(parser){
 const MAX_BODY=8*1024*1024;
 const error=(code,message)=>Object.assign(Error(message),{code});
 class IncomingMessage extends UpstreamIncomingMessage {
+  constructor(socket){
+    super();
+    this.socket=socket;
+    if(socket?.readableHighWaterMark!==undefined)this._readableState.highWaterMark=socket.readableHighWaterMark;
+    this.rawTrailers=[];
+    this.joinDuplicateHeaders=false;
+    delete this.headers;
+  }
+  get connection(){return this.socket}
+  set connection(socket){this.socket=socket}
+  get headers(){return this._headers??=joined(this.rawHeaders,this.joinDuplicateHeaders)}
+  set headers(value){this._headers=value}
+  get headersDistinct(){return this._distinct??=distinct(this.rawHeaders)}
+  set headersDistinct(value){this._distinct=value}
+  get trailers(){return this._trailers??=joined(this.rawTrailers,this.joinDuplicateHeaders)}
+  set trailers(value){this._trailers=value}
+  get trailersDistinct(){return this._distinctTrailers??=distinct(this.rawTrailers)}
+  set trailersDistinct(value){this._distinctTrailers=value}
+  _receiveTrailers(raw){
+    this.rawTrailers=raw;
+    this._trailers=this._distinctTrailers=undefined;
+  }
+  get signal(){
+    if(!this._abortController){
+      this._abortController=new AbortController();
+      if(this.aborted)this._abortController.abort();
+      else this.once('aborted',()=>this._abortController.abort());
+    }
+    return this._abortController.signal;
+  }
   _read(){this.socket?.resume()}
-  destroy(e){const done=this.complete;const result=super.destroy(e);if(done)this.aborted=false;return result}
+  destroy(e){const done=this.complete;if(!done&&!this.destroyed&&!this.aborted){this.aborted=true;this.emit('aborted')}const result=super.destroy(e);if(done)this.aborted=false;return result}
 }
-class Agent extends EventEmitter{
- constructor(options={},protocol='http:'){
-  super();
-  this.options=options;
-  this.protocol=protocol;
-  this.defaultPort=80;
-  this.keepAlive=!!options.keepAlive;
-  this.sockets=new Set();
-  this[route]=proxyConfig(options.proxyEnv,protocol);
- }
- destroy(){for(const s of this.sockets)s.destroy();this.sockets.clear()}
-}
+const {Agent}=require('./http-agent.cjs');
 const globalAgent=new Agent();
 function setGlobalProxyFromEnv(env=process.env){
  validateEnv(env);
@@ -76,15 +95,59 @@ function parseOptions(input,options,protocol){
  return o;
 }
 class OutgoingMessage extends Writable {
- constructor(){super({autoDestroy:false});this.headers=new Map();this.headersSent=false;this.socket=null;}
- setHeader(k,v){validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])validateHeaderValue(k,String(x));if(v===undefined)validateHeaderValue(k,v);if(this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','headers already sent');this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
+ constructor(){super({autoDestroy:false});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];}
+ get socket(){return this._socket}
+ set socket(value){this._socket=value}
+ get connection(){return this.socket}
+ set connection(value){this.socket=value}
+ get headersSent(){return !!this._sent}
+ set headersSent(value){this._sent=value}
+ setTimeout(ms,cb){
+   if(cb)this.on('timeout',cb);
+   if(this.socket)this.socket.setTimeout(ms);
+   else this.once('socket',socket=>socket.setTimeout(ms));
+   return this;
+ }
+ appendHeader(name,value){
+   const previous=this.getHeader(name);
+   if(previous===undefined)return this.setHeader(name,value);
+   return this.setHeader(this.headers.get(name.toLowerCase()).name,[].concat(previous,value));
+ }
+ setHeaders(fields){
+   if(this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','headers already sent');
+   if(!(fields instanceof Map || fields instanceof Headers))throw Object.assign(TypeError('Expected Headers or Map'),{code:'ERR_INVALID_ARG_TYPE'});
+   const cookies=[];
+   for(const [key,value] of fields){
+     if(typeof key==='string'&&key.toLowerCase()==='set-cookie')cookies.push(...[].concat(value));
+     else this.setHeader(key,value);
+   }
+   if(cookies.length){
+     const raw=fields.raw?.()||{};
+     const values=fields.getSetCookie?.()??raw[Object.keys(raw).find(k=>k.toLowerCase()==='set-cookie')]??cookies;
+     this.setHeader('set-cookie',values);
+   }
+   return this;
+ }
+ addTrailers(fields){this._trailers=trailers(fields)}
+ _implicitHeader(){throw error('ERR_METHOD_NOT_IMPLEMENTED','The _implicitHeader() method is not implemented')}
+ flushHeaders(){if(!this.headersSent)this._implicitHeader()}
+ write(chunk,enc,cb){
+   if(chunk===null)throw Object.assign(TypeError('May not write null values to stream'),{code:'ERR_STREAM_NULL_VALUES'});
+   if(typeof chunk!=='string'&&!(chunk instanceof Uint8Array)){
+     throw Object.assign(TypeError('The "chunk" argument must be of type string or an instance of Buffer or Uint8Array. Received '+require('./argument-errors.ts').received(chunk)),{code:'ERR_INVALID_ARG_TYPE'});
+   }
+   if(this._implicitHeader===OutgoingMessage.prototype._implicitHeader&&!this.headersSent)this._implicitHeader();
+   return super.write(chunk,enc,cb);
+ }
+ setHeader(k,v){if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])validateHeaderValue(k,String(x));if(v===undefined)validateHeaderValue(k,v);this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
  getHeader(k){return this.headers.get(String(k).toLowerCase())?.value}
- getHeaders(){return Object.fromEntries([...this.headers].map(([k,v])=>[k,v.value]))}
+ getHeaders(){return Object.assign(Object.create(null),Object.fromEntries([...this.headers].map(([k,v])=>[k,v.value])))}
  getHeaderNames(){return Object.keys(Object.fromEntries(this.headers))}
  getRawHeaderNames(){return this.getHeaderNames().map(k=>this.headers.get(k).name)}
  hasHeader(k){return this.headers.has(String(k).toLowerCase())}
  removeHeader(k){if(this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','headers already sent');this.headers.delete(String(k).toLowerCase())}
  _write(chunk,enc,cb){
+   if(!this.socket){this.once('socket',()=>this._write(chunk,enc,cb));return}
    if (!this.socket?.writable) return cb(error('ERR_SOCKET_CLOSED','No writable socket'));
    if (!this.headersSent) { this._implicitHeader(); this.headersSent=true; }
    this.socket.write(chunk,enc,cb);
@@ -97,6 +160,8 @@ class OutgoingMessage extends Writable {
 class ClientRequest extends OutgoingMessage {
  constructor(o,callback){
   super();
+  if(typeof o==='string'||o instanceof URL)o=parseOptions(o,undefined,'http:');
+  o??={};
   for (const key of ['hostname','host']) {
    const value=o[key];
    if(value!=null&&typeof value!=='string'){
@@ -107,10 +172,10 @@ class ClientRequest extends OutgoingMessage {
   }
   this.method=String(o.method||'GET').toUpperCase();validateHeaderName(this.method);
   this.path=o.path||'/';if(!this.path.startsWith('/')||/[^\x21-\x7e]/.test(this.path))throw error('ERR_UNESCAPED_CHARACTERS','invalid request target');
-  this.protocol=o.protocol;this.host=o.hostname||o.host||'127.0.0.1';this.host=this.host.replace(/^\[|\]$/g,'');
+  this.protocol=o.protocol||'http:';this.host=o.hostname||o.host||'localhost';this.host=this.host.replace(/^\[|\]$/g,'');
   this.port=Number(o.port||(this.protocol==='https:'?443:80));if(!Number.isInteger(this.port)||this.port<=0||this.port>65535)throw error('ERR_SOCKET_BAD_PORT','invalid port');
   this.options=o;this.agent=o.agent===false?null:o.agent||(this.protocol==='https:'?require('./https.cjs'):module.exports).globalAgent;
-  this.chunks=[];this.length=0;this.headersSent=false;this.aborted=false;this.socket=null;this.res=null;this.timeoutMs=o.timeout||0;
+  this.reusedSocket=false;this.chunks=[];this.length=0;this.headersSent=false;this.aborted=false;this.socket=null;this.res=null;this.timeoutMs=o.timeout||0;
   if(o.socketPath!==undefined&&typeof o.socketPath!=='string')throw error('ERR_INVALID_ARG_TYPE','Invalid socket path');
   if(Array.isArray(o.headers)){
     const list=o.headers;
@@ -119,6 +184,8 @@ class ClientRequest extends OutgoingMessage {
     for(const [k,v] of pairs)this.setHeader(k,this.hasHeader(k)?[].concat(this.getHeader(k),v):v);
   }else if(o.headers)for(const [k,v] of Object.entries(o.headers))this.setHeader(k,v);
   if(!Array.isArray(o.headers)&&o.auth&&!this.hasHeader('authorization'))this.setHeader('Authorization','Basic '+Buffer.from(o.auth).toString('base64'));
+   if(this.options.setDefaultHeaders!==false&&this.options.setHost!==false&&!Array.isArray(this.options.headers)&&!this.hasHeader('host')){const host=this.host.includes(':')?'['+this.host+']':(this.options.hostname||this.options.host||'localhost');this.setHeader('Host',host+((this.protocol==='https:'?443:80)===this.port?'':':'+this.port))}
+
   if(callback)this.once('response',callback);
   const signal=o.signal;
   if(signal!==undefined){
@@ -131,9 +198,36 @@ class ClientRequest extends OutgoingMessage {
     this.once('close',()=>signal.removeEventListener('abort',onAbort));
    }
   }
+  if(!this.destroyed){
+   this.#connection=this.#open();
+   this.#connection.catch(e=>this.destroy(e));
+  }
  }
- setTimeout(ms,cb){this.timeoutMs=ms;if(cb)this.once('timeout',cb);if(this.socket)this.socket.setTimeout(ms,()=>this.emit('timeout'));return this}
+ #connection;
+ get path(){return this._path}
+ set path(value){this._path=value}
+ clearTimeout(cb){return this.setTimeout(0,cb)}
+ setNoDelay(value=true){if(this.socket)this.socket.setNoDelay(value);else this.once('socket',s=>s.setNoDelay(value));return this}
+ setSocketKeepAlive(value=false,delay=0){if(this.socket)this.socket.setKeepAlive(value,delay);else this.once('socket',s=>s.setKeepAlive(value,delay));return this}
+ _implicitHeader(){
+   if(this.#dispatch)return;
+   this.#chunked=!this.hasHeader('content-length')&&(!['GET','HEAD','DELETE','OPTIONS','TRACE','CONNECT'].includes(this.method)||this.hasHeader('transfer-encoding'));
+   this.#dispatch=this.start();
+   this.#dispatch.catch(e=>this.destroy(e));
+ }
+ setTimeout(ms,cb){this.timeoutMs=ms;if(cb)this.once('timeout',cb);if(this.socket)this.socket.setTimeout(ms);return this}
  #dispatch;
+ #assigned;
+ onSocket(socket,err){
+   if(this.#assigned){
+     const done=this.#assigned;
+     this.#assigned=undefined;
+     if(!err)this.socket=socket;
+     done(socket,err);
+   }else if(err)this.destroy(err);
+   else if(this.socket&&this.socket!==socket)socket.destroy();
+   else {this.socket=socket;this.emit('socket',socket)}
+ }
  #chunked=false;
  #sendChunk(chunk,cb){
   const socket=this.socket;
@@ -163,22 +257,75 @@ class ClientRequest extends OutgoingMessage {
    cb();
  }
  _final(cb){
-  if(this.#chunked){this.socket.write('0\r\n\r\n',cb);return}
+  if(this.#chunked){
+    const tail=this._trailers.map(([k,v])=>k+': '+v+'\r\n').join('');
+    this.#dispatch.then(()=>this.socket.write('0\r\n'+tail+'\r\n','latin1',cb),cb);return
+  }
   (this.#dispatch??=this.start()).then(()=>cb(),e=>{this.destroy(e);cb()})}
  abort(){if(this.aborted)return;this.aborted=true;this.emit('abort');this.destroy()}
- _destroy(e,cb){this.socket?.destroy();if(this.res&&!this.res.complete)this.res.destroy(e||error('ECONNRESET','request destroyed'));cb(e)}
- async start(){
+ _destroy(e,cb){if(this.socket?._httpMessage===this)this.socket.destroy();if(this.res&&!this.res.complete)this.res.destroy(e);cb(e)}
+ async #open(){
    if(this.destroyed)return;
-   let ip=this.host;
+   let ip=this.options.hostname||this.options.host||this.options.lookup?this.host:'127.0.0.1';
+   if(ip==='localhost'&&!this.options.lookup)ip=this.options.family===6?'::1':'127.0.0.1';
    const config=this.agent?.[route];
    const proxy=config&&!this.options.socketPath&&!config.bypass(ip,this.port)?config:null;
    if(!this.options.socketPath&&(proxy||!this.options.lookup)&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:this.options.family||0});ip=r.address}
    if(this.destroyed)return;
-   if(!Array.isArray(this.options.headers)&&!this.hasHeader('host')){const host=this.host.includes(':')?'['+this.host+']':(this.options.hostname||this.options.host||'localhost');this.setHeader('Host',host+((this.protocol==='https:'?443:80)===this.port?'':':'+this.port))}
-   // A single request per connection: response framing cannot leak into a later request.
-   if(!this.hasHeader('connection'))this.setHeader('Connection',this.agent?'keep-alive':'close');
+   const target={host:ip,port:this.port,path:this.options.socketPath,lookup:this.options.lookup,
+    family:this.options.family,hints:this.options.hints,localAddress:this.options.localAddress,
+    autoSelectFamily:this.options.autoSelectFamily};
+   if(proxy){
+     target.host=proxy.host;
+     target.port=proxy.port;
+     target.lookup=undefined;
+     target[route]={ip,port:this.port,secureProxy:proxy.secureProxy,auth:proxy.auth};
+   }
+   const secure=this.protocol==='https:';
+   if(secure)Object.assign(target,{
+     servername:this.options.servername||this.options.hostname||this.options.host||'localhost',
+     ca:this.options.ca??this.agent?.options?.ca,
+     rejectUnauthorized:this.options.rejectUnauthorized??this.agent?.options?.rejectUnauthorized
+   });
+   const pooled=!proxy&&!this.options.createConnection&&this.agent?.addRequest;
+   let socket;
+   if(pooled){
+     socket=await new Promise((resolve,reject)=>{
+       this.#assigned=(socket,err)=>err?reject(err):resolve(socket);
+       this.agent.addRequest(this,{...target,host:this.host,_resolvedHost:target.host,socketPath:this.options.socketPath});
+     });
+   }else if(!proxy&&this.options.createConnection){
+     socket=await new Promise((resolve,reject)=>{
+       const value=this.options.createConnection(target,(err,socket)=>err?reject(err):resolve(socket));
+       if(value)resolve(value);
+     });
+   }else socket=secure?tls.connect(target):net.createConnection(target);
+   if(this.destroyed){socket.destroy();return}
+   this.socket=socket;
+   socket._httpMessage=this;
+   const timeout=this.timeoutCb=()=>this.emit('timeout');
+   socket.on('timeout',timeout);
+   if(this.timeoutMs)socket.setTimeout(this.timeoutMs);
+   const earlyError=e=>this.destroy(e);
+   const earlyClose=()=>this.destroy(error('ECONNRESET','socket hang up'));
+   socket.once('error',earlyError);
+   socket.once('close',earlyClose);
+   if(!pooled)await Promise.resolve();
+   if(!this.destroyed)this.emit('socket',socket);
+   return {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose};
+ }
+ async start(){
+   const state=await this.#connection;
+   if(!state||this.destroyed)return;
+   const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose}=state;
+   socket.removeListener('error',earlyError);
+   socket.removeListener('close',earlyClose);
+   if(!this.hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
+     this.setHeader('Host',this.host+':'+this.port);
+   }
+   if(this.options.setDefaultHeaders!==false&&!this.hasHeader('connection'))this.setHeader('Connection',this.agent?'keep-alive':'close');
    if(this.hasHeader('transfer-encoding')&&(!this.#chunked||this.hasHeader('content-length')||String(this.getHeader('transfer-encoding')).toLowerCase()!=='chunked'))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous request framing');
-   if(this.#chunked)this.setHeader('Transfer-Encoding','chunked');
+   if(this.#chunked&&!this.hasHeader('transfer-encoding'))this.setHeader('Transfer-Encoding','chunked');
    if(this.hasHeader('content-length')&&(!/^\d+$/.test(String(this.getHeader('content-length')))||Number(this.getHeader('content-length'))!==this.length))throw error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch');
    if(this.length&&!this.#chunked&&!this.hasHeader('content-length'))this.setHeader('Content-Length',String(this.length));
    let path=this.path;
@@ -191,61 +338,102 @@ class ClientRequest extends OutgoingMessage {
    let raw=this.method+' '+path+' HTTP/1.1\r\n';
    for(const {name,value} of this.headers.values())for(const x of Array.isArray(value)?value:[value])raw+=name+': '+String(x)+'\r\n';
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
-   const target={host:ip,port:this.port,path:this.options.socketPath,lookup:this.options.lookup,
-    family:this.options.family,hints:this.options.hints,localAddress:this.options.localAddress,
-    autoSelectFamily:this.options.autoSelectFamily};
-   if(proxy){
-     target.host=proxy.host;
-     target.port=proxy.port;
-     target.lookup=undefined;
-     target[route]={ip,port:this.port,secureProxy:proxy.secureProxy,auth:proxy.auth};
-   }
-   const socket=this.protocol==='https:'?tls.connect({...target,servername:this.options.servername||this.options.hostname||this.options.host||'localhost',ca:this.options.ca??this.agent?.options?.ca,rejectUnauthorized:this.options.rejectUnauthorized??this.agent?.options?.rejectUnauthorized}):!proxy&&this.options.createConnection
-      ? this.options.createConnection({host:ip,port:this.port},()=>{})
-      :net.createConnection(target);
-   this.socket=socket;if(this.agent?.sockets instanceof Set){this.agent.sockets.add(socket);socket.once('close',()=>this.agent.sockets.delete(socket))}
-   if(this.timeoutMs)socket.setTimeout(this.timeoutMs,()=>this.emit('timeout'));
    let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
    const fail=e=>{if(done)return;done=true;if(res&&!res.complete)res.destroy(e);else this.destroy(e);socket.destroy()};
    parser[HTTPParser.kOnHeadersComplete]=info=>{
+      if(done)throw error('HPE_INVALID_CONSTANT','unexpected response after completion');
       if(info.upgrade||info.statusCode===101)throw error('ENOTSUP','protocol upgrade not installed');
-      if(info.statusCode>=100&&info.statusCode<200){interim=true;return true}
+      if(info.statusCode>=100&&info.statusCode<200){
+        interim=true;
+        if(info.statusCode===100)this.emit('continue');
+        this.emit('information',{statusCode:info.statusCode,statusMessage:info.statusMessage,
+          httpVersion:info.versionMajor+'.'+info.versionMinor,httpVersionMajor:info.versionMajor,httpVersionMinor:info.versionMinor,
+          headers:joined(info.headers),rawHeaders:info.headers.slice()});
+        return true;
+      }
       if(res)throw error('HPE_INVALID_CONSTANT','duplicate response');
-      res=new IncomingMessage();this.res=res;res.socket=socket;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
+      res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       const lengths=[],transfers=[];
       for(let i=0;i<info.headers.length;i+=2){const k=info.headers[i].toLowerCase(),v=info.headers[i+1];validateHeaderName(k);validateHeaderValue(k,v);
         if(k==='content-length')lengths.push(v);if(k==='transfer-encoding')transfers.push(v);
-        if(k==='set-cookie')res.headers[k]=[...(res.headers[k]||[]),v];else res.headers[k]=res.headers[k]===undefined?v:res.headers[k]+', '+v;}
+      }
       if(lengths.length>1||transfers.length>1||(lengths.length&&transfers.length)||lengths.some(v=>!/^\d+$/.test(v)))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous HTTP framing');
       if(transfers.length&&transfers[0].toLowerCase()!=='chunked')throw error('HPE_INVALID_TRANSFER_ENCODING','unsupported response framing');
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
-      res.once('close',()=>{if(!res.complete)socket.destroy()});this.emit('response',res);
+      res.once('close',()=>{if(!res.complete)socket.destroy()});
+      res.once('end',()=>{
+        if(!done||!parser)return;
+        const reusable=pooled&&info.shouldKeepAlive&&this.writableFinished&&!socket.destroyed&&
+          String(this.getHeader('connection')).toLowerCase()!=='close'&&parser.state==='RESPONSE_LINE'&&!parser.line;
+        cleanup();
+        this.destroyed=true;
+        if(reusable)socket.emit('free');else socket.destroy();
+        this.emit('close');
+      });
+      this.emit('response',res);
       return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
    };
+   parser[HTTPParser.kOnHeaders]=fields=>res?._receiveTrailers(fields.slice());
    parser[HTTPParser.kOnBody]=(chunk,offset,length)=>{if(!res||done)return;bodyBytes+=length;if(bodyBytes>MAX_BODY)throw error('EFBIG','response body limit');if(!res.push(chunk.subarray(offset,offset+length)))socket.pause()};
-   parser[HTTPParser.kOnMessageComplete]=()=>{if(interim){interim=false;return}if(done||!res)return;done=true;res.complete=true;socket.removeListener('data',onData);res.push(null);socket.destroy();this.emit('close')};
-   const onData=chunk=>{if(!parser)return;try{const r=parser.execute(chunk);if(r instanceof Error)fail(r)}catch(e){fail(e)}};socket.on('data',onData);
-   socket.on('end',()=>{if(!parser)return;try{const r=parser.finish();if(r instanceof Error)fail(r);if(!done)fail(error('ECONNRESET','incomplete response'))}catch(e){fail(e)}});
-   socket.on('error',fail);socket.once('close',()=>{
+   parser[HTTPParser.kOnMessageComplete]=()=>{
+     if(interim){interim=false;return}
+     if(done||!res)return;
+     done=true;
+     res.complete=true;
+     res.push(null);
+     if(!pooled||!this.agent.keepAlive)socket.destroy();
+   };
+   const onData=chunk=>{
+     if(!parser)return;
+     try{
+       const r=parser.execute(chunk);
+       if(r instanceof Error)throw r;
+     }catch(e){if(done)socket.destroy();else fail(e)}
+   };
+   const onEnd=()=>{
+     if(!parser)return;
+     try{
+       const r=parser.finish();
+       if(r instanceof Error)fail(r);
+       if(!done)fail(error('ECONNRESET','incomplete response'));
+     }catch(e){fail(e)}
+   };
+   const cleanup=()=>{
      socket.removeListener('data',onData);
+     socket.removeListener('end',onEnd);
+     socket.removeListener('error',fail);
+     socket.removeListener('timeout',timeout);
+     socket.removeListener('close',onClose);
      const finished=parser;
      parser=null;
-     // close can fire inside execute(). Recycle only after the stack unwinds.
-     queueMicrotask(()=>releaseParser(finished));
-     if(!done)fail(error('ECONNRESET','socket closed'));
-   });
+     if(finished)queueMicrotask(()=>releaseParser(finished));
+   };
+   const onClose=()=>{
+     cleanup();
+     if(!done&&res){
+       done=true;
+       res.destroy();
+       this.emit('close');
+     }else if(!done)fail(error('ECONNRESET','socket hang up'));
+     else {this.destroyed=true;this.emit('close')}
+   };
+   socket.on('data',onData);
+   socket.on('end',onEnd);
+   socket.on('error',fail);
+   socket.once('close',onClose);
    const ready=new Promise((resolve,reject)=>{
     const failed=e=>reject(e);
     const closed=()=>reject(error('ECONNRESET','socket closed before connect'));
     socket.once('error',failed);socket.once('close',closed);
-    socket.once(this.protocol==='https:'?'secureConnect':'connect',()=>{
+    const send=()=>{
      socket.removeListener('error',failed);socket.removeListener('close',closed);
      this.headersSent=true;socket.write(Buffer.from(raw,'latin1'));
      for(const chunk of this.chunks)socket.write(chunk);
      this.chunks=[];resolve();
-    });
+    };
+    if(this.reusedSocket||(!socket.connecting&&(!secure||socket.secureConnecting===false)))send();
+    else socket.once(secure?'secureConnect':'connect',send);
    });
-   this.emit('socket',socket);
    return ready;
  }
 }

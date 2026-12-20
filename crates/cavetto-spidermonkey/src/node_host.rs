@@ -453,7 +453,15 @@ impl NodeHost {
             }
             "http_read" => json!(self.server.read_upload(id)),
             "http_active" => json!(self.server.active(id)),
-            "http_end" => json!(self.server.end(id)),
+            "http_end" => json!(self.server.end(id, &a[1])?),
+            "http_information" => {
+                self.server.information(id, a[1].as_u64().ok_or("EINVAL: status")?, &a[2])?;
+                Value::Null
+            }
+            "http_close_connections" => {
+                self.server.close_connections(id, a[1].as_bool().unwrap_or(false));
+                Value::Null
+            }
             "http_abort" => json!(self.server.abort(id)),
             "can_bind_loopback" => json!(self.io.can_bind_loopback(a[0].as_str().ok_or("EINVAL: address")?)?),
             "connect" => {

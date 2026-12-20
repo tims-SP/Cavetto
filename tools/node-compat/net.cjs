@@ -28,7 +28,7 @@ function portNumber(port){
 }
 class Socket extends Duplex{
  constructor(opts={}){
-  super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true});
+  super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
   this._scope=context.snapshot();
   this._id=null;
   this.connecting=false;
@@ -68,6 +68,15 @@ class Socket extends Duplex{
    this._wantRead=false;
   }
   this._scope=context.snapshot();
+  const signal=o.signal;
+  if(signal!==undefined){
+   if(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function')
+    throw Object.assign(TypeError('Expected an AbortSignal'),{code:'ERR_INVALID_ARG_TYPE'});
+   const abort=()=>this.destroy(require('./events.ts').abortError(signal));
+   if(signal.aborted){queueMicrotask(abort);return this}
+   signal.addEventListener('abort',abort,{once:true});
+   this.once('close',()=>signal.removeEventListener('abort',abort));
+  }
   if(o.path!==undefined){
    this.connecting=true;
    try{
@@ -173,7 +182,7 @@ class Socket extends Duplex{
  }
  _destroy(err,cb){this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
  _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs)}}
- setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this._timeoutMs=ms;this._touch();return this}
+ setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this.timeout=this._timeoutMs=ms;this._touch();return this}
  setNoDelay(){return this}setKeepAlive(){return this}ref(){return this}unref(){return this}destroySoon(){this.end();return this}
  address(){return this.localAddress ? {...this._local} : {}}
  get pending(){return this.connecting||this._id===null}
@@ -264,7 +273,7 @@ class Server extends EventEmitter{
  _finishClose(){if(this._id===null&&!this._connections.size)this.emit('close')}
 }
 Object.defineProperty(Server.prototype,"listening",{enumerable:true});
-function createConnection(...args){return new Socket().connect(...args)}
+function createConnection(...args){return new Socket(typeof args[0]==='object'&&args[0]||{}).connect(...args)}
 // Node also accepts net.Server(listener) and net.Socket() without new.
 function callable(ctor,name){
  Object.defineProperty(ctor,'name',{value:name});

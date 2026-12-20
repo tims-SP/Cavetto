@@ -128,6 +128,7 @@ impl Drop for ListenerGuard {
 }
 type SharedInput = Arc<Mutex<Option<BodyInput>>>;
 struct RequestGuard {
+    _busy: Arc<()>,
     id: u64,
     metrics: Arc<Metrics>,
     events: Events,
@@ -183,7 +184,12 @@ struct ReplyHead {
     headers: hyper::HeaderMap,
     rejection: Option<Chunk>,
 }
+type Trailers = Arc<Mutex<Option<hyper::HeaderMap>>>;
 struct RequestSlot {
+    // HTTP/1 abort tears down the transport. HTTP/2 only cancels this stream.
+    close_on_abort: Option<watch::Sender<bool>>,
+    interim: Option<mpsc::Sender<Vec<u8>>>,
+    trailers: Trailers,
     grant: Arc<ListenerGrant>,
     head: Option<oneshot::Sender<ReplyHead>>,
     pending_head: Option<ReplyHead>,
@@ -208,7 +214,8 @@ pub struct UpgradeTicket {
     pub lease: Arc<SocketLease>,
 }
 enum Event {
-    Connection(u64, u64, Value),
+    Connection(u64, u64, Value, ConnectionControl),
+    Trailers(u64, Vec<String>),
     ConnectionClosed(u64, u64),
     Request(u64, Value, RequestSlot),
     Data(u64, usize),
@@ -217,6 +224,7 @@ enum Event {
     ListenerClosed(u64),
 }
 struct ReplyBody {
+    trailers: Option<Trailers>,
     immediate: Option<Chunk>,
     rx: Option<mpsc::Receiver<Chunk>>,
     guard: Option<RequestGuard>,
@@ -228,6 +236,7 @@ struct ReplyBody {
 impl ReplyBody {
     fn empty() -> Self {
         Self {
+            trailers: None,
             immediate: None,
             rx: None,
             guard: None,
@@ -273,7 +282,14 @@ impl Body for ReplyBody {
         match Pin::new(rx).poll_recv(cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(None) => {
+                self.rx = None;
+                let trailers = self.trailers.take().and_then(|fields| {
+                    fields.lock().unwrap_or_else(|e| e.into_inner()).take()
+                });
                 self.finish();
+                if let Some(fields) = trailers {
+                    return Poll::Ready(Some(Ok(Frame::trailers(fields))));
+                }
                 Poll::Ready(None)
             }
             Poll::Ready(Some(chunk)) => {
@@ -321,8 +337,14 @@ async fn read_upload(
             let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
                 return events.send(Event::Data(id, 0)).map_err(|_| ());
             };
-            if let Ok(data) = frame.map_err(|_| ())?.into_data() {
-                if !data.is_empty() { break data; }
+            match frame.map_err(|_| ())?.into_data() {
+                Ok(data) if !data.is_empty() => break data,
+                Ok(_) => {}
+                Err(frame) => {
+                    if let Ok(fields) = frame.into_trailers() {
+                        events.send(Event::Trailers(id, flat_fields(&fields))).map_err(|_| ())?;
+                    }
+                }
             }
         };
         let n = data.len();
@@ -340,6 +362,10 @@ async fn read_upload(
 
 async fn service(
     mut req: Request<Incoming>,
+    close_on_abort: Option<watch::Sender<bool>>,
+    busy: Arc<()>,
+    mut writer: Option<Box<dyn AsyncWrite + Send + Unpin>>,
+    prefix: Option<Vec<u8>>,
     connection: u64,
     server: u64,
     local: Option<SocketAddr>,
@@ -432,20 +458,19 @@ async fn service(
     let input_len = input.bytes.len();
     let input = Arc::new(Mutex::new((!streaming).then_some(input)));
     let mut guard = RequestGuard {
+        _busy: busy,
         id: rid,
         metrics: metrics.clone(),
         events: events.clone(),
         finished: false,
         input: input.clone(),
     };
-    let (head_tx, head_rx) = oneshot::channel();
+    let (head_tx, mut head_rx) = oneshot::channel();
+    let (interim_tx, mut notices) = mpsc::channel::<Vec<u8>>(16);
     let (tx, rx) = mpsc::channel(8);
     let (abort, mut aborted) = watch::channel(false);
-    let raw: Vec<_> = parts
-        .headers
-        .iter()
-        .flat_map(|(k, v)| [k.as_str().to_string(), latin1(v.as_bytes())])
-        .collect();
+    let raw = prefix.and_then(|data| original_fields(&data, &parts.headers))
+        .unwrap_or_else(|| flat_fields(&parts.headers));
     let meta = json!({"server":server,"connection":connection,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
@@ -468,7 +493,11 @@ async fn service(
     } else {
         None
     };
+    let trailers = Arc::new(Mutex::new(None));
     let slot = RequestSlot {
+        close_on_abort,
+        interim: writer.is_some().then_some(interim_tx),
+        trailers: trailers.clone(),
         read_credit,
         grant: grant.clone(),
         head: Some(head_tx),
@@ -482,7 +511,30 @@ async fn service(
     if events.send(Event::Request(rid, meta, slot)).is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let head = tokio::select! {biased;_=cancelled(&mut cancel)=>return reject(StatusCode::FORBIDDEN),_=cancelled(&mut aborted)=>return reject(StatusCode::SERVICE_UNAVAILABLE),r=tokio::time::timeout(IO_TIMEOUT,head_rx)=>match r{Ok(Ok(v))=>v,_=>return reject(StatusCode::GATEWAY_TIMEOUT)}};
+    // HTTP/1.1 informational responses precede the final Hyper head. Drain
+    // already accepted notices in order, under the same deadline and grant.
+    let wait_head = async {
+        loop {
+            tokio::select! {
+                biased;
+                Some(bytes) = notices.recv() => {
+                    let output = writer.as_mut()?;
+                    output.write_all(&bytes).await.ok()?;
+                    output.flush().await.ok()?;
+                }
+                head = &mut head_rx => return head.ok(),
+            }
+        }
+    };
+    let head = tokio::select! {
+        biased;
+        _ = cancelled(&mut cancel) => return reject(StatusCode::FORBIDDEN),
+        _ = cancelled(&mut aborted) => return reject(StatusCode::SERVICE_UNAVAILABLE),
+        result = tokio::time::timeout(IO_TIMEOUT, wait_head) => match result {
+            Ok(Some(head)) => head,
+            _ => return reject(StatusCode::GATEWAY_TIMEOUT),
+        },
+    };
     if !grant.valid() {
         return reject(StatusCode::FORBIDDEN);
     }
@@ -496,6 +548,7 @@ async fn service(
         Response::new(ReplyBody::empty())
     } else {
         Response::new(ReplyBody {
+            trailers: Some(trailers),
             immediate: head.rejection,
             rx: Some(rx),
             guard: Some(guard),
@@ -512,10 +565,58 @@ async fn service(
 // Hyper owns parsing. Retain access to the transport on a header deadline
 // so the server can send a 408 after Hyper relinquishes the connection.
 // The lock is never held across await or shared between concurrent writers.
-struct HttpTransport<I>(Arc<Mutex<I>>);
+type Prefix = Arc<Mutex<Option<Vec<u8>>>>;
+struct HttpTransport<I>(Arc<Mutex<I>>, Prefix);
+
+fn flat_fields(headers: &hyper::HeaderMap) -> Vec<String> {
+    headers.iter().flat_map(|(name, value)| {
+        [name.as_str().to_owned(), latin1(value.as_bytes())]
+    }).collect()
+}
+
+// Preserve wire spelling and order on the first HTTP/1 request. Only expose
+// metadata when every field agrees with Hyper's parsed message.
+fn original_fields(data: &[u8], headers: &hyper::HeaderMap) -> Option<Vec<String>> {
+    let mut fields = [httparse::EMPTY_HEADER; 100];
+    let mut parsed = httparse::Request::new(&mut fields);
+    if !parsed.parse(data).ok()?.is_complete() || parsed.headers.len() != headers.len() {
+        return None;
+    }
+    let mut seen = HashMap::new();
+    let mut raw = Vec::with_capacity(headers.len() * 2);
+    for field in parsed.headers.iter() {
+        let name = field.name.to_ascii_lowercase();
+        let index = seen.entry(name.clone()).or_insert(0);
+        let value = headers.get_all(&name).iter().nth(*index)?;
+        if value.as_bytes() != field.value {
+            return None;
+        }
+        *index += 1;
+        raw.push(field.name.to_owned());
+        raw.push(latin1(value.as_bytes()));
+    }
+    Some(raw)
+}
+
+struct ConnectionControl {
+    server: u64,
+    active: Weak<()>,
+    stop: watch::Sender<bool>,
+}
+
 impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.0.lock().unwrap()).poll_read(cx, dst)
+        let before = dst.filled().len();
+        let result = Pin::new(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner())).poll_read(cx, dst);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            let mut data = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(prefix) = data.as_mut() {
+                let bytes = &dst.filled()[before..];
+                let n = bytes.len().min(16384usize.saturating_sub(prefix.len()));
+                prefix.extend_from_slice(&bytes[..n]);
+            }
+        }
+        result
     }
 }
 impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
@@ -552,10 +653,19 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     header_deadline: Duration,
 ) {
     let connection = id();
+    let active = Arc::new(());
+    let prefix = Arc::new(Mutex::new((!h2).then(Vec::new)));
+    let first = prefix.clone();
+    let (stop_socket, mut socket_cancel) = watch::channel(false);
     let _connection = if !h2 {
         let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
             "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
-        if events.send(Event::Connection(server, connection, meta)).is_err() { return; }
+        let control = ConnectionControl {
+            server,
+            active: Arc::downgrade(&active),
+            stop: stop_socket.clone(),
+        };
+        if events.send(Event::Connection(server, connection, meta, control)).is_err() { return; }
         Some(ConnectionGuard(events.clone(), server, connection))
     } else { None };
     let mut cancel = grant.cancel.subscribe();
@@ -567,11 +677,13 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             tokio::select! {
                 biased;
                 _ = cancelled(&mut cancel) => false,
+                _ = cancelled(&mut socket_cancel) => false,
                 _ = cancelled(&mut stop) => {
                     $conn.as_mut().graceful_shutdown();
                     tokio::select! {
                         biased;
                         _ = cancelled(&mut cancel) => {},
+                        _ = cancelled(&mut socket_cancel) => {},
                         _ = tokio::time::timeout(IO_TIMEOUT, &mut $conn) => {},
                     }
                     false
@@ -581,7 +693,18 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         }};
     }
     let weak = Arc::downgrade(&lease);
-    let svc = service_fn(move |req| {
+    let io = Arc::new(Mutex::new(stream));
+    let response_io = io.clone();
+    let svc = service_fn(move |req: Request<Incoming>| {
+        let writer = if req.version() == hyper::Version::HTTP_11 {
+            let stream = HttpTransport(response_io.clone(), Arc::new(Mutex::new(None)));
+            Some(Box::new(stream) as Box<dyn AsyncWrite + Send + Unpin>)
+        } else {
+            None
+        };
+        let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let close_on_abort = (!h2).then(|| stop_socket.clone());
+        let busy = active.clone();
         let grant = grant.clone();
         let events = events.clone();
         let metrics = metrics.clone();
@@ -589,7 +712,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         async move {
             Ok::<_, Infallible>(
                 service(
-                    req, connection, server, local, peer, encrypted, grant, events, metrics, lease,
+                    req, close_on_abort, busy, writer, prefix, connection, server, local, peer, encrypted, grant, events, metrics, lease,
                 )
                 .await,
             )
@@ -601,7 +724,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         builder
             .max_concurrent_streams(32)
             .max_header_list_size(32768);
-        let conn = builder.serve_connection(TokioIo::new(stream), svc);
+        let conn = builder.serve_connection(TokioIo::new(HttpTransport(io, prefix)), svc);
         drive_connection!(conn);
         return;
     }
@@ -612,15 +735,14 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .keep_alive(true)
         .max_buf_size(16384)
         .half_close(false);
-    let io = Arc::new(Mutex::new(stream));
     let timed_out = {
         let conn = builder
-            .serve_connection(TokioIo::new(HttpTransport(io.clone())), svc)
+            .serve_connection(TokioIo::new(HttpTransport(io.clone(), prefix)), svc)
             .with_upgrades();
         drive_connection!(conn)
     };
     if timed_out {
-        let mut stream = HttpTransport(io);
+        let mut stream = HttpTransport(io, Arc::new(Mutex::new(None)));
         let reply = async {
             stream.write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n").await?;
             stream.shutdown().await
@@ -651,6 +773,7 @@ pub struct NodeServer {
     listener_limit: usize,
     listeners: HashMap<u64, Listener>,
     requests: HashMap<u64, RequestSlot>,
+    connections: HashMap<u64, ConnectionControl>,
 }
 impl NodeServer {
     pub fn new(
@@ -684,6 +807,7 @@ impl NodeServer {
             listener_limit: if self_dial { 8 } else { 1 },
             listeners: HashMap::new(),
             requests: HashMap::new(),
+            connections: HashMap::new(),
         }
     }
     pub(super) fn paired_ipv6(&self, addr: SocketAddr) -> bool {
@@ -1101,16 +1225,92 @@ impl NodeServer {
         })
         .is_ok()
     }
-    pub fn end(&mut self, id: u64) -> bool {
+    pub fn information(&self, id: u64, status: u64, pairs: &Value) -> Result<(), String> {
+        let slot = self.requests.get(&id).filter(|slot| slot.valid())
+            .ok_or("EACCES: request unavailable")?;
+        if slot.head.is_none() || slot.pending_head.is_some() {
+            return Err("ERR_HTTP_HEADERS_SENT: final response already committed".into());
+        }
+        if !(100..200).contains(&status) || status == 101 {
+            return Err("EINVAL: invalid informational status".into());
+        }
+        let reason = match status {
+            100 => "Continue",
+            102 => "Processing",
+            103 => "Early Hints",
+            _ => "unknown",
+        };
+        let mut bytes = format!("HTTP/1.1 {status} {reason}\r\n").into_bytes();
+        let pairs = pairs.as_array().ok_or("EINVAL: informational headers")?;
+        if pairs.len() > 100 {
+            return Err("EFBIG: informational header count".into());
+        }
+        for pair in pairs {
+            let name = pair[0].as_str().ok_or("EINVAL: field name")?;
+            let text = pair[1].as_str().ok_or("EINVAL: field value")?;
+            if bytes.len() + name.len() + text.len() + 6 > 16384 {
+                return Err("EFBIG: informational response".into());
+            }
+            let field = hyper::header::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| "EINVAL: invalid informational name")?;
+            if field == hyper::header::CONTENT_LENGTH || field == hyper::header::TRANSFER_ENCODING {
+                return Err("EINVAL: informational response framing".into());
+            }
+            let value = text.chars().map(|c| u8::try_from(c as u32))
+                .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: invalid field")?;
+            hyper::header::HeaderValue::from_bytes(&value).map_err(|_| "EINVAL: invalid field")?;
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.extend_from_slice(b": ");
+            bytes.extend_from_slice(&value);
+            bytes.extend_from_slice(b"\r\n");
+        }
+        bytes.extend_from_slice(b"\r\n");
+        slot.interim.as_ref().ok_or("ENOTSUP: HTTP/1.1 required")?
+            .try_send(bytes).map_err(|_| "ENOBUFS: interim response queue".into())
+    }
+    pub fn close_connections(&self, server: u64, idle_only: bool) {
+        for control in self.connections.values() {
+            if control.server == server && (!idle_only || control.active.strong_count() <= 1) {
+                control.stop.send_replace(true);
+            }
+        }
+    }
+    pub fn end(&mut self, id: u64, fields: &Value) -> Result<bool, String> {
         if let Some(r) = self.requests.get_mut(&id).filter(|r| r.valid()) {
+            if let Some(pairs) = fields.as_array().filter(|pairs| !pairs.is_empty()) {
+                if pairs.len() > 100 {
+                    return Err("EFBIG: trailer count".into());
+                }
+                let mut output = hyper::HeaderMap::new();
+                let mut size = 0;
+                for pair in pairs {
+                    let name = pair[0].as_str().ok_or("EINVAL: trailer name")?;
+                    let value = pair[1].as_str().ok_or("EINVAL: trailer value")?;
+                    size += name.len() + value.len() + 4;
+                    if size > 16384 {
+                        return Err("EFBIG: trailer size".into());
+                    }
+                    let key = hyper::header::HeaderName::from_bytes(name.as_bytes())
+                        .map_err(|_| "EINVAL: trailer name")?;
+                    let bytes = value.chars().map(|c| u8::try_from(c as u32))
+                        .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: trailer value")?;
+                    let val = hyper::header::HeaderValue::from_bytes(&bytes)
+                        .map_err(|_| "EINVAL: trailer value")?;
+                    output.append(key, val);
+                }
+                *r.trailers.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+            }
             r.output.take();
-            true
+            Ok(true)
         } else {
-            false
+            Ok(false)
         }
     }
     pub fn abort(&mut self, id: u64) -> bool {
         if let Some(r) = self.requests.remove(&id) {
+            if let Some(stop) = r.close_on_abort {
+                stop.send_replace(true);
+            }
             r.abort.send_replace(true);
             true
         } else {
@@ -1138,12 +1338,21 @@ impl NodeServer {
         for _ in 0..EVENT_LIMIT {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
-                Event::Connection(server, id, info) => {
+                Event::Connection(server, id, info, control) => {
+                    self.connections.insert(id, control);
                     if self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
                         out.push(json!(["http_connection", server, [id, info]]));
                     }
                 }
-                Event::ConnectionClosed(server, id) => out.push(json!(["http_disconnected", server, id])),
+                Event::ConnectionClosed(server, id) => {
+                    self.connections.remove(&id);
+                    out.push(json!(["http_disconnected", server, id]));
+                }
+                Event::Trailers(id, values) => {
+                    if self.requests.get(&id).is_some_and(RequestSlot::valid) {
+                        out.push(json!(["http_trailers", id, values]));
+                    }
+                }
                 Event::Request(id, meta, slot) => {
                     if slot.valid() {
                         self.requests.insert(id, slot);

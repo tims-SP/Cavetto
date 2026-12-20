@@ -16,6 +16,28 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "http-agent-abort-controller", "http-agent-close",
+  "http-agent-error-on-idle", "http-agent-false",
+  "http-agent-getname", "http-agent-keep-alive-timeout-buffer",
+  "http-agent-maxsockets", "http-agent-maxsockets-respected",
+  "http-agent-maxtotalsockets", "http-agent-no-protocol",
+  "http-agent-null", "http-agent-remove",
+  "http-agent-scheduling", "http-agent-timeout",
+  "http-agent-timeout-option", "http-agent-uninitialized",
+  "http-agent-uninitialized-with-handle", "http-client-agent-abort-close-event",
+  "http-client-agent-end-close-event", "http-dont-set-default-headers-with-set-header",
+  "http-early-hints", "http-early-hints-invalid-argument",
+  "http-headers-distinct-proto", "http-incoming-message-connection-setter",
+  "http-incoming-message-destroy", "http-incoming-message-options",
+  "http-information-headers", "http-information-processing",
+  "http-outgoing-properties", "http-outgoing-proto",
+  "http-outgoing-settimeout", "http-request-join-authorization-headers",
+  "http-request-signal", "http-response-setheaders",
+  "http-server-close-idle-wait-response", "http-server-de-chunked-trailer",
+  "http-server-options-incoming-message", "http-server-raw-header-lookup",
+  "http-set-header-chain", "http-write-head-after-set-header",
+  "http-write-information", "https-agent-constructor",
+  "https-agent-getname",
   "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
   "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
   "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
@@ -132,6 +154,8 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
+    b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
     b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));
     b.onLoad({filter:/.*/,namespace:"extra-inspect"}, () => ({
       contents:'module.exports={customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
@@ -143,7 +167,7 @@ const harness: Plugin = {
       contents:args.path.endsWith("/tmpdir") ?
         'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={fixturesDir:"/official-fixtures",fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/official-fixtures",...names)),path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
+        ? 'module.exports={fixturesDir:"/official-fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/official-fixtures",...names)),path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
@@ -187,6 +211,10 @@ try {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
     }
+    for (const match of text.matchAll(/fixtures\.readKey\(['"]([\w.-]+)['"]/g)) {
+      const file = "keys/"+match[1];
+      Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
     const outfile = join(dir,name);
     const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const contents = `const h=require("./official-common.cjs");
@@ -223,7 +251,7 @@ try {
           test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};
