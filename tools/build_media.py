@@ -110,14 +110,18 @@ class Target:
     triple: str
     compiler: str
     flags: tuple[str, ...]
+    in_tree: bool = False
 
     @property
     def msvc(self):
         return self.triple.endswith("-windows-msvc")
 
     def key(self):
-        return {"schema": 1, "target": self.triple, "compiler": self.compiler,
-                "ffmpeg_sha256": PINS[ARCHIVE][1], "configure": list(COMMON + self.flags)}
+        key = {"schema": 1, "target": self.triple, "compiler": self.compiler,
+               "ffmpeg_sha256": PINS[ARCHIVE][1], "configure": list(COMMON + self.flags)}
+        if self.in_tree:
+            key["source_path"] = "."
+        return key
 
     def archive(self, lib):
         return f"{lib}.lib" if self.msvc else f"lib{lib}.a"
@@ -179,7 +183,7 @@ def select_target(triple: str, host: str | None = None) -> Target:
             return Target(triple, "gcc", (*prefix, f"--arch={ffarch}", "--target-os=mingw32",
                                           "--enable-w32threads"))
     if "-linux-" in triple and host == triple:
-        return Target(triple, "gcc", ("--enable-pthreads",))
+        return Target(triple, "gcc", ("--enable-pthreads",), in_tree=True)
     raise ValueError(f"No media toolchain for {triple} on {host}")
 
 
@@ -244,10 +248,13 @@ def library(cache, target, archive, jobs):
             with tarfile.open(archive, "r:xz") as source:
                 source.extractall(tmp, filter="data")
             src = Path(tmp) / FFMPEG
-            build = Path(tmp) / "build"
-            build.mkdir()
-            run(["sh", src / "configure", f"--prefix={(build / 'install').as_posix()}",
-                 *COMMON, *target.flags], cwd=build)
+            # Linux FFmpeg embeds __FILE__ in diagnostics. Configure in the
+            # disposable extraction so both source and install paths are relative.
+            build = src if target.in_tree else Path(tmp) / "build"
+            if not target.in_tree:
+                build.mkdir()
+            prefix = "install" if target.in_tree else (build / "install").as_posix()
+            run(["sh", src / "configure", f"--prefix={prefix}", *COMMON, *target.flags], cwd=build)
             validate_components(build, target)
             run(["make", f"-j{jobs}", "install-libs", "install-headers"], cwd=build)
             publish(build, src, target, root)

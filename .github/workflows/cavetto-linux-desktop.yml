@@ -60,7 +60,7 @@ jobs:
       - name: Verify native stereo playback from this desktop build
         shell: bash
         run: |
-          mapfile -d '' -t archives < <(find target/release/build -type f -name libcavetto_media.a -print0)
+          mapfile -d '' -t archives < <(find target/desktop-v1/release/build -type f -name libcavetto_media.a -print0)
           test "${#archives[@]}" -eq 1
           python tools/e2e/run-linux-audio.py --archive "${archives[0]}" --out target/reports/pcm
       - name: Prepare the release CLI and public SDK for signing isolated test apps

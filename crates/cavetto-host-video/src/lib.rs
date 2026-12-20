@@ -1,7 +1,7 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
-mod captions;
 #[cfg(not(target_arch = "wasm32"))]
 mod audio;
+mod captions;
 #[cfg(not(target_arch = "wasm32"))]
 mod decoder;
 #[cfg(not(target_arch = "wasm32"))]

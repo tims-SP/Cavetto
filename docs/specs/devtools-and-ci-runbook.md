@@ -221,6 +221,8 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 ### Linux 安装包和第三方应用联验
 
+Linux 正式桌面使用 `${CARGO_TARGET_DIR:-target}/desktop-v1` 隔离旧编译缓存。打包器通过 Cargo 的 `RUSTC_WRAPPER` 追加源码路径映射，已有的环境变量包装器会继续执行。若仅在 Cargo 配置文件设置了 `build.rustc-wrapper`，请用同名环境变量 `CARGO_BUILD_RUSTC_WRAPPER` 指定它。封装前检查去符号后的 ELF，拒绝本次源码、目标、Cargo、Rustup 与媒体缓存目录下的路径。检查范围不含上游预编译库的全部路径。遇到 `build path` 错误时，用空的目标目录复查，再定位对应依赖的编译输入。音频验收使用同一桌面目标目录下的 `release/build` 静态归档。
+
 在固定的源码检出目录内完成 `npm ci`，再运行 `python3 tools/package_core.py linux --release --deb --out target/linux-desktop`。九个内置角色的[构建清单](../../tools/app-build.mjs)记录每个输入模块编译前的 SHA-256。[桌面打包器](../../tools/linux_desktop.py)在编译前和封装时复查入口、共享模块和嵌套 npm 依赖。请保留同一份源码和依赖直至打包完成。遇到 `Stale release module` 时先核对报错的角色和相对路径，再从同一版本恢复依赖并重新构建。绝对路径、越界路径和经过符号链接的输入会中止桌面打包。此检查只用于仓库内的 Linux 桌面构建。
 
 打包器从本轮 Cargo 的 JSON 输出识别唯一的 `cavetto` 可执行文件，核对工作区、包版本、桌面源码入口和产物路径。默认发布配置使用优化等级 3，关闭调试断言和测试模式，只启用 `bundled-desktop` 和 `spidermonkey`。Cargo 可以复用匹配的缓存。收到成功的 `build-finished` 后，打包器核对暂存副本的摘要再移除符号。单独执行 `cavetto --check` 只校验程序内嵌资源，无法确认构建配置或窗口是否可操作。
