@@ -1,12 +1,28 @@
 """Check blur, transform and opacity against a real captured frame at 1x."""
 
 from pathlib import Path
+from typing import BinaryIO
 
 from PIL import Image, ImageStat
 
 
+def validate_effect_stats(stats: dict, renderer: str):
+    """Require the chosen compositor to have executed all visible layers."""
+    path = stats["render_path"]
+    if renderer not in ("cpu", "gpu") or stats["backend"] != "rune" or path["renderer"] != renderer:
+        raise AssertionError("Unexpected compositor backend")
+    counts = (stats["drawn_frames"], stats["drawn_content_blur_nodes"],
+              stats["drawn_backdrop_blur_nodes"], stats["drawn_group_opacity_nodes"])
+    if any(type(count) is not int or count <= 0 for count in counts):
+        raise AssertionError("Missing compositor frame or visible effect")
+    required = stats["drawn_content_blur_nodes"] if renderer == "cpu" else 0
+    for name, count in (("omitted_content_blurs", 0), ("cpu_content_blurs", required)):
+        if type(path[name]) is not int or path[name] != count:
+            raise AssertionError(f"Unexpected {name} on {renderer}")
+
+
 class EffectSamples:
-    def __init__(self, path: Path, bounds: dict):
+    def __init__(self, path: Path | BinaryIO, bounds: dict):
         with Image.open(path) as image:
             self.frame = image.convert("RGB")
         self.bounds = bounds
@@ -25,7 +41,7 @@ class EffectSamples:
         return round(sum(b - a for a, b in zip(left, right)) / 3, 2)
 
 
-def check_effect_pixels(path: Path, bounds: dict) -> dict:
+def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
     """Compare a sharp edge with its filtered copies from this same frame."""
     pixels = EffectSamples(path, bounds)
     frame = pixels.frame

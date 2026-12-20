@@ -11,6 +11,7 @@ Thin platform launcher responsible for:
 """
 
 import argparse
+import hashlib
 import json
 import platform
 import re
@@ -24,7 +25,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 from dev_credentials import control_env, control_failure, session_token
-from effect_pixels import check_effect_pixels
+from effect_pixels import check_effect_pixels, validate_effect_stats
 from project_sdk import until
 from project_x11 import X11, desktop
 
@@ -59,7 +60,7 @@ def check_png_non_blank(png_path: Path) -> dict:
     stddev = max(stat.stddev)
     assert img.size[0] >= 800 and img.size[1] >= 600, f"Unexpected capture size {img.size}"
     assert stddev > 1.0, f"Captured screenshot appears blank/solid color (stddev={stddev})"
-    return {"width": img.size[0], "height": img.size[1], "max_stddev": round(stddev, 2)}
+    return {"sha256": hashlib.sha256(png_path.read_bytes()).hexdigest(), "width": img.size[0], "height": img.size[1], "max_stddev": round(stddev, 2)}
 
 
 def wait_rendered_settled(
@@ -184,6 +185,16 @@ def verify_scope_debug(cli_bin, endpoint, token, epoch, bundle, window, cx, cy):
             "restored_revision": wait_rendered_settled(cli_bin, endpoint, token, epoch)["sceneRevision"]}
 
 
+def compositor_env(env, renderer):
+    """A CPU run must survive without Vulkan. The GPU run still requires Mesa."""
+    if renderer == "cpu":
+        return dict(env, RUNE_CPU_FIRST="only", VK_DRIVER_FILES="/dev/null",
+                    VK_ICD_FILENAMES="/dev/null")
+    if renderer == "gpu":
+        return dict(env, RUNE_CPU_FIRST="0", WGPU_BACKEND="vulkan")
+    raise ValueError("Unsupported UI Kit renderer")
+
+
 def run_single(
     app_bin: str,
     cli_bin: str,
@@ -196,21 +207,20 @@ def run_single(
     replays: int,
     steps: int,
     out_dir: Path,
+    uikit_renderer: str = "gpu",
 ) -> dict:
     with tempfile.TemporaryDirectory(prefix=f"cavetto-xvfb-{framework}-{mode}-") as directory:
         work_dir = Path(directory)
         with desktop(work_dir, control_env()) as env:
             return run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
-                                  profile, tls, expect_scope_debug, replays, steps, out_dir)
+                                  profile, tls, expect_scope_debug, replays, steps, out_dir, uikit_renderer)
 
 
 def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
-                   profile, tls, expect_scope_debug, replays, steps, out_dir):
+                   profile, tls, expect_scope_debug, replays, steps, out_dir, uikit_renderer="gpu"):
     ready_file = work_dir / "ready.json"
     if framework == "uikit":
-        # This lane verifies GPU effects against captured pixels on Mesa.
-        # Software Vulkan remains a GPU API path, distinct from CPU raster.
-        env = dict(env, RUNE_CPU_FIRST="0", WGPU_BACKEND="vulkan")
+        env = compositor_env(env, uikit_renderer)
     app_fw = "solid" if framework in ("uikit", "redux") else framework
     token = session_token()
     app_cmd = [
@@ -383,9 +393,7 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                 wait_rendered_settled(cli_bin, endpoint, token, epoch)
 
                 stats = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                assert stats["backend"] == "rune" and stats["drawn_frames"] > 0, stats
-                for effect in ("content_blur", "backdrop_blur", "group_opacity"):
-                    assert stats[f"drawn_{effect}_nodes"] > 0, stats
+                validate_effect_stats(stats, uikit_renderer)
                 matrix = run_cli(cli_bin, endpoint, token, epoch, "matrix")["data"]["activeTarget"]
                 assert matrix["backend"] == "rune" and matrix["executionMode"] == "native-window"
                 boxes = {"transform-stage": sb}
@@ -506,6 +514,8 @@ def main() -> int:
     parser.add_argument("--cli-bin", default="target/debug/cavetto-dev")
     parser.add_argument("--bundle", default="dist/settings-solid.debug.js")
     parser.add_argument("--framework", default="solid", choices=["solid", "uikit", "redux"])
+    parser.add_argument("--uikit-renderer", default="gpu", choices=["gpu", "cpu"],
+                        help="Verify UI Kit effects via Vulkan (default) or the CPU without Vulkan")
     parser.add_argument("--all", action="store_true", help="Run full Solid 2.0 + Redux + UIKit + Solid reactive host bench")
     parser.add_argument("--mode", default="full", choices=["full", "bench"])
     parser.add_argument("--profile", default="debug")
@@ -559,6 +569,7 @@ def main() -> int:
             0,
             args.steps,
             out_dir,
+            args.uikit_renderer,
         )
         return 0
 
@@ -574,6 +585,7 @@ def main() -> int:
         args.replays,
         args.steps,
         out_dir,
+        args.uikit_renderer,
     )
     return 0
 

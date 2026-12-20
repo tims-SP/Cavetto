@@ -65,6 +65,23 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 
 ---
 
+### Linux 合成效果和真实输入
+
+准备 Node、Rust、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 gdbus。GPU 组合还需 Vulkan 驱动，可使用 Mesa Lavapipe。先构建同一份源码，再让两个独立的 X11 桌面分别运行它。保留两份结果。
+
+```sh
+npm ci
+node tools/build.mjs --all --profile=debug
+cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
+cargo build --locked -p cavetto-dev-cli
+python3 tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer cpu \
+  --bundle dist/uikit-showcase.debug.js --steps 20 --out-dir target/reports/effects-cpu
+python3 tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer gpu \
+  --bundle dist/uikit-showcase.debug.js --steps 20 --out-dir target/reports/effects-gpu
+```
+
+CPU 组合限定 Rune 软件绘制，并隔离 Vulkan 驱动。GPU 组合要求 Vulkan，使用 Lavapipe 时仍需单独验收物理显卡。两组都检查实际绘制后端、旋转命中与原位置未命中、内容及背景模糊、分组透明度和双向滚动。[标准套件](../../tests/ts/run-runtime-suite.ts) 在重载后另行验证每次点击的事件序号、提交版本及独立画面。确认帧缺失、动作结果未知或超时都要保留原始失败记录，在新会话重测。禁止重发可能已经执行的点击。
+
 ### Linux 原生签名应用管理（`FTR-ECO-005`）
 
 准备包含工作台的 Linux `cavetto` 可执行文件、带 `bin/cavetto-dev` 的开发套件和可独立安装的 SDK npm 包。把三个路径分别赋给 `CAVETTO_DESKTOP`、`CAVETTO_DEV_HOME` 和 `SDK_TARBALL`。安装开发套件要求的 Node.js、npm、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick 的 `import`、D-Bus、`gdbus`、xdg-desktop-portal、xdg-desktop-portal-gtk、Tesseract 和英语识别数据。需可读取本用户的 Linux `/proc` 进程元数据。
