@@ -96,10 +96,39 @@ export function on(target: Emitter, name: Name, {signal, close = []}: Options = 
 export function getEventListeners(emitter: EventEmitter, eventName: Name) {
   return emitter.listeners(eventName);
 }
-export function getMaxListeners(emitter: EventEmitter) { return emitter.getMaxListeners(); }
-export function setMaxListeners(count: number, ...emitters: EventEmitter[]) {
-  if (!emitters.length) EventEmitter.defaultMaxListeners = count;
-  else for (const emitter of emitters) emitter.setMaxListeners(count);
+const targetMaxListeners = new WeakMap<EventTarget, number>();
+function maxListenerTarget(target: unknown): target is EventTarget {
+  return (typeof target === "object" || typeof target === "function") && target !== null &&
+    typeof (target as EventTarget).addEventListener === "function" &&
+    typeof (target as EventTarget).removeEventListener === "function";
+}
+function validateMaxListeners(count: unknown, name: string) {
+  if (typeof count !== "number") {
+    throw Object.assign(new TypeError(`${name} must be a number`), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  if (!Number.isInteger(count)) {
+    throw Object.assign(new RangeError(`${name} must be an integer`), {code: "ERR_OUT_OF_RANGE"});
+  }
+  if (count < 0) {
+    throw Object.assign(new RangeError(`${name} must be a non-negative integer`), {code: "ERR_OUT_OF_RANGE"});
+  }
+}
+export function getMaxListeners(target: Emitter) {
+  if (target instanceof EventEmitter) return target.getMaxListeners();
+  if (!maxListenerTarget(target)) throw new TypeError("target must be an EventEmitter or EventTarget");
+  return targetMaxListeners.get(target) ?? (target instanceof AbortSignal ? 0 : EventEmitter.defaultMaxListeners);
+}
+export function setMaxListeners(count: number, ...targets: Emitter[]) {
+  validateMaxListeners(count, "count");
+  if (!targets.length) {
+    EventEmitter.defaultMaxListeners = count;
+    return;
+  }
+  for (const target of targets) {
+    if (target instanceof EventEmitter) target.setMaxListeners(count);
+    else if (maxListenerTarget(target)) targetMaxListeners.set(target, count);
+    else throw new TypeError("target must be an EventEmitter or EventTarget");
+  }
 }
 
 import {AsyncResource} from "./async-hooks.cjs";
