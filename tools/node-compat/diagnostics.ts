@@ -10,13 +10,21 @@ type Callback = (...args: unknown[]) => unknown;
 type Context = {result?: unknown; error?: unknown};
 
 function invalid(message: string) {
-  return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+  const error = new TypeError(message) as TypeError & {code: string};
+  error.code = "ERR_INVALID_ARG_TYPE";
+  Object.defineProperty(error, "toString", {
+    value() { return `TypeError [ERR_INVALID_ARG_TYPE]: ${this.message}`; },
+    configurable: true,
+    writable: true,
+  });
+  return error;
 }
 
 export class Channel {
   readonly name: Name;
   #listeners: Listener[] = [];
   #stores = new Map<Store, Transform>();
+  _index: number | undefined = undefined;
 
   constructor(name: Name) {
     if (typeof name !== "string" && typeof name !== "symbol") {
@@ -195,6 +203,7 @@ export class TracingChannel {
   }
 
   tracePromise(fn: Callback, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+    if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     const settle = () => {
       this.asyncStart.publish(context);
       this.asyncEnd.publish(context);
@@ -212,9 +221,12 @@ export class TracingChannel {
   }
 
   traceCallback(fn: Callback, position = -1, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+    if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     const index = position < 0 ? args.length + position : position;
     const callback = args[index];
-    if (typeof callback !== "function") throw invalid("Invalid callback");
+    if (typeof callback !== "function") {
+      throw invalid('The "callback" argument must be of type function. Received ' + received(callback));
+    }
     const trace = this;
     args[index] = function(this: unknown, ...received: unknown[]) {
       if (received[0]) {

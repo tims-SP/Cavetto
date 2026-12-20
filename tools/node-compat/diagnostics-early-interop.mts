@@ -1,0 +1,50 @@
+// Spec: docs/specs/node-compat.md
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+
+const executable=process.argv[2];
+if(!executable||process.versions.node!=="24.24.0")throw Error("Expected node_async executable");
+const dir=mkdtempSync(join(tmpdir(),"cavetto-diagnostics-early-interop-"));
+const probe=join(dir,"entry.cjs");
+const script=String.raw`'use strict';
+const dc=process.getBuiltinModule("diagnostics_channel");
+const trace=dc.tracingChannel("late");
+const state={};
+const p=Promise.resolve(1);
+state.raw=trace.tracePromise(()=>22);
+state.identity=p===trace.tracePromise(()=>p);
+let saved;const cb=()=>42;
+trace.traceCallback(fn=>{saved=fn},0,{},undefined,cb);
+let hits=0;trace.subscribe({asyncStart(){hits++}});
+state.cbSame=saved===cb;state.value=saved();state.hits=hits;
+try{trace.traceCallback(()=>{},0,{},null,1)}catch(e){state.callback=[e.code,e.message,String(e)]}
+try{dc.channel(null)}catch(e){state.invalid=[e.code,e.message,String(e)]}
+const sym=Symbol("sym");const ch=dc.channel(sym);state.symbol=ch.name===sym&&Object.hasOwn(ch,"_index");
+const answer=JSON.stringify({status:"PASS",payload:JSON.stringify(state)});
+if(typeof cavettoEmit==="function"){
+  cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",answer],["insert",1,2,null]]));
+}else{
+  console.log("result="+answer);
+}`;
+function run(cmd:string,args:string[],cwd:string){
+  const r=spawnSync(cmd,args,{cwd,encoding:"utf8",timeout:15000,
+    env:{...process.env,NODE_OPTIONS:"",BENCH_DENY:"1",BENCH_APP_FILES:"1"}});
+  const line=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
+  assert.ok(r.status===0&&line,r.error?.message??(r.stdout+r.stderr).slice(0,1200));
+  const outer=JSON.parse(line);
+  assert.equal(outer.status,"PASS",outer.payload);
+  return JSON.parse(outer.payload);
+}
+try{
+  writeFileSync(probe,script);
+  const ref=run(process.execPath,[probe],dir);
+  const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
+  assert.equal(ref.hits,0);
+  assert.equal(ref.identity,true);
+  assert.equal(ref.symbol,true);
+  assert.deepStrictEqual(actual,ref);
+  console.log(JSON.stringify({status:"PASS",pairs:Object.keys(ref).length}));
+}finally{rmSync(dir,{recursive:true,force:true})}
