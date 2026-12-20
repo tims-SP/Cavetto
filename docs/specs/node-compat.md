@@ -66,7 +66,7 @@ npm run preview:web -- --node-compat=feed-reader
 npm run test:node:engine
 ```
 
-- **构建与加载**。可用逗号列出多个应用，单独传 `--node-compat` 会为全部选中目标启用。构建器将静态 npm 依赖打包进应用，`import` 与 `require` 共用每个实例的内建模块表。`createRequire` 只解析当前表内的模块，不从文件系统读取源码。`node:sqlite`、`node:test` 和 `node:test/reporters` 须带前缀。
+- **构建与加载**。可用逗号列出多个应用，单独传 `--node-compat` 会为全部选中目标启用。构建器将静态 npm 依赖打包进应用，`import` 与 `require` 共用每个实例的内建模块表。`createRequire` 可加载内建模块和应用私有文件系统中的 JSON。JavaScript 代码仍由构建器提前打包。`node:sqlite`、`node:test` 和 `node:test/reporters` 须带前缀。
 - **宿主与权限**。manifest 的 `node_compat` 只表示申请。原生宿主须编译 `node-compat` 并调用 `Runtime::configure_node_apps`，由受信任的宿主按应用选择 `NodeConfig`。开发宿主使用 `NodeConfig::sandboxed`，只授予应用私有文件，[Foundation](../../apps/foundation/app.tsx) 使用 Core 安装分配的沙箱。网络目标、监听、DNS、UDP、服务端证书及外部命令须由宿主另外配置。就绪通知按应用和代次投递，宿主调用 `pump_node_ready` 处理完成事件，关闭或替换后的通知失效。
 - **Worker**。使用 `npm run dev -- --node-compat=feed-reader --node-worker=./workers/index.ts` 为一个目标预打包入口，应用通过 `new Worker("./workers/index.ts")` 使用相同路径。入口受应用摘要保护，独立 SpiderMonkey 上下文提供子线程消息接口、原生密码接口和可打包的纯 JS 依赖。启动时 workerData 可嵌套普通数据、二进制缓冲区、共享内存和非对称密钥句柄，后续消息支持 JSON 和显式移交的 BoundSocket，不接受运行时脚本。可运行的例子见 [应用](../../tests/node/application.ts) 和 [Worker](../../tests/node/calculator.ts)。
 - **HTTP 连接复用**。HTTP/1.1 Agent 按目标维护请求队列和空闲连接，支持 FIFO、LIFO、每个目标的连接数和总连接数限制。HTTPS 连接名称还区分 TLS 选项。代理路径不使用该池。使用 [HTTP 对照脚本](../../tools/node-compat/http-interop.mts) 在同一连接上执行两次 POST，验证异步上下文隔离、102 临时响应、请求和响应尾字段以及连接复用。
@@ -128,14 +128,15 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 30 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 29 个。
 
-这份差异表保留混合模块的引擎相关名称。已找到的导出中，27 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
+这份差异表保留混合模块的引擎相关名称。已找到的导出中，26 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 30 个名称，12 项按引擎范围排除，余下 45 项包括 22 个顶层名称和 23 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 32 个名称，12 项按引擎范围排除，余下 43 项包括 21 个顶层名称和 22 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。两个 DH 构造函数现在可以直接扫描。`DiffieHellman` 的 8 个原型成员和 `DiffieHellmanGroup` 的 6 个原型成员均已找到。当前没有等待顶层导出的原型路径。P1 名称已齐，密钥封装仍有算法及 WebCrypto 行为待补。
 
+- [同步加载钩子对照](../../tools/node-compat/module-hooks-interop.mts) 核对 `module.registerHooks` 的后注册先执行、上下文传递、短路、重复注销与错误传播。`createRequire` 可处理内建重定向和虚拟 JSON，支持共享缓存、显式删除、解析失败清理及重试。直接调用 `Module.prototype.load` 加载 JSON 时不自动写入缓存。已有静态导入、任意 CommonJS 与 ESM 源码及异步加载钩子尚未接入。WASI 仅验证内建模块透传和虚拟 JSON。
 - `util.getCallSites` 与 `sys.getCallSites` 共用一个函数。[原生调用栈](../../crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs) 读取当前线程的 SpiderMonkey SavedFrame，不解析错误堆栈字符串。[双端对照](../../tools/node-compat/call-sites-interop.mts) 核对 1 至 200 帧的边界、16 组参数错误、空原型、脚本标识及入口源码映射。Worker 和 WASI 另验帧字段。入口以外的动态脚本和 Node 命令行 TypeScript 转换未覆盖。
 - `util.markPromiseAsHandled` 与 `sys.markPromiseAsHandled` 共用一个函数。SpiderMonkey 在所属线程核验原生 Promise，再用 `SetAnyPromiseIsHandled` 通知已有拒绝跟踪器。该路径不读取用户的 `then` 或构造函数，也不创建派生 Promise。[主线程和 Worker 对照](../../tools/node-compat/worker-services-fixture.cjs) 验证别名、已拒绝、待决、重复标记及非 Promise 参数。WASI 另验已拒绝的 Promise。
 - [KEM 对照](../../tools/node-compat/kem-interop.mts) 在 Node 与 SpiderMonkey 之间双向验证 `crypto.encapsulate` 和 `crypto.decapsulate` 的同步及回调形式。Rust 的 hpke 处理 P-256、P-384、P-521 和 X25519，ml-kem 处理 ML-KEM-512、768 和 1024。上游密钥生成和 KeyObject 测试另行覆盖导入、导出及格式错误。X448、RSA-KEM、WebCrypto 封装与混合算法仍待实现。
@@ -143,7 +144,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [目录对照](../../tools/node-compat/directory-interop.mts) 核对三种缓冲区大小、递归读取、符号链接、原始字节和关闭行为。Unix 下用 Buffer 访问非 UTF-8 文件名时，解码后仍执行相同的虚拟路径组件检查。打开时仍取受限快照，链接、监听和非 UTF-8 父目录尚需扩展核验。
 - `async_hooks.asyncWrapProviders` 提供固定版本的 68 个标识。枚举表不代表每种资源都已接入生命周期钩子。
 - 单独运行 `test-net-boundsocket.js`。当前云主机允许普通用户绑定端口 1，原版 Node 不能触发该文件预期的 EACCES。在使用默认低端口权限的独立 Linux 网络命名空间中，原版 Node 和应用都以普通用户身份通过原文件。见[复跑命令](../../tools/node-compat/README.md)。
-- 新增的 [505 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
+- 新增的 [508 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
 - [进程对照](../../tools/node-compat/process-interop.mts) 核对 `process.allowedNodeEnvironmentFlags` 的 287 个不同名称、包含重复别名的 291 次枚举和 1732 个输入。该集合描述 Node 24 的参数，实际宿主仍只识别已接入的选项。`config` 以冻结对象提供宿主信息，`mainModule` 描述预打包入口，`moduleLoadList` 记录预加载的公开模块。原版与应用的 `test-process-config.js` 均因缺少 config.gypi 跳过，单独检查了只读属性和目标架构。
 - `process.finalization` 使用按实例隔离的弱引用，支持单次注销、按对象注销和退出回调。独立脚本在宿主确认空闲后触发 beforeExit，监听器可以继续安排工作。常驻应用空闲时保持运行。新增 5 个官方用例，另在两端运行 4 个未修改的退出脚本及 Worker 隔离检查。依赖强制垃圾回收的脚本尚未验证。
 - [提供方对照](../../tools/node-compat/crypto-provider-interop.mts) 核验非 FIPS 模式、参数类型、属性描述符和 DEP0093。Rust 构建不提供 FIPS 模式或 OpenSSL 自定义引擎。启用请求返回 ERR_CRYPTO_FIPS_UNAVAILABLE，Worker 设置模式返回 ERR_WORKER_UNSUPPORTED_OPERATION，加载外部引擎返回 ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED。与启用了相应提供方的 Node 构建存在能力差异。
@@ -161,7 +162,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
 - [模块对照](../../tools/node-compat/module-interop.mts) 分别在开启和关闭 Source Map 时比对 22 种路径输入、配置状态、入口映射、调用位置及搜索路径。原生端读取宿主显式传入的 `NODE_OPTIONS=--enable-source-maps`，入口脚本只解析内联数据或应用私有文件。SpiderMonkey 保留原有堆栈格式。生成代码开关记录在配置中，未加载运行时生成的脚本。
 - 单独运行的 `test-find-package-json.js` 仍在动态加载嵌套 CJS 文件时失败。前面的参数校验和文件 URL 断言通过，后续 ESM、子进程、加载钩子等分支未完整验证。
-- 另行运行的 `test-util-format.js` 未通过，不计入 505 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
+- 另行运行的 `test-util-format.js` 未通过，不计入 508 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
 - Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
 - 原生 `fs` 和 `fs/promises` 在应用目录内支持硬链接、符号链接及读取链接目标。路径限 UTF-8。虚拟绝对链接在磁盘上使用相对目标，跨目录层级移动后可能失效。Linux 通过 rustix 执行 `chown`、`fchown`、`lchown` 及 `FileHandle.chown`，遵循系统权限。多硬链接普通文件不允许修改所有权。与 Node 24 Linux 一致，`fs.lchmod`、`fs.lchmodSync` 的值为 `undefined`，Promise 版本拒绝并报告 `ERR_METHOD_NOT_IMPLEMENTED`。
 - 原生 `fs.Utf8Stream` 保留 Node.js v24.24.0 的 [MIT 许可流实现](../../tools/node-compat/vendor/node/UPSTREAM.md)。构建时注入参数校验、计时器和应用内的 `fs`。Rust 继续管理文件描述符和刷新，同步重试等待 100 ms。每个应用同时提交最多 8 项异步文件操作，等待队列另限 256 项和 8 MiB。[调度测试](../../tools/node-compat/file-queue.test.mts) 检查异步刷新和关闭会等待同一描述符先前提交的写入，其他文件可以继续执行。扩展测试覆盖部分写入、重试、重新打开、定时刷新和子进程输出。

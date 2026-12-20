@@ -1,8 +1,12 @@
 // Spec: docs/specs/node-compat.md
-// Static application modules are bundled by esbuild. Dynamic access is restricted
-// to the host registry and never reads or compiles source at runtime.
-import {fileURLToPath} from "./url-helpers.ts";
+// JavaScript is bundled ahead of time. Synchronous hooks can redirect a
+// request to a registered builtin or supply JSON data.
+import {findJSON,parseJSON,readJSON} from "./module-json.ts";
+import {hasHooks,resolveHooks,loadHooks,type ResolveResult,type LoadResult} from "./module-hooks.ts";
+export {registerHooks} from "./module-hooks.ts";
+import {fileURLToPath,pathToFileURL} from "./url-helpers.ts";
 import {invalidType} from "./module-errors.ts";
+import {inspect} from "node:util";
 declare const __CAVETTO_BUILTINS__: string[];
 
 const names = new Set(__CAVETTO_BUILTINS__);
@@ -18,18 +22,6 @@ function canonical(id: string): string | undefined {
 
 export function isBuiltin(id: unknown): boolean {
   return typeof id === "string" && canonical(id) !== undefined;
-}
-
-function resolve(id: string): string {
-  if (typeof id !== "string") {
-    throw Object.assign(new TypeError("Module id must be a string"), {code: "ERR_INVALID_ARG_TYPE"});
-  }
-  if (!isBuiltin(id)) {
-    throw Object.assign(new Error(`Cannot find module '${id}'`), {
-      code: id.startsWith("node:") ? "ERR_UNKNOWN_BUILTIN_MODULE" : "MODULE_NOT_FOUND",
-    });
-  }
-  return id;
 }
 
 // No host prefix or home directory is inherited by the application.
@@ -56,22 +48,121 @@ function lookupPaths(filename:string, request:string) {
   return paths.concat(searchRoots);
 }
 
-export function createRequire(filename: string | URL) {
-  const file = typeof filename === "string" ? filename : filename instanceof URL ? filename.href : "";
-  if (!/^(?:\/|[a-z]:[\\/]|file:\/\/\/)/i.test(file)) {
-    throw Object.assign(new TypeError("Expected an absolute path or file URL"), {
-      code: "ERR_INVALID_ARG_VALUE",
-    });
+const cache:Record<string,Module> = Object.create(null);
+// Repeated requires from the same directory can reuse a resolved file. The
+// module cache remains authoritative when a caller explicitly deletes a key.
+const aliases=new Map<string,string>();
+const conditions=Object.freeze(["require","node","node-addons","module-sync"]);
+
+function resolveRequest(id:string,file:string,onlyResolve:boolean) {
+  if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
+  if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
+  function fallback(request:string):ResolveResult {
+    if(typeof request!=="string")throw invalidType("path","string",request);
+    let url:string,format:string|undefined;
+    if(isBuiltin(request)){
+      url=request.startsWith("node:")?request:"node:"+request;
+      if(!onlyResolve && request.startsWith("node:"))format="builtin";
+    } else {
+      const target=request && findJSON(request,file,lookupPaths(file,request)??[]);
+      if(!target){
+        if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
+        const message="Cannot find module '"+request+"'\nRequire stack:\n- "+file;
+        throw Object.assign(new Error(message),{code:"MODULE_NOT_FOUND",requireStack:[file]});
+      }
+      url=pathToFileURL(target).href;
+    }
+    return Object.setPrototypeOf({url,format,importAttributes:undefined},null);
   }
-  const load = (id: string) => {
-    const key = canonical(resolve(id));
-    const host = globalThis as typeof globalThis & {__cavettoNodeModules: Record<string, unknown>};
-    if (!key || !Object.hasOwn(host.__cavettoNodeModules, key)) {
-      throw Object.assign(new Error(`Unavailable builtin '${id}'`), {code: "MODULE_NOT_FOUND"});
+  if(!hasHooks())return fallback(id);
+  return resolveHooks(id,{parentURL:pathToFileURL(file).href,importAttributes:undefined,conditions},fallback);
+}
+
+function resolvedName(request:string,url:string){
+  if(url.startsWith("file:"))return fileURLToPath(url);
+  if(url.startsWith("node:") && url!==request && names.has(url.slice(5)))return url.slice(5);
+  return url;
+}
+
+function loadRequest(resolution:ResolveResult){
+  const {url,importAttributes}=resolution;
+  const format=resolution.format ?? (url.startsWith("node:")?"builtin":url.endsWith(".json")?"json":undefined);
+  function fallback(target:string,context:{format?:string|undefined}):LoadResult {
+    if(target.startsWith("node:"))return {source:null,format:"builtin"};
+    if(context.format==="json" || target.endsWith(".json"))return readJSON(target);
+    throw Object.assign(new Error("Unsupported module format for "+target),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
+  }
+  const result=hasHooks()?loadHooks(url,{format,importAttributes,conditions},fallback):fallback(url,{format});
+  if((result.format??format)==="builtin"){
+    const key=canonical(url);
+    const host=globalThis as typeof globalThis & {__cavettoNodeModules:Record<string,unknown>};
+    if(!key || !Object.hasOwn(host.__cavettoNodeModules,key)){
+      throw Object.assign(new Error("No such built-in module: "+url),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
     }
     return host.__cavettoNodeModules[key];
-  };
-  return Object.assign(load, {main:process.mainModule,resolve: Object.assign((id:string) => resolve(id), {paths: (id: string) => lookupPaths(file,id)})});
+  }
+  if((result.format??format)==="json")return parseJSON(resolvedName("",url),result.source);
+  throw Object.assign(new Error("Unsupported module format for "+url),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
+}
+
+function requireFrom(parent:Module,file:string,id:string):unknown {
+  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id]):"";
+  const previous=aliases.get(alias);
+  if(previous!==undefined){
+    const existing=cache[previous];
+    if(existing){
+      if(!parent.children.includes(existing))parent.children.push(existing);
+      return existing.exports;
+    }
+    aliases.delete(alias);
+  }
+  const resolution=resolveRequest(id,file,false);
+  if(resolution.url.startsWith("node:"))return loadRequest(resolution);
+  const filename=resolvedName(id,resolution.url);
+  const existing=cache[filename];
+  if(existing){
+    if(!parent.children.includes(existing))parent.children.push(existing);
+    return existing.exports;
+  }
+  const mod=new Module(filename,parent);
+  cache[filename]=mod;
+  aliases.set(alias,filename);
+  try {
+    initialize(mod,filename,resolution);
+    return mod.exports;
+  } catch(error) {
+    delete cache[filename];
+    aliases.delete(alias);
+    const index=parent.children.indexOf(mod);
+    if(index>=0)parent.children.splice(index,1);
+    throw error;
+  }
+}
+
+function initialize(mod:Module,filename:string,resolution:ResolveResult) {
+  if(mod.loaded)throw Object.assign(new Error("Module already loaded"),{code:"ERR_INTERNAL_ASSERTION"});
+  mod.filename=filename;
+  mod.paths=lookupPaths(posix.resolve(filename),"package")??[];
+  mod.exports=loadRequest(resolution);
+  mod.loaded=true;
+}
+
+export function createRequire(filename: string | URL) {
+  let file=typeof filename==="string"?filename:filename instanceof URL?filename.href:"";
+  if(!posix.isAbsolute(file)){
+    try {file=fileURLToPath(file)}
+    catch {
+      const message="The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received "+inspect(filename);
+      throw Object.assign(new TypeError(message),{code:"ERR_INVALID_ARG_VALUE"});
+    }
+  }
+  if(file.endsWith("/"))file+="noop.js";
+  const parent=new Module(file);
+  parent.filename=file;
+  parent.paths=lookupPaths(file,"package")??[];
+  const load=(id:string)=>requireFrom(parent,file,id);
+  const resolve=(id:string)=>resolvedName(id,resolveRequest(id,file,true).url);
+  return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id)})});
 }
 
 import {posix} from "node:path";
@@ -88,6 +179,7 @@ export class Module {
   exports: unknown = {};
   filename: string | null = null;
   loaded = false;
+  declare paths?:string[];
   readonly children: Module[] = [];
   #parent: Module | undefined;
   constructor(id = "", parent?: Module) {
@@ -97,8 +189,16 @@ export class Module {
     parent?.children.push(this);
   }
   get parent() {return this.#parent;}
-  require(id: string) {return createRequire(this.filename ?? "/index.js")(id);}
+  require(id:string) {return requireFrom(this,this.filename??"/index.js",id);}
+  load(filename:string) {
+    if(typeof filename!=="string")throw invalidType("path","string",filename);
+    initialize(this,filename,{url:pathToFileURL(filename).href});
+  }
 }
+// Node installs these functions by assignment on the prototype.
+Object.defineProperty(Module.prototype,"load",{enumerable:true});
+Object.defineProperty(Module.prototype.load,"name",{value:"",configurable:true});
+Object.defineProperty(Module.prototype,"require",{enumerable:true});
 // The builtin preload phase ends when the realm publishes its registry.
 Object.defineProperty(Module.prototype, "isPreloading", {
   get: () => !Object.hasOwn(globalThis, "__cavettoNodeModules"),

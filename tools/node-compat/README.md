@@ -24,6 +24,7 @@ node tools/node-compat/events-interop.mts "$exe" > events-interop.json
 node tools/node-compat/tls-interop.mts "$exe" > tls-interop.json
 node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
 node tools/node-compat/module-interop.mts "$exe" > module-interop.json
+node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
 node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
@@ -72,6 +73,8 @@ Run `node tools/node-compat/tls-ca-interop.mts "$exe"` to compare seven fresh HT
 The [API worklist](api-worklist.csv) retains all 87 original name differences from `991c145`, with scope and validation notes. The inventory still reports excluded names. The optional remaining CSV filters them out and lists prototype members blocked by a missing constructor directly under their parent. Once the constructor exists, the next scan checks these members on its prototype. After reviewing changes, run `python3 tools/node-compat/check-worklist.py runtime-gaps.json --update` to refresh name presence. The check reports newly exposed prototype members for classification and preserves the reviewed scope. Run `node tools/node-compat/directory-interop.mts "$exe"` on Linux to compare recursive directory traversal, buffer sizes and Unix byte names. Dir uses the bounded Rust snapshot taken at open time.
 
 Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. The runner also executes the complete upstream prime file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs and cancels outstanding callbacks at explicit exit.
+
+The synchronous `module.registerHooks` chain runs on calls through the application loader and `createRequire`. It supports builtin redirects and JSON supplied by hooks or the private application filesystem. Direct `Module.load` handles JSON without populating the shared require cache. Static imports in the build output bypass runtime hooks. Runtime JavaScript compilation, asynchronous hooks and full package resolution remain unsupported.
 
 Run `node tools/node-compat/call-sites-interop.mts "$exe"` with Node 24.24.0 to compare structured call sites with and without source maps. The native binding reads SpiderMonkey SavedFrame metadata. The test compares a packaged entry, both public aliases, column positions, frame limits and argument errors. It does not cover the Node CLI TypeScript loader or dynamically compiled code.
 

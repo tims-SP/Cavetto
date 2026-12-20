@@ -1076,9 +1076,9 @@
       "target_phase": "R12.3",
       "platform_limits": [],
       "restrictions": [
-        "仅 registry 内置模块和静态打包，不提供任意文件动态加载",
+        "JavaScript 仍需静态打包。同步加载支持内建模块、应用私有文件系统中的 JSON 与钩子提供的 JSON，不执行运行时提供的 JavaScript。",
         "不要求生成或读取 V8 编译缓存格式",
-        "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、动态加载器或 CLI 子进程的模块解析。"
+        "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、异步加载钩子或 CLI 子进程的模块解析。"
       ],
       "source_refs": [
         "tools/node-compat/module.ts",
@@ -1089,7 +1089,9 @@
         "tools/node-compat/url-helpers.ts",
         "tools/node-compat/source-map-cache.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/module-hooks.ts",
+        "tools/node-compat/module-json.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1097,12 +1099,14 @@
         "crates/cavetto-spidermonkey/tests/node_application.rs",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/module-interop.mts"
+        "tools/node-compat/module-interop.mts",
+        "tools/node-compat/module-hooks-interop.mts"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
         "Module 的子模块关系及内置模块引用、CommonJS 包装字符串、SourceMap 正向查找",
-        "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置"
+        "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置",
+        "registerHooks 同步链及注销、内建模块重定向、虚拟 JSON、Module.load 的 JSON 分支、缓存失效及加载失败后的恢复"
       ],
       "note": ""
     },
@@ -1638,16 +1642,22 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/util-format.ts",
         "tools/node-compat/util-diff.ts",
-        "tools/node-compat/abort.ts"
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/call-sites.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
+        "tools/node-compat/handled-promise.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/call-sites-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs"
       ],
       "tested_surfaces": [
         "旧别名与 util 共享实例",
-        "共享 util 的格式化、差异比较和中止信号接口"
+        "共享 util 的格式化、差异比较和中止信号接口",
+        "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理"
       ],
       "note": ""
     },
@@ -1858,7 +1868,10 @@
         "tools/node-compat/util-diff.ts",
         "tools/node-compat/abort.ts",
         "tools/node-compat/text-encoding.ts",
-        "tools/node-compat/signal-transfer.ts"
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/call-sites.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
+        "tools/node-compat/handled-promise.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1867,14 +1880,17 @@
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/diff-interop.mts",
         "tools/node-compat/encoding-interop.mts",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/call-sites-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
         "部分比较、格式转义、Unicode 替换、系统错误表、debounce 合并和取消、throttle 并发和时间窗口",
         "formatWithOptions 数字与颜色、格式占位符、JSON 循环和异常，字符串与数组 diff，aborted 监听和参数校验",
         "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区",
-        "transferableAbortController、transferableAbortSignal、重复转移、取消原因和延迟通知"
+        "transferableAbortController、transferableAbortSignal、重复转移、取消原因和延迟通知",
+        "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理"
       ],
       "note": ""
     },

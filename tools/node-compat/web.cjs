@@ -4,6 +4,15 @@ const crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
 const check=(v,m)=>{if(!v)throw Error(m)};
 check(require("node:module").isBuiltin("crypto") && !require("module").isBuiltin("fs"), "WASI module limits");
+const loader=require("node:module");
+const webRequire=loader.createRequire("/app/web.cjs");
+const handle=loader.registerHooks({
+ resolve(id,context,next){return id==="virtual-json"?{url:"app:virtual",format:"json",shortCircuit:true}:next(id,context)},
+ load(url,context,next){return url==="app:virtual"?{format:"json",source:'{"ok":true}',shortCircuit:true}:next(url,context)}
+});
+try{
+ check(webRequire("virtual-json").ok&&webRequire("node:path")===require("node:path"),"WASI synchronous module hooks");
+} finally {handle.deregister()}
 const [site]=require("node:util").getCallSites(1);
 check(Object.getPrototypeOf(site)===null&&site.lineNumber>=1&&site.column===site.columnNumber&&typeof site.scriptId==="string","WASI call site");
 const handledPromise=Promise.reject(123);
