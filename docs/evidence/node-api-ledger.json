@@ -845,7 +845,8 @@
         "tools/node-compat/event-emitter.cjs",
         "tools/node-compat/event-target-limits.ts",
         "tools/node-compat/message-events.ts",
-        "tools/node-compat/abort.ts"
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/thread-services.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -856,7 +857,9 @@
         "tools/node-compat/listener-count-interop.mts",
         "tools/node-compat/get-listeners-interop.mts",
         "tools/node-compat/events-once-interop.mts",
-        "tools/node-compat/event-limits-interop.mts"
+        "tools/node-compat/event-limits-interop.mts",
+        "tools/node-compat/custom-event-interop.mts",
+        "tools/node-compat/event-registration-interop.mts"
       ],
       "tested_surfaces": [
         "listenerCount 按函数身份统计重复、一次性和符号监听器",
@@ -865,7 +868,8 @@
         "once 的参数拒绝、事件与错误监听清理、已取消信号及阻止传播后的取消，on 的迭代与释放",
         "带 captureRejections 的构造与 domain 错误转发",
         "异步事件监听器拒绝转为 error 事件",
-        "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查"
+        "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查",
+        "原生 CustomEvent 的 detail、构造错误与分发，EventTarget 的注册、重复、捕获、移除、取消及接收者校验"
       ],
       "note": ""
     },
@@ -2109,7 +2113,9 @@
         "发送分片上限为 512 至 16384 字节，作用于后续写入。",
         "仅在已建立的原生 TLS 连接调用 rustls，标签最多 249 字节，上下文最多 65535 字节，输出受协议和宿主限制。",
         "原生 TCP 每个监听器最多 64 个命名上下文，仅切换宿主已安装的证书与密钥对，未覆盖全部安全上下文参数。",
-        "getSharedSigalgs 限原生 TCP 服务端，返回与 Rustls 支持集合的交集，不保证完整提供方一致性。"
+        "getSharedSigalgs 限原生 TCP 服务端，返回与 Rustls 支持集合的交集，不保证完整提供方一致性。",
+        "仅原生 TCP 握手回调可切换宿主已安装的身份。尚不支持在应用中包装已接受的 TCP 连接作为服务端 TLS 套接字。上游 agent2 的 X.509 v1 身份未通过当前提供方校验。",
+        "跟踪仅输出记录头元数据和明文首个握手消息的类型。队列紧张时丢弃诊断，不提供完整报文、会话内容或密钥。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -2132,7 +2138,11 @@
         "tools/node-compat/tls-fragment.ts",
         "tools/node-compat/tls-export.ts",
         "tools/node-compat/tls-sni.ts",
-        "crates/cavetto-spidermonkey/src/node_server/contexts.rs"
+        "crates/cavetto-spidermonkey/src/node_server/contexts.rs",
+        "crates/cavetto-spidermonkey/src/node_host/alpn.rs",
+        "crates/cavetto-spidermonkey/src/node_server/hello.rs",
+        "crates/cavetto-spidermonkey/src/node_io/records.rs",
+        "crates/cavetto-spidermonkey/src/node_io/trace.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2148,7 +2158,11 @@
         "tools/node-compat/tls-fragment-interop.mts",
         "tools/node-compat/tls-export-interop.mts",
         "tools/node-compat/tls-sni-interop.mts",
-        "tools/node-compat/tls-sigalgs-interop.mts"
+        "tools/node-compat/tls-sigalgs-interop.mts",
+        "tools/node-compat/tls-alpn-interop.mts",
+        "tools/node-compat/tls-keycert-interop.mts",
+        "tools/node-compat/tls-trace-interop.mts",
+        "tools/node-compat/tls-constructor-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -2165,7 +2179,10 @@
         "TLS 发送分片的整数边界、应用消息内容、写回调和收到 EOF 后立即销毁",
         "TLSSocket.exportKeyingMaterial 的双端一致性、标签、视图、长度、握手前与关闭后的错误",
         "Server.addContext、Server.setSecureContext 在监听前与握手后选择宿主预装的身份，验证双端证书和既有连接",
-        "TLSSocket.getSharedSigalgs() 在原始原生 TCP 服务端返回与 Rustls 支持集合的交集，保持顺序且每次返回独立副本；实时客户端返回空数组，销毁后返回 null"
+        "TLSSocket.getSharedSigalgs() 在原始原生 TCP 服务端返回与 Rustls 支持集合的交集，保持顺序且每次返回独立副本；实时客户端返回空数组，销毁后返回 null",
+        "Linux 原生 TCP 的 ALPN 协商、协议列表快照、非法长度及未连接 TLSSocket 构造参数",
+        "ALPNCallback 内的 setKeyCert 选择已安装身份，核对同一套接字、两种输入、默认身份恢复和并发连接隔离",
+        "enableTrace 的握手前开关、握手后重复调用、关闭后返回值及诊断输出范围"
       ],
       "note": ""
     },

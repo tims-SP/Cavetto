@@ -59,7 +59,7 @@ P3,process,顶层,debugPort,引擎或原生绑定，排除,按范围排除,内�
 P3,process,顶层,dlopen,原生扩展边界,尚缺名称,核对 Node-API 示例扩展、路径与标志错误，排除 V8 专属扩展
 P4,tls,原型,Server.addContext,证书与上下文,已补齐名称,以两个证书核对 SNI 精确名称、通配符、默认回退和无效上下文
 P4,tls,原型,Server.setSecureContext,证书与上下文,已补齐名称,替换服务端上下文，核对既有连接和新握手使用的证书
-P4,tls,原型,TLSSocket.setKeyCert,证书与上下文,尚缺名称,核对握手前选择证书、无效参数和握手完成后的行为
+P4,tls,原型,TLSSocket.setKeyCert,证书与上下文,已补齐名称,核对握手前选择证书、无效参数和握手完成后的行为
 P4,tls,原型,TLSSocket.setServername,证书与上下文,已补齐名称,核对客户端握手前的服务器名称、服务端误用及实际 SNI
 P4,tls,原型,Server.getTicketKeys,会话与票据,尚缺名称,核对票据密钥长度、返回副本与上下文隔离，不记录密钥
 P4,tls,原型,Server.setTicketKeys,会话与票据,尚缺名称,核对票据密钥长度校验、轮换和多实例实际复用
@@ -72,7 +72,7 @@ P4,tls,原型,TLSSocket.getPeerFinished,握手信息,尚缺名称,对照对端�
 P4,tls,原型,TLSSocket.getSharedSigalgs,握手信息,已补齐名称,核对本地与对端支持交集、顺序、连接阶段和协议版本
 P4,tls,原型,TLSSocket.disableRenegotiation,协议控制,已补齐名称,核对重复禁用、后续协商错误及既有连接状态
 P4,tls,原型,TLSSocket.renegotiate,协议控制,已补齐名称,按 TLS 版本核对协商结果、回调、错误及禁用后的行为
-P4,tls,原型,TLSSocket.enableTrace,协议控制,尚缺名称,核对调用时机、重复调用和跟踪输出的作用范围，避免记录秘密
+P4,tls,原型,TLSSocket.enableTrace,协议控制,已补齐名称,核对调用时机、重复调用和跟踪输出的作用范围，避免记录秘密
 P4,tls,原型,TLSSocket.setMaxSendFragment,协议控制,已补齐名称,核对合法边界、越界值、返回值及真实 TLS 记录分片
 P5,async_hooks,顶层,asyncWrapProviders,诊断枚举,已补齐名称,对照 Node 24 枚举及属性描述符，区分实际事件来源
 P5,console,顶层,context,引擎专有，排除,按范围排除,Inspector 控制台诊断

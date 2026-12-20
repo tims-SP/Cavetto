@@ -29,6 +29,9 @@ node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official 
 node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
 node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
 node tools/node-compat/esm-interop.mts "$exe" /workspace/node-official > esm-interop.json
+for probe in tls-alpn tls-constructor tls-keycert tls-trace; do
+  node "tools/node-compat/$probe-interop.mts" "$exe" /workspace/node-official > "$probe-interop.json"
+done
 node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls-sni-interop.json
 node tools/node-compat/tls-sigalgs-interop.mts "$exe" /workspace/node-official > tls-sigalgs-interop.json
 node tools/node-compat/format-interop.mts "$exe" /workspace/node-official > format-interop.json
@@ -49,7 +52,7 @@ node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
-for probe in events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
+for probe in custom-event event-registration events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
   node "tools/node-compat/$probe-interop.mts" "$exe" > "$probe.json"
 done
 node tools/node-compat/official-extra.mts node-official "$exe" events-once events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > input-events.jsonl
