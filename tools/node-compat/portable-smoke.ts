@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Bundled by the same builtin resolver as ordinary apps. Also runnable under Node.
 import assert from "node:assert/strict";
-import {AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId} from "node:async_hooks";
+import {asyncWrapProviders, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId} from "node:async_hooks";
 import {isAscii, isUtf8, Blob} from "node:buffer";
 import {channel, tracingChannel} from "node:diagnostics_channel";
 import {Readable, Writable} from "node:stream";
@@ -120,6 +120,10 @@ async function instrumentation() {
     after(current) { if (current === id) steps.push("after"); },
     destroy(current) { if (current === id) steps.push("destroy"); },
   }).enable();
+  assert.equal(Object.getPrototypeOf(asyncWrapProviders),null);
+  assert.ok(Object.isFrozen(asyncWrapProviders));
+  assert.equal(asyncWrapProviders.NONE,0);
+  assert.equal(typeof asyncWrapProviders.PROMISE,"number");
   const resource = new AsyncResource("portable", {triggerAsyncId: 31, requireManualDestroy: true});
   resource.runInAsyncScope(() => {
     assert.equal(executionAsyncId(), id);

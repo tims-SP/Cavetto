@@ -4,7 +4,7 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, metadata_json, open_regular_mode, SyncMode, virtual_path, TaskResult,
+        body, bounded, empty, ioerr, metadata_json, open_regular_mode, SyncMode, file_path, TaskResult,
         FS_CAPABILITY, MAX_BINARY,
     },
 };
@@ -252,8 +252,8 @@ impl FileTable {
             closed: AtomicBool::new(false),
         }
     }
-    fn open(&self, root: &Dir, p: &str, flag: &Value, mode: &Value) -> TaskResult {
-        let path = virtual_path(p)?;
+    fn open(&self, root: &Dir, p: &Value, flag: &Value, mode: &Value) -> TaskResult {
+        let path = file_path(p)?;
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
         }
@@ -386,7 +386,7 @@ impl FileTable {
         if op == "fs.fd.open" {
             return self.open(
                 root.ok_or("EACCES: app storage unavailable")?,
-                args[0].as_str().ok_or("EINVAL: file path")?,
+                &args[0],
                 &args[1],
                 &args[2],
             );

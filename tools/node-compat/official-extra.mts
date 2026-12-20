@@ -114,7 +114,7 @@ const cases = selection.length ? selection : [
   "http-set-header-chain", "http-write-head-after-set-header",
   "http-write-information", "https-agent-constructor",
   "https-agent-getname", "https-server-options-incoming-message",
-  "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
+  "fs-readdir-ucs2", "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
   "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
   "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
   "fs-read-stream-patch-open", "fs-read-stream-resume",

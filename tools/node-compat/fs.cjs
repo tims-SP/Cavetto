@@ -11,7 +11,19 @@ function rawPath(p,label='path'){
   if(p.includes('\0'))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
   return p;
 }
+// Retain original Unix bytes when UTF-8 cannot round-trip the name. The
+// marker stays private so ordinary path arguments still get type checked.
+const binaryPaths=new WeakSet();
 function name(p,label='path'){
+  if(binaryPaths.has(p))return p;
+  if(Buffer.isBuffer(p)&&process.platform!=='win32'&&!Buffer.from(p.toString()).equals(p)){
+    if(p.includes(0))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
+    const base=process.cwd();
+    const path=base==='/'||p[0]===47?p:Buffer.concat([Buffer.from(base+'/'),p]);
+    const record=Object.freeze({unixBytes:path.toString('base64')});
+    binaryPaths.add(record);
+    return record;
+  }
   p=rawPath(p,label);
   const cwd=process.cwd();
   return cwd==='/'||p.startsWith('/')?p:cwd+'/'+p;
@@ -65,15 +77,32 @@ class Dirent extends Stats {
 }
 function encoded(path, options) {
  const enc=encoding(options);
- return enc==='buffer'?Buffer.from(path):enc?Buffer.from(path).toString(enc):path;
+ return enc==='buffer'?Buffer.from(path):enc||Buffer.isBuffer(path)?Buffer.from(path).toString(enc||'utf8'):path;
+}
+function openDirectory(path,entries,options){
+ for(const entry of entries)if(entry.nameBytes)entry.name=Buffer.from(entry.nameBytes,'base64');
+ return new Dir(path,entries,options,(parent,filename,type)=>{
+  const metadata=type===0?fs.lstatSync(require('path').join(parent,String(filename))):{
+   file:type===1,directory:type===2,symlink:type===3,socket:type===5,
+   mode:({4:0o010000,5:0o140000,6:0o020000,7:0o060000})[type],
+  };
+  return new Dirent(metadata,parent,encoded(filename,options));
+ });
 }
 function listing(base, entries, options) {
  const filename = entry => entry.prefix ? entry.prefix + '/' + entry.name : entry.name;
  entries.sort((x,y)=>filename(x).localeCompare(filename(y)));
  return entries.map(entry=>{
-  if (!options?.withFileTypes) return encoded(filename(entry),options);
+  const leaf=entry.nameBytes?Buffer.from(entry.nameBytes,'base64'):entry.name;
+  const prefix=entry.prefixBytes?Buffer.from(entry.prefixBytes,'base64'):entry.prefix;
+  if(!options?.withFileTypes){
+   if(!prefix)return encoded(leaf,options);
+   return encoded(Buffer.concat([Buffer.from(prefix),Buffer.from('/'),Buffer.from(leaf)]),options);
+  }
+  if(binaryPaths.has(base))base=Buffer.from(base.unixBytes,'base64').toString();
   const parent=entry.prefix ? base.replace(/\/$/,'') + '/' + entry.prefix : base;
-  return new Dirent(entry,parent,encoded(entry.name, options));
+  const {nameBytes,prefixBytes,...metadata}=entry;
+  return new Dirent(metadata,parent,encoded(leaf,options));
  });
 }
 async function statAsync(op,p,options){
@@ -112,6 +141,7 @@ function accessMode(mode=0){
  return mode;
 }
 function decorate(e,op,p){
+ if(binaryPaths.has(p))p=Buffer.from(p.unixBytes,'base64').toString();
  if(e.code==='ENOENT')e.errno=-2;
  if(e.code==='EACCES')e.errno=-13;
  const sys=({read:'open',write:'open',access:'access'})[op]||op;
@@ -160,7 +190,7 @@ const fs={
  lstatSync(p,o){return statOptions(()=>s('lstat',p),o)},
  mkdirSync(p,o){return s('mkdir',p,o?.recursive===true,dirMode(o))??undefined},
  readdirSync(p,o){return listing(name(p),s('readdir',p,o?.recursive===true),o)},
- opendirSync(p,o){return new Dir(rawPath(p),fs.readdirSync(p,dirOptions(o)))},
+ opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
  realpathSync(p,o){return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
@@ -192,7 +222,7 @@ const promises={
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',p,o?.recursive===true,dirMode(o)))??undefined},
  async readdir(p,o){return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
- async opendir(p,o){return new Dir(rawPath(p),await promises.readdir(p,dirOptions(o)))},
+ async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){await a('rm',p,o?.recursive===true,o?.force===true)},
