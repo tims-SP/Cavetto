@@ -51,6 +51,7 @@ pub struct RuneView {
     stream: motion::Stream,
     drawn_nodes: Cell<usize>,
     drawn_proxies: Cell<usize>,
+    surface_origin: Cell<[f32; 2]>,
     effects: Cell<[usize; 3]>,
     painter: Cell<rune::RendererKind>,
     tier: Cell<Option<rune::RenderTier>>,
@@ -86,6 +87,7 @@ impl RuneView {
             stream: motion::Stream::default(),
             drawn_nodes: Cell::new(0),
             drawn_proxies: Cell::new(0),
+            surface_origin: Cell::new([0.; 2]),
             effects: Cell::new([0; 3]),
             painter: Cell::new(rune::RendererKind::Cpu),
             tier: Cell::new(None),
@@ -368,6 +370,12 @@ pub fn frame_drawn_with_viewports(
     let mut proxies = 0;
     for el in rt.elements() {
         if el.exiting || el.virtual_extent {
+            continue;
+        }
+        // Read the actual, unclipped parent origin in the same logical
+        // window coordinates as this frame's shared layout snapshots.
+        if el.key.as_deref() == Some(renderer::SURFACE_KEY) {
+            state.surface_origin.set([el.rect[0], el.rect[1]]);
             continue;
         }
         if el

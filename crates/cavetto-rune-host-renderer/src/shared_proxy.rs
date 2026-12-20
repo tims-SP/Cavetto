@@ -26,11 +26,14 @@ pub(super) struct Layer {
 
 impl Layer {
     pub(super) fn paint(&self, view: &RuneView, font: renderer::Type) -> Option<El> {
+        // Rune positions absolute children relative to the surface. The
+        // public Motion snapshot (and all input) stays window-relative.
+        let [x, y] = view.surface_origin.get();
         let content = renderer::project(view, self.source, font)?;
         Some(
             col()
                 .key(format!("{PREFIX}{}-{}", view.generation, self.source))
-                .absolute(self.rect.x, self.rect.y)
+                .absolute(self.rect.x - x, self.rect.y - y)
                 .size(self.rect.width, self.rect.height)
                 .layer_opacity(self.opacity)
                 .clip_rounded(0.)

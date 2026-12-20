@@ -76,6 +76,13 @@ fn transition(from: &str, to: &str) -> Value {
 }
 
 fn build() -> (Runtime<RuneView>, Arc<Clicks>) {
+    build_in(crate::view, (320., 100.))
+}
+
+fn build_in(
+    root: fn(&RuneView, &mut rune::Cx<RuneView>) -> El,
+    viewport: (f32, f32),
+) -> (Runtime<RuneView>, Arc<Clicks>) {
     let shared = Arc::new((
         Mutex::new(UiHostState {
             scene: scene(),
@@ -90,7 +97,7 @@ fn build() -> (Runtime<RuneView>, Arc<Clicks>) {
         .lock()
         .clock
         .set_mode(ClockMode::DeterministicTest);
-    let mut rt = Runtime::new(view, crate::view, (320., 100.), Env::new(false, 1.));
+    let mut rt = Runtime::new(view, root, viewport, Env::new(false, 1.));
     rt.set_renderer_kind(RendererKind::Cpu);
     rt.frame(0.);
     crate::frame_drawn(&rt);
@@ -157,6 +164,49 @@ fn actual_live_content_reflows_and_updates_but_never_captures_the_pointer() {
         rt.state.motion().lock().sessions["move"].status,
         SessionStatus::Completed
     );
+}
+
+#[test]
+fn inset_surface_projects_in_local_space_but_keeps_window_hits_and_snapshots() {
+    fn inset(view: &RuneView, cx: &mut rune::Cx<RuneView>) -> El {
+        col()
+            .w_full()
+            .h_full()
+            .pl(17.)
+            .pt(40.)
+            .child(crate::view(view, cx).grow(1.))
+    }
+    let (mut rt, clicks) = build_in(inset, (337., 140.));
+    let image = draw(&mut rt, 80., &[transition("thumb", "detail")]);
+    assert_eq!(rt.state.surface_origin.get(), [17., 40.]);
+    let proxy = rt.state.motion().lock().sessions["move"]
+        .proxy
+        .as_ref()
+        .unwrap()
+        .bounds;
+    let painted = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref().is_some_and(|key| key.starts_with(PREFIX)))
+        .unwrap();
+    assert_eq!(proxy.y, 60.);
+    for (actual, expected) in
+        painted
+            .rect
+            .into_iter()
+            .zip([proxy.x, proxy.y, proxy.width, proxy.height])
+    {
+        assert!((actual - expected).abs() < 1., "{actual} != {expected}");
+    }
+    let x = proxy.x.round() as usize - 17 + 6;
+    assert_eq!(pixel(&image, x, 26), [0, 255, 0]);
+    assert_eq!(pixel(&image, x, 50), [255, 0, 0]);
+    let bounds = rt.state.shared.0.lock().painted_bounds[&3].clone();
+    assert_eq!((bounds.x, bounds.y), (25., 60.));
+    rt.pointer_down(28., 64.);
+    rt.pointer_up(28., 64.);
+    rt.frame(0.);
+    assert_eq!(*clicks.0.lock(), [3]);
 }
 
 #[test]

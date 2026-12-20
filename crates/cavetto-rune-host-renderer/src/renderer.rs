@@ -49,11 +49,13 @@ fn srgb(c: RgbaColor) -> Color {
     Color::srgba(c.to_u32_argb())
 }
 
+pub(super) const SURFACE_KEY: &str = "cavetto-surface";
+
 pub(super) fn render(view: &RuneView) -> El {
     // Match the default ink even on opaque X11 surfaces. The application
     // can paint its own background (including a dark theme) above this.
     let mut root = col()
-        .key("cavetto-surface")
+        .key(SURFACE_KEY)
         // Cavetto Motion owns geometry, including a renderer handover.
         .instant_changes()
         .w_full()
