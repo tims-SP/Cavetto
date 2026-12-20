@@ -141,6 +141,18 @@ impl Worker {
         let (ready_tx, ready_rx) = sync_channel(1);
         let interrupt = Arc::<Interrupt>::default();
         let stop = interrupt.clone();
+        #[cfg(all(feature = "node-compat", target_os = "linux"))]
+        if let Some(node) = host.as_ref().and_then(|host| host.node.as_ref()) {
+            let target = Arc::downgrade(&interrupt);
+            node.borrow_mut().start_sigint(move || {
+                let target = target.upgrade()?;
+                let (tx, rx) = sync_channel(1);
+                *target.trace.lock().ok()? = Some(tx);
+                target.poke();
+                // An idle realm has no active JS frames to print.
+                rx.recv_timeout(Duration::from_millis(250)).ok()
+            })?;
+        }
         #[cfg(feature = "devtools")]
         let debug = Arc::<DebugSession>::default();
         #[cfg(feature = "devtools")]
@@ -333,6 +345,8 @@ unsafe impl Send for InterruptTarget {}
 #[derive(Default)]
 pub(super) struct Interrupt {
     pub(super) requested: AtomicBool,
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    pub(super) trace: Mutex<Option<SyncSender<String>>>,
     pub(super) target: Mutex<Option<InterruptTarget>>,
 }
 

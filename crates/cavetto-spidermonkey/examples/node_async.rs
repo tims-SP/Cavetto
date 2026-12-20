@@ -27,6 +27,14 @@ fn main() -> Result<(), String> {
             return Err("regular output required".into());
         }
         Some(NodeEntry::Child { argv, stdout: std::sync::Arc::new(file) })
+    } else if env::var("BENCH_TRACE_SIGINT").as_deref() == Ok("1") {
+        // Only this standalone process owns its signal disposition. All
+        // runtime and engine threads must inherit the blocked mask.
+        use nix::sys::signal::{SigSet, Signal};
+        let mut mask = SigSet::empty();
+        mask.add(Signal::SIGINT);
+        mask.thread_block().map_err(|err| err.to_string())?;
+        Some(NodeEntry::IsolatedSignals)
     } else if env::var("BENCH_CREDENTIALS").as_deref() == Ok("1") {
         Some(NodeEntry::IsolatedCredentials)
     } else if let Ok(json) = env::var("BENCH_NODE_ENTRY_ARGV") {

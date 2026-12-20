@@ -66,7 +66,7 @@ dsa = {version="0.7",features=["hazmat"],optional=true}
 der = {version="0.7",features=["derive"],optional=true}
 superboring = {version="0.1.19",optional=true}
 ed448-goldilocks-plus = {version="0.18.2",optional=true}
-nix = { version = "0.30.1", features = ["resource","user","net","socket"], optional = true }
+nix = { version = "0.30.1", features = ["resource","user","net","socket","signal","poll"], optional = true }
 rustix = { version = "1.1", features = ["process","system","fs","param"], optional = true }
 tempfile = { version = "3", optional = true }
 tokio = { version = "1", features = ["process"], optional = true }

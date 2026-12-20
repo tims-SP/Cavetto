@@ -288,6 +288,19 @@ unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
         };
         return false;
     }
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    {
+        let reply = state.interrupt.trace.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(reply) = reply {
+            // SAFETY: This is the live context on the owning JS thread. Only
+            // formatted text, never JS pointers, goes to the waiting thread.
+            let text = std::panic::catch_unwind(|| {
+                let mut js_cx = unsafe { JSContext::from_ptr(NonNull::new_unchecked(cx)) };
+                call_sites::trace(&mut js_cx)
+            }).unwrap_or_default();
+            let _ = reply.try_send(text);
+        }
+    }
     #[cfg(feature = "devtools")]
     if let Some(ref debug) = state.debug {
         if debug.pause_flag.swap(false, Ordering::AcqRel) && !debug.is_paused_flag() {

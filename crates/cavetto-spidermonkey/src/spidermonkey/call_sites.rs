@@ -1,7 +1,7 @@
 //! Collect structured, synchronous call sites from the current Node realm.
 use super::{
-    CallArgs, JSContext, NonNull, RawJSContext, State, Value, api, callback, js, jsstr_to_string,
-    parse_json, ptr,
+    api, callback, js, jsstr_to_string, parse_json, ptr, CallArgs, JSContext, NonNull,
+    RawJSContext, State, Value,
 };
 use mozjs::{rooted, rust::CapturedJSStack};
 use serde_json::json;
@@ -19,14 +19,27 @@ fn collect(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String>
         return Err("Invalid frame count".into());
     }
     let count = count.to_int32() as u32;
+    let rows = frames(cx, count, true)?;
+    // SAFETY: SpiderMonkey owns this native output slot for the callback.
+    let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+    if !parse_json(cx, &json!(rows).to_string(), out) {
+        return Err("Cannot encode call sites".into());
+    }
+    Ok(())
+}
+
+fn frames(
+    cx: &mut JSContext,
+    count: u32,
+    mut wrapper: bool,
+) -> Result<Vec<serde_json::Value>, String> {
     let mut rows = Vec::with_capacity(count as usize);
     {
         rooted!(&in(cx) let root = ptr::null_mut::<js::JSObject>());
         // SAFETY: root belongs to this context and lives until the stack has
-        // been walked. The extra frame is our public getCallSites wrapper.
-        let mut stack = unsafe { CapturedJSStack::new(cx, root, Some(count + 1)) }
+        // been walked. Only getCallSites has a JS wrapper to skip.
+        let mut stack = unsafe { CapturedJSStack::new(cx, root, Some(count + u32::from(wrapper))) }
             .ok_or("Cannot capture call sites")?;
-        let mut wrapper = true;
         stack.for_each_stack_frame(|cx, frame| {
             if std::mem::take(&mut wrapper) || frame.get().is_null() {
                 return;
@@ -71,10 +84,20 @@ fn collect(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String>
             }
         });
     }
-    // SAFETY: SpiderMonkey owns this native output slot for the callback.
-    let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
-    if !parse_json(cx, &json!(rows).to_string(), out) {
-        return Err("Cannot encode call sites".into());
+    Ok(rows)
+}
+
+#[cfg(all(feature = "node-compat", target_os = "linux"))]
+pub(super) fn trace(cx: &mut JSContext) -> String {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for row in frames(cx, 10, false).unwrap_or_default() {
+        let name = row[0]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("<anonymous>");
+        let file = row[2].as_str().unwrap_or("<unknown>");
+        let _ = write!(text, "\n    at {name} ({file}:{}:{})", row[3], row[4]);
     }
-    Ok(())
+    text
 }

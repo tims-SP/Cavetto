@@ -2,6 +2,8 @@
 mod linux;
 #[cfg(target_os = "linux")]
 mod credentials;
+#[cfg(target_os = "linux")]
+mod sigint;
 use super::node_io::{Metrics, NodeIo, Wake};
 use super::node_server::NodeServer;
 use super::node_tasks::NodeTasks;
@@ -15,14 +17,18 @@ use std::{
     sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
-/// Optional re-entry for a dedicated Linux host implementing the bundled
-/// child protocol. Only the operator can select the bundle and exact argv.
+/// Operator-selected Linux process role. Re-entry requires the precise
+/// bundle and argv. Exclusive modes grant no child process authority.
 pub enum NodeEntry {
     /// Dedicated Linux process owned by one application. Grants changes
     /// to the credentials of the entire process, including its I/O threads.
     /// Never use in a shared application host.
     #[cfg(target_os = "linux")]
     IsolatedCredentials,
+    /// Exclusive process with default SIGINT disposition. The operator must
+    /// block SIGINT before creating any threads, including the runtime.
+    #[cfg(target_os = "linux")]
+    IsolatedSignals,
     Parent { argv: Vec<String>, source: String },
     Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
 }
@@ -130,6 +136,8 @@ impl NodeObserver {
 }
 pub(super) struct NodeHost {
     threads: super::node_threads::Threads,
+    #[cfg(target_os = "linux")]
+    sigint: Option<sigint::Watcher>,
     pub config: NodeConfig,
     pub io: NodeIo,
     pub tasks: NodeTasks,
@@ -174,6 +182,8 @@ impl NodeHost {
             threads
         };
         Self {
+            #[cfg(target_os = "linux")]
+            sigint: None,
             crypto: super::node_crypto::CryptoTable::new(io.metrics.binary.clone()),
             threads,
             config,
@@ -193,6 +203,18 @@ impl NodeHost {
             entry_map: None,
         }
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_sigint(
+        &mut self,
+        capture: impl Fn() -> Option<String> + Send + 'static,
+    ) -> Result<(), String> {
+        if matches!(self.config.entry, Some(NodeEntry::IsolatedSignals)) {
+            self.sigint = Some(sigint::Watcher::start(self.io.wake.clone(), capture)?);
+        }
+        Ok(())
+    }
+
     // Only the explicitly supplied application environment controls source maps.
     // Pass metadata as data through the bootstrap channel, never as JS source.
     pub(super) fn prepare_entry_map(&mut self, name: &str, source: &str) {
@@ -250,7 +272,7 @@ impl NodeHost {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
-                Some(NodeEntry::IsolatedCredentials) => json!([]),
+                Some(NodeEntry::IsolatedCredentials | NodeEntry::IsolatedSignals) => json!([]),
                 None => json!([]),
             },
             #[cfg(target_os = "linux")]
@@ -339,6 +361,15 @@ impl NodeHost {
                     "freemem": stats.freeram as u64 * unit,
                     "loadavg": loads,
                 })
+            }
+            #[cfg(target_os = "linux")]
+            "trace_sigint" => {
+                let watcher = self.sigint.as_ref().ok_or("EACCES: SIGINT requires a dedicated process")?;
+                watcher.configure(
+                    a[0].as_bool().ok_or("EINVAL: trace flag")?,
+                    a[1].as_bool().ok_or("EINVAL: listener flag")?,
+                );
+                Value::Null
             }
             #[cfg(target_os = "linux")]
             "process_credential" => {
@@ -430,6 +461,10 @@ impl NodeHost {
                 self.tasks.poll(&mut out, &mut self.crypto);
                 self.server.drain(&mut out);
                 self.threads.poll(&mut out);
+                #[cfg(target_os = "linux")]
+                if self.sigint.as_ref().is_some_and(sigint::Watcher::take_pending) {
+                    out.push(json!(["sigint", 0]));
+                }
                 Value::Array(out)
             }
             #[cfg(target_os = "linux")]
