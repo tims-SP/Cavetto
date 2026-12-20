@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {setTargetLimit} from "./event-target-limits.ts";
+import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {received} from "./argument-errors.ts";
 import {DomError} from "./dom-exception.ts";
 
@@ -181,6 +181,7 @@ export class EventTarget {
     }
     list.add(entry);
     this.#listeners.set(type,list);
+    checkTargetLimit(this,type,list.size);
   }
   removeEventListener(type:string,listener:Listener|null,opts:EventListenerOptions|boolean={}) {
     EventTarget.#checkThis(this);

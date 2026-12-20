@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {setTargetLimit} from "./event-target-limits.ts";
+import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {AbortController as BaseController, AbortSignal as BaseSignal} from "abort-controller";
 
 // Keep EventTarget listener introspection in sync with once/removal semantics.
@@ -8,14 +8,15 @@ function trackAbortListeners(signal: EventTarget) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   const entries = new Map<Handler, Map<boolean, EventListener>>();
+  let count = 0;
   function forget(fn: Handler, capture: boolean) {
     const variants = entries.get(fn);
-    variants?.delete(capture);
+    if (variants?.delete(capture)) count--;
     if (!variants?.size) entries.delete(fn);
   }
   Object.defineProperties(signal, {
     listenerCount: {value: (type: string) => type === "abort"
-      ? Array.from(entries.values()).reduce((count, group) => count + group.size, 0) : 0},
+      ? count : 0},
     listeners: {value: (type: string) => type === "abort"
       ? Array.from(entries, ([fn, group]) => Array(group.size).fill(fn)).flat() : []},
     addEventListener: {value(type: string, fn: Handler | null, opts?: AddEventListenerOptions | boolean) {
@@ -32,6 +33,8 @@ function trackAbortListeners(signal: EventTarget) {
       add(type, invoke, opts);
       group.set(capture, invoke);
       entries.set(fn, group);
+      count++;
+      checkTargetLimit(signal, type, count, "[AbortSignal]");
     }},
     removeEventListener: {value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
       if (type !== "abort" || !fn) return remove(type, fn, opts);
