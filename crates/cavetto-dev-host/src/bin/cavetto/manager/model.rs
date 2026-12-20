@@ -178,6 +178,7 @@ impl Selection {
 
 #[derive(Default)]
 pub(super) struct Draft {
+    origin: Option<std::net::SocketAddr>,
     package: Option<Selection>,
     key: Option<Selection>,
     review: Option<Review>,
@@ -186,6 +187,7 @@ pub(super) struct Draft {
 impl Draft {
     pub fn from_paths(package: &Path, key: Option<&Path>) -> Result<Self> {
         Ok(Self {
+            origin: None,
             package: Some(Selection::new(package, app::read_package(package)?)),
             key: match key {
                 Some(path) => Some(Selection::new(path, app::read_public_key(path)?)),
@@ -193,6 +195,34 @@ impl Draft {
             },
             review: None,
         })
+    }
+
+    pub fn from_download(
+        root: &Path,
+        download: cavetto_registry_client::Download,
+        key: Vec<u8>,
+        address: std::net::SocketAddr,
+    ) -> Result<Self> {
+        // Keep only the reviewed bytes, key and numeric origin. No access
+        // credential or registry metadata enters installation or recovery.
+        let mut draft = Self {
+            origin: Some(address),
+            package: Some(Selection {
+                name: format!("{} v{}", download.info.id, download.info.version),
+                bytes: download.bytes,
+            }),
+            key: Some(Selection {
+                name: "Selected publisher key".into(),
+                bytes: key,
+            }),
+            review: None,
+        };
+        draft.verify(root)?;
+        Ok(draft)
+    }
+
+    pub fn origin(&self) -> Option<std::net::SocketAddr> {
+        self.origin
     }
 
     pub fn package_name(&self) -> Option<&str> {
@@ -208,8 +238,12 @@ impl Draft {
     pub fn clear(&mut self, purpose: InstallationFile) {
         self.review = None;
         match purpose {
-            InstallationFile::Package => self.package = None,
+            InstallationFile::Package => {
+                self.package = None;
+                self.origin = None;
+            }
             InstallationFile::PublisherKey => self.key = None,
+            InstallationFile::RegistryAccess => {}
         }
     }
 
@@ -225,6 +259,7 @@ impl Draft {
             InstallationFile::PublisherKey => {
                 self.key = Some(Selection::new(path, app::read_public_key_file(file)?))
             }
+            InstallationFile::RegistryAccess => bail!("Select a package or publisher key."),
         }
         Ok(())
     }

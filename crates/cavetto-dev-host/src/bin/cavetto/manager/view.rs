@@ -2,7 +2,7 @@
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
     model::{Change, Draft, Entry, Review},
-    Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
+    registry, Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
 use cavetto_core::{app::AppInfo, storage::UninstallLevel};
 use cavetto_scene_mutation::Scene;
@@ -94,7 +94,7 @@ impl Tree {
     }
 
     fn app_name(&mut self, parent: u64, name: &str, size: u32) {
-        // The manager worker holds no UI lock. Resolve the verified name
+        // The manager worker holds no UI lock. Resolve the size-limited name
         // (capped at 80 characters by Core) before publishing any actions.
         RuneUiBackend::prewarm_label(name, size, 600);
         self.text(parent, name, size, INK);
@@ -155,6 +155,9 @@ impl Tree {
             self.button(row, label, Action::Add, Tone::Primary);
         }
         self.button(row, "Refresh", Action::Library, Tone::Normal);
+        if FileDialog::can_select_for_installation() {
+            self.button(row, "Browse registry", Action::Browse, Tone::Normal);
+        }
         if !FileDialog::can_select_for_installation() {
             self.text(parent, "A system file chooser is unavailable. Open Cavetto with --install and --publisher-key to review a package.", 14, DIM);
         }
@@ -213,6 +216,153 @@ impl Tree {
         }
     }
 
+    fn registry(&mut self, parent: u64, browser: &registry::Browser, library: &[Entry]) {
+        use registry::Action as Browse;
+        if let Some(address) = browser.address() {
+            self.text(
+                parent,
+                &format!("On this computer  ·  http://{address}"),
+                15,
+                DIM,
+            );
+        }
+        if browser.busy() {
+            let progress = if browser.choice().is_some() {
+                "Downloading and checking the selected release…"
+            } else {
+                "Getting the app list…"
+            };
+            self.text(parent, progress, 16, INK);
+            let row = self.row(parent);
+            self.button(
+                row,
+                "Cancel",
+                Action::Registry(Browse::Cancel),
+                Tone::Normal,
+            );
+            return;
+        }
+        if let Some(offer) = browser.choice() {
+            let card = self.card(parent);
+            self.text(card, "Unverified listing", 14, DIM);
+            self.listing(card, offer, library);
+            self.text(parent, "Get the publisher’s public key from an independent source. Never choose a private signing key.", 15, DIM);
+            if browser.has_key() {
+                self.text(
+                    parent,
+                    "Public key selected. Check its fingerprint after download.",
+                    15,
+                    INK,
+                );
+            }
+            let row = self.row(parent);
+            self.button(row, "Back", Action::Registry(Browse::Back), Tone::Normal);
+            self.button(
+                row,
+                "Choose public key",
+                Action::Select(InstallationFile::PublisherKey),
+                Tone::Normal,
+            );
+            if browser.has_key() {
+                self.button(
+                    row,
+                    "Download and verify",
+                    Action::Registry(Browse::Download),
+                    Tone::Primary,
+                );
+            }
+            return;
+        }
+        let list = browser.list();
+        if list.is_none() {
+            let prompt = if browser.address().is_some() {
+                "Confirm this address with the operator. Connect sends the temporary read credential to this address only."
+            } else {
+                "Choose the private desktop access file from your local registry operator. Keep it private. Access expires when the service stops."
+            };
+            self.text(parent, prompt, 15, DIM);
+        }
+        let row = self.row(parent);
+        self.button(row, "Back", Action::Library, Tone::Normal);
+        self.button(
+            row,
+            "Choose access file",
+            Action::Select(InstallationFile::RegistryAccess),
+            Tone::Normal,
+        );
+        if browser.address().is_some() {
+            let label = if list.is_some() {
+                "Refresh catalog"
+            } else {
+                "Connect"
+            };
+            self.button(row, label, Action::Registry(Browse::Connect), Tone::Primary);
+        }
+        let Some(list) = list else { return };
+        if list.is_empty() {
+            self.text(
+                parent,
+                "No releases are available in this registry.",
+                16,
+                DIM,
+            );
+            return;
+        }
+        self.text(
+            parent,
+            "These listings are unverified. Check a release with an independent publisher key.",
+            15,
+            DIM,
+        );
+        let start = browser.start();
+        let end = (start + registry::PAGE_SIZE).min(list.len());
+        if list.len() > registry::PAGE_SIZE {
+            let row = self.row(parent);
+            if start > 0 {
+                self.button(
+                    row,
+                    "Previous",
+                    Action::Registry(Browse::Previous),
+                    Tone::Normal,
+                );
+            }
+            if end < list.len() {
+                self.button(row, "Next", Action::Registry(Browse::Next), Tone::Normal);
+            }
+            self.text(
+                parent,
+                &format!("Releases {}–{end} of {}", start + 1, list.len()),
+                14,
+                DIM,
+            );
+        }
+        for (index, offer) in list.iter().enumerate().take(end).skip(start) {
+            let card = self.card(parent);
+            self.listing(card, offer, library);
+            let row = self.row(card);
+            self.button(
+                row,
+                &format!("Choose v{}", offer.version),
+                Action::Registry(Browse::Choose(index)),
+                Tone::Normal,
+            );
+        }
+    }
+
+    fn listing(&mut self, card: u64, offer: &cavetto_registry_client::Entry, library: &[Entry]) {
+        self.app_name(card, &offer.name, 18);
+        self.text(card, &offer.id, 14, DIM);
+        let installed = library
+            .iter()
+            .find(|entry| entry.status.id == offer.id)
+            .and_then(|entry| entry.status.version);
+        let mut description = format!("Listed version {}", offer.version);
+        if let Some(version) = installed {
+            description.push_str(&format!("   ·   Installed version {version}"));
+        }
+        self.text(card, &description, 14, INK);
+    }
+
     fn package(&mut self, parent: u64, draft: &Draft) {
         if let Some(review) = draft.review() {
             let card = self.card(parent);
@@ -223,6 +373,9 @@ impl Tree {
                 SUCCESS,
             );
             self.identity(card, review.app());
+            if let Some(origin) = draft.origin() {
+                self.text(card, &format!("Downloaded from http://{origin}"), 14, DIM);
+            }
             if let Review::Select {
                 previous: Some(previous),
                 ..
@@ -413,6 +566,7 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
     );
     let title = match manager.page {
         Page::Library | Page::Unavailable => "Manage apps",
+        Page::Registry(_) => "Local registry",
         Page::Review(_) if manager.unavailable > 0 => "Install, update or repair",
         Page::Review(_) => "Install or update",
         Page::Details { .. } => "App settings",
@@ -433,6 +587,7 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
     } else {
         match &manager.page {
             Page::Library => tree.library(root, manager),
+            Page::Registry(browser) => tree.registry(root, browser, &manager.library),
             Page::Unavailable => {
                 tree.text(root, "The application list could not be loaded.", 15, DIM);
                 let row = tree.row(root);

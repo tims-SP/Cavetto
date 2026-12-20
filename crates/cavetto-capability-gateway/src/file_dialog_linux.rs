@@ -38,6 +38,10 @@ pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDial
         DialogOwner::Installer(InstallationFile::Package) => {
             ("Select a Cavetto application package", "Select package")
         }
+        DialogOwner::Installer(InstallationFile::RegistryAccess) => (
+            "Select access to a local Cavetto registry",
+            "Select access file",
+        ),
         DialogOwner::Installer(InstallationFile::PublisherKey) => {
             ("Select the publisher’s public key", "Select public key")
         }

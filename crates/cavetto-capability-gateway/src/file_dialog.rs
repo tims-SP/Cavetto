@@ -27,6 +27,7 @@ pub enum FileDialogResult {
 pub enum InstallationFile {
     Package,
     PublisherKey,
+    RegistryAccess,
 }
 
 enum DialogOwner {

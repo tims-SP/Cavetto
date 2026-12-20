@@ -2,6 +2,7 @@
 //! Native installation authority. A separate window and process isolate the
 //! confirmation buttons from application JS, RPC and developer hot reload.
 mod model;
+mod registry;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -31,6 +32,8 @@ use std::{
 enum Action {
     Library,
     Add,
+    Browse,
+    Registry(registry::Action),
     Select(InstallationFile),
     Verify,
     Approve,
@@ -44,6 +47,7 @@ enum Action {
 enum Page {
     Library,
     Unavailable,
+    Registry(Box<registry::Browser>),
     Review(Draft),
     Details {
         index: usize,
@@ -106,7 +110,15 @@ impl Manager {
         match (action, &mut self.page) {
             (Action::Library, _) => self.reload()?,
             (Action::Add, Page::Library) => self.page = Page::Review(Draft::default()),
-            (Action::Select(kind), Page::Review(_)) => {
+            (Action::Browse, Page::Library) if FileDialog::can_select_for_installation() => {
+                self.page = Page::Registry(Box::default());
+            }
+            (Action::Registry(action), Page::Registry(browser)) => browser.act(action)?,
+            (Action::Select(kind), Page::Registry(browser)) if browser.accepts(kind) => {
+                self.dialog =
+                    Some(FileDialog::select_for_installation(kind).map_err(anyhow::Error::msg)?);
+            }
+            (Action::Select(kind), Page::Review(_)) if kind != InstallationFile::RegistryAccess => {
                 self.dialog =
                     Some(FileDialog::select_for_installation(kind).map_err(anyhow::Error::msg)?);
             }
@@ -162,6 +174,10 @@ impl Manager {
         Ok(())
     }
 
+    fn waiting(&self) -> bool {
+        self.dialog.is_some() || matches!(&self.page, Page::Registry(browser) if browser.busy())
+    }
+
     fn poll(&mut self) -> Result<bool> {
         if let Some(dialog) = self.dialog.as_mut() {
             let kind = dialog.installation_kind().context("Invalid selection.")?;
@@ -171,8 +187,10 @@ impl Manager {
             }
             self.dialog = None;
             let selected = result.map_err(|error| {
-                if let Page::Review(draft) = &mut self.page {
-                    draft.clear(kind);
+                match &mut self.page {
+                    Page::Review(draft) => draft.clear(kind),
+                    Page::Registry(browser) => browser.clear(kind),
+                    _ => {}
                 }
                 anyhow::Error::msg(error)
             })?;
@@ -180,10 +198,23 @@ impl Manager {
                 (Some(FileDialogResult::Selected(path)), Page::Review(draft)) => {
                     draft.select(kind, &path)?;
                 }
+                (Some(FileDialogResult::Selected(path)), Page::Registry(browser)) => {
+                    browser.select(kind, &path)?;
+                }
                 (Some(FileDialogResult::Cancelled), _) => {}
                 _ => bail!("The file selector did not return a file."),
             }
             return Ok(true);
+        }
+        if let Page::Registry(browser) = &mut self.page {
+            if browser.busy() {
+                match browser.poll(&self.root)? {
+                    registry::Update::Pending => return Ok(false),
+                    registry::Update::Listed => {}
+                    registry::Update::Review(draft) => self.page = Page::Review(draft),
+                }
+                return Ok(true);
+            }
         }
         let count = self.children.len();
         let mut failed = false;
@@ -299,8 +330,8 @@ fn serve(
         publish_ui_host_state(&shared, &scene, generation, |_| {});
         let _ = wake.try_send(());
         loop {
-            let message = if manager.dialog.is_some() || !manager.children.is_empty() {
-                let wait = if manager.dialog.is_some() { 50 } else { 500 };
+            let message = if manager.waiting() || !manager.children.is_empty() {
+                let wait = if manager.waiting() { 50 } else { 500 };
                 match rx.recv_timeout(Duration::from_millis(wait)) {
                     Ok(input) => Some(input),
                     Err(mpsc::RecvTimeoutError::Timeout) => match manager.poll() {
@@ -329,7 +360,13 @@ fn serve(
             let point = input.events[0].point;
             let repeated = repeated_activation(last, input.received, point);
             last = Some((input.received, point));
-            if matches!(action, Action::Approve | Action::Confirm) && repeated {
+            if matches!(
+                action,
+                Action::Approve
+                    | Action::Confirm
+                    | Action::Registry(registry::Action::Connect | registry::Action::Download)
+            ) && repeated
+            {
                 continue;
             }
             if let Err(error) = manager.act(*action) {
