@@ -111,9 +111,17 @@ export class CloseEvent extends Event {
 }
 
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
+export let eventTargetSnapshots: (target: unknown, type: string) => Listener[] | undefined;
 type Registration = {listener:Listener;once:boolean;capture:boolean;detach?:()=>void};
 export class EventTarget {
   constructor() { setTargetLimit(this); }
+  static {
+    eventTargetSnapshots = (target, type) => {
+      if (!(target instanceof EventTarget)) return;
+      const list = target.#listeners.get(type);
+      return list ? Array.from(list, entry => entry.listener) : [];
+    };
+  }
   #listeners=new Map<string,Set<Registration>>();
   addEventListener(type:string,listener:Listener|null,opts:AddEventListenerOptions|boolean={}) {
     if (!listener) return;

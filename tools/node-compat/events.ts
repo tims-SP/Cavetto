@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {EventEmitter} from "node:events";
 
+import {eventTargetSnapshots} from "./message-events.ts";
 import {received} from "./argument-errors.ts";
 import {setTargetLimit, targetLimit} from "./event-target-limits.ts";
 
@@ -96,8 +97,12 @@ export function on(target: Emitter, name: Name, {signal, close = []}: Options = 
   };
 }
 
-export function getEventListeners(emitter: EventEmitter, eventName: Name) {
-  return emitter.listeners(eventName);
+export function getEventListeners(emitter: Emitter, eventName: Name) {
+  const source = emitter as EventEmitter;
+  if (typeof source.listeners === "function") return source.listeners(eventName);
+  const snapshot = eventTargetSnapshots(emitter, String(eventName));
+  if (snapshot) return snapshot;
+  throw invalidTarget("emitter", emitter);
 }
 function invalidTarget(name: string, value: unknown) {
   return Object.assign(new TypeError(
