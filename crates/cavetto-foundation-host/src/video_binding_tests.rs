@@ -1,0 +1,237 @@
+//! Spec: docs/specs/scene-and-host.md (CTR-HOST-CONTRACT-0.1)
+//! The visible media slot belongs to one active provider and one grant.
+
+use super::*;
+use std::time::Duration;
+
+#[test]
+fn only_the_visible_video_mount_may_display_an_authorized_stream() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        permissions::dashboard_sources(),
+        dir.path().join("video"),
+    )?;
+    app.open_app(VIDEO)?;
+    // A hostile copy in the Shell must not steal this trusted display id.
+    for role in [VIDEO, SHELL] {
+        let mounted = &app.apps[&role];
+        app.core.presentation().commit(
+            &mounted.subject,
+            mounted.mount,
+            &[
+                json!(["create", 90, "element", "media_surface", ""]),
+                json!(["attr", 90, "id", "video-output"]),
+                json!(["attr", 90, "surfaceId", "video-output"]),
+                json!(["insert", 1, 90, null]),
+            ],
+        )?;
+    }
+    let bindings = app.active_bindings();
+    let compose = |app: &mut Workspace, revision| {
+        app.core
+            .presentation()
+            .compose_active(app.apps[&SHELL].mount, &bindings, revision)
+    };
+    app.scene = compose(&mut app, 402)?;
+    let mut state = UiHostState::default();
+    state.scene = app.scene.clone();
+    let stream = UiMediaStream::new();
+    app.bind_video_output(&mut state, Some(&stream));
+    assert!(state.media_binding().is_none(), "no authority at startup");
+    app.start_video(|_| Ok(stream.clone()))?;
+    app.bind_video_output(&mut state, Some(&stream));
+    let initial = state
+        .media_binding()
+        .expect("authorized attachment")
+        .clone();
+    assert_eq!(initial.node(), ((VIDEO as u64) << 32) | 90);
+    app.bind_video(&mut state);
+    assert!(
+        state.media_binding().is_none(),
+        "no decoder clears the binding"
+    );
+    state.scene = compose(&mut app, 402)?;
+    app.bind_video_output(&mut state, Some(&stream));
+    assert!(
+        state.media_binding().is_none(),
+        "same ids and revision, wrong snapshot"
+    );
+    app.scene = compose(&mut app, 403)?;
+    state.scene = app.scene.clone();
+    app.dashboard.section = workspace::Section::Settings;
+    app.bind_video_output(&mut state, Some(&stream));
+    assert!(state.media_binding().is_none(), "hidden surface");
+    app.dashboard.section = workspace::Section::Home;
+    app.bind_video_output(&mut state, Some(&stream));
+    assert!(initial.same_display(state.media_binding().unwrap()));
+    let subject = app.apps[&VIDEO].subject.clone();
+    let publish = || stream.publish(1, 1, vec![0, 1, 2, 255].into());
+    assert!(publish());
+    app.core
+        .gateway(&subject)?
+        .revoke(subject.generation(), "storage.app")?;
+    assert!(state.media_binding().is_none(), "revoked before next poll");
+    assert!(!publish(), "late frame from withdrawn session");
+    app.bind_video_output(&mut state, Some(&UiMediaStream::new()));
+    assert!(
+        state.media_binding().is_none(),
+        "a new producer cannot inherit access"
+    );
+    assert!(app
+        .start_video(|_| panic!("opening after revocation"))
+        .is_err());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use cavetto_scene_mutation::ui_backend::{UiMediaFrame, UiMediaSink};
+    use std::{
+        os::unix::fs::MetadataExt,
+        sync::{
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+            Arc,
+        },
+        time::Instant,
+    };
+
+    #[derive(Default)]
+    struct Display {
+        frames: AtomicUsize,
+        retired: AtomicBool,
+    }
+
+    impl UiMediaSink for Display {
+        fn present(&self, frame: UiMediaFrame) {
+            assert!(frame.width > 0 && frame.height > 0);
+            assert_eq!(frame.rgba.len(), (frame.width * frame.height * 4) as usize);
+            self.frames.fetch_add(1, Ordering::Release);
+        }
+
+        fn retire(&self) {
+            self.retired.store(true, Ordering::Release);
+        }
+    }
+
+    // As in the other Foundation permission tests, two ordinary JS buttons
+    // forward the operation through the worker's event and drain boundary.
+    fn video_with_display() -> Bundle {
+        let source = r#"
+            cavettoEmit(JSON.stringify([
+                ["create", 1, "fragment", "", ""],
+                ["create", 2, "element", "button", ""],
+                ["attr", 2, "id", "video"], ["event", 2, "click", true],
+                ["insert", 1, 2, null],
+                ["create", 3, "element", "media_surface", ""],
+                ["attr", 3, "id", "video-output"],
+                ["attr", 3, "surfaceId", "video-output"],
+                ["insert", 1, 3, null]
+            ]));
+            let request = null;
+            globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
+            globalThis.__cavettoReceive = message => {
+                if (message.type === "state") return "null";
+                if (message.type !== "drain") throw Error("bad message");
+                const pending = request;
+                request = null;
+                return JSON.stringify(pending);
+            };
+        "#;
+        let manifest = json!({
+            "artifact_id": "video:release",
+            "artifact_digest": sha256_hex(source.as_bytes()),
+        });
+        Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap()
+    }
+
+    fn await_playback(
+        app: &mut Workspace,
+        runtime: &mut Runtime,
+        playing: bool,
+    ) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            app.poll(runtime)?;
+            let video = &app.media.videos;
+            let state = video.payload(&app.root);
+            assert!(video.has_player(), "{}", video.status);
+            if state["playing"] == playing && state["opening"] == false && state["pausing"] == false
+            {
+                return Ok(());
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "{}",
+                video.status
+            );
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a local 8s MP4 in CAVETTO_TEST_VIDEO"]
+    fn real_video_revoke_drops_a_decoded_pause_before_the_next_poll() -> Result<(), String> {
+        let fixture = std::env::var_os("CAVETTO_TEST_VIDEO").expect("provide CAVETTO_TEST_VIDEO");
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+        let mut sources = permissions::dashboard_sources();
+        sources.bundles[VIDEO] = video_with_display();
+        let mut app = Workspace::start(&mut runtime, sources, dir.path().join("video"))?;
+        fs::copy(fixture, app.root.join("clip.mp4")).unwrap();
+        for (button, action) in [
+            ("shell", json!({"action":"video"})),
+            ("video", json!({"action":"video_import","path":"clip.mp4"})),
+            ("video", json!({"action":"video_play"})),
+        ] {
+            let click = permissions::gesture(&app, button, action);
+            app.dispatch(&mut runtime, &[click])?;
+        }
+        let mut ui = UiHostState::default();
+        ui.scene = app.scene.clone();
+        app.bind_video(&mut ui);
+        let display = Arc::new(Display::default());
+        let binding = ui
+            .media_binding()
+            .expect("the real output is attached")
+            .clone();
+        binding.subscribe(&(display.clone() as Arc<dyn UiMediaSink>));
+        await_playback(&mut app, &mut runtime, true)?;
+        assert!(display.frames.load(Ordering::Acquire) > 0);
+        let pause = permissions::gesture(&app, "video", json!({"action":"video_pause"}));
+        app.dispatch(&mut runtime, &[pause])?;
+        await_playback(&mut app, &mut runtime, false)?;
+        ui.scene = app.scene.clone();
+        app.bind_video(&mut ui);
+        assert!(binding.same_display(ui.media_binding().unwrap()));
+        assert!(!display.retired.load(Ordering::Acquire));
+        let subject = app.apps[&VIDEO].subject.clone();
+        let checkpoint = app.core.data_dir(&subject)?.join("videos.json");
+        let held = fs::File::open(&checkpoint).unwrap();
+        let bytes = fs::read(&checkpoint).unwrap();
+        app.core
+            .gateway(&subject)?
+            .revoke(subject.generation(), "storage.app")?;
+        assert!(
+            display.retired.load(Ordering::Acquire),
+            "paused frame leaked"
+        );
+        assert!(ui.media_binding().is_none());
+        assert!(app.poll(&mut runtime)?);
+        assert!(!app.media.videos.has_player() && app.video_access.is_none());
+        assert_eq!(fs::read(&checkpoint).unwrap(), bytes);
+        assert_eq!(
+            fs::metadata(&checkpoint).unwrap().ino(),
+            held.metadata().unwrap().ino(),
+            "no replacement of the revoked provider's checkpoint"
+        );
+        let replay = permissions::gesture(&app, "video", json!({"action":"video_play"}));
+        assert!(app.dispatch(&mut runtime, &[replay]).is_err());
+        assert!(!app.media.videos.has_player());
+        app.close(&mut runtime);
+        Ok(())
+    }
+}

@@ -20,7 +20,11 @@ mod reading;
 mod save;
 mod storage;
 mod workspace;
-use cavetto_scene_mutation::{contract::HostEvent, Scene};
+use cavetto_scene_mutation::{
+    contract::HostEvent,
+    ui_backend::{UiHostState, UiMediaStream},
+    Scene,
+};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
 pub use feed::FeedRequest;
@@ -561,6 +565,7 @@ pub struct Workspace {
     status: String,
     home: HomeState,
     media: MediaState,
+    video_access: Option<(Subject, String)>,
     scene: Scene,
 }
 
@@ -667,6 +672,7 @@ impl Workspace {
                 status: state.status,
                 home: state.home,
                 media: std::mem::take(&mut staged.media),
+                video_access: None,
                 scene: Scene::default(),
             };
             app.refresh_reader_appearance(runtime)?;
@@ -761,6 +767,100 @@ impl Workspace {
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
+    /// Bind only the visible, authorized provider in this exact publication.
+    /// A signed Shell or another surface may reuse the same public control id.
+    pub fn bind_video(&self, state: &mut UiHostState) {
+        self.bind_video_output(state, self.media.videos.stream());
+    }
+
+    fn bind_video_output(&self, state: &mut UiHostState, stream: Option<&UiMediaStream>) {
+        let stream = stream.filter(|_| {
+            self.active == VIDEO
+                && self.dashboard.section == workspace::Section::Home
+                && state.scene.same_snapshot(&self.scene)
+                && self.video_access_live()
+                && self.apps.get(&VIDEO).is_some_and(|app| {
+                    let expected = self.core.presentation_state().scene(app.mount).ok();
+                    let visible = state.scene.mounted_motion().get(&(VIDEO as u16));
+                    expected
+                        .zip(visible)
+                        .is_some_and(|(a, b)| a.same_snapshot(b))
+                })
+        });
+        state.bind_media(VIDEO as u16, "video-output", stream);
+    }
+
+    fn video_access_live(&self) -> bool {
+        self.video_access.as_ref().is_some_and(|(subject, id)| {
+            subject.is_live()
+                && self
+                    .apps
+                    .get(&VIDEO)
+                    .is_some_and(|app| app.subject == *subject)
+                && self
+                    .core
+                    .gateway(subject)
+                    .is_ok_and(|gateway| gateway.is_handle_active(subject.generation(), id))
+        })
+    }
+
+    fn release_video_access(&mut self) {
+        if let Some((subject, id)) = self.video_access.take() {
+            if let Ok(gateway) = self.core.gateway(&subject) {
+                // A concurrent retirement already owns the handle teardown.
+                if gateway.release_handle(subject.generation(), &id).is_err() {
+                    debug_assert!(!gateway.is_handle_active(subject.generation(), &id));
+                }
+            }
+        }
+    }
+
+    // Admit storage access before opening the decoder. The gateway owns only
+    // weak worker and display guards, even for a pause between host polls.
+    fn start_video(
+        &mut self,
+        open: impl FnOnce(&mut VideosState) -> Result<UiMediaStream, String>,
+    ) -> Result<(), String> {
+        self.release_video_access();
+        let subject = self
+            .apps
+            .get(&VIDEO)
+            .ok_or("video unavailable")?
+            .subject
+            .clone();
+        let manifest = self.core.manifest(subject.app())?;
+        if subject.app() != APPS[VIDEO]
+            || manifest.version != subject.version()
+            || !manifest.capabilities.iter().any(|c| c == "storage.app")
+        {
+            return Err("video storage access unavailable".into());
+        }
+        let revoker = std::sync::Arc::new(std::sync::OnceLock::new());
+        let handle = self.core.gateway(&subject)?.own_handle(
+            subject.generation(),
+            "storage.app",
+            "video playback",
+            revoker.clone(),
+        )?;
+        self.video_access = Some((subject, handle));
+        let result = open(&mut self.media.videos).and_then(|stream| {
+            // This cell is written exactly once. Hand the final reference to
+            // the gateway, including when it revoked while the decoder opened.
+            revoker
+                .set((self.media.videos.cancel_on_drop(), stream.revoke_on_drop()))
+                .map_err(|_| "playback guard already assigned")?;
+            drop(revoker);
+            self.video_access_live()
+                .then_some(())
+                .ok_or_else(|| "video access revoked".into())
+        });
+        if result.is_err() {
+            self.release_video_access();
+            self.media.videos.stop();
+        }
+        result
+    }
+
     pub fn saving(&self) -> bool {
         self.active_task.is_some()
     }
@@ -772,20 +872,21 @@ impl Workspace {
     }
 
     fn stop_playback(&mut self) -> Result<(), String> {
-        if !self.media.videos.has_player() {
-            return Ok(());
-        }
-        let directory = self
-            .apps
-            .get(&VIDEO)
-            .and_then(|app| self.core.data_dir(&app.subject).ok());
-        if let Some(dir) = directory {
-            self.media.videos.checkpoint_and_stop(&dir)
+        let result = if self.media.videos.has_player() && self.video_access_live() {
+            match self.core.data_dir(&self.apps[&VIDEO].subject) {
+                Ok(dir) => self.media.videos.checkpoint_and_stop(&dir),
+                Err(_) => {
+                    self.media.videos.stop();
+                    Ok(())
+                }
+            }
         } else {
             // The previous subject no longer has permission to persist.
             self.media.videos.stop();
             Ok(())
-        }
+        };
+        self.release_video_access();
+        result
     }
 
     pub fn close(mut self, runtime: &mut Runtime) {
@@ -1225,7 +1326,12 @@ impl Workspace {
                 return Ok(());
             }
             let feedback = action.user_error(owner, self);
-            if let Err(error) = self.apply(runtime, owner, action) {
+            let applied = self.apply(runtime, owner, action);
+            if owner == VIDEO && !self.media.videos.has_player() {
+                // A failed command can also close the player.
+                self.release_video_access();
+            }
+            if let Err(error) = applied {
                 if let Some(message) = feedback {
                     match owner {
                         HOME => self.home.status = message.into(),
@@ -1362,6 +1468,10 @@ impl Workspace {
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         self.access.dismiss();
+        if owner == VIDEO && self.media.videos.has_player() && !self.video_access_live() {
+            self.stop_playback()?;
+            return Err("video access revoked".into());
+        }
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
                 self.status = "Access unchanged.".into();
@@ -1676,7 +1786,17 @@ impl Workspace {
             (VIDEO, VideoPlay) => {
                 let business = self.core.data_dir(&self.apps[&VIDEO].subject)?;
                 let root = self.root.clone();
-                self.media.videos.play(&business, &root)?;
+                if self.media.videos.has_player() {
+                    self.media.videos.play(&business, &root)?;
+                } else {
+                    self.start_video(|video| {
+                        video.play(&business, &root)?;
+                        video
+                            .stream()
+                            .cloned()
+                            .ok_or_else(|| "missing video output".into())
+                    })?;
+                }
                 self.status = format!("Video · {}", self.media.videos.status);
             }
             (VIDEO, VideoPause) => {
@@ -1760,11 +1880,18 @@ impl Workspace {
 
     fn poll_video(&mut self) -> bool {
         if !self.media.videos.has_player() {
+            self.release_video_access();
             return false;
         }
-        if self.active != VIDEO {
+        if self.active != VIDEO
+            || self.dashboard.section != workspace::Section::Home
+            || !self.video_access_live()
+        {
             self.media.videos.stop();
-            return false;
+            self.release_video_access();
+            self.media.videos.status = "Playback stopped. Check video access.".into();
+            self.status = self.media.videos.status.clone();
+            return true;
         }
         let result = self
             .apps
@@ -1772,6 +1899,9 @@ impl Workspace {
             .ok_or_else(|| "video unavailable".to_string())
             .and_then(|app| self.core.data_dir(&app.subject))
             .and_then(|dir| self.media.videos.poll(&dir));
+        if result.is_err() || !self.media.videos.has_player() {
+            self.release_video_access();
+        }
         match result {
             Ok(false) => false,
             Ok(true) => {
@@ -1824,3 +1954,6 @@ impl Workspace {
 
 #[cfg(test)]
 mod permissions;
+
+#[cfg(test)]
+mod video_binding_tests;

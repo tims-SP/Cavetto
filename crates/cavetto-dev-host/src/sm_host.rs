@@ -375,6 +375,9 @@ impl App {
         #[cfg(feature = "devtools")]
         self.tools.publish(self.generation, updates);
         super::publish(&self.shared, scene, self.generation, |state| {
+            if let Some(workspace) = &self.workspace {
+                workspace.bind_video(state);
+            }
             if let Some((start, us)) = timing {
                 state.time_dispatch(start, us);
             }
