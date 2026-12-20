@@ -389,8 +389,8 @@ impl StencilCache {
         if bytes.len() < 112 || &bytes[0..8] != MAGIC || &bytes[8..40] != engine_tag {
             return false;
         }
-        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap()) as usize;
-        if payload_len == 0 || bytes.len() != 112 + payload_len {
+        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap());
+        if payload_len == 0 || (bytes.len() - 112) as u64 != payload_len {
             return false;
         }
         let payload = &bytes[112..];
@@ -425,8 +425,8 @@ impl StencilCache {
             let _ = fs::remove_file(&path);
             return Err("stencil cache source digest mismatch".into());
         }
-        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap()) as usize;
-        if payload_len == 0 || bytes.len() != 112 + payload_len {
+        let payload_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap());
+        if payload_len == 0 || (bytes.len() - 112) as u64 != payload_len {
             let _ = fs::remove_file(&path);
             return Err("truncated or malformed stencil payload".into());
         }
@@ -469,7 +469,6 @@ impl StencilCache {
             .map_err(|e| e.to_string())?;
         let write_res = (|| -> std::io::Result<()> {
             tmp.write_all(bytes)?;
-            tmp.sync_data()?;
             tmp.flush()
         })();
         drop(tmp);
