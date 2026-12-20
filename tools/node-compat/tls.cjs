@@ -9,7 +9,8 @@ const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),c
 const activeHellos=new WeakMap();
 class TLSSocket extends Socket{
  #hasCA;#rejectUnauthorized;#servername;
- constructor(options={}){
+ constructor(socket,settings){
+  const options=socket??settings??{};
   super(options);
   this.encrypted=true;
   this._trace=options.enableTrace===true;
@@ -20,6 +21,14 @@ class TLSSocket extends Socket{
   this.#servername=options.servername;
   this.servername=null;
   this.alpnProtocol=null;
+  if(socket==null && options.ALPNProtocols!=null){
+   const protocols=options.ALPNProtocols;
+   if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
+   if(Array.isArray(protocols))for(const entry of protocols){
+    if(typeof entry!=='string')throw Object.assign(TypeError('Expected an ALPN protocol string'),{code:'ERR_INVALID_ARG_TYPE'});
+   }
+   this._alpnWire=require('./alpn.ts').alpnWire(protocols);
+  }
  }
  setServername(name){
   if(typeof name!=='string')throw Object.assign(TypeError('The "name" argument must be of type string. Received '+require('./argument-errors.ts').received(name)),{code:'ERR_INVALID_ARG_TYPE'});
@@ -134,7 +143,10 @@ class TLSSocket extends Socket{
 // override carries a servername set with setServername() before connecting.
 function dial(s,o,override){
  if(o.enableTrace===true)s._trace=true;
- const protocols=o.path===undefined && !o.socket ? require('./alpn.ts').alpnWire(o.ALPNProtocols) : null;
+ let protocols=null;
+ if(o.path===undefined && !o.socket){
+  protocols=o.ALPNProtocols===undefined ? s._alpnWire??null : require('./alpn.ts').alpnWire(o.ALPNProtocols);
+ }
  try{
   // Verification is mandatory. A request for a permissive policy still uses
   // the same host-controlled trust store and hostname checks as every dial.
