@@ -883,7 +883,8 @@
         "tools/node-compat/event-limits-interop.mts",
         "tools/node-compat/custom-event-interop.mts",
         "tools/node-compat/event-registration-interop.mts",
-        "tools/node-compat/event-warning-interop.mts"
+        "tools/node-compat/event-warning-interop.mts",
+        "tools/node-compat/event-watermarks-interop.mts"
       ],
       "tested_surfaces": [
         "listenerCount 按函数身份统计重复、一次性和符号监听器",
@@ -894,7 +895,8 @@
         "异步事件监听器拒绝转为 error 事件",
         "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查",
         "原生 CustomEvent 的 detail、构造错误与分发，EventTarget 的注册、重复、捕获、移除、取消及接收者校验",
-        "EventEmitter、EventTarget 和 AbortSignal 的超限警告，覆盖异步通知、对象身份、去重、重置、符号事件及移除顺序"
+        "EventEmitter、EventTarget 和 AbortSignal 的超限警告，覆盖异步通知、对象身份、去重、重置、符号事件及移除顺序",
+        "on 的高低水位及别名、挂起读取、暂停恢复、关闭后排空与无效选项"
       ],
       "note": ""
     },
@@ -1860,19 +1862,22 @@
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
-        "tools/node-compat/cursor.ts"
+        "tools/node-compat/cursor.ts",
+        "tools/node-compat/events.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/readline-lines-interop.mts"
+        "tools/node-compat/readline-lines-interop.mts",
+        "tools/node-compat/event-watermarks-interop.mts"
       ],
       "tested_surfaces": [
         "终端和非终端对 U+2028、U+2029 的不同处理及拆分的 UTF-8 字节",
         "CRLF 跨块、尾行和异步迭代",
         "emitKeypressEvents 的监听顺序、移除和重新订阅",
-        "REPL 终端回显与 Ctrl+D 退出"
+        "REPL 终端回显与 Ctrl+D 退出",
+        "共享异步迭代器、提前退出、空首行、背压恢复及 escapeCodeTimeout 参数校验"
       ],
       "note": ""
     },
