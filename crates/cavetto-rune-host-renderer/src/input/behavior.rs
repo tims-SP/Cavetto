@@ -1110,3 +1110,57 @@ fn link_activates_on_return_and_pages_only_its_own_scroll_surface_on_space() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].target_node_id, 3);
 }
+
+#[test]
+fn opted_in_plain_text_copies_as_one_run_without_a_tab_stop() {
+    use rune::KeyPlatform;
+    for enabled in [true, false] {
+        let (mut rt, sink) = runtime();
+        rt.set_key_platform(KeyPlatform::Linux);
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[
+                    json!(["create", 4, "element", "label", ""]),
+                    json!(["attr", 4, "selectable", enabled]),
+                    json!(["attr", 4, "width", 204]),
+                    json!(["attr", 4, "fontSize", 16]),
+                    json!(["insert", 1, 4, null]),
+                    json!(["create", 5, "text", "", "Plan: "]),
+                    json!(["create", 6, "text", "", "65%"]),
+                    json!(["insert", 4, 5, null]),
+                    json!(["insert", 4, 6, null]),
+                ])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        let title = rt
+            .elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some(&node_key(1, 4)))
+            .unwrap();
+        assert_eq!(title.text.as_deref(), Some("Plan: 65%"));
+        assert!(!title.focusable);
+        let [x, y, _, h] = title.rect;
+        rt.pointer_down(x + 0.5, y + h / 2.);
+        rt.pointer_move(x + 120., y + h / 2.);
+        rt.pointer_up(x + 120., y + h / 2.);
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("c".into()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            enabled.then_some("Plan: 65%")
+        );
+        assert!(sink.0.lock().is_empty());
+    }
+}

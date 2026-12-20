@@ -6,11 +6,14 @@
 pub mod contract;
 mod edit;
 mod surface;
+mod text;
 pub mod ui_backend;
 pub use surface::WebSurfaces;
 
+#[cfg(test)]
+use contract::parse_layout_and_visual;
 use contract::{
-    extract_public_id, parse_layout_and_visual, BoundsRect, DiagnosticCode, DiagnosticSeverity,
+    extract_public_id, BoundsRect, DiagnosticCode, DiagnosticSeverity,
     EventPhase, GcpElement, GcpStates, HostDiagnostic, ListenerRegistration, MotionOp,
     NodeCategory,
 };
@@ -364,9 +367,12 @@ impl Scene {
                 Mutation::Attribute { key, .. }
                     if matches!(
                         key.as_str(),
-                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor"
+                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor" | "selectable"
                     ) =>
                 {
+                    needs_diag_recompute = true;
+                }
+                _ if !needs_diag_recompute && candidate.changes_text_context(mutation) => {
                     needs_diag_recompute = true;
                 }
                 _ => {}
@@ -412,6 +418,10 @@ impl Scene {
 }
 
 impl SceneData {
+    fn same_surface(&self, first: u64, second: u64) -> bool {
+        self.mounted_motion.is_empty() || first >> 32 == second >> 32
+    }
+
     fn push_motion_log(&mut self, node_id: Option<u64>, op: MotionOp) -> u64 {
         // Root-only commands must never enter a provider's presentation.
         // Remember this even when the original command leaves the bounded log.
@@ -747,7 +757,7 @@ impl SceneData {
                     explanation: "image element missing required 'src' attribute".into(),
                 });
             }
-            let _ = parse_layout_and_visual(node.id, public_id.as_deref(), &node.attrs, &mut diags);
+            let _ = self.parse_node_layout(node, public_id.as_deref(), &mut diags);
         }
         self.diagnostics = diags;
     }
@@ -826,7 +836,7 @@ impl Scene {
     /// This only compares ownership. Callers must also check that both nodes
     /// exist and are attached in the active generation before using them.
     pub fn same_surface(&self, first: u64, second: u64) -> bool {
-        self.mounted_motion().is_empty() || first >> 32 == second >> 32
+        self.data.same_surface(first, second)
     }
 
     /// Is a *logical* input target attached and enabled, with the listener

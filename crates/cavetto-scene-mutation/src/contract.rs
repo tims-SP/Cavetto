@@ -1154,6 +1154,18 @@ pub fn parse_layout_and_visual(
     attrs: &Map<String, Value>,
     diagnostics: &mut Vec<HostDiagnostic>,
 ) -> (LayoutProps, VisualProps, Option<OverlaySpec>, StyleRecipe) {
+    parse_with_text_context(node_id, public_id, attrs, diagnostics, None)
+}
+
+// Callers without a node retain the v0.1 unknown-property behavior. With a
+// Scene, only an independently laid out plain text run can own selection.
+pub(super) fn parse_with_text_context(
+    node_id: u64,
+    public_id: Option<&str>,
+    attrs: &Map<String, Value>,
+    diagnostics: &mut Vec<HostDiagnostic>,
+    plain_text: Option<bool>,
+) -> (LayoutProps, VisualProps, Option<OverlaySpec>, StyleRecipe) {
     let mut layout = LayoutProps::default();
     let mut visual = VisualProps::default();
     let mut recipe = StyleRecipe::default();
@@ -1175,6 +1187,23 @@ pub fn parse_layout_and_visual(
     for (k, v) in attrs {
         match k.as_str() {
             "min" | "max" | "step" if slider => {}
+            "selectable" if plain_text.is_some() => {
+                if !v.is_boolean() || plain_text == Some(false) {
+                    let (code, message) = if v.is_boolean() {
+                        (DiagnosticCode::UnsupportedProperty, "selectable requires a plain text element")
+                    } else {
+                        (DiagnosticCode::InvalidPropertyType, "selectable must be a boolean")
+                    };
+                    diagnostics.push(HostDiagnostic {
+                        code,
+                        severity: DiagnosticSeverity::Warning,
+                        scene_node_id: Some(node_id),
+                        public_id: public_id.map(str::to_owned),
+                        target: k.clone(),
+                        explanation: message.into(),
+                    });
+                }
+            }
             "id" | "testId" | "testid" | "role" | "name" | "label" | "placeholder"
             | "description" | "value" | "checked" | "selected" | "disabled" | "readOnly"
             | "expanded" | "busy" | "required" | "invalid" | "inputType" | "src" | "alt"

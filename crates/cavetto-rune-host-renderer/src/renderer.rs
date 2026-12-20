@@ -2,16 +2,14 @@
 //! with the Scene contract; only this layer constructs engine elements.
 use super::{input, node_key, RuneView};
 use cavetto_scene_mutation::contract::{
-    parse_layout_and_visual, AlignProp, BlendModeProp, DirectionProp, FontWeightProp, JustifyProp,
-    LayoutProps, LengthValue, NodeCategory, OverflowProp, PositionProp, RgbaColor, StyleRecipe,
-    Transform2DSpec, VisualProps,
+    AlignProp, BlendModeProp, DirectionProp, FontWeightProp, JustifyProp, LayoutProps, LengthValue,
+    NodeCategory, OverflowProp, PositionProp, RgbaColor, StyleRecipe, Transform2DSpec, VisualProps,
 };
 use cavetto_scene_mutation::SceneNode;
 use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
 mod custom_paint;
-mod inline;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
@@ -92,8 +90,7 @@ pub(super) fn project(view: &RuneView, id: u64, mut inherited: Type) -> Option<E
         parent = node.parent;
     }
     for node in ancestors.into_iter().rev() {
-        let (mut layout, mut visual, _, _) =
-            parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new());
+        let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
         inherited = inherited.inherit(&visual);
@@ -117,7 +114,7 @@ fn element(
         return Some(inherited.text("Scene exceeds the supported nesting depth"));
     }
     let (mut layout, mut visual, overlay, recipe) =
-        parse_layout_and_visual(id, None, &node.attrs, &mut Vec::new());
+        view.scene.parse_node_layout(node, &mut Vec::new());
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
@@ -155,7 +152,7 @@ fn element(
         NodeCategory::Text
         | NodeCategory::Button
         | NodeCategory::Checkbox
-        | NodeCategory::Switch => inline::plain(&view.scene, node),
+        | NodeCategory::Switch => view.scene.plain_text_children(node.id),
         _ => None,
     };
     let mut el = match (category, run) {

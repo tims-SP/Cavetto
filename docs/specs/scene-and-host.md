@@ -32,6 +32,8 @@
 
 - **数值滑块**使用没有子节点的 `row` 作为轨道，设置 `role="slider"`、`min`、`max`、`step` 和 `value`。四个数值均须为有限 JSON 数字，范围宽度须为正且有限，当前值须在闭区间内，步进须为正且在两个端点可表示。无效配置产生诊断并拒绝操作。轨道的 `change` 监听器接收数值型 `event.value`。按压和拖动只改变本地预览，取消不提交。释放、键盘步进或辅助功能调整完成后，宿主向当前应用提交变化，应用回写新的受控值。名为 `slider` 的角色不赋予应用任何系统权限。参见[属性校验](../../crates/cavetto-scene-mutation/src/contract.rs::parse_slider_props)和[Rune 轨道](../../crates/cavetto-rune-host-renderer/src/input/slider.rs)。
 
+- **内插文本**。同一宿主表面内，标签或按钮中的直接匿名文字由[场景](../../crates/cavetto-scene-mutation/src/text.rs)拼接成一段。注释不显示，单独的空格和换行保留。部分文字更新仍由整个标签测量和换行。源码定位、可访问名称和真实边界归属于标签，检查器可以读取匿名片段的数据，但不为未单独排版的片段编造边界。带属性、监听器或显式元素的子树保留各自节点。
+- **静态文本复制**。label、text、span、p 和 paragraph 允许布尔属性 selectable，默认关闭。设为 true 时允许选择整段普通文字中的一部分并复制，不增加 Tab 停留点，也不授予应用读取剪贴板的权限。包含独立子节点的父容器不能合并选择。控件和非布尔参数由[适配器](../../renderers/solid.ts)拒绝。直接提交给宿主的错误类型由[契约](../../crates/cavetto-scene-mutation/src/contract.rs)报告 invalid_property_type，不支持的元素报告 unsupported_property，仍绘制原有内容。Input 和 Textarea 的选择与复制跟随编辑器策略。
 - **类型化属性投影**：布局（flex/direction/gap/padding/align/justify/overflow/clip，逻辑像素显式解析）、视觉（background/color/border/radius/opacity/fontSize/fontWeight/textAlign/lineHeight/fit）、语义（`role/name/label/disabled/hidden/selected/checked/expanded/value`）。详细枚举与坐标模型以 [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) 与 [`element.schema.json`](../../schemas/gcp/0.1/element.schema.json) 为准。
 - [颜色解析](../../crates/cavetto-scene-mutation/src/contract.rs::parse_color) 支持 3、4、6、8 位 ASCII 十六进制颜色以及有限数值的 `rgb` 和 `rgba`。短写展开每个数字，透明度位于末尾。超出范围的有限通道会截到合法范围。无效的 `background`、`color` 或 `borderColor` 产生字段诊断，同一节点的其他有效属性仍正常显示。
 - **单向受控值流**：状态变更走 `框架 → Mutation 批次 → Scene → Host Renderer`；用户输入走 `Rune 命中测试 → HostEvent → JS 事件回调 → 框架状态 → 新 Mutation 批次`。**禁止把直接篡改 Scene 节点值当作真实用户输入**。

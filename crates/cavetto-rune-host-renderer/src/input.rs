@@ -309,6 +309,14 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
             el.opacity(0.58)
         };
     }
+    // Only a terminal text run carries Rune's read-only selection state.
+    // Explicit child elements keep their own hit targets, focus and bounds.
+    if category(node) == NodeCategory::Text
+        && node.kind == "element"
+        && node.attrs.get("selectable").is_some_and(|v| v == true)
+    {
+        el = el.selectable(true);
+    }
     if !focusable(node) {
         return el.focusable(false);
     }
