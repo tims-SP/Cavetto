@@ -31,8 +31,9 @@ node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official >
 node tools/node-compat/esm-interop.mts "$exe" /workspace/node-official > esm-interop.json
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" process-dlopen-undefined-exports
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" path-basename path-dirname path-extname path-isabsolute path-join path-makelong path-normalize path-parse-format path-posix-exists path-posix-relative-on-windows path-relative path-resolve path-win32-exists path-zero-length-strings
+node tools/node-compat/official-extra.mts /workspace/node-official "$exe" url-domain-ascii-unicode url-format-invalid-input url-format-whatwg url-format url-invalid-file-url-path-input url-parse-format url-parse-query url-pathtofileurl url-relative url-revokeobjecturl url-urltooptions
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" tls-ticket-invalid-arg tls-secure-session tls-session-timeout-errors
-for probe in querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
+for probe in url-convert url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace; do
   node "tools/node-compat/$probe-interop.mts" "$exe" /workspace/node-official > "$probe-interop.json"
 done
 node tools/node-compat/tls-sni-interop.mts "$exe" /workspace/node-official > tls-sni-interop.json

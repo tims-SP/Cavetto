@@ -1995,22 +1995,29 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "whatwg-url、文件路径转换及 Node 旧式 URL 子集，未覆盖全部兼容选项"
+        "whatwg-url、文件路径转换及 Node 旧式 URL 子集，未覆盖全部兼容选项",
+        "相对路径按虚拟工作目录计算。弃用警告按入口路径识别依赖包，未验证嵌套包边界和外部子进程。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/url-helpers.ts",
-        "tools/node-compat/url-pattern.cjs"
+        "tools/node-compat/url-pattern.cjs",
+        "tools/node-compat/url-format.ts",
+        "tools/node-compat/legacy-url.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/url-convert-interop.mts",
+        "tools/node-compat/url-warning-interop.mts"
       ],
       "tested_surfaces": [
         "域名转换、文件 URL 往返和编码分隔符拒绝、urlToHttpOptions",
-        "URLPattern 构造、匹配、属性访问顺序及接收者错误"
+        "URLPattern 构造、匹配、属性访问顺序及接收者错误",
+        "旧式 URL 解析和相对解析、两种格式化、文件 URL 字节与路径、HTTP 选项、撤销对象 URL 缺参错误",
+        "DEP0169 与 DEP0170 在应用入口首次调用及重复调用的警告内容、顺序和次数"
       ],
       "note": ""
     },
