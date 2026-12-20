@@ -78,11 +78,13 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
   --screenshots-dir target/reports/web/uikit-cli-screenshots --out target/reports/web/uikit-cli-e2e-report.json
 ```
 
-[输入套件](../../tools/e2e/run-uikit-cli-suite.py)保留 58 次 CLI 操作和按视口需要执行的滚动。在两个隔离的 X11 桌面中，[锚点复查](../../tools/e2e/uikit_anchors.py)另外发送 10 次主键点击和 2 次 Esc。先点开 Tooltip 和 Popover，分别重按触发器、点右边缘外 2 个逻辑像素、按 Esc，逐次确认新的已绘制修订和浮层移除。原生坐标相对客户区，浏览器坐标包含窗口装饰和预览栏的实际偏移。
+[输入套件](../../tools/e2e/run-uikit-cli-suite.py)保留 62 次 CLI 操作和按视口需要执行的滚动。在两个隔离的 X11 桌面中，[锚点复查](../../tools/e2e/uikit_anchors.py)另外发送 10 次主键点击和 2 次 Esc。先点开 Tooltip 和 Popover，分别重按触发器、点右边缘外 2 个逻辑像素、按 Esc，逐次确认新的已绘制修订和浮层移除。原生坐标相对客户区，浏览器坐标包含窗口装饰和预览栏的实际偏移。
 
-完整套件的 `cavetto-uikit-cli-acceptance/v3` 保留输入当时的帧号与阶段回执。若布局与绘制仍为 `pending`，只查询 `render stats`，将同代次且覆盖该次修订的新帧另记为 `paint`。不重发输入，不覆盖原始帧号。日历根据界面当前日期选中当月 8 日，已选中时改选 7 日，再验证次月 9 日。
+完整套件的 `cavetto-uikit-cli-acceptance/v4` 在启动前和重载后核对应用包 SHA-256，并将同一摘要写入输入日志和最终报告。进入集合面板后分别展开 Select 和 Combobox，选择第二项并等待菜单卸载。每个控件保留初始、展开和选定三幅截图。核对辅助名称、操作命中点、菜单消失的修订，以及菜单选项和触发器范围内的像素变化。
 
-[离线校验](../../tools/verify_core_targets.py)逐项核对动作、修订、帧号和截图会话，并检查共享转场输入是否落在前后两次绘制记录之间。读取 `anchored-press.json` 后，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 12 幅截图。其他桌面依旧核对既有的 8 幅截图和 CLI 序列。复查早期 Rune 记录请在生成该记录的提交上使用对应校验器。
+输入保留当时的帧号与阶段回执。若布局与绘制仍为 `pending`，只查询 `render stats`，将同代次且覆盖该次修订的新帧另记为 `paint`。不重发输入，不覆盖原始帧号。日历根据界面当前日期选中当月 8 日，已选中时改选 7 日，再验证次月 9 日。
+
+[离线校验](../../tools/verify_core_targets.py)逐项核对动作、修订、帧号和截图会话，并检查共享转场输入是否落在前后两次绘制记录之间。读取 `anchored-press.json` 后，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 18 幅截图。其他桌面核对 14 幅截图和相同的 CLI 序列。历史 v2、v3 记录可用 `check_uikit(..., legacy=True)` 单独复核，当前联合验收只接收 v4。
 
 ### Linux Desktop 与 Web Preview 联合验收
 
@@ -93,7 +95,7 @@ sha=$(git rev-parse HEAD)
 python3 tools/verify_core_targets.py --pair --revision "$sha" "core-linux-$sha.zip" "core-web-$sha.zip"
 ```
 
-联合校验要求两份归档匹配同一提交，核对 Foundation 的 SpiderMonkey 版本、首次安装、故障试装与修复更新的打包输入，以及 UI Kit 重挂载的包摘要与轮次。每次测试独立创建发布密钥，打包输入取签名前的源码与清单摘要。单端检查只覆盖该端。安装版桌面仍须单独核对安装与使用记录，Web Preview 的结果不能计入正式 Web。
+联合校验要求两份归档匹配同一提交，核对 Foundation 的 SpiderMonkey 版本、首次安装、故障试装与修复更新的打包输入，以及 UI Kit 重挂载的包摘要与轮次。两端的完整套件和重挂载必须使用同一份 UI Kit 调试包。每次测试独立创建发布密钥，打包输入取签名前的源码与清单摘要。单端检查只覆盖该端。安装版桌面仍须单独核对安装与使用记录，Web Preview 的结果不能计入正式 Web。
 
 ### 同一进程中的卸载、重挂与重载
 

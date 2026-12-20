@@ -25,16 +25,16 @@ if __package__:
     from .uikit_anchors import run_anchors
     from .uikit_remount import check_action_frames, check_missing, run_remount
     from .uikit_viewport import (
-        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
-        uikit_frame, vector_pixels, verify_selections, visible_bounds,
+        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
+        picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
     )
 else:
     from dev_credentials import control_env, control_failure
     from uikit_anchors import run_anchors
     from uikit_remount import check_action_frames, check_missing, run_remount
     from uikit_viewport import (
-        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
-        uikit_frame, vector_pixels, verify_selections, visible_bounds,
+        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
+        picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
     )
 
 
@@ -163,14 +163,14 @@ def wait_absent(
     *,
     after: int,
     timeout: float = 6.0,
-) -> None:
+) -> int:
     deadline = time.time() + timeout
     while time.time() < deadline:
         q = run_cli(cli_bin, ready_file, "query", "--id", node_id)
         data = q["data"]
         if (data["boundsConsistent"] and data["sceneRevision"] == data["renderedSceneRevision"]
                 and data["sceneRevision"] > after and data["totalMatches"] == 0 and not data["matches"]):
-            return
+            return data["sceneRevision"]
         time.sleep(0.08)
     raise AssertionError(f"Expected node id='{node_id}' to unmount within {timeout}s")
 
@@ -274,7 +274,7 @@ def run_suite(args: argparse.Namespace) -> dict:
     assert Path(cli_bin).exists(), f"Missing {cli_bin}"
     assert Path(bridge_bin).exists(), f"Missing {bridge_bin}"
     assert bundle_path.exists(), f"Missing {bundle_path} (run node tools/build.mjs --all --profile=debug)"
-    digest = hashlib.sha256(bundle_path.read_bytes()).hexdigest() if args.remount_cycles else None
+    digest = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
     if not native:
         assert Path("pkg/cavetto_rune_web_host_bg.wasm").exists(), "Missing pkg/cavetto_rune_web_host_bg.wasm"
         chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or "/usr/bin/google-chrome"
@@ -463,9 +463,10 @@ def run_suite(args: argparse.Namespace) -> dict:
                         confirm_action_frame(cli_bin, ready_file, event, data["receipt"]["stages"])
                         uikit_frame(event, "frame-" if native else "web-frame-", legacy=False)
                 finally:
-                    (screenshots_dir / "inputs.json").write_text(json.dumps({
-                        "viewport": viewport, "scrolls": scrolls, "actions": routed,
-                    }, indent=2) + "\n")
+                    log = {"viewport": viewport, "scrolls": scrolls, "actions": routed}
+                    if not args.remount_cycles:
+                        log["bundle_sha256"] = digest
+                    (screenshots_dir / "inputs.json").write_text(json.dumps(log, indent=2) + "\n")
 
             def switch_panel(button, next_panel):
                 body.restore()
@@ -514,6 +515,32 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             # 3. Collections & Data (all 24 components incl. VirtualList & CustomPaint Chart)
             switch_panel("tab-collections-btn", "showcase-collections-panel")
+            pickers = {}
+            for component in PICKERS:
+                trigger, option = picker_targets(component)
+                images = {}
+                steps = pickers[component] = {}
+
+                def observe(phase, control):
+                    node = wait_bounds(cli_bin, ready_file, control)
+                    steps[phase] = {"name": node["name"], "bounds": node["bounds"],
+                                    "revision": node["observedRevision"]}
+                    stem = f"{component}-{phase}"
+                    path = screenshots_dir / (stem + ".png")
+                    captures[stem] = capture_and_verify_png(cli_bin, ready_file, path)
+                    with Image.open(path) as image:
+                        images[phase] = image.convert("RGB")
+
+                body.inspect([trigger], action=True)
+                observe("before", trigger)
+                act(trigger)
+                observe("menu", option)
+                act(option)
+                steps["closed"] = wait_absent(cli_bin, ready_file, option, after=steps["menu"]["revision"])
+                observe("after", trigger)
+                verify_picker(component, steps, routed[-2:], viewport, images)
+                images.clear()
+
             body.inspect(DATA_CONTROLS)
 
             def selection(day):
@@ -790,8 +817,12 @@ def run_suite(args: argparse.Namespace) -> dict:
             tr = run_cli(cli_bin, ready_file, "trace")
             assert tr["ok"] and len(tr["data"]["events"]) >= 5, f"expected rich trace events: {tr}"
 
+            if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
+                raise AssertionError("UI Kit bundle changed during the acceptance run")
             report = {
-                "schema": "cavetto-uikit-cli-acceptance/v3",
+                "schema": "cavetto-uikit-cli-acceptance/v4",
+                "bundle_sha256": digest,
+                "pickers": pickers,
                 "backend": target["backend"],
                 "executionMode": target["execution_mode"],
                 "host": "native" if native else "web",

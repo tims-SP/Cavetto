@@ -224,6 +224,7 @@ class PairedDeliveryChecks(unittest.TestCase):
     def setUp(self):
         self.reports = {
             target: {"revision": "a" * 40,
+                     "uikit": {"bundle_sha256": "b" * 64},
                      "flows": {"signed-" + host: {"engine_version": "JavaScript-C153.9.0",
                                                    "pack_inputs": ["1" * 64, "2" * 64, "3" * 64]}},
                      "remount": {"cycles": 3, "bundle_sha256": "b" * 64}}
@@ -251,6 +252,18 @@ class PairedDeliveryChecks(unittest.TestCase):
                 web["flows"]["references-webkit"] = {"engine_version": "JavaScript-C153.8.0"}
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_pair(reports)
+
+    def test_full_suite_must_use_the_remounted_bundle(self):
+        from tools.verify_core_targets import verify_pair
+        import copy
+        for targets in (("linux",), ("web",), ("linux", "web")):
+            for replacement in ({}, {"bundle_sha256": "c" * 64}):
+                reports = copy.deepcopy(self.reports)
+                for target in targets:
+                    reports[target]["uikit"] = replacement
+                with self.subTest(targets=targets, replacement=replacement), self.assertRaisesRegex(
+                        ValueError, "UI Kit bundle"):
+                    verify_pair(reports)
 
     def test_missing_reordered_or_different_signed_inputs_fail(self):
         from tools.verify_core_targets import verify_pair

@@ -4,6 +4,12 @@ import re
 import time
 from datetime import date
 
+PICKERS = {
+    "showcase-select": ("s2", "Option S1", "Option S2"),
+    "showcase-combobox-select": ("c2", "Combo One", "Combo Two"),
+}
+PICKER_PHASES = ("before", "menu", "after")
+
 BASE_CONTROLS = (
     "showcase-shell-titlebar", "showcase-avatar-img", "showcase-avatar-fallback",
     "showcase-badge-default", "showcase-marker", "showcase-kbd", "showcase-spinner",
@@ -287,6 +293,66 @@ def check_bounds(name, rect):
                        for key in ("x", "y", "width", "height"))
             or min(rect["height"], rect["width"]) <= 0):
         raise AssertionError(f"Collapsed or invalid UI Kit control {name}: {rect}")
+
+
+def picker_targets(component):
+    return component + "-trigger", component + "-option-" + PICKERS[component][0]
+
+
+def verify_picker(component, steps, actions, viewport, images):
+    """Bind both hits to the drawn controls, then check their local pixels."""
+    _, first, second = PICKERS[component]
+    before, menu, after = (steps[key] for key in PICKER_PHASES)
+    opened, selected = actions
+    if (tuple(a["routedPublicId"] for a in actions) != picker_targets(component)
+            or (before["name"], menu["name"], after["name"]) != (first, second, second)):
+        raise ValueError(f"{component}: wrong option or accessible name")
+    revisions = [before["revision"], opened["sceneRevision"], menu["revision"],
+                 selected["sceneRevision"], steps["closed"], after["revision"]]
+    if (not all(type(r) is int and r > 0 for r in revisions)
+            or not revisions[0] < revisions[1] <= revisions[2] < revisions[3] <= revisions[4] <= revisions[5]):
+        raise ValueError(f"{component}: stale menu or selection")
+
+    size = images["before"].size
+    scale = size[0] / (viewport["width"] + 2 * viewport["x"])
+    if not 0.5 <= scale <= 8 or any(images[key].size != size for key in PICKER_PHASES):
+        raise ValueError(f"{component}: inconsistent captures")
+    for step, action in ((before, opened), (menu, selected), (after, None)):
+        rect = step["bounds"]
+        check_bounds(component, rect)
+        x, y = rect["x"], rect["y"]
+        right, bottom = x + rect["width"], y + rect["height"]
+        if action:
+            px, py = action["resolvedPoint"]
+            if not (x <= px < right and y <= py < bottom):
+                raise ValueError(f"{component}: input missed the observed control")
+        box = tuple(round(v * scale) for v in (x, y, right, bottom))
+        if not (0 <= box[0] < box[2] <= size[0] and 0 <= box[1] < box[3] <= size[1]):
+            raise ValueError(f"{component}: clipped control")
+
+    # Measure ink in the control interior, away from its border and caret.
+    # Opening should preserve the old label. Closing should restore the area
+    # behind the menu. Allow subpixel motion when the selected text resizes.
+    from PIL import ImageChops
+
+    def check_change(rect, changed, stable, right_inset):
+        x, y = rect["x"], rect["y"]
+        box = tuple(round(v * scale) for v in (
+            x + 4, y + 4, x + rect["width"] - right_inset, y + rect["height"] - 4))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            raise ValueError(f"{component}: missing text area")
+        crops = {key: images[key].crop(box).convert("L") for key in PICKER_PHASES}
+
+        def distance(a, b):
+            delta = ImageChops.difference(crops[a], crops[b])
+            return sum(delta.histogram()[24:])
+
+        signal = min(distance(changed, phase) for phase in stable)
+        if signal < max(4, round(8 * scale ** 2)) or signal <= distance(*stable):
+            raise ValueError(f"{component}: no distinct {changed} pixels")
+
+    check_change(before["bounds"], "after", ("before", "menu"), 18)
+    check_change(menu["bounds"], "menu", ("before", "after"), 4)
 
 
 def separator_pixels(image, viewport, rect):

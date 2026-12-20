@@ -49,7 +49,7 @@ class AnchorTest(unittest.TestCase):
         files = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
         report_name = "uikit-cli-e2e-report.json"
         for case in ("control", "frame", "revision", "generation", "trace", "role", "session", "receipt",
-                     "timeline", "point", "host", "engine", "reused_pixels"):
+                     "timeline", "point", "host", "engine", "reused_pixels", "source", "kind", "size"):
             report = json.loads(files[report_name])
             inputs = json.loads(files[prefix + "inputs.json"])
             hero = json.loads(files[prefix + "shared-hero.json"])
@@ -79,6 +79,12 @@ class AnchorTest(unittest.TestCase):
                 actions[2]["resolvedPoint"] = [200, 4500]
             elif case == "host":
                 report["host"] = "web"
+            elif case == "source":
+                hero["data"]["captureSource"] = "canvas_readback"
+            elif case == "kind":
+                hero["data"]["artifact"]["kind"] = "trace"
+            elif case == "size":
+                hero["data"]["width"] += 1
             elif case == "engine":
                 matrix = json.loads(files[prefix + "matrix.json"])
                 matrix["activeTarget"]["engine"] = "other"
@@ -135,19 +141,21 @@ class AnchorTest(unittest.TestCase):
                         data["captures"][state] = {"bytes": len(raw), "path": stem + ".png"}
                         if damage and stem == "03-popover-closed":
                             digest = "0" * 64
-                        descriptor = {"sha256": digest, "byte_size": len(raw), "session_id": "test",
+                        width, height = a.size
+                        descriptor = {"kind": "frame_png", "sha256": digest, "byte_size": len(raw), "session_id": "test",
                                       "generation_id": "gen-1", "operation_id": stem}
                         receipt = {"sessionId": "test", "operationId": stem, "ok": True, "status": "completed",
-                                   "data": {"artifact": descriptor, "savedPath": stem + ".png"}}
+                                   "data": {"artifact": descriptor, "savedPath": stem + ".png",
+                                            "captureSource": "window_frame", "width": width, "height": height}}
                         archive.writestr(stem + ".json", json.dumps(receipt))
                         archive.writestr(stem + ".png", raw)
                     result[kind] = data
                 archive.writestr("anchored-press.json", json.dumps(result))
                 if damage:
                     with self.assertRaisesRegex(ValueError, "03-popover-closed"):
-                        verify_anchor_frames(archive, "", result, set(), set())
+                        verify_anchor_frames(archive, "", result, set(), set(), "window_frame")
                 else:
-                    verify_anchor_frames(archive, "", result, set(), set())
+                    verify_anchor_frames(archive, "", result, set(), set(), "window_frame")
 
     def test_same_debug_app_on_linux_and_chromium(self):
         directory = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/anchors"
@@ -173,6 +181,75 @@ class AnchorTest(unittest.TestCase):
                     ]
         self.assertEqual(set(routes), {"linux", "web"})
         self.assertEqual(routes["linux"], routes["web"])
+
+class PickerObservationTest(unittest.TestCase):
+    def test_report_cannot_override_the_bundle_in_the_input_log(self):
+        from tools.verify_core_targets import UIKIT_SCHEMA, check_uikit_actions
+        report = {"schema": UIKIT_SCHEMA, "bundle_sha256": "a" * 64}
+        for log in ({"actions": []}, {"actions": [], "bundle_sha256": "b" * 64}):
+            with self.subTest(log=log), self.assertRaisesRegex(ValueError, "UI Kit bundle"):
+                check_uikit_actions(report, log, "linux", {})
+
+    def setUp(self):
+        self.viewport = {"x": 5, "y": 5, "width": 90, "height": 90}
+        bounds = {"x": 10, "y": 10, "width": 50, "height": 15}
+        self.steps = {
+            "before": {"name": "Option S1", "revision": 6, "bounds": bounds},
+            "menu": {"name": "Option S2", "revision": 7, "bounds": dict(bounds, y=40)},
+            "after": {"name": "Option S2", "revision": 8, "bounds": bounds},
+            "closed": 8,
+        }
+        self.actions = [
+            {"routedPublicId": "showcase-select-trigger", "sceneRevision": 7, "resolvedPoint": [35, 17]},
+            {"routedPublicId": "showcase-select-option-s2", "sceneRevision": 8, "resolvedPoint": [35, 47]},
+        ]
+        self.images = {phase: Image.new("RGB", (200, 200)) for phase in ("before", "menu", "after")}
+        ImageDraw.Draw(self.images["menu"]).rectangle((25, 85, 65, 98), fill="white")
+        ImageDraw.Draw(self.images["after"]).rectangle((25, 25, 65, 38), fill="white")
+
+    def check(self):
+        from tools.e2e.uikit_viewport import verify_picker
+        verify_picker("showcase-select", self.steps, self.actions, self.viewport, self.images)
+
+    def test_picker_needs_updated_name_ordered_revisions_and_real_hit(self):
+        self.check()
+        for key, fields in (("after", {"name": "Option S1"}), ("menu", {"name": "Option S2 ⌄"}),
+                            ("before", {"revision": 7}), ("menu", {"revision": 8}),
+                            ("after", {"revision": 7})):
+            with self.subTest(key=key, fields=fields), patch.dict(self.steps[key], fields), self.assertRaises(ValueError):
+                self.check()
+        with patch.dict(self.steps, closed=7), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(self.actions[1], resolvedPoint=[35, 17]), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(self.actions[1], routedPublicId="showcase-select-option-s1"), self.assertRaises(ValueError):
+            self.check()
+
+    def test_reversed_frames_noise_and_retained_menu_fail(self):
+        before, after = self.images["before"], self.images["after"]
+        with patch.dict(self.images, before=after, after=before), self.assertRaises(ValueError):
+            self.check()
+        noise = before.copy()
+        noise.putpixel((46, 35), (255, 255, 255))
+        with patch.dict(self.images, after=noise), self.assertRaises(ValueError):
+            self.check()
+        noise = before.copy()
+        noise.putpixel((46, 90), (1, 1, 1))
+        with patch.dict(self.images, menu=noise), self.assertRaises(ValueError):
+            self.check()
+        retained = after.copy()
+        retained.paste(self.images["menu"].crop((20, 80, 120, 110)), (20, 80))
+        retained.putpixel((46, 90), (254, 254, 254))
+        with patch.dict(self.images, after=retained), self.assertRaises(ValueError):
+            self.check()
+
+    def test_background_changes_do_not_prove_a_menu_or_selection(self):
+        for phase in ("menu", "after"):
+            unrelated = self.images["before"].copy()
+            ImageDraw.Draw(unrelated).rectangle((10, 160, 170, 190), fill="yellow")
+            with self.subTest(phase=phase), patch.dict(self.images, {phase: unrelated}), self.assertRaises(ValueError):
+                self.check()
+
 
 class OverlayObservationTest(unittest.TestCase):
     def test_pending_observation_must_fit_between_adjacent_actions(self):
