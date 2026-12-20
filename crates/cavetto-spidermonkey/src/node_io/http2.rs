@@ -20,9 +20,13 @@ async fn upload(output: &mut h2::SendStream<Bytes>, request: &Value) -> Result<(
     }
     while !bytes.is_empty() {
         output.reserve_capacity(bytes.len());
-        let n = poll_fn(|cx| output.poll_capacity(cx))
-            .await
-            .context("upload closed")??;
+        // An early response can close the send half while we are stalled
+        // on flow control. Let fetch await the response, which distinguishes
+        // a valid rejection from a reset or transport error.
+        let Some(capacity) = poll_fn(|cx| output.poll_capacity(cx)).await else {
+            return Ok(());
+        };
+        let n = capacity?;
         output.send_data(bytes.split_to(n.min(bytes.len())), false)?;
     }
     if let Some(pairs) = request["trailers"].as_array() {
@@ -111,11 +115,14 @@ async fn fetch(
             }
         };
         tokio::select! {
-            result=send=>{ result?; receive.await? },
+            // A final response takes precedence over sending more request
+            // bytes if both halves become ready on the same reactor turn.
+            biased;
             result=&mut receive=>{
                 let _=output.send_data(Bytes::new(),true);
                 result?
             }
+            result=send=>{ result?; receive.await? },
         }
     };
     let pushed = async {

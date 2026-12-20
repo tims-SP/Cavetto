@@ -48,6 +48,13 @@ const script = String.raw`{
   server.on("stream",(stream,headers)=>{
     let length=0;
     stream.on("error",fail);
+    // Reject a body larger than the initial window before consuming it.
+    // The final response must survive loss of upload capacity.
+    if(headers[":path"]==="/3"){
+      stream.respond({":status":400});
+      stream.end();
+      return;
+    }
     stream.on("data",chunk=>length+=chunk.length);
     stream.on("end",()=>{
       observed.requests.push([stream.id,headers[":path"],length,stream.session===server]);
@@ -63,10 +70,10 @@ const script = String.raw`{
     req.on("data",chunk=>body+=chunk);
     req.on("end",()=>{
       observed.responses.push([req.id,status,body]);
-      if(n===1) send(2);
+      if(n<3) send(n+1);
       else { server.close(); client.close(); }
     });
-    req.end(Buffer.alloc(n*20000,n));
+    req.end(Buffer.alloc(n===3?192*1024:n*20000,n));
   }
   send(1);
 }`;
@@ -86,7 +93,7 @@ try {
   const actual = run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")]);
   assert.equal(ref.preface,"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
   assert.deepEqual(ref.requests,[[1,"/1",20000,true],[3,"/2",40000,true]]);
-  assert.deepEqual(ref.responses,[[1,201,"ok-20000"],[3,201,"ok-40000"]]);
+  assert.deepEqual(ref.responses,[[1,201,"ok-20000"],[3,201,"ok-40000"],[5,400,""]]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify(actual));
 } finally { rmSync(dir,{recursive:true,force:true}); }
