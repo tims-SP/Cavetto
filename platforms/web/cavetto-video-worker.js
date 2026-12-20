@@ -67,20 +67,31 @@ async function open(blob, target) {
   postMessage({epoch, type:"ready", duration, audio:decoder.cv_has_audio(stream) === 1});
 }
 
-// The host grants a single pull at a time. Skip packets in bounded turns so
-// a queued seek or shutdown does not wait behind the remainder of a movie.
-function pull() {
+// A single AAC packet may represent only ~20ms. Crossing the main thread
+// after every packet can make even a small movie silently outrun its audio.
+// Return a bounded batch, respecting the available video queue slots. A
+// seek or shutdown must not wait behind the rest of a long input stream.
+function pull(credit) {
+  const packets = [], transfers = [];
+  let slots = credit?.frames ?? 1, budget = credit?.bytes ?? 1;
+  if (!Number.isInteger(slots) || slots < 1 || slots > 8 ||
+      !Number.isInteger(budget) || budget < 1 || budget > (32 << 20)) throw Error("credit");
+  let done = false;
   for (let i = 0; i < 32; i++) {
     const kind = decoder.cv_next(stream);
     if (kind === 3) continue;
-    if (kind === 0) return postMessage({epoch, type:"eof"});
+    if (kind === 0) {
+      done = true;
+      break;
+    }
     if (kind !== 1 && kind !== 2) throw Error("decode");
     const pts = Number(decoder.cv_pts_us(stream));
     const ptr = decoder.cv_data(stream) >>> 0;
     const len = decoder.cv_len(stream) >>> 0;
     if (!Number.isSafeInteger(pts) || !ptr || !len) throw Error("frame");
-    const frame = {epoch, type:kind === 1 ? "video" : "audio", pts};
+    const frame = {type:kind === 1 ? "video" : "audio", pts};
     if (kind === 1) {
+      slots--;
       const width = decoder.cv_width(stream) >>> 0, height = decoder.cv_height(stream) >>> 0;
       if (!width || !height || width > 8192 || height > 8192 ||
           len > MAX_FRAME_BYTES || width * height * 4 !== len) throw Error("video");
@@ -90,9 +101,13 @@ function pull() {
     }
     // The next cv_* call may reuse the returned pointer or grow memory.
     const bytes = new Uint8Array(decoder.memory.buffer, ptr, len).slice().buffer;
-    return postMessage({...frame, bytes}, [bytes]);
+    packets.push({...frame, bytes});
+    transfers.push(bytes);
+    budget -= len;
+    if (!slots || budget <= 0 || packets.length === 16) break;
   }
-  postMessage({epoch, type:"continue"});
+  if (credit) postMessage({epoch, type:"batch", packets, done}, transfers);
+  else postMessage({epoch, ...(packets[0] ?? {type:done ? "eof" : "continue"})}, transfers);
 }
 
 self.onmessage = async ({data}) => {
@@ -107,7 +122,7 @@ self.onmessage = async ({data}) => {
       seek(data.target);
       postMessage({epoch, type:"continue"});
     } else if (data.type === "pull" && stream && data.epoch === epoch) {
-      pull();
+      pull(data.credit);
     } else {
       throw Error("command");
     }

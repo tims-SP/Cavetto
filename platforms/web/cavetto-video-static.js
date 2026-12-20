@@ -35,7 +35,7 @@ export function staticDecoder(canvas, sink) {
 
   const frames = [], sound = [], scheduled = new Set();
   let epoch = 0, received = false, done = false, reading = false, closed = false;
-  let paused = false, pendingFrame = false, anchor, cursor = 0, duration = -1, raf;
+  let paused = false, pendingFrame = false, anchor, cursor = 0, duration = -1, raf, bufferingAt;
   let bytes = 0, soundBytes = 0, soundUntil = 0, hasAudio = false, lastVideo = -1;
   let decoded = 0, presented = 0, dropped = 0, samples = 0, peak = 0;
   const clock = () => audio?.currentTime ?? performance.now() / 1000;
@@ -47,7 +47,8 @@ export function staticDecoder(canvas, sink) {
         frames.length >= 8 || bytes >= QUEUE_LIMIT ||
         (audio && anchor && soundUntil - audio.currentTime > 1)) return;
     reading = true;
-    worker.postMessage({type:"pull", epoch});
+    const credit = {frames:paused ? 1 : 8 - frames.length, bytes:QUEUE_LIMIT - bytes};
+    worker.postMessage({type:"pull", epoch, credit});
   }
   function silence() {
     for (const item of scheduled) {
@@ -62,6 +63,7 @@ export function staticDecoder(canvas, sink) {
     cancelAnimationFrame(raf);
     silence();
     anchor = null;
+    bufferingAt = null;
     frames.length = sound.length = 0;
     lastVideo = -1;
     bytes = soundBytes = 0;
@@ -123,6 +125,16 @@ export function staticDecoder(canvas, sink) {
         if (anchor) anchor = {pts, at:clock()};
       }
       if (!anchor && frames.length) {
+        // Keep the clocks together on a busy page. Wait for up to 125ms
+        // of stereo PCM before starting, but do not block a paused seek,
+        // a late audio track or a full queue of large pictures.
+        bufferingAt ??= performance.now();
+        if (!paused && audio && hasAudio && !done && frames.length < 8 && bytes < QUEUE_LIMIT &&
+            soundBytes < RATE * 2 * Float32Array.BYTES_PER_ELEMENT / 8 && performance.now() - bufferingAt < 250) {
+          pull();
+          raf = requestAnimationFrame(tick);
+          return;
+        }
         anchor = {pts:frames[0].pts, at:clock() + (audio ? .05 : 0)};
         if (!paused && audio) for (const packet of sound) schedule(packet);
         sound.length = 0;
@@ -142,13 +154,17 @@ export function staticDecoder(canvas, sink) {
           meter.getFloatTimeDomainData(levels);
           for (const level of levels) peak = Math.max(peak, Math.abs(level));
         }
-        if (done && !frames.length && !scheduled.size && now >= lastVideo) {
+        // The final video PTS marks the start of its display interval. Hold
+        // it through the reported duration, bounded as in the native sink.
+        const end = duration > 0 ? Math.min(duration, lastVideo + US) : lastVideo;
+        if (done && !frames.length && !scheduled.size && now >= end) {
           sink.ended();
           return;
         }
       } else if (done && !frames.length) {
-        if (presented && cursor > 0) sink.ended();
-        else sink.failed(failure);
+        // An audio-only tail cannot confirm a seek even when an earlier
+        // epoch drew pictures. Report failure and retain the last good PTS.
+        sink.failed("No playable video frame at this position.");
         return;
       }
       pull();
@@ -157,6 +173,23 @@ export function staticDecoder(canvas, sink) {
       sink.failed(failure);
     }
   }
+  function enqueue(packet) {
+    if (packet.type === "video") {
+      decoded++;
+      frames.push(packet);
+      bytes += packet.bytes.byteLength;
+    } else if (packet.type === "audio") {
+      if (audio && anchor && !paused) schedule(packet);
+      else if (audio && !paused) {
+        // A long audio-only prefix cannot grow the input queue forever.
+        while (sound.length >= 128 || soundBytes + packet.bytes.byteLength > SOUND_LIMIT) {
+          soundBytes -= sound.shift().bytes.byteLength;
+        }
+        soundBytes += packet.bytes.byteLength;
+        sound.push(packet);
+      }
+    } else throw Error(failure);
+  }
   function receive({data}) {
     if (closed || data.epoch !== epoch) return;
     reading = false;
@@ -164,21 +197,14 @@ export function staticDecoder(canvas, sink) {
       if (data.type === "ready") {
         received = true;
         duration = data.duration;
+        // Opening an item with obsolete saved progress starts at zero.
+        if (duration > 0 && cursor >= duration) cursor = 0;
         hasAudio = data.audio;
-      } else if (data.type === "video") {
-        decoded++;
-        frames.push(data);
-        bytes += data.bytes.byteLength;
-      } else if (data.type === "audio") {
-        if (audio && anchor && !paused) schedule(data);
-        else if (audio && !paused) {
-          // A long audio-only prefix cannot grow the input queue forever.
-          while (sound.length >= 128 || soundBytes + data.bytes.byteLength > SOUND_LIMIT) {
-            soundBytes -= sound.shift().bytes.byteLength;
-          }
-          soundBytes += data.bytes.byteLength;
-          sound.push(data);
-        }
+      } else if (data.type === "batch") {
+        for (const packet of data.packets) enqueue(packet);
+        done = data.done;
+      } else if (data.type === "video" || data.type === "audio") {
+        enqueue(data);
       } else if (data.type === "eof") {
         done = true;
       } else if (data.type !== "continue") {
@@ -200,10 +226,8 @@ export function staticDecoder(canvas, sink) {
   function request(offset, blob) {
     reset();
     cursor = Math.max(0, Math.round(offset * US));
-    if (duration > 0 && cursor >= duration) {
-      sink.ended();
-      return;
-    }
+    // An explicit forward seek past EOF still needs a decoded picture.
+    if (duration > 0) cursor = Math.min(cursor, duration - 1);
     epoch++;
     reading = true;
     worker.postMessage({type:blob ? "open" : "seek", target:cursor, epoch, blob});
