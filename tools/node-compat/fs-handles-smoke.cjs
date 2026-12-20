@@ -7,6 +7,7 @@ const p='/fds';
 const zlib=require('zlib');
 const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()));
 async function main(){
+ require('./encoding-smoke.cjs');
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
  for(let i=0;i<16;i++)assert.throws(()=>fs.open(p+'/invalid-callback','w',null),e=>e.code==='ERR_INVALID_ARG_TYPE');

@@ -4,6 +4,7 @@ const {EventEmitter}=require('events'),{Readable,Writable,Transform}=require('st
 const zlib=require('./zlib.cjs');
 const globals=require('./host-globals.cjs');globals.installEncoding();const crypto=require('./crypto.cjs');globals.installCrypto(crypto);
 const {AsyncLocalStorage}=require('./async-hooks.cjs'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
+require('./encoding-smoke.cjs');
 const check=(v,m)=>{if(!v)throw Error(m)};
 (async()=>{const start=Date.now();let seen=0;let ee=new EventEmitter();ee.once('x',()=>seen++);ee.emit('x');ee.emit('x');check(seen===1,'events');
  const a=new ArrayBuffer(8),v=Buffer.from(a);v[1]=99;check(new Uint8Array(a)[1]===99,'Buffer alias');

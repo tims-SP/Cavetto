@@ -103,6 +103,7 @@ jobs:
         run: |
           npm ci --prefix tools/node-compat --no-audit --no-fund
           node tools/node-compat/build.cjs
+          node tools/node-compat/verify-encoding.cjs
       - name: Native Core permissions and lifecycle (actual engine)
         run: |
           mkdir -p results/node-compat

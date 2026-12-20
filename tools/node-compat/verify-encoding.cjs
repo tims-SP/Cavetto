@@ -1,0 +1,73 @@
+// Run in a dedicated reference Node process. The application runtime only
+// receives the shared adapter, never the reference implementation.
+'use strict';
+
+const assert = require('node:assert/strict');
+const { reference_node_version: version } = require('./builtin-registry.json');
+assert.equal(process.versions.node, version);
+const { Buffer: reference, TextEncoder: NativeEncoder } = globalThis;
+const nativeFrom = reference.from;
+const nativeDecode = reference.prototype.toString;
+require('./encoding-smoke.cjs');
+
+require('./host-globals.cjs').installEncoding();
+const { Buffer: guest, TextEncoder: GuestEncoder } = globalThis;
+assert.notEqual(guest, reference);
+assert.notEqual(GuestEncoder, NativeEncoder);
+assert.equal(reference.from, nativeFrom);
+assert.equal(reference.prototype.toString, nativeDecode);
+const encoder = new GuestEncoder();
+const native = new NativeEncoder();
+
+const seed = 5211;
+let state = seed;
+function next() {
+  state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+  return state;
+}
+
+const checks = { decode: 0, encode: 0, encodeInto: 0 };
+
+function compareBytes(data) {
+  const actual = guest.from(data);
+  const expected = reference.from(data);
+  const start = (next() % (data.length + 3)) - 2;
+  const end = (next() % (data.length + 3)) - 1;
+  assert.equal(actual.toString(), expected.toString());
+  assert.equal(actual.toString('utf8', start, end), expected.toString('utf8', start, end));
+  checks.decode += 2;
+}
+
+function compareString(text) {
+  const actual = guest.from(text);
+  const expected = reference.from(text);
+  assert.equal(guest.byteLength(text), expected.length);
+  assert.ok(expected.equals(actual));
+  assert.ok(expected.equals(encoder.encode(text)));
+  assert.equal(actual.toString(), expected.toString());
+  checks.encode++;
+}
+
+// Include every pair of bytes and longer malformed sequences.
+for (let i = 0; i < 65536; i++) compareBytes([i >> 8, i & 255]);
+for (let i = 0; i < 24000; i++) {
+  compareBytes(Uint8Array.from({ length: next() % 101 }, () => next() >>> 24));
+}
+for (let i = 0; i < 5000; i++) {
+  const points = Array.from({ length: next() % 36 },
+    () => next() >>> 31 ? next() % 0x110000 : next() % 0x10000);
+  const text = String.fromCodePoint(...points);
+  compareString(text);
+  const a = new Uint8Array(next() % 100 + 4).fill(0x33);
+  const b = a.slice();
+  assert.deepEqual(encoder.encodeInto(text, a.subarray(2, -2)), native.encodeInto(text, b.subarray(2, -2)));
+  assert.deepEqual(a, b);
+  checks.encodeInto++;
+}
+for (const suffix of ['🔥', '文', 'é', '\ud800', '\udc00', '\ud800\ud800a\udc00',
+  '\ud800\ud801\udc02', '\udc00\ud801\udc02', '😀\0x\u0800', '']) {
+  for (const length of [4094, 4095, 4096, 4097, 8191]) {
+    compareString('a'.repeat(length) + suffix + suffix + 'z');
+  }
+}
+console.log(JSON.stringify({ version: process.version, seed, checks }));

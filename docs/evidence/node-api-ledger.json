@@ -375,17 +375,23 @@
       "reference_export_count": 14,
       "platform_limits": [],
       "restrictions": [
-        "纯 JS buffer shim；未逐一验证所有编码/边界与 Node 24 行为"
+        "共享 JS 适配只覆盖部分接口。其他编码、流式解码及非标准参数仍需逐项验证"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/host-globals.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/official-baseline.cjs"
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/encoding-smoke.cjs",
+        "tools/node-compat/verify-encoding.cjs"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "Linux 对照 Node 24.24.0 验证 UTF-8 的 Buffer.from、byteLength、toString 字节范围和 TextEncoder.encodeInto",
+        "Linux SpiderMonkey 文件流用例覆盖孤立代理项、截断序列和受限目标视图"
+      ],
       "note": ""
     },
     "child_process": {

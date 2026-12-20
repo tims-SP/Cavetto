@@ -38,10 +38,17 @@ The JS build resolves each Node builtin to a single module instance. Buffer 6.0.
 
 Rust receive allocations transfer to external ArrayBuffers; finalizers return original capacity. Reads have one outstanding credit per socket; external capacity is bounded to 32 MiB with explicit-copy fallback. Async writes take one safe owned copy, total queued bytes are limited to 32 MiB, and per-socket commands to 32. Timers carry sequence identity and coalesce pending repeats. Completion delivery uses a bounded 32,768-event queue; overflow rejects further admissions and fails the generation I/O closed rather than dropping events silently. Socket and timer limits count live native actors as well as guest handles. TLS verification is mandatory. Data already delivered to an app cannot be retracted.
 
+### UTF-8 text and buffers
+
+Native and WASI builds include the same [UTF-8 adapter](host-globals.cjs) in the static JavaScript bundle. It keeps the pinned Buffer constructor and the existing implementations of other encodings. UTF-8 string creation measures the output and writes directly into one byte view. Decoding uses up to 4,096 temporary UTF-16 units. TextEncoder.encodeInto counts UTF-16 units read and bytes written, and leaves a character for the next call if it would overrun the destination. The adapter needs no file or network permission.
+
+Use Node 24.24.0 to run [the deterministic comparison](verify-encoding.cjs). The same [boundary cases](encoding-smoke.cjs) also run in the native file descriptor suite and the WASI test bundle. The Linux x86_64 test covers the embedded SpiderMonkey runtime. Windows and macOS use their native runtime builds. Android and iOS need separate device or emulator runs. The Web build uses a WASI worker and needs browser verification. A bundle build by itself does not verify those hosts. Other encodings, streaming TextDecoder options and the full Node Buffer API remain partially covered.
+
 ## Verify
 
     npm ci --prefix tools/node-compat --no-audit --no-fund
     node tools/node-compat/build.cjs
+    node tools/node-compat/verify-encoding.cjs
     cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test runtime -- --nocapture
     cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async
     RUNNER_TEMP="$(mktemp -d)" bash tools/node-compat/run-linux-ci.sh
