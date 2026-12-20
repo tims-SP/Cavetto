@@ -176,12 +176,22 @@ fn show(init: HostRuntimeInit, title: String) -> Result<()> {
                 height_px: 680.0,
                 status_bar_dark: true,
             },
-            init.shared,
+            init.shared.clone(),
             Arc::new(init.js_tx),
             init.wake_rx,
         )
-        .map_err(anyhow::Error::msg)
-        .context("Could not open the application window")
+        .map_err(|error| window_error(error, init.shared.0.lock().frame_seq))
+}
+
+// A compositor may disconnect long after a successful launch. Only the
+// renderer advances frame_seq, so opening a VM or publishing an unpainted
+// scene alone never changes a startup error into a session interruption.
+fn window_error(reason: String, drawn_frames: u64) -> anyhow::Error {
+    anyhow::Error::msg(reason).context(if drawn_frames == 0 {
+        "Could not open the application window"
+    } else {
+        "The application window closed unexpectedly"
+    })
 }
 
 fn report_error(error: &anyhow::Error, interactive: bool) {
@@ -192,7 +202,7 @@ fn report_error(error: &anyhow::Error, interactive: bool) {
         if std::io::stderr().is_terminal() {
             return;
         }
-        let text: String = format!("Unable to start Cavetto.\n\n{error:#}")
+        let text: String = format!("{error:#}")
             .chars()
             .filter(|c| !c.is_control() || *c == '\n')
             .take(1024)
@@ -231,6 +241,22 @@ fn main() -> ExitCode {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_failure_reports_whether_a_frame_was_drawn_and_keeps_the_cause() {
+        let startup = window_error("No display".into(), 0);
+        assert_eq!(
+            format!("{startup:#}"),
+            "Could not open the application window: No display"
+        );
+        for frames in [1, 1536] {
+            let disconnected = window_error("Broken pipe".into(), frames);
+            assert_eq!(
+                format!("{disconnected:#}"),
+                "The application window closed unexpectedly: Broken pipe"
+            );
+        }
+    }
 
     #[test]
     fn installed_code_cannot_be_combined_with_dev_inputs() {

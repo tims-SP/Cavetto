@@ -1,0 +1,96 @@
+"""Check native Wayland identity, lifecycle and archived frame validation."""
+
+import copy
+import importlib
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+if sys.platform == "linux":
+    tools = Path(__file__).resolve().parents[1]
+    with patch.object(sys, "path", [str(tools), str(tools / "e2e"), *sys.path]):
+        wayland = importlib.import_module("run-linux-wayland")
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux Wayland client")
+class WaylandTests(unittest.TestCase):
+    def test_no_x11_fallback_driver_options_or_inherited_session_secrets(self):
+        allowed = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+                   "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY")
+        excluded = ("DISPLAY", "XAUTHORITY", "WINIT_X11_SCALE_FACTOR", "LD_LIBRARY_PATH", "WAYLAND_SOCKET",
+                    "SWAYSOCK", "WLR_BACKENDS", "RUNE_CPU_FIRST", "VK_DRIVER_FILES", "CAVETTO_TOKEN")
+        app = wayland.client_environment({name: name for name in (*allowed, *excluded)})
+        self.assertEqual(app["XDG_SESSION_TYPE"], "wayland")
+        self.assertEqual(app["WAYLAND_DISPLAY"], "WAYLAND_DISPLAY")
+        self.assertEqual(app["PATH"], "/usr/bin:/bin")
+        self.assertFalse(set(excluded) & app.keys())
+
+    def test_cannot_reuse_focus_or_input_from_another_window(self):
+        node = dict(pid=7, app_id=wayland.APP_ID, shell="xdg_shell", window=None,
+                    focused=True, rect=dict(x=0, y=0, width=1024, height=768))
+        hidden = dict(node, pid=8, focused=False)
+        tree = {"nodes": [{"nodes": [node]}], "floating_nodes": [hidden]}
+        self.assertEqual(list(wayland.clients(tree)), [node, hidden])
+        wayland.check_surface(node, 7)
+        for invalid in (hidden, dict(node, focused=False), dict(node, app_id="Other"),
+                        dict(node, pid=9), dict(node, shell="xwayland"), dict(node, window=8),
+                        dict(node, rect=dict(node["rect"], x=2))):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                wayland.check_surface(invalid, 7)
+
+    def test_disconnect_is_not_a_startup_failure_or_abort(self):
+        message = "Cavetto: The application window closed unexpectedly: Wayland display read error"
+        wayland.check_disconnect(1, message)
+        for status, reason in [(0, message), (-9, message), (1, message + " panicked"),
+                               (1, "Could not open the application window: Wayland display read error"),
+                               (1, "The application window closed unexpectedly")]:
+            with self.subTest(reason=reason), self.assertRaises(AssertionError):
+                wayland.check_disconnect(status, reason)
+
+    def test_wayland_receipt_requires_original_binary_file_frames_and_all_three_launches(self):
+        # The fixture only exercises offline validation. The originating
+        # live session, its rendering path and limitations are documented.
+        source = tools.parent / "docs/evidence/rune-linux-2026-12-19/wayland-native"
+        data = json.loads((source / "summary.json").read_bytes())
+        elf = data["desktop_sha256"]
+        validate = wayland.installed.wayland_evidence
+        self.assertEqual(validate(source, elf)["summary"], "wayland/summary.json")
+        with self.assertRaises(AssertionError):
+            validate(source, "0" * 64)
+
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "frames"
+            shutil.copytree(source, folder)
+            for group, index, field, value in (
+                ("launches", 0, "app_id", "org.example.desktop"),
+                ("launches", 1, "exit", 0),
+                ("launches", 1, "error", "Could not open the application window"),
+                ("launches", 2, "export", {"bytes": 193, "sha256": "0" * 64}),
+                ("frames", 0, "click", "Files"),
+                ("frames", 2, "point", [-1, 7]),
+                ("frames", 3, "image", "../foreign.png"),
+                ("frames", 4, "sha256", "0" * 64),
+                ("frames", -1, None, None),
+                ("launches", 1, None, None),
+            ):
+                bad = copy.deepcopy(data)
+                if field is None:
+                    bad[group].pop(index)
+                else:
+                    bad[group][index][field] = value
+                (folder / "summary.json").write_text(json.dumps(bad))
+                with self.subTest(group=group, field=field), self.assertRaises(AssertionError):
+                    validate(folder, elf)
+            (folder / "summary.json").write_text(json.dumps(data))
+            stale = data["frames"][1]
+            first = data["frames"][0]
+            shutil.copyfile(folder / first["image"], folder / stale["image"])
+            stale["sha256"] = first["sha256"]
+            (folder / "summary.json").write_text(json.dumps(data))
+            with self.assertRaises(AssertionError):
+                validate(folder, elf)

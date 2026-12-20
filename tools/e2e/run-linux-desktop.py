@@ -240,7 +240,43 @@ def installed_managers(binary, work, out, report, options):
         result.update(manager_evidence(folder, target, report["elf_sha256"], versions), status="passed")
 
 
-def exercise(release, deb, work, out, report, *, manager=None):
+def wayland_evidence(folder, elf):
+    """Validate the independent Wayland process, including both restarts."""
+    data = json.loads((folder / "summary.json").read_bytes())
+    require(data["desktop_sha256"] == elf and data["protocol"] == "xdg_shell",
+            "Unexpected Wayland executable or protocol")
+    launches = data["launches"]
+    require([(row["stage"], row["exit"]) for row in launches]
+            == [("save", 0), ("disconnect", 1), ("reopen", 0)], "Incomplete Wayland lifecycle")
+    for row in launches:
+        require(row["app_id"] == packages.desktop.installer.APP and row["shell"] == "xdg_shell"
+                and (row["export"]["bytes"], row["export"]["sha256"]) == WELCOME_EXPORT,
+                "Wayland application identity or stored file changed")
+    require("The application window closed unexpectedly" in launches[1]["error"]
+            and "Wayland display" in launches[1]["error"], "Missing display loss diagnosis")
+    controls = [("home", "Reader"), ("reader", "Add to board"), ("board", "Save as"),
+                ("picker", "Documents"), ("saved", None), ("disconnect-home", "Files"),
+                ("disconnect-files", None), ("reopen-home", "Files"), ("reopen-files", None)]
+    require([(row["image"], row.get("click")) for row in data["frames"]]
+            == [(stage + ".png", action) for stage, action in controls],
+            "Missing or reordered Wayland actions")
+    prior = None
+    for row in data["frames"]:
+        path = folder / row["image"]
+        require(not path.is_symlink() and path.is_file() and sha256(path) == row["sha256"] != prior,
+                "Missing, stale or altered Wayland frame")
+        with Image.open(path) as image:
+            require(list(image.size) == data["size"] and image.format == "PNG",
+                    "Wrong Wayland output resolution or format")
+            if "click" in row:
+                x, y = row["point"]
+                require(0 <= x < image.width and 0 <= y < image.height, "Invalid Wayland input")
+            image.verify()
+        prior = row["sha256"]
+    return {"summary": "wayland/summary.json", "sha256": sha256(folder / "summary.json")}
+
+
+def exercise(release, deb, work, out, report, *, manager=None, wayland=False):
     report.update(display="Xvfb + xfwm4", input="XTEST", frames=[], launches=[], retained=[],
                   platform=platform.freedesktop_os_release().get("PRETTY_NAME"),
                   kernel=platform.release(), arch=platform.machine())
@@ -280,6 +316,12 @@ def exercise(release, deb, work, out, report, *, manager=None):
         report["retained"].append({"after": "portable uninstall", **saved_file(profile)})
         installed, arguments = packages.dpkg(deb, release, work, env)
         run("dpkg-private-root", installed)
+        if wayland:
+            folder = out / "wayland"
+            subprocess.run([sys.executable, Path(__file__).with_name("run-linux-wayland.py").resolve(),
+                            "--desktop", installed, "--out", folder], cwd=work, stdin=subprocess.DEVNULL,
+                           check=True, timeout=1200)
+            report["wayland"] = wayland_evidence(folder, report["elf_sha256"])
         packages.remove_deb(arguments, work, env)
         report["retained"].append({"after": "dpkg remove", **saved_file(profile)})
         if manager is not None:
@@ -298,6 +340,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--wayland", action="store_true",
+                        help="Also test the installed Debian application under private Sway")
     parser.add_argument("--dev-home", type=Path, help="Also exercise the installed manager using this CLI kit")
     parser.add_argument("--sdk", type=Path, help="Public SDK tarball for both manager scenarios")
     parser.add_argument("--offline", action="store_true", help="Use a pre-filled npm cache for SDK builds")
@@ -317,7 +361,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix="cavetto-installed-", dir="/tmp") as directory:
             work = Path(directory)
             release, deb = packages.artifacts(args.packages.resolve(), work, files)
-            exercise(release, deb, work, out, report, manager=args if args.dev_home else None)
+            exercise(release, deb, work, out, report, manager=args if args.dev_home else None,
+                     wayland=args.wayland)
         report["status"] = "passed"
     finally:
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

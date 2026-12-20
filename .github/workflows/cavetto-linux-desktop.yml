@@ -33,14 +33,14 @@ jobs:
         with:
           toolchain: '1.100.1'
           cache: false
-      - name: Install build, packaging and X11 test prerequisites
+      - name: Install build, packaging, X11 and Wayland test prerequisites
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential binutils pkg-config clang cmake ninja-build dpkg-dev desktop-file-utils \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig1-dev fonts-dejavu-core fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
-            libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon \
+            libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon sway grim \
             libglib2.0-bin tesseract-ocr tesseract-ocr-eng xdg-desktop-portal xdg-desktop-portal-gtk
           python -m pip install -r tools/tests/requirements.txt
           npm ci --no-audit --no-fund
@@ -70,7 +70,7 @@ jobs:
           test "${#sdk[@]}" -eq 1
           test -f "${sdk[0]}"
           python -u tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
-            --out target/reports/installed --dev-home "$kit" --sdk "${sdk[0]}"
+            --out target/reports/installed --wayland --dev-home "$kit" --sdk "${sdk[0]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -202,3 +202,26 @@ python3 -m unittest discover -s tools/tests -p test_ecosystem.py
 - [工作台应用与设置](rune-linux-2026-12-19/workspace/shell-apps/summary.json)、[窄窗滚动](rune-linux-2026-12-19/workspace/narrow-current/report.json)、[1.5 倍缩放](rune-linux-2026-12-19/workspace/scaled-current/report.json)、[分屏阅读与保存](rune-linux-2026-12-19/workspace/reading/report.json)。以各次 JS 和宿主摘要区分版本。
 - [管理器的独立安装与修复](rune-linux-2026-12-19/manager/summary.json)、[调试双向定位](rune-linux-2026-12-19/sources/lookup.json)、[日历与图表的双端输入](rune-linux-2026-12-19/calendar/calendar.json)。
 - [效果合成的 CPU 与 Vulkan 对照](rune-linux-2026-12-19/effects/README.md)记录像素取样和驱动。本机 Vulkan 使用软件驱动。滚动事件超过 5 秒仍需区分未接收和结果未知，不可因迟到的画面而补报按时成功。
+
+## 12 月 20 日复验
+
+### 安装时识别应用名
+
+[确认页对照](rune-linux-2026-12-19/manager-title/summary.json)保留原有异常和修复后的首次可见样本。旧版的[缺字框](rune-linux-2026-12-19/manager-title/missing.png)宽度为 7、7 像素。安装管理器现在在工作线程同步测量已验证的应用名，然后发布场景。三个独立 CPU 进程和一个 Mesa 软件 Vulkan 进程首次采到的[中文标题](rune-linux-2026-12-19/manager-title/rendered.png)宽度均为 18、19 像素，随后四秒未见缺字。各次读取完整指纹，不点击信任并核对安装列表为空。损坏副本仍被拒绝。采样间隔内的短帧、系统未提供字形时的表现和物理设备另需验证。
+
+### Wayland 正常关闭和连接中断
+
+[三次原生会话](rune-linux-2026-12-19/wayland-native/summary.json)使用桌面调试 ELF `48da84bb…`，逐字节核对了九个内置 release JS 和对应清单。私有 Sway 1.10.1 在 Xvfb 中通过 Pixman 合成 1024 × 768 画面。受测进程使用独立登录环境，禁用 Xwayland，不传入 X11 显示、构建目录、加载器路径和渲染覆盖参数。每次启动前确认没有其他客户窗口，输入前核对唯一焦点、进程、可执行文件、窗口尺寸、应用 ID 和 `xdg_shell`。输入来自 Sway 的 seat0 虚拟指针。截图由 grim 从合成器读回。
+
+1. 在[首页](rune-linux-2026-12-19/wayland-native/home.png)点击 Reader，收藏至 Board，点 Save as 和 Documents，在[保存回执](rune-linux-2026-12-19/wayland-native/saved.png)及磁盘分别确认写入。用 Sway 定向关闭该窗口，应用退出码 0。
+2. 新进程打开 [Files](rune-linux-2026-12-19/wayland-native/disconnect-files.png)。只中止本轮创建的合成器，程序退出码 1，明确报告已打开的窗口意外关闭并保留 Wayland 断连原因。此前版本仍报无法打开窗口，未通过本项。
+3. 再换一个合成器和客户端，[重新读取文件](rune-linux-2026-12-19/wayland-native/reopen-files.png)并正常关闭，应用退出码 0。三次关闭前后逐次从磁盘读取，均为 193 字节、SHA-256 `568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b`。
+
+初版驱动曾命中侧栏里的 Reader 文字。现按同行等宽卡片识别，取其标签与中心点，并核对下一帧业务控件。单独的脚本复验及安装后 `--wayland` 命令见[联验说明](../specs/devtools-and-ci-runbook.md)。这组数据没有测量物理呈现延迟，正式 Debian 包复验单列。
+
+### 工作台权限与数据
+
+- [已签名的工作台场景](rune-linux-2026-12-19/workspace/signed-native/report.json)使用受控源文章，实读 79 字节。20 张图的文件摘要和长度均已核实。还检查了升级、回退、冲突保留、任务取消、失去授权和实体按钮重新授权。此开发宿主不具备独立安装窗口入口。
+- [主动撤权](rune-linux-2026-12-19/workspace/connections/report.json)用内置欢迎文章。三次实际窗口关闭，26 次 XTEST 点击，复核撤权后重启、取消审核、重新授权及再撤权时文件保留。193 字节的欢迎文章与上面的外部测试源分开核对。
+- [默认与强制渲染路径](rune-linux-2026-12-19/effects/README.md)展示同一环境的区别。默认在本机选择 CPU。强制软件 Vulkan 首次露出混合图层时超过 5 秒，引擎公开的全量预热没有改善这项延时。未改变截止时间或改判成功。
+- [同源九包复验](rune-linux-2026-12-19/workspace/connections-current/report.json)使用 `987de4ce…` 开发宿主，补测无法读取安装清单时的引导和单文件计数。[输入记录](rune-linux-2026-12-19/workspace/connections-current/inputs.json)另列 `48da84bb…` 桌面资源逐字节比对结果。14 张截图中 3 张复用上一组的相同文件，已按路径逐件重算摘要。

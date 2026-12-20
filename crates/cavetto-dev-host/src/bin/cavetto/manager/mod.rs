@@ -365,12 +365,12 @@ pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) ->
             height_px: 680.,
             status_bar_dark: true,
         },
-        shared,
+        shared.clone(),
         Arc::new(Sink(sink)),
         channel,
     );
     worker
         .join()
         .map_err(|_| anyhow::anyhow!("Application manager stopped unexpectedly."))??;
-    result.map_err(anyhow::Error::msg)
+    result.map_err(|error| super::window_error(error, shared.0.lock().frame_seq))
 }
