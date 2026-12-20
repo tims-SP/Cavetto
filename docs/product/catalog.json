@@ -2509,11 +2509,14 @@
         "tools/verify-node.mjs",
         "tests/ts/run-contract-and-parity.ts",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
-        "tools/tests/test_uikit_parity.mjs#runDemoConformance"
+        "tools/tests/test_uikit_parity.mjs#runDemoConformance",
+        "tools/e2e/run-ecosystem.py"
       ],
       "evidence": [
         "npm run ci (CAVETTO_MUTATION_PROTOCOL_OK, NODE_FRAMEWORK_OK:solid, TS_CONTRACT_AND_PARITY_PASS uikit_components=81)",
-        "docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md"
+        "docs/archive/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md",
+        "docs/evidence/rune-web-2026-12-19.md",
+        "docs/evidence/rune-linux-2026-12-19.md"
       ],
       "platforms": "Sole authoritative frontend framework across Linux, Web WASM, macOS, iOS, Windows, and Android.",
       "aliases": [
@@ -2773,7 +2776,11 @@
         "tools/e2e/run-linux-media.py",
         "tools/e2e/run-web-media.py",
         "tools/e2e/run-linux-reading.py",
-        "tools/verify_rune_dependencies.py"
+        "tools/verify_rune_dependencies.py",
+        "tools/e2e/manager_publisher.py",
+        "tools/e2e/manager_x11.py",
+        "tools/e2e/run-linux-manager.py",
+        "tools/e2e/run-linux-shell-apps.py"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",
@@ -3017,7 +3024,8 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "crates/cavetto-scene-mutation/src/ui_backend.rs::dispatch_chain_bubbles_from_target_to_enabled_parent"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::dispatch_chain_bubbles_from_target_to_enabled_parent",
+        "crates/cavetto-dev-host/src/js_queue.rs"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
@@ -3400,7 +3408,8 @@
         "apps/settings-solid/App.tsx",
         "crates/cavetto-dev-host/src/main.rs",
         "tools/e2e/run-xvfb-e2e.py",
-        "tools/tests/test_uikit_parity.mjs#runDemoConformance"
+        "tools/tests/test_uikit_parity.mjs#runDemoConformance",
+        "tools/e2e/run-project-sources.py"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live __cavettoInspectorPublish read & expand)"
@@ -5530,7 +5539,8 @@
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
         "crates/cavetto-rune-host-renderer/src/lib.rs",
-        "tools/tests/test_uikit_parity.mjs#runDemoConformance"
+        "tools/tests/test_uikit_parity.mjs#runDemoConformance",
+        "tools/e2e/run-project-calendar.py"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_79X4_OK & Demo Table/Chart/MessageScroller)",
@@ -5661,7 +5671,8 @@
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts",
-        "tools/tests/test_uikit_parity.mjs#runDemoConformance"
+        "tools/tests/test_uikit_parity.mjs#runDemoConformance",
+        "tools/e2e/uikit_viewport.py"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_81_SOLID_OK & DEMO_CONFORMANCE_OK:solid)",
@@ -5880,7 +5891,8 @@
         "tools/e2e/run-android-e2e.py",
         "crates/cavetto-capability-gateway/tests/app_gateway.rs::installation_binds_grants_and_generations_without_mixing_private_data",
         "crates/cavetto-capability-gateway/tests/app_gateway.rs::revoke_os_denial_and_shutdown_release_actual_resources",
-        "crates/cavetto-capability-gateway/src/app_gateway.rs::application_egress_requires_host_scope_and_live_generation"
+        "crates/cavetto-capability-gateway/src/app_gateway.rs::application_egress_requires_host_scope_and_live_generation",
+        "crates/cavetto-capability-gateway/tests/platform_providers.rs"
       ],
       "evidence": [
         "cargo test -p cavetto-capability-gateway",
@@ -6658,11 +6670,14 @@
         "crates/cavetto-core/tests/lifecycle.rs::failed_bind_or_update_preserves_the_live_generation_but_cutover_retires_it",
         "crates/cavetto-core/src/exchange.rs::fresh_generation_of_same_app_has_no_rights_to_previous_leases",
         "crates/cavetto-runtime/src/lib.rs::live_intervention_cas_rollback_and_debug_first_test_run",
-        "crates/cavetto-runtime/src/lib.rs::app_update_hmr_escalation_and_l4_debugger_eval_locking"
+        "crates/cavetto-runtime/src/lib.rs::app_update_hmr_escalation_and_l4_debugger_eval_locking",
+        "tools/e2e/run-ecosystem.py"
       ],
       "evidence": [
         "U0-U5 verified: artifact manifests, reliable Full Reload, __cavettoHmrApply module updates preserving Redux state on Native GPUI & Chrome WASM Worker, and pause-escalation to Full Reload",
-        "R1.9 validate/digest integrity verified in cargo test -p cavetto-runtime: non-mutating app.update.validate + SHA-256 verification before reload commit"
+        "R1.9 validate/digest integrity verified in cargo test -p cavetto-runtime: non-mutating app.update.validate + SHA-256 verification before reload commit",
+        "docs/evidence/rune-web-2026-12-19.md",
+        "docs/evidence/rune-linux-2026-12-19.md"
       ],
       "platforms": "Full Reload and Module HMR are declared per target on the Solid 2.0 runtime.",
       "aliases": [
@@ -7073,7 +7088,10 @@
       ],
       "verified_by": [
         "crates/cavetto-motion/src/lib.rs::compositor_transform2d_and_blur_capabilities_and_tracks",
-        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular"
+        "crates/cavetto-scene-mutation/src/ui_backend.rs::transform_matrix_2d_inverts_translation_and_scale_and_rejects_singular",
+        "tools/e2e/effect_pixels.py",
+        "tools/e2e/run-web-rendering.py",
+        "crates/cavetto-rune-host-renderer/src/compositor.rs"
       ],
       "evidence": [
         "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 WGPU G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass on Linux)",
@@ -7474,7 +7492,11 @@
         "tools/e2e/run-linux-media.py",
         "tools/e2e/run-web-media.py",
         "tools/e2e/foundation_x11.py",
-        "tools/e2e/run-linux-reading.py"
+        "tools/e2e/run-linux-reading.py",
+        "tools/e2e/manager_publisher.py",
+        "tools/e2e/manager_x11.py",
+        "tools/e2e/run-linux-manager.py",
+        "tools/e2e/run-linux-shell-apps.py"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
@@ -7767,10 +7789,24 @@
         "crates/cavetto-dev-cli/tests/package.rs",
         "tools/e2e/run-registry.py",
         "crates/cavetto-core/tests/install_status.rs",
-        "crates/cavetto-dev-host/src/bin/cavetto/manager/tests.rs"
+        "crates/cavetto-dev-host/src/bin/cavetto/manager/tests.rs",
+        "tools/e2e/manager_publisher.py",
+        "tools/e2e/manager_x11.py",
+        "tools/e2e/run-linux-manager.py",
+        "tools/e2e/run-linux-shell-apps.py",
+        "crates/cavetto-dev-host/src/bin/cavetto/trial.rs",
+        "tools/e2e/manager_repair.py",
+        "tools/tests/test_linux_manager.py",
+        "tools/e2e/run-ecosystem.py",
+        "tools/e2e/manager_compact.py",
+        "tools/tests/test_ecosystem.py",
+        "tools/e2e/manager_title.py",
+        "tools/e2e/run-linux-desktop.py",
+        "tools/tests/test_linux_desktop_packages.py"
       ],
       "evidence": [
-        "docs/evidence/rune-linux-2026-12-19.md"
+        "docs/evidence/rune-linux-2026-12-19.md",
+        "docs/evidence/rune-web-2026-12-19.md"
       ],
       "platforms": "Linux desktop and local loopback registry. No public store or mobile loading claim.",
       "aliases": [
@@ -7793,11 +7829,15 @@
         "crates/cavetto-core/src/app.rs::Core::confirm_app",
         "crates/cavetto-dev-cli/src/package.rs::Command",
         "crates/cavetto-dev-cli/src/registry.rs::Command",
-        "crates/cavetto-dev-host/src/bin/cavetto.rs::launch_trial",
+        "crates/cavetto-dev-host/src/bin/cavetto/trial.rs::launch",
+        "crates/cavetto-core/src/install/catalog.rs::AppCatalog::scan",
         "crates/cavetto-core/src/install/status.rs::Core::review_installation",
         "crates/cavetto-dev-host/src/bin/cavetto/manager/mod.rs::show",
         "crates/cavetto-dev-host/src/bin/cavetto/manager/model.rs::Draft",
-        "crates/cavetto-dev-host/src/sm_host/desktop.rs::Desktop"
+        "crates/cavetto-dev-host/src/sm_host/desktop.rs::Desktop",
+        "crates/cavetto-core/src/app.rs::Core::review_app_repair",
+        "crates/cavetto-core/src/install/repair.rs::Core::repair_app",
+        "crates/cavetto-core/src/install/status.rs::Core::installation_inventory"
       ]
     }
   ],
@@ -16889,10 +16929,13 @@
           "d3570cc · 89 个远端分支，158 PR（143 合入、12 未合关闭、3 开放），14 Issue（7 开放），54 条普通讨论。3764 个跟踪项中 730 个项目文本，排除 3006 上游参考与 18 vendor。",
           "docs/evidence/github-audit-2026-12-19.json · 19:30 UTC，172 个逐项结论及复核条件，940 个失败作业。",
           "20:00 UTC · HEAD 仍为 d3570cc，开放 PR 162、167、172，开放 Issue 57–61、157、169。",
-          "22:09 UTC · 主线仍为 d3570cc，3 条开放 PR 与 7 条开放 Issue 不变。历史审计未改远端状态。"
+          "22:09 UTC · 主线仍为 d3570cc，3 条开放 PR 与 7 条开放 Issue 不变。历史审计未改远端状态。",
+          "2026-12-19 22:47 UTC · 增量核对，远端仍为 d3570cc，3 条开放 PR 和 7 条开放 Issue 无增量。主分支 CI 仍有失败。",
+          "12-19 23:57 UTC · 同步远端主分支仍为 d3570cc，开放 PR #172、#167 检查通过，#162 和主分支检查失败。开放问题 #57–61、#157、#169。历史通过状态与本地迁移验收分开。",
+          "2026-12-20 00:21 UTC，origin HEAD d3570cc，开放 PR #162/#167/#172，开放问题 #57–61、#157、#169，与全量快照一致。未触碰远端状态。"
         ],
         "limits": "旧 CI 不代表本次验收",
-        "next": "每轮复查远端新增记录，最终验收前重取全量快照"
+        "next": "复核 open、closed、merged，区分尚未验收的本地提交与远程主线。"
       },
       {
         "id": "M0-QUEUE",
@@ -16947,10 +16990,32 @@
         "evidence": [
           "7a5f19c 已保留，历史目录 jq -S 快照 SHA-256 7c954db6d4f88f3b8055b5cbab5ea81da6f2c00405a1a0936783944fdca1de9f。首轮 cargo metadata --locked 与全目标依赖图 546 包，无 GPUI。",
           "6149db6 在 refactor/rune-desktop 移除旧渲染器和依赖。tools/verify_rune_dependencies.py 对锁文件、完整 metadata 与 workspace 全目标图校验通过。上游固定版本的独立窗口可接受 X11 输入及无 Vulkan 的 CPU 绘制。",
-          "6149db6、4609e90、46de606、2a0b653 · docs/evidence/rune-linux-2026-12-19.md。Linux X11 首页、阅读、暂存、另存、重启和 320×568 实测。"
+          "6149db6、4609e90、46de606、2a0b653 · docs/evidence/rune-linux-2026-12-19.md。Linux X11 首页、阅读、暂存、另存、重启和 320×568 实测。",
+          "543db4f · Rune 原生分隔线默认绘制和显式覆盖像素通过，b1cc150 校验 wasm-bindgen 未引用模块。cd52a8d 后 43 项独立 L4 测试通过。",
+          "23:15 联编 98ceba76、f934af09、a18fee35、9ae25ded。Scene 37+1，上一轮 Host、L4、工作台、Web 共 130 项，另用 mpv 播放真实 8 秒素材。",
+          "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。"
         ],
         "limits": "开发 ELF 在 Debian 13 的虚拟显示运行，尚需完整六端迁移复查，保留独立分支。",
-        "next": "修复真实事件和切换回归，独立干净检出，执行正式打包后运行。"
+        "next": "以本分支新版本验六端、独立安装和长期输入，合并前对照 #172 所有条件。"
+      },
+      {
+        "id": "M1-CJK",
+        "title": "确认安装前能看清中文应用名",
+        "source": "Goal §§8,11,15 · #167 #172 · 真实安装截图",
+        "feature": "FTR-SCN-002",
+        "value": "确保用户授权前能准确识别应用",
+        "platforms": "Linux, Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "待验证",
+        "requirement": "在首次绘制时提供可辨识的中英文和数字，并正确处理授权弹窗的字体加载",
+        "acceptance": "冷启动录制首次可见与稳定画面，中文名称无缺字框，指纹、宽窄布局与启动耗时复核",
+        "evidence": [
+          "docs/evidence/rune-linux-2026-12-19/ecosystem/recipient-1-download-review.png 首次确认页缺字，第二次复核和应用正文正常，系统已有 Noto CJK。",
+          "08bd410 · 0015 版实际窗口首次显示宽度 [7,7]，202 ms 后 [18,19]。管理器已在工作线程测量签名名称，尚待实窗复验。"
+        ],
+        "limits": "异步回退可能错过首帧。设备缺少覆盖字体与存在字体但尚未加载须分开验证。",
+        "next": "保留旧版首帧失败，以同一公钥与签名包复测 CPU 及 Vulkan 冷进程，检查首帧和后续变化。"
       },
       {
         "id": "M1-SHELL",
@@ -16966,10 +17031,52 @@
         "acceptance": "首页、文件、应用与设置等五项可操作，五个业务页在 Linux/Web 实测，切换和重启保留数据。",
         "evidence": [
           "9915006、de3b0b7、5cc5fa1 连接工作台、跨根输入释放与主题。b4ce9b2 更新业务页。独立 TypeScript 与媒体用例通过，生产包待验。",
-          "4a8be12、14091af、1110153。18 步阅读交互和两次搜索通过 320×568 原生宿主，57 步媒体流程在 e82df489 通过。"
+          "4a8be12、14091af、1110153。18 步阅读交互和两次搜索通过 320×568 原生宿主，57 步媒体流程在 e82df489 通过。",
+          "52570b5、a39a4bf · Apps、Activity 与安装提示。22:23 构建经 Shell 详情打开 v1 保存，独立更新打开 v2 恢复同一笔记和计数。",
+          "599ca3c · 320×568 实际 Find 过滤、Tab、Enter 进入 Reader、Esc 和空结果返回。834ff65 核对运行提示与关闭，主窗口仍有留空和过小导航目标。",
+          "0c2c932、ec20504 · docs/evidence/rune-linux-2026-12-19/workspace/ 1.5 倍 X11 五页、搜索键盘、浅色重启和窄窗双槽。Chromium 320×568 搜索和三轮工作台启动通过，非安装包。",
+          "docs/evidence/rune-linux-2026-12-19/workspace/narrow-current、scaled-current、reading · 两档窗口和分屏滚动、设置入口、标题与真实保存。独立审查已核对。"
         ],
         "limits": "PR 原型与单元测试均不能代替集成。",
-        "next": "在同一发行构建验证第三方详情、启动、设置和重启。"
+        "next": "核对当前发行内嵌包切换设置、跨应用持久化和撤权，补不窃取输入法或模态事件的查找命令。"
+      },
+      {
+        "id": "M1-UI-TEXT",
+        "title": "混排标签和选择行为",
+        "source": "Goal §§7–9 · #169 #172",
+        "feature": "FTR-UIK-003",
+        "value": "数字、中文与单位在同一段中排版",
+        "platforms": "六端",
+        "priority": "P1",
+        "dependencies": [],
+        "status": "待验证",
+        "requirement": "匿名文本与动态插值共同排版，显式子组件保留身份、语义及事件",
+        "acceptance": "进度条百分号、非拉丁语、动态更新、空格、选择、换行、子树命中真实验收",
+        "evidence": [
+          "92867ac7 · UI Kit Base 中 65 与 % 被拆成两行。",
+          "1feca0d、5a10775、74e8a41、532a11c · 已按节点类型合并匿名片段、保留交互子节点并对齐检查器。"
+        ],
+        "limits": "尚待已安装软件及 Chromium 实测选区与剪贴板。",
+        "next": "双端验证真实静态文字选择、复制、焦点、可访问名称、禁用链接与窄窗换行。"
+      },
+      {
+        "id": "M1-REMOUNT",
+        "title": "缓存控件重复挂载与源码归属",
+        "source": "Goal §§7–10 · #167 #169 #172 · 公开 SDK 阅读偏好示例",
+        "feature": "FTR-FRM-004",
+        "value": "切回正文后继续交互和定位原控件",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "Solid 重新挂载已释放的节点时重建完整子树，回收事件与调试映射",
+        "acceptance": "交替选项卡、弹层多次开启、隐藏时更新并恢复，Scene、真实 Linux 和 Web 窗口都通过且归属不增长",
+        "evidence": [
+          "3d1c29c · 旧版第 6 批缺失节点 30，修复后 Rust 接受第 7 批，Select 归属数 19→23→19。c99ec208 SDK 的 Chromium 选项卡回切、指针提交与取消通过。",
+          "d0e2af0、c73e180 · docs/evidence/rune-linux-2026-12-19/sources/lookup.json 同一 SDK 工程 d81ee592，在 X11/Chromium 中下拉菜单和页签各重建两次。ID 50、62 的九项源码查询和关闭后反查均通过。"
+        ],
+        "limits": "已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。",
+        "next": "补持续多代与释放后内存上界实测，核对其他交互组件。"
       },
       {
         "id": "M1-BEHAVIOR",
@@ -16979,16 +17086,21 @@
         "value": "避免每个应用重复实现交互",
         "platforms": "六端",
         "priority": "P0",
-        "dependencies": [],
-        "status": "开发中",
+        "dependencies": [
+          "M1-SCROLL",
+          "M1-UI-TEXT"
+        ],
+        "status": "部分完成",
         "requirement": "联动 SDK、UI Kit、Scene 与系统输入，覆盖禁用、焦点、键盘、弹层、触摸和辅助语义。",
         "acceptance": "每类控件都有行为用例，真实鼠标、键盘、输入法测试与浏览器对照。",
         "evidence": [
           "0236ffd 归集组件规范，e72d59a、531520c 覆盖 Rune 弹层边缘避让、父容器裁剪和焦点。仅离屏。",
-          "c115882、3bb0886。L4 30 项及 L6 22 项库测试通过，真实输入回归见 M1-EVENTS。"
+          "c115882、3bb0886。L4 30 项及 L6 22 项库测试通过，真实输入回归见 M1-EVENTS。",
+          "cd52a8d · Slider 由 Rune 轨道驱动。独立 Rust 投影、拖动与取消通过，原生真实窗口验证中。",
+          "c99ec208 的 Chromium 阅读偏好经过禁用项跳过、滑轨分数、拖动取消、提交和回切。窄窗按真实尺寸 320×480 复核。"
         ],
         "limits": "触控真机另验。",
-        "next": "先复查受控 Input 和代理事件确认，再验键盘组、菜单和窄窗。"
+        "next": "验证新版控件在 Linux 与 Web 的输入、取消及挂载恢复。"
       },
       {
         "id": "M1-EVENTS",
@@ -17006,10 +17118,52 @@
         "acceptance": "同一源码真实窗口连续键入、保存和重启恢复。过时请求无副作用。",
         "evidence": [
           "e82df489 与 SDK 6e352fbd 在 X11 pass5 仅呈现首字符。较早版本快速键入接保存需二次点击。",
-          "c804562 · 截止许可与确认结果分类已接入。e82df489 与 d70c3662 完整 X11 流程通过，6e352fbd 的单独控制对照可收到回执。"
+          "c804562 · 截止许可与确认结果分类已接入。e82df489 与 d70c3662 完整 X11 流程通过，6e352fbd 的单独控制对照可收到回执。",
+          "4356138 · 对齐焦点提交和下一帧，6aaaf230 的 X11 连续两次 type 通过。d72efaa 记录三次重启及输入法。ab413b2 经 Chromium 编辑器输入中文。",
+          "3c7f010 · 受控队列容量、取消回执及 IME 保留。19f27ec 限制跨应用弹层定位与焦点恢复。",
+          "12 月 20 日首次联测在 sm_host.rs:975 失败。测试把 4096 个拖动样本送入上限 256 的回放队列。改用实际窗口派发入口并另测回放逐条保留与过载拒绝。未放宽上限。"
         ],
-        "limits": "共同根因尚未确认。",
-        "next": "独立复验最新版 SDK 首次输入和截止前后聚焦的真实事件时序。"
+        "limits": "模态层遮挡时的输入回执和并发重载仍需复验。",
+        "next": "核对新原生队列与控制入口在 Inspector 被阻塞时的行为，再复测滚动和浮层。"
+      },
+      {
+        "id": "M1-SCROLL",
+        "title": "滚动回执与真实已绘制位置",
+        "source": "Goal §§8,10 · #60 #169 #172",
+        "feature": "FTR-INP-001",
+        "value": "避免重复滚动和点击错位",
+        "platforms": "Linux, Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "开发中",
+        "requirement": "滚动位移、命中和监听回执关联同一代真实帧。超时须区分未开始与结果未知",
+        "acceptance": "原期限内核验滚动坐标、方向、边界、嵌套页面与多次重载，运行 Chromium 与 X11 CPU/Vulkan",
+        "evidence": [
+          "f6f2376 · 原版实窗多次 HOST_ACTION_RESULT_UNKNOWN。修复帧后额外重绘，8 项注入测试通过。浏览器输入方向另待修复。",
+          "ed4c445 · Chromium 实测 0→133.5→0，到边界 NODE_NOT_ACTIONABLE。独立 llvmpipe 强制 GPU 首次滚动迟到。预热全部效果耗时 21.347s，对照 17.806s，均超时。"
+        ],
+        "limits": "同一 ELF 两次探索性测量，不作性能指标。上游公开预热列表未涵盖按需编译的所有混合模式。",
+        "next": "保留 5 秒期限，测显式 Vulkan 冷编译与自动 CPU，复测 Web 混用新旧包时的拒绝。"
+      },
+      {
+        "id": "M1-DEBUG",
+        "title": "暂停调试时的预算、断连和正常退出",
+        "source": "Goal §§5、10 · #57 #60 · 真实暂停复验",
+        "feature": "FTR-DEV-001",
+        "value": "调试暂停不会阻止关闭应用或挤占其他实例",
+        "platforms": "共享 Runtime、Linux 优先",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "断开会话直接解除暂停和断点，等待排除在预算外，求值仍须受限",
+        "acceptance": "实际暂停后断开可关窗并重连，重复暂停 ID 和长表达式有回归测试",
+        "evidence": [
+          "6aaaf230 · 控制断开后 2 秒无法接收命令。独立 SpiderMonkey 实验已重现长求值预算异常。",
+          "28df386、3c7f010、7c9c1dc · 真实断点与单步暴露连续 eval-frame 丢帧。修复后 Runtime 36 项与队列 7 项通过。",
+          "85e8acb · 真实断点、帧求值、局部更改、单步和恢复点击通过。07963ea 修正原生离屏截图的设备归因。893782d 收窄调试文件边界。"
+        ],
+        "limits": "需要主程序集成验收。",
+        "next": "加压复验调试暂停时切换代次、权限撤销和退出。"
       },
       {
         "id": "M2-WORKER",
@@ -17020,16 +17174,38 @@
         "platforms": "Web Preview",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
         "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
         "evidence": [
           "d3570cc · Chromium 156 实际指针保存，重启后 OPFS 独立读取 206 字节与 SHA-256 相符。旧 HUD reload 未更新代次。",
           "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。",
-          "3bb0886、31b7392、9f47a3f · Chromium 的 Worker 与存储流程、调试读权限和失焦处理单独检验，仍缺联编后画面验收。"
+          "3bb0886、31b7392、9f47a3f · Chromium 的 Worker 与存储流程、调试读权限和失焦处理单独检验，仍缺联编后画面验收。",
+          "Chromium 156 CPU 路径 · OPFS、IndexedDB 各 3 次启动，每次 8 个 WASI Worker，每种存储共 40 次画布点击。755d9d0 媒体检查各 50 次点击、6 份原件。",
+          "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。"
         ],
-        "limits": "浏览器差异逐项标注 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "重建 Rust WASM 及 Worker，浏览器联验真实绘制和事件。"
+        "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
+        "next": "核对新 JS、独立应用、浏览器 GPU 和设备恢复。"
+      },
+      {
+        "id": "M2-BOOT",
+        "title": "浏览器启动可见性和可用时间",
+        "source": "Goal §§6、8、15 · #157 #172",
+        "feature": "FTR-ECO-002",
+        "value": "开发者能看见启动状态，出错后能重试",
+        "platforms": "Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "消除长时间无反馈，区分 WASM、主线程及 Worker 失败",
+        "acceptance": "断开服务和缺资源可重试，冷暖启动与首个真实交互有同负载对照",
+        "evidence": [
+          "首次共享构建机负载 9–28，三次可操作分别约 30、33、56 秒。浏览器基准 120 秒超时。",
+          "002b484 · 并发编译与持久化探测。Chromium 断开后点击恢复，第二个预览页没有替换当前会话。",
+          "c9eeb82 · 缺少 Worker/JS 时通过临时目录重新产出并验证 wasm-bindgen、16 个 ABI 和 SDK 导入，输出与 390beef4 完全一致。"
+        ],
+        "limits": "未建立空载性能结论。",
+        "next": "从独立工具包复测空目录重建，区分初始启动与已有缓存。"
       },
       {
         "id": "M1-PAINT",
@@ -17045,10 +17221,50 @@
         "acceptance": "嵌套裁切、逆变换命中、内容及背景模糊均有几何断言和真实帧对照，能力缺口显式报告。",
         "evidence": [
           "46de606 修复 CPU 绘制与命中不一致，9b890bb 保留独立轨道。软件 Vulkan 4 根 plain、effects、overlay 各测 64 像素和 22 点击。Debug 并发负载下未验性能目标。",
-          "70782d5 · 同根端点 opt-in 后通过实时代理绘制、拒绝、透传及回收离屏回归，等待真实窗口测量。"
+          "70782d5 · 同根端点 opt-in 后通过实时代理绘制、拒绝、透传及回收离屏回归，等待真实窗口测量。",
+          "70782d5、ca5a793 · 22:23 真实 X11 确认共享元素从 110 向 220 插值，代理 0→1→0，区域 2111 像素变化。",
+          "docs/evidence/rune-linux-2026-12-19/effects/ · 92867ac7 Linux CPU 和软件 Vulkan 均实点旧位置不命中、旋转后命中，近端对比分别为 78.67 和 84.34；Chromium CPU 另验。"
         ],
         "limits": "旧合成器证据仅供对照。",
-        "next": "验证共享元素 LiveProxy 的中断、离场、代理和实时点击，联查 CPU 与 GPU。"
+        "next": "测试嵌套裁切、跨后端设备丢失及任意角度，保留物理 GPU 缺口。"
+      },
+      {
+        "id": "M1-CANVAS",
+        "title": "补齐图表和矢量画布",
+        "source": "Goal §§5–10 · #167 #172 · UI Kit 实窗漏绘",
+        "feature": "FTR-SCN-002",
+        "value": "显示图表、路径、文字与品牌标识",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "L4 使用公开 Rune 接口保留绘制顺序、默认尺寸、路径动画、裁剪和命中",
+        "acceptance": "真窗和浏览器的 Chart 高度非零，能看见数据系列、曲线和文字，点击命中不偏移",
+        "evidence": [
+          "c3a398c · 旧实窗 Chart 高度为 0。接入 CustomPaint 后 49 项 L4 直连测试含 4 项像素、顺序、命中、运动检查通过。",
+          "4aa0b8a3 · docs/evidence/rune-linux-2026-12-19/custom-paint/ 与 9d1e5832 Chromium 同一图表五根柱实绘通过。初版日历的动态数据联动已实测，键盘重挂待复验。"
+        ],
+        "limits": "全局任意内容裁剪仍未验证。",
+        "next": "用同一公开项目联测翻月、数据变更、曲线和命中。"
+      },
+      {
+        "id": "M1-CPU-BLUR",
+        "title": "软件渲染内容模糊和显式能力反馈",
+        "source": "Goal §§5–8 · #61 #172 · UI Kit 真实套件失败",
+        "feature": "FTR-SCN-006",
+        "value": "在无硬件加速环境中保证输入、可读性和能力报告可信",
+        "platforms": "Linux, Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "只用 Rune 公开合成接口处理隔离图层，统计以实际路径为准",
+        "acceptance": "同一区域像素与对照组不同，兄弟背景不受影响，动态切换不重复模糊。无法支持时明确降级，不计为效果通过",
+        "evidence": [
+          "9ae25ded、81c78a82 Chromium CPU · content=0、omitted=1、backdrop=1、group=3。上游 CPU 未实现一般图层模糊。",
+          "2685fd8、11427a6 · CPU 隔离层含半径与像素预算。Chromium 390beef4 和 X11 92867ac7 实测内容模糊近 78.67、远 224，背板近 94.33、远 223。修复继承计数 5→3，重跑 Chromium。L4 直连 57 项通过。"
+        ],
+        "limits": "仅支持可附加隔离层的非滚动容器等节点。离屏、编辑器或超预算会明确报告未完成。软件 Vulkan 不代表物理 GPU。",
+        "next": "补重复显示、嵌套透明、GPU 切换、超预算、异常尺寸和多设备窗口测试。"
       },
       {
         "id": "M1-RECOVERY",
@@ -17063,10 +17279,11 @@
         "requirement": "撤权、断进程、并发操作均遵循三空间和生命周期约束。",
         "acceptance": "重启和异常恢复不越权、不丢数据，移动端升级实测独立记录。",
         "evidence": [
-          "f7988db · 签名应用升级、回退、保留数据重装均未恢复已撤授权。RPC 代点被拒，XTEST 逐项确认后保存。"
+          "f7988db · 签名应用升级、回退、保留数据重装均未恢复已撤授权。RPC 代点被拒，XTEST 逐项确认后保存。",
+          "fabf6ef · 5 个 Linux 窗口核对真实手势、RPC 拒绝、二次确认、升级与撤权。"
         ],
         "limits": "移动设备缺失。",
-        "next": "与发行包同验授权恢复与拒绝路径，复核移动端接线。"
+        "next": "复查正式安装包和移动端升级。"
       },
       {
         "id": "M2-SM",
@@ -17101,10 +17318,11 @@
         "acceptance": "离开仓库安装启动，鼠标完成保存、退出重启、升级卸载并保留用户文件",
         "evidence": [
           "ee86433 · 发行入口与校验路径已写入，同一 GPUI Host 编入 8 个基础应用与 Deck，待独立构建及安装验收。",
-          "2c626e8 · 10 项安装器测试通过。Debug ELF c7ee29db16d2 独立安装至带空格、中文和 % 的 HOME。经 GIO 启动，X11 实际保存 193 字节文章，重启及卸载后文件 SHA-256 仍为 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。"
+          "2c626e8 · 10 项安装器测试通过。Debug ELF c7ee29db16d2 独立安装至带空格、中文和 % 的 HOME。经 GIO 启动，X11 实际保存 193 字节文章，重启及卸载后文件 SHA-256 仍为 568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b。",
+          "225814b · 18 个 Linux 测试通过，8d25bddf 在隔离 XDG 与 dpkg 安装场景均实际启动、保存、重启、卸载后原件仍可读。"
         ],
         "limits": "Xvfb + Mesa，Debug 嵌入发行 JS。Debian 仅解包试跑，Rust Release 和系统包升级待验。 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "制作新安装包并重复验证窗口、数据、升级和卸载"
+        "next": "执行 --no-default-features 的发布构建，校验嵌入和真实安装包，并复测升级、回滚与卸载。"
       },
       {
         "id": "M1-INPUT",
@@ -17144,10 +17362,11 @@
         "evidence": [
           "f2b74ba、f435b9c · 清单/源映射校验及二次打包。原 d3570cc 交互归档缺 sidecar，Web 预览桥 404。修复包 X11 和 Chromium 实点换色，原生退出 0。",
           "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。",
-          "Node 24.24.0 下 npm run ci 含全部应用构建、协议、SDK 和 TypeScript 回归通过。"
+          "Node 24.24.0 下 npm run ci 含全部应用构建、协议、SDK 和 TypeScript 回归通过。",
+          "12-19 23:52 至 12-20 00:09 UTC · Node 24.24.0 / npm 11.21.3 的 npm run ci 和调试 bundle 全量生成通过。运行中有前端变更，需以固定提交重测。"
         ],
         "limits": "远端 CI 发布未授权 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "保留锁文件与工具链检查，完成发布包与六端入口 CI。"
+        "next": "保留主机输出分组，补发行环境、跨平台与性能验收。"
       },
       {
         "id": "M1-DISPLAY",
@@ -17158,14 +17377,15 @@
         "platforms": "Linux",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "用 GPUI 公共连接接口获取错误，避免 panic 和无窗口假成功",
         "acceptance": "无效 X11 和 Wayland 可诊断退出，单个显示失败仍能尝试另一个，验证正常窗口、缺驱动与窗口退出",
         "evidence": [
-          "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。"
+          "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。",
+          "12-20 00:02–00:11 UTC · 5e3640f9 四种无效连接退出 1，无 panic。Cage 内嵌 Wayland 中 Reader→Board→Files 保存 193 字节；断开后重启核验文件摘要及收藏。docs/evidence/rune-linux-2026-12-19/wayland/。"
         ],
-        "limits": "新图及有效 Wayland 待验 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "验收新版本和断开后的行为"
+        "limits": "Cage 嵌套 Xvfb 输出，未实测独立 Wayland 桌面。运行中断开仍提示无法打开窗口。",
+        "next": "在当前安装环境复测 X11/Wayland 单一服务失效回退、桌面断开错误提示及正常关窗。"
       },
       {
         "id": "M1-STARTUP",
@@ -17178,15 +17398,16 @@
         "dependencies": [
           "M1-RUNE"
         ],
-        "status": "验收失败",
+        "status": "部分完成",
         "requirement": "定位预算起算及中断边界，避免将宿主准备和排队误计为应用执行",
         "acceptance": "并发编译下重复冷启动和操作无超时，脚本超限仍终止且可恢复",
         "evidence": [
           "d3570cc X11+XFWM 高负载首次启动报 SpiderMonkey execution budget exceeded，复试成功。",
-          "b321990 前后 4 进程争用单核，早期 8 次全部超时，分离解析后 6/8 成功，仍有两次 JS 执行超过 3s。"
+          "b321990 前后 4 进程争用单核，早期 8 次全部超时，分离解析后 6/8 成功，仍有两次 JS 执行超过 3s。",
+          "e5b9947、4eebde2 · docs/evidence/rune-linux-2026-12-19/perf/ 16 次交错启动，保留完整性校验，调试模式 Shell 和 Home CPU 中位数 578.37→281.93 ms，缓存校验 841.09→107.80 ms。"
         ],
-        "limits": "Debug 下并行编译存在争用，仍须实际 Release 验收。",
-        "next": "检查调试器空闲开销、中断和首帧等待，重跑单 CPU 与正常负载对照。"
+        "limits": "新摘要优化未证明能消除早期 3 秒 JS 超时。高负载调试回放超过响应门槛，未完成发行业务验收。",
+        "next": "以锁定版本复测争用单核和空闲 Release，检查首帧及首次可交互尾延时。"
       },
       {
         "id": "M1-ORDERLY",
@@ -17204,10 +17425,31 @@
         "acceptance": "多次关窗退出、重启和失败试用均不残留进程、污染数据或锁死",
         "evidence": [
           "46de606 接入 orderly_exit。",
-          "开发 Host e82df489 三次启动、关闭和中文笔记重启恢复通过，见 docs/evidence/rune-linux-2026-12-19/native-project.json。"
+          "开发 Host e82df489 三次启动、关闭和中文笔记重启恢复通过，见 docs/evidence/rune-linux-2026-12-19/native-project.json。",
+          "b258bdd · ecf15a0c 在 X11 下 10 次关闭并通过跨进程恢复。",
+          "5cf5241 · 试用超时关窗及撤销后恢复，12 项 desktop 测试通过。"
         ],
         "limits": "旧 ELF 退出码为 0 不证明资源正常析构。",
-        "next": "正式发行包与进程外并发、异常处理待验。"
+        "next": "在发行包复核用户提前关闭、持久化失败与异常恢复。"
+      },
+      {
+        "id": "M5-TRIAL",
+        "title": "空白试用版本自动退出与恢复",
+        "source": "Goal §11 F · 首帧确认审查",
+        "feature": "FTR-ECO-005",
+        "value": "阻止无内容新版本覆盖可用的应用",
+        "platforms": "Linux",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "已验证",
+        "requirement": "试用窗口限时等待有内容的当前快照，超时及确认失败主动结束窗口",
+        "acceptance": "真实空白签名更新在 30 秒截止后自行退出，上一版笔记和最高版本钉扎仍在",
+        "evidence": [
+          "8d25bddf · 已构建窗口关闭和快照核对路径。",
+          "5cf5241 · docs/evidence/rune-linux-2026-12-19/registry-trial/summary.json。v5 空白应用 30.859 秒后退出为 1，v4 原笔记读回，最高版本仍为 5，兄弟应用不受影响。"
+        ],
+        "limits": "本项验证 Linux X11 的空白升级，未包括物理设备或长期压力。",
+        "next": "发行包重新执行完整分发用例。"
       },
       {
         "id": "M1-DECK",
@@ -17229,10 +17471,11 @@
           "89b1ed7 更新 Shell 目标。原包运行新增 Desktop E2E 首败为 stale or closed application target。",
           "Linux 开发包 --signed --task --motion，双栏→标准→Picker→保存流程实测成功。",
           "c7ee29db16d2 鼠标双栏切换与返回生效，Reader 选中下划线错位，根挂载运动状态需要隔离。",
-          "e82df489 · 测试工具 tools/e2e/run-linux-reading.py 验证 320×568 窄窗操作。"
+          "e82df489 · 测试工具 tools/e2e/run-linux-reading.py 验证 320×568 窄窗操作。",
+          "9252b23 · docs/evidence/rune-linux-2026-12-19/workspace/shell-apps/ 两个新 SDK 应用、各两版、4 次启动及回收、拒绝活动删除并验证旧钉扎、损坏修复和卸载。"
         ],
         "limits": "移动端另验 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "在发行模式检验高负荷下切换和双窗挂载，联查输入捕获。"
+        "next": "延长多应用持续运行并在发行版验证双应用交替安装与权限。"
       },
       {
         "id": "M1-SCHED",
@@ -17245,12 +17488,14 @@
         "dependencies": [
           "M1-RUNE"
         ],
-        "status": "待开发",
+        "status": "开发中",
         "requirement": "逐项维护 R6-C5、IR01–IR20，跨应用负载和资源回收。",
         "acceptance": "真实多窗口同步输入与事件传递，记录尾延时、CPU、内存、回收与异常。",
-        "evidence": [],
+        "evidence": [
+          "b258bdd · 两个应用同时处于真实桌面，另一应用的卸载不改变主窗口存储。未测窗口响应分布。"
+        ],
         "limits": "需在新渲染路径复跑。",
-        "next": "迁移真实并发测试并跑基线。"
+        "next": "先验证断连与重入，再比较串行和多应用尾延时。"
       },
       {
         "id": "M3-NODE",
@@ -17305,12 +17550,14 @@
           "M8-IOS",
           "M8-WEB"
         ],
-        "status": "待验证",
+        "status": "部分完成",
         "requirement": "统一六端生产、开发、测试和 CI，移除旧接口。",
         "acceptance": "六端安装、输入与恢复证据，历史逐条核对，基准有前后数据。",
-        "evidence": [],
-        "limits": "无设备不能确认覆盖，不合入主线。",
-        "next": "按端记录构建与真机结果。"
+        "evidence": [
+          "7daaeb4 · 拒绝未知目标。健康探测按运行进程与配置目标分列，不再把配置档视为设备。Linux 跨目标组合 26 项及 Clippy 通过。"
+        ],
+        "limits": "模拟目标仅验证接口与来源，不能替代目标平台实测。",
+        "next": "核验实际设备健康数据与权限，逐端重测。"
       },
       {
         "id": "M5-SERVER",
@@ -17497,10 +17744,11 @@
         "requirement": "相同构建产物、真实映射、热重载错误保留旧代次，明确能力差异",
         "acceptance": "同项目两端改 UI 和业务、错误恢复、日志观测、保存重启",
         "evidence": [
-          "独立 SDK 工程在新 Linux Host 通过编译失败保留、修改重载、保存数据恢复和 TSX 重新定位。"
+          "独立 SDK 工程在新 Linux Host 通过编译失败保留、修改重载、保存数据恢复和 TSX 重新定位。",
+          "23:22 · 外部 SDK 87dce68f 同一目录同时运行，错误 TSX 被两端拒绝，源映射共同从 rev-2531eca74939 第 33 行切换到 rev-8aeb11f89c0a 第 37 行。各自保存并恢复不同笔记。"
         ],
         "limits": "WASI 暂停栈不可用",
-        "next": "同源 Web 浏览器与 Linux 切换，核对失败和重载后的源定位"
+        "next": "复核新 SDK 包与动态组件控制、错误、两端退出。"
       },
       {
         "id": "M2-RELOAD",
@@ -17513,14 +17761,15 @@
         "dependencies": [
           "M1-RUNE"
         ],
-        "status": "验收失败",
+        "status": "部分完成",
         "requirement": "区分提交、唤醒和新代次绘制回执，排除过代等待",
         "acceptance": "正常与受压切换后每次都有对应的新帧或明确失败且可恢复",
         "evidence": [
-          "e82df489 signed-5 返回 committed gen-2: hot reload has no paint for the requested generation。"
+          "e82df489 signed-5 返回 committed gen-2: hot reload has no paint for the requested generation。",
+          "c1b1156 · 按 Rune 绘制通知核对代次和布局。独立工程双宿主修复 TSX 后热更新和 HUD 重载均通过。"
         ],
-        "limits": "隔离复跑 5 次通过，负载下仍可复现。",
-        "next": "测量提交至绘制，复核任务取消和唤醒顺序。"
+        "limits": "另有编译期间历史 1.2 秒和 5 秒失效回执，尚须重跑原负荷。",
+        "next": "在锁定构建上重跑高负荷、多代、错代和失败恢复。"
       },
       {
         "id": "M2-MAPS",
@@ -17531,14 +17780,15 @@
         "platforms": "Linux, Web Preview, 共享 Runtime",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "限制映射大小、权限与版本，映射缺口不误定位，失败保留旧版本",
         "acceptance": "CLI 有权加载项目侧文本，RPC 路径、无权限或错误代次均失败，调试仍能定位新界面",
         "evidence": [
-          "原 debug.sourcemap.load 会按远程传入路径从宿主读任意文件，旧映射可覆盖当前项目。"
+          "原 debug.sourcemap.load 会按远程传入路径从宿主读任意文件，旧映射可覆盖当前项目。",
+          "89530a9、7c9c1dc · 独立工程双向源码查询通过，后者另按 Scene 身份刷新。"
         ],
         "limits": "真实项目及跨端调试待验",
-        "next": "校验解析器、RPC 和真实宿主调用"
+        "next": "复测新挂载弹层、跨代次查询与真正的断点。"
       },
       {
         "id": "M3-SDK",
@@ -17554,10 +17804,11 @@
         "acceptance": "空目录安装打包 SDK，初始化、类型检查、构建，失败不覆盖项目",
         "evidence": [
           "4428865 · 仓库外空目录 npm 安装压缩包，创建 org.example.notes，生成 debug 和 release，实际 Linux 窗口点击，调试和重载。",
-          "SDK 658b52dadd50 在独立 X11 工程中验证输入与保存，重载后调试回到 src/main.tsx。"
+          "SDK 658b52dadd50 在独立 X11 工程中验证输入与保存，重载后调试回到 src/main.tsx。",
+          "docs/evidence/rune-linux-2026-12-19/calendar/calendar.json · 220929c，真实新工程在两端定位到相同源码，覆盖禁选、跨年、Esc、键盘与实绘图表。"
         ],
         "limits": "发布到外部 npm 未授权",
-        "next": "开发工具打包，验证外部干净目录内使用"
+        "next": "用干净开发工具包串联文字选择、链接和发布，继续验证冷缓存和错误恢复。"
       },
       {
         "id": "M3-TOOLS",
@@ -17572,10 +17823,11 @@
         "requirement": "补声明和测试公开组件索引，验证能力报告、回放和调试",
         "acceptance": "已安装 SDK 通过类型、控制、观察和错误回执测试",
         "evidence": [
-          "d3570cc · 测试客户端 12 个原型方法缺少公开声明，UI Kit 正则检查误报。"
+          "d3570cc · 测试客户端 12 个原型方法缺少公开声明，UI Kit 正则检查误报。",
+          "67d302a · CLI 18 项与 Clippy 通过。真实二进制 c65f6bfc 向关闭管道退出 0，写入 /dev/full 报错退出 1，目标不存在回报原因。doctor 已移除旧后端目录检查。"
         ],
         "limits": "暂停、源码级调试与离线回放需单独证明",
-        "next": "回归公开包与文档命令"
+        "next": "对齐 Capture、Golden 和 MCP、公开 SDK 的输出失败与来源。"
       },
       {
         "id": "M3-STORAGE",
@@ -17667,10 +17919,11 @@
         "evidence": [
           "835fd14、f4e8bad · Core 与 CLI 实现应用签名、固定发布者和试用快照，待集成 Host。",
           "17e7717、a27437f · Core 引入单应用 VM 租约。旧 Debug 发行入口 c7ee29db16d2 通过 X11 窗口确认首帧与拒绝试用期写入，升级恢复已保存内容。",
-          "e1d741a · 21 项 Core 安装回归通过，文件身份跨确认绑定，同版本重装或第二次卸载后旧记录不再匹配。"
+          "e1d741a · 21 项 Core 安装回归通过，文件身份跨确认绑定，同版本重装或第二次卸载后旧记录不再匹配。",
+          "b258bdd · 受控发布者、独立公钥、拒绝并发变更和失败版本，v3 更新保留数据。"
         ],
         "limits": "需用新 VM 租约和正式安装入口验证。",
-        "next": "同进程/跨进程复验并发、试用失败回收和损坏恢复。"
+        "next": "验证损坏修复、空白试运行与正式安装入口。"
       },
       {
         "id": "M5-REVIEW",
@@ -17681,15 +17934,16 @@
         "platforms": "Linux，共享 Core",
         "priority": "P0",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "持有被审记录的文件身份并在变更租约内重查，替换失败清空旧选项",
         "acceptance": "重装相同版本和重复卸载都使旧确认失效，新的明确请求仍可执行",
         "evidence": [
           "e1d741a · Core 记录重装与连续卸载回归通过。",
-          "96a753d · 正式入口 8 项单元测试通过，覆盖过期确认、无效文件、刷新失败和防重复点击。"
+          "96a753d · 正式入口 8 项单元测试通过，覆盖过期确认、无效文件、刷新失败和防重复点击。",
+          "d72efaa · X11 管理窗口与独立 CLI 重装、写入、卸载。三次公开状态字节相同，旧请求被拒绝，重装可读新笔记。详见 docs/evidence/rune-linux-2026-12-19.md。"
         ],
-        "limits": "宿主 UI 与并行 CLI 复验待完成。",
-        "next": "真实管理窗口与独立 CLI 竞争复测。"
+        "limits": "本项限 Linux 同文件身份与旧确认拒绝，其他平台单独验收。",
+        "next": "发行包验收重复旧确认与新请求。"
       },
       {
         "id": "M5-CATALOG",
@@ -17700,12 +17954,34 @@
         "platforms": "Linux",
         "priority": "P0",
         "dependencies": [],
-        "status": "开发中",
+        "status": "部分完成",
         "requirement": "避免频繁打开写租约，损坏、修复、并发操作可重试",
         "acceptance": "稳定时不占写锁，更换相同状态的包时能刷新，失败不展示已验证状态",
-        "evidence": [],
-        "limits": "已在启动前重新校验签名和摘要，列表过期仍影响用户。",
-        "next": "只读扫描与单项损坏隔离，避免干扰其他应用的清单。"
+        "evidence": [
+          "134e713、90cec85 · 只读扫描与共享轮询。24 项 Core 测试通过，包括写租约共存、损坏隔离和修复后重新发现。",
+          "834ff65 · 真实 X11 同名应用隔离，四次活动锁、后台刷新、版本切换、CLI 修复和卸载。"
+        ],
+        "limits": "列表显示缓存有 60 秒上限。实际启动在独占租约内重验。管理器严格清单仍受单个损坏记录影响。",
+        "next": "从桌面入口复测升级与撤权并发刷新。"
+      },
+      {
+        "id": "M5-REPAIR",
+        "title": "单个损坏安装的管理和安全修复",
+        "source": "Goal §§5、11 F · 134e713 后复查",
+        "feature": "FTR-ECO-005",
+        "value": "可管理正常应用，修复时不丢私人数据",
+        "platforms": "Linux、共享 Core",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "区分缺失记录与归档损坏，保留签名、摘要和最高版本约束",
+        "acceptance": "正常兄弟应用可管理，错误发布者和错误版本被拒绝，修复后能读原数据",
+        "evidence": [
+          "5ad7cd3、e5a4733、d22403b、834ff65 · Core、命令行和窗口入口关联。98ceba76 真实 Shell 在其他应用正常运行时修复，原有数据可读。审查另发现超长文件边界。",
+          "1ab6875、47d13ed、db36f41 · docs/evidence/rune-linux-2026-12-19/manager/summary.json 拒绝异包、坏签名、伪公钥和替换后的过期确认。33,554,497 字节受损包由原包修复，保留停用状态和笔记。"
+        ],
+        "limits": "不能把不完整清单标为成功或自动替换未知发布者。",
+        "next": "在发行环境重跑异常恢复，补服务掉线和操作中止。"
       },
       {
         "id": "M5-DIST",
@@ -17722,10 +17998,12 @@
         "requirement": "本地服务验证发布者、权限、大小、元数据和不可变版本，客户端独立复验",
         "acceptance": "新用户发现、下载、安装、更新、失败恢复与卸载成功，拒绝错误凭据",
         "evidence": [
-          "88a4a46 · 隔离回环客户端、服务端，用户在 Xvfb 操作 c7ee29db16d2。v1 输入保存，v2 失败后恢复，v3 安装、保存、回退，拒绝降级，卸载保留及删除分别验收。"
+          "88a4a46 · 隔离回环客户端、服务端，用户在 Xvfb 操作 c7ee29db16d2。v1 输入保存，v2 失败后恢复，v3 安装、保存、回退，拒绝降级，卸载保留及删除分别验收。",
+          "b258bdd · 新 Rune 路径下独立 SDK、服务与读者，18 帧原图和 10 次正常关窗。三版本发布、试运行失败、双应用及两类卸载通过。",
+          "docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json · 同工程受控回环分发，分离发布者与客户端。两次系统文件选择、四次打开、两次保存、公钥和版本摘要一致。"
         ],
         "limits": "受控测试，不使用生产密钥",
-        "next": "重跑多应用 Linux 发行安装、异常中断和下载恢复"
+        "next": "验收发行服务重启、并发/网络中断、版本发布失败和归档恢复。"
       },
       {
         "id": "M5-MANAGER",
@@ -17738,17 +18016,21 @@
         "dependencies": [
           "M5-SIGN",
           "M5-REVIEW",
-          "M5-CATALOG"
+          "M5-CATALOG",
+          "M1-CJK"
         ],
         "status": "部分完成",
         "requirement": "显示可信来源、权限与版本，安装、运行、更新、回退、停用及分级卸载",
         "acceptance": "独立用户无需编辑文件或内部数据库，失败时数据保留且原因可见",
         "evidence": [
           "a27437f · 已打开的文件句柄支持有界读取及签名复查。",
-          "1157d0c · docs/evidence/rune-linux-2026-12-19.md。独立用户窗口完成公钥核对、安装、保存、更新、回退。"
+          "1157d0c · docs/evidence/rune-linux-2026-12-19.md。独立用户窗口完成公钥核对、安装、保存、更新、回退。",
+          "d72efaa · 确认失效经临时目录内实际重装验收。e5cb882 提供独立发布和 GTK 选取驱动。",
+          "8d25bddf · 两个临时密钥，10 次 XDG 选取、4 次完整指纹、320×568 窄窗核验、升级、回退、两种卸载，63 张图像逐一复核。",
+          "52685a7、db36f41 · docs/evidence/rune-linux-2026-12-19/manager/summary.json 含 8 组独立场景及 61 张选存帧。320×568 实测保留卸载、取消清理、确认删除及重装。"
         ],
-        "limits": "早期 Debug 通过 --install 传入文件。新确认流程与系统选择器待重验。",
-        "next": "经 Shell 进入并使用系统选择器，复验旧确认、恢复、撤权和分级卸载。"
+        "limits": "首次确认页中文名出现短暂缺字，信任流程尚不能验收。",
+        "next": "补字体冷启动、无开发路径环境及发行包回归。"
       },
       {
         "id": "M6-E2E",
@@ -17773,14 +18055,28 @@
           "M1-PAINT",
           "M1-EVENTS",
           "M1-ORDERLY",
-          "M2-RELOAD"
+          "M2-RELOAD",
+          "M5-TRIAL",
+          "M5-REPAIR",
+          "M1-DEBUG",
+          "M5-CATALOG",
+          "M2-BOOT",
+          "M1-REMOUNT",
+          "M1-CANVAS",
+          "M1-CPU-BLUR",
+          "M1-CJK",
+          "M1-SCROLL"
         ],
-        "status": "待验证",
+        "status": "部分完成",
         "requirement": "按公开文档从空项目开发到受控分发和使用",
         "acceptance": "A–F 全部业务、异常、签名回退与数据恢复必须真实完成",
-        "evidence": [],
-        "limits": "需要独立验收",
-        "next": "组织未参与实现者执行并核对录像、文件和回执"
+        "evidence": [
+          "23:26 · 同一工作目录预览、源映射和首版 release 的 TSX 摘要均为 288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2。受控本地服务上传与安装 v1，v2 试写被拒，v3 原文恢复。",
+          "b8939da · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json 163 条事件、59 张原始截图，修改后同一源码 288d61ad 贯穿 X11、Chromium 和 v1 发布，v1/v3 分别给 CLI 和独立桌面用户，3 次桌面正常退出。",
+          "6acdc9b · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json。初次完整双接收环境有 163 事件、59 帧，五组离线验证通过，人工审查发现 M1-CJK。"
+        ],
+        "limits": "本地测试密钥，离线 npm 缓存，Debian 13 的调试构建。首次公钥复核时出现中文缺字，用户环境隔离与发行版需复验。",
+        "next": "在与发行包一致的环境复跑，首个中文标题和覆盖层若有异常即失败，用证据核对双端发布身份。"
       },
       {
         "id": "M7-RELEASE",
