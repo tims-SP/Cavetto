@@ -95,6 +95,8 @@ function Counter() {
 mount(Counter);
 ~~~
 
+页内导航可以使用 `<Button role="link" label="阅读计划" onClick={openPlan} />`。由应用提供 openPlan，负责切换页面。按 Enter 或点击才会调用它。Space 在当前页面或弹层内向后滚动，Shift+Space 向前滚动。此角色不会打开外部网址或授予网络权限。
+
 storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有 ok 为 true 时才读取 value。get 对缺失键返回 null，应用应校验读到的数据类型。set 接受 JSON 值，仅在应用激活后可写。键长度为 1 至 256 个 UTF-8 字节，包含键名和结构的请求上限为 64 KiB。不要用应用存储保存生产凭据。
 
 | 失败码 | 处理建议 |

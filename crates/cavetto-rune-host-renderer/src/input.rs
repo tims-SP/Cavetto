@@ -21,7 +21,9 @@ pub(crate) use overlay::{dismiss_overlay, is_modal};
 pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};
-use cavetto_scene_mutation::contract::{parse_focus_props, NodeCategory};
+use cavetto_scene_mutation::contract::{
+    parse_focus_props, parse_layout_and_visual, NodeCategory, OverflowProp,
+};
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
 use std::collections::BTreeMap;
@@ -244,6 +246,59 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
     focus_target(view, node, el)
 }
 
+/// Locate the nearest attached viewport in this input's owning surface.
+/// Rune mounts each overlay panel as a scroll viewport inside a portal.
+/// Its logical parents behind the portal must never receive this gesture.
+pub(crate) fn scroll_viewport(scene: &Scene, target: u64) -> Option<u64> {
+    if !scene.input_path(target, target) {
+        return None;
+    }
+    let mut node = scene.node(target)?;
+    while scene.same_surface(target, node.id) {
+        if matches!(
+            category(node),
+            NodeCategory::Scroll
+                | NodeCategory::VirtualList
+                | NodeCategory::Textarea
+                | NodeCategory::OverlayScope
+        ) || parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new())
+            .0
+            .overflow
+            == Some(OverflowProp::Scroll)
+        {
+            return Some(node.id);
+        }
+        node = scene.node(node.parent?)?;
+    }
+    None
+}
+
+// An on_press element in Rune normally activates on Space even without
+// press_on_space_release. For links, handle Space before that default.
+fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
+    let generation = view.generation;
+    let snapshot = view.scene.clone();
+    el.on_key_preview(move |view: &mut RuneView, event, tx| {
+        if view.inputs.focused != Some(id) || !matches!(&event.key, rune::Key::Text(s) if s == " ")
+        {
+            return false;
+        }
+        let m = event.mods;
+        if !m.alt
+            && !m.ctrl
+            && !m.cmd
+            && !m.logo
+            && view.generation == generation
+            && view.scene.same_snapshot(&snapshot)
+        {
+            if let Some(viewport) = scroll_viewport(&view.scene, id) {
+                tx.scroll_page(node_key(generation, viewport), if m.shift { -1 } else { 1 });
+            }
+        }
+        true
+    })
+}
+
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     let mut el = grid::navigation(view, node, accessible(node, el));
     if flag(node, "disabled") {
@@ -282,10 +337,13 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
         category(node),
         NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch
     ) {
-        el = el
-            .press_on_return()
-            .press_on_space_release()
-            .pressing_tracks_bounds();
+        el = el.press_on_return().pressing_tracks_bounds();
+        if category(node) == NodeCategory::Button
+            && node.attrs.get("role").is_some_and(|role| role == "link")
+        {
+            return navigation_link(view, id, el);
+        }
+        el = el.press_on_space_release();
     }
     el
 }

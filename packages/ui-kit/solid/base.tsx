@@ -8,7 +8,7 @@ import type { ControlProps } from "./control";
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
   testId?: string; label?: unknown; variant?: ButtonVariant; size?: ButtonSize;
-  role?: "button" | "menuitem" | "option" | "radio" | "tab";
+  role?: "button" | "link" | "menuitem" | "option" | "radio" | "tab";
   selected?: boolean | undefined;
   checked?: boolean | undefined;
   expanded?: boolean | undefined;

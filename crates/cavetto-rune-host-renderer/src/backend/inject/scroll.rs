@@ -2,9 +2,7 @@
 //! alone cannot prove that any pixels moved. Keep injected ownership until
 //! both the new offset and any real scroll listener have been observed.
 use super::{finish, node_key, Pending, RuneView, UiInputPermit};
-use cavetto_scene_mutation::contract::{
-    extract_public_id, parse_layout_and_visual, NodeCategory, OverflowProp,
-};
+use cavetto_scene_mutation::contract::extract_public_id;
 use rune::Tx;
 use serde_json::Value;
 
@@ -15,34 +13,14 @@ pub(super) struct Confirmation {
 }
 
 fn viewport(pending: &Pending) -> Option<u64> {
-    let mut id = pending.id?;
-    loop {
-        let node = pending.scene.node(id)?;
-        if node
-            .attrs
-            .get("disabled")
-            .is_some_and(|v| v == true || v == "true")
-        {
+    let id = crate::input::scroll_viewport(&pending.scene, pending.id?)?;
+    if let Some(requested) = pending.job.req.target_id.as_deref() {
+        let viewport = pending.scene.node(id)?;
+        if extract_public_id(&viewport.attrs).as_deref() != Some(requested) {
             return None;
         }
-        let kind = NodeCategory::from_node(&node.kind, &node.name);
-        let scrollable = matches!(
-            kind,
-            NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
-        ) || parse_layout_and_visual(id, None, &node.attrs, &mut Vec::new())
-            .0
-            .overflow
-            == Some(OverflowProp::Scroll);
-        if scrollable {
-            if let Some(requested) = pending.job.req.target_id.as_deref() {
-                if extract_public_id(&node.attrs).as_deref() != Some(requested) {
-                    return None;
-                }
-            }
-            return Some(id);
-        }
-        id = node.parent?;
     }
+    Some(id)
 }
 
 fn delta(pending: &Pending) -> Option<[f32; 2]> {

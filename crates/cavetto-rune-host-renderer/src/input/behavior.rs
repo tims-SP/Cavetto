@@ -1059,3 +1059,54 @@ fn a_dynamic_label_shapes_one_run_and_keeps_its_own_name_and_layout() {
     assert!(explicit[3] > first[3]);
     assert_eq!(rt.state.scene.text_content(4), value);
 }
+
+#[test]
+fn link_activates_on_return_and_pages_only_its_own_scroll_surface_on_space() {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["attr", 3, "role", "link"]),
+                json!(["create", 4, "element", "scroll", ""]),
+                json!(["attr", 4, "width", 140]),
+                json!(["attr", 4, "height", 100]),
+                json!(["insert", 1, 4, null]),
+                json!(["insert", 4, 3, null]),
+                json!(["create", 5, "element", "panel", ""]),
+                json!(["attr", 5, "width", 120]),
+                json!(["attr", 5, "height", 500]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(3));
+    let target = node_key(1, 4);
+    let page = |rt: &mut Runtime<RuneView>, shift| {
+        let space = || KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods {
+                shift,
+                ..Mods::default()
+            },
+        };
+        rt.key(space());
+        rt.frame(1. / 60.);
+        rt.key_up(space());
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty(), "Space must not follow the link");
+        rt.scroll_offset_f64(&target).unwrap().1
+    };
+    assert!(page(&mut rt, false) > 50.);
+    assert_eq!(page(&mut rt, true), 0.);
+    key(&mut rt, Key::Enter);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 3);
+}

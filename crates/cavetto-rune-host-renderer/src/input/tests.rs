@@ -153,3 +153,47 @@ fn placeholder_tracks_inherited_ink_and_explicit_surfaces() {
         assert!(a.max(b) / a.min(b) >= 4.5, "{}", surface.hex());
     }
 }
+
+#[test]
+fn scroll_gestures_never_escape_a_modal_or_mounted_application() {
+    let mut shell = Scene::default();
+    shell
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "scroll", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "column", ""]),
+            json!(["attr", 3, "id", "slot"]),
+            json!(["insert", 2, 3, null]),
+        ])
+        .unwrap();
+    assert_eq!(scroll_viewport(&shell, 3), Some(2));
+    let mut app = Scene::default();
+    app.apply_batch(&[
+        json!(["create", 1, "fragment", "", ""]),
+        json!(["create", 2, "element", "button", ""]),
+        json!(["attr", 2, "role", "link"]),
+        json!(["insert", 1, 2, null]),
+    ])
+    .unwrap();
+    let mount = |app: &Scene| shell.mount_surfaces(&[("slot", app, 2)], 3).unwrap();
+    let prefix = 2_u64 << 32;
+    assert_eq!(scroll_viewport(&mount(&app), prefix | 2), None);
+    app.apply_batch(&[
+        json!(["create", 3, "element", "overlay_scope", ""]),
+        json!(["attr", 3, "overlayScope", "modal"]),
+        json!(["insert", 1, 3, null]),
+        json!(["insert", 3, 2, null]),
+        json!(["create", 4, "element", "column", ""]),
+        json!(["attr", 4, "overflow", "scroll"]),
+        json!(["insert", 1, 4, null]),
+        json!(["insert", 4, 3, null]),
+    ])
+    .unwrap();
+    assert_eq!(scroll_viewport(&mount(&app), prefix | 2), Some(prefix | 3));
+    app.apply_batch(&[json!(["attr", 3, "open", false])])
+        .unwrap();
+    assert_eq!(scroll_viewport(&mount(&app), prefix | 2), None);
+    app.apply_batch(&[json!(["remove", 3, 2])]).unwrap();
+    assert_eq!(scroll_viewport(&mount(&app), prefix | 2), None);
+}
