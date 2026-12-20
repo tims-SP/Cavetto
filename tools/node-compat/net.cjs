@@ -171,7 +171,8 @@ class Server extends EventEmitter{
  _socket(){return new Socket(this.options)}
  _accept(id,info){
   if(!this.listening || this._connections.size>=this.maxConnections ||
-     this.options.blockList?.check(info.remoteAddress,info.remoteFamily)){
+     (this.options.blockList && (!info.remoteAddress || !info.remoteFamily ||
+      this.options.blockList.check(info.remoteAddress,info.remoteFamily)))){
    b.rpc('command',id,'close');
    this.emit('drop',info);
    return;

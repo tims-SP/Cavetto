@@ -20,6 +20,47 @@ const script = String.raw`{
   const {transferableAbortSignal:mark,transferableAbortController:create} = process.getBuiltinModule("util");
   const code = fn=>{try { fn(); return null; } catch (e) { return [e.name,e.code]; }};
   (async()=>{
+    const {AsyncLocalStorage} = process.getBuiltinModule("async_hooks");
+    const {EventEmitterAsyncResource} = process.getBuiltinModule("events");
+    const {SocketAddress,BlockList} = process.getBuiltinModule("net");
+
+    const descriptors = [[AsyncLocalStorage,"name"],[EventEmitterAsyncResource,"asyncResource"],
+      [SocketAddress,"port"],[BlockList,"size"]].map(([type,key])=>{
+      const desc = Object.getOwnPropertyDescriptor(type.prototype,key);
+      return [key,typeof desc.get,desc.enumerable,desc.configurable,desc.writable];
+    });
+    const context = new AsyncLocalStorage({name:123,defaultValue:"default"});
+    const stores = [context.name,context.getStore()];
+    const resource = context.run("outer",()=>new EventEmitterAsyncResource("test"));
+    resource.on("read",()=>stores.push(context.getStore()));
+    await context.run("nested",async()=>{
+      await Promise.resolve();
+      stores.push(context.getStore());
+      resource.emit("read");
+      stores.push(context.getStore());
+    });
+    resource.emitDestroy();
+    stores.push(context.getStore());
+    const addresses = ["127.1:80","256","0xffffffff","[1:0::]","[1::8]:123","host.invalid","::1"].map(s=>SocketAddress.parse(s));
+    const sock = new SocketAddress({family:"ipv6",address:"2001:db8::a",flowlabel:88,port:66});
+    const cloned = structuredClone(sock);
+    const list = new BlockList();
+    list.addCIDRs(["10.0.0.1/8","fe80::/10","::ffff:192.168.1.0/120"]);
+    list.addRange("::1","::5","ipv6");
+    list.addAddresses(["127.0.0.1",sock,"127.0.0.1"]);
+    const shared = structuredClone(list);
+    shared.removeAddress(sock);
+    const rules = list.toJSON().sort();
+    const restored = new BlockList();
+    restored.fromJSON(JSON.stringify(list));
+    const matches = ["::1","::6","127.0.0.1","192.168.1.5","10.0.0.0","::ffff:10.0.0.1","fe80::4","2001:db8::a"].map(
+      address=>restored.check(address,address.includes(":")?"ipv6":"ipv4"));
+    const invalid = [code(()=>list.addAddresses(["8.8.8.8","bad"])),code(()=>list.addCIDRs(["::/96","bad"])),
+      code(()=>list.addCIDR("10.0.0.0/08")),code(()=>list.addSubnet("127.0.0.1",33))];
+    const beforeClear = list.size;
+    shared.clear();
+    const checks = {descriptors,stores,addresses,cloned,branded:SocketAddress.isSocketAddress(cloned),
+      rules,roundtrip:restored.rules.sort(),matches,invalid,beforeClear,cleared:list.size};
     const controller = new AbortController();
     const signal = mark(controller.signal);
     const errors = [code(()=>mark(12)),code(()=>structuredClone(signal)),
@@ -57,10 +98,15 @@ const script = String.raw`{
     });
     process.nextTick(()=>{ throw new Error("tick"); });
     setImmediate(()=>{ throw new Error("immediate"); });
-    setImmediate(()=>setImmediate(()=>report({status:"PASS",errors,order,events,
+    setImmediate(()=>setImmediate(()=>{
+      const {Domain} = process.getBuiltinModule("domain");
+      const members = Object.getOwnPropertyDescriptor(Domain.prototype,"members");
+      const domain = [members.writable,members.enumerable,members.configurable,new Domain().members.length];
+      report({status:"PASS",checks,domain,errors,order,events,
       state:process.hasUncaughtExceptionCaptureCallback(),identities:[signal===controller.signal,
       copy.self===copy,copy.signal===copy.alias,copy.links.get(copy.signal).has(copy.signal),other instanceof AbortSignal],
-      reasons:[a,b,a===b,a===signal.reason,immediate.aborted,immediate.reason===signal.reason,reason.name,reason.code]})));
+      reasons:[a,b,a===b,a===signal.reason,immediate.aborted,immediate.reason===signal.reason,reason.name,reason.code]});
+    }));
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string,events:unknown[]};

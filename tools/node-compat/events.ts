@@ -105,7 +105,18 @@ export function setMaxListeners(count: number, ...emitters: EventEmitter[]) {
 import {AsyncResource} from "./async-hooks.cjs";
 
 export class EventEmitterAsyncResource extends EventEmitter {
-  readonly asyncResource: InstanceType<typeof AsyncResource>;
+  readonly #asyncResource: InstanceType<typeof AsyncResource>;
+  static #resourceOf(value:EventEmitterAsyncResource) {
+    if (!value || typeof value !== "object" || !(#asyncResource in value)) {
+      const error = new TypeError("Cannot read private member #asyncResource from an object whose class did not declare it");
+      // Preserve the actual SpiderMonkey frame names and script locations.
+      if (error.stack) error.stack = error.stack.replace(/^([^@\n]*)@(.+?:\d+:\d+)$/gm,
+        (_frame:string,name:string,location:string)=>"    at "+(name ? name+" ("+location+")" : location));
+      throw error;
+    }
+    return value.#asyncResource;
+  }
+  get asyncResource() { return EventEmitterAsyncResource.#resourceOf(this); }
   constructor(options: string | {name?:string; captureRejections?:boolean; triggerAsyncId?:number; requireManualDestroy?:boolean} = {}) {
     const settings = typeof options === "string" ? {name:options} : options;
     super(settings);
@@ -113,13 +124,13 @@ export class EventEmitterAsyncResource extends EventEmitter {
     if (typeof name !== "string") {
       throw Object.assign(new TypeError("options.name must be a string"), {code:"ERR_INVALID_ARG_TYPE"});
     }
-    this.asyncResource = new AsyncResource(name,settings);
+    this.#asyncResource = new AsyncResource(name,settings);
     Object.defineProperty(this.asyncResource,"eventEmitter",{value:this});
   }
   override emit(name: string | symbol, ...args: unknown[]): boolean {
-    return this.asyncResource.runInAsyncScope(super.emit,this,name,...args);
+    return EventEmitterAsyncResource.#resourceOf(this).runInAsyncScope(super.emit,this,name,...args);
   }
-  emitDestroy() { this.asyncResource.emitDestroy(); }
-  get asyncId() { return this.asyncResource.asyncId(); }
-  get triggerAsyncId() { return this.asyncResource.triggerAsyncId(); }
+  emitDestroy() { EventEmitterAsyncResource.#resourceOf(this).emitDestroy(); }
+  get asyncId() { return EventEmitterAsyncResource.#resourceOf(this).asyncId(); }
+  get triggerAsyncId() { return EventEmitterAsyncResource.#resourceOf(this).triggerAsyncId(); }
 }

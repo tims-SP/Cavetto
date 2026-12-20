@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Keep the file read capability private, including when Blobs are sliced.
 import {DomError} from "./dom-exception";
+import {BlockList,cloneBlockList,SocketAddress} from "./net-address.ts";
 import {checkGraph,checkTransfer} from "./clone-policy";
 import {isTransferSignal,cloneWithSignals} from "./signal-transfer.ts";
 export type Segment = {
@@ -37,6 +38,8 @@ export function installBlobClone(cloneHistogram: typeof import("./histogram.ts")
       for (const buffer of buffers) transfer?.call(buffer);
       return result;
     };
+    if (BlockList.isBlockList(value)) return finish(cloneBlockList(value) as T);
+    if (SocketAddress.isSocketAddress(value)) return finish(new SocketAddress(value.toJSON()) as T);
     const histogram=cloneHistogram(value);
     if (histogram) {
       return finish(histogram as T);

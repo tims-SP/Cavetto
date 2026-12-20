@@ -9,7 +9,13 @@ function scope(s,fn,receiver,args){const old=swap(s);try{return Reflect.apply(fn
 function bind(fn,receiver){if(typeof fn!=='function')throw Object.assign(TypeError('callback must be a function'),{code:'ERR_INVALID_ARG_TYPE'});const s=snapshot();return function(...args){return scope(s,fn,receiver===undefined?this:receiver,args)}}
 class AsyncLocalStorage{
  #default;
- constructor(options){this.#default=options?.defaultValue;Object.defineProperty(this,'name',{value:options?.name??''})}
+ #name;
+ constructor(options) {
+   this.#default=options?.defaultValue;
+   const name=options?.name;
+   this.#name=name===undefined?'':String(name);
+ }
+ get name(){return this.#name}
  getStore(){const m=snapshot();return m.has(this)?m.get(this):this.#default}
  enterWith(store){const m=new Map(snapshot());m.set(this,store);swap(m)}
  #restore(had,old){const m=new Map(snapshot());if(had)m.set(this,old);else m.delete(this);swap(m)}
@@ -35,7 +41,7 @@ function createHook(callbacks) {
   for (const key of ["init", "before", "after", "destroy", "promiseResolve"]) {
     if (callbacks[key] === undefined) continue;
     if (typeof callbacks[key] !== "function") {
-      throw Object.assign(new TypeError(key + " must be a function"), {code: "ERR_ASYNC_CALLBACK"});
+      throw Object.assign(new TypeError("hook." + key + " must be a function"), {code: "ERR_ASYNC_CALLBACK"});
     }
     registered[key] = callbacks[key];
   }

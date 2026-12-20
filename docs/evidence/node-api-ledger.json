@@ -367,12 +367,15 @@
         "tools/node-compat/README.md",
         "docs/evidence/node-r6-ci-final.json",
         "tools/node-compat/r6-context.cjs",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "AsyncLocalStorage/AsyncResource 原生上下文传播",
         "OpenTelemetry context manager 与 Express 异步上下文",
-        "createHook 的 init、before、after、destroy 及 executionAsyncId、triggerAsyncId、executionAsyncResource"
+        "createHook 的 init、before、after、destroy 及 executionAsyncId、triggerAsyncId、executionAsyncResource",
+        "名称读取与默认值、作用域恢复、资源绑定、构造参数检查、钩子重复启用与停用"
       ],
       "note": ""
     },
@@ -633,14 +636,17 @@
       ],
       "source_refs": [
         "tools/node-compat/dgram.ts",
-        "crates/cavetto-spidermonkey/src/node_io/datagram.rs"
+        "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
+        "tools/node-compat/net-address.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "crates/cavetto-spidermonkey/tests/node_server.rs"
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放"
+        "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
+        "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文"
       ],
       "note": ""
     },
@@ -757,7 +763,8 @@
       ],
       "tested_surfaces": [
         "成员和嵌套栈管理、bind/intercept、EventEmitter 隐式归属与错误转发",
-        "异常捕获回调和 domain 的加载互斥，反向加载时的堆栈格式另行诊断"
+        "异常捕获回调和 domain 的加载互斥，反向加载时的堆栈格式另行诊断",
+        "members 的原型描述符和新实例的初始成员列表"
       ],
       "note": ""
     },
@@ -782,12 +789,14 @@
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "once 的 abort 清理及 on 的迭代与释放",
         "带 captureRejections 的构造与 domain 错误转发",
-        "异步事件监听器拒绝转为 error 事件"
+        "异步事件监听器拒绝转为 error 事件",
+        "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查"
       ],
       "note": ""
     },
@@ -1137,7 +1146,8 @@
       ],
       "restrictions": [
         "TCP 只允许已授权的端点。每代可监听一个数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
-        "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径，客户端只连接本代监听的套接字"
+        "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径，客户端只连接本代监听的套接字",
+        "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -1146,14 +1156,16 @@
         "tools/node-compat/net-address.ts",
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
-        "tools/node-compat/bridge.cjs"
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/blob-storage.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
         "tools/node-compat/run-linux-ci.sh",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TCP/TLS 客户端连接",
@@ -1161,7 +1173,8 @@
         "1000 连接压力回归",
         "IP 解析、BlockList、SocketAddress、回环监听及 DNS 与 TCP 分开授权",
         "地址族和连接尝试超时选择参数校验",
-        "跟踪 TCP 监听和双向连接，未暂停的套接字接收对端关闭事件"
+        "跟踪 TCP 监听和双向连接，未暂停的套接字接收对端关闭事件",
+        "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截"
       ],
       "note": ""
     },

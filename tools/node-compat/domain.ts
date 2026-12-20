@@ -68,6 +68,8 @@ export class Domain extends EventEmitter {
   }
 }
 
+Object.defineProperty(Domain.prototype,"members",{value:undefined,enumerable:true,writable:true,configurable:true});
+
 export function installDomains() {
   const events = EventEmitter as typeof EventEmitter & {init(this: EventEmitter, options?: unknown): void; usingDomains: boolean};
   const init = events.init;

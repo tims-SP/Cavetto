@@ -68,7 +68,12 @@ function pump(){
  else if(kind==='ws_close')s.hostCloseFrame(...value);
  else if(kind==='connect')s.hostConnected(value);
  else if(kind==='write')s.hostWritten(value);
- else if(kind==='end')s.push(null);
+ else if(kind==='end'){
+  s.push(null);
+  // Deliver EOF even if a rejected peer sent no data and nobody called
+  // resume(). Never consume buffered application data on its behalf.
+  if(!s.readableLength)s.read(0);
+ }
  else if(kind==='close'){sockets.delete(id);s.hostClosed(value)}
  };
  if(s._scope)context.scope(s._scope,handle,undefined,[]);else handle();

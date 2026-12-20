@@ -1,12 +1,13 @@
 // Spec: docs/specs/node-compat.md. The host binds to one authorized peer.
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
-import {SocketAddress} from "./net-address.ts";
+import {received} from "./argument-errors.ts";
+import {BlockList,SocketAddress} from "./net-address.ts";
 import {rpc, sockets, write, nextId} from "./bridge.cjs";
 import {snapshot, bind} from "./async-context.cjs";
 
 type Family = "udp4" | "udp6";
-type Options = {type: Family, signal?: AbortSignal};
+type Options = {type: Family, signal?: AbortSignal, sendBlockList?: BlockList, receiveBlockList?: BlockList};
 type Endpoint = {address: string, port: number, family: "IPv4" | "IPv6"};
 type Callback = (error: Error | null, bytes?: number) => void;
 type Message = ArrayBufferView | string;
@@ -28,6 +29,8 @@ export class Socket extends EventEmitter {
   #id: number | undefined;
   #local: Endpoint | undefined;
   #peer: Endpoint | undefined;
+  readonly #sendBlockList:BlockList | undefined;
+  readonly #receiveBlockList:BlockList | undefined;
   #localOnly = false;
   #connected = false;
   #closed = false;
@@ -38,6 +41,13 @@ export class Socket extends EventEmitter {
     const settings = typeof options === "string" ? {type: options} : options;
     this.type = settings.type;
     if (this.type !== "udp4" && this.type !== "udp6") throw fail("ERR_SOCKET_BAD_TYPE", "expected udp4 or udp6");
+    for (const key of ["sendBlockList","receiveBlockList"] as const) {
+      const list = settings[key];
+      if (list != null && !BlockList.isBlockList(list))
+        throw Object.assign(new TypeError('The "options.'+key+'" property must be an net.BlockList. Received '+received(list)),{code:"ERR_INVALID_ARG_TYPE"});
+    }
+    this.#sendBlockList = settings.sendBlockList;
+    this.#receiveBlockList = settings.receiveBlockList;
     if (listener) this.on("message", listener);
     const signal = settings.signal;
     if (signal) {
@@ -84,9 +94,17 @@ export class Socket extends EventEmitter {
     }
   }
 
-  connect(port: number, address: string | (() => void) = this.#loopback(), callback?: () => void) {
+  #blocked(address:string, callback?:Callback) {
+    if (!this.#sendBlockList?.check(address,this.type === "udp4" ? "ipv4" : "ipv6")) return false;
+    const error = fail("ERR_IP_BLOCKED","IP address is blocked: "+address);
+    process.nextTick(()=>callback ? callback(error) : this.emit("error",error));
+    return true;
+  }
+  connect(port: number, address: string | Callback = this.#loopback(), callback?: Callback) {
     if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     if (typeof address === "function") { callback = address; address = this.#loopback(); }
+    this.#active();
+    if (this.#blocked(address,callback)) return;
     this.#checkPeer(port, address);
     if (this.#localOnly) this.#peer = {...this.#local!, port};
     this.#connected = true;
@@ -131,7 +149,9 @@ export class Socket extends EventEmitter {
     }
     if (data.length > maxPayload) throw fail("EMSGSIZE", "datagram too large");
     if (this.#connected && args.length) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
-    if (!this.#connected) this.#checkPeer(Number(args[0]), String(args[1] ?? this.#loopback()));
+    const address = this.#connected ? this.#peer!.address : String(args[1] ?? this.#loopback());
+    if (this.#blocked(address,callback)) return;
+    if (!this.#connected) this.#checkPeer(Number(args[0]),address);
     const token = nextId();
     const port = this.#connected ? this.#peer!.port : Number(args[0]);
     const accepted = this.#localOnly ? write(this.#id, token, data, port) : write(this.#id, token, data);
@@ -146,7 +166,8 @@ export class Socket extends EventEmitter {
   }
   hostData(data: Uint8Array, port = this.#peer!.port) {
     if (this.#closed) return;
-    if (!this.#connected || port === this.#peer!.port) {
+    if ((!this.#connected || port === this.#peer!.port) &&
+        !this.#receiveBlockList?.check(this.#peer!.address,this.#peer!.family)) {
       this.emit("message", Buffer.from(data.buffer, data.byteOffset, data.byteLength), {...this.#peer, port, size: data.length});
     }
     if (!this.#closed) rpc("command", this.#id, "resume");

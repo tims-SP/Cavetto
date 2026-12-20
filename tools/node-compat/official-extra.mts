@@ -15,6 +15,9 @@ const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf
 const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const cases = selection.length ? selection : [
+  "net-blocklist", "net-server-blocklist", "dgram-blocklist",
+  "blocklist", "blocklist-clone", "eventemitter-asyncresource", "asyncresource-bind",
+  "async-hooks-asyncresource-constructor", "async-hooks-constructor", "async-hooks-enable-disable",
   "abortsignal-cloneable", "process-exception-capture-errors", "domain-load-after-set-uncaught-exception-capture",
   "buffer-ascii", "buffer-badhex", "buffer-bigint64", "buffer-write", "buffer-tostring",
   "buffer-tostring-range", "buffer-isencoding", "buffer-isascii", "buffer-isutf8",
@@ -177,7 +180,8 @@ try {
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):undefined,
-        BENCH_OFFICIAL_LISTEN:(test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_UDP_LOCAL:test === "dgram-blocklist" ? "1" : "0",
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};
