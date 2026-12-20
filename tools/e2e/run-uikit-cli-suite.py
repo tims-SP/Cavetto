@@ -124,10 +124,13 @@ def wait_bounds(
     run_cli(cli_bin, ready_file, "wait", "--id", node_id, "--timeout-ms", str(int(timeout * 1000)))
     deadline = time.time() + timeout
     while time.time() < deadline:
-        m = query_node(cli_bin, ready_file, node_id)
-        b = m.get("bounds")
-        if b and b.get("width", 0) > 0 and b.get("height", 0) > 0:
-            return m
+        data = run_cli(cli_bin, ready_file, "query", "--id", node_id)["data"]
+        if (data["boundsConsistent"] and data["sceneRevision"] == data["renderedSceneRevision"]
+                and data["totalMatches"] == len(data["matches"]) == 1):
+            node = data["matches"][0]
+            bounds = node.get("bounds")
+            if bounds and bounds["width"] > 0 and bounds["height"] > 0:
+                return {**node, "observedRevision": data["sceneRevision"]}
         time.sleep(0.08)
     raise AssertionError(f"Timed out waiting for positive BoundsRect on '{node_id}'")
 
@@ -136,6 +139,8 @@ def wait_absent(
     cli_bin: str,
     ready_file: Path,
     node_id: str,
+    *,
+    after: int,
     timeout: float = 6.0,
 ) -> None:
     deadline = time.time() + timeout
@@ -143,7 +148,7 @@ def wait_absent(
         q = run_cli(cli_bin, ready_file, "query", "--id", node_id)
         data = q["data"]
         if (data["boundsConsistent"] and data["sceneRevision"] == data["renderedSceneRevision"]
-                and data["totalMatches"] == 0 and not data["matches"]):
+                and data["sceneRevision"] > after and data["totalMatches"] == 0 and not data["matches"]):
             return
         time.sleep(0.08)
     raise AssertionError(f"Expected node id='{node_id}' to unmount within {timeout}s")
@@ -489,10 +494,10 @@ def run_suite(args: argparse.Namespace) -> dict:
             act("showcase-calendar-day-8", in_body=True)
             selected_dates = [selection(8)]
             act("showcase-datepicker", in_body=True)
-            wait_bounds(cli_bin, ready_file, "showcase-datepicker-dialog")
+            opened = wait_bounds(cli_bin, ready_file, "showcase-datepicker-dialog")
             act("showcase-datepicker-calendar-next")
             act("showcase-datepicker-calendar-day-9")
-            wait_absent(cli_bin, ready_file, "showcase-datepicker-dialog")
+            wait_absent(cli_bin, ready_file, "showcase-datepicker-dialog", after=opened["observedRevision"])
             selected_dates.append(selection(9))
             chart = body.reveal("showcase-chart", 160)
             chart_frame = screenshots_dir / "02-collections-data.png"
@@ -505,21 +510,22 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             # Dialog + real OS Escape dismissal + button close re-check
             act("showcase-open-dialog-btn")
-            wait_bounds(cli_bin, ready_file, "showcase-dialog")
+            opened = wait_bounds(cli_bin, ready_file, "showcase-dialog")
             os_key("Escape", (chrome_proc or bridge_proc).pid, env)
-            wait_absent(cli_bin, ready_file, "showcase-dialog")
+            wait_absent(cli_bin, ready_file, "showcase-dialog", after=opened["observedRevision"])
             act("showcase-open-dialog-btn")
-            wait_bounds(cli_bin, ready_file, "showcase-dialog")
+            opened = wait_bounds(cli_bin, ready_file, "showcase-dialog")
             act("showcase-close-dialog-btn")
-            wait_absent(cli_bin, ready_file, "showcase-dialog")
+            wait_absent(cli_bin, ready_file, "showcase-dialog", after=opened["observedRevision"])
 
             # A click on the backdrop should still dismiss. The previous click
             # on the button must have reached that button, not this listener.
             act("showcase-open-dialog-btn")
-            dialog = wait_bounds(cli_bin, ready_file, "showcase-dialog")["bounds"]
+            opened = wait_bounds(cli_bin, ready_file, "showcase-dialog")
+            dialog = opened["bounds"]
             assert dialog["x"] > 5 or dialog["y"] > 5, dialog
             act("showcase-dialog", point="5,5")
-            wait_absent(cli_bin, ready_file, "showcase-dialog")
+            wait_absent(cli_bin, ready_file, "showcase-dialog", after=opened["observedRevision"])
 
             overlay_flows = [
                 ("showcase-open-alert-btn", "showcase-alert-dialog", "showcase-alert-confirm-btn"),
@@ -535,9 +541,9 @@ def run_suite(args: argparse.Namespace) -> dict:
             menu_receipts = {}
             for open_btn, overlay_id, close_btn in overlay_flows:
                 act(open_btn)
-                wait_bounds(cli_bin, ready_file, overlay_id)
+                opened = wait_bounds(cli_bin, ready_file, overlay_id)
                 act(close_btn)
-                wait_absent(cli_bin, ready_file, overlay_id)
+                wait_absent(cli_bin, ready_file, overlay_id, after=opened["observedRevision"])
                 if overlay_id in menu_actions:
                     label = wait_bounds(cli_bin, ready_file, "showcase-overlay-result")
                     assert label["name"] == menu_actions[overlay_id], label
@@ -556,10 +562,10 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             # Capture Sheet while open, then close
             act("showcase-open-sheet-btn")
-            wait_bounds(cli_bin, ready_file, "showcase-sheet")
+            opened = wait_bounds(cli_bin, ready_file, "showcase-sheet")
             captures["overlays_sheet"] = capture_and_verify_png(cli_bin, ready_file, screenshots_dir / "03-overlays-sheet.png")
             act("showcase-close-sheet-btn")
-            wait_absent(cli_bin, ready_file, "showcase-sheet")
+            wait_absent(cli_bin, ready_file, "showcase-sheet", after=opened["observedRevision"])
 
             # 5. Desktop & Mobile Companions (10/10)
             switch_panel("tab-desktop-btn", "showcase-desktop-mobile-panel")
@@ -577,16 +583,16 @@ def run_suite(args: argparse.Namespace) -> dict:
             tab_visits.append(mobile_page())
 
             act("showcase-open-actionsheet-btn", in_body=True)
-            wait_bounds(cli_bin, ready_file, "showcase-actionsheet")
+            opened = wait_bounds(cli_bin, ready_file, "showcase-actionsheet")
             act("showcase-actionsheet-profile")
-            wait_absent(cli_bin, ready_file, "showcase-actionsheet")
+            wait_absent(cli_bin, ready_file, "showcase-actionsheet", after=opened["observedRevision"])
             tab_visits.append(mobile_page())
 
             act("showcase-open-bottomsheet-btn", in_body=True)
-            wait_bounds(cli_bin, ready_file, "showcase-bottomsheet")
+            opened = wait_bounds(cli_bin, ready_file, "showcase-bottomsheet")
             captures["desktop_mobile"] = capture_and_verify_png(cli_bin, ready_file, screenshots_dir / "04-desktop-mobile.png")
             act("showcase-bottomsheet-close")
-            wait_absent(cli_bin, ready_file, "showcase-bottomsheet")
+            wait_absent(cli_bin, ready_file, "showcase-bottomsheet", after=opened["observedRevision"])
             verify_selections(routed, selected_dates, tab_visits)
 
             # 6. Motion Lab (Animated Spring, m0-spring-box, Tween Start/Pause/Resume/Finish, Transition, SharedElement & Virtual Clock M1–M7)
@@ -724,10 +730,12 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert clk_live["ok"], f"clock mode live_debug failed: {clk_live}"
 
             # Transition & AnimatedPresence exit/enter
+            opened = wait_bounds(cli_bin, ready_file, "showcase-transition-card")
             act("showcase-transition-toggle-btn")
-            wait_absent(cli_bin, ready_file, "showcase-transition-card")
+            wait_absent(cli_bin, ready_file, "showcase-transition-card", after=opened["observedRevision"])
+            opened = wait_bounds(cli_bin, ready_file, "showcase-presence-card")
             act("showcase-presence-toggle-btn")
-            wait_absent(cli_bin, ready_file, "showcase-presence-card")
+            wait_absent(cli_bin, ready_file, "showcase-presence-card", after=opened["observedRevision"])
             act("showcase-transition-toggle-btn")
             act("showcase-presence-toggle-btn")
             wait_bounds(cli_bin, ready_file, "showcase-transition-card")

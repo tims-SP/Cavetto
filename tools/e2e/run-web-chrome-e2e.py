@@ -202,7 +202,7 @@ def startup_summary(state: dict, query: dict) -> dict:
         value = reports.get(key)
         return value if type(value) is bool else None
 
-    return {
+    summary = {
         "workerBooted": reports.get("workerBooted") is True,
         "firstContentRevision": count((reports.get("firstContentFrame") or {}).get("revision")),
         "frameSeq": count(state.get("frameSeq")),
@@ -214,6 +214,14 @@ def startup_summary(state: dict, query: dict) -> dict:
         "crossOriginIsolated": flag("crossOriginIsolated"),
         "sharedArrayBuffer": flag("sharedArrayBuffer"),
     }
+    logical = count(query.get("sceneRevision"))
+    rendered = count(query.get("renderedSceneRevision"))
+    summary.update(sceneRevision=logical, renderedSceneRevision=rendered)
+    summary["ready"] = (summary["workerBooted"] and summary["firstContentRevision"] > 0
+                        and summary["frameSeq"] > 0 and summary["positiveBounds"]
+                        and summary["boundsConsistent"] and logical == rendered > 0
+                        and query.get("totalMatches") == len(matches) == 1)
+    return summary
 
 
 def record_unavailable(directory: Path, browser: str, framework: str, reports: dict, *, alive: bool) -> dict:
@@ -326,8 +334,7 @@ def verify_single_target(
                     signals = startup_summary(st_state, query)
                     if signals["hostErrorCount"] and not signals["workerBooted"]:
                         break
-                    if (signals["workerBooted"] and signals["firstContentRevision"] > 0
-                            and signals["positiveBounds"] and signals["frameSeq"] >= 1):
+                    if signals["ready"]:
                         ready_frame = True
                         break
                 except (OSError, subprocess.SubprocessError):
@@ -337,12 +344,8 @@ def verify_single_target(
                 alive = chrome_proc.poll() is None
                 summary = startup_summary(st_state, query)
                 summary.update(browser=browser, proc_alive=alive, bridge_alive=bridge_proc.poll() is None)
-                shot = suite_dir / f"debug-{browser}-{framework}.png"
-                try:
-                    subprocess.run(["import", "-window", "root", str(shot)], env=env, check=True, timeout=15)
-                    summary["screenshot"] = shot.name
-                except (OSError, subprocess.SubprocessError):
-                    pass
+                # The browser address bar and unfiltered error banners must
+                # stay out of the shared CI evidence archive.
                 print("WEB_CHROME_E2E_DIAG:" + json.dumps(summary), flush=True)
                 if allow_unsupported:
                     return record_unavailable(suite_dir, browser, framework,

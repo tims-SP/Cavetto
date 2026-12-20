@@ -177,6 +177,13 @@ class TestWebTrialEvidence(unittest.TestCase):
         self.assertNotIn("private", json.dumps(summary))
         query["matches"][0]["bounds"] = {"width": 5, "height": 2}
         self.assertTrue(self.harness.startup_summary(state, query)["positiveBounds"])
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        query.update(totalMatches=1, boundsConsistent=True, sceneRevision=4, renderedSceneRevision=3)
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        query["renderedSceneRevision"] = 4
+        self.assertTrue(self.harness.startup_summary(state, query)["ready"])
+        query["totalMatches"] = 2
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
         self.assertFalse(self.harness.startup_summary({}, {})["positiveBounds"])
 
     def test_missing_prerequisite_is_persisted_but_does_not_pass(self):

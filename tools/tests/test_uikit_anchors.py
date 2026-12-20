@@ -121,7 +121,19 @@ class OverlayObservationTest(unittest.TestCase):
         done = {"boundsConsistent": True, "sceneRevision": 9, "renderedSceneRevision": 9,
                 "totalMatches": 0, "matches": []}
         replies = [dict(done, boundsConsistent=False), dict(done, renderedSceneRevision=8),
-                   dict(done, totalMatches=1), done]
+                   dict(done, totalMatches=1),
+                   dict(done, sceneRevision=4, renderedSceneRevision=4), done]
         with patch.object(suite, "run_cli", side_effect=[{"data": d} for d in replies]) as calls:
-            suite.wait_absent("cli", "ready", "dialog")
+            suite.wait_absent("cli", "ready", "dialog", after=8)
         self.assertEqual(calls.call_count, len(replies))
+
+    def test_open_requires_a_unique_current_painted_node(self):
+        suite = importlib.import_module("tools.e2e.run-uikit-cli-suite")
+        done = {"boundsConsistent": True, "sceneRevision": 9, "renderedSceneRevision": 9,
+                "totalMatches": 1, "matches": [{"bounds": {"width": 5, "height": 3}}]}
+        replies = [{}, dict(done, boundsConsistent=False), dict(done, renderedSceneRevision=8),
+                   dict(done, totalMatches=2), done]
+        with patch.object(suite, "run_cli", side_effect=[{"data": d} for d in replies]) as calls:
+            result = suite.wait_bounds("cli", "ready", "dialog")
+        self.assertEqual(calls.call_count, len(replies))
+        self.assertEqual(result["observedRevision"], 9)
