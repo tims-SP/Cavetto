@@ -2,14 +2,20 @@
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
 const {Readable,Writable}=require('stream');
+const {EventEmitter}=require('events');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
-const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
+const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v!=='number'&&typeof v!=='string')throw fail('The "mode" argument must be a number or octal string');if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
 function checkFlags(v){if(typeof v!=='string'&&!Number.isSafeInteger(v))throw fail('invalid file flags');return v}
 const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
-const id=v=>{if(!Number.isSafeInteger(v)||v<3)throw fail('invalid file descriptor','EBADF');return v};
-const view=v=>{if(!ArrayBuffer.isView(v))throw fail('buffer must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
+function id(v){
+ if(typeof v!=='number')throw fail('The "fd" argument must be a number');
+ if(!Number.isSafeInteger(v)||v<0)throw fail('invalid file descriptor','ERR_OUT_OF_RANGE');
+ if(v<3)throw fail('invalid file descriptor','EBADF');
+ return v;
+}
+const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be an ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
 const wrap=(start,cb,unpack)=>{mustCallback(cb);start().then(v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
 const wrapVoid=(start,cb)=>{mustCallback(cb);start().then(()=>cb(null),e=>cb(e))};
@@ -19,11 +25,15 @@ function checkRange(b,offset,length){
 function readArgs(buffer,offset,length,position){
  if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer??Buffer.alloc(16384);offset=o.offset;length=o.length;position=o.position}
  else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- const bytes=view(buffer);offset=offset??0;length=length??bytes.length-offset;checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
+ const bytes=view(buffer);offset=offset??0;length=length??bytes.length-offset;
+ // Match numeric string lengths without wrapping oversized requests to 32 bits.
+ if(typeof length==='string')length=Number(length);
+ checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
 }
 function writeArgs(data,offset,length,position){
  if(typeof data==='string'){const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
  if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
+ if(!ArrayBuffer.isView(data))throw fail('The "buffer" argument must be a string or an ArrayBufferView');
  const bytes=view(data);offset=offset??0;length=length??bytes.length-offset;checkRange(bytes,offset,length);return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }
 function sync(op,fd,args=[],bytes){return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
@@ -35,17 +45,35 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
  async function writeA(fd,r){return {bytesWritten:await call('write',fd,[r.position],r.bytes),buffer:r.buffer}}
- function readvBuf(buffers){if(!Array.isArray(buffers))throw fail('buffers must be an array');const views=buffers.map(view),length=views.reduce((n,b)=>n+b.length,0);if(length>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');return {views,length}}
+ function readvBuf(buffers){
+   if(!Array.isArray(buffers))throw fail('The "buffers" argument must be an ArrayBufferView[]');
+   const views=[];
+   let length=0;
+   for(let i=0,n=buffers.length;i<n;i++){
+     const bytes=view(buffers[i]);
+     length+=bytes.length;
+     if(length>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');
+     views.push(bytes);
+   }
+   return {views,length};
+ }
  function scatter(data,views){let n=0;for(const b of views){const k=Math.min(b.length,data.length-n);if(k<=0)break;b.set(data.subarray(n,n+k));n+=k}return n}
  function readvS(fd,buffers,position){const {views,length}=readvBuf(buffers);return scatter(sync('read',fd,[length,pos(position)]),views)}
- async function readvA(fd,buffers,position){const {views,length}=readvBuf(buffers);return {bytesRead:scatter(await call('read',fd,[length,pos(position)]),views),buffers}}
+ // Callback APIs throw for invalid arguments before scheduling native work.
+ // FileHandle.#run converts these same failures to Promise rejections.
+ function readvA(fd,buffers,position){
+   const {views,length}=readvBuf(buffers);
+   return call('read',fd,[length,pos(position)]).then(data=>({bytesRead:scatter(data,views),buffers}));
+ }
  function writevBytes(buffers){const {views,length}=readvBuf(buffers);return Buffer.concat(views,length)}
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
- async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
+ function writevA(fd,buffers,position){
+   return call('write',fd,[pos(position)],writevBytes(buffers)).then(bytesWritten=>({bytesWritten,buffers}));
+ }
  const RAW_READ=Symbol("Cavetto internal stream read");
- class FileHandle{
+ class FileHandle extends EventEmitter{
    #fd;#closePromise;#pending=new Set();
-   constructor(fd){this.#fd=id(fd)}
+   constructor(fd){super();this.#fd=id(fd)}
    get fd(){return this.#fd}
    #run(f){if(this.#fd<0)return Promise.reject(fail('file handle closed','EBADF'));let p;try{p=Promise.resolve(f(this.#fd))}catch(e){return Promise.reject(e)}this.#pending.add(p);p.then(()=>this.#pending.delete(p),()=>this.#pending.delete(p));return p}
    [RAW_READ](length,position){return this.#run(async fd=>{const bytes=await call('read',fd,[length,pos(position)]);return Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)})}
@@ -64,6 +92,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(this.#closePromise)return this.#closePromise;
      const fd=this.#fd;this.#fd=-1;
      this.#closePromise=(async()=>{await Promise.allSettled([...this.#pending]);await call('close',fd)})();
+     // The public handle is closed now. A listener may synchronously re-enter
+     // close(), but accepted I/O drains once before the native slot is released.
+     this.emit('close');
      return this.#closePromise;
    }
    createReadStream(o){return new ReadStream(null,{...o,fd:this})}

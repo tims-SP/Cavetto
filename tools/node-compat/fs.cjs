@@ -58,7 +58,7 @@ const promises={
  async unlink(p){await a('unlink',p)},async rmdir(p){await a('rmdir',p)},async rename(p,q){await a('rename',p,name(q))},
  async access(p,mode=0){if(mode!==0)throw Object.assign(Error('ENOTSUP: access mode'),{code:'ENOTSUP'});await a('access',p)}
 };
-for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();wrap(()=>promises[k](...args),cb,['writeFile','appendFile','mkdir','unlink','rmdir','rename','access'].includes(k))};
+for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();args[0]=name(args[0]);wrap(()=>promises[k](...args),cb,['writeFile','appendFile','mkdir','unlink','rmdir','rename','access'].includes(k))};
 fs.exists=(p,cb)=>promises.access(p).then(()=>cb(true),()=>cb(false));
 fs.promises=promises;
 require('./fs-handles.cjs')(fs,promises,Stats,name,decorate,output,gather,abort);

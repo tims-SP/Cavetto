@@ -10,6 +10,12 @@ async function main(){
  require('./encoding-smoke.cjs');
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
+ await require('./fs-arguments-smoke.cjs')(p);
+ // Non-wrapping quotas are stricter than Node's signed int32 conversion.
+ const guard=await fsp.open(p+'/read-quota','w+');
+ try {
+   await assert.rejects(guard.read(Buffer.alloc(1),0,'4294967297',0),{code:'ERR_OUT_OF_RANGE'});
+ } finally { await guard.close() }
  for(let i=0;i<16;i++)assert.throws(()=>fs.open(p+'/invalid-callback','w',null),e=>e.code==='ERR_INVALID_ARG_TYPE');
  assert(!fs.existsSync(p+'/invalid-callback'),'invalid callback must not start file mutation');
 

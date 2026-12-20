@@ -663,13 +663,16 @@
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
-        "tools/node-compat/fs-handles-smoke.cjs"
+        "tools/node-compat/fs-handles-smoke.cjs",
+        "tools/node-compat/fs-arguments-smoke.cjs"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
         "FileHandle 与范围读写流、描述符配额",
         "权限撤销、generation 隔离与资源归零",
-        "graceful-fs 真实依赖"
+        "graceful-fs 真实依赖",
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
+        "readv、writev 与 readdir 的回调参数同步校验"
       ],
       "note": ""
     },
@@ -687,13 +690,17 @@
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
         "tools/node-compat/fs.cjs",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/fs-handles.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "docs/evidence/node-r4-final.json"
+        "docs/evidence/node-r4-final.json",
+        "tools/node-compat/fs-arguments-smoke.cjs"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝"
+      ],
       "note": ""
     },
     "http": {
