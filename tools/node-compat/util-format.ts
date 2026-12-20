@@ -15,6 +15,86 @@ function numeric(value:number | bigint, options: InspectOptions) {
 }
 
 const custom=Symbol.for("nodejs.util.inspect.custom");
+function displayGetters(value: unknown, options: InspectOptions): string | undefined {
+  const getters = options.getters;
+  if ((!getters && !options.showHidden) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const hidden = options.showHidden === true;
+  // Preserve dedicated formatting of intrinsic objects with native accessors.
+  const prototype = Object.getPrototypeOf(value);
+  const ctor = prototype && Object.getOwnPropertyDescriptor(prototype,"constructor")?.value;
+  if (typeof ctor==="function" && ctor!==Object && Function.prototype.toString.call(ctor).includes("[native code]")) return undefined;
+  let hiddenAccessor = false;
+  const depthLimit = options.depth === null ? Infinity : options.depth ?? 2;
+  const breakLength = options.breakLength ?? 80;
+  const active = new Set<object>();
+  const referenced = new Map<object,number>();
+
+  function descriptors(obj:object) {
+    const fields = new Map<string|symbol,PropertyDescriptor>();
+    const seen = new Set<string|symbol>();
+    const chain = new Set<object>();
+    for (let p:object|null=obj; p && p!==Object.prototype; p=Object.getPrototypeOf(p)) {
+      if (chain.has(p)) break;
+      chain.add(p);
+      for (const key of Reflect.ownKeys(p)) {
+        const d = Object.getOwnPropertyDescriptor(p,key);
+        if (d && !("value" in d)) hiddenAccessor = true;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!d || (!hidden && !d.enumerable) || (p!==obj && "value" in d)) continue;
+        fields.set(key,d);
+      }
+      if (!hidden) break;
+    }
+    return fields;
+  }
+  const fields = descriptors(value);
+  if (!hiddenAccessor) return undefined;
+
+  function format(item:unknown, depth:number):string {
+    if (!item || typeof item!=="object") return display(item,options);
+    if (active.has(item)) {
+      if (!referenced.has(item)) referenced.set(item,referenced.size+1);
+      return "[Circular *"+referenced.get(item)+"]";
+    }
+    if (depth<0) return Array.isArray(item) ? "[Array]" : "[Object]";
+    if (Array.isArray(item) || custom in item) return display(item,{...options,depth});
+    return render(item,depth,descriptors(item));
+  }
+
+  function accessor(obj:object,d:PropertyDescriptor,depth:number) {
+    if (!d.get) return "[Setter]";
+    const label=d.set ? "Getter/Setter" : "Getter";
+    if (getters!==true && getters!==(d.set ? "set" : "get")) return "["+label+"]";
+    let result:unknown;
+    try { result=Reflect.apply(d.get,obj,[]); }
+    catch(error) { return "["+label+": <Inspection threw ("+(typeof error==="string"?display(error,options):String(error))+")>]"; }
+    const text=format(result,depth-1);
+    return result && typeof result==="object" ? "["+label+"] "+text : "["+label+": "+text+"]";
+  }
+
+  function render(obj:object,depth:number,descs:Map<string|symbol,PropertyDescriptor>):string {
+    active.add(obj);
+    const proto = Object.getPrototypeOf(obj);
+    const ctor = proto && Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
+    const name = typeof ctor === "function" ? ctor.name : "";
+    const prefix = !proto ? "[Object: null prototype] " : name && name!=="Object" ? name+" " : "";
+    const parts = [];
+    for (const [key,d] of descs) {
+      const label = typeof key==="symbol" || !d.enumerable ? "["+String(key)+"]" :
+        /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,{...options,colors:false});
+      parts.push(label+": "+("value" in d ? format(d.value,depth-1) : accessor(obj,d,depth)));
+    }
+    active.delete(obj);
+    const start=(referenced.has(obj) ? "<ref *"+referenced.get(obj)+"> " : "")+prefix;
+    if (!parts.length) return start+"{}";
+    const single=start+"{ "+parts.join(", ")+" }";
+    if (!single.includes("\n") && single.length<=breakLength) return single;
+    return start+"{\n  "+parts.join(",\n").replaceAll("\n","\n  ")+"\n}";
+  }
+  return render(value,depthLimit,fields);
+}
+
 export function display(value:unknown, options:InspectOptions):string {
   if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
     const hook=Reflect.get(value,custom);
@@ -24,6 +104,8 @@ export function display(value:unknown, options:InspectOptions):string {
       if(result!==value) return display(result,{...options,customInspect:false});
     }
   }
+  const getters = displayGetters(value,options);
+  if (getters!==undefined) return getters;
   // The legacy formatter ignores symbol-based inspection hooks nested
   // in arrays. Preserve descriptors and let it handle sparse or cyclic data.
   if (Array.isArray(value) && value.length && options.customInspect !== false &&
