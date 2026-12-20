@@ -25,7 +25,7 @@ if __package__:
     from .uikit_anchors import run_anchors
     from .uikit_remount import check_missing, run_remount
     from .uikit_viewport import (
-        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
+        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
         vector_pixels, verify_selections, visible_bounds,
     )
 else:
@@ -33,7 +33,7 @@ else:
     from uikit_anchors import run_anchors
     from uikit_remount import check_missing, run_remount
     from uikit_viewport import (
-        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
+        BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
         vector_pixels, verify_selections, visible_bounds,
     )
 
@@ -491,8 +491,11 @@ def run_suite(args: argparse.Namespace) -> dict:
                 trigger = query_node(cli_bin, ready_file, "showcase-datepicker")
                 return {"day": cell["name"], "selected": cell["states"]["selected"], "trigger": trigger["name"]}
 
-            act("showcase-calendar-day-8", in_body=True)
-            selected_dates = [selection(8)]
+            trigger = query_node(cli_bin, ready_file, "showcase-datepicker")
+            before = trigger["name"].removeprefix("Pick a date ")
+            day = calendar_day(before)
+            act(f"showcase-calendar-day-{day}", in_body=True)
+            selected_dates = [dict(selection(day), before=before)]
             act("showcase-datepicker", in_body=True)
             opened = wait_bounds(cli_bin, ready_file, "showcase-datepicker-dialog")
             act("showcase-datepicker-calendar-next")

@@ -56,14 +56,12 @@ def read(z, name):
     return json.loads(z.read(name + ".json"))
 
 
-def capture_operation(reply, metadata, seen, stem):
+def capture_operation(reply, generation, seen, stem):
     """A screenshot must come from its own completed CLI capture."""
     artifact = reply["data"]["artifact"]
     operation = reply.get("operationId")
     session = reply.get("sessionId")
-    generation = metadata.get("generation")
     require(reply.get("ok") is True and reply.get("status") == "completed"
-            and metadata.get("capture") == "dev-cli"
             and all(isinstance(value, str) and value for value in (operation, session, generation))
             and operation == artifact.get("operation_id") and operation not in seen
             and session == artifact.get("session_id") and generation == artifact.get("generation_id"),
@@ -75,16 +73,21 @@ def screenshot(z, stem, metadata, system=False, operations=None):
     raw = z.read(stem + ".png")
     with Image.open(io.BytesIO(raw)) as image:
         require(image.format == "PNG" and max(ImageStat.Stat(image.convert("RGB")).stddev) > 1, stem)
+        if "size" in metadata:
+            require(list(image.size) == metadata["size"], f"{stem}: wrong image size")
+    reply = None
     if not system:
         reply = read(z, stem)
         if operations is not None:
-            capture_operation(reply, metadata, operations, stem)
+            require(metadata.get("capture") == "dev-cli", f"{stem}: expected CLI capture")
+            capture_operation(reply, metadata.get("generation"), operations, stem)
         descriptor = reply["data"]["artifact"]
         require(descriptor["byte_size"] == len(raw) and descriptor["sha256"] == digest(raw), stem)
     if "sha256" in metadata:
         require(metadata["sha256"] == digest(raw), stem)
     else:
         require(metadata["bytes"] == len(raw), stem)
+    return reply
 
 
 def check_inputs(flow, target, name):
@@ -311,13 +314,98 @@ def verify_cpu_capture(cell, raw):
     return {"filtered_edges": actual["filtered_edges"], "steps": 20}
 
 
-def verify_anchor_frames(z, prefix, result):
+# The v2 suite routes one click by point (the dialog backdrop). All other
+# actions name their control, including intentional repeats and cancellations.
+UIKIT_ACTIONS = [
+    "showcase-slider-inc", "showcase-input", "showcase-checkbox", "showcase-switch",
+    "tab-collections-btn", "showcase-calendar-day-{day}", "showcase-datepicker",
+    "showcase-datepicker-calendar-next", "showcase-datepicker-calendar-day-9",
+    "tab-overlays-btn", "showcase-open-dialog-btn", "showcase-open-dialog-btn",
+    "showcase-close-dialog-btn", "showcase-open-dialog-btn", "showcase-dialog",
+    "showcase-open-alert-btn", "showcase-alert-confirm-btn", "showcase-open-popover-btn",
+    "showcase-close-popover-btn", "showcase-open-tooltip-btn", "showcase-open-tooltip-btn",
+    "showcase-open-hovercard-btn", "showcase-close-hovercard-btn",
+    "showcase-open-dropdown-btn", "showcase-dropdown-measure", "showcase-open-contextmenu-btn",
+    "showcase-context-expand", "showcase-open-drawer-btn", "showcase-close-drawer-btn",
+    "showcase-open-toast-btn", "showcase-close-toast-btn", "showcase-open-sheet-btn",
+    "showcase-close-sheet-btn",
+    "tab-desktop-btn", "tool-inspect-btn", "showcase-splitpane-grow-btn",
+    "showcase-treeview-item-host_state", "showcase-bottomtabbar-feed", "showcase-topbar-back",
+    "showcase-open-actionsheet-btn", "showcase-actionsheet-profile", "showcase-open-bottomsheet-btn",
+    "showcase-bottomsheet-close",
+    "tab-motion-btn", "showcase-animated-toggle-btn", "m0-spring-toggle-btn",
+    "showcase-shared-toggle-btn",
+    "showcase-tween-start-btn", "showcase-tween-pause-btn", "showcase-tween-resume-btn",
+    "showcase-tween-finish-btn", "showcase-tween-cancel-btn", "showcase-tween-start-btn",
+    "showcase-tween-cancel-btn",
+    "showcase-transition-toggle-btn", "showcase-presence-toggle-btn", "showcase-transition-toggle-btn",
+    "showcase-presence-toggle-btn",
+]
+UIKIT_CAPTURES = {
+    "separator": "00-separator", "base_inputs": "01-base-inputs", "collections_data": "02-collections-data",
+    "overlays_sheet": "03-overlays-sheet", "desktop_mobile": "04-desktop-mobile", "vector": "05-vector",
+    "hero_in_flight": "shared-hero", "motion_lab": "05-motion-lab",
+}
+
+
+def check_uikit_actions(report, log, target, draw):
+    actions = log["actions"]
+    require(actions == report["routed_inputs"] and log["scrolls"] == report["scrolls"]
+            and len(actions) == len(UIKIT_ACTIONS), "UI Kit input log mismatch")
+    require(report["reload_generation"] == "gen-2"
+            and type(report["trace_event_count"]) is int and report["trace_event_count"] >= 5,
+            "missing UI Kit reload or trace")
+    prefix = "web-frame-" if target == "web" else "frame-"
+    day = verify_selections(actions, report["selected_dates"], report["tab_visits"])
+    # Match the logical window used by the pixel checks. The scroll body
+    # excludes the header and footer, where some actions are also routed.
+    viewport = report["viewport"]
+    width = viewport["width"] + 2 * viewport["x"]
+    pixels_x, pixels_y = report["captures"]["base_inputs"]["size"]
+    height = width * pixels_y / pixels_x
+    revision = frame = 0
+    for pattern, event in zip(UIKIT_ACTIONS, actions):
+        name = pattern.format(day=day)
+        backdrop = name == "showcase-dialog"
+        require(event["route"] == "host_input" and event["listenerInvoked"] is True
+                and event["routedPublicId"] == name and event["requestedTarget"] == (None if backdrop else name)
+                and (not backdrop or event["resolvedPoint"] == [5, 5]), f"expected UI Kit input on {name}")
+        point = event["resolvedPoint"]
+        require(isinstance(point, list) and len(point) == 2
+                and all(type(v) in (int, float) and 0 <= v < limit for v, limit in zip(point, (width, height))),
+                f"{name}: outside UI Kit window")
+        current = event["sceneRevision"]
+        identity = event["frameId"]
+        match = isinstance(identity, str) and re.fullmatch(prefix + r"([1-9][0-9]*)", identity)
+        require(type(current) is int and current > revision and match and int(match[1]) > frame,
+                f"{name}: missing or stale UI Kit revision or frame")
+        revision, frame = current, int(match[1])
+        if name == "showcase-shared-toggle-btn":
+            before, during = draw["before"], draw["during"]
+            require(before["revision"] < revision <= during["revision"]
+                    and before["drawn_frames"] < frame <= during["drawn_frames"],
+                    "shared transition input outside its draw interval")
+
+
+def uikit_capture(z, stem, entry, operations, sessions):
+    expected = stem.rsplit("/", 1)[-1] + ".png"
+    require(entry["path"].replace(chr(92), "/").rsplit("/", 1)[-1] == expected,
+            f"{stem}: wrong UI Kit capture role")
+    reply = screenshot(z, stem, entry)
+    capture_operation(reply, "gen-1", operations, stem)
+    sessions.add(reply["sessionId"])
+    require(len(sessions) == 1 and reply["data"]["savedPath"].replace(chr(92), "/").rsplit("/", 1)[-1] == expected,
+            f"{stem}: wrong UI Kit session or saved path")
+    return reply["data"]["artifact"]["sha256"]
+
+
+def verify_anchor_frames(z, prefix, result, operations, sessions):
     require(isinstance(result, dict) and set(result) == set(PANELS)
             and result == read(z, prefix + "anchored-press"), "missing X11 overlay evidence")
     for kind in PANELS:
         proof = result[kind]
         for state in ("open", "closed"):
-            screenshot(z, prefix + f"03-{kind}-{state}", proof["captures"][state])
+            uikit_capture(z, prefix + f"03-{kind}-{state}", proof["captures"][state], operations, sessions)
         with Image.open(io.BytesIO(z.read(prefix + f"03-{kind}-open.png"))) as opened, \
                 Image.open(io.BytesIO(z.read(prefix + f"03-{kind}-closed.png"))) as closed:
             verify_press(kind, proof, opened, closed)
@@ -331,49 +419,44 @@ def check_uikit(z, target):
     require(shared and len(shared) == 3 and shared[0] < shared[1] < shared[2]
             and "hero_in_flight" in report["captures"], "missing live transition")
     prefix = "uikit-cli-screenshots/"
-    verify_live_draw(report["motion_verified"], read(z, prefix + "shared-draw"))
+    draw = read(z, prefix + "shared-draw")
+    verify_live_draw(report["motion_verified"], draw)
     log = read(z, prefix + "inputs")
-    verify_backend(read(z, prefix + "matrix")["activeTarget"], target)
-    require(report["engine"] == "spidermonkey" and report["overlays_verified"] == 10
+    active = read(z, prefix + "matrix")["activeTarget"]
+    verify_backend(active, target)
+    require(report["host"] == ("web" if target == "web" else "native")
+            and report["engine"] == active["engine"] == "spidermonkey" and active["framework"] == "uikit"
+            and report["overlays_verified"] == 10
             and report["t4_gpu_present_latency_ms"] is None
-            and set(report["captures"]) == {"base_inputs", "collections_data", "overlays_sheet",
-                                            "desktop_mobile", "hero_in_flight", "motion_lab", "separator", "vector"}
-            and read(z, prefix + "matrix")["activeTarget"]["os"] == target, "UI Kit target")
+            and set(report["captures"]) == set(UIKIT_CAPTURES)
+            and active["os"] == target, "UI Kit target")
+    check_uikit_actions(report, log, target, draw)
     actions = log["actions"]
+    operations, sessions = set(), set()
     if target in ("linux", "web"):
         require(report.get("display") == "Xvfb", "expected private X11 display")
-        verify_anchor_frames(z, prefix, report.get("anchored_presses"))
+        verify_anchor_frames(z, prefix, report.get("anchored_presses"), operations, sessions)
     else:
         require(report.get("anchored_presses") is None, "X11 evidence on non-X11 desktop")
     verify_menu_actions(actions, report["menu_actions"])
-    verify_selections(actions, report["selected_dates"], report["tab_visits"])
     require(report["observed_control_count"] == len(report["observed_controls"]), "UI Kit control count")
     if target == "web":
         verify_canvas_boot(read(z, prefix + "web-boot"), report["worker_proof"])
     else:
         require(report["worker_proof"] is None, "unexpected worker proof on a native desktop")
     tween = report["motion_verified"]["tween_lifecycle"]
-    expected = ["start", "pause", "resume", "finish", "cancel", "start", "cancel"]
-    buttons = [e["routedPublicId"] for e in actions if e["routedPublicId"].startswith("showcase-tween-")]
-    require(buttons == [f"showcase-tween-{op}-btn" for op in expected], "tween control order")
     require(tween["terminal_events"] == ["track_completed", "track_cancelled"]
             and abs(tween["paused"][0] - 150) <= 1 and abs(tween["resumed"] - 180) <= 1
             and abs(tween["late_cancel"] - 260) <= 1 and abs(tween["restarted"] - 155) <= 1,
             "tween completion and cancellation")
-    require(actions == report["routed_inputs"] and len(actions) == 58
-            and log["scrolls"] == report["scrolls"], "UI Kit input count")
-    for event in actions:
-        require(event["route"] == "host_input" and event["listenerInvoked"]
-                and event["routedPublicId"] == (event["requestedTarget"] or "showcase-dialog"),
-                "wrong action target")
     motion = report["motion_verified"]
     require(motion["shared_element_flip"] and motion["virtual_clock_and_trajectory"]
             and motion["motion_spec_report"]["passed"] and motion["transition_and_presence_remount"]
             and abs(tween["paused"][0] - tween["paused"][1]) <= 1
             and abs(tween["finished"] - 260) <= 1 and abs(tween["cancelled"] - 110) <= 1, "animation")
-    for entry in report["captures"].values():
-        stem = entry["path"].replace(chr(92), "/").rsplit("/", 1)[-1].removesuffix(".png")
-        screenshot(z, prefix + stem, entry)
+    captures = {role: uikit_capture(z, prefix + stem, report["captures"][role], operations, sessions)
+                for role, stem in UIKIT_CAPTURES.items()}
+    require(captures["hero_in_flight"] != captures["motion_lab"], "reused motion frame")
     observed = report["observed_controls"]
     require(log["viewport"] == report["viewport"], "UI Kit viewport mismatch")
     verify_controls(observed, report["viewport"], report["scrolls"])

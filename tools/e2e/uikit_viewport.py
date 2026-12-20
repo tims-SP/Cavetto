@@ -26,11 +26,24 @@ DEVICE_CONTROLS = (
 )
 
 
+def calendar_day(before):
+    """A click on the selected date need not commit or paint a new frame."""
+    return 7 if date.fromisoformat(before).day == 8 else 8
+
+
 def verify_selections(actions, calendar, tabs):
     """Require input, calendar and sheet results from the same ordered run."""
     ids = [item["routedPublicId"] for item in actions]
+    first, second = calendar
+    start = date.fromisoformat(first["day"])
+    # Older v2 recordings always targeted day 8 and omitted the prior date.
+    expected = 8
+    if "before" in first:
+        expected = calendar_day(first["before"])
+        if date.fromisoformat(first["before"]).replace(day=expected) != start:
+            raise AssertionError("Calendar did not change day within the displayed month")
     for sequence in (
-        ["showcase-calendar-day-8", "showcase-datepicker", "showcase-datepicker-calendar-next",
+        [f"showcase-calendar-day-{expected}", "showcase-datepicker", "showcase-datepicker-calendar-next",
          "showcase-datepicker-calendar-day-9"],
         ["showcase-bottomtabbar-feed", "showcase-topbar-back", "showcase-open-actionsheet-btn",
          "showcase-actionsheet-profile", "showcase-open-bottomsheet-btn", "showcase-bottomsheet-close"],
@@ -39,14 +52,13 @@ def verify_selections(actions, calendar, tabs):
             raise AssertionError("Unexpected selection action sequence")
     if tabs != ["feed", "home", "profile"]:
         raise AssertionError("Tab bar, Back and action sheet did not navigate")
-    first, second = calendar
-    start = date.fromisoformat(first["day"])
     target = date(start.year + (start.month == 12), start.month % 12 + 1, 9)
-    if start.day != 8 or second["day"] != target.isoformat():
+    if start.day != expected or second["day"] != target.isoformat():
         raise AssertionError("DatePicker did not change the selected month")
     for event in calendar:
         if event["selected"] is not True or event["trigger"] != "Pick a date " + event["day"]:
             raise AssertionError("Calendar and DatePicker disagree")
+    return expected
 
 
 def scroll_to_reveal(viewport, bounds):

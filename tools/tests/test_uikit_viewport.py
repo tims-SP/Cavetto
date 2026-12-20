@@ -40,6 +40,16 @@ class ViewportTest(unittest.TestCase):
         first = receipt("2026-12-08")
         second = receipt("2027-01-09")
         geometry.verify_selections(actions, [first, second], tabs)
+        alternate = dict(receipt("2026-12-07"), before="2026-12-08")
+        alternate_actions = [{"routedPublicId": "showcase-calendar-day-7"}, *actions[1:]]
+        geometry.verify_selections(alternate_actions, [alternate, second], tabs)
+        for invalid in (dict(first, before=first["day"]), dict(alternate, before="2026-12-09"),
+                        dict(alternate, before="2026-11-08"), receipt("2026-12-07")):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                route = actions if invalid["day"] == first["day"] else alternate_actions
+                geometry.verify_selections(route, [invalid, second], tabs)
+        with self.assertRaisesRegex(AssertionError, "action sequence"):
+            geometry.verify_selections(actions, [alternate, second], tabs)
         for invalid in (receipt("2026-12-09"), receipt("2027-02-09"), receipt("2027-01-08"),
                         dict(second, trigger=first["trigger"]), dict(second, selected=False)):
             with self.subTest(invalid=invalid), self.assertRaises(AssertionError):

@@ -43,6 +43,60 @@ def proof(kind):
 
 
 class AnchorTest(unittest.TestCase):
+    def test_archive_requires_original_controls_frames_reload_and_capture_identity(self):
+        root = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/anchors/linux"
+        prefix = "uikit-cli-screenshots/"
+        files = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+        report_name = "uikit-cli-e2e-report.json"
+        for case in ("control", "frame", "revision", "generation", "trace", "role", "session", "receipt",
+                     "timeline", "point", "host", "engine", "reused_pixels"):
+            report = json.loads(files[report_name])
+            inputs = json.loads(files[prefix + "inputs.json"])
+            hero = json.loads(files[prefix + "shared-hero.json"])
+            actions = inputs["actions"]
+            changes = {}
+            if case == "control":
+                actions[3].update(requestedTarget="showcase-checkbox", routedPublicId="showcase-checkbox")
+            elif case == "frame":
+                actions[3]["frameId"] = actions[2]["frameId"]
+            elif case == "revision":
+                actions[3]["sceneRevision"] = 0
+            elif case == "generation":
+                report["reload_generation"] = "gen-1"
+            elif case == "trace":
+                report["trace_event_count"] = 0
+            elif case == "role":
+                report["captures"]["hero_in_flight"] = report["captures"]["motion_lab"]
+            elif case == "session":
+                hero["sessionId"] = hero["data"]["artifact"]["session_id"] = "other"
+            elif case == "receipt":
+                other = json.loads(files[prefix + "05-motion-lab.json"])
+                hero["operationId"] = hero["data"]["artifact"]["operation_id"] = other["operationId"]
+            elif case == "timeline":
+                for index, event in enumerate(actions, 1):
+                    event.update(sceneRevision=index, frameId=f"frame-{index}")
+            elif case == "point":
+                actions[2]["resolvedPoint"] = [200, 4500]
+            elif case == "host":
+                report["host"] = "web"
+            elif case == "engine":
+                matrix = json.loads(files[prefix + "matrix.json"])
+                matrix["activeTarget"]["engine"] = "other"
+                changes[prefix + "matrix.json"] = matrix
+            elif case == "reused_pixels":
+                raw = files[prefix + "05-motion-lab.png"]
+                hero["data"]["artifact"].update(byte_size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+                report["captures"]["hero_in_flight"]["bytes"] = len(raw)
+                changes[prefix + "shared-hero.png"] = raw
+            report["routed_inputs"] = actions
+            changes.update({report_name: report, prefix + "inputs.json": inputs, prefix + "shared-hero.json": hero})
+            with self.subTest(case=case), zipfile.ZipFile(io.BytesIO(), "w") as archive:
+                for name, raw in files.items():
+                    value = changes.get(name, raw)
+                    archive.writestr(name, value if isinstance(value, bytes) else json.dumps(value))
+                with self.assertRaises(ValueError):
+                    check_uikit(archive, "linux")
+
     def test_close_needs_targeted_input_new_revision_and_visible_change(self):
         from tools.e2e.uikit_anchors import ink
         for kind in PANELS:
@@ -78,19 +132,22 @@ class AnchorTest(unittest.TestCase):
                         raw = image.getvalue()
                         stem = f"03-{kind}-{state}"
                         digest = hashlib.sha256(raw).hexdigest()
-                        data["captures"][state] = {"bytes": len(raw)}
+                        data["captures"][state] = {"bytes": len(raw), "path": stem + ".png"}
                         if damage and stem == "03-popover-closed":
                             digest = "0" * 64
-                        descriptor = {"sha256": digest, "byte_size": len(raw)}
-                        archive.writestr(stem + ".json", json.dumps({"data": {"artifact": descriptor}}))
+                        descriptor = {"sha256": digest, "byte_size": len(raw), "session_id": "test",
+                                      "generation_id": "gen-1", "operation_id": stem}
+                        receipt = {"sessionId": "test", "operationId": stem, "ok": True, "status": "completed",
+                                   "data": {"artifact": descriptor, "savedPath": stem + ".png"}}
+                        archive.writestr(stem + ".json", json.dumps(receipt))
                         archive.writestr(stem + ".png", raw)
                     result[kind] = data
                 archive.writestr("anchored-press.json", json.dumps(result))
                 if damage:
                     with self.assertRaisesRegex(ValueError, "03-popover-closed"):
-                        verify_anchor_frames(archive, "", result)
+                        verify_anchor_frames(archive, "", result, set(), set())
                 else:
-                    verify_anchor_frames(archive, "", result)
+                    verify_anchor_frames(archive, "", result, set(), set())
 
     def test_same_debug_app_on_linux_and_chromium(self):
         directory = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/anchors"

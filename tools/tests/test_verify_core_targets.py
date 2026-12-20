@@ -103,16 +103,15 @@ class CoreTargetChecks(unittest.TestCase):
         artifact = {"generation_id": "gen-1", "session_id": "sess-test", "operation_id": "op-1"}
         proof = {"ok": True, "status": "completed", "sessionId": "sess-test", "operationId": "op-1",
                  "data": {"artifact": artifact}}
-        metadata = {"generation": "gen-1", "capture": "dev-cli"}
         seen = set()
-        capture_operation(proof, metadata, seen, "home")
+        capture_operation(proof, "gen-1", seen, "home")
         with self.assertRaisesRegex(ValueError, "saved"):
-            capture_operation(proof, metadata, seen, "saved")
+            capture_operation(proof, "gen-1", seen, "saved")
         for change in ({"operationId": "op-2"}, {"sessionId": "other"}, {"ok": False}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "home"):
-                capture_operation(dict(proof, **change), metadata, set(), "home")
+                capture_operation(dict(proof, **change), "gen-1", set(), "home")
         with self.assertRaisesRegex(ValueError, "home"):
-            capture_operation(proof, dict(metadata, generation="gen-2"), set(), "home")
+            capture_operation(proof, "gen-2", set(), "home")
 
     def test_every_boot_must_match_the_explicit_application_set(self):
         for name, count in (("references-chromium", 3), ("signed-chromium", 5)):
