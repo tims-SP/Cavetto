@@ -170,18 +170,15 @@ function initialize(mod:Module,filename:string,resolution:ResolveResult) {
 }
 
 export function runMain(main:string=process.argv[1]!):undefined {
-  const filename=posix.resolve(main);
-  const existing=cache[filename];
-  if(existing)return undefined;
-  const resolution=resolveRequest(main,filename,false,undefined,true);
-  const target=resolution.url.startsWith("node:")?filename:resolvedName("",resolution.url);
-  const cached=cache[target];
-  if(cached){
-    Object.assign(process,{mainModule:cached});
+  const resolution=resolveRequest(main,posix.resolve("index.js"),false,undefined,true);
+  if(resolution.url.startsWith("node:")){
+    loadRequest(resolution);
     return undefined;
   }
-  const mod=new Module(filename,null);
-  Object.defineProperty(mod,"id",{value:".",enumerable:true,configurable:true});
+  const target=resolvedName("",resolution.url);
+  if(cache[target])return undefined;
+  const mod=new Module(target,null);
+  Object.defineProperty(mod,"id",{value:".",enumerable:true,configurable:true,writable:true});
   cache[target]=mod;
   Object.assign(process,{mainModule:mod});
   try {
