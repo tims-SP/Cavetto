@@ -1340,7 +1340,7 @@
         "浏览器 WASI 仅 performance.now"
       ],
       "restrictions": [
-        "支持手动记录资源计时。尚无 fetch 自动采集、直方图和事件循环延迟监控。利用率按当前应用等待宿主输入的时间计算。",
+        "支持手动记录资源计时，尚未接入 fetch 自动采集。利用率按当前应用等待宿主输入的时间计算。直方图共享限同应用的顶层结构化克隆，嵌套对象和跨 Worker 传递未覆盖。",
         "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察"
       ],
       "source_refs": [
@@ -1348,17 +1348,28 @@
         "tools/node-compat/performance.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
-        "tools/node-compat/linux-constants.json"
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/histogram.ts",
+        "tools/node-compat/histogram-data.ts",
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/blob-storage.ts",
+        "crates/cavetto-spidermonkey/src/node_histogram.rs",
+        "crates/cavetto-spidermonkey/src/node_quantiles.rs",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/histogram-interop.mts"
       ],
       "tested_surfaces": [
         "PerformanceObserver 接收 measure，清除标记与测量项",
         "资源计时属性、观察、清理、缓冲区容量与满载事件",
-        "应用事件循环利用率、空闲时间与两次采样之差"
+        "应用事件循环利用率、空闲时间与两次采样之差",
+        "HDR 直方图、快照、差分、滑动窗口、指数加权移动平均与事件循环延迟监控",
+        "CBOR 双向导入导出和逐字节验证、分位数密度估计与 R 参考数据",
+        "timerify 构造调用、函数属性、参数记录、同步和异步直方图采样"
       ],
       "note": ""
     },
