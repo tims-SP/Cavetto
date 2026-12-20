@@ -22,7 +22,7 @@ pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{
-    parse_focus_props, parse_layout_and_visual, NodeCategory, OverflowProp,
+    extract_public_id, parse_focus_props, parse_layout_and_visual, NodeCategory, OverflowProp,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
@@ -50,10 +50,14 @@ impl InputState {
         self.slider_preview.clear();
         self.sync_fields(scene);
         if let Some(id) = self.focused {
-            if scene
-                .node(id)
-                .is_none_or(|node| !focusable(node) && !self.keeps_busy_focus(scene, node))
-            {
+            if scene.node(id).is_none_or(|node| {
+                let enabled = focusable(node);
+                if self.focused_busy_button() || !enabled {
+                    !(enabled || busy_button(node)) || !self.same_button(scene, node)
+                } else {
+                    false
+                }
+            }) {
                 self.focused = None;
             }
         }
@@ -63,20 +67,31 @@ impl InputState {
     // A temporary loading state must not redirect the user's next Space
     // press to Rune's fallback control. Keep the existing focus path only
     // while this is the very same mounted button, never by public id.
-    fn keeps_busy_focus(&self, scene: &Scene, node: &SceneNode) -> bool {
-        flag(node, "busy")
-            && flag(node, "disabled")
-            && scene.same_button_binding(&self.scene, node.id)
+    pub(super) fn focused_busy_button(&self) -> bool {
+        self.focused
+            .and_then(|id| self.scene.node(id))
+            .is_some_and(busy_button)
+    }
+
+    fn same_button(&self, scene: &Scene, node: &SceneNode) -> bool {
+        scene.same_button_binding(&self.scene, node.id)
             && parse_focus_props(&node.attrs).focusable != Some(false)
             && self.scene.node(node.id).is_some_and(|old| {
-                old.parent == node.parent && old.attrs.get("id") == node.attrs.get("id")
+                old.parent == node.parent
+                    && extract_public_id(&old.attrs) == extract_public_id(&node.attrs)
             })
-            && node
-                .parent
-                .is_some_and(|parent| scene.input_path(parent, parent))
+            && node.parent.map_or_else(
+                || scene.root_id() == Some(node.id),
+                |parent| scene.input_path(parent, parent),
+            )
             && !flag(node, "hidden")
             && !node.attrs.get("display").is_some_and(|v| v == "none")
+            && !node.attrs.get("open").is_some_and(|v| v == false)
     }
+}
+
+fn busy_button(node: &SceneNode) -> bool {
+    category(node) == NodeCategory::Button && flag(node, "busy") && flag(node, "disabled")
 }
 
 fn flag(node: &SceneNode, key: &str) -> bool {
@@ -364,7 +379,7 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
         if !node.attrs.contains_key("opacity") {
             el = el.opacity(0.58);
         }
-        if view.inputs.focused != Some(node.id) || !flag(node, "busy") {
+        if view.inputs.focused != Some(node.id) || !busy_button(node) {
             return el.disabled(true);
         }
         el = el.aria_disabled(true);

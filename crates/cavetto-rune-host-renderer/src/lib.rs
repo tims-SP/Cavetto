@@ -112,7 +112,7 @@ impl RuneView {
     /// Refresh published state and schedule only live Motion timelines.
     /// Window hosts flush platform input first, then share this poll with Web.
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
-        let changed = self.refresh(false);
+        let changed = self.refresh_with_focus(false, tx);
         if changed {
             tx.instant();
         }
@@ -157,6 +157,18 @@ impl RuneView {
             "omitted_content_blurs": self.filters.omitted(),
             "cpu_content_blurs": self.filters.drawn(),
         })
+    }
+
+    /// Refresh a mounted Rune view in its current transaction. A replacement
+    /// button can reuse the previous numeric path within one publication. Do
+    /// not transfer keyboard activation to a different owner or listener.
+    pub fn refresh_with_focus(&mut self, force: bool, tx: &mut rune::Tx) -> bool {
+        let busy = self.inputs.focused_busy_button();
+        let changed = self.refresh(force);
+        if busy && self.inputs.focused.is_none() {
+            tx.blur();
+        }
+        changed
     }
 
     /// Refresh the view from the latest publication. A forced refresh is also

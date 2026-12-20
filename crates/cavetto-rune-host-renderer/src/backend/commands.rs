@@ -27,7 +27,7 @@ fn advance(d: &mut MotionDomain, ms: f64, single: bool) -> Result<Value, String>
     Ok(json!({"snapshot":d.snapshot(), "clock":d.clock, "presentation":presentation}))
 }
 
-pub(super) fn handle(view: &mut RuneView, command: UiMotionCommand) -> bool {
+pub(super) fn handle(view: &mut RuneView, command: UiMotionCommand, tx: &mut rune::Tx) -> bool {
     let mut d = view.motion.lock();
     let redraw = matches!(
         &command,
@@ -108,7 +108,7 @@ pub(super) fn handle(view: &mut RuneView, command: UiMotionCommand) -> bool {
         }
     };
     drop(d);
-    let changed = redraw && outcome.is_ok() && view.refresh(true);
+    let changed = redraw && outcome.is_ok() && view.refresh_with_focus(true, tx);
     let _ = reply.send(outcome);
     changed
 }

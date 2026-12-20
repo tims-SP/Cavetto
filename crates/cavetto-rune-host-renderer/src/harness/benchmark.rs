@@ -152,7 +152,7 @@ pub fn run_window(
                     publish_ui_host_state(&shared, &scene, GENERATION, |_| {});
                     tx.instant();
                     awaiting.store(true, Ordering::Release);
-                    state.refresh(true)
+                    state.refresh_with_focus(true, tx)
                 });
             }
             outcome => {

@@ -113,14 +113,14 @@ fn forward(
                 }
                 Work::Published => window.update_if(|view, tx| {
                     tx.instant();
-                    view.refresh(false)
+                    view.refresh_with_focus(false, tx)
                 }),
                 Work::Input(job) => window.update_if(move |view, tx| {
                     inject::request(view, tx, job);
                     false
                 }),
                 Work::Motion(cmd) => window.update_if(move |view, tx| {
-                    let changed = commands::handle(view, cmd);
+                    let changed = commands::handle(view, cmd, tx);
                     if changed {
                         // The Scene already contains this tick's sampled values.
                         // Interpolating a second time would lag the Motion clock.

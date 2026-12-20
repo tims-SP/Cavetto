@@ -132,7 +132,7 @@ mod browser {
             publish_ui_host_state(&self.shared, scene, generation, |_| {});
             self.app.update_if(|state, tx| {
                 tx.instant();
-                state.refresh(false)
+                state.refresh_with_focus(false, tx)
             });
         }
     }

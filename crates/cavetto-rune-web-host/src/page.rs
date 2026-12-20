@@ -48,7 +48,7 @@ impl Page {
     pub(super) fn refresh(&self, force: bool) {
         self.app.update_if(move |state, tx| {
             tx.instant();
-            state.refresh(force)
+            state.refresh_with_focus(force, tx)
         });
     }
 

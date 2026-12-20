@@ -2,9 +2,9 @@
 use super::*;
 
 fn publish(rt: &mut Runtime<RuneView>, mutations: &[serde_json::Value]) {
-    rt.update(|view, _| {
+    rt.update(|view, tx| {
         view.shared.0.lock().scene.apply_batch(mutations).unwrap();
-        assert!(view.refresh(false));
+        assert!(view.refresh_with_focus(false, tx));
     });
     rt.frame(1. / 60.);
 }
@@ -156,4 +156,53 @@ fn busy_button_does_not_borrow_focus_from_an_identically_named_sibling() {
     assert_eq!(rt.state.inputs.focused, Some(4));
     busy(&mut rt, false);
     assert_eq!(rt.state.inputs.focused, Some(4));
+}
+
+#[test]
+fn busy_replacement_must_not_own_the_old_focus_path_in_a_single_publication() {
+    for mode in ["listener", "alias", "owner", "generation"] {
+        let mut rt = start();
+        match mode {
+            "owner" => {
+                let (other, _) = runtime();
+                rt.update(|view, tx| {
+                    view.shared.0.lock().scene = other.state.scene.clone();
+                    assert!(view.refresh_with_focus(true, tx));
+                });
+                rt.frame(1. / 60.);
+            }
+            "generation" => {
+                rt.state.shared.0.lock().generation += 1;
+                busy(&mut rt, false);
+            }
+            "alias" => publish(
+                &mut rt,
+                &[
+                    json!(["attr", 3, "busy", false]),
+                    json!(["attr", 3, "disabled", false]),
+                    json!(["attr", 3, "testId", "replacement"]),
+                ],
+            ),
+            _ => publish(
+                &mut rt,
+                &[
+                    json!(["event", 3, "click", false]),
+                    json!(["event", 3, "click", true]),
+                    json!(["attr", 3, "busy", false]),
+                    json!(["attr", 3, "disabled", false]),
+                ],
+            ),
+        }
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert_ne!(
+            focused.as_deref(),
+            Some(node_key(rt.state.generation, 3).as_str()),
+            "unexpected focus after {mode}"
+        );
+        assert_ne!(rt.state.inputs.focused, Some(3), "{mode}");
+    }
 }

@@ -55,7 +55,7 @@ impl OffscreenSurface {
     /// Sample the latest publication without advancing the application clock.
     pub fn refresh(&mut self) {
         self.runtime.update(|state, tx| {
-            state.refresh(true);
+            state.refresh_with_focus(true, tx);
             // Cavetto already sampled the timeline. Avoid a second implicit
             // interpolation by the renderer between deterministic samples.
             tx.instant();
