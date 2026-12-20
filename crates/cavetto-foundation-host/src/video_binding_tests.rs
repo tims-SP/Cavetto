@@ -235,3 +235,67 @@ mod linux {
         Ok(())
     }
 }
+
+#[test]
+fn revoked_idle_video_cannot_mutate_or_disclose_a_playlist_after_reopen() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("profile");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, permissions::dashboard_sources(), root.clone())?;
+    for file in ["private.mp4", "other.mp4", "private.srt"] {
+        fs::write(app.root.join(file), b"local data").unwrap();
+    }
+    let send = |app: &mut Workspace, runtime: &mut Runtime, request| {
+        let click = permissions::gesture(app, "video", request);
+        app.dispatch(runtime, &[click])
+    };
+    let redacted = |app: &mut Workspace| {
+        let payload = app.provider_payload(VIDEO).unwrap().unwrap();
+        assert_eq!(payload["playlist"], json!([]));
+        assert_eq!(payload["available"], json!([]));
+        assert_eq!(payload["subtitle_files"], json!([]));
+        assert_eq!(payload["current"], Value::Null);
+        assert!(!payload.to_string().contains("private"));
+    };
+    let show = permissions::gesture(&app, "shell", json!({"action":"video"}));
+    app.dispatch(&mut runtime, &[show])?;
+    send(
+        &mut app,
+        &mut runtime,
+        json!({"action":"video_import","path":"private.mp4"}),
+    )?;
+    let visible = app.provider_payload(VIDEO)?.unwrap();
+    let id = visible["current"].as_str().unwrap();
+    assert_eq!(visible["playlist"][0]["name"], "private.mp4");
+    assert!(!app.media.videos.has_player());
+    let subject = app.apps[&VIDEO].subject.clone();
+    let index = app.core.data_dir(&subject)?.join("videos.json");
+    let original = fs::read(&index).unwrap();
+    app.core
+        .gateway(&subject)?
+        .revoke(subject.generation(), "storage.app")?;
+    for action in [
+        json!({"action":"video_import","path":"other.mp4"}),
+        json!({"action":"video_seek","position":3.5}),
+        json!({"action":"video_subtitle","text":"00:00:00,000 --> 00:00:02,000\nPrivate"}),
+        json!({"action":"video_remove","id":id}),
+    ] {
+        assert!(send(&mut app, &mut runtime, action).is_err());
+        assert_eq!(fs::read(&index).unwrap(), original);
+        redacted(&mut app);
+    }
+    app.close(&mut runtime);
+    let mut reopened = Workspace::start(&mut runtime, permissions::dashboard_sources(), root)?;
+    redacted(&mut reopened);
+    let show = permissions::gesture(&reopened, "shell", json!({"action":"video"}));
+    reopened.dispatch(&mut runtime, &[show])?;
+    assert!(send(
+        &mut reopened,
+        &mut runtime,
+        json!({"action":"video_remove","id":id})
+    )
+    .is_err());
+    assert_eq!(fs::read(&index).unwrap(), original);
+    reopened.close(&mut runtime);
+    Ok(())
+}

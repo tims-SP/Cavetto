@@ -237,6 +237,82 @@ pub struct StorageSummary {
     pub host_directory_sync_supported: bool,
 }
 
+/// Host-side use of one generation's declared private storage. Dropping the
+/// lease releases its resource. Revocation releases it even while the caller
+/// holds the lease. This is not a transaction or a filesystem path grant.
+#[must_use = "the private storage resource is released when the lease is dropped"]
+pub struct AppStorageLease {
+    owner: crate::Subject,
+    gateway: std::sync::Weak<cavetto_capability_gateway::AppGateway>,
+    handle: String,
+}
+
+impl AppStorageLease {
+    /// Recheck before using or delivering results produced on another turn.
+    /// Neither granting access again nor reinstalling revives an old handle.
+    pub fn permits(&self, subject: &crate::Subject) -> bool {
+        self.owner == *subject
+            && subject.is_live()
+            && self
+                .gateway
+                .upgrade()
+                .is_some_and(|gateway| gateway.is_handle_active(subject.generation(), &self.handle))
+    }
+}
+
+impl Drop for AppStorageLease {
+    fn drop(&mut self) {
+        if let Some(gateway) = self.gateway.upgrade() {
+            let generation = self.owner.generation();
+            if gateway.release_handle(generation, &self.handle).is_err() {
+                // A retired gateway already owns teardown.
+                debug_assert!(!gateway.is_handle_active(generation, &self.handle));
+            }
+        }
+    }
+}
+
+impl crate::Core {
+    /// Keep a private provider operation or cancellable resource under the
+    /// active release's storage authority. A short synchronous use may pass
+    /// `()`. Long-lived consumers must react to resource teardown and recheck
+    /// the lease before publishing results. The lease pins no installation.
+    ///
+    /// # Errors
+    /// Rejects undeclared, unsupported, denied or retired callers and any
+    /// resource in excess of the gateway's existing handle budget.
+    pub fn hold_app_storage<T: Send + 'static>(
+        &self,
+        subject: &crate::Subject,
+        resource: T,
+    ) -> Result<AppStorageLease, String> {
+        const STORAGE: &str = "storage.app";
+        let app = self
+            .running
+            .get(subject.app())
+            .filter(|app| app.subject == *subject && subject.is_live())
+            .ok_or("foreign or retired storage owner")?;
+        if !app
+            .manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest.capabilities.iter().any(|cap| cap == STORAGE))
+        {
+            return Err("private storage not declared by this release".into());
+        }
+        let handle = app.gateway.own_handle(
+            subject.generation(),
+            STORAGE,
+            "private provider storage",
+            resource,
+        )?;
+        Ok(AppStorageLease {
+            owner: subject.clone(),
+            gateway: std::sync::Arc::downgrade(&app.gateway),
+            handle,
+        })
+    }
+}
+
 impl crate::Core {
     /// Return path-free usage totals for the UI. Large media contribute their
     /// lengths without entering the bounded file read or export path.
@@ -700,6 +776,62 @@ fn read_bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod summary_tests {
     use super::*;
+
+    #[test]
+    fn private_storage_follows_declarations_generation_and_live_handles() {
+        use crate::package::Manifest;
+        use cavetto_capability_gateway::GrantScope;
+        use std::sync::Arc;
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut core = crate::Core::open_spaces(StorageSpaces::unified(temp.path())).unwrap();
+        let mut activate = |name: &str, declared: bool| {
+            let mut manifest = Manifest::new(name, "publisher", 1, 1);
+            if declared {
+                manifest.capabilities.push("storage.app".into());
+            }
+            let bytes = manifest.pack(b"app").unwrap();
+            core.import_package(&bytes, &format!("{:x}", Sha256::digest(&bytes)))
+                .unwrap();
+            core.activate(name, |_| Ok(())).unwrap()
+        };
+        let omitted = activate("omitted", false);
+        let owner = activate("owner", true);
+        let other = activate("other", true);
+        assert!(core.hold_app_storage(&omitted, ()).is_err());
+        let resource = Arc::new(());
+        let temporary = core.hold_app_storage(&owner, resource.clone()).unwrap();
+        assert_eq!(Arc::strong_count(&resource), 2);
+        drop(temporary);
+        assert_eq!(Arc::strong_count(&resource), 1);
+        let lease = core.hold_app_storage(&owner, resource.clone()).unwrap();
+        let neighbour = core.hold_app_storage(&other, ()).unwrap();
+        assert!(lease.permits(&owner));
+        assert!(!lease.permits(&other));
+        let gateway = core.gateway(&owner).unwrap();
+        gateway.revoke(owner.generation(), "storage.app").unwrap();
+        assert_eq!(Arc::strong_count(&resource), 1);
+        assert!(!lease.permits(&owner));
+        assert!(neighbour.permits(&other));
+        assert!(core.hold_app_storage(&owner, ()).is_err());
+        gateway
+            .grant(owner.generation(), "storage.app", GrantScope::Session)
+            .unwrap();
+        let renewed = core.hold_app_storage(&owner, ()).unwrap();
+        assert!(renewed.permits(&owner));
+        assert!(!lease.permits(&owner));
+        gateway
+            .set_os_denied(owner.generation(), "storage.app", true)
+            .unwrap();
+        assert!(!renewed.permits(&owner));
+        assert!(core.hold_app_storage(&owner, ()).is_err());
+        core.close(other.app());
+        let replacement = core.activate(other.app(), |_| Ok(())).unwrap();
+        assert!(!neighbour.permits(&other));
+        assert!(!neighbour.permits(&replacement));
+        assert!(core.hold_app_storage(&other, ()).is_err());
+        assert!(core.hold_app_storage(&replacement, ()).is_ok());
+    }
 
     #[test]
     fn staging_does_not_publish_on_cancel_or_replace_a_late_conflict() {

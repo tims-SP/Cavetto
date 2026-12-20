@@ -7,7 +7,7 @@ use cavetto_core::{
     exchange::{Lease, Operation, ResourceRef, SaveRequest},
     package::{Dependency, Feature, Manifest, Phase, Requirement},
     presentation::{MountId, Skin},
-    storage::{CleanupScope, StorageSpaces, UninstallLevel},
+    storage::{AppStorageLease, CleanupScope, StorageSpaces, UninstallLevel},
     tasks::{Status, TaskId},
     Core, Subject,
 };
@@ -565,7 +565,7 @@ pub struct Workspace {
     status: String,
     home: HomeState,
     media: MediaState,
-    video_access: Option<(Subject, String)>,
+    video_access: Option<AppStorageLease>,
     scene: Scene,
 }
 
@@ -791,28 +791,23 @@ impl Workspace {
     }
 
     fn video_access_live(&self) -> bool {
-        self.video_access.as_ref().is_some_and(|(subject, id)| {
-            subject.is_live()
-                && self
-                    .apps
-                    .get(&VIDEO)
-                    .is_some_and(|app| app.subject == *subject)
-                && self
-                    .core
-                    .gateway(subject)
-                    .is_ok_and(|gateway| gateway.is_handle_active(subject.generation(), id))
+        self.apps.get(&VIDEO).is_some_and(|app| {
+            self.video_access
+                .as_ref()
+                .is_some_and(|lease| lease.permits(&app.subject))
         })
     }
 
     fn release_video_access(&mut self) {
-        if let Some((subject, id)) = self.video_access.take() {
-            if let Ok(gateway) = self.core.gateway(&subject) {
-                // A concurrent retirement already owns the handle teardown.
-                if gateway.release_handle(subject.generation(), &id).is_err() {
-                    debug_assert!(!gateway.is_handle_active(subject.generation(), &id));
-                }
-            }
+        self.video_access = None;
+    }
+
+    fn video_storage<T: Send + 'static>(&self, resource: T) -> Result<AppStorageLease, String> {
+        let owner = self.apps.get(&VIDEO).ok_or("video unavailable")?;
+        if owner.subject.app() != APPS[VIDEO] {
+            return Err("wrong video provider".into());
         }
+        self.core.hold_app_storage(&owner.subject, resource)
     }
 
     // Admit storage access before opening the decoder. The gateway owns only
@@ -822,27 +817,8 @@ impl Workspace {
         open: impl FnOnce(&mut VideosState) -> Result<UiMediaStream, String>,
     ) -> Result<(), String> {
         self.release_video_access();
-        let subject = self
-            .apps
-            .get(&VIDEO)
-            .ok_or("video unavailable")?
-            .subject
-            .clone();
-        let manifest = self.core.manifest(subject.app())?;
-        if subject.app() != APPS[VIDEO]
-            || manifest.version != subject.version()
-            || !manifest.capabilities.iter().any(|c| c == "storage.app")
-        {
-            return Err("video storage access unavailable".into());
-        }
         let revoker = std::sync::Arc::new(std::sync::OnceLock::new());
-        let handle = self.core.gateway(&subject)?.own_handle(
-            subject.generation(),
-            "storage.app",
-            "video playback",
-            revoker.clone(),
-        )?;
-        self.video_access = Some((subject, handle));
+        self.video_access = Some(self.video_storage(revoker.clone())?);
         let result = open(&mut self.media.videos).and_then(|stream| {
             // This cell is written exactly once. Hand the final reference to
             // the gateway, including when it revoked while the decoder opened.
@@ -1037,7 +1013,22 @@ impl Workspace {
                 &self.root,
                 &self.core.data_dir(&self.apps[&BOOKS].subject)?,
             ))),
-            VIDEO => Ok(Some(self.media.videos.payload(&self.root))),
+            VIDEO => {
+                // Never scan Home or expose the old playlist to a revoked
+                // generation, including when no decoder is running.
+                let read = self.video_storage(());
+                if read.is_err() || (self.media.videos.has_player() && !self.video_access_live()) {
+                    self.media.videos.stop();
+                    self.release_video_access();
+                    return Ok(Some(json!({
+                        "playlist": [], "available": [], "current": null,
+                        "position": 0, "playing": false, "surface": false,
+                        "playback": "unsupported", "subtitle_files": [],
+                        "status": "Video storage access is unavailable."
+                    })));
+                }
+                Ok(Some(self.media.videos.payload(&self.root)))
+            }
             _ => Ok(None),
         }
     }
@@ -1468,10 +1459,22 @@ impl Workspace {
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         self.access.dismiss();
-        if owner == VIDEO && self.media.videos.has_player() && !self.video_access_live() {
-            self.stop_playback()?;
-            return Err("video access revoked".into());
-        }
+        let _operation = if owner == VIDEO {
+            if self.media.videos.has_player() {
+                if !self.video_access_live() {
+                    self.stop_playback()?;
+                    return Err("video access revoked".into());
+                }
+                None
+            } else if matches!(action, VideoPlay) {
+                // start_video binds its own cancellable lease before opening.
+                None
+            } else {
+                Some(self.video_storage(())?)
+            }
+        } else {
+            None
+        };
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
                 self.status = "Access unchanged.".into();
