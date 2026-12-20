@@ -151,6 +151,8 @@ fn late_samples(now: i64, start: i64, remaining: usize) -> usize {
 }
 
 #[cfg(test)]
+mod tail;
+#[cfg(test)]
 mod tests;
 
 struct Frame {

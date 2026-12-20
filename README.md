@@ -15,6 +15,7 @@ To build both formats on Linux, install the [native build prerequisites](docs/sp
 ```sh
 npm ci
 python3 tools/verify_rune_dependencies.py
+python3 tools/build_media.py fetch
 python3 tools/package_core.py linux --release --deb --out target/linux-desktop
 (cd target/linux-desktop && sha256sum --check SHA256SUMS)
 ```
@@ -32,7 +33,9 @@ python3 tools/e2e/run-portable-upgrade.py --previous "$PREVIOUS_DIR" \
 
 ## Run Cavetto from source
 
-With Rust, Node and the [platform prerequisites](docs/specs/devtools-and-ci-runbook.md) installed, run the following from the project root.
+Install Rust, Node, Python 3.11+ with tar extraction filters, GNU make and the [platform prerequisites](docs/specs/devtools-and-ci-runbook.md). The first native build compiles pinned FFmpeg libraries and the audio adapter. On Linux, use GCC, a POSIX shell and the ALSA runtime with a configured default device. Playback runs inside Cavetto. No external player is required.
+
+Run the following from the project root. For offline media builds, run `python3 tools/build_media.py fetch` online first, preserve the cache (`CAVETTO_MEDIA_CACHE` or `$XDG_CACHE_HOME/cavetto/media`, defaulting to `~/.cache/cavetto/media`), then set `CAVETTO_MEDIA_OFFLINE=1`. Cargo, npm and the SpiderMonkey archive have separate caches.
 
 ```sh
 npm ci
@@ -50,12 +53,14 @@ The desktop, Web and mobile Host crates use SpiderMonkey exclusively (active Her
 
 ### Browser development
 
-Install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The browser runs Rune for drawing and eight independent SpiderMonkey WASI Workers for the Foundation application set.
+Install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The [video decoder](docs/product/features/FTR-ECO-002-foundation-workspace.md#embedded-video) also needs GNU make and Python. Build it with the same WASI SDK used for the preview. The browser runs Rune for drawing and eight independent SpiderMonkey WASI Workers for the Foundation application set.
 
 ```sh
 rustup target add wasm32-unknown-unknown wasm32-wasip1
 python3 tools/verify_rune_dependencies.py
-WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
+export WASI_SDK_PATH=/path/to/wasi-sdk
+python3 tools/build_media.py wasm --out pkg/cavetto_video.wasm
+npm run dev:core:web -- --feed=/path/to/feed.xml
 ```
 
 The `npm run preview:web` shortcut runs the SpiderMonkey WASI Workers directly. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/evidence/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
@@ -76,7 +81,7 @@ npm run dev
 npm run preview:web
 ```
 
-[Foundation workspace](docs/product/features/FTR-ECO-002-foundation-workspace.md) hosts Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video. Use the Shell navigation to switch applications; switching skins preserves provider generations and persisted state. Business state stays in each Provider sandbox, caches in app cache, and user exports in Cavetto Home. Real hardware playback (mpv/GPU), optional WebDAV accounts and production signing remain platform verification items.
+[Foundation workspace](docs/product/features/FTR-ECO-002-foundation-workspace.md) hosts Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video. Use the Shell navigation to switch applications; switching skins preserves provider generations and persisted state. Business state stays in each Provider sandbox, caches in app cache, and user exports in Cavetto Home. Physical audio, hardware decoding, optional WebDAV accounts and production signing remain platform verification items.
 
 The smaller [Reading desk](docs/product/features/FTR-ECO-001-reading-desk.md) example remains a minimal Feed Reader → Staging Board → File Manager Rust workflow with three Scene roots. Both use [Core](crates/cavetto-core/README.md) with trusted bindings. The six-platform JavaScript matrix covers a separate runtime.
 
