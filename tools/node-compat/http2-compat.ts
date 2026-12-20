@@ -469,7 +469,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     validateFields(fields,"response",this.strictSingleValueFields);
     const status=Number(fields[":status"] ?? 200)|0;
     if(status<200 || status>599) throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
-    fields[":status"]=status;
+    fields[":status"] ??= 200;
     if(options.sendDate!==false && !Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
       fields.date=new Date().toUTCString();
     }

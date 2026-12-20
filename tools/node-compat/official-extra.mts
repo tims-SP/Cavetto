@@ -112,6 +112,7 @@ const cases = selection.length ? selection : [
   "fs-write-stream-file-handle", "fs-write-stream-flush", "fs-write-stream-fs",
   "fs-write-stream-patch-open", "fs-write-stream-throw-type-error", "fs-write-stream",
   "module-globalpaths-nodepath", "module-setsourcemapssupport", "process-setsourcemapsenabled",
+  "dgram-ref", "dgram-unref", "dgram-membership", "dgram-multicast-set-interface",
   "dgram-bind-sync", "dgram-connect-sync", "dgram-setTTL", "dgram-multicast-setTTL",
   "dgram-setBroadcast", "dgram-multicast-loopback", "dgram-createSocket-type", "dgram-sendto",
   "dgram-connect-send-callback-buffer", "dgram-connect-send-callback-buffer-length",

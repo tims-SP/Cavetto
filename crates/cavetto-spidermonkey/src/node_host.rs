@@ -353,6 +353,7 @@ impl NodeHost {
             "child_spawn" | "child_spawn_sync" | "child_kill" | "child_ref" => {
                 return Err("ENOTSUP: child process platform".into())
             }
+            "udp_multicast" => self.io.udp_multicast(id, a)?,
             "udp_option" => {
                 let op = a[1].as_str().ok_or("EINVAL: expected a socket option")?;
                 let value = if a[2].is_null() {

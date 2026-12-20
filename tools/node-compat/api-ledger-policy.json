@@ -530,7 +530,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围，尚不支持加入组播组。",
+        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围。加入组播组仅限回环接口，IPv6 指定来源的组播成员操作返回 ENOTSUP。",
         "每个本地接收端最多保留 32 条未交付记录，超限淘汰最早的记录，内容计入现有字节配额。"
       ],
       "source_refs": [
@@ -538,7 +538,8 @@
         "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
         "tools/node-compat/net-address.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/src/node_io.rs"
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -550,7 +551,8 @@
         "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
         "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文",
         "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离",
-        "本地 UDP 发送方在回调中关闭后仍可接收已提交的数据报，按来源和内容匹配，每条记录只交付一次"
+        "本地 UDP 发送方在回调中关闭后仍可接收已提交的数据报，按来源和内容匹配，每条记录只交付一次",
+        "ref/unref、关闭后调用、组播接口与成员参数校验，Linux IPv4 回环组播加入、退出和指定来源的成员操作"
       ],
       "note": ""
     },

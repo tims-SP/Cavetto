@@ -65,14 +65,31 @@ pub(super) fn address(endpoint: SocketAddr) -> Value {
            "family": if endpoint.is_ipv4() { "IPv4" } else { "IPv6" }})
 }
 
+mod multicast;
+
 impl NodeIo {
-    pub(crate) fn udp_option(&self, id: u64, op: &str, value: Option<u32>) -> Result<Value, &'static str> {
+    fn datagram(&self, id: u64) -> Result<Arc<UdpSocket>, &'static str> {
         self.valid(id).ok_or("EBADF: datagram socket is closed")?;
-        let socket = if self.udp_id == Some(id) {
+        if self.udp_id == Some(id) {
             self.fixed_udp.upgrade()
         } else {
             self.local_udp.get(&id).map(|peer| peer.socket.clone())
-        }.ok_or("EBADF: expected a bound datagram socket")?;
+        }.ok_or("EBADF: expected a bound datagram socket")
+    }
+
+    pub(crate) fn udp_multicast(&self, id: u64, args: &Value) -> Result<Value, &'static str> {
+        let socket = self.datagram(id)?;
+        multicast::apply(
+            &socket,
+            args[1].as_str().ok_or("EINVAL: multicast option")?,
+            args[2].as_str().ok_or("EINVAL: multicast address")?,
+            args[3].as_str().ok_or("EINVAL: multicast interface")?,
+            args[4].as_str(),
+        )
+    }
+
+    pub(crate) fn udp_option(&self, id: u64, op: &str, value: Option<u32>) -> Result<Value, &'static str> {
+        let socket = self.datagram(id)?;
         let sock = socket2::SockRef::from(socket.as_ref());
         let ipv6 = socket.local_addr().map_err(|_| "EBADF: socket address")?.is_ipv6();
         let result = match (op, value) {

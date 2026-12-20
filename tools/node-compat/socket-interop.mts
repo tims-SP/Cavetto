@@ -88,6 +88,11 @@ const script = String.raw`{
       u.setSendBufferSize(15000);
       const sizes = [u.getRecvBufferSize(),u.getSendBufferSize()];
       const options = [u.setTTL(16),u.setMulticastTTL(4),u.setMulticastLoopback(1)];
+      options.push(u.unref()===u,u.ref()===u,u.setMulticastInterface(bound.address));
+      u.addMembership("239.255.0.25",bound.address);
+      u.dropMembership("239.255.0.25",bound.address);
+      u.addSourceSpecificMembership(bound.address,"232.0.0.25",bound.address);
+      u.dropSourceSpecificMembership(bound.address,"232.0.0.25",bound.address);
       u.connectSync(bound.port,bound.address);
       const samePort = u.remoteAddress().port === u.address().port;
       process.nextTick(()=>order.push("tick"));
