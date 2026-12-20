@@ -12,7 +12,7 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     convert::Infallible,
     net::SocketAddr,
     pin::Pin,
@@ -32,6 +32,7 @@ use tokio_rustls::TlsAcceptor;
 
 #[cfg(target_os = "linux")]
 mod unix;
+mod field_case;
 pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
@@ -180,6 +181,7 @@ impl Drop for Chunk {
     }
 }
 struct ReplyHead {
+    names: field_case::Names,
     status: StatusCode,
     headers: hyper::HeaderMap,
     rejection: Option<Chunk>,
@@ -366,6 +368,7 @@ async fn service(
     busy: Arc<()>,
     mut writer: Option<Box<dyn AsyncWrite + Send + Unpin>>,
     prefix: Option<Vec<u8>>,
+    field_names: Option<field_case::PendingNames>,
     connection: u64,
     server: u64,
     local: Option<SocketAddr>,
@@ -558,6 +561,9 @@ async fn service(
             id: rid,
         })
     };
+    if let Some(names) = field_names {
+        names.set(head.names);
+    }
     *response.status_mut() = head.status;
     *response.headers_mut() = head.headers;
     response
@@ -566,7 +572,19 @@ async fn service(
 // so the server can send a 408 after Hyper relinquishes the connection.
 // The lock is never held across await or shared between concurrent writers.
 type Prefix = Arc<Mutex<Option<Vec<u8>>>>;
-struct HttpTransport<I>(Arc<Mutex<I>>, Prefix);
+struct HttpTransport<I> {
+    io: Arc<Mutex<I>>,
+    prefix: Prefix,
+    active: Weak<()>,
+    eof_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    casing: Option<field_case::Writer>,
+}
+
+impl<I> HttpTransport<I> {
+    fn new(io: Arc<Mutex<I>>, prefix: Prefix) -> Self {
+        Self { io, prefix, active: Weak::new(), eof_deadline: None, casing: None }
+    }
+}
 
 fn flat_fields(headers: &hyper::HeaderMap) -> Vec<String> {
     headers.iter().flat_map(|(name, value)| {
@@ -605,11 +623,25 @@ struct ConnectionControl {
 }
 
 impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
         let before = dst.filled().len();
-        let result = Pin::new(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner())).poll_read(cx, dst);
+        let result = Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_read(cx, dst);
         if matches!(result, Poll::Ready(Ok(()))) {
-            let mut data = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            // Hyper normally treats EOF during a response as immediate
+            // cancellation. If the peer half-closes after pipelining, the
+            // last handler can still be queued in the JS event loop. Give
+            // it a bounded drain window, without suppressing disconnect
+            // notification indefinitely for a streaming response.
+            if dst.remaining() != 0 && dst.filled().len() == before && self.active.strong_count() > 1 {
+                use std::future::Future;
+                let deadline = self.eof_deadline.get_or_insert_with(|| {
+                    Box::pin(tokio::time::sleep(Duration::from_millis(100)))
+                });
+                if deadline.as_mut().poll(cx).is_pending() {
+                    return Poll::Pending;
+                }
+            }
+            let mut data = self.prefix.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(prefix) = data.as_mut() {
                 let bytes = &dst.filled()[before..];
                 let n = bytes.len().min(16384usize.saturating_sub(prefix.len()));
@@ -621,13 +653,22 @@ impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
 }
 impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut *self.0.lock().unwrap()).poll_write(cx, src)
+        let this = self.get_mut();
+        let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(casing) = this.casing.as_mut() else {
+            return Pin::new(&mut *io).poll_write(cx, src);
+        };
+        let result = Pin::new(&mut *io).poll_write(cx, casing.prepare(src));
+        if let Poll::Ready(Ok(written)) = result {
+            casing.advance(written);
+        }
+        result
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.0.lock().unwrap()).poll_flush(cx)
+        Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_flush(cx)
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.0.lock().unwrap()).poll_shutdown(cx)
+        Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_shutdown(cx)
     }
 }
 
@@ -695,14 +736,18 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let weak = Arc::downgrade(&lease);
     let io = Arc::new(Mutex::new(stream));
     let response_io = io.clone();
+    let activity = Arc::downgrade(&active);
+    let casing = (!h2).then(field_case::Writer::default);
+    let names = casing.as_ref().map(|writer| writer.names.clone());
     let svc = service_fn(move |req: Request<Incoming>| {
         let writer = if req.version() == hyper::Version::HTTP_11 {
-            let stream = HttpTransport(response_io.clone(), Arc::new(Mutex::new(None)));
+            let stream = HttpTransport::new(response_io.clone(), Arc::new(Mutex::new(None)));
             Some(Box::new(stream) as Box<dyn AsyncWrite + Send + Unpin>)
         } else {
             None
         };
         let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let field_names = names.clone();
         let close_on_abort = (!h2).then(|| stop_socket.clone());
         let busy = active.clone();
         let grant = grant.clone();
@@ -712,7 +757,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         async move {
             Ok::<_, Infallible>(
                 service(
-                    req, close_on_abort, busy, writer, prefix, connection, server, local, peer, encrypted, grant, events, metrics, lease,
+                    req, close_on_abort, busy, writer, prefix, field_names, connection, server, local, peer, encrypted, grant, events, metrics, lease,
                 )
                 .await,
             )
@@ -724,7 +769,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         builder
             .max_concurrent_streams(32)
             .max_header_list_size(32768);
-        let conn = builder.serve_connection(TokioIo::new(HttpTransport(io, prefix)), svc);
+        let conn = builder.serve_connection(TokioIo::new(HttpTransport::new(io, prefix)), svc);
         drive_connection!(conn);
         return;
     }
@@ -734,15 +779,19 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .header_read_timeout(header_deadline)
         .keep_alive(true)
         .max_buf_size(16384)
+        .title_case_headers(true)
         .half_close(false);
     let timed_out = {
+        let mut transport = HttpTransport::new(io.clone(), prefix);
+        transport.active = activity;
+        transport.casing = casing;
         let conn = builder
-            .serve_connection(TokioIo::new(HttpTransport(io.clone(), prefix)), svc)
+            .serve_connection(TokioIo::new(transport), svc)
             .with_upgrades();
         drive_connection!(conn)
     };
     if timed_out {
-        let mut stream = HttpTransport(io, Arc::new(Mutex::new(None)));
+        let mut stream = HttpTransport::new(io, Arc::new(Mutex::new(None)));
         let reply = async {
             stream.write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n").await?;
             stream.shutdown().await
@@ -774,6 +823,7 @@ pub struct NodeServer {
     listeners: HashMap<u64, Listener>,
     requests: HashMap<u64, RequestSlot>,
     connections: HashMap<u64, ConnectionControl>,
+    draining: HashSet<u64>,
 }
 impl NodeServer {
     pub fn new(
@@ -808,6 +858,7 @@ impl NodeServer {
             listeners: HashMap::new(),
             requests: HashMap::new(),
             connections: HashMap::new(),
+            draining: HashSet::new(),
         }
     }
     pub(super) fn paired_ipv6(&self, addr: SocketAddr) -> bool {
@@ -1087,6 +1138,7 @@ impl NodeServer {
             return Err("EFBIG: response header count".into());
         }
         let mut out = hyper::HeaderMap::new();
+        let mut names = field_case::Names::default();
         let mut size = 0usize;
         for pair in pairs {
             let key = pair[0].as_str().ok_or("EINVAL: header name")?;
@@ -1095,6 +1147,7 @@ impl NodeServer {
             if size > 16384 {
                 return Err("EFBIG: response headers".into());
             }
+            names.push(key);
             let key = hyper::header::HeaderName::from_bytes(key.as_bytes())
                 .map_err(|_| "EINVAL: header name")?;
             let bytes = value
@@ -1185,7 +1238,7 @@ impl NodeServer {
         // Queue a validated header until flushHeaders, the first write, or end.
         // Hyper can then transmit headers and the first payload in the same poll.
         let flush = !defer || ticket.is_some() || rejection.is_some();
-        slot.pending_head = Some(ReplyHead { status, headers: out, rejection });
+        slot.pending_head = Some(ReplyHead { names, status, headers: out, rejection });
         if flush {
             self.flush_head(id)?;
         }
@@ -1347,6 +1400,12 @@ impl NodeServer {
                 Event::ConnectionClosed(server, id) => {
                     self.connections.remove(&id);
                     out.push(json!(["http_disconnected", server, id]));
+                    if self.draining.contains(&server)
+                        && !self.connections.values().any(|c| c.server == server)
+                    {
+                        self.draining.remove(&server);
+                        out.push(json!(["listener_closed", server, null]));
+                    }
                 }
                 Event::Trailers(id, values) => {
                     if self.requests.get(&id).is_some_and(RequestSlot::valid) {
@@ -1379,7 +1438,13 @@ impl NodeServer {
                 }
                 Event::ListenerClosed(id) => {
                     self.listeners.remove(&id);
-                    out.push(json!(["listener_closed", id, null]));
+                    // server.close() stops accepting immediately but the
+                    // JS server still owns its connections until they close.
+                    if self.connections.values().any(|c| c.server == id) {
+                        self.draining.insert(id);
+                    } else {
+                        out.push(json!(["listener_closed", id, null]));
+                    }
                 }
             }
         }

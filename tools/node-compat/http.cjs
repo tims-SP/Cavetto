@@ -96,7 +96,7 @@ function parseOptions(input,options,protocol){
  return o;
 }
 class OutgoingMessage extends Writable {
- constructor(){super({autoDestroy:false});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];}
+ constructor(autoDestroy=false){super({autoDestroy:autoDestroy===true});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];}
  get socket(){return this._socket}
  set socket(value){this._socket=value}
  get connection(){return this.socket}
@@ -130,6 +130,16 @@ class OutgoingMessage extends Writable {
    return this;
  }
  addTrailers(fields){this._trailers=trailers(fields)}
+ end(chunk,enc,cb){
+   // Writable would otherwise report ERR_STREAM_DESTROYED on a subsequent
+   // end(), losing the transport's original write error.
+   if(this.errored){
+     const callback=typeof chunk==='function'?chunk:typeof enc==='function'?enc:cb;
+     if(callback)process.nextTick(callback,this.errored);
+     return this;
+   }
+   return super.end(chunk,enc,cb);
+ }
  _implicitHeader(){throw error('ERR_METHOD_NOT_IMPLEMENTED','The _implicitHeader() method is not implemented')}
  flushHeaders(){if(!this.headersSent)this._implicitHeader()}
  write(chunk,enc,cb){
@@ -418,6 +428,7 @@ class ClientRequest extends OutgoingMessage {
    };
    const onClose=()=>{
      cleanup();
+     if(this.destroyed)return;
      if(!done&&res){
        done=true;
        res.destroy();

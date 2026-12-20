@@ -30,14 +30,16 @@ const cases = selection.length ? selection : [
   "http-headers-distinct-proto", "http-incoming-message-connection-setter",
   "http-incoming-message-destroy", "http-incoming-message-options",
   "http-information-headers", "http-information-processing",
+  "http-outgoing-finished", "http-outgoing-writableFinished",
   "http-outgoing-properties", "http-outgoing-proto",
   "http-outgoing-settimeout", "http-request-join-authorization-headers",
   "http-request-signal", "http-response-setheaders",
+  "http-response-splitting", "http-server-close-idle",
   "http-server-close-idle-wait-response", "http-server-de-chunked-trailer",
   "http-server-options-incoming-message", "http-server-raw-header-lookup",
   "http-set-header-chain", "http-write-head-after-set-header",
   "http-write-information", "https-agent-constructor",
-  "https-agent-getname",
+  "https-agent-getname", "https-server-options-incoming-message",
   "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
   "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
   "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
@@ -215,6 +217,16 @@ try {
       const file = "keys/"+match[1];
       Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
     }
+    // Install only the pinned test identity in the loopback host. The
+    // application still has to match the certificate and key fingerprints.
+    const tls:Record<string,string> = {};
+    if (test.startsWith("https-") && text.includes("agent1-key.pem")) {
+      const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
+      tls.BENCH_SERVER_CERT = key("agent1-cert.pem");
+      tls.BENCH_SERVER_KEY = key("agent1-key.pem");
+      tls.BENCH_HOST_CA = key("ca1-cert.pem");
+      tls.BENCH_TLS_ALIASES = JSON.stringify({localhost:"agent1","example.org":"agent1"});
+    }
     const outfile = join(dir,name);
     const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const contents = `const h=require("./official-common.cjs");
@@ -246,7 +258,7 @@ try {
       writeFileSync(outfile, "(async () => {\n"+file.text+"\n})();");
     } else await build(bundle);
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
-      env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+      env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
           test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",

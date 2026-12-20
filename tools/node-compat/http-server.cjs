@@ -95,7 +95,7 @@ module.exports=function install(http){
   _destroy(e,cb){if(!this._upgraded&&!this._rejected&&this._id!==null)b.rpc('http_abort',this._id);super._destroy(e,cb)}
  }
  class ServerResponse extends OutgoingMessage{
-  constructor(req){super();this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket?.id;this._nativeClosed=false;if(this._id!==undefined)this.socket._httpMessage=this}
+  constructor(req){super(true);this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket instanceof RequestSocket?req.socket.id:undefined;this._nativeClosed=false;if(this._id!==undefined)this.socket._httpMessage=this}
   get writableLength(){return super.writableLength+(this._framingBytes||0)}
   assignSocket(socket){
    if(this.socket||socket._httpMessage)throw fail('ERR_HTTP_SOCKET_ASSIGNED','Socket already assigned');
@@ -242,7 +242,9 @@ module.exports=function install(http){
     this.req._abortController?.abort();
     b.rpc('http_abort',this._id);
    }
-   cb(e);
+   // Injected Duplex write errors belong to the socket. The write/end
+   // callbacks receive the error without a second response error event.
+   cb(this._id===undefined&&this.socket?.errored===e?null:e);
   }
   _complete(ok){
    if(!this.req.complete&&!this.req.destroyed)this.req.destroy();
@@ -253,7 +255,7 @@ module.exports=function install(http){
    if((pending.length||!ok&&!this.finished)&&!this.destroyed)this.destroy();
    for(const cb of pending)cb(fail('ECONNRESET','response ended before write completion'));
    if(!this.socket.destroyed){this.socket.destroyed=true;this.socket.readable=this.socket.writable=false;this.socket.emit('close',!ok)}
-   if(!this.destroyed)this.emit('close')
+   if(!this.destroyed&&this.writableFinished)this.destroy()
   }
  }
  Object.assign(ServerResponse.prototype,{statusCode:200,statusMessage:undefined});
@@ -261,6 +263,9 @@ module.exports=function install(http){
   constructor(options,listener){super();if(typeof options==='function'){listener=options;options={}}this.options=options||{};
    Object.assign(this,require('./http-options.ts').serverTimeouts(this.options));
    this.timeout=0;this._connections=new Set();this._incoming=new Map();
+   this.on('connection',socket=>{
+     if(!(socket instanceof RequestSocket))this._acceptDuplex(socket);
+   });
    this.listening=false;this._address=null;this._id=null;if(listener)this.on('request',listener)}
   listen(port=0,host,callback){
    if(typeof port==='function'){callback=port;port=0}
@@ -308,6 +313,59 @@ module.exports=function install(http){
    await new Promise((resolve,reject)=>{
     if(!this.listening){this.once('close',resolve);return}
     this.close(err=>err?reject(err):resolve());
+   });
+  }
+  // An application may hand an already accepted Duplex to the HTTP
+  // server. Native listeners always go through Hyper. This bounded parser
+  // handles a single message without assuming any native socket handle.
+  _acceptDuplex(socket){
+   const {HTTPParser}=require('http-parser-js');
+   const parser=new HTTPParser(HTTPParser.REQUEST);
+   parser.maxHeaderSize=16384;
+   let req,res,bytes=0;
+   const failRequest=err=>{
+    if(req&&!req.complete)req.destroy();
+    res?.destroy();
+    if(!this.emit('clientError',err,socket))socket.destroy();
+   };
+   parser[HTTPParser.kOnHeadersComplete]=info=>{
+    if(req||info.upgrade)throw fail('ENOTSUP','Expected one HTTP request');
+    req=new (this.options.IncomingMessage||IncomingMessage)(socket);
+    req.socket=socket;
+    req.method=HTTPParser.methods[info.method];
+    req.url=info.url;
+    req.httpVersionMajor=info.versionMajor;req.httpVersionMinor=info.versionMinor;
+    req.httpVersion=info.versionMajor+'.'+info.versionMinor;
+    req.rawHeaders=info.headers.slice();
+    req.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;
+    res=new (this.options.ServerResponse||ServerResponse)(req);
+    if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
+     res.writeHead(400,{Connection:'close'});res.end();return;
+    }
+    if(!this.emit('request',req,res)){res.statusCode=404;res.end()}
+   };
+   parser[HTTPParser.kOnBody]=(data,start,length)=>{
+    bytes+=length;
+    if(bytes>1024*1024)throw fail('EFBIG','Request body limit');
+    if(!req.push(data.subarray(start,start+length)))socket.pause();
+   };
+   parser[HTTPParser.kOnHeaders]=fields=>req._receiveTrailers(fields.slice());
+   parser[HTTPParser.kOnMessageComplete]=()=>{
+    req.complete=true;
+    req.push(null);
+    socket.removeListener('data',onData);
+   };
+   const onData=data=>{
+    const result=parser.execute(Buffer.isBuffer(data)?data:Buffer.from(data));
+    if(result instanceof Error)failRequest(result);
+   };
+   socket.on('data',onData);
+   socket.once('error',failRequest);
+   socket.once('close',()=>{
+    socket.removeListener('data',onData);
+    socket.removeListener('error',failRequest);
+    if(req&&!req.complete)req.destroy();
+    if(res&&!res.writableFinished)res.destroy();
    });
   }
   _connected(key,info){
