@@ -792,6 +792,7 @@ dependencies = [
 name = "cavetto-rune-web-host"
 version = "0.1.0"
 dependencies = [
+ "cavetto-host-video",
  "cavetto-motion",
  "cavetto-rune-host-renderer",
  "cavetto-scene-mutation",
