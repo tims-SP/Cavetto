@@ -122,6 +122,8 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 同一项目的双端开发、受控发布、下载后另一个用户通过图形界面安装和两次宿主重启，见[独立应用完整验收](../product/features/FTR-ECO-005-independent-apps.md#acceptance)。
 
+该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失或呈现为窄的十六进制占位框，就会在信任安装前中断。该检查只针对这个固定名称和版式。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
+
 ## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
 
 - 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进交付制品。

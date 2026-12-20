@@ -19,6 +19,7 @@ import tempfile
 
 from dev_credentials import control_env
 from manager_publisher import Publisher, package
+from manager_title import watch
 from manager_x11 import Screen, app_child, choose, fingerprint, portal_desktop, portal_services, running, scroll_actions
 from project_sdk import require, sha256
 from project_x11 import X11, desktop_env
@@ -162,7 +163,22 @@ class Manager:
         self.read(stage + "-files", "Verify package", conditions=("publisher pub",))
         if stage == "install":
             self.reject_broken_copy(version)
+        if not repair and self.versions[version]["name"] == "Cavetto 笔记":
+            self.verify_title(stage, version)
+            return
         self.click("Verify package")
+
+    def verify_title(self, stage, version):
+        require(self.screen.image.size == (820, 680), "Expected a 1x notes review window")
+        with tempfile.TemporaryDirectory(dir=self.files) as folder:
+            frames = Path(folder)
+            result = watch(self.window, frames, lambda: self.click("Verify package"))
+            for label in ("first", "last"):
+                self.save(f"{stage}-title-{label}", frames / (label + ".png"))
+            self.record("title-rendering", version=version, **result)
+            if result["invalid_at_ms"] is not None:
+                self.save(f"{stage}-title-invalid", frames / "invalid.png")
+                raise AssertionError("Cavetto 笔记 had a missing or unreadable glyph on the review page")
 
     def review(self, stage, version, *, previous=None, retained=False):
         self.offer(stage, version)

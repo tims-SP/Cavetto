@@ -17,11 +17,62 @@ DRIVERS = Path(__file__).resolve().parents[1] / "e2e"
 with patch.object(sys, "path", [str(DRIVERS), *sys.path]):
     import manager_compact as compact
     import manager_repair as recovery
+    import manager_title as title
     import manager_x11 as x11
     manager = importlib.import_module("run-linux-manager")
 
 
 class ManagerScreenTest(unittest.TestCase):
+    @staticmethod
+    def title_frame(widths, *, review=True):
+        image = Image.new("RGB", (240, 64), "#121214")
+        draw = ImageDraw.Draw(image)
+        if review:
+            draw.rectangle((7, 10, 93, 18), fill="#14dbb8")
+        x = 89
+        for width in widths:
+            draw.rectangle((x, 38, x + width - 1, 56), outline="white")
+            x += 20 if width >= 13 else 13
+        return image
+
+    def test_two_full_width_glyphs_and_signature_heading_are_required(self):
+        self.assertTrue(title.readable(self.title_frame([18, 19])))
+        self.assertFalse(title.readable(self.title_frame([18, 19], review=False)))
+        for widths in ([], [18], [7, 7], [7, 19], [18, 7], [38]):
+            frame = self.title_frame(widths)
+            self.assertTrue(title.visible(frame))
+            self.assertEqual(title.glyphs(frame), widths)
+            self.assertFalse(title.readable(frame), widths)
+
+    def test_even_a_transient_missing_glyph_fails_after_a_correct_repaint(self):
+        files = self.title_frame([], review=False)
+        good = self.title_frame([18, 19])
+        bad = self.title_frame([7, 7])
+        for first, middle, invalid_time in ((bad, good, 0), (good, bad, 490), (good, good, None)):
+            sample = Mock(side_effect=[files, files, first, middle, good])
+            with (patch.object(title.time, "monotonic", side_effect=[0, .005, .010, .500, 4.020]),
+                  patch.object(title.time, "sleep"), patch("builtins.print")):
+                initial, last, failure, report = title.observe(sample)
+            self.assertIs(initial, first)
+            self.assertIs(last, good)
+            self.assertIs(failure, None if invalid_time is None else bad)
+            self.assertEqual(report["invalid_at_ms"], invalid_time)
+            self.assertEqual(report["first_gap_ms"], 5)
+            self.assertEqual(report["frames"], 3)
+            self.assertGreaterEqual(report["span_ms"], 4000)
+
+    def test_failed_title_still_records_evidence_before_trust(self):
+        with tempfile.TemporaryDirectory() as work:
+            driver = Mock(files=Path(work))
+            driver.screen.image.size = (820, 680)
+            with patch.object(manager, "watch", return_value={"invalid_at_ms": 0}):
+                with self.assertRaisesRegex(AssertionError, "missing or unreadable"):
+                    manager.Manager.verify_title(driver, "download", 1)
+            self.assertEqual([call.args[0] for call in driver.save.call_args_list],
+                             ["download-title-first", "download-title-last", "download-title-invalid"])
+            driver.record.assert_called_once_with("title-rendering", version=1, invalid_at_ms=0)
+            driver.click.assert_not_called()
+
     def test_narrow_window_keeps_wide_destructive_actions_but_ignores_backgrounds(self):
         image = Image.new("L", (320, 568), 11)
         draw = ImageDraw.Draw(image)
