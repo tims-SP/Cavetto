@@ -56,12 +56,30 @@ def read(z, name):
     return json.loads(z.read(name + ".json"))
 
 
-def screenshot(z, stem, metadata, system=False):
+def capture_operation(reply, metadata, seen, stem):
+    """A screenshot must come from its own completed CLI capture."""
+    artifact = reply["data"]["artifact"]
+    operation = reply.get("operationId")
+    session = reply.get("sessionId")
+    generation = metadata.get("generation")
+    require(reply.get("ok") is True and reply.get("status") == "completed"
+            and metadata.get("capture") == "dev-cli"
+            and all(isinstance(value, str) and value for value in (operation, session, generation))
+            and operation == artifact.get("operation_id") and operation not in seen
+            and session == artifact.get("session_id") and generation == artifact.get("generation_id"),
+            f"{stem}: invalid or reused capture receipt")
+    seen.add(operation)
+
+
+def screenshot(z, stem, metadata, system=False, operations=None):
     raw = z.read(stem + ".png")
     with Image.open(io.BytesIO(raw)) as image:
         require(image.format == "PNG" and max(ImageStat.Stat(image.convert("RGB")).stddev) > 1, stem)
     if not system:
-        descriptor = read(z, stem)["data"]["artifact"]
+        reply = read(z, stem)
+        if operations is not None:
+            capture_operation(reply, metadata, operations, stem)
+        descriptor = reply["data"]["artifact"]
         require(descriptor["byte_size"] == len(raw) and descriptor["sha256"] == digest(raw), stem)
     if "sha256" in metadata:
         require(metadata["sha256"] == digest(raw), stem)
@@ -73,6 +91,8 @@ def check_inputs(flow, target, name):
     """Check routed controls and capture identities, not only coincidentally equal counts."""
     desktop = target != "web" and target not in MOBILE
     signed = name.startswith("signed-")
+    require(all(isinstance(event, list) and len(event) == 2 and type(event[1]) is int and event[1] > 0
+                for event in flow["actions"]), f"{name}: invalid action revision")
     actions = [event[0] for event in flow["actions"]]
     if name.startswith("references-"):
         steps = ("nav-reader collect nav-reader collect save-as nav-reader nav-files nav-board save-as save-documents "
@@ -227,8 +247,9 @@ def check_flow(z, target, name):
                 "CLI and Web Worker versions differ")
     result.update(engine_version=checks[0]["engine_version"], verified_launches=len(checks))
     check_inputs(flow, target, name)
+    operations = set()
     for stem, capture in flow["captures"].items():
-        screenshot(z, prefix + stem, capture, target in MOBILE)
+        screenshot(z, prefix + stem, capture, target in MOBILE, operations)
     if name.startswith("references-"):
         refs = flow["references"]
         require(refs["stale_reference"] == "denied" and refs["invalid_skin"] == "default"

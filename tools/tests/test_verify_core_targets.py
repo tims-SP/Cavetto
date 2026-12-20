@@ -98,6 +98,22 @@ class CoreTargetChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, name):
                         screenshot(z, name, {"sha256": digest(raw)})
 
+    def test_duplicate_or_mismatched_capture_receipts_are_rejected(self):
+        from tools.verify_core_targets import capture_operation
+        artifact = {"generation_id": "gen-1", "session_id": "sess-test", "operation_id": "op-1"}
+        proof = {"ok": True, "status": "completed", "sessionId": "sess-test", "operationId": "op-1",
+                 "data": {"artifact": artifact}}
+        metadata = {"generation": "gen-1", "capture": "dev-cli"}
+        seen = set()
+        capture_operation(proof, metadata, seen, "home")
+        with self.assertRaisesRegex(ValueError, "saved"):
+            capture_operation(proof, metadata, seen, "saved")
+        for change in ({"operationId": "op-2"}, {"sessionId": "other"}, {"ok": False}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "home"):
+                capture_operation(dict(proof, **change), metadata, set(), "home")
+        with self.assertRaisesRegex(ValueError, "home"):
+            capture_operation(proof, dict(metadata, generation="gen-2"), set(), "home")
+
     def test_every_boot_must_match_the_explicit_application_set(self):
         for name, count in (("references-chromium", 3), ("signed-chromium", 5)):
             boot = {"instances": 8, "engine": "JavaScript-C153", "nodes": 79, "toHostFrameMs": 300}
@@ -122,11 +138,15 @@ class CoreTargetChecks(unittest.TestCase):
         captures = ("00-home 00-apps 00-activity 00-control 00-settings-light "
                     "motion-turn motion-reverse 01-reader 02-board 02-deck 03-sidebar 04-picker "
                     "task-waiting task-cancelled 05-saved 05-changed").split()
-        flow = {"actions": [[key, i] for i, key in enumerate(actions)], "captures": dict.fromkeys(captures)}
+        flow = {"actions": [[key, i] for i, key in enumerate(actions, 1)], "captures": dict.fromkeys(captures)}
         with self.assertRaisesRegex(ValueError, "cache cleanup"):
             check_inputs(flow, "linux", "compact")
         flow["cache_cleanup"] = "ui"
         check_inputs(flow, "linux", "compact")
+        for revision in (0, -1, True, "1"):
+            invalid = [[key, revision] for key in actions]
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "revision"):
+                check_inputs(dict(flow, actions=invalid), "linux", "compact")
         with self.assertRaisesRegex(ValueError, "sequence"):
             check_inputs(dict(flow, actions=flow["actions"][8:]), "linux", "compact")
         flow["actions"].pop(-3)
@@ -163,7 +183,7 @@ class CoreTargetChecks(unittest.TestCase):
                                    ("linux", "nav-board nav-apps nav-apps nav-apps nav-board save-as save-archive")):
             name = "signed-" + platform
             steps = start + sequence.split() + ["nav-board", "board-remove"]
-            flow["actions"] = [[key, i] for i, key in enumerate(steps)]
+            flow["actions"] = [[key, i] for i, key in enumerate(steps, 1)]
             if platform != "linux":
                 check_inputs(flow, platform, name)
                 with self.assertRaisesRegex(ValueError, "grant claim"):
