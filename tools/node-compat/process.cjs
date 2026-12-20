@@ -152,5 +152,5 @@ proc.exit = function exit(code) {
   terminateInstance(exitCode ?? 0);
 };
 const uid = rpc("uid");
-if (uid !== null) proc.getuid = () => uid;
+if (uid !== null) proc.getuid = () => rpc("uid");
 module.exports = proc;

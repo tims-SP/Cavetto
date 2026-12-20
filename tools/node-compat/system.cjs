@@ -12,6 +12,7 @@ module.exports=function install(os,proc) {
   },
  });
  if(typeof proc.getuid!=='function')return;
+ Object.assign(proc,require('./process-credentials.ts').credentials());
  const info=rpc('os_info');
  Object.defineProperty(proc,'platform',{value:'linux',writable:false,configurable:true,enumerable:true});
  os.platform=()=>proc.platform;

@@ -469,6 +469,7 @@ try {
     } else await build(bundle);
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_CREDENTIALS:["process-euid-egid","process-uid-gid","process-initgroups","process-setgroups"].includes(test)?"1":"0",
         BENCH_SOURCE_MAPS:sourceMaps?"1":undefined,
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
           (test==="fs-write-stream-patch-open" || test==="worker-process-env")?JSON.stringify([filename,"child"]):undefined,
