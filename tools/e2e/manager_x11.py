@@ -135,8 +135,22 @@ def app_child(owner, executable):
         close()
 
 
-def choose(window, title, path):
+def _cancel_button(image, env):
+    # GTK deployments can have a header bar or a bottom action row.
+    # Read only the controls, never the filenames in the main list.
+    for edge in (0, image.height - 84):
+        strip = image.crop((0, edge, image.width, edge + 84))
+        enlarged = strip.resize((2 * strip.width, 2 * strip.height))
+        for mode in (11, 6):
+            point = text_point(enlarged, "Cancel", env, mode=mode)
+            if point:
+                return point[0] // 2, edge + point[1] // 2
+
+
+def choose(window, title, path, *, cancel_button=False):
     """Only type a test path after the expected GTK chooser owns focus. No chooser screenshots."""
+    require(not cancel_button or path is None, "Cannot both cancel and select a file")
+
     def active_picker():
         # xfwm4 can briefly have no active client while mapping a dialog.
         with suppress(subprocess.CalledProcessError):
@@ -149,7 +163,20 @@ def choose(window, title, path):
             return window.command("getactivewindow") == window.wid
 
     wid = until(active_picker, title, timeout=40)
-    if path is None:
+    if cancel_button:
+        # Escape may close GTK with a generic incomplete response. Click
+        # the rendered Cancel action for an unambiguous user cancellation.
+        def locate():
+            require(window.command("getactivewindow") == wid, "File chooser lost focus")
+            raw = subprocess.check_output(["import", "-window", wid, "png:-"],
+                                          env=window.env, timeout=20)
+            with Image.open(io.BytesIO(raw)) as picker:
+                return _cancel_button(picker, window.env)
+
+        x, y = until(locate, "Cancel button in GTK", timeout=45)
+        require(window.command("getactivewindow") == wid, "File chooser lost focus")
+        window.command("mousemove", "--window", wid, x, y, "click", 1)
+    elif path is None:
         window.command("key", "Escape")
     else:
         window.command("key", "--clearmodifiers", "ctrl+l")
@@ -249,9 +276,9 @@ def note_card(image):
     return ImageOps.autocontrast(card).resize((card.width * 3, card.height * 3), Image.Resampling.LANCZOS)
 
 
-def text_point(image, label, env):
+def text_point(image, label, env, *, mode=6):
     """Locate a launch button in the original client image, even when Apps was rearranged."""
-    data = ocr(image, env, 6, options=("tsv",))
+    data = ocr(image, env, mode, options=("tsv",))
     entries = []
     for line in data.splitlines()[1:]:
         row = line.split("\t")

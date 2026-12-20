@@ -87,6 +87,31 @@ class ManagerScreenTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "xdg-desktop-portal-gtk.*--portal-prefix"):
                 x11.portal_services(Path(root))
 
+    def test_cancel_locator_reads_action_rows_and_maps_back_to_the_client(self):
+        image = Image.new("RGB", (900, 580), "white")
+        ImageDraw.Draw(image).rectangle((0, 84, 899, 495), fill="black")
+        for attempts, expected in (([(84, 66)], (42, 33)), ([None, None, (900, 68)], (450, 530)),
+                                   ([None] * 4, None)):
+            with patch.object(x11, "text_point", side_effect=attempts) as locate:
+                self.assertEqual(x11._cancel_button(image, {}), expected)
+                for call in locate.call_args_list:
+                    self.assertEqual(call.args[0].convert("L").getextrema(), (255, 255))
+                    self.assertEqual(call.args[1], "Cancel")
+
+    def test_explicit_cancel_requires_focus_and_cannot_select_a_path(self):
+        window = Mock(wid="owner")
+        with self.assertRaisesRegex(AssertionError, "both cancel and select"):
+            x11.choose(window, "Select", Path("file"), cancel_button=True)
+        window.command.assert_not_called()
+        window.command.side_effect = ["dialog", "Select access", "dialog", "other"]
+        image = io.BytesIO()
+        Image.new("RGB", (500, 400)).save(image, format="PNG")
+        with patch.object(x11.subprocess, "check_output", return_value=image.getvalue()), \
+             patch.object(x11, "_cancel_button", return_value=(30, 42)):
+            with self.assertRaisesRegex(AssertionError, "lost focus"):
+                x11.choose(window, "Select", None, cancel_button=True)
+        self.assertFalse(any("click" in call.args for call in window.command.call_args_list))
+
     def test_short_version_is_rechecked_on_a_single_frame(self):
         with tempfile.TemporaryDirectory() as root:
             window = Mock()
