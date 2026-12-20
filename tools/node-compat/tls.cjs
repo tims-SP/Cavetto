@@ -10,7 +10,8 @@ const activeHellos=new WeakMap();
 class TLSSocket extends Socket{
  #hasCA;#rejectUnauthorized;#servername;
  constructor(socket,settings){
-  const options=socket??settings??{};
+  const wrap=socket instanceof Socket && settings?.isServer===true;
+  const options=wrap ? settings : socket??settings??{};
   super(options);
   this.encrypted=true;
   this._trace=options.enableTrace===true;
@@ -21,7 +22,7 @@ class TLSSocket extends Socket{
   this.#servername=options.servername;
   this.servername=null;
   this.alpnProtocol=null;
-  if(socket==null && options.ALPNProtocols!=null){
+  if((wrap || socket==null) && options.ALPNProtocols!=null){
    const protocols=options.ALPNProtocols;
    if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
    if(Array.isArray(protocols))for(const entry of protocols){
@@ -29,6 +30,34 @@ class TLSSocket extends Socket{
    }
    this._alpnWire=require('./alpn.ts').alpnWire(protocols);
   }
+  if(wrap)this.#wrapServer(socket,options);
+ }
+ #wrapServer(socket,options){
+  const fail=(message,code)=>Object.assign(new Error(message),{code});
+  if(socket.encrypted||socket.server==null||socket._id===null||socket.destroyed||socket._pipe)
+   throw fail('TLS server requires an accepted raw socket','ERR_TLS_INVALID_STATE');
+  if(options.requestCert)
+   throw fail('TLS identity and trust policy are host supplied','EACCES');
+  if(options.ALPNCallback!==undefined)
+   throw Object.assign(TypeError('ALPN callbacks require a TLS listener'),{code:'ENOTSUP'});
+  tlsContext.validate(options,true);
+  if(options.secureContext!=null){
+   const digest=tlsContext.contextIdentity(options.secureContext);
+   if(!digest || !b.rpc('tls_identity',digest))throw fail('TLS identity must be installed by the host','EACCES');
+  }else tlsContext.serverOptions(options,createHash);
+  const id=socket._id;
+  if(!b.rpc('tls_accept',id,this._alpnWire??null,this._trace)){
+   throw fail('TLS handshake rejected','ERR_TLS_INVALID_STATE');
+  }
+  this._scope=socket._scope;
+  this._adoptEndpoints(socket);
+  this.server=socket.server;
+  this._id=id;
+  this.secureConnecting=true;
+  socket._id=null;
+  b.sockets.set(id,this);
+  this.once('close',()=>socket.destroy());
+  socket.once('close',()=>this.destroy());
  }
  setServername(name){
   if(typeof name!=='string')throw Object.assign(TypeError('The "name" argument must be of type string. Received '+require('./argument-errors.ts').received(name)),{code:'ERR_INVALID_ARG_TYPE'});
@@ -71,6 +100,14 @@ class TLSSocket extends Socket{
  hostConnected(info,local){
   const negotiated=info?.alpnProtocol;
   this.alpnProtocol=typeof negotiated==='string'&&negotiated!==""?negotiated:false;
+  if(info?.server && this.secureConnecting){
+   this.secureConnecting=false;
+   this.servername=info.servername??false;
+   this._tlsInfo=info;
+   this.emit('secure');
+   if(!this.destroyed&&!this.isPaused())this.read(0);
+   return;
+  }
   // Only a successful native chain and hostname check reaches this callback.
   // A self-signed leaf pinned by the host is not an application trust root.
   if(info?.localAlias){
