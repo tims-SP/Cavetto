@@ -38,6 +38,34 @@ function makeBoot(web) {
   return {
     name: "shared-pure-modules",
     setup(build) {
+      // The pinned assert comparator overwrites an active path entry when
+      // only one side repeats. Keep the pair for the lifetime of the descent.
+      const comparator=require.resolve("assert/build/internal/util/comparisons.js");
+      build.onLoad({filter:/comparisons[.]js$/},args=>{
+        if (args.path!==comparator && fs.realpathSync(args.path)!==comparator) return;
+        const source=fs.readFileSync(comparator,"utf8");
+        // Keep these replacements exact so a dependency change fails at build
+        // time instead of silently reverting a subset of the Node 24 behavior.
+        let contents=source;
+        function replace(before,after,count=1) {
+          if(contents.split(before).length!==count+1) throw Error("Unexpected assert comparator: "+before);
+          contents=contents.replaceAll(before,after);
+        }
+        replace("memos.position++;",
+          "if (memos.val1.has(val1) || memos.val2.has(val2)) return false; memos.position++;");
+        replace("return val1 == val2;",
+          "return val1 == val2 || (numberIsNaN(val1) && numberIsNaN(val2));");
+        replace("isBoxedPrimitive(val1) && !isEqualBoxedPrimitive(val1, val2)",
+          "isBoxedPrimitive(val1) ? !isEqualBoxedPrimitive(val1, val2) : isBoxedPrimitive(val2)");
+        replace("Date.prototype.getTime.call(val1) !== Date.prototype.getTime.call(val2)",
+          "!objectIs(Date.prototype.getTime.call(val1), Date.prototype.getTime.call(val2))");
+        replace("!areSimilarRegExps(val1, val2)", "val1.lastIndex !== val2.lastIndex || !areSimilarRegExps(val1, val2)");
+        for (const name of ["val1","val2"]) {
+          replace("getOwnNonIndexProperties("+name+", ONLY_ENUMERABLE)",
+            "(strict ? getOwnNonIndexProperties("+name+", ONLY_ENUMERABLE) : Object.keys("+name+").filter(isNonIndex))",2);
+        }
+        return {contents,loader:"js"};
+      });
       if (web) {
         build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
           if (path.basename(args.importer) === "crypto.cjs") {

@@ -86,13 +86,19 @@ export function installAssertions(strictEqual: Compare) {
   installAsyncAssertions();
   strictEqual = installErrorAssertions(strictEqual);
   function compare(actual: unknown, expected: unknown, partial: boolean) {
-    const active = new Map<object, object>();
+    // Paired active-path memo maps: while a pair (a, b) is on the current recursion path,
+    // encountering the same pair again means both sides share the same backedge. If either
+    // side is already active but paired with a different partner, the cycle is unpaired.
+    const activeActual = new Map<object, object>();
+    const activeExpected = new Map<object, object>();
     function equal(a: unknown, b: unknown): boolean {
       if (Object.is(a, b)) return true;
       if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-      if (active.has(b)) return active.get(b) === a;
+      if (activeExpected.has(b)) return activeExpected.get(b) === a;
+      if (activeActual.has(a)) return false;
       if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return false;
-      active.set(b, a);
+      activeActual.set(a, b);
+      activeExpected.set(b, a);
       try {
         if (a instanceof Set && b instanceof Set) {
           if ((!partial && a.size !== b.size) || !subset([...a], [...b], equal)) return false;
@@ -105,6 +111,7 @@ export function installAssertions(strictEqual: Compare) {
           if ((!partial && a.length !== b.length) || a.length < b.length) return false;
           let i = 0;
           for (let j = 0; j < b.length; j++) {
+            if (partial && !(j in b)) continue;
             while (i < a.length && ((i in a) !== (j in b) || !equal(a[i],b[j]))) i++;
             if (++i > a.length) return false;
           }
@@ -122,17 +129,20 @@ export function installAssertions(strictEqual: Compare) {
           for (let k = 0; k < left.length && next < right.length; k++) {
             if (Object.is(left[k],right[next])) next++;
           }
-          return next === right.length;
+          if (next !== right.length) return false;
         } else if (Object.prototype.toString.call(a) !== "[object Object]") {
           return strictEqual(a,b);
         }
         const keys = (obj: object) => Reflect.ownKeys(obj).filter(key =>
           Object.prototype.propertyIsEnumerable.call(obj,key) &&
-          !(Array.isArray(obj) && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)));
+          !((Array.isArray(obj) || ArrayBuffer.isView(obj)) && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)));
         const expectedKeys = keys(b);
         return (partial || keys(a).length === expectedKeys.length) &&
           expectedKeys.every(key => Object.hasOwn(a,key) && equal(Reflect.get(a,key),Reflect.get(b,key)));
-      } finally { active.delete(b); }
+      } finally {
+        activeActual.delete(a);
+        activeExpected.delete(b);
+      }
     }
     return equal(actual, expected);
   }

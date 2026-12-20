@@ -171,9 +171,18 @@ export function installErrorAssertions(equal: Equal): Equal {
       }
     },
     notDeepEqual(a:unknown,b:unknown,message?:string|Error) {
-      if (!equalHalfFloats(a,b)) return Reflect.apply(notLoose,this,arguments);
-      if (message instanceof Error) throw message;
-      throw new assert.AssertionError({actual:a,expected:b,operator:"notDeepEqual",...(message===undefined?{}:{message})});
+      try {
+        if (!equalHalfFloats(a,b)) return Reflect.apply(notLoose,this,arguments);
+        if (message instanceof Error) throw message;
+        throw new assert.AssertionError({actual:a,expected:b,operator:"notDeepEqual",...(message===undefined?{}:{message})});
+      } catch(error) {
+        if (error instanceof assert.AssertionError && error.generatedMessage && message===undefined) {
+          const left = render(a,new Set()), right = render(b,new Set());
+          if (left!==right)
+            error.message = "Expected values not to be loosely deep-equal:\n\n"+left+"\n\nshould not loosely deep-equal\n\n"+right;
+        }
+        throw error;
+      }
     },
   });
   const deepStrictEqual = wrap(assert.deepStrictEqual,true);
