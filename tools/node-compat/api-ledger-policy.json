@@ -479,7 +479,8 @@
         "Linux 通过 ed448-goldilocks-plus 提供 Ed448、X448，Ed448 非空 context 尚未实现",
         "Linux 受限 RSA-PSS 生成要求 SHA-2 和相同摘要的 MGF1。导入密钥的签验支持独立的 SHA-2 MGF1，保留 SPKI 与 PKCS#8 参数，隐式盐长度验签支持声明的最小值及默认签名长度",
         "Linux 通过 RustCrypto 和 x509-parser 支持 AES-ECB、AES Key Wrap、DES-EDE3-CBC、扩展 GCM IV、PEM 证书公钥和 PKCS#1 签名恢复。privateEncrypt 和 publicDecrypt 只接受普通 RSA 的 PKCS#1 签名填充",
-        "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商"
+        "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商",
+        "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_crypto.rs",
@@ -498,7 +499,10 @@
         "crates/cavetto-spidermonkey/src/node_cipher/gcm.rs",
         "crates/cavetto-spidermonkey/src/node_asymmetric/okp448.rs",
         "crates/cavetto-spidermonkey/src/node_asymmetric/dsa_keys.rs",
-        "crates/cavetto-spidermonkey/src/node_cipher/key_wrap.rs"
+        "crates/cavetto-spidermonkey/src/node_cipher/key_wrap.rs",
+        "tools/node-compat/x509-legacy.ts",
+        "tools/node-compat/x509-names.ts",
+        "tools/node-compat/tls-peer-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -540,7 +544,8 @@
         "WebCrypto ChaCha20-Poly1305、AES-CTR 64 位进位、P-521 PKCS#8 导入与公钥补全、Node 生成的 P-521/SHA-512 签名验证",
         "Linux 上 Ed448 和 X448 生成、Ed448 签验与 JWK 回读、X448 Node 和 WebCrypto 共享秘密一致性",
         "Linux RustCrypto 受限 RSA-PSS 密钥生成、SPKI 与 PKCS#8 回读、摘要和盐长度约束及篡改拒绝",
-        "Linux DER 和 IEEE P1363 签验及错误输入拒绝，另用上游 18 组 ECDSA 和 2 组 EdDSA 向量独立验证"
+        "Linux DER 和 IEEE P1363 签验及错误输入拒绝，另用上游 18 组 ECDSA 和 2 组 EdDSA 向量独立验证",
+        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 592 个名称与选项组合"
       ],
       "note": ""
     },
@@ -1695,7 +1700,8 @@
         "TLS 身份由 Rust 持有，不向 JS 暴露密钥",
         "rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链。Linux 的 Unix 域套接字仍需要有效的服务器名称",
         "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。",
-        "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。"
+        "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。",
+        "详细对端证书只从宿主提供的 extra 补全本地根。服务端密钥和证书须与宿主安装的身份一致。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -1712,7 +1718,9 @@
         "tools/node-compat/url-helpers.ts",
         "tools/node-compat/tls-ca.ts",
         "crates/cavetto-spidermonkey/src/node_io/trust.rs",
-        "tools/node-compat/x509.ts"
+        "tools/node-compat/x509.ts",
+        "tools/node-compat/tls-peer.ts",
+        "tools/node-compat/tls-peer-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1734,7 +1742,8 @@
         "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
         "checkServerIdentity 的 DNS、IP、IDNA、通配符、CN 回退、引号与错误字段，SecureContext 构造、ALPN 与会话时间校验",
         "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性",
-        "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝"
+        "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝",
+        "Rustls 回环连接的本地与对端证书、两级及三级证书链、协商套件和临时密钥信息，另对照握手前与关闭后的返回值。"
       ],
       "note": ""
     },

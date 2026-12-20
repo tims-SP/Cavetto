@@ -217,7 +217,7 @@ enum Command {
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
     Upgrade(String, Option<Arc<rustls::ClientConfig>>),
-    End,
+    End(Option<u64>),
 }
 struct Timer {
     referenced: bool,
@@ -262,13 +262,16 @@ enum Event {
     Consumed(u64),
     DuplexClosed(u64, String),
     Http2(u64, Value, Option<tokio::sync::OwnedSemaphorePermit>),
-    Accepted(u64, Socket, Value),
+    // Listener and socket events have separate queues. Keep the listener
+    // alive across the handshake until JS delivery is ordered before close.
+    Accepted(u64, Socket, Value, Arc<super::node_server::ListenerGuard>),
     Connected(u64, Value, Option<SocketAddr>),
     WebSocketClose(u64, u16, String),
     Data(u64, Vec<u8>),
     Packet(u64, Vec<u8>, SocketAddr),
     Write(u64, u64),
     End(u64),
+    Shutdown(u64, u64),
     Closed(u64, String),
     Timer(u64, u64),
 }
@@ -329,6 +332,7 @@ pub(super) struct Acceptor {
 impl Acceptor {
     pub(super) async fn serve(
         self,
+        guard: Arc<super::node_server::ListenerGuard>,
         id: u64,
         stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
         capability: &str,
@@ -372,6 +376,7 @@ impl Acceptor {
                 read_credit: false,
             },
             info,
+            guard,
         ));
         let result = tokio::select! {
             biased;
@@ -392,26 +397,43 @@ enum Stream {
     ExplicitCa(Box<tokio_rustls::client::TlsStream<Box<dyn Incoming>>>, bool),
     Upgraded(Box<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>),
 }
+/// Report only negotiated public metadata and the DER certificates sent on
+/// the wire. Never expose the TLS session or signing key to JavaScript.
+pub(super) fn describe_tls(info: &mut Value, state: &rustls::CommonState) {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    info["protocol"] = json!(match state.protocol_version() {
+        Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
+        Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
+        _ => "unknown",
+    });
+    info["resumed"] = json!(state.handshake_kind() == Some(rustls::HandshakeKind::Resumed));
+    if let Some(suite) = state.negotiated_cipher_suite() {
+        info["cipher"] = json!(suite.suite().as_str());
+    }
+    if let Some(group) = state.negotiated_key_exchange_group() {
+        info["group"] = json!(group.name().as_str());
+    }
+    if let Some(certs) = state.peer_certificates() {
+        info["peer"] = Value::Array(certs.iter().map(|c| Value::String(STANDARD.encode(c))).collect());
+    }
+}
+
 impl Stream {
     fn tls_info(&self) -> Value {
-        match self {
-            Self::Tcp(_) | Self::Upgraded(_) | Self::Accepted(_) => Value::Null,
+        let mut info = json!({});
+        let state: &rustls::CommonState = match self {
+            Self::Tcp(_) | Self::Upgraded(_) | Self::Accepted(_) => return Value::Null,
             #[cfg(target_os = "linux")]
-            Self::ExplicitCa(s, alias) => json!({
-                "localAlias": alias,
-                "protocol": match s.get_ref().1.protocol_version() {
-                    Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
-                    Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
-                    _ => "unknown",
-                },
-                "resumed": s.get_ref().1.handshake_kind()==Some(rustls::HandshakeKind::Resumed),
-                "selfSignedLeaf": explicit_ca::self_signed_leaf(&s.get_ref().1),
-            }),
-            Self::Tls(s) => {
-                let c = s.get_ref().1;
-                json!({"resumed":c.handshake_kind()==Some(rustls::HandshakeKind::Resumed),"protocol":match c.protocol_version(){Some(rustls::ProtocolVersion::TLSv1_3)=>"TLSv1.3",Some(rustls::ProtocolVersion::TLSv1_2)=>"TLSv1.2",_=>"unknown"}})
+            Self::ExplicitCa(s, alias) => {
+                let client = s.get_ref().1;
+                info["localAlias"] = json!(alias);
+                info["selfSignedLeaf"] = json!(explicit_ca::self_signed_leaf(client));
+                client
             }
-        }
+            Self::Tls(s) => s.get_ref().1,
+        };
+        describe_tls(&mut info, state);
+        info
     }
 }
 impl AsyncRead for Stream {
@@ -584,6 +606,7 @@ async fn drive_socket(
     let mut resume = false;
     let mut eof = false;
     let mut ending = false;
+    let mut on_shutdown = None;
     let mut ended = false;
     let mut pending: VecDeque<(u64, Payload, usize)> = VecDeque::new();
     let mut completed = vec![];
@@ -608,6 +631,9 @@ async fn drive_socket(
             if ending && !ended {
                 writer.shutdown().await.map_err(|e| e.to_string())?;
                 ended = true;
+                if let Some(cb) = on_shutdown.take() {
+                    resource.emitter.send(Event::Shutdown(id, cb));
+                }
                 if eof {
                     return Ok(());
                 }
@@ -628,7 +654,7 @@ async fn drive_socket(
           Some(Command::Upgrade(name,config))=>{upgrade=Some((name,config));resume=false;}
           Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
           Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
-          Some(Command::End)=>ending=true
+          Some(Command::End(cb))=>{ending=true;on_shutdown=cb}
          },
          result=async {if let Some((_,p,offset))=pending.front(){writer.write(&p.data[*offset..]).await.map(Written::Bytes)}else{writer.flush().await.map(|_|Written::Flushed)}},if writing=>match result{
           Ok(Written::Bytes(0))=>return Err("socket write returned zero".into()),
@@ -1141,7 +1167,7 @@ impl NodeIo {
                 s.read_credit = false;
                 Command::Upgrade(name.into(), self.default_trust.as_ref().unwrap_or(&self.host_trust).config.clone())
             }
-            "end" => Command::End,
+            "end" => Command::End(name.parse().ok()),
             _ => return false,
         };
         s.tx.try_send(cmd).is_ok()
@@ -1218,7 +1244,7 @@ impl NodeIo {
                         out.push(json!(["child", id, child.finish(&self.launcher(), result)]));
                     }
                 }
-                Event::Accepted(id, socket, info) => {
+                Event::Accepted(id, socket, info, _guard) => {
                     if self.permissions.is_handle_active(&socket.handle) && !*socket.cancel.borrow()
                     {
                         self.sockets.insert(id, socket);
@@ -1282,6 +1308,9 @@ impl NodeIo {
                         out.push(json!(["write", id, cb]));
                     }
                 }
+                // Closing the write half may finish the whole resource before
+                // this drain. Report completion in order, ahead of Closed.
+                Event::Shutdown(id, cb) => out.push(json!(["write", id, cb])),
                 Event::End(id) => out.push(json!(["end", id])),
                 Event::Closed(id, reason) => {
                     self.local_udp.remove(&id);

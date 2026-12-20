@@ -2,14 +2,17 @@
 // Parsing never grants trust. The TLS provider independently verifies every peer.
 import {AsnParser, AsnSerializer} from "@peculiar/asn1-schema";
 import {
+  AuthorityKeyIdentifier,SubjectKeyIdentifier,KeyUsage,id_ce_authorityKeyIdentifier,id_ce_subjectKeyIdentifier,id_ce_keyUsage,id_pe_authorityInfoAccess,
   BasicConstraints, Certificate, ExtendedKeyUsage, SubjectAlternativeName,
   id_ce_basicConstraints, id_ce_extKeyUsage, id_ce_subjectAltName,
 } from "@peculiar/asn1-x509";
+import {checkName} from "./x509-names.ts";
+import {accessLocations,legacyKey,legacyName} from "./x509-legacy.ts";
 import type {Name} from "@peculiar/asn1-x509";
 import {Buffer} from "node:buffer";
 import type {KeyObject} from "node:crypto";
 
-type Provider = Pick<typeof import("node:crypto"), "createHash" | "createPublicKey" | "verify">;
+type Provider = Pick<typeof import("node:crypto"), "KeyObject" | "createHash" | "createPublicKey" | "verify">;
 const attributes = new Map([
   ["2.5.4.3", "CN"], ["2.5.4.5", "serialNumber"], ["2.5.4.6", "C"],
   ["2.5.4.7", "L"], ["2.5.4.8", "ST"], ["2.5.4.10", "O"], ["2.5.4.11", "OU"],
@@ -50,11 +53,16 @@ function decode(input: Input) {
   return Buffer.from(match[1], "base64");
 }
 
+// Only sent intermediates are visible on the X509 view. The legacy detailed
+// view separately includes an available trust anchor.
+const issuers=new WeakMap<object,object>();
+export function linkIssuer(leaf:object,issuer:object) { issuers.set(leaf,issuer); }
+
 export function certificateClass(provider: Provider) {
   // A CA list is commonly compared several times. Reuse only immutable PEM
   // inputs and private parsed data. Never share KeyObjects or returned Buffers.
   const parsed = new Map<string,{raw:Buffer;cert:Certificate}>();
-  return class X509Certificate {
+  class X509Certificate {
     readonly #raw: Buffer;
     readonly #cert: Certificate;
     #key: KeyObject | undefined;
@@ -86,12 +94,14 @@ export function certificateClass(provider: Provider) {
     }
     get subject() { return nameOf(this.#cert.tbsCertificate.subject); }
     get issuer() { return nameOf(this.#cert.tbsCertificate.issuer); }
+    get issuerCertificate() {return issuers.get(this);}
+    get infoAccess() {return accessLocations(this.#extension(id_pe_authorityInfoAccess))?.text;}
     get validFromDate() { return new Date(this.#cert.tbsCertificate.validity.notBefore.getTime()); }
     get validToDate() { return new Date(this.#cert.tbsCertificate.validity.notAfter.getTime()); }
-    get validFrom() { return displayTime(this.validFromDate); }
-    get validTo() { return displayTime(this.validToDate); }
+    get validFrom() { return displayTime(new Date(this.#cert.tbsCertificate.validity.notBefore.getTime())); }
+    get validTo() { return displayTime(new Date(this.#cert.tbsCertificate.validity.notAfter.getTime())); }
     get signatureAlgorithmOid() { return this.#cert.signatureAlgorithm.algorithm; }
-    get signatureAlgorithm() { return signatures.get(this.signatureAlgorithmOid)?.[0]; }
+    get signatureAlgorithm() { return signatures.get(this.#cert.signatureAlgorithm.algorithm)?.[0]; }
     #extension(id: string) {
       return this.#cert.tbsCertificate.extensions?.find(item => item.extnID === id)?.extnValue;
     }
@@ -129,20 +139,71 @@ export function certificateClass(provider: Provider) {
       }
       return this.#key;
     }
+    checkHost(name:string,options?:unknown) {
+      return checkName("name",name,options,this.#cert.tbsCertificate.subject,this.#extension(id_ce_subjectAltName));
+    }
+    checkEmail(email:string,options?:unknown) {
+      return checkName("email",email,options,this.#cert.tbsCertificate.subject,this.#extension(id_ce_subjectAltName));
+    }
+    checkIP(ip:string,options?:unknown) {
+      return checkName("ip",ip,options,this.#cert.tbsCertificate.subject,this.#extension(id_ce_subjectAltName));
+    }
+    checkPrivateKey(key:KeyObject) {
+      if(!(key instanceof provider.KeyObject)) throw Object.assign(new TypeError('The "pkey" argument must be an instance of KeyObject'),{code:"ERR_INVALID_ARG_TYPE"});
+      if(key.type!=="private") throw Object.assign(new TypeError("Expected a private key"),{code:"ERR_INVALID_ARG_VALUE"});
+      return this.publicKey.equals(provider.createPublicKey(key));
+    }
+    checkIssued(other:X509Certificate) {
+      if(!other || typeof other!=="object" || !(#cert in other)) throw Object.assign(new TypeError("Expected an X509Certificate"),{code:"ERR_INVALID_ARG_TYPE"});
+      // Compare issuer identifiers, without making a trust or signature claim.
+      const issuer=this.#cert.tbsCertificate.issuer;
+      if(!Buffer.from(AsnSerializer.serialize(issuer)).equals(Buffer.from(AsnSerializer.serialize(other.#cert.tbsCertificate.subject)))) return false;
+      const usage=other.#extension(id_ce_keyUsage);
+      if(usage && !AsnParser.parse(usage,KeyUsage).toJSON().includes("keyCertSign")) return false;
+      const auth=this.#extension(id_ce_authorityKeyIdentifier);
+      const subject=other.#extension(id_ce_subjectKeyIdentifier);
+      const id=auth && AsnParser.parse(auth,AuthorityKeyIdentifier).keyIdentifier;
+      if(id && subject && !Buffer.from(id.buffer).equals(Buffer.from(AsnParser.parse(subject,SubjectKeyIdentifier).buffer))) return false;
+      return true;
+    }
     verify(key: KeyObject) {
-      const signature = signatures.get(this.signatureAlgorithmOid);
+      const oid=this.#cert.signatureAlgorithm.algorithm;
+      const signature = signatures.get(oid);
       const raw = this.#cert.tbsCertificateRaw;
       if (!signature || !raw) {
         throw Object.assign(new Error("Unsupported certificate signature"), {code: "ENOTSUP"});
       }
-      if (this.signatureAlgorithmOid !== this.#cert.tbsCertificate.signature.algorithm ||
+      if (oid !== this.#cert.tbsCertificate.signature.algorithm ||
           key.asymmetricKeyType !== signature[2]) return false;
       return provider.verify(signature[1], new Uint8Array(raw), key, new Uint8Array(this.#cert.signatureValue));
     }
-    toString() {
+    toLegacyObject() {
+      const tbs=this.#cert.tbsCertificate;
+      const {modulus,exponent,pubkey,bits,asn1Curve,nistCurve}=legacyKey(this.publicKey);
+      return {
+        subject:legacyName(tbs.subject,attributes),issuer:legacyName(tbs.issuer,attributes),
+        subjectaltname:this.subjectAltName,infoAccess:accessLocations(this.#extension(id_pe_authorityInfoAccess))?.legacy,
+        ca:this.ca,modulus,exponent,pubkey,bits,valid_from:this.validFrom,valid_to:this.validTo,
+        fingerprint:this.fingerprint,fingerprint256:this.fingerprint256,fingerprint512:this.fingerprint512,
+        ext_key_usage:this.keyUsage,serialNumber:this.serialNumber,raw:this.raw,asn1Curve,nistCurve,
+      };
+    }
+    [Symbol.for("nodejs.util.inspect.custom")]() {
+      const result:Record<string,unknown>={};
+      for(const [name,getter] of inspected) result[name]=getter.call(this);
+      return result;
+    }
+    #pem() {
       const body = this.#raw.toString("base64").match(/.{1,64}/g)?.join("\n");
       return `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n`;
     }
-    toJSON() { return this.toString(); }
-  };
+    toString() { return this.#pem(); }
+    toJSON() { return this.#pem(); }
+  }
+  const inspected=new Map<string,(this:X509Certificate)=>unknown>();
+  for(const name of ["subject","subjectAltName","issuer","infoAccess","validFrom","validTo","validFromDate","validToDate","fingerprint","fingerprint256","fingerprint512","keyUsage","serialNumber","signatureAlgorithm","signatureAlgorithmOid"]) {
+    const getter=Object.getOwnPropertyDescriptor(X509Certificate.prototype,name)?.get;
+    if(getter) inspected.set(name,getter);
+  }
+  return X509Certificate;
 }

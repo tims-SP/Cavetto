@@ -223,6 +223,16 @@ class Socket extends Duplex{
  }
  _final(cb){
   if(this._resolving){this._resolving.then(()=>this._final(cb),cb);return}
+  // A TLS peer may have already sent EOF. Wait for close_notify to flush
+  // before Writable can auto-destroy and cancel the native socket.
+  if(this.encrypted && this._id!==null){
+   const id=b.nextId();
+   this._writes.set(id,context.bind(cb));
+   if(b.rpc('command',this._id,'end',String(id)))return;
+   this._writes.delete(id);
+   cb(error('TLS shutdown rejected'));
+   return;
+  }
   if(this._id!==null)b.rpc('command',this._id,'end');
   cb();
  }
@@ -342,7 +352,8 @@ class Server extends EventEmitter{
  }
  _socket(){return new Socket(this.options)}
  _accept(id,info){
-  if(!this.listening || this._connections.size>=this.maxConnections ||
+  // A completed TLS handshake can follow close() for an already accepted socket.
+  if((!this.listening && !this._tls) || this._connections.size>=this.maxConnections ||
      (this.options.blockList && (!info.remoteAddress || !info.remoteFamily ||
       this.options.blockList.check(info.remoteAddress,info.remoteFamily)))){
    b.rpc('command',id,'close');

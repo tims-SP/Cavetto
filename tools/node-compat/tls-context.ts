@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
+import {rpc} from "./bridge.cjs";
 import {received} from "./argument-errors.ts";
 import {convertALPNProtocols} from "./alpn.ts";
 
@@ -13,6 +14,25 @@ function suiteName(id:string) {
   return id.replace(/^TLS_/,"").replace("_WITH_","_").replace(/AES_(128|256)/,"AES$1")
     .replace("CHACHA20_POLY1305_SHA256","CHACHA20_POLY1305").replaceAll("_","-");
 }
+export function cipherInfo(id?:string) {
+  if(!id) return undefined;
+  return {name:suiteName(id),standardName:id.replace(/^TLS13_/,"TLS_"),
+    version:id.startsWith("TLS13_")?"TLSv1.3":"TLSv1.2"};
+}
+
+// Applications can name an installed identity. Only the host installs keys.
+export function serverOptions(options:Options,createHash:typeof import("node:crypto").createHash) {
+  if(!options?.key && !options?.cert && !options?.pfx) return options;
+  const denied=()=>Object.assign(new Error("TLS identity must be installed by the host"),{code:"EACCES"});
+  const digest=(input:unknown)=>{
+    if(typeof input!=="string" && !(input instanceof Uint8Array)) throw denied();
+    return createHash("sha256").update(input).digest("hex");
+  };
+  const {key,cert,...rest}=options;
+  if(options.pfx || !rpc("tls_identity",digest(cert)+":"+digest(key))) throw denied();
+  return rest;
+}
+
 export function inventory({suites,compression}:Inventory) {
   const names=suites.map(suiteName);
   const sorted=names.map(name=>name.toLowerCase()).sort();

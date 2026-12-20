@@ -307,7 +307,7 @@ pub(super) async fn drive(
                         (id,value,permit)
                     });
                 }
-                Some(Command::End) | None => return Ok(()),
+                Some(Command::End(_)) | None => return Ok(()),
                 _ => bail!("invalid HTTP/2 command"),
             },
             Some(result) = active.next(), if !active.is_empty() => {
