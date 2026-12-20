@@ -8,18 +8,23 @@ type Init = {bubbles?:boolean; cancelable?:boolean; composed?:boolean};
 type State = {target:unknown; current:unknown; cancelled:boolean; stopped:boolean};
 const states = new WeakMap<Event,State>();
 export class Event {
-  readonly type:string;
-  readonly bubbles:boolean;
-  readonly cancelable:boolean;
-  readonly composed:boolean;
-  readonly isTrusted=false;
-  readonly timeStamp=globalThis.performance?.now() ?? Date.now();
+  get type() { return this.#type; }
+  #type:string;
+  get bubbles() { return this.#bubbles; }
+  #bubbles:boolean;
+  get cancelable() { return this.#cancelable; }
+  #cancelable:boolean;
+  get composed() { return this.#composed; }
+  #composed:boolean;
+  get isTrusted() { return false; }
+  get timeStamp() { return this.#timeStamp; }
+  readonly #timeStamp=globalThis.performance?.now() ?? Date.now();
   constructor(type:string,opts:Init={}) {
     if (!arguments.length) required("Event");
-    this.type=`${type}`;
-    this.bubbles=!!opts?.bubbles;
-    this.cancelable=!!opts?.cancelable;
-    this.composed=!!opts?.composed;
+    this.#type=`${type}`;
+    this.#bubbles=!!opts?.bubbles;
+    this.#cancelable=!!opts?.cancelable;
+    this.#composed=!!opts?.composed;
     states.set(this,{target:null,current:null,cancelled:false,stopped:false});
   }
   get target() { return states.get(this)?.target; }
@@ -29,7 +34,19 @@ export class Event {
   get defaultPrevented() { return states.get(this)?.cancelled; }
   composedPath() { return this.currentTarget ? [this.currentTarget] : []; }
   preventDefault() { if (this.cancelable) states.get(this)!.cancelled=true; }
-  cancelBubble=false;
+  #stopped=false;
+  get cancelBubble() { return this.#stopped; }
+  set cancelBubble(value:boolean) { if(value) this.#stopped=true; }
+  get returnValue() { return !this.defaultPrevented; }
+  initEvent(type:string,bubbles=false,cancelable=false) {
+    if(this.currentTarget) return;
+    this.#type=`${type}`;
+    this.#bubbles=!!bubbles;
+    this.#cancelable=!!cancelable;
+    this.#composed=false;
+    this.#stopped=false;
+    states.set(this,{current:null,target:null,cancelled:false,stopped:false});
+  }
   stopPropagation() { this.cancelBubble=true; }
   stopImmediatePropagation() { this.stopPropagation();states.get(this)!.stopped=true; }
   get [Symbol.toStringTag]() { return "Event"; }
@@ -47,23 +64,28 @@ function port(value:unknown,field:string) {
 }
 type MessageInit = Init & {data?:unknown;origin?:string;lastEventId?:string;source?:MessagePort|null;ports?:Iterable<MessagePort>};
 export class MessageEvent extends Event {
-  readonly data:unknown;
-  readonly origin:string;
-  readonly lastEventId:string;
-  readonly source:MessagePort|null;
-  readonly ports:readonly MessagePort[];
+  get data() { return this.#data; }
+  readonly #data:unknown;
+  get origin() { return this.#origin; }
+  readonly #origin:string;
+  get lastEventId() { return this.#lastEventId; }
+  readonly #lastEventId:string;
+  get source() { return this.#source; }
+  readonly #source:MessagePort|null;
+  get ports() { return this.#ports; }
+  readonly #ports:readonly MessagePort[];
   constructor(type:string,opts:MessageInit={}) {
     if (!arguments.length) required("MessageEvent");
     super(type,opts);
     const {data=null,origin="",lastEventId="",source=null,ports=[]}=opts??{};
-    this.data=data;
-    this.origin=`${origin}`;
-    this.lastEventId=`${lastEventId}`;
-    this.source=source===null ? null : port(source,"source");
+    this.#data=data;
+    this.#origin=`${origin}`;
+    this.#lastEventId=`${lastEventId}`;
+    this.#source=source===null ? null : port(source,"source");
     if (typeof ports?.[Symbol.iterator]!=="function") {
       throw new TypeError(`MessageEvent constructor: eventInitDict.ports (${ports}) is not iterable.`);
     }
-    this.ports=Object.freeze(Array.from(ports,(p,i)=>port(p,"ports["+i+"]")));
+    this.#ports=Object.freeze(Array.from(ports,(p,i)=>port(p,"ports["+i+"]")));
   }
   initMessageEvent(type:string,bubbles=false,cancelable=false,data:unknown=null,origin="",lastEventId="",source:MessagePort|null=null,ports:MessagePort[]=[]) {
     return new MessageEvent(type,{bubbles,cancelable,data,origin,lastEventId,source,ports});
@@ -71,15 +93,18 @@ export class MessageEvent extends Event {
   override get [Symbol.toStringTag]() { return "MessageEvent"; }
 }
 export class CloseEvent extends Event {
-  readonly wasClean:boolean;
-  readonly code:number;
-  readonly reason:string;
+  get wasClean() { return this.#wasClean; }
+  readonly #wasClean:boolean;
+  get code() { return this.#code; }
+  readonly #code:number;
+  get reason() { return this.#reason; }
+  readonly #reason:string;
   constructor(type:string,opts:Init & {code?:number;wasClean?:boolean;reason?:string}={}) {
     if (!arguments.length) required("CloseEvent");
     super(type,opts);
-    this.wasClean=!!opts?.wasClean;
-    this.code=+(opts?.code??0)&65535;
-    this.reason=opts?.reason===undefined ? "" : `${opts.reason}`;
+    this.#wasClean=!!opts?.wasClean;
+    this.#code=+(opts?.code??0)&65535;
+    this.#reason=opts?.reason===undefined ? "" : `${opts.reason}`;
   }
   override get [Symbol.toStringTag]() { return "CloseEvent"; }
 }
@@ -129,5 +154,21 @@ export class EventTarget {
       }
     } finally { state.current=null;state.stopped=false; }
     return !state.cancelled;
+  }
+}
+
+export function notifyPort(target:object,type:string,data:unknown,fn:((e:MessageEvent)=>void)|null) {
+  if (!fn) return;
+  const event=new MessageEvent(type,{data});
+  const state=states.get(event)!;
+  state.target=state.current=target;
+  try { fn.call(target,event); }
+  finally { state.current=null; }
+}
+
+for(const [name,ctor] of Object.entries({Event,EventTarget,MessageEvent,CloseEvent})) {
+  Object.defineProperty(ctor,"name",{value:name,configurable:true});
+  for(const key of Object.getOwnPropertyNames(ctor.prototype)) {
+    if (key!=="constructor" && Object.getOwnPropertyDescriptor(ctor.prototype,key)?.configurable) Object.defineProperty(ctor.prototype,key,{enumerable:true,configurable:key!=="isTrusted"});
   }
 }

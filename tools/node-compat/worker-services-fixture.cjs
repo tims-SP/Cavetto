@@ -31,6 +31,26 @@ if(!isMainThread) {
     assert.equal(http.CloseEvent,CloseEvent);
     const end=new http.CloseEvent("close",{wasClean:true,code:65537,reason:123});
     assert.deepEqual([end.type,end.wasClean,end.code,end.reason],["close",true,1,"123"]);
+    for(const [ctor,fields] of [[MessageEvent,["data","origin","lastEventId","source","ports"]],[CloseEvent,["reason","wasClean","code"]]]) {
+      for(const field of fields) {
+        const desc=Object.getOwnPropertyDescriptor(ctor.prototype,field);
+        assert.equal(typeof desc.get,"function");
+        assert.equal(desc.set,undefined);
+        assert.equal(desc.enumerable,true);
+      }
+    }
+    const {port1,port2}=new MessageChannel();
+    assert.equal(port1.onmessageerror,null);
+    const received=new Promise(resolve=>{port1.onmessage=event=>{
+      assert.ok(event instanceof MessageEvent);
+      assert.equal(event.target,port1);
+      assert.equal(event.currentTarget,port1);
+      resolve(event.data);
+    };});
+    port2.postMessage("local");
+    assert.equal(await received,"local");
+    port1.close();
+    port2.close();
     const receiver=new BroadcastChannel("cross-thread");
     const local={value:1};
     bus.postMessage(local);

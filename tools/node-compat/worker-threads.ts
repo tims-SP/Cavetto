@@ -7,6 +7,7 @@ import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 export {BroadcastChannel};
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
+import {notifyPort,type MessageEvent} from "./message-events.ts";
 import {checkTransfer} from "./clone-policy";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 export const isMainThread = true;
@@ -34,7 +35,8 @@ class Port extends EventEmitter {
   #started = false;
   #referenced = false;
   #scheduled = false;
-  #handler: ((event: {data: unknown}) => void) | null = null;
+  #handler: ((event:MessageEvent)=>void)|null=null;
+  #errorHandler: ((event:MessageEvent)=>void)|null=null;
   constructor(secret: symbol, peer?: MessagePort) {
     super();
     if (secret !== token) throw invalidPort();
@@ -76,11 +78,18 @@ class Port extends EventEmitter {
       finally { this.#schedule(); }
     });
   }
-  #dispatch = (data: unknown) => this.#handler?.({data});
-  set onmessage(fn: ((event: {data: unknown}) => void) | null) {
+  #dispatch = (data: unknown) => notifyPort(this,"message",data,this.#handler);
+  #dispatchError = (data: unknown) => notifyPort(this,"messageerror",data,this.#errorHandler);
+  get onmessageerror() { return this.#errorHandler; }
+  set onmessageerror(fn:((event:MessageEvent)=>void)|null) {
+    if (this.#errorHandler) this.off("messageerror",this.#dispatchError);
+    this.#errorHandler=typeof fn==="function" ? fn : null;
+    if (this.#errorHandler) this.on("messageerror",this.#dispatchError);
+  }
+  set onmessage(fn: ((event:MessageEvent)=>void) | null) {
     if (this.#handler) this.off("message", this.#dispatch);
-    this.#handler = fn;
-    if (fn) this.on("message", this.#dispatch);
+    this.#handler = typeof fn==="function" ? fn : null;
+    if (this.#handler) this.on("message", this.#dispatch);
   }
   get onmessage() { return this.#handler; }
   start() { this.#started = true; this.#schedule(); }
@@ -104,6 +113,9 @@ class Port extends EventEmitter {
 
 function invalidPort() {
   return Object.assign(new TypeError("Illegal constructor"),{code:"ERR_CONSTRUCT_CALL_INVALID"});
+}
+for (const key of ["onmessage","onmessageerror"]) {
+  Object.defineProperty(Port.prototype,key,{enumerable:true});
 }
 type MessagePort=Port;
 export const MessagePort=new Proxy(Port,{apply(){throw invalidPort();}});
