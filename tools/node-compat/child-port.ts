@@ -13,10 +13,12 @@ export {postMessageToThread} from "./thread-services.ts";
 import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-channel.ts";
 import type {NetReply,Transfer,Ticket} from "./thread-net-protocol.ts";
 import {encodeMessage} from "./thread-message.ts";
+import {Readable,Writable} from "node:stream";
+import {childStdio} from "./worker-stdio.ts";
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]; stdin?: boolean};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
@@ -60,6 +62,7 @@ setupNet(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService=frame=>runEntry(()=>{
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
+  if(childStdio.interceptChild(frame)) return;
   deliver(frame);
 });
 class ParentPort extends EventEmitter {
@@ -71,13 +74,58 @@ class ParentPort extends EventEmitter {
   close() { closed = true; }
 }
 export const parentPort = new ParentPort();
+
+/** Worker-side stdio streams. */
+class WorkerStdin extends Readable {
+  constructor() { super({highWaterMark: 65536}); }
+  override _read() { childStdio.resumeChild("stdin"); }
+  pushChunk(data: Uint8Array) { return this.push(Buffer.from(data)); }
+  endStream() { this.push(null); }
+}
+class WorkerOutput extends Writable {
+  readonly #channel: "stdout" | "stderr";
+  constructor(channel: "stdout" | "stderr") {
+    super({decodeStrings: false});
+    this.#channel = channel;
+  }
+  override _write(chunk: unknown, encoding: BufferEncoding, callback: (error?: Error | null) => void) {
+    try {
+      const data = typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk as Uint8Array);
+      if (childStdio.sendChild(this.#channel, data)) { callback(); return; }
+      childStdio.onDrainChild(this.#channel, () => {
+        try {
+          if (childStdio.sendChild(this.#channel, data)) callback();
+          else callback(Object.assign(new Error("Worker output queue full"), {code: "ENOBUFS"}));
+        } catch (error) { callback(error as Error); }
+      });
+    } catch (error) { callback(error as Error); }
+  }
+}
+const stdinEnabled = input.stdin === true;
+// Node always exposes process.stdin as a Readable in a worker; when the parent
+// did not enable stdin it is already at end-of-input.
+const stdinStream = new WorkerStdin();
+const stdoutStream = new WorkerOutput("stdout");
+const stderrStream = new WorkerOutput("stderr");
+childStdio.attachChild("stdin", stdinStream);
+if (!stdinEnabled) stdinStream.endStream();
+childStdio.setSender(frame => transmit("service", encodeMessage(frame)));
+childStdio.setStdinEnabled(stdinEnabled);
+// Node exposes worker stdio through the process object, not worker_threads.
+Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true, enumerable: true});
+Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
+Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
 host.__cavettoThreadReceive = message => runEntry(()=>{ parentPort.emit("message", message); });
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
+  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy() &&
+    !childStdio.stdinWaiting() && childStdio.pendingOutput() === 0;
   if (idle()) runEntry(()=>{process.emit("beforeExit",exitCode())});
   const done=hasExited()||idle();
-  if(done&&!hasExited())process.emit("exit",exitCode());
+  if(done&&!hasExited()){
+    childStdio.flushChild();
+    process.emit("exit",exitCode());
+  }
   return JSON.stringify({done,exitCode:exitCode(),messages:[]});
 };
