@@ -40,21 +40,29 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const [cursor, setCursor] = createSignal<Cursor | "missing">();
   const source = () => (feed()?.source ?? "embedded") + "/" + (feed()?.revision ?? 0);
   let previousSource = source();
+  // Ambiguous identities cannot address a checkpoint or a collection.
+  // Use one filtered sequence for recovery, navigation and the title picker.
+  const articles = createMemo(() => {
+    const entries = state().articles;
+    const counts = new Map<string, number>();
+    for (const entry of entries) counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1);
+    return entries.filter(entry => counts.get(entry.id) === 1);
+  });
   const index = createMemo(() => {
     const current = cursor();
     if (!current) return 0;
     if (current === "missing") return -1;
     const prior = current.article;
-    const entries = state().articles;
+    const entries = articles();
     const found = entries.findIndex(entry => entry.id === prior.id);
-    if (found < 0 || entries.some((entry, i) => i !== found && entry.id === prior.id)) return -1;
+    if (found < 0) return -1;
     const entry = entries[found]!;
     return entry.title === prior.title
       && (entry.pages?.length ?? 0) === (prior.pages?.length ?? 0)
       && (entry.pages ?? []).every((text, page) => text === prior.pages?.[page]) ? found : -1;
   });
   createEffect(() => ({
-    current: cursor(), first: state().articles[0], position: index(), key: source(),
+    current: cursor(), first: articles()[0], position: index(), key: source(),
   }), ({ current, first, position, key }) => {
     if (previousSource !== key || (!current && first)) {
       previousSource = key;
@@ -69,30 +77,31 @@ start<FeedState>({ articles: [] }, (state, request) => {
     const current = cursor();
     return current && current !== "missing" && current.page < pages().length ? current.page : 0;
   };
-  const article = () => state().articles[index()];
+  const article = () => articles()[index()];
   const pages = () => article()?.pages || [];
   const resume = () => {
-    const { articles, progress } = state();
+    const { progress } = state();
+    const entries = articles();
     const current = cursor();
     if (!progress || (current && current !== "missing" && current.explicit)) return;
-    const target = articles.findIndex(item => item.id === progress.id);
-    const length = articles[target]?.pages?.length || 1;
+    const target = entries.findIndex(item => item.id === progress.id);
+    const length = entries[target]?.pages?.length || 1;
     if (target < 0 || !Number.isSafeInteger(progress.page) || progress.page < 0
       || progress.page >= length || (target === index() && progress.page === page())) return;
     return { index: target, page: progress.page };
   };
   const select = (target: number, nextPage: number) => {
-    const entry = state().articles[target];
-    if (!entry || state().articles.some((other, i) => i !== target && other.id === entry.id)) return;
+    const entry = articles()[target];
+    if (!entry) return;
     if (nextPage < 0 || nextPage >= (entry.pages?.length || 1)) return;
     setCursor({ article: entry, page: nextPage, explicit: true });
     if (state().trackProgress) request("read_progress", { id: entry.id, page: nextPage });
   };
   const move = (delta: number) => {
-    const n = state().articles.length;
+    const n = articles().length;
     if (n > 1) select((index() + delta + n) % n, 0);
   };
-  const fraction = () => state().articles.length ? (index() + 1) / state().articles.length : 0;
+  const fraction = () => articles().length ? (index() + 1) / articles().length : 0;
   return (
     <column id="reader" gap={12} minWidth={0} width="full" flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
@@ -146,7 +155,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
         </column>
       </Show>
       <Show when={article()} fallback={
-        <Show when={state().articles.length > 0} fallback={
+        <Show when={articles().length > 0} fallback={
           <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
         }>
           <column gap={8}>
@@ -156,13 +165,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
         </Show>
       }>
         <row id="reading-desk" minWidth={0} width="full" gap={12} flexWrap={true} align="start">
-          <Show when={state().articles.length > 1}>
+          <Show when={articles().length > 1}>
             <column minWidth={236} width={260} flexGrow={1} flexShrink={1} radius={12}
               padding={8} gap={10} background={theme().group}>
               <row flexWrap={true} align="center" justify="between" gap={6}>
                 <Action id="article-prev" compact onClick={() => move(-1)}>Previous</Action>
                 <column align="center" gap={4}>
-                  <label color={theme().muted} fontSize={13}>{index() + 1 + " / " + state().articles.length}</label>
+                  <label color={theme().muted} fontSize={13}>{index() + 1 + " / " + articles().length}</label>
                   <panel width={32} height={2} radius={1} background={theme().line} align="start">
                     <Animated id="reader-progress" prop="width" height={2} radius={1} background={theme().ink}
                       width={32 * fraction()} value={32 * fraction()} duration={180} easing="ease_out" />
@@ -174,7 +183,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
                 </Action>
               </row>
               <Show when={titles()}>
-                <WorkList id="article" items={state().articles} selected={article()}
+                <WorkList id="article" items={articles()} selected={article()}
                   title={(entry: Article) => entry.title} placeholder="Search article titles"
                   onPick={(_, target) => select(target, 0)} />
               </Show>

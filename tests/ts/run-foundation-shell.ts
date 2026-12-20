@@ -172,6 +172,14 @@ function verifyReader() {
   updated.act("collect", { action: "collect", id: "a" });
   updated.update({ articles: [a, b, a], feed: { ...initial, revision: 3 }, trackProgress: true });
   assert.ok(updated.created("article-missing"));
+  updated.act("collect", null);
+  updated.act("article-open-first", { action: "read_progress", id: "b", page: 0 });
+  updated.act("collect", { action: "collect", id: "b" });
+  updated.update({ articles: [a, b, a, c], feed: { ...initial, revision: 3 }, trackProgress: true });
+  updated.act("article-next", { action: "read_progress", id: "c", page: 0 });
+  updated.act("article-next", { action: "read_progress", id: "b", page: 0 });
+  updated.update({ articles: [a, a], feed: { ...initial, revision: 3 }, trackProgress: true });
+  assert.ok(updated.created("reader-empty"));
   updated.act("article-open-first", null);
   updated.act("collect", null);
   assert.deepEqual(updated.warnings, []);
