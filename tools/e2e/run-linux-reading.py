@@ -100,6 +100,11 @@ def drive(options, env, *, host, cli, **_):
                                ("deckBoard", "board-title")):
                 require(view.report[key][title][3] >= 27 * view.scale,
                         f"{key} needs one complete line of title text")
+            if view.client == (320, 568) and second == "Bring your own reading list":
+                # The bundled two-line title needs both full text rows. The
+                # last descenders used to be clipped even with a visible node.
+                for key, title in (("deckSecond", "article-title"), ("deckBoard", "board-title")):
+                    require(view.report[key][title][3] >= 59, f"{key} clipped the second title line")
             view.snapshot("deck")
     except Exception:
         (options.out / "failure.json").write_text(json.dumps(view.report, indent=2) + "\n")

@@ -36,7 +36,7 @@ start<BoardState>({ items: [] }, (state, request) => {
     if (entry) choose(entry);
   };
   return (
-    <column id="board" gap={16} width="full" minWidth={0} flexShrink={0}>
+    <column id="board" gap={12} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" gap={8} flexWrap={true}>
         <Heading>Staging board</Heading>
         <Show when={!state().unavailable}>
@@ -79,7 +79,7 @@ start<BoardState>({ items: [] }, (state, request) => {
                 </Show>
               </column>
             </Show>
-            <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={15} padding={6}>
+            <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={12} padding={2}>
               <label id="board-title" width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
                 {item()?.title}
               </label>

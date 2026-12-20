@@ -1,0 +1,436 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 320,
+  "height": 568,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "92867ac76450fd09b9a7cc4354e3e0de3053cf0663ae33f81f9070730eb019cd",
+    "cavetto-dev": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "bf6299a60cbf0d9acbe436225b8aedf3612c233d86326bf064385d81e981f88b",
+    "shell-deck.js": "75175b051872c050f791d027eacd87581a26f297196639438786a2a80c3cbea2",
+    "feed-reader.js": "aec33cf9014f889ad8912f6099a2d26a476d69817d43c89ef9e722ad759a3124",
+    "staging-board.js": "82852d1730e26b107011e6ddfe737920eb03bce27b8f90a80aba719f22b504e4",
+    "file-manager.js": "ad1a8233002195d116a66aafa8e06efd6ef39156f1c6279aa1efd9a353d897f4",
+    "home.js": "6a67607e77d51dc63b583b1fdd94738c906d1a7c42795299f7c409754facce18",
+    "images.js": "0b1637ab27887cad18541f4cab9ee10a293bdb63fffb4f7643c4b42ae27495b7",
+    "books.js": "b0720c758c03b0c10778638ffd5f4de1aef2fdf331acf68485cccb38df85aa26",
+    "video.js": "8938734cd53d753ba8ef3137b0fcdfc23830f82e979488cd0437a44010dc8480"
+  },
+  "captures": {
+    "initial": "346485c83706de9c14b47f4ff54cfdae9da98f18ae81f6d8cb4693defdda44ea",
+    "article-filtered": "d4586f36aa0a37ab7f1ae97b556e5a7d64875a4790dba89ccaf79ecf1c5f727b",
+    "board-filtered": "6c632a39b019a669bcb06cdaf0ffc3fee773560b0f51d489b8ac35209a256812",
+    "board": "fee367c6c38a4a7e4a29d2d147cf3eb74b32c6ad35f50dfd1f3f01e01eeec0a4",
+    "sidebar": "a7983576b78999178a4237d234ccc806bcadfd60ddc73e865e1d7dcf24a29508",
+    "deck": "475fb5b4afdc46f3bd9dae4c94705bbd21626379ed780f3ffa947451a28c8a61"
+  },
+  "clicks": [
+    {
+      "id": "nav-reader",
+      "point": [
+        65,
+        160
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-titles",
+      "point": [
+        267,
+        231
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "article-search"
+    },
+    {
+      "id": "article-pick-1",
+      "point": [
+        160,
+        351
+      ],
+      "before": 12,
+      "committed": 13,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-titles",
+      "point": [
+        266,
+        231
+      ],
+      "before": 13,
+      "committed": 14,
+      "observed": "article-titles"
+    },
+    {
+      "id": "collect",
+      "point": [
+        252,
+        351
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        40,
+        76
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-prev",
+      "point": [
+        62,
+        231
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "article-title"
+    },
+    {
+      "id": "collect",
+      "point": [
+        252,
+        321
+      ],
+      "before": 17,
+      "committed": 18,
+      "observed": "board-title"
+    },
+    {
+      "id": "board-titles",
+      "point": [
+        267,
+        231
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "board-search"
+    },
+    {
+      "id": "board-pick-1",
+      "point": [
+        160,
+        351
+      ],
+      "before": 26,
+      "committed": 27,
+      "observed": "board-title"
+    },
+    {
+      "id": "board-titles",
+      "point": [
+        266,
+        231
+      ],
+      "before": 27,
+      "committed": 28,
+      "observed": "board-titles"
+    },
+    {
+      "id": "skin-switch",
+      "point": [
+        203,
+        546
+      ],
+      "before": 28,
+      "committed": 29,
+      "observed": "skin-switch"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        34,
+        69
+      ],
+      "before": 29,
+      "committed": 30,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-next",
+      "point": [
+        220,
+        125
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "article-title"
+    },
+    {
+      "id": "skin-switch",
+      "point": [
+        200,
+        546
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "skin-switch"
+    },
+    {
+      "id": "skin-deck",
+      "point": [
+        275,
+        546
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "skin-switch"
+    },
+    {
+      "id": "article-prev",
+      "point": [
+        62,
+        135
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-next",
+      "point": [
+        198,
+        135
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "article-title"
+    }
+  ],
+  "exits": [
+    0
+  ],
+  "clientSizes": [
+    [
+      320,
+      568
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "initial": {
+    "surface": [
+      8,
+      154,
+      304,
+      370
+    ],
+    "article-prev": [
+      30,
+      217,
+      65,
+      28
+    ],
+    "article-next": [
+      178,
+      217,
+      41,
+      28
+    ],
+    "article-titles": [
+      245,
+      217,
+      45,
+      28
+    ],
+    "article-page": [
+      22,
+      347,
+      62,
+      18
+    ],
+    "collect": [
+      206,
+      307,
+      92,
+      28
+    ],
+    "article-title": [
+      22,
+      265,
+      276,
+      30
+    ]
+  },
+  "edits": [
+    {
+      "id": "article-search",
+      "focusClick": [
+        160,
+        273
+      ],
+      "characters": 7
+    },
+    {
+      "id": "board-search",
+      "focusClick": [
+        160,
+        273
+      ],
+      "characters": 7
+    }
+  ],
+  "articleTextColumns": 33,
+  "boardTextColumns": 31,
+  "board": {
+    "surface": [
+      8,
+      154,
+      304,
+      370
+    ],
+    "board-prev": [
+      30,
+      217,
+      65,
+      28
+    ],
+    "board-next": [
+      177,
+      217,
+      41,
+      28
+    ],
+    "board-titles": [
+      245,
+      217,
+      45,
+      28
+    ],
+    "save-as": [
+      24,
+      339,
+      82,
+      36
+    ]
+  },
+  "sidebar": {
+    "surface": [
+      64,
+      58,
+      248,
+      466
+    ],
+    "article-prev": [
+      76,
+      111,
+      65,
+      28
+    ],
+    "article-next": [
+      200,
+      111,
+      41,
+      28
+    ],
+    "article-titles": [
+      255,
+      111,
+      45,
+      28
+    ],
+    "article-page": [
+      68,
+      278,
+      62,
+      18
+    ],
+    "collect": [
+      68,
+      237,
+      92,
+      28
+    ]
+  },
+  "deckFirst": {
+    "surface": [
+      8,
+      58,
+      304,
+      175
+    ],
+    "article-prev": [
+      30,
+      121,
+      65,
+      28
+    ],
+    "article-next": [
+      178,
+      121,
+      41,
+      28
+    ],
+    "article-title": [
+      22,
+      169,
+      276,
+      30
+    ]
+  },
+  "deckSecond": {
+    "surface": [
+      8,
+      58,
+      304,
+      175
+    ],
+    "article-prev": [
+      30,
+      121,
+      65,
+      28
+    ],
+    "article-next": [
+      178,
+      121,
+      41,
+      28
+    ],
+    "article-title": [
+      22,
+      169,
+      276,
+      60
+    ]
+  },
+  "deckBoard": {
+    "surface": [
+      8,
+      245,
+      304,
+      175
+    ],
+    "board-prev": [
+      30,
+      308,
+      65,
+      28
+    ],
+    "board-next": [
+      177,
+      308,
+      41,
+      28
+    ],
+    "board-title": [
+      24,
+      358,
+      272,
+      60
+    ]
+  }
+}
