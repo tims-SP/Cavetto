@@ -7,7 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -164,12 +164,171 @@ class ProjectChecks(unittest.TestCase):
                 NotesProject(args, root / "copy", "web", [], existing=first)
 
 
+class DowngradeChecks(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        source = root / "notes.tsx"
+        source.write_text("notes")
+        project = SimpleNamespace(temp=root, source=source, cli="cli", record=Mock())
+        self.d = suite.registry.Distribution(project, "desktop", {})
+        self.d.url = "http://127.0.0.1:1"
+        archive = self.d.reader / "copy-1.cavetto"
+        archive.write_bytes(b"sample")
+        self.info = dict(id="org.example.notes", publisher="a" * 64, version=1, digest=sha256(archive))
+        self.d.receipts[1] = self.info
+        self.status = dict(installed=False, highest=3, id=self.info["id"], publisher=self.info["publisher"],
+                           sandbox_retained=True, version=None, needs_confirmation=False, enabled=False,
+                           previous=None, revoked_through=None)
+        self.error = "cavetto-dev error: application selection failed: version downgrade or changed release identity\n"
+
+    def attempt(self, *, code=1, error=None, output="", before=None, after=None):
+        def run(command, **kwargs):
+            if command[2] == "list":
+                listing = dict(verified=False, applications=[self.info])
+                return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(dict(ok=True, data=listing)))
+            self.assertEqual(command[2], "install")
+            return SimpleNamespace(returncode=code, stderr=self.error if error is None else error, stdout=output)
+
+        states = [before or self.status, after or self.status]
+        with patch.object(self.d, "manage", side_effect=states), patch.object(suite.registry.subprocess, "run", run):
+            self.d.install(1, reject=True)
+
+    def test_unrelated_failure_is_not_a_downgrade(self):
+        for args in (dict(code=-9), dict(code=2), dict(error="connection refused"), dict(error=""),
+                     dict(error="other\n" + self.error), dict(output="{}"), dict(code=0)):
+            with self.subTest(args=args), self.assertRaises(AssertionError):
+                self.attempt(**args)
+        self.d.project.record.assert_not_called()
+
+    def test_rejection_requires_the_same_retained_profile_before_and_after(self):
+        for field, value in (("installed", True), ("highest", 1), ("sandbox_retained", False),
+                             ("publisher", "b" * 64), ("version", 1), ("needs_confirmation", True),
+                             ("previous", 1), ("revoked_through", 2), ("highest", 3.0)):
+            changed = {**self.status, field: value}
+            for args in (dict(before=changed), dict(after=changed), dict(before=changed, after=changed)):
+                with self.subTest(field=field, args=args), self.assertRaises(AssertionError):
+                    self.attempt(**args)
+        self.d.project.record.assert_not_called()
+        self.attempt()
+        self.d.project.record.assert_called_once_with("downgrade-rejected", version=1, exit=1,
+                                                      reason=self.error.strip(), before=self.status, after=self.status)
+        rejection = self.d.project.record.call_args.kwargs
+        for field in ("version", "exit"):
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                suite.registry.check_downgrade({**rejection, field: True}, self.info["publisher"])
+
+
+class DownloadChecks(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.files = Path(folder.name)
+        key = self.files / "publisher.pub"
+        key.write_bytes(b"public")
+        self.publisher = sha256(key)
+        self.events = [dict(event="provisioned", target="registry", publisher=self.publisher)]
+        self.infos = []
+        for v in (1, 2, 3):
+            path = self.files / f"Journal {v}.cavetto"
+            path.write_bytes(bytes([v]))
+            self.events.append(dict(event="published", target="registry", version=v, signed_sha256=sha256(path)))
+            self.infos.append(dict(id=suite.registry.APP, version=v, digest=sha256(path),
+                                   publisher=self.publisher, capabilities=["storage.app"]))
+        state = dict(installed=False, enabled=False, highest=3, id=suite.registry.APP, publisher=self.publisher,
+                     sandbox_retained=True, version=None, needs_confirmation=False, previous=None, revoked_through=None)
+        self.events.append(dict(target="registry", event="downgrade-rejected", version=1, exit=1,
+                                reason=suite.registry.DOWNGRADE, before=state, after=state.copy()))
+
+    def check(self):
+        with patch.object(suite, "package", side_effect=self.infos) as command:
+            suite.verify_downloads(self.files, self.events, Path("/kit/bin/cavetto-dev"))
+            self.assertEqual(command.call_count, 3)
+            for v, call in enumerate(command.call_args_list, 1):
+                self.assertEqual(call.args[3:], ("verify", "--package", self.files / f"Journal {v}.cavetto",
+                                                  "--public", self.files / "publisher.pub"))
+
+    def test_download_bytes_receipts_and_cli_metadata_must_agree(self):
+        self.check()
+        for field, value in (("id", "other"), ("version", 3), ("publisher", "x"), ("digest", "x"),
+                             ("capabilities", [])):
+            with self.subTest(field=field), patch.dict(self.infos[1], {field: value}), self.assertRaises(AssertionError):
+                self.check()
+        with patch.dict(self.events[-1], {"reason": "offline"}), self.assertRaises(AssertionError):
+            self.check()
+        for path in list(self.files.iterdir()):
+            original = path.read_bytes()
+            path.write_bytes(b"wrong")
+            with self.subTest(path=path.name), self.assertRaises(AssertionError):
+                self.check()
+            path.write_bytes(original)
+
+    def test_unexpected_file_symlink_or_ambiguous_receipt_is_rejected(self):
+        self.events.append(self.events[-1])
+        with self.assertRaises(AssertionError):
+            self.check()
+        self.events.pop()
+        extra = self.files / "registry.token"
+        extra.write_text("placeholder")
+        with self.assertRaises(AssertionError):
+            self.check()
+        extra.unlink()
+        key = self.files / "publisher.pub"
+        key.unlink()
+        key.symlink_to("missing")
+        with self.assertRaises(AssertionError):
+            self.check()
+
+
 class ReceiptChecks(unittest.TestCase):
     """An archived, complete run is the input to the offline verifier only."""
 
     def setUp(self):
         self.root = TOOLS.parent / "docs/evidence/rune-linux-2026-12-19/ecosystem"
         self.events = json.loads((self.root / "summary.json").read_text())["events"]
+
+    def test_cli_recovery_and_desktop_handoff_are_ordered_and_bound_to_the_first_release(self):
+        run = self.root.parents[1] / "rune-linux-2026-12-20/ecosystem/summary.json"
+        events = json.loads(run.read_text())["events"]
+        suite.verify_handoff(events)
+        for kind in ("downgrade-rejected", "installed", "downloaded-app-complete", "saved",
+                     "desktop-closed", "ecosystem-complete"):
+            idx = max(i for i, e in enumerate(events) if e["event"] == kind)
+            row = events[idx]
+            rest = events[:idx] + events[idx + 1:]
+            for replacement in (rest, [row] + rest, events + [row]):
+                with self.subTest(kind=kind), self.assertRaises(AssertionError):
+                    suite.verify_handoff(replacement)
+        for field, value in (("recipients", ["cli"]), ("first_signed_sha256", "0" * 64),
+                             ("debug_revision", "rev-other")):
+            with self.subTest(field=field), patch.dict(events[-1], {field: value}), self.assertRaises(AssertionError):
+                suite.verify_handoff(events)
+        for event, field, value in (("published", "version", True), ("published", "release_sha256", "0" * 64),
+                                    ("first-release", "source_sha256", "0" * 64), ("installed", "previous", 3),
+                                    ("installed", "version", True), ("complete", "uninstalled", False),
+                                    ("downloaded-app-complete", "restarts", 1), ("desktop-closed", "exit", False)):
+            row = next(e for e in events if e["event"] == event)
+            with self.subTest(field=field), patch.dict(row, {field: value}), self.assertRaises(AssertionError):
+                suite.verify_handoff(events)
+        rollback = next(e for e in events if e["event"] == "closed" and e.get("version") == 1 and e["highest"] == 3)
+        with patch.dict(rollback, {"highest": 1}), self.assertRaises(AssertionError):
+            suite.verify_handoff(events)
+
+    def test_broken_trial_requires_the_actual_staged_write_rejection(self):
+        events = self.events
+        suite.verify_handoff(events)
+        second = next(e for e in events if e["event"] == "published" and e["version"] == 2)
+        with patch.dict(second, {"failing_trial": False}), self.assertRaises(AssertionError):
+            suite.verify_handoff(events)
+        failure = next(e for e in events if e.get("reason") == "Trial aborted after denied staged write")
+        with patch.dict(failure, {"reason": "disabled"}), self.assertRaises(AssertionError):
+            suite.verify_handoff(events)
+        position = events.index(failure)
+        rest = events[:position] + events[position + 1:]
+        for altered in (rest, events[:position] + [failure] + events[position:], [failure] + rest):
+            with self.assertRaises(AssertionError):
+                suite.verify_handoff(altered)
 
     def check_frames(self, root, events):
         suite.verify_recipients(events)

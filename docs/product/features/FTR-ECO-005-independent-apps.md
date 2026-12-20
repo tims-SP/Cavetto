@@ -73,4 +73,13 @@ python3 tools/e2e/run-ecosystem.py \
 
 The test scaffolds one application with the public SDK. Chromium and a native Linux window watch the same directory. Both must use Rune and report the [SpiderMonkey](../../../crates/cavetto-spidermonkey/src/lib.rs) version pinned by the [engine manifest](../../../tools/mozjs_prebuilt_manifest.json). A successful code reload advances each host by one generation. A page refresh preserves the current generation. After each replacement the browser must expose one new application Worker and retire the previous one. The [Cargo checks](../../../tools/verify_mozjs_prebuilt.py) verify the common adapter and bindings separately. A matching runtime version alone does not establish build provenance. Both must reject a broken edit and accept the next change. The run compares source maps in both directions, checks the TSX and configuration digests against the release manifest, then compares the first release bundle with the one that was signed. Browser, native development and installed profiles must keep separate notes. After the CLI exercises the update and recovery paths, a fresh desktop user installs the same downloads with the system file chooser, edits the note, restarts, updates and uninstalls. The last event in `summary.json` must identify both recipients. A successful CLI run alone does not satisfy this check.
 
-A controlled registry does not establish production hosting, external publisher vetting, review, revocation distribution, platform store approval or public availability.
+Keep the run's `summary.json` and `downloads/` together. The directory contains the test publisher's public key and three signed downloads. Version 2 deliberately fails on launch. Use a trusted development kit to recheck all three files after the temporary registry stops.
+
+```sh
+python3 tools/e2e/run-ecosystem.py --verify-only \
+  --dev-home "$CAVETTO_DEV_HOME" --out "$PWD/target/ecosystem-first-run"
+```
+
+This command runs `package verify` without installing or launching the samples. It compares the signed identities, permissions and digests with the recorded publication and desktop selections. It checks that the CLI refused version 1 after rollback and removal, with the same publisher, retained data and highest version 3 before and after the refusal. It also checks the order of installation, recovery, desktop restarts and removal. Older runs without the signed downloads or both status snapshots cannot pass this check.
+
+An archived key and report establish internal consistency. For publisher authentication, compare the fingerprint with a trusted independent source. Review the original screenshots and input records separately. A controlled registry does not establish production hosting, external publisher vetting, review, revocation distribution, platform store approval or public availability.
