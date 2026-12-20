@@ -2,6 +2,9 @@
 //! identity and grants come from the host. No HTTP route selects a directory.
 //! This is a development sandbox, separate from installed, signed releases.
 
+#[path = "project/picker.rs"]
+mod picker;
+
 use cavetto_core::execution::{Execution, SourceGeneration};
 use cavetto_runtime::{sourcemap::ParsedSourceMap, update::ArtifactManifest, CavettoRuntime};
 use parking_lot::Mutex;
@@ -11,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(super) const BUNDLE: &str = "dist/app.debug.js";
+pub(super) const PICKER: &str = "/bridge/project/picker";
+// The browser encodes tab, newline, quote and backslash as two bytes.
+pub(super) const PICKER_LIMIT: usize = 2 * cavetto_host_feeds::LIMIT + 1024;
 
 struct Grant {
     ticket: String,
@@ -20,6 +26,7 @@ struct Grant {
     artifact: ArtifactManifest,
     source_map: Option<ParsedSourceMap>,
     reload: bool,
+    picker: picker::Picker,
 }
 
 #[derive(Default)]
@@ -146,9 +153,13 @@ impl Project {
             artifact: serde_json::from_str(&build.manifest).map_err(|e| e.to_string())?,
             source_map: build.source_map,
             reload,
+            picker: picker::Picker::default(),
         };
-        let reply =
+        let mut reply =
             json!({"projectTicket":grant.ticket, "manifest":build.manifest, "source":build.source});
+        if grant.generation.declares("file.picker") {
+            reply["projectPicker"] = json!({"protocol":1, "appId":self.id});
+        }
         generations.pending = Some(grant);
         Ok(reply)
     }
@@ -178,6 +189,9 @@ impl Project {
         route: &str,
         body: &[u8],
     ) -> Result<Value, String> {
+        if route == PICKER {
+            return Ok(self.pick(body));
+        }
         let request: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
         let ticket = request["ticket"].as_str().ok_or("missing SDK ticket")?;
         let mut generations = self.generations.lock();
@@ -248,7 +262,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn build(root: &Path, id: &str, permissions: &[&str]) {
+    pub(super) fn build(root: &Path, id: &str, permissions: &[&str]) {
         let source = "const boot = 1;";
         let digest = cavetto_install::sha256(source.as_bytes());
         let map = r#"{"version":3,"sources":["src/main.tsx"],"names":[],"mappings":"AAAA"}"#;

@@ -45,6 +45,11 @@ pub struct FileDialog {
     worker: Option<JoinHandle<()>>,
 }
 
+/// One outstanding browser chooser. No OS path or bytes cross this boundary.
+/// Only the trusted page coordinator can request consent, and the host must
+/// consume this handle after validation and before releasing any text.
+pub struct WebSelection(Arc<()>);
+
 impl Drop for FileDialog {
     fn drop(&mut self) {
         if let Some(cancel) = self.cancel.take() {
@@ -106,7 +111,9 @@ impl FileDialog {
 
     fn app_lease(&self) -> Result<&Arc<()>, String> {
         match &self.owner {
-            DialogOwner::Application(lease) | DialogOwner::Document(lease, _) => Ok(lease),
+            DialogOwner::Application(lease) => Ok(lease),
+            DialogOwner::Document(lease, app) if !app.is_empty() => Ok(lease),
+            DialogOwner::Document(..) => Err("missing document recipient".into()),
             DialogOwner::Installer(_) => Err("foreign file dialog".into()),
         }
     }
@@ -121,6 +128,27 @@ impl FileDialog {
 }
 
 impl AppGateway {
+    /// Admit one local browser selection without asking the desktop portal.
+    /// The browser is responsible for trusted activation and prompting.
+    ///
+    /// # Errors
+    /// Rejects retired generations, revoked permissions and OS denials.
+    pub fn begin_web_selection(&self, generation: &str) -> Result<WebSelection, String> {
+        self.file_dialog_lease(generation).map(WebSelection)
+    }
+
+    /// Consume this selection once after the browser returns a document.
+    ///
+    /// # Errors
+    /// A late response cannot survive revocation, even after a new grant.
+    pub fn confirm_web_selection(
+        &self,
+        generation: &str,
+        selection: WebSelection,
+    ) -> Result<(), String> {
+        self.under_dialog_lease(generation, &selection.0, || Ok(()))
+    }
+
     /// Query available, authorized platform entry points without prompting.
     ///
     /// # Errors
@@ -277,6 +305,27 @@ mod tests {
         dialog(DialogOwner::Application(
             gateway.file_dialog_lease("g").unwrap(),
         ))
+    }
+
+    #[test]
+    fn browser_choices_are_bound_to_the_grant_and_generation_that_requested_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppGateway::session(dir.path().join("app"), "g").unwrap();
+        let other = AppGateway::session(dir.path().join("other"), "g").unwrap();
+        let begin = || app.begin_web_selection("g").unwrap();
+        assert!(app.begin_web_selection("retired").is_err());
+        assert!(app.confirm_web_selection("g", begin()).is_ok());
+        assert!(other.confirm_web_selection("g", begin()).is_err());
+        assert!(app.confirm_web_selection("old", begin()).is_err());
+        let pending = begin();
+        app.revoke("g", "file.picker").unwrap();
+        assert!(app.begin_web_selection("g").is_err());
+        app.grant("g", "file.picker", GrantScope::Session).unwrap();
+        assert!(app.confirm_web_selection("g", pending).is_err());
+        let late = begin();
+        app.set_os_denied("g", "file.picker", true).unwrap();
+        assert!(app.confirm_web_selection("g", late).is_err());
+        assert!(app.begin_web_selection("g").is_err());
     }
 
     #[test]

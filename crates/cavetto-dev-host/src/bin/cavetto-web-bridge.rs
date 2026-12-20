@@ -994,6 +994,9 @@ impl HttpRequest {
         if path == feed::ROUTE && (self.method != "POST" || self.path != feed::ROUTE) {
             return false;
         }
+        if path == project::PICKER && (self.method != "POST" || self.path != project::PICKER) {
+            return false;
+        }
         let test_client = header("origin").is_none() && access.tests.as_deref()
             .is_some_and(|token| header("x-cavetto-test") == Some(token));
         if self.method == "GET" {
@@ -1060,6 +1063,7 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
     let max = match path.split('?').next() {
         Some("/bridge/telemetry" | "/bridge/cmd-result") => 32 * 1024 * 1024,
         Some(feed::ROUTE) => feed::LIMIT,
+        Some(project::PICKER) => project::PICKER_LIMIT,
         _ => 128 * 1024,
     };
     if content_len > max || (method == "GET" && content_len != 0) { return None; }
@@ -1477,7 +1481,7 @@ async fn handle_web_conn(
             access.project.as_ref().ok_or("no active SDK project")?.request(&rt_core, &route, &body)
         }).await;
         match result {
-            Ok(Ok(data)) => send_response(&mut stream, "200 OK", "application/json", data.to_string().as_bytes(), coop_coep, "").await,
+            Ok(Ok(data)) => send_response(&mut stream, "200 OK", "application/json", data.to_string().as_bytes(), coop_coep, "Cache-Control: no-store\r\n").await,
             Ok(Err(error)) => send_response(&mut stream, "400 Bad Request", "text/plain", error.as_bytes(), coop_coep, "").await,
             Err(_) => send_response(&mut stream, "500 Internal Server Error", "text/plain", b"project host failure", coop_coep, "").await,
         }

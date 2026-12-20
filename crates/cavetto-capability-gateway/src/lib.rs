@@ -6,7 +6,9 @@ mod app_gateway;
 pub use app_gateway::{AppGateway, FileLock};
 
 mod file_dialog;
-pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSupport, InstallationFile};
+pub use file_dialog::{
+    FileDialog, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,
+};
 
 pub mod linux_host;
 pub mod native_hosts;
