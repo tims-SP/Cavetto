@@ -308,7 +308,8 @@
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/assertions.ts"
+        "tools/node-compat/assertions.ts",
+        "tools/node-compat/assert-error.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -317,7 +318,8 @@
       ],
       "tested_surfaces": [
         "官方样本中可由纯 JS shim 执行的基础断言",
-        "CallTracker 计数、错误报告及 Assert 解构行为"
+        "CallTracker 计数、错误报告及 Assert 解构行为",
+        "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记"
       ],
       "note": ""
     },
@@ -335,15 +337,18 @@
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/assertions.ts"
+        "tools/node-compat/assertions.ts",
+        "tools/node-compat/assert-error.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "strict 断言、throw 和异步 reject",
-        "严格断言与扩展比较在同一应用实例共存"
+        "严格断言与扩展比较在同一应用实例共存",
+        "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记"
       ],
       "note": ""
     },
@@ -413,7 +418,8 @@
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/encoding-interop.mts"
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/buffer-arraybuffer-interop.mts"
       ],
       "tested_surfaces": [
         "isUtf8、isAscii、Blob 不可变性和 stream",
@@ -424,7 +430,8 @@
         "atob、btoa 和 DOMException 错误，顶层 DOMException 结构化克隆与继承",
         "Buffer 常量描述符与字符串长度越界异常",
         "七种字节编解码器、BigUint64 别名、视图借用、File 属性与单独克隆",
-        "Buffer.compare、实例 compare、equals 和 copy，偏移与边界错误、字节视图、重叠和多字节类型数组复制"
+        "Buffer.compare、实例 compare、equals 和 copy，偏移与边界错误、字节视图、重叠和多字节类型数组复制",
+        "ArrayBuffer 的共享视图、构造形式、品牌检查、参数转换及越界错误"
       ],
       "note": ""
     },
@@ -2411,7 +2418,8 @@
         "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
         "tools/node-compat/handled-promise.ts",
         "tools/node-compat/process-trace-sigint.ts",
-        "crates/cavetto-spidermonkey/src/node_host/sigint.rs"
+        "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
+        "tools/node-compat/assert-error.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2436,7 +2444,8 @@
         "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
         "format 与 inspect 对类实例、无原型对象、稀疏数组尾部空位和额外属性的处理",
         "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
-        "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。"
+        "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
+        "伪造 Date 原型与普通对象的分行显示"
       ],
       "note": ""
     },
