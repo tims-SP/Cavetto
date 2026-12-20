@@ -319,15 +319,33 @@ impl Tree {
             );
             return;
         }
-        self.text(
-            parent,
-            "These listings are unverified. Check a release with an independent publisher key.",
-            15,
-            DIM,
-        );
+        if browser.updates_only() || library.iter().any(|entry| entry.info.is_some()) {
+            let label = if browser.updates_only() {
+                "All releases"
+            } else {
+                "Show updates"
+            };
+            self.button(row, label, Action::ToggleUpdates, Tone::Normal);
+        }
+        let count = browser.count();
+        if count == 0 {
+            self.text(
+                parent,
+                "No newer versions listed for verified installed apps.",
+                16,
+                DIM,
+            );
+            return;
+        }
+        let hint = if browser.updates_only() {
+            "Newer versions for installed apps. These listings are unverified. Check the publisher key independently."
+        } else {
+            "These listings are unverified. Check a release with an independent publisher key."
+        };
+        self.text(parent, hint, 15, DIM);
         let start = browser.start();
-        let end = (start + registry::PAGE_SIZE).min(list.len());
-        if list.len() > registry::PAGE_SIZE {
+        let end = (start + registry::PAGE_SIZE).min(count);
+        if count > registry::PAGE_SIZE {
             let row = self.row(parent);
             if start > 0 {
                 self.button(
@@ -337,7 +355,7 @@ impl Tree {
                     Tone::Normal,
                 );
             }
-            if end < list.len() {
+            if end < count {
                 self.button(row, "Next", Action::Registry(Browse::Next), Tone::Normal);
             }
             // Share a line with page controls where space allows. The
@@ -346,12 +364,12 @@ impl Tree {
                 row,
                 "label",
                 json!({
-                    "label":format!("Releases {}–{end} of {}", start + 1, list.len()),
+                    "label":format!("Releases {}–{end} of {count}", start + 1),
                     "fontSize":14, "color":DIM, "flexShrink":0,
                 }),
             );
         }
-        for (index, offer) in list.iter().enumerate().take(end).skip(start) {
+        for (index, offer) in browser.page() {
             let card = self.card(parent);
             self.listing(card, offer, library);
             let row = self.row(card);

@@ -80,10 +80,10 @@ impl Fixture {
         Ok(())
     }
 
-    fn download(&self, browser: &mut Browser, body: &[u8]) -> Result<Draft> {
+    fn download(&self, browser: &mut Browser, version: u64, body: &[u8]) -> Result<Draft> {
         browser.act(Action::Download)?;
         respond(
-            self.request(&format!("/v1/apps/{APP}/1"))?,
+            self.request(&format!("/v1/apps/{APP}/{version}"))?,
             "application/octet-stream",
             body,
         )?;
@@ -239,19 +239,92 @@ fn every_selection_requires_review_and_neither_back_nor_download_installs() -> R
     assert!(!browser.has_key());
     fs::write(root.join("wrong.pub"), [0u8; 32])?;
     browser.select(InstallationFile::PublisherKey, &root.join("wrong.pub"))?;
-    assert!(fixture.download(&mut browser, &bytes).is_err());
+    assert!(fixture.download(&mut browser, 1, &bytes).is_err());
     browser.select(InstallationFile::PublisherKey, &key)?;
-    assert!(fixture.download(&mut browser, &newer).is_err());
+    assert!(fixture.download(&mut browser, 1, &newer).is_err());
     assert!(!root.join("profile").exists());
-    let draft = fixture.download(&mut browser, &bytes)?;
+    let draft = fixture.download(&mut browser, 1, &bytes)?;
     assert_eq!(draft.review().unwrap().app(), &one);
     drop(draft);
     let profile = root.join("profile");
     assert!(Core::open_apps(&profile)?
         .review_installation(APP)?
         .is_none());
-    let mut stale = fixture.download(&mut browser, &bytes)?;
+    let mut stale = fixture.download(&mut browser, 1, &bytes)?;
     Core::open_apps(&profile)?.import_app(&newer, &fs::read(&key)?)?;
     assert!(stale.commit(&profile).is_err());
+    Ok(())
+}
+
+#[test]
+fn updates_preserve_catalog_identity_and_never_reuse_a_key() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let root = &fixture.root;
+    let key = root.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&root.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let (two, package) = signed(root, 2)?;
+    let profile = root.join("profile");
+    Core::open_apps(&profile)?.import_app(&package, &fs::read(&key)?)?;
+    let (mut installed, _) = model::Entry::list(&profile)?;
+    assert_eq!(installed.len(), 1);
+    let (three, bytes) = signed(root, 3)?;
+    let mut offers = vec![two.clone(), three.clone()];
+    for version in [1, 4, 5, 6, 7, 8] {
+        let (mut info, _) = signed(root, version)?;
+        if version == 7 {
+            info.publisher = "a".repeat(64);
+        }
+        if version == 8 {
+            info.id = "org.example.other".into();
+        }
+        offers.push(info);
+    }
+    let catalog = serde_json::to_vec(&json!({"applications":offers}))?;
+    let mut browser = Browser::default();
+    fixture.select(&mut browser)?;
+    fixture.list(&mut browser, &catalog)?;
+    browser.act(Action::Next)?;
+    browser.toggle_updates(&installed)?;
+    assert_eq!(browser.start(), 0);
+    assert_eq!(browser.count(), 4);
+    let first: Vec<_> = browser.page().map(|(i, app)| (i, app.version)).collect();
+    assert_eq!(first, [(1, 6), (2, 5), (3, 4)]);
+    assert!(browser.act(Action::Choose(0)).is_err());
+    assert!(browser.act(Action::Choose(4)).is_err());
+    browser.act(Action::Next)?;
+    assert!(browser.act(Action::Next).is_err());
+    assert!(browser.act(Action::Choose(5)).is_err());
+    browser.act(Action::Choose(4))?;
+    assert_eq!(browser.choice().unwrap().version, 3);
+    browser.select(InstallationFile::PublisherKey, &key)?;
+    assert!(browser.toggle_updates(&installed).is_err());
+    let draft = fixture.download(&mut browser, 3, &bytes)?;
+    assert_eq!(draft.review().unwrap().app(), &three);
+    browser.act(Action::Back)?;
+    assert!(!browser.has_key());
+    assert!(browser.updates_only());
+    assert_eq!(browser.start(), PAGE_SIZE);
+    browser.toggle_updates(&installed)?;
+    assert_eq!(browser.count(), 8);
+    assert_eq!(browser.start(), 0);
+    // A rollback keeps the highest version on record. Only that version
+    // and higher may be offered, and revoked releases stay hidden.
+    installed[0].status.highest = 5;
+    browser.toggle_updates(&installed)?;
+    assert_eq!(browser.count(), 2);
+    browser.toggle_updates(&installed)?;
+    installed[0].status.revoked_through = Some(5);
+    browser.toggle_updates(&installed)?;
+    assert_eq!(browser.count(), 1);
+    assert_eq!(browser.page().next().unwrap().1.version, 6);
+    browser.toggle_updates(&installed)?;
+    installed[0].info = None;
+    browser.toggle_updates(&installed)?;
+    assert_eq!(browser.count(), 0);
+    assert!(browser.act(Action::Choose(0)).is_err());
+    fixture.list(&mut browser, &catalog)?;
+    assert!(!browser.updates_only());
+    assert_eq!(browser.count(), 8);
     Ok(())
 }

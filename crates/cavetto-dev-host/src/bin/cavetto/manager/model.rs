@@ -184,6 +184,27 @@ pub(super) struct Draft {
     review: Option<Review>,
 }
 
+/// Check a claimed publisher and version against the local installation record.
+/// This does not authenticate a listing. Repeat with verified bytes during review.
+///
+/// # Errors
+/// Rejects publisher changes, revoked versions and ordinary downgrades.
+pub(super) fn check_release(status: &InstallStatus, publisher: &str, version: u64) -> Result<()> {
+    ensure!(
+        status.publisher == publisher,
+        "Publisher does not match the installation record."
+    );
+    ensure!(
+        !status.revoked_through.is_some_and(|v| version <= v),
+        "This version was revoked."
+    );
+    ensure!(
+        version >= status.highest,
+        "This is an older release. Choose a newer signed package."
+    );
+    Ok(())
+}
+
 impl Draft {
     pub fn from_paths(package: &Path, key: Option<&Path>) -> Result<Self> {
         Ok(Self {
@@ -294,18 +315,7 @@ impl Draft {
         };
         if let Some(selection) = &previous {
             let status = selection.status();
-            ensure!(
-                status.publisher == app.publisher,
-                "Publisher does not match the installation record."
-            );
-            ensure!(
-                !status.revoked_through.is_some_and(|v| app.version <= v),
-                "This version was revoked."
-            );
-            ensure!(
-                app.version >= status.highest,
-                "This is an older release. Choose a newer signed package."
-            );
+            check_release(status, &app.publisher, app.version)?;
             if status.installed && status.version == Some(app.version) {
                 if let Ok(installed) = core.trusted_app_info(&app.id) {
                     ensure!(

@@ -33,6 +33,7 @@ enum Action {
     Library,
     Add,
     Browse,
+    ToggleUpdates,
     Registry(registry::Action),
     Select(InstallationFile),
     Verify,
@@ -112,6 +113,9 @@ impl Manager {
             (Action::Add, Page::Library) => self.page = Page::Review(Draft::default()),
             (Action::Browse, Page::Library) if FileDialog::can_select_for_installation() => {
                 self.page = Page::Registry(Box::default());
+            }
+            (Action::ToggleUpdates, Page::Registry(browser)) => {
+                browser.toggle_updates(&self.library)?;
             }
             (Action::Registry(action), Page::Registry(browser)) => browser.act(action)?,
             (Action::Select(kind), Page::Registry(browser)) if browser.accepts(kind) => {

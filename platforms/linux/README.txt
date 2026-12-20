@@ -128,9 +128,13 @@ Find an app in a registry running on this computer
 
   1. Open Apps, Manage packages, Browse registry. Choose the access file.
      Check the displayed address with the operator before clicking Connect.
-  2. Choose a version from the unverified list. Obtain the publisher's
-     public key through a separate trusted channel. Choose that key,
-     then Download and verify. Never select a private signing key.
+  2. Choose a version from the unverified list. If you have installed apps,
+     Show updates filters the list to newer versions with the same app ID
+     and publisher fingerprint as a verified installation. It hides revoked
+     versions and blocked downgrades. Choose All releases to clear the
+     filter. Refresh catalog reloads the full list.
+     Obtain the publisher's public key through a separate trusted channel.
+     Choose that key, then Download and verify. Never use a private key.
   3. Check the app ID, version, permissions and full publisher fingerprint.
      If they match what you expect, choose Trust and install or Trust and
      update. Use Cancel to leave the current installation unchanged.
