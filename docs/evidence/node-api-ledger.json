@@ -794,6 +794,8 @@
         "tools/node-compat/diagnostics.ts"
       ],
       "evidence": [
+        "tools/node-compat/net-diagnostics-interop.mts",
+        "tools/node-compat/http-diagnostics-interop.mts",
         "tools/node-compat/http2-diagnostics-interop.mts",
         "tools/node-compat/diagnostics-resource-interop.mts",
         "tools/node-compat/README.md",
@@ -803,6 +805,7 @@
         "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
+        "Linux 上 TCP 监听诊断和套接字事件、HTTP/1 客户端和服务端诊断时序及错误",
         "Linux 上 HTTP/2 客户端和服务端的流创建、开始、完成、出错和关闭，以及客户端正文写入和发送完成",
         "Linux 的 udp.socket 和 worker_threads 在成功构造时传递原始对象",
         "traceSync 的返回值、无订阅路径、嵌套存储顺序、错误与参数校验",
@@ -1133,6 +1136,7 @@
         "tools/node-compat/http-validation.ts"
       ],
       "evidence": [
+        "tools/node-compat/http-diagnostics-interop.mts",
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
         "tools/node-compat/r5-express.cjs",
@@ -1151,6 +1155,7 @@
         "crates/cavetto-spidermonkey/src/node_server/chunked/tests.rs"
       ],
       "tested_surfaces": [
+        "Linux HTTP/1 诊断的请求、响应、客户端错误、原始套接字身份与异步上下文",
         "HTTP/1.1 客户端与服务端",
         "Express/Koa/ws 真实 npm 工作负载与 TLS",
         "1000 并发连接与权限撤销",
@@ -1433,6 +1438,7 @@
         "tools/node-compat/worker-data.ts"
       ],
       "evidence": [
+        "tools/node-compat/net-diagnostics-interop.mts",
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
         "tools/node-compat/run-linux-ci.sh",
@@ -1444,6 +1450,7 @@
         "tools/node-compat/worker-services-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 回环连接与已占用端口的监听诊断、客户端和服务端套接字身份及退订",
         "受权 TCP/TLS 客户端连接",
         "并发连接配额、撤销与资源关闭",
         "1000 连接压力回归",

@@ -62,6 +62,8 @@ node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.js
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
 node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/http2-diagnostics-interop.mts "$exe" > http2-diagnostics-interop.json
+node tools/node-compat/net-diagnostics-interop.mts "$exe" > net-diagnostics-interop.json
+node tools/node-compat/http-diagnostics-interop.mts "$exe" > http-diagnostics-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
@@ -80,6 +82,7 @@ node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constr
 node tools/node-compat/official-extra.mts node-official "$exe" events-once events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > input-events.jsonl
 node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-udp diagnostics-channel-worker-threads worker-event diagnostics-channel-tracing-channel-promise-unhandled diagnostics-channel-symbol-named diagnostics-channel-tracing-channel-callback diagnostics-channel-tracing-channel-callback-early-exit diagnostics-channel-tracing-channel-promise-early-exit diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > diagnostics-channel.jsonl
 node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-http2-client-stream-body-multiple-buffers diagnostics-channel-http2-client-stream-body-multiple-buffers-and-strings diagnostics-channel-http2-client-stream-body-no-chunks diagnostics-channel-http2-client-stream-body-single-buffer diagnostics-channel-http2-client-stream-body-single-string diagnostics-channel-http2-client-stream-close diagnostics-channel-http2-client-stream-close-error diagnostics-channel-http2-client-stream-created diagnostics-channel-http2-client-stream-error diagnostics-channel-http2-client-stream-finish diagnostics-channel-http2-client-stream-start diagnostics-channel-http2-server-stream-close diagnostics-channel-http2-server-stream-close-error diagnostics-channel-http2-server-stream-created diagnostics-channel-http2-server-stream-created-start-timing diagnostics-channel-http2-server-stream-error diagnostics-channel-http2-server-stream-finish diagnostics-channel-http2-server-stream-start > diagnostics-http2.jsonl
+node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-net diagnostics-channel-http-server-start diagnostics-channel-http > diagnostics-http-net.jsonl
 node tools/node-compat/assert-location-test.mts
 node tools/node-compat/assert-ok-interop.mts "$exe" > assert-ok.json
 node tools/node-compat/official-extra.mts node-official "$exe" runner-assert > runner-assert.jsonl
