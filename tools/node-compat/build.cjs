@@ -3,6 +3,35 @@ const here=__dirname;
 const codecBudgets=require('./codec-budget-plugin.cjs');
 const registry=require('./builtin-registry.json');
 const pure=registry.pure;
+const reference=require('../../docs/evidence/node-api-reference-v24.24.0.json');
+const referenceExports=Object.create(null);
+for(const [rawId,info] of Object.entries(reference.modules)){
+  const keys=Object.keys(info.exports).filter(key=>key!=='default');
+  referenceExports[rawId]=keys;
+}
+function exportName(key){
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)&&key!=='default'?key:undefined;
+}
+function esmWrapper(id){
+  const keys=referenceExports[id]??[];
+  const lines=['const __cavettoModule = globalThis.__cavettoNodeModules['+JSON.stringify(id)+'];','export default __cavettoModule;'];
+  const locals=[];
+  for(const key of keys){
+    const local='__esm'+locals.length;
+    lines.push('let '+local+';');
+    locals.push([local,key]);
+  }
+  for(const [local,key] of locals){
+    const name=exportName(key);
+    lines.push('export { '+local+' as '+(name??JSON.stringify(key))+' };');
+  }
+  lines.push('function refresh(){');
+  for(const [local,key] of locals)lines.push('  '+local+' = __cavettoModule['+JSON.stringify(key)+'];');
+  lines.push('}');
+  lines.push('refresh();');
+  lines.push('globalThis.__cavettoRegisterBuiltinESM(refresh);');
+  return lines.join('\n');
+}
 /** @type {import('esbuild').BuildOptions} */
 const base={absWorkingDir:here,bundle:true,format:'iife',target:'es2022',platform:'browser',logLevel:'warning'};
 function makeBoot(web) {
@@ -60,14 +89,18 @@ function resolver(available) { return {
       const id = args.path;
       const key = names.has(id) ? id : id.replace(/^node:/, "");
       if (available.has(key) && !id.startsWith("node:node:")) {
-        return {path: key, namespace: "core"};
+        const esm=args.kind==='import-statement'||args.kind==='dynamic-import';
+        return {path: key, namespace: "core", suffix: esm ? '?esm' : ''};
       }
       if (id.startsWith("node:") || names.has(key)) return {errors: [{text: "Unsupported builtin " + id}]};
     });
-    build.onLoad({filter: /.*/, namespace: "core"}, args => ({
-      contents: "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];",
-      loader: "js",
-    }));
+    build.onLoad({filter: /.*/, namespace: "core"}, args => {
+      const esm=args.suffix==='?esm';
+      return {
+        contents: esm ? esmWrapper(args.path) : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];",
+        loader: "js",
+      };
+    });
   },
 }; }
 const app = resolver(names);

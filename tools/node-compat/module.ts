@@ -228,3 +228,17 @@ Object.defineProperty(Module.prototype, "isPreloading", {
 });
 export {findPackageJSON} from "./package-json.ts";
 export {getSourceMapsSupport, setSourceMapsSupport, findSourceMap} from "./source-map-cache.ts";
+
+// Live named ESM bindings are refreshed by the generated wrappers. The
+// synchronizer is realm-local and is not exposed on the public module object.
+const esmSync = new Set<() => void>();
+export function syncBuiltinESMExports(): void {
+  for (const refresh of [...esmSync]) refresh();
+}
+Object.defineProperty(globalThis, "__cavettoRegisterBuiltinESM", {
+  value: (refresh: unknown): void => {
+    if (typeof refresh !== "function") throw invalidType("refresh", "function", refresh);
+    esmSync.add(refresh as () => void);
+  },
+  writable: false, configurable: false, enumerable: false,
+});

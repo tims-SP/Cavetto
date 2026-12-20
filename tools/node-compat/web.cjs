@@ -19,6 +19,7 @@ const handledPromise=Promise.reject(123);
 Object.defineProperty(handledPromise,"then",{get(){throw Error("observed then")}});
 check(require("node:util").markPromiseAsHandled(handledPromise)===undefined,"WASI handled promise");
 check(require("path") === require("node:path"), "WASI alias");
+require("./web-esm.mjs").testWebEsmExports();
 (async()=>{const start=Date.now();let seen=0;let ee=new EventEmitter();ee.once('x',()=>seen++);ee.emit('x');ee.emit('x');check(seen===1,'events');
  const a=new ArrayBuffer(8),v=Buffer.from(a);v[1]=99;check(new Uint8Array(a)[1]===99,'Buffer alias');
  let bytes=0,destroyed=0;const source=Readable.from(Array.from({length:1000},()=>Buffer.alloc(1024,1)));
