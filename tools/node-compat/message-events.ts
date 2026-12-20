@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {setTargetLimit} from "./event-target-limits.ts";
 import {DomError} from "./dom-exception.ts";
 
 function required(name:string):never {
@@ -112,6 +113,7 @@ export class CloseEvent extends Event {
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
 type Registration = {listener:Listener;once:boolean;capture:boolean;detach?:()=>void};
 export class EventTarget {
+  constructor() { setTargetLimit(this); }
   #listeners=new Map<string,Set<Registration>>();
   addEventListener(type:string,listener:Listener|null,opts:AddEventListenerOptions|boolean={}) {
     if (!listener) return;

@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 
 const executable = process.argv[2];
-if (!executable) throw Error("Expected node_async executable");
+if (!executable || process.versions.node !== "24.24.0") throw Error("Expected node_async and Node.js 24.24.0");
 const dir = mkdtempSync(join(tmpdir(),"cavetto-readline-lines-"));
 const probe = join(dir,"entry.cjs");
 const script = String.raw`'use strict';
@@ -39,7 +39,7 @@ if(typeof cavettoEmit==='function'){
 function run(cmd:string,args:string[],cwd:string) {
   const r=spawnSync(cmd,args,{cwd,encoding:"utf8",timeout:15000,
     env:{...process.env,NODE_OPTIONS:"",BENCH_DENY:"1",BENCH_APP_FILES:"1"}});
-  const line=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
+  const line=r.stdout?.match(/^result=(\{[^\r\n]*\})$/m)?.[1];
   assert.ok(r.status===0 && line,r.error?.message??(r.stdout+r.stderr).slice(0,1200));
   return JSON.parse(JSON.parse(line).payload);
 }

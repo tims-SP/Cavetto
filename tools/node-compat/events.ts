@@ -1,6 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {EventEmitter} from "node:events";
 
+import {received} from "./argument-errors.ts";
+import {setTargetLimit, targetLimit} from "./event-target-limits.ts";
+
 type Emitter = EventEmitter | EventTarget;
 type Listener = (...args: unknown[]) => void;
 type Name = string | symbol;
@@ -96,25 +99,15 @@ export function on(target: Emitter, name: Name, {signal, close = []}: Options = 
 export function getEventListeners(emitter: EventEmitter, eventName: Name) {
   return emitter.listeners(eventName);
 }
-const targetMaxListeners = new WeakMap<EventTarget, number>();
-function maxListenerTarget(target: unknown): target is EventTarget {
-  return (typeof target === "object" || typeof target === "function") && target !== null &&
-    typeof (target as EventTarget).addEventListener === "function" &&
-    typeof (target as EventTarget).removeEventListener === "function";
-}
 function invalidTarget(name: string, value: unknown) {
-  const kind = typeof value;
-  const received = value === null ? "null" : kind !== "object" && kind !== "function"
-    ? `type ${kind} (${String(value)})`
-    : `an instance of ${(value as {constructor?: {name?: string}}).constructor?.name ?? "Object"}`;
   return Object.assign(new TypeError(
-    `The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received}`),
+    `The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received(value)}`),
     {code: "ERR_INVALID_ARG_TYPE"});
 }
 function validateMaxListeners(count: unknown) {
   if (typeof count !== "number") {
     throw Object.assign(new TypeError(
-      `The "setMaxListeners" argument must be of type number. Received type ${typeof count} (${typeof count === "string" ? `'${count}'` : String(count)})`),
+      `The "setMaxListeners" argument must be of type number. Received ${received(count)}`),
       {code: "ERR_INVALID_ARG_TYPE"});
   }
   if (!(count >= 0)) {
@@ -124,19 +117,21 @@ function validateMaxListeners(count: unknown) {
   }
 }
 export function getMaxListeners(target: Emitter) {
-  if (target instanceof EventEmitter) return target.getMaxListeners();
-  if (!maxListenerTarget(target)) throw invalidTarget("emitter", target);
-  return targetMaxListeners.get(target) ?? (target instanceof AbortSignal ? 0 : EventEmitter.defaultMaxListeners);
+  if (typeof (target as EventEmitter | null)?.getMaxListeners === "function")
+    return EventEmitter.prototype.getMaxListeners.call(target);
+  const value=targetLimit(target);
+  if (value === undefined) throw invalidTarget("emitter", target);
+  return value;
 }
-export function setMaxListeners(count: number, ...targets: Emitter[]) {
+export function setMaxListeners(count = EventEmitter.defaultMaxListeners, ...targets: Emitter[]) {
   validateMaxListeners(count);
   if (!targets.length) {
     EventEmitter.defaultMaxListeners = count;
     return;
   }
   for (const target of targets) {
-    if (target instanceof EventEmitter) target.setMaxListeners(count);
-    else if (maxListenerTarget(target)) targetMaxListeners.set(target, count);
+    if (targetLimit(target) !== undefined) setTargetLimit(target, count);
+    else if (typeof (target as EventEmitter).setMaxListeners === "function") (target as EventEmitter).setMaxListeners(count);
     else throw invalidTarget("eventTargets", target);
   }
 }

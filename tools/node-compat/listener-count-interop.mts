@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 
 const executable = process.argv[2];
-if (!executable) throw Error("Expected node_async executable");
+if (!executable || process.versions.node !== "24.24.0") throw Error("Expected node_async and Node.js 24.24.0");
 const dir = mkdtempSync(join(tmpdir(),"cavetto-listener-count-"));
 const probe = join(dir,"entry.cjs");
 const script = String.raw`'use strict';
@@ -58,5 +58,5 @@ try{
   const ref=run(process.execPath,[probe],dir);
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
   assert.deepEqual(actual,ref);
-  console.log(JSON.stringify({status:"PASS",steps:Object.keys(actual).length,errors:0}));
+  console.log(JSON.stringify({status:"PASS",cases:Object.keys(actual).length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

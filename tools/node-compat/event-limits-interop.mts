@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 
 const executable = process.argv[2];
-if (!executable) throw Error("Expected node_async executable");
+if (!executable || process.versions.node !== "24.24.0") throw Error("Expected node_async and Node.js 24.24.0");
 const dir = mkdtempSync(join(tmpdir(),"cavetto-event-limits-"));
 const probe = join(dir,"entry.cjs");
 const script = String.raw`'use strict';
@@ -33,6 +33,15 @@ state.etUnaffected=getMaxListeners(et);
 state.invalidCount=[observe(()=>setMaxListeners('1',et)),observe(()=>setMaxListeners(-1,et)),observe(()=>setMaxListeners(1.5,et)),observe(()=>setMaxListeners(NaN,et)),observe(()=>setMaxListeners(1))];
 state.invalidTarget=[observe(()=>getMaxListeners(null)),observe(()=>getMaxListeners({})),observe(()=>setMaxListeners(2,{})),observe(()=>setMaxListeners(2,et,{}))];
 state.mutationOrder=(()=>{const s=new EventTarget();const order=[];setMaxListeners(5,s);order.push(getMaxListeners(s));setMaxListeners(9,s);order.push(getMaxListeners(s));return order})();
+const before=new EventTarget();
+setMaxListeners(12);
+const after=new EventTarget();
+state.defaults=[getMaxListeners(before),getMaxListeners(after),getMaxListeners(ee),getMaxListeners(ac.signal)];
+setMaxListeners(undefined,before);
+setMaxListeners(6,ac.signal,ee);
+state.changed=[getMaxListeners(before),getMaxListeners(after),getMaxListeners(ee),getMaxListeners(ac.signal)];
+state.symbols=[before,after,ac.signal].map(t=>[t[events.kMaxEventTargetListeners],t[events.kMaxEventTargetListenersWarned]]);
+state.moreErrors=[observe(()=>setMaxListeners(null,et)),observe(()=>getMaxListeners("bad")),observe(()=>setMaxListeners({},et))];
 const answer=JSON.stringify({status:'PASS',payload:JSON.stringify(state)});
 if(typeof cavettoEmit==='function'){
   cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",answer],["insert",1,2,null]]));
@@ -49,5 +58,5 @@ try{
   const ref=run(process.execPath,[probe],dir);
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
   assert.deepEqual(actual,ref);
-  console.log(JSON.stringify({status:"PASS",steps:Object.keys(actual).length,errors:actual.invalidCount.length+actual.invalidTarget.length}));
+  console.log(JSON.stringify({status:"PASS",cases:Object.keys(actual).length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

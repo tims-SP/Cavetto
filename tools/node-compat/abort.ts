@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {setTargetLimit} from "./event-target-limits.ts";
 import {AbortController as BaseController, AbortSignal as BaseSignal} from "abort-controller";
 
 // Keep EventTarget listener introspection in sync with once/removal semantics.
@@ -47,6 +48,7 @@ export class AbortController extends BaseController {
   #reason: unknown;
   constructor() {
     super();
+    setTargetLimit(this.signal, 0);
     trackAbortListeners(this.signal as unknown as EventTarget);
     Object.defineProperties(this.signal, {
       reason: {get: () => this.#reason},
