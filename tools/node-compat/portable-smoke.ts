@@ -163,7 +163,8 @@ async function cipherVectors() {
     const bytes = Buffer.concat([cipher.update(data), cipher.final(), cipher.getAuthTag()]);
     assert.equal(bytes.toString("hex"), expected);
     const name = mode === "chacha20-poly1305" ? "ChaCha20-Poly1305" : "AES-GCM";
-    const key = await webcrypto.subtle.importKey("raw", raw, name, false, ["encrypt", "decrypt"]);
+    const format = mode === "chacha20-poly1305" ? "raw-secret" : "raw";
+    const key = await webcrypto.subtle.importKey(format, raw, name, false, ["encrypt", "decrypt"]);
     const params = {name, iv, tagLength: tag * 8, additionalData: aad};
     assert.equal(Buffer.from(await webcrypto.subtle.encrypt(params, key, data)).toString("hex"), expected);
     assert.deepEqual(Buffer.from(await webcrypto.subtle.decrypt(params, key, bytes)), data);
