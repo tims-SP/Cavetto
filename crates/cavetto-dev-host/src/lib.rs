@@ -359,15 +359,8 @@ impl HostDriver for LiveBridge {
         } else {
             g.bounds_by_node.clone()
         };
-        if has_painted && rendered_scene.same_snapshot(&logical_scene) {
-            // A collapsed track has measurable geometry but cannot be hit.
-            // Only include real zero-size layout, never a default for a
-            // missing or fully clipped positive-area control.
-            for (id, rect) in &g.local_bounds_by_node {
-                if rect.width == 0. || rect.height == 0. {
-                    bounds.entry(*id).or_insert_with(|| rect.clone());
-                }
-            }
+        for (id, rect) in g.collapsed_layout() {
+            bounds.insert(id, rect.clone());
         }
         let focused_node = if has_painted {
             g.painted_focused

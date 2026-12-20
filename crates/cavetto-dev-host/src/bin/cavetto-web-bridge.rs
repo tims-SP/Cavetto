@@ -101,6 +101,7 @@ struct SharedWebState {
     focused_node: Option<u64>,
     painted_scene: Option<Scene>,
     painted_bounds: BTreeMap<u64, BoundsRect>,
+    collapsed_bounds: BTreeMap<u64, BoundsRect>,
     painted_focused: Option<u64>,
     painted_scene_rev: u64,
     frame_seq: u64,
@@ -182,6 +183,7 @@ impl Default for SharedWebState {
             focused_node: None,
             painted_scene: None,
             painted_bounds: BTreeMap::new(),
+            collapsed_bounds: BTreeMap::new(),
             painted_focused: None,
             painted_scene_rev: 0,
             frame_seq: 0,
@@ -384,7 +386,7 @@ impl HostDriver for WebProxyHostDriver {
             .unwrap_or_else(|| logical_scene.clone());
         let rendered_rev = g.painted_scene_rev;
         let bounds = if has_painted {
-            g.painted_bounds.clone()
+            g.observation_bounds()
         } else {
             g.bounds_by_node.clone()
         };
@@ -394,7 +396,8 @@ impl HostDriver for WebProxyHostDriver {
             g.focused_node
         };
         let bounds_consistent =
-            has_painted && rendered_rev == logical_rev && (logical_rev == 0 || !bounds.is_empty());
+            has_painted && rendered_scene.same_snapshot(&logical_scene)
+                && (logical_rev == 0 || !g.painted_bounds.is_empty());
         cavetto_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,

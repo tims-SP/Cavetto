@@ -15,6 +15,22 @@ pub(super) struct Delivery {
 }
 
 impl SharedWebState {
+    pub(super) fn observation_bounds(&self) -> std::collections::BTreeMap<u64, super::BoundsRect> {
+        let mut bounds = self.painted_bounds.clone();
+        if self
+            .painted_scene
+            .as_ref()
+            .is_some_and(|s| s.same_snapshot(&self.scene))
+        {
+            for (&id, rect) in &self.collapsed_bounds {
+                if self.scene.node(id).is_some() {
+                    bounds.entry(id).or_insert_with(|| rect.clone());
+                }
+            }
+        }
+        bounds
+    }
+
     pub(super) fn page_frame(&self) -> u64 {
         self.frame_seq.saturating_sub(self.delivery.frame_offset)
     }
@@ -50,6 +66,19 @@ impl SharedWebState {
         let bounds: std::collections::BTreeMap<u64, super::BoundsRect> =
             serde_json::from_value(parsed["boundsByNode"].clone())
                 .map_err(|_| "invalid browser bounds")?;
+        let collapsed: std::collections::BTreeMap<u64, super::BoundsRect> =
+            match parsed.get("collapsedBounds") {
+                Some(value) => {
+                    serde_json::from_value(value.clone()).map_err(|_| "invalid collapsed bounds")?
+                }
+                None => Default::default(),
+            };
+        if collapsed
+            .values()
+            .any(|r| r.width < 0. || r.height < 0. || (r.width != 0. && r.height != 0.))
+        {
+            return Err("invalid collapsed bounds".into());
+        }
         let focused: Option<u64> = serde_json::from_value(parsed["focusedNode"].clone())
             .map_err(|_| "invalid browser focus")?;
         if !self.accept_scene(parsed)? {
@@ -65,6 +94,7 @@ impl SharedWebState {
         if self.frame_seq > 0 && logical_rev > 0 && painted_rev == logical_rev {
             self.painted_scene = Some(self.scene.clone());
             self.painted_bounds = self.bounds_by_node.clone();
+            self.collapsed_bounds = collapsed;
             self.painted_focused = self.focused_node;
             self.painted_scene_rev = painted_rev;
         }
@@ -183,6 +213,7 @@ impl SharedWebState {
             }
             self.painted_scene = None;
             self.painted_bounds.clear();
+            self.collapsed_bounds.clear();
             self.painted_focused = None;
             self.painted_scene_rev = 0;
             self.focused_node = None;
@@ -204,6 +235,42 @@ impl SharedWebState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn observation_geometry_never_becomes_a_click_target() {
+        let mut state = SharedWebState::default();
+        let registry = cavetto_runtime::InspectorRegistry::new();
+        let mut packet = json!({
+            "browserReports":{"pageBootId":"first"},
+            "telemetrySeq":1,"resetScene":true,"frameSeq":1,"sceneRev":1,"paintedRev":1,
+            "batchOps":[[["create",1,"fragment","",""]]],
+            "boundsByNode":{}, "focusedNode":null,
+            "collapsedBounds":{"1":{"x":4,"y":3,"width":0,"height":3,"coordinateSpace":"window"}}
+        });
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert_eq!(state.observation_bounds()[&1].width, 0.);
+        assert!(state.bounds_by_node.is_empty() && state.painted_bounds.is_empty());
+        // A retry is acknowledged without reapplying even the diagnostic map.
+        let first = packet.clone();
+        packet["collapsedBounds"] = json!({});
+        assert_eq!(state.apply_telemetry(&packet, &registry), Ok(None));
+        assert_eq!(state.observation_bounds()[&1].width, 0.);
+        packet = first.clone();
+        packet["telemetrySeq"] = 2.into();
+        packet["resetScene"] = false.into();
+        packet["batchOps"] = json!([]);
+        packet["collapsedBounds"]["1"]["width"] = 42.into();
+        assert!(state.apply_telemetry(&packet, &registry).is_err());
+        // A reload may reuse both the node id and logical revision before the
+        // replacement is drawn. It must not inherit any previous geometry.
+        packet["resetScene"] = true.into();
+        packet["batchOps"] = first["batchOps"].clone();
+        packet["paintedRev"] = 0.into();
+        packet["collapsedBounds"] = json!({});
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert!(state.apply_telemetry(&first, &registry).is_err());
+        assert!(state.observation_bounds().is_empty());
+    }
 
     #[test]
     fn deliveries_are_ordered_atomic_and_idempotent() {

@@ -293,6 +293,25 @@ pub fn publish_ui_host_state(
 }
 
 impl UiHostState {
+    /// Zero-area local layout for observation only. Never augment the input map
+    /// or expose clipped positive-area controls as visible elements.
+    pub fn collapsed_layout(&self) -> impl Iterator<Item = (u64, &BoundsRect)> {
+        let current = self.painted_generation == self.generation
+            && self
+                .painted_scene
+                .as_ref()
+                .is_some_and(|s| s.same_snapshot(&self.scene));
+        self.local_bounds_by_node
+            .iter()
+            .filter_map(move |(&id, rect)| {
+                (current
+                    && (rect.width == 0. || rect.height == 0.)
+                    && self.scene.node(id).is_some()
+                    && !self.painted_bounds.contains_key(&id))
+                .then_some((id, rect))
+            })
+    }
+
     /// Record the first view construction only. Neither an event-loop wake
     /// nor a subsequent rebuild can advance or reset this timestamp.
     pub fn begin_generation_view(&mut self, generation: u64, scene: &Scene, now: Instant) {
@@ -610,6 +629,48 @@ impl UiBackendHost for NullUiBackend {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn collapsed_layout_is_current_and_observable_but_not_actionable() {
+        let mut host = UiHostState::default();
+        host.scene
+            .apply_batch(&[
+                json!(["create", 1, "element", "column", ""]),
+                json!(["create", 2, "element", "row", ""]),
+            ])
+            .unwrap();
+        let rect = BoundsRect {
+            x: 12.,
+            y: 8.,
+            width: 0.,
+            height: 3.,
+            coordinate_space: "window".into(),
+            scale_factor: None,
+        };
+        host.local_bounds_by_node.insert(1, rect.clone());
+        host.local_bounds_by_node.insert(
+            2,
+            BoundsRect {
+                width: 8.,
+                ..rect.clone()
+            },
+        );
+        assert_eq!(host.collapsed_layout().count(), 0);
+        host.painted_scene = Some(host.scene.clone());
+        assert_eq!(
+            host.collapsed_layout().collect::<Vec<_>>(),
+            vec![(1, &rect)]
+        );
+        assert!(host.painted_bounds.is_empty());
+        assert!(host.bounds_by_node.is_empty());
+        host.generation += 1;
+        assert_eq!(host.collapsed_layout().count(), 0);
+        host.painted_generation = host.generation;
+        host.scene
+            .apply_batch(&[json!(["attr", 1, "width", 34])])
+            .unwrap();
+        assert_eq!(host.collapsed_layout().count(), 0);
+    }
 
     #[test]
     fn framework_edit_epochs_advance_and_reject_an_unsafe_js_number() {

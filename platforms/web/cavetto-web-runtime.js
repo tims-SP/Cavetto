@@ -437,6 +437,7 @@ function prepareTelemetry() {
       debuggerPause,
       debuggerCleared,
       boundsByNode: snap.boundsByNode || {},
+      collapsedBounds: snap.collapsedBounds || {},
       focusedNode: snap.focusedNode ?? null,
       frameSeq: snap.frameSeq || latestFrameSeq,
       paintedRev: latestPaintedRev,

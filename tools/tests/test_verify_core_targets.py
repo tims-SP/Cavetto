@@ -13,6 +13,14 @@ from tools.verify_core_targets import check_inputs, check_web_boots, digest, scr
 
 
 class CoreTargetChecks(unittest.TestCase):
+    def test_motion_layout_requires_real_bounds_and_keeps_zero(self):
+        from tools.e2e.foundation_motion import observed_width
+        self.assertIsNone(observed_width(None))
+        self.assertIsNone(observed_width({"id": "indicator-board"}))
+        self.assertIsNone(observed_width({"bounds": None}))
+        self.assertEqual(observed_width({"bounds": {"width": 0}}), 0)
+        self.assertEqual(observed_width({"bounds": {"width": 32.5}}), 32.5)
+
     def test_backend_requires_the_live_window_or_worker(self):
         for target, execution in (("linux", "native-window"), ("web", "web-wasi-worker")):
             verify_backend({"backend": "rune", "executionMode": execution}, target)

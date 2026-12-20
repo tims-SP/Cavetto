@@ -49,14 +49,19 @@ def check_navigation(report):
         raise ValueError("expected a continuous change of direction and a settled Reader")
 
 
+def observed_width(hit):
+    """A node may exist before paint. Only the Host can confirm zero width."""
+    bounds = hit.get("bounds") if hit else None
+    return bounds["width"] if bounds is not None else None
+
+
 def navigation(cli, click, query, until, capture, out):
     def layout(expected=None):
         values = {}
         for name in NAMES:
-            hit = query("indicator-" + name)
-            if not hit:
+            actual = observed_width(query("indicator-" + name))
+            if actual is None:
                 return None
-            actual = hit["bounds"]["width"]
             if expected and not math.isclose(actual, expected[name], abs_tol=1):
                 return None
             values[name] = actual
@@ -134,9 +139,9 @@ def reader_progress(cli, click, query, until, count):
             width = match[0]["value"]["value"]
 
             def measured():
-                hit = query("reader-progress")
-                if hit and math.isclose(hit["bounds"]["width"], width, abs_tol=1):
-                    return hit["bounds"]["width"]
+                actual = observed_width(query("reader-progress"))
+                if actual is not None and math.isclose(actual, width, abs_tol=1):
+                    return actual
                 return None
 
             samples.append({"delta_ms":ms, "resolved":width, "bounds":until(measured)})

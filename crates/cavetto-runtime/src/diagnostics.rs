@@ -410,6 +410,11 @@ pub fn inspect_hit_test(
         .iter()
         .filter_map(|(&id, node)| {
             let b = bounds.get(&id)?;
+            // The observation map includes collapsed motion tracks for layout inspection.
+            // Inclusive edge tests must not turn them into hit candidates.
+            if b.width <= 0. || b.height <= 0. {
+                return None;
+            }
             if x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height {
                 let area = b.width * b.height;
                 Some((id, extract_public_id(&node.attrs), node.name.as_str(), b, area))
@@ -571,6 +576,28 @@ mod tests {
         assert_eq!(fragment["boxModel"]["boundsAvailable"], false);
         scene.apply_batch(&[json!(["attr", 4, "id", "explicit-fragment"])]).unwrap();
         assert_eq!(inspect(&scene, 2)["diagnostics"][0]["code"], "unsupported_property");
+    }
+
+    #[test]
+    fn inspector_excludes_collapsed_nodes_over_a_visible_button() {
+        let mut scene = Scene::default();
+        scene.apply_batch(&[
+            json!(["create", 1, "element", "button", ""]),
+            json!(["create", 2, "element", "view", ""]),
+            json!(["create", 3, "element", "view", ""]),
+        ]).unwrap();
+        let rect = BoundsRect {
+            x: 4., y: 3., width: 16., height: 8.,
+            coordinate_space: "window_logical".into(), scale_factor: Some(1.),
+        };
+        let bounds = BTreeMap::from([
+            (1, rect.clone()),
+            (2, BoundsRect { width: 0., ..rect.clone() }),
+            (3, BoundsRect { height: 0., ..rect }),
+        ]);
+        let hit = inspect_hit_test(&scene, &bounds, 4., 3., None);
+        assert_eq!(hit["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(hit["topCandidate"]["nodeId"], 1);
     }
 
     #[test]
