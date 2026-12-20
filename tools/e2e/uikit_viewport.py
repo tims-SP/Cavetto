@@ -1,5 +1,6 @@
 """Check UI Kit controls on rendered frames, including clipped Rune scroll content."""
 import math
+import re
 import time
 from datetime import date
 
@@ -24,6 +25,36 @@ DEVICE_CONTROLS = (
     "showcase-toolbar", "showcase-splitpane", "showcase-treeview",
     "showcase-safearea", "showcase-topbar", "showcase-bottomtabbar", "showcase-statusbar",
 )
+
+
+def uikit_frame(event, prefix, *, legacy, previous=0):
+    """Keep the immediate Host frame distinct from a later observed paint."""
+    identity = event["frameId"]
+    match = isinstance(identity, str) and re.fullmatch(prefix + r"([1-9][0-9]*)", identity)
+    if not match:
+        raise ValueError("Invalid UI Kit host frame")
+    frame = int(match[1])
+    if frame < previous:
+        raise ValueError("UI Kit input predates the previous confirmed frame")
+    if legacy:
+        return frame
+    changed = event.get("frameChanged")
+    revision = event["sceneRevision"]
+    expected = dict(status="complete" if changed else "pending", scene_revision=revision,
+                    frame_id=identity if changed else None)
+    if type(changed) is not bool or event.get("frameReceipt") != expected:
+        raise ValueError("UI Kit frame does not match the input receipt")
+    if changed:
+        if "paint" in event:
+            raise ValueError("Unexpected replacement of a completed frame")
+        return frame
+    paint = event.get("paint")
+    if not (isinstance(paint, dict) and paint.get("backend") == "rune"
+            and type(paint.get("generation")) is int and paint["generation"] == 1
+            and type(paint.get("revision")) is int and paint["revision"] >= revision
+            and type(paint.get("drawn_frames")) is int and paint["drawn_frames"] > frame):
+        raise ValueError("Missing matching Rune paint after pending input")
+    return paint["drawn_frames"]
 
 
 def calendar_day(before):

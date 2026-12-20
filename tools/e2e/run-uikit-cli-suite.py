@@ -26,7 +26,7 @@ if __package__:
     from .uikit_remount import check_missing, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
-        vector_pixels, verify_selections, visible_bounds,
+        uikit_frame, vector_pixels, verify_selections, visible_bounds,
     )
 else:
     from dev_credentials import control_env, control_failure
@@ -34,7 +34,7 @@ else:
     from uikit_remount import check_missing, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, calendar_day, chart_pixels, separator_pixels,
-        vector_pixels, verify_selections, visible_bounds,
+        uikit_frame, vector_pixels, verify_selections, visible_bounds,
     )
 
 
@@ -113,6 +113,27 @@ def check_wheel_receipt(result):
     if code not in ("HOST_ACTION_EXPIRED", "HOST_ACTION_RESULT_UNKNOWN", "HOST_ACTION_FAILED"):
         code = "unconfirmed action"
     raise RuntimeError(f"Wheel input failed ({code})")
+
+
+def confirm_action_frame(cli_bin, ready_file, event, stages):
+    """A submitted action must never be replayed while its frame is pending."""
+    for key in ("LayoutComplete", "FrameComplete"):
+        receipt = {field: stages[key][field] for field in ("status", "scene_revision", "frame_id")}
+        if event.setdefault("frameReceipt", receipt) != receipt:
+            raise ValueError("Layout and frame receipts disagree")
+    if receipt["status"] != "pending":
+        return
+    deadline = time.monotonic() + 6
+    previous = int(event["frameId"].rsplit("-", 1)[1])
+    while time.monotonic() < deadline:
+        stats = run_cli(cli_bin, ready_file, "render", "stats")["data"]
+        if stats["backend"] != "rune" or stats["generation"] != 1:
+            raise ValueError("UI Kit host changed while waiting for a frame")
+        if stats["drawn_frames"] > previous and stats["revision"] >= event["sceneRevision"]:
+            event["paint"] = {key: stats[key] for key in ("backend", "generation", "revision", "drawn_frames")}
+            return
+        time.sleep(.05)
+    raise TimeoutError("Pending UI Kit action has no matching Rune paint")
 
 
 def wait_bounds(
@@ -429,14 +450,22 @@ def run_suite(args: argparse.Namespace) -> dict:
                 if in_body:
                     body.inspect([name], action=True)
                 locator = [name] if point is None else ["--point", point]
-                outcome = run_cli(cli_bin, ready_file, "act", *locator, "--action", action, *options)["data"]["outcome"]
+                data = run_cli(cli_bin, ready_file, "act", *locator, "--action", action, *options)["data"]
+                outcome = data["outcome"]
                 routed.append({k:outcome.get(k) for k in ("requestedTarget", "route", "resolvedPoint",
                                "routedPublicId", "listenerInvoked", "sceneRevision", "frameId")})
-                (screenshots_dir / "inputs.json").write_text(json.dumps({
-                    "viewport":viewport, "scrolls":scrolls, "actions":routed,
-                }, indent=2) + "\n")
-                assert outcome["route"] == "host_input" and outcome["eventDispatched"], outcome
-                assert outcome["routedPublicId"] == name and outcome["listenerInvoked"], outcome
+                try:
+                    assert outcome["route"] == "host_input" and outcome["eventDispatched"], outcome
+                    assert outcome["routedPublicId"] == name and outcome["listenerInvoked"], outcome
+                    if not args.remount_cycles:
+                        event = routed[-1]
+                        event["frameChanged"] = outcome["frameChanged"]
+                        confirm_action_frame(cli_bin, ready_file, event, data["receipt"]["stages"])
+                        uikit_frame(event, "frame-" if native else "web-frame-", legacy=False)
+                finally:
+                    (screenshots_dir / "inputs.json").write_text(json.dumps({
+                        "viewport": viewport, "scrolls": scrolls, "actions": routed,
+                    }, indent=2) + "\n")
 
             def switch_panel(button, next_panel):
                 body.restore()
@@ -761,7 +790,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert tr["ok"] and len(tr["data"]["events"]) >= 5, f"expected rich trace events: {tr}"
 
             report = {
-                "schema": "cavetto-uikit-cli-acceptance/v2",
+                "schema": "cavetto-uikit-cli-acceptance/v3",
                 "backend": target["backend"],
                 "executionMode": target["execution_mode"],
                 "host": "native" if native else "web",

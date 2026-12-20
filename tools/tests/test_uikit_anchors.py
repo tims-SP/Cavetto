@@ -95,7 +95,7 @@ class AnchorTest(unittest.TestCase):
                     value = changes.get(name, raw)
                     archive.writestr(name, value if isinstance(value, bytes) else json.dumps(value))
                 with self.assertRaises(ValueError):
-                    check_uikit(archive, "linux")
+                    check_uikit(archive, "linux", legacy=True)
 
     def test_close_needs_targeted_input_new_revision_and_visible_change(self):
         from tools.e2e.uikit_anchors import ink
@@ -164,7 +164,9 @@ class AnchorTest(unittest.TestCase):
                     for path in root.rglob("*"):
                         if path.is_file():
                             archive.writestr(path.relative_to(root).as_posix(), path.read_bytes())
-                    self.assertEqual(check_uikit(archive, target), snapshot["result"])
+                    with self.assertRaisesRegex(ValueError, "schema"):
+                        check_uikit(archive, target)
+                    self.assertEqual(check_uikit(archive, target, legacy=True), snapshot["result"])
                     routes[target] = [
                         step["routedPublicId"]
                         for step in json.loads(archive.read("uikit-cli-screenshots/inputs.json"))["actions"]
@@ -173,6 +175,61 @@ class AnchorTest(unittest.TestCase):
         self.assertEqual(routes["linux"], routes["web"])
 
 class OverlayObservationTest(unittest.TestCase):
+    def test_pending_observation_must_fit_between_adjacent_actions(self):
+        from tools.verify_core_targets import check_uikit_actions
+        root = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/anchors/linux"
+        report = json.loads((root / "uikit-cli-e2e-report.json").read_text())
+        log = json.loads((root / "uikit-cli-screenshots/inputs.json").read_text())
+        draw = json.loads((root / "uikit-cli-screenshots/shared-draw.json").read_text())
+        report["schema"] = "cavetto-uikit-cli-acceptance/v3"
+        actions = report["routed_inputs"] = log["actions"]
+        for event in actions:
+            event.update(frameChanged=True, frameReceipt=dict(
+                status="complete", scene_revision=event["sceneRevision"], frame_id=event["frameId"]))
+        previous, current, following = actions[13:16]
+        paint = dict(backend="rune", generation=1, revision=current["sceneRevision"],
+                     drawn_frames=int(current["frameId"].split("-")[-1]))
+        current.update(frameChanged=False, frameId=previous["frameId"], paint=paint,
+                       frameReceipt=dict(status="pending", frame_id=None, scene_revision=current["sceneRevision"]))
+        check_uikit_actions(report, log, "linux", draw)
+        for change in (dict(frameId="frame-1"), dict(paint=dict(paint, revision=following["sceneRevision"] + 1))):
+            with self.subTest(change=change), patch.dict(current, change), self.assertRaises(ValueError):
+                check_uikit_actions(report, log, "linux", draw)
+
+    def test_pending_frame_requires_new_rune_paint_of_committed_revision(self):
+        from tools.verify_core_targets import uikit_frame
+        suite = importlib.import_module("tools.e2e.run-uikit-cli-suite")
+        event = dict(frameId="frame-78", frameChanged=False, sceneRevision=17)
+        pending = dict(status="pending", scene_revision=17, frame_id=None)
+        stages = {"FrameComplete": pending, "LayoutComplete": pending}
+        painted = dict(backend="rune", revision=17, drawn_frames=79, generation=1)
+        samples = [dict(painted, revision=16), dict(painted, drawn_frames=78), painted]
+        with patch.object(suite, "run_cli", side_effect=[{"data": s} for s in samples]) as observe:
+            suite.confirm_action_frame("cli", "ready", event, stages)
+        self.assertEqual([call.args for call in observe.call_args_list], [("cli", "ready", "render", "stats")] * 3)
+        self.assertEqual(event["frameId"], "frame-78")
+        self.assertEqual(event["paint"], painted)
+        self.assertEqual(uikit_frame(event, "frame-", legacy=False), 79)
+        for wrong in (dict(painted, generation=2), dict(painted, drawn_frames=78), dict(painted, revision=16),
+                      dict(painted, backend="null"), None):
+            with self.assertRaises(ValueError):
+                uikit_frame(dict(event, paint=wrong), "frame-", legacy=False)
+        with self.assertRaises(ValueError):
+            uikit_frame(event, "web-frame-", legacy=False)
+
+    def test_complete_frame_uses_receipt_without_another_host_command(self):
+        from tools.verify_core_targets import uikit_frame
+        suite = importlib.import_module("tools.e2e.run-uikit-cli-suite")
+        event = dict(frameId="web-frame-35", frameChanged=True, sceneRevision=12)
+        done = dict(status="complete", scene_revision=12, frame_id="web-frame-35")
+        with patch.object(suite, "run_cli") as observe:
+            suite.confirm_action_frame("cli", "ready", event, {"LayoutComplete": done, "FrameComplete": done})
+        observe.assert_not_called()
+        self.assertEqual(uikit_frame(event, "web-frame-", legacy=False), 35)
+        for change in (dict(frameId="web-frame-36"), dict(frameChanged=False), dict(sceneRevision=13)):
+            with self.assertRaises(ValueError):
+                uikit_frame(dict(event, **change), "web-frame-", legacy=False)
+
     def test_wait_absent_requires_a_matching_painted_revision(self):
         suite = importlib.import_module("tools.e2e.run-uikit-cli-suite")
         done = {"boundsConsistent": True, "sceneRevision": 9, "renderedSceneRevision": 9,

@@ -20,7 +20,9 @@ if __package__:
     from .e2e.effect_pixels import check_effect_pixels, validate_effect_stats
     from .verify_remount import check_remount, verify_remount_pair
     from .e2e.uikit_anchors import PANELS, verify_press
-    from .e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
+    from .e2e.uikit_viewport import (
+        chart_pixels, separator_pixels, uikit_frame, vector_pixels, verify_controls, verify_selections,
+    )
     from .e2e.foundation_exports import REFERENCE_EXPORTS, SIGNED_EXPORT, WELCOME_EXPORT
     from .e2e.foundation_motion import check_navigation, check_reader_progress
     from .e2e.foundation_pixels import reader_pixels
@@ -33,7 +35,9 @@ else:
     from e2e.effect_pixels import check_effect_pixels, validate_effect_stats
     from verify_remount import check_remount, verify_remount_pair
     from e2e.uikit_anchors import PANELS, verify_press
-    from e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
+    from e2e.uikit_viewport import (
+        chart_pixels, separator_pixels, uikit_frame, vector_pixels, verify_controls, verify_selections,
+    )
     from e2e.foundation_exports import REFERENCE_EXPORTS, SIGNED_EXPORT, WELCOME_EXPORT
     from e2e.foundation_motion import check_navigation, check_reader_progress
     from e2e.foundation_pixels import reader_pixels
@@ -314,7 +318,7 @@ def verify_cpu_capture(cell, raw):
     return {"filtered_edges": actual["filtered_edges"], "steps": 20}
 
 
-# The v2 suite routes one click by point (the dialog backdrop). All other
+# The suite routes one click by point (the dialog backdrop). All other
 # actions name their control, including intentional repeats and cancellations.
 UIKIT_ACTIONS = [
     "showcase-slider-inc", "showcase-input", "showcase-checkbox", "showcase-switch",
@@ -363,6 +367,7 @@ def check_uikit_actions(report, log, target, draw):
     width = viewport["width"] + 2 * viewport["x"]
     pixels_x, pixels_y = report["captures"]["base_inputs"]["size"]
     height = width * pixels_y / pixels_x
+    legacy = report["schema"] == "cavetto-uikit-cli-acceptance/v2"
     revision = frame = 0
     for pattern, event in zip(UIKIT_ACTIONS, actions):
         name = pattern.format(day=day)
@@ -375,14 +380,14 @@ def check_uikit_actions(report, log, target, draw):
                 and all(type(v) in (int, float) and 0 <= v < limit for v, limit in zip(point, (width, height))),
                 f"{name}: outside UI Kit window")
         current = event["sceneRevision"]
-        identity = event["frameId"]
-        match = isinstance(identity, str) and re.fullmatch(prefix + r"([1-9][0-9]*)", identity)
-        require(type(current) is int and current > revision and match and int(match[1]) > frame,
+        drawn = uikit_frame(event, prefix, legacy=legacy, previous=frame)
+        require(type(current) is int and current > revision and drawn > frame,
                 f"{name}: missing or stale UI Kit revision or frame")
-        revision, frame = current, int(match[1])
+        revision = current if legacy or event["frameChanged"] else event["paint"]["revision"]
+        frame = drawn
         if name == "showcase-shared-toggle-btn":
             before, during = draw["before"], draw["during"]
-            require(before["revision"] < revision <= during["revision"]
+            require(before["revision"] < current <= revision <= during["revision"]
                     and before["drawn_frames"] < frame <= during["drawn_frames"],
                     "shared transition input outside its draw interval")
 
@@ -411,9 +416,10 @@ def verify_anchor_frames(z, prefix, result, operations, sessions):
             verify_press(kind, proof, opened, closed)
 
 
-def check_uikit(z, target):
+def check_uikit(z, target, *, legacy=False):
     report = read(z, "uikit-cli-e2e-report")
-    require(report["schema"] == "cavetto-uikit-cli-acceptance/v2", "unexpected UI Kit schema")
+    require(report["schema"] == ("cavetto-uikit-cli-acceptance/v2" if legacy else "cavetto-uikit-cli-acceptance/v3"),
+            "unexpected UI Kit schema")
     verify_backend(report, target)
     shared = report["motion_verified"].get("shared_widths")
     require(shared and len(shared) == 3 and shared[0] < shared[1] < shared[2]
