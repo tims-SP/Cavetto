@@ -107,11 +107,11 @@ def focus(window):
     window.active()
 
 
-def scroll_actions(window):
-    """Scroll the 320 × 568 window to the controls after a wrapped section."""
+def scroll_actions(window, *, up=False):
+    """Use the mouse wheel to reach actions beyond the visible area."""
     window.active()
     window.command("mousemove", "--window", window.wid, 174, 425,
-                   "click", "--repeat", 6, "--delay", 100, 5)
+                   "click", "--repeat", 6, "--delay", 100, 4 if up else 5)
 
 
 @contextmanager

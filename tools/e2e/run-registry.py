@@ -33,6 +33,13 @@ SECOND = "mango cake"
 SEPARATE = "ginger tea"
 
 
+def endpoint(url):
+    """Permit only the exact numeric loopback URL issued by our local server."""
+    match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})", url) if isinstance(url, str) else None
+    require(match and int(match.group(1)) <= 65535, "Unexpected registry endpoint")
+    return url.removeprefix("http://")
+
+
 class Distribution:
     def __init__(self, project, executable, env):
         self.project = project
@@ -74,9 +81,10 @@ class Distribution:
         self.project.record("provisioned", publisher=identity["publisher"])
 
     @contextmanager
-    def serving(self, *, access=None):
+    def serving(self, *, access=None, same_address=False):
         ready = self.server / "ready.json"
-        command = [self.project.cli, "registry", "serve", "--listen", "127.0.0.1:0",
+        listen = endpoint(self.url) if same_address else "127.0.0.1:0"
+        command = [self.project.cli, "registry", "serve", "--listen", listen,
                    "--root", "store", "--ready-file", ready, "--trust", f"{APP}=trusted.pub",
                    "--publish-token-file", self.publisher / "registry.token",
                    "--read-token-file", self.reader / "registry.token"]
@@ -90,14 +98,16 @@ class Distribution:
             require(server.poll() is None, "registry failed to start")
             description = json.loads(ready.read_text())
             require(set(description) == {"url", "session"}, "Unexpected registry descriptor")
+            address = endpoint(description["url"])
+            if same_address:
+                require(address == listen, "Registry did not restart at the original address")
             self.url = description["url"]
-            require(self.url.startswith("http://127.0.0.1:"), "registry is not loopback")
             if access is not None:
                 info = access.lstat()
                 require(not access.is_symlink() and access.is_file() and info.st_nlink == 1
                         and info.st_uid == os.geteuid() and not info.st_mode & 0o077
                         and 0 < info.st_size <= 512, "Unsafe registry invitation")
-            yield
+            yield server
         finally:
             if server.poll() is None:
                 server.send_signal(signal.SIGINT)

@@ -16,13 +16,73 @@ from PIL import Image, ImageDraw
 DRIVERS = Path(__file__).resolve().parents[1] / "e2e"
 with patch.object(sys, "path", [str(DRIVERS), *sys.path]):
     import manager_compact as compact
+    import manager_publisher as publisher
     import manager_repair as recovery
     import manager_title as title
     import manager_x11 as x11
     manager = importlib.import_module("run-linux-manager")
+    if sys.platform == "linux":
+        registry_window = importlib.import_module("run-linux-registry")
+
+
+@unittest.skipUnless(sys.platform == "linux", "Uses an isolated Linux registry process")
+class RegistryWindowTest(unittest.TestCase):
+    def test_suspended_service_resumes_even_after_a_failed_ui_assertion(self):
+        with subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"]) as child:
+            try:
+                with self.assertRaisesRegex(AssertionError, "test failure"):
+                    with registry_window.suspended(child):
+                        state = Path(f"/proc/{child.pid}/status").read_text()
+                        self.assertIn("State:\tT", state)
+                        raise AssertionError("test failure")
+                child.terminate()
+                child.wait(timeout=5)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_newest_first_needs_one_distinct_visible_row_per_version(self):
+        driver = Mock()
+        check = registry_window.Recipient.order
+        for rows in ([(10, 20)], [(9, 21), (10, 26)], [(9, 21), (10, 21)],
+                     [(10, 18), (9, 30), (10, 44)]):
+            positions = {}
+            for version, y in rows:
+                positions.setdefault(x11.words(f"Choose v{version}"), []).append((10, y))
+            driver.screen.positions = positions
+            with self.assertRaises(AssertionError):
+                check(driver, [10, 9])
+        driver.record.assert_not_called()
+        driver.screen.positions = {"choose v 10": [(11, 30)], "choose v 9": [(11, 42)]}
+        check(driver, [10, 9])
+        driver.record.assert_called_once_with("visible-order", versions=[10, 9])
+
+    def test_restarting_a_listener_cannot_switch_to_a_network_address(self):
+        distribution = registry_window.registry.Distribution
+        self.assertEqual(registry_window.registry.endpoint("http://127.0.0.1:65535"), "127.0.0.1:65535")
+        for url in ("http://0.0.0.0:9980", "http://127.0.0.1:9980/", "https://example.test:9980",
+                    "127.0.0.1:9980", "http://127.0.0.1:0", "http://127.0.0.1:65536", None):
+            with self.assertRaisesRegex(AssertionError, "endpoint"):
+                with distribution.serving(SimpleNamespace(url=url, server=Path(".")), same_address=True):
+                    self.fail("Unexpected listener")
 
 
 class ManagerScreenTest(unittest.TestCase):
+    def test_shared_window_driver_never_writes_private_failure_details(self):
+        failure = subprocess.CalledProcessError(9, ["operator", "/private/key.pk8", "cvdesk1_record"])
+        with tempfile.TemporaryDirectory() as work:
+            out = Path(work) / "result"
+            args = ["driver", "--desktop", "host", "--dev-home", "kit", "--sdk", "sdk",
+                    "--out", str(out)]
+            with patch.object(sys, "argv", args), patch.dict(sys.modules, {"manager_x11": x11}), \
+                 patch.object(x11, "portal_services"), self.assertRaises(SystemExit) as exit_status:
+                publisher.window_check("Independent GUI", Mock(side_effect=failure))
+            summary = (out / "summary.json").read_text()
+            self.assertEqual(json.loads(summary)["events"],
+                             [{"event": "failure", "kind": "CalledProcessError"}])
+            for term in ("/private", "cvdesk1_", ".pk8", work):
+                self.assertNotIn(term, summary + str(exit_status.exception))
+
     @staticmethod
     def title_frame(widths, *, review=True):
         image = Image.new("RGB", (240, 64), "#121214")

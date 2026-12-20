@@ -5,28 +5,46 @@ Use an unpacked kit, a public SDK tarball and the installed desktop. Requires
 the manager's Xvfb, XTEST, GTK portal and OCR dependencies. Signing keys,
 registry operator credentials and raw packages stay outside the GUI profile.
 """
-import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from importlib import import_module
-import json
-from pathlib import Path
+import os
 import shutil
-import tempfile
+import signal
 
 from dev_credentials import control_env
-from manager_publisher import Publisher
-from manager_x11 import fingerprint, portal_desktop, portal_services
-from project_sdk import require, sha256
+from manager_publisher import Publisher, window_check
+from manager_x11 import choose, fingerprint, has_phrase, ocr, portal_desktop, scroll_actions, words
+from project_sdk import require, sha256, until
 
 registry = import_module("run-registry")
 manager = import_module("run-linux-manager")
 ACCESS_PICKER = "Select access to a local Cavetto registry"
 
 
+@contextmanager
+def suspended(server):
+    """Interrupt only the temporary listener owned by this run."""
+    require(server.poll() is None, "Test registry exited before interruption")
+    try:
+        server.send_signal(signal.SIGSTOP)
+
+        def stopped():
+            pid, status = os.waitpid(server.pid, os.WNOHANG | os.WUNTRACED)
+            if pid:
+                require(os.WIFSTOPPED(status), "Test registry exited")
+                return True
+
+        until(stopped, "suspended registry", timeout=10)
+        yield
+    finally:
+        server.send_signal(signal.SIGCONT)
+
+
 class Recipient(manager.Manager):
     def __init__(self, service, files, env):
         self.service = service
         self.access = files / "desktop.access"
+        self.expired = files / "expired.access"
         # The observer can compare the expected digest with the original
         # signed bytes. The desktop only ever receives the invitation and
         # independent public keys via the trusted system chooser.
@@ -36,23 +54,36 @@ class Recipient(manager.Manager):
     def archive(self, version):
         return self.service.publisher / f"{registry.APP}-{version}.cavetto"
 
-    def browse(self, stage, version):
+    def connect(self, stage, *, expired=False):
         self.click("Browse registry")
         self.read(stage + "-access", "Back", "Choose access file", conditions=("Local registry",),
                   missing=("Connect", "Trust and install"))
         if stage == "preview":
             self.pick("Choose access file", ACCESS_PICKER, None)
+            self.read("closed-picker", "Choose access file", missing=("Connect",))
+            self.click("Choose access file")
+            choose(self.window, ACCESS_PICKER, None, cancel_button=True)
+            self.record("file", selection="Cancel button")
             self.read("cancelled-picker", "Choose access file", missing=("Connect",))
-        self.pick("Choose access file", ACCESS_PICKER, self.access)
+            text = ocr(self.screen.image, self.env)
+            require(not any(has_phrase(text, term) for term in ("No file selected", "failed", "denied")),
+                    "Explicit Cancel incorrectly displayed a failure")
+            self.state(0)
+        self.pick("Choose access file", ACCESS_PICKER, self.expired if expired else self.access)
         self.read(stage + "-connect", "Connect", conditions=("Confirm this address", self.service.url),
                   missing=("Download and verify",))
         self.click("Connect")
+
+    def browse(self, stage, version):
+        self.connect(stage)
         label = f"Choose v{version}"
         terms = [registry.APP, "listings are unverified", f"Listed version {version}"]
         if version == 2:
             terms.append("Installed version 1")
         self.read(stage + "-listing", label, "Refresh catalog", conditions=terms,
                   missing=("Trust and install", "Trust and update"))
+        if version == 2:
+            self.order([2, 1])
         self.click(label)
         self.read(stage + "-selected", "Choose public key", "Back",
                   conditions=(registry.APP, "Unverified listing", f"Listed version {version}"),
@@ -101,6 +132,12 @@ class Recipient(manager.Manager):
         require(self.versions[2] == self.service.receipts[2], "Unexpected update")
         self.browse("interrupted", 2)
         self.choose_key("interrupted")
+        # Emulate an authorised reader keeping a copy. Never log the
+        # invitation or leave it in the recipient's application profile.
+        with self.access.open("rb") as source:
+            fd = os.open(self.expired, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as target:
+                shutil.copyfileobj(source, target)
 
     def offline(self):
         require(not self.access.exists(), "Expired invitation was not removed")
@@ -114,12 +151,74 @@ class Recipient(manager.Manager):
         self.open("offline", 1, note=manager.FIRST)
         self.record("offline-preserved", version=1)
 
+    def order(self, versions):
+        positions = self.screen.positions
+        rows = [positions.get(words(f"Choose v{version}"), []) for version in versions]
+        require(all(len(points) == 1 for points in rows), "Expected one choice per release")
+        ys = [points[0][1] for points in rows]
+        require(all(a < b for a, b in zip(ys, ys[1:])), "Releases were not ordered newest first")
+        self.record("visible-order", versions=versions)
+
+    def latest(self, stage):
+        self.read(stage, "Next", "Back", "Choose v10", "Choose v9",
+                  conditions=("Installed version 2",), missing=("Previous", "Choose v1"))
+        scrolled = words("Choose v2") not in self.screen.controls
+        if scrolled:
+            scroll_actions(self.window)
+            self.read(stage + "-lower", "Choose v10", "Choose v9", "Choose v2", missing=("Choose v1",))
+        self.order([10, 9, 2])
+        if scrolled:
+            scroll_actions(self.window, up=True)
+            self.read(stage + "-top", "Next", "Back", "Choose v10")
+
+    def review_pages(self):
+        for version in (9, 10):
+            self.service.publish(version)
+        self.connect("pages")
+        self.latest("latest")
+        self.click("Next")
+        self.read("older", "Previous", "Choose v1", conditions=("Listed version 1",),
+                  missing=("Next", "Choose v2", "Choose v10"))
+        self.click("Choose v1")
+        self.read("older-selected", "Choose public key", conditions=("Listed version 1",),
+                  missing=("Download and verify",))
+        self.choose_key("older")
+        self.click("Download and verify")
+        self.read("downgrade-blocked", "Back", conditions=("older release",),
+                  missing=("Trust and update", "Trust and install"))
+        self.state(2, previous=1)
+        self.click("Back")
+        self.read("older-again", "Previous", "Choose v1")
+        self.click("Previous")
+        self.latest("latest-again")
+        self.click("Back")
+        self.read("verified-library", "Open", "Manage", "Browse registry")
+
     def finish(self):
-        with self.service.serving(access=self.access):
+        with self.service.serving(access=self.access, same_address=True) as server:
+            try:
+                self.connect("expired", expired=True)
+                self.read("expired-rejected", "Back", "Choose access file", conditions=("HTTP 401",),
+                          missing=("Choose v2", "Refresh catalog"))
+                self.state(1)
+            finally:
+                self.expired.unlink()
+            self.click("Back")
+            self.read("fresh", "Browse registry", "Open")
             self.browse("updated", 2)
             self.choose_key("updated")
+            with suspended(server):
+                self.click("Download and verify")
+                self.read("in-flight", "Cancel", conditions=("Downloading and checking",),
+                          missing=("Trust and update",))
+                self.click("Cancel")
+                self.read("cancelled-download", "Back", "Download and verify", conditions=("Listed version 2",),
+                          missing=("Trust and update",))
+            self.state(1)
             self.review_release("updated", 2)
         self.open("updated", 2, note=manager.FIRST, edit=manager.SECOND, previous=1)
+        with self.service.serving(access=self.access):
+            self.review_pages()
         self.change("rollback", "Restore previous version", "Restore version", "Previous version restored")
         self.state(1)
         self.open("rolled-back", 1, note=manager.SECOND)
@@ -159,32 +258,5 @@ def run(args, work, root):
     project.record("complete", desktop_exit=0, app_removed=True, private_data_removed=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("desktop", "dev-home", "sdk", "out"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--portal-prefix", type=Path, default=Path("/usr"))
-    parser.add_argument("--offline", action="store_true", help="Use a prefilled npm cache")
-    args = parser.parse_args()
-    try:
-        portal_services(args.portal_prefix.resolve())
-        args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    except AssertionError as error:
-        parser.error(str(error))
-    except OSError:
-        parser.error("Provide a fresh output directory")
-    try:
-        with tempfile.TemporaryDirectory(prefix="cv-publish-") as work, \
-             tempfile.TemporaryDirectory(prefix="cv-recipient-") as root:
-            run(args, Path(work), Path(root))
-    except Exception as error:
-        # Do not emit subprocess command lines, private locations or user input.
-        summary = args.out / "summary.json"
-        report = json.loads(summary.read_text()) if summary.exists() else {"events": []}
-        report["events"].append({"event": "failure", "kind": type(error).__name__})
-        summary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-        raise SystemExit("Registry window check failed. See the last recorded action.") from None
-
-
 if __name__ == "__main__":
-    main()
+    window_check(__doc__, run)
