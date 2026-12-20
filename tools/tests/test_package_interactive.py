@@ -8,7 +8,7 @@ import unittest
 from tools.package_interactive import APPS, WEB_ASSETS, stage
 
 
-def wasm_fixture(*, video=False):
+def wasm_fixture(*, video=False, wrong_kind=False):
     """Structural WASM only. Staging inspects imports and exports without running code."""
     def field(data):
         n = len(data)
@@ -23,7 +23,9 @@ def wasm_fixture(*, video=False):
         module += b"\2" + field(b"\1" + field(b"cavetto_media") + field(b"read_at") + b"\0\0")
     module += b"\3" + field(b"\1\0") + b"\5" + field(b"\1\0\1")
     exports = [field(b"memory") + b"\2\0"]
-    exports.extend(field(name.encode()) + bytes([0, int(video)]) for name in names.split())
+    for name in names.split():
+        address = b"\2\0" if wrong_kind and name == "cavettocaptions_text_at" else bytes([0, int(video)])
+        exports.append(field(name.encode()) + address)
     module += b"\7" + field(bytes([len(exports)]) + b"".join(exports))
     return module + b"\x0a" + field(b"\1\2\0\x0b")
 
@@ -129,7 +131,10 @@ class InteractivePackageTests(unittest.TestCase):
             ("pkg/cavetto_video.RELINK.txt", b" ", "video notice"),
             ("pkg/cavetto_video.wasm", wasm_fixture(), "Unsupported Web video decoder ABI"),
             ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(video=True), "Missing subtitle timeline ABI"),
-            ("platforms/web/cavetto-web-runtime.js", b"import {cavetto_web_new} from './host.js'", "ABI drift"),
+            ("pkg/cavetto_rune_web_host_bg.wasm", wasm_fixture(wrong_kind=True),
+             "Missing subtitle timeline ABI cavettocaptions_text_at"),
+            ("platforms/web/cavetto-web-runtime.js",
+             b"import {cavetto_web_new} from '/pkg/cavetto_rune_web_host.js'", "ABI drift"),
         ):
             with self.subTest(asset=asset):
                 path = self.root / asset

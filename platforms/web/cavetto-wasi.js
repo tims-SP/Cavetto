@@ -26,7 +26,8 @@ export function verifyVideoReactor(module) {
 // starts. Inspect WASM exports only, without instantiating either module.
 export function inspectWebHost(hostBytes, videoBytes) {
   const host = new WebAssembly.Module(hostBytes);
-  const hostExports = WebAssembly.Module.exports(host).map(entry => entry.name);
+  const hostExports = WebAssembly.Module.exports(host)
+    .filter(entry => entry.kind === "function").map(entry => entry.name);
   if (!videoBytes) return hostExports;
   verifyVideoReactor(new WebAssembly.Module(videoBytes));
   const symbols = new Set(hostExports.map(name => name.replace(/_[0-9a-f]{16}$/, "")));

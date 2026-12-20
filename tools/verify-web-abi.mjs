@@ -12,7 +12,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
-import { inspectWebHost } from "../platforms/web/cavetto-wasi.js";
+import { verifyWebABI } from "./web-abi.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -62,45 +62,18 @@ for (const [label, file] of [["wasm host artifact", wasmPath], ["web runtime", r
   }
 }
 
-const bare = name => name.replace(/_[0-9a-f]{16}$/, "");
-
 const video = opt("video", "");
-const moduleExports = inspectWebHost(fs.readFileSync(wasmPath), video ? fs.readFileSync(video) : null);
-const exported = new Set(moduleExports.filter(n => n.startsWith("cavetto_web_")).map(bare));
-if (video) {
-  console.log("OK: Web video reactor and shared subtitle hooks");
-}
-
-const source = fs.readFileSync(runtimePath, "utf8");
-// Only the import list binds the ABI; body references would mask a symbol that
-// was dropped from (or added to) the import statement alone.
-const importBlocks = source.match(/import\s[^;]*?from\s*["'][^"']+["']/g) || [];
-const abiImports = importBlocks.filter(block => block.includes("cavetto_web_"));
-if (abiImports.length === 0) {
-  console.error(`FAIL: ${runtimePath} has no import statement for cavetto_web_* symbols`);
+let count;
+try {
+  count = verifyWebABI(fs.readFileSync(wasmPath), video ? fs.readFileSync(video) : null,
+    fs.readFileSync(runtimePath, "utf8"));
+} catch (error) {
+  console.error("FAIL: " + (error instanceof Error ? error.message : String(error)));
   process.exit(1);
 }
-const imported = new Set(
-  (abiImports.join("\n").match(/cavetto_web_[a-z0-9_]+/g) || []).map(bare),
-);
-
-if (exported.size === 0) {
-  console.error(`FAIL: ${wasmPath} exports no cavetto_web_* symbols`);
-  process.exit(1);
-}
-
-const missing = [...exported].filter(n => !imported.has(n)).sort();
-const extra = [...imported].filter(n => !exported.has(n)).sort();
-
-const show = list => list.join(", ") || "(none)";
-if (missing.length || extra.length) {
-  console.error("FAIL: Web Preview ABI drift between wasm host and browser runtime");
-  if (missing.length) console.error(`  exported by host, unused by runtime: ${show(missing)}`);
-  if (extra.length) console.error(`  imported by runtime, missing from host: ${show(extra)}`);
-  process.exit(1);
-}
+if (video) console.log("OK: Web video reactor and shared subtitle hooks");
 if (args.includes("--stage-fonts")) stageFonts("pkg");
 
 console.log(
-  `OK: ${exported.size} cavetto_web_* symbols match between ${path.basename(wasmPath)} and ${path.basename(runtimePath)}`,
+  `OK: ${count} cavetto_web_* symbols match between ${path.basename(wasmPath)} and ${path.basename(runtimePath)}`,
 );

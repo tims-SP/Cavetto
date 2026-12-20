@@ -333,8 +333,12 @@ class Project(NotesProject):
             shutil.copyfile(self.home / "pkg" / decoder.name, decoder)
             host.write_bytes(empty_module)
             rejects("Missing subtitle timeline ABI")
+            shutil.copyfile(self.home / "pkg" / host.name, host)
+            runtime = kit / "platforms/web/cavetto-web-runtime.js"
+            runtime.write_text(runtime.read_text().replace("cavetto_web_start", "cavetto_web_removed"))
+            rejects("Web Preview ABI drift")
         self.record("preflight-rejections", missing=[p.name for p in absent],
-                    blank_relink=True, decoder_abi=True, caption_abi=True)
+                    blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True)
 
     def scenario(self):
         self.media_preflight()

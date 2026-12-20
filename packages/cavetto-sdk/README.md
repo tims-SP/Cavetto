@@ -32,7 +32,7 @@ npm run dev
 
 在另一个终端进入同一项目目录，设置相同的环境变量后运行 Web Preview。按终端打印的本地地址打开浏览器。工具包需包含两端的开发宿主、cavetto-dev、平台脚本、WASM 和 Worker 资源。保留 pkg 中的 cavetto_rune_web_host.js、cavetto_rune_web_host_bg.wasm、cavetto_spidermonkey.wasm、Inter-Regular.ttf、Inter-Medium.ttf、Inter-SemiBold.ttf、Inter-LICENSE.txt 以及该版本 wasm-bindgen 引用的完整 snippets 目录。Web Preview 还需要随包提供的 `platforms/web` 脚本和 `pkg/cavetto_video.wasm`、`pkg/cavetto_video.LICENSE.txt`、`pkg/cavetto_video.RELINK.txt`。后两份文件分别说明解码器许可证和重新链接方法。
 
-Web 启动器会在执行应用构建前核对解码器和字幕接口、字体及绑定模块引用的脚本。遇到资源缺失、说明文件为空或 ABI 不匹配时，请重新解压同一版本的完整工具包，无需单独安装 FFmpeg。普通笔记应用无需声明媒体权限。单独进行类型检查、应用构建或启动 Linux 原生宿主无需 Web 资产。
+Web 启动器会在执行应用构建前核对浏览器脚本导入的宿主函数、静态解码器和字幕接口、字体及绑定模块引用的脚本。遇到资源缺失、说明文件为空或 ABI 不匹配时，请重新解压同一版本的完整工具包，无需单独安装 FFmpeg。普通笔记应用无需声明媒体权限。单独进行类型检查、应用构建或启动 Linux 原生宿主无需 Web 资产。
 
 ~~~sh
 npm run dev -- --web

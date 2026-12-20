@@ -8,7 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { inspectWebHost } from "../platforms/web/cavetto-wasi.js";
+import { verifyWebABI } from "./web-abi.mjs";
 
 const execute = promisify(execFile);
 const WEB_FILES = [
@@ -53,10 +53,10 @@ function webFile(root, rel) {
  * distribution builder follows the same imports in tools/rune_web_assets.py.
  * Never execute a module to discover its dependencies.
  * @param {string} root Directory containing pkg/.
- * @param {{requireVideo?: boolean}} options A legacy binding can still be
+ * @param {{requireVideo?: boolean, runtime?: string}} options A legacy binding can still be
  *   inspected for reuse before the source launcher builds the media module.
  */
-export function verifyPreviewBinding(root, { requireVideo = false } = {}) {
+export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {}) {
   const pkg = path.resolve(root, "pkg");
   const pending = new Set(PREVIEW_ASSETS);
   const video = requireVideo || VIDEO_ASSETS.some(name =>
@@ -93,8 +93,8 @@ export function verifyPreviewBinding(root, { requireVideo = false } = {}) {
     }
   }
   if (video) {
-    inspectWebHost(fs.readFileSync(path.join(pkg, "cavetto_rune_web_host_bg.wasm")),
-      fs.readFileSync(path.join(pkg, "cavetto_video.wasm")));
+    verifyWebABI(fs.readFileSync(path.join(pkg, "cavetto_rune_web_host_bg.wasm")),
+      fs.readFileSync(path.join(pkg, "cavetto_video.wasm")), runtime);
   }
 }
 
@@ -276,7 +276,8 @@ export async function launchProject(options) {
   for (const binary of [host, cli]) fs.accessSync(binary, fs.constants.X_OK);
   if (web) {
     for (const file of WEB_FILES) webFile(path.resolve(webRoot), file);
-    verifyPreviewBinding(webRoot, { requireVideo: true });
+    const runtime = fs.readFileSync(path.join(webRoot, "platforms/web/cavetto-web-runtime.js"), "utf8");
+    verifyPreviewBinding(webRoot, { requireVideo: true, runtime });
   }
 
   const ready = path.join(runtimeDirectory(root), target + "-runtime-ready.json");

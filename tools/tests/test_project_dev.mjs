@@ -6,6 +6,26 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { alive, launchProject, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
+import { checkWebImports } from "../web-abi.mjs";
+
+test("Runtime imports must bind exactly the functions exposed by the paired Rune host", () => {
+  const host = ["cavetto_web_start_0123456789abcdef", "cavetto_web_snapshot", "other_symbol"];
+  const runtime = "import * as runeHost from '/pkg/cavetto_rune_web_host.js';\n" +
+    "import init, {\n  cavetto_web_start as boot,\n  cavetto_web_snapshot,\n" +
+    "} from '/pkg/cavetto_rune_web_host.js';\n";
+  assert.equal(checkWebImports(host, runtime), 2);
+  assert.equal(checkWebImports(host, runtime.replace(" as boot", "")), 2);
+  assert.throws(() => checkWebImports(["unrelated"], runtime), /exports no cavetto_web_/);
+  assert.throws(() => checkWebImports(host, runtime.replace("cavetto_web_start", "cavetto_web_old")),
+    /exported by host, unused by runtime: cavetto_web_start\nimported by runtime, missing from host: cavetto_web_old/);
+  for (const replacement of ["", "// cavetto_web_snapshot", "/* cavetto_web_snapshot */",
+    "another_fn as cavetto_web_snapshot"]) {
+    const changed = runtime.replace("cavetto_web_snapshot", replacement) + "cavetto_web_snapshot();";
+    assert.throws(() => checkWebImports(host, changed), /unused by runtime: cavetto_web_snapshot/);
+  }
+  assert.throws(() => checkWebImports(host, runtime.replaceAll("cavetto_rune_web_host", "unrelated")),
+    /ABI drift/);
+});
 
 function project(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto 调试 "));
