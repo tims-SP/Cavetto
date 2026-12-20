@@ -25,6 +25,9 @@ check(require("path") === require("node:path"), "WASI alias");
  const password=await crypto.subtle.importKey('raw-secret',Buffer.from(argon.message),'Argon2d',false,['deriveBits']);
  const tag=await crypto.subtle.deriveBits({...argon,name:'Argon2d',nonce:Buffer.from(argon.nonce)},password,512);
  check(crypto.argon2Sync('argon2d',argon).toString('hex')===argonExpected&&Buffer.from(tag).toString('hex')===argonExpected,'native Argon2d');
+ let fipsError;
+ try{crypto.setFips(1)}catch(error){fipsError=error.code}
+ check(crypto.getFips()===0&&fipsError==="ERR_CRYPTO_FIPS_UNAVAILABLE","WASI provider state");
  let invalidPfx;
  try{crypto.parsePKCS12(Buffer.from("not a bundle"))}catch(error){invalidPfx=error.code}
  check(invalidPfx==="ERR_CRYPTO_OPERATION_FAILED","WASI PKCS#12 validation");

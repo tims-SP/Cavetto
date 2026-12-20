@@ -469,7 +469,7 @@ const ciphers=require("./crypto-cipher.cjs")({sync,bytes,buffer,invalid,error,se
 const {macFactory,getMacs}=require("./crypto-mac.ts");
 const createMac=macFactory({sync,bytes,secret:key=>secrets.get(key),digest:normalized});
 const primes=require("./crypto-primes.ts").primeProvider({bytes,ab,sync,asyncOp});
-module.exports={...primes,createMac,getMacs,Certificate,secureHeapUsed,...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
+module.exports={...primes,createMac,getMacs,Certificate,secureHeapUsed,...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names]};
 
 // These Node convenience APIs reuse the same bounded native providers.
 function hash(algorithm, data, output = "hex") {
@@ -515,6 +515,8 @@ Object.assign(module.exports, {
   X509Certificate: require("./x509.ts").certificateClass(module.exports),
 });
 
+require("./crypto-provider.ts").installProviderControls(module.exports,
+  typeof __CAVETTO_CHILD__!=="undefined" && __CAVETTO_CHILD__);
 module.exports.parsePKCS12=require("./crypto-pkcs12.ts").pkcs12Provider({
   bytes,sync,adopt:asymmetric.adoptNodeKey,Certificate:module.exports.X509Certificate
 });

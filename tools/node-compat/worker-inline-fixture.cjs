@@ -12,7 +12,15 @@ function result(worker){
 }
 const success=new Worker(`
   const {parentPort}=require("worker_threads");
-  const {checkPrime}=require("crypto");
+  const {checkPrime,setFips,getFips}=require("crypto");
+  for(const value of [0,1]){
+    try {setFips(value);throw Error("worker changed provider");}
+    catch(error){
+      if(!(error instanceof TypeError)||error.code!=="ERR_WORKER_UNSUPPORTED_OPERATION")
+        throw error;
+    }
+  }
+  if(getFips()!==0)throw Error("unexpected FIPS mode");
   const value=Buffer.of(23);
   checkPrime(value,(error,yes)=>{
     if(error)throw error;

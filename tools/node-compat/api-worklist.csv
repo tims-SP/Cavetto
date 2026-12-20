@@ -18,10 +18,10 @@ P1,crypto,顶层,createDiffieHellmanGroup,公开接口,尚缺名称,按组对照
 P1,crypto,顶层,getDiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,encapsulate,公开接口,尚缺名称,使用提供方支持的 KEM 做双向互操作
 P1,crypto,顶层,decapsulate,公开接口,尚缺名称,使用提供方支持的 KEM 做双向互操作
-P1,crypto,顶层,fips,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P1,crypto,顶层,fips,提供方依赖,已补齐名称,核验非 FIPS 构建状态、弃用警告、Worker 错误及不支持外部引擎时的错误
 P1,crypto,顶层,secureHeapUsed,提供方依赖,已补齐名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
-P1,crypto,顶层,setFips,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
-P1,crypto,顶层,setEngine,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P1,crypto,顶层,setFips,提供方依赖,已补齐名称,核验非 FIPS 构建状态、弃用警告、Worker 错误及不支持外部引擎时的错误
+P1,crypto,顶层,setEngine,提供方依赖,已补齐名称,核验非 FIPS 构建状态、弃用警告、Worker 错误及不支持外部引擎时的错误
 P2,fs,原型,Dir.processReadResult,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误
 P2,fs,原型,Dir.readSyncRecursive,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误
 P2,module,原型,Module.load,加载器,尚缺名称,验证包入口、依赖解析、内置模块变更可见性
