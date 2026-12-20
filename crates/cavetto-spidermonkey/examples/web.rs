@@ -31,6 +31,7 @@ fn main() -> Result<(), String> {
     };
     #[cfg(feature = "devtools")]
     {
+        let mut initial = true;
         cavetto_spidermonkey::run_dev_worker(bundle, |engine, scene, batches, inspector, reply| {
             let mut msg = serde_json::json!({
                 "engine": engine,
@@ -38,6 +39,10 @@ fn main() -> Result<(), String> {
                 "nodes": scene.node_count(),
                 "batches": batches,
             });
+            if initial {
+                msg["pickerProtocol"] = serde_json::json!(1);
+                initial = false;
+            }
             match reply {
                 Ok(text) => msg["reply"] = serde_json::json!(text),
                 Err(err) => msg["dev_error"] = serde_json::json!(err),

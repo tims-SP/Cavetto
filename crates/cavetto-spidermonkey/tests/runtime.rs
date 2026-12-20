@@ -86,12 +86,73 @@ fn click(text: &str) -> HostEvent {
     }
 }
 
+fn picker_requires_a_direct_and_live_activation(
+    core: &mut Runtime,
+    protected: &std::path::Path,
+) -> Result<(), String> {
+    const SOURCE: &str = r#"
+        const request = () => __cavettoCapabilityCall("file.picker","pickText","feed");
+        let log = [request().status];
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "element", "button", ""],
+            ["insert", 1, 2, null],
+            ["event", 2, "click", true]
+        ]));
+        globalThis.__cavettoDispatchEvent = () => {
+            log.push(request().status, request().status);
+            Promise.resolve().then(() => log.push(request().status));
+            return JSON.stringify({picker:{requestId:999}});
+        };
+        globalThis.__cavettoReceive = () => JSON.stringify(log);
+    "#;
+    let denied = core.activate(bundle("org.demo.denied", SOURCE), &[])?;
+    let active = core.activate(bundle("org.demo.granted", SOURCE), &["file.picker"])?;
+    // A missing profile guarantees that this VM test cannot launch an OS chooser.
+    let missing = protected.join("missing-private-directory");
+    assert!(!missing.exists());
+    assert!(core
+        .dispatch_with_picker(denied, &[click("")], &missing, |_| Ok(()))?
+        .is_none());
+    core.dispatch(active, &[click("")])?;
+    for target in [denied, active] {
+        assert_eq!(
+            core.message(target, &json!(null))?,
+            json!(["denied", "denied", "denied", "denied"])
+        );
+    }
+    let mut pending = core
+        .dispatch_with_picker(active, &[click("")], &missing, |_| Ok(()))?
+        .ok_or("missing request")?;
+    assert_eq!(pending.id(), 1);
+    assert_eq!(
+        core.message(active, &json!(null))?,
+        json!(["denied", "denied", "denied", "denied", "pending", "busy", "denied"])
+    );
+    assert!(matches!(
+        pending.poll(core, denied),
+        Err(cavetto_core::file_import::LibraryError::Denied)
+    ));
+    let next = core.reload(active, bundle("org.demo.granted", SOURCE), &["file.picker"])?;
+    for target in [active, next] {
+        assert!(matches!(
+            pending.poll(core, target),
+            Err(cavetto_core::file_import::LibraryError::Denied)
+        ));
+    }
+    assert_eq!(core.message(next, &json!(null))?, json!(["denied"]));
+    core.close(denied)?;
+    core.close(next)?;
+    Ok(())
+}
+
 // SpiderMonkey initialization and shutdown are once per process. Keep the
 // recovery scenarios in one live Runtime so another VM must survive each fault.
 #[test]
 fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String> {
     let root = tempfile::tempdir().unwrap();
     let mut core = Runtime::new(root.path().into(), Duration::from_secs(1))?;
+    picker_requires_a_direct_and_live_activation(&mut core, root.path())?;
     let deny = &[];
     let kv = r#"
         const call = (action, data) => __cavettoCapabilityCall("storage.app", action, JSON.stringify(data));

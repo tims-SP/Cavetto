@@ -152,6 +152,7 @@ impl Worker {
                     }),
                     host,
                     active: Cell::new(false),
+                    picker: Default::default(),
                     interrupt: stop,
                     cache,
                     cache_stats,

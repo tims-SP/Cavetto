@@ -194,6 +194,8 @@ impl Drop for Context<'_> {
 
 #[cfg_attr(target_os = "wasi", derive(Default))]
 pub(super) struct State {
+    #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+    picker: crate::picker::PickerTurn,
     #[cfg(not(target_os = "wasi"))]
     host: Option<Host>,
     #[cfg(not(target_os = "wasi"))]
@@ -332,6 +334,8 @@ unsafe extern "C" fn track_rejection(
 }
 
 pub(crate) enum Input {
+    #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+    PickerEvents(String),
     Events(String),
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     CollectGarbage,
@@ -362,6 +366,7 @@ pub(super) fn compile_stencil_isolated(
     let state = State {
         host: None,
         active: Cell::new(false),
+        picker: Default::default(),
         #[cfg(feature = "node-compat")]
         async_context: None,
         interrupt: Arc::default(),
@@ -826,6 +831,16 @@ pub(super) fn run(
                 unsafe { api::JS_GC(cx, js::GCReason::API) };
                 Ok(String::new())
             }
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+            Input::PickerEvents(payload) => state.picker.dispatch(|| {
+                call(
+                    cx,
+                    global,
+                    c"__cavettoDispatchEvent",
+                    &payload,
+                    result.handle_mut(),
+                )
+            }),
             Input::Events(payload) => {
                 call(
                     cx,
@@ -961,21 +976,40 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
     let handler = |_state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
         let id = string_arg(cx, args, 0)?;
         let action = string_arg(cx, args, 1)?;
-        let payload = if id == "storage.app" && argc >= 3 {
+        let payload = if matches!(id.as_str(), "storage.app" | "file.picker") && argc >= 3 {
             string_arg(cx, args, 2).ok()
         } else {
             None
         };
-        #[cfg(not(target_os = "wasi"))]
-        let result = _state
-            .host
-            .as_ref()
-            .ok_or("missing application host")?
-            .invoke(&id, &action, payload, _state.active.get());
-        #[cfg(target_os = "wasi")]
-        let result = web_capability::invoke(&id, &action, payload.as_deref());
-        let response =
-            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
+        let response = if id == "file.picker" {
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+            {
+                #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+                let paused = _state
+                    .debug
+                    .as_ref()
+                    .is_some_and(|debug| debug.is_paused_flag());
+                #[cfg(any(target_os = "wasi", not(feature = "devtools")))]
+                let paused = false;
+                if argc == 3 && !paused {
+                    _state.picker.request(&action, payload.as_deref())
+                } else {
+                    serde_json::json!({"status":"denied"})
+                }
+            }
+            #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+            serde_json::json!({"status":"unsupported"})
+        } else {
+            #[cfg(not(target_os = "wasi"))]
+            let result = _state
+                .host
+                .as_ref()
+                .ok_or("missing application host")?
+                .invoke(&id, &action, payload, _state.active.get());
+            #[cfg(target_os = "wasi")]
+            let result = web_capability::invoke(&id, &action, payload.as_deref());
+            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}))
+        };
         // SAFETY: `args.rval()` is a live output slot for this native call.
         let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
         if !parse_json(cx, &response.to_string(), out) {

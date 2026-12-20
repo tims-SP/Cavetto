@@ -31,6 +31,8 @@ mod node_io;
 mod node_server;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_tasks;
+#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+mod picker;
 mod spidermonkey;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 pub use node_host::{NodeConfig, NodeObserver};
@@ -50,7 +52,7 @@ pub use debug::DebugControl;
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
-pub use native::{Runtime, Target};
+pub use native::{PickerRequest, Runtime, Target};
 
 pub const fn devtools_supported() -> bool {
     cfg!(feature = "devtools")
@@ -197,14 +199,24 @@ impl WebDevCall {
 #[serde(untagged)]
 pub enum WebInput {
     Events(Vec<HostEvent>),
-    Message { message: serde_json::Value },
+    /// Delivered only by the browser application's trusted input coordinator.
+    #[cfg(feature = "devtools")]
+    PickerEvents {
+        picker_events: Vec<HostEvent>,
+    },
+    Message {
+        message: serde_json::Value,
+    },
     #[cfg(feature = "devtools")]
     DevCall {
         dev_call: WebDevCall,
         argument: serde_json::Value,
     },
     #[cfg(feature = "devtools")]
-    DevEval { eval_source: String, url: String },
+    DevEval {
+        eval_source: String,
+        url: String,
+    },
 }
 
 #[cfg(target_os = "wasi")]
@@ -253,6 +265,15 @@ fn run_worker_inner(
             let input = match input {
                 WebInput::Events(events) => {
                     spidermonkey::Input::Events(encode_events(&scene, &events)?)
+                }
+                #[cfg(feature = "devtools")]
+                WebInput::PickerEvents { picker_events } => {
+                    let payload = encode_events(&scene, &picker_events)?;
+                    if picker::direct_button(&scene, &picker_events) {
+                        spidermonkey::Input::PickerEvents(payload)
+                    } else {
+                        spidermonkey::Input::Events(payload)
+                    }
                 }
                 WebInput::Message { message } => spidermonkey::Input::Call {
                     name: c"__cavettoReceive",

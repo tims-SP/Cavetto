@@ -2,6 +2,7 @@
 use super::node_server::{NodeServer, LISTEN_CAPABILITY};
 #[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
+mod picker;
 use super::spidermonkey::{self, Input, Worker};
 #[cfg(feature = "devtools")]
 use super::DebugControl;
@@ -24,6 +25,7 @@ use cavetto_core::{
 };
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use mozjs::rust::{JSEngine, JSEngineHandle};
+pub use picker::PickerRequest;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
