@@ -1,8 +1,8 @@
 //! Retire presentation state without discarding live transitions or their trace.
 
 use super::{
-    make_diagnostic, DiagnosticSeverity, MotionDiagnostic, MotionDomain, RuntimeTrack,
-    SessionStatus, TrackState, TransitionSession,
+    make_diagnostic, CapabilityStatus, DiagnosticSeverity, MotionDiagnostic, MotionDomain,
+    RuntimeTrack, SessionStatus, TrackState, TransitionSession,
 };
 
 // Match one default motion.trace inspection window. A session can span
@@ -20,17 +20,27 @@ impl MotionDomain {
     pub(super) fn clear_sessions(&mut self) {
         self.sessions.clear();
         self.finished_sessions.clear();
+        self.session_requests.clear();
     }
 
-    pub(super) fn replace_session(&mut self, session: TransitionSession) {
+    pub(super) fn replace_session(
+        &mut self,
+        session: TransitionSession,
+        capability: CapabilityStatus,
+    ) {
         let id = session.session_id.clone();
-        if let Some(old) = self.sessions.insert(id, session) {
+        let previous = self.sessions.insert(id.clone(), session);
+        if previous.is_some() {
+            self.session_requests.retain(|(key, _)| key != &id);
+        }
+        self.session_requests.push_front((id, capability));
+        if let Some(old) = previous {
             // A later explicit request may reuse a session ID. Its old
             // position in the FIFO must never retire the new instance.
             if old.status.is_terminal() {
                 self.finished_sessions.retain(|key| *key != old.session_id);
             }
-            self.release_capability_key(&old.shared_id);
+            self.refresh_capability_key(&old.shared_id);
         }
     }
 
@@ -55,13 +65,22 @@ impl MotionDomain {
                 .pop_front()
                 .expect("nonempty history");
             if let Some(retired) = self.sessions.remove(&oldest) {
-                self.release_capability_key(&retired.shared_id);
+                self.session_requests.retain(|(id, _)| id != &oldest);
+                self.refresh_capability_key(&retired.shared_id);
             }
         }
     }
 
-    fn release_capability_key(&mut self, key: &str) {
-        if self.sessions.values().any(|s| s.shared_id == key) {
+    pub(super) fn refresh_capability_key(&mut self, key: &str) {
+        // An older request may be rejected after a newer one became active,
+        // or the latest request may have aged out before a longer-lived one.
+        if let Some((_, report)) = self
+            .session_requests
+            .iter()
+            .find(|(id, _)| self.sessions.get(id).is_some_and(|s| s.shared_id == key))
+        {
+            self.capability_reports
+                .insert(key.to_owned(), report.clone());
             return;
         }
         // The public capability table also accepts track IDs and
@@ -109,7 +128,7 @@ impl MotionDomain {
             if old.identity.element_id != current.identity.element_id
                 || old.channel != current.channel
             {
-                self.release_capability_key(&format!(
+                self.refresh_capability_key(&format!(
                     "{}.{:?}",
                     old.identity.element_id, old.channel
                 ));
@@ -139,8 +158,8 @@ impl MotionDomain {
         }
         for key in discard {
             if let Some(track) = self.tracks.remove(&key) {
-                self.release_capability_key(&key);
-                self.release_capability_key(&format!(
+                self.refresh_capability_key(&key);
+                self.refresh_capability_key(&format!(
                     "{}.{:?}",
                     track.descriptor.identity.element_id, track.descriptor.channel
                 ));

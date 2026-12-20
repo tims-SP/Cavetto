@@ -1,4 +1,5 @@
 use cavetto_motion::*;
+
 #[path = "continuity/detached_tracks.rs"]
 mod detached_tracks;
 
@@ -462,4 +463,73 @@ fn track_reuse_cannot_mix_units_or_leak_filled_values_to_recycled_nodes() {
     assert_eq!(domain.resolved_channels.len(), 1);
     domain.evict_virtualized_element("card", "node removed from scene");
     assert!(domain.resolved_channels.is_empty());
+}
+
+#[test]
+fn evaluator_observes_the_latest_shared_request_even_on_equal_clocks_and_reused_ids() {
+    let mut domain = MotionDomain::default();
+    domain.update_layout_snapshot(rect("thumb", 24.));
+    domain.update_layout_snapshot(rect("detail", 84.));
+    let start = |domain: &mut MotionDomain, id: &str| {
+        domain
+            .start_shared_transition(
+                id,
+                "cover",
+                "thumb",
+                "detail",
+                ProxyKind::LiveProxy,
+                SpringPreset::Smooth,
+            )
+            .unwrap();
+    };
+    let matches = |domain: &MotionDomain, status: &str| {
+        let spec = MotionSpec {
+            spec_id: "latest".into(),
+            assertions: vec![MotionAssertion::SharedTransition {
+                shared_id: "cover".into(),
+                expected_status: status.into(),
+                expected_proxy_kind: None,
+            }],
+        };
+        MotionEvaluator::evaluate(
+            &spec,
+            &domain.snapshot(),
+            &domain.presentation_snapshot(),
+            &domain.trace_events(None),
+        )
+        .passed
+    };
+    start(&mut domain, "first");
+    domain.step_frame(Some(3000.));
+    assert!(matches(&domain, "completed"));
+    start(&mut domain, "next");
+    assert!(matches(&domain, "active"));
+    assert!(!matches(&domain, "completed"));
+    assert!(domain.reject_proxy("next", "editor cannot be copied"));
+    assert!(matches(&domain, "evicted"));
+    assert!(!matches(&domain, "completed"));
+    start(&mut domain, "old");
+    start(&mut domain, "first");
+    assert!(domain.reject_proxy("old", "old request rejected"));
+    assert!(matches(&domain, "active"));
+    assert_eq!(
+        domain.capability_reports["cover"],
+        CapabilityStatus::Supported
+    );
+    let snapshot = domain.snapshot();
+    let ids: Vec<_> = snapshot
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["first", "old", "next"]);
+    assert_eq!(
+        snapshot.sessions[1].eviction_reason.as_deref(),
+        Some("old request rejected")
+    );
+    assert_eq!(domain.presentation_snapshot().proxies.len(), 1);
+    assert!(domain.reject_proxy("first", "latest rejected"));
+    assert!(
+        matches!(&domain.capability_reports["cover"], CapabilityStatus::Unsupported{reason} if reason=="latest rejected")
+    );
 }

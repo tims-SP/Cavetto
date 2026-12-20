@@ -560,6 +560,9 @@ pub struct MotionDomain {
     pub resolved_channels: BTreeMap<(String, MotionPropertyChannel), ResolvedChannelView>,
     pub capability_reports: BTreeMap<String, CapabilityStatus>,
     pub diagnostics: Vec<MotionDiagnostic>,
+    // Independent orders. Assertions inspect the latest request for a shared key,
+    // whereas history expires only completed work in termination order.
+    session_requests: VecDeque<(String, CapabilityStatus)>,
     finished_sessions: VecDeque<String>,
     detached_tracks: VecDeque<String>,
     trace: BoundedTraceBuffer,
@@ -591,6 +594,7 @@ impl MotionDomain {
             resolved_channels: BTreeMap::new(),
             capability_reports: BTreeMap::new(),
             diagnostics: Vec::new(),
+            session_requests: VecDeque::new(),
             finished_sessions: VecDeque::new(),
             detached_tracks: VecDeque::new(),
             trace: BoundedTraceBuffer::new(4096),
@@ -1150,10 +1154,13 @@ impl MotionDomain {
         let capability = CapabilityStatus::Unsupported {
             reason: reason.to_owned(),
         };
-        self.capability_reports
-            .insert(session.shared_id.clone(), capability.clone());
+        let shared_id = session.shared_id.clone();
         let message = format!("Shared session '{session_id}' evicted: {reason}");
         let source = session.source_element_id.clone();
+        if let Some((_, report)) = self.session_requests.iter_mut().find(|(id, _)| id == session_id) {
+            *report = capability.clone();
+            self.refresh_capability_key(&shared_id);
+        }
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: self.clock.now_us,
@@ -1296,7 +1303,7 @@ impl MotionDomain {
         };
 
         let view = session_to_view(&session);
-        self.replace_session(session);
+        self.replace_session(session, cap.clone());
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: now_us,
@@ -1744,7 +1751,12 @@ impl MotionDomain {
                 })
                 .collect(),
             resolved_values: self.resolved_channels.values().cloned().collect(),
-            sessions: self.sessions.values().map(session_to_view).collect(),
+            sessions: self
+                .session_requests
+                .iter()
+                .filter_map(|(id, _)| self.sessions.get(id))
+                .map(session_to_view)
+                .collect(),
             scrolls: self
                 .scroll_coordinator
                 .scrolls
