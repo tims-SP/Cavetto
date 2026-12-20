@@ -1,0 +1,454 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 320,
+  "height": 568,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "78a26505c063fbabe3319419b37c2bb13b7cba11cb93bdb7d429b20d1d6f0f3e",
+    "cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "foundation.xml": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c",
+    "shell.js": "23f91eb7f1f0eeebdb6ee540e6730307796c231daa15baed58473097e1a7979b",
+    "shell-deck.js": "78a4ebe7d93ce13bd13aa8023a897cb96679bf01f9c560643a30e34c9cba78bc",
+    "feed-reader.js": "9d7eab94a0d45a7fa2a81415b2cdaa3fd10346cb4e714db35789bef6fd381300",
+    "staging-board.js": "12a8b80016501f0b148df6d48bce81478f34032d437417e39c8de39ac9f4ad05",
+    "file-manager.js": "a4c075f54f9aab1433d83e479c1be09560054f8225b12afc46d36b1bc906f30a",
+    "home.js": "4b45140f25a02172e1523dda3b00da851397c39a4f9086904d41128d79c421a6",
+    "images.js": "abdf616df2b24a843057368d95cf0a0dd330fa284de0434db82d3ace3dcd8df3",
+    "books.js": "10c082776527c7ceca8fb73c392fdfc6a59b69f197c9a96b372ebc56fdb1ba27",
+    "video.js": "b63dc27df54d5ebbda3214fe51ebc89ad3e8a9b8c462a6db27058b4ce6e1eedb"
+  },
+  "captures": {
+    "home": "120afe636365d4f7419b2086b54bad6c8ab767d75d2c52df1a8bcebcf14d5978",
+    "shortcut": "09646fb112a91bf50d4fa385f79ae25cc975b3eb690b4d67f6a03fa293cdb283",
+    "shortcut-return": "f90096704a0ce371b73481b679dc79f54ebcdd214c5f7536d1ca3a2c2461ef38",
+    "shortcut-settings": "060709d57e48295176d4c7a70afbc3c7a80f3926c3199f1282d80155cf50e99d",
+    "shortcut-home": "f90096704a0ce371b73481b679dc79f54ebcdd214c5f7536d1ca3a2c2461ef38",
+    "session": "a605b9bb84bd1b956f81d315f6d3f23b79fe83931c9edaf1fa13f4ed99513efe",
+    "control": "0e5fde075d77a11e5f605d13a35d8de576c8a6328bae4da4f48223c37630f3a4",
+    "apps": "2a9bd4fcb8ad53477aa60477b76cec269b299048a98c639bfe7472919dd6b666",
+    "activity": "d5955a89b62fb1033048d4a0ba3da60654d6e0cfe4241b706c468ab5a5cc6f23",
+    "settings": "0b3fd5f2337519bbaa6e9cf707c7fe2bc3f31620e11fc5fe6dda8ac692a08e80",
+    "settings-runtime": "0eb92fa89ea53078177ab90382a5bfb46688fd7dff8f8346b6f4ed8b2ff1cf6b",
+    "settings-services": "ce6006e17e62ce36399c49f3dc41c64b2008fd44bdf419fb873eed1a85b9f3ca",
+    "settings-about": "6925d9e613cab7605b5df7aa07d4391b97d35b18e5bc239416ddeff19bd66b2b",
+    "privacy": "a51fcce5b578eb1707d4950144d3aa11d85980957d3d79507fadd1552ed71d15",
+    "review-apps": "f73ef8372266f2484653c2ae2e6ad41da393e1d826adf4ae56b4db0230541bfe",
+    "search": "800742fbc7ce14fbbbccb936f7993b58331273a764eb5e57bc2e0389e01a76f1",
+    "reader-dark": "6ce9481748a2e287da5a08c5f9359b116ef87cba30653d5f52e2be7d72c75f50",
+    "recent": "c4af5217468ebdcf35189209afe040e1f47b221632f510ca09a5e58cec4b4fc5",
+    "reader-light": "9faff2310722f057a12ecd50eb9172f9b2df4c18749287478410c9e72f4784ec",
+    "restarted": "3a9cbfc2f5a1bbf8dae787d24c8fa6654209b22059eca18655fb0b1c12655a0a"
+  },
+  "clicks": [
+    {
+      "id": "home-control",
+      "point": [
+        160,
+        496
+      ],
+      "before": 29,
+      "committed": 30,
+      "observed": "workspace-control"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        98,
+        28
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "workspace-apps"
+    },
+    {
+      "id": "nav-activity",
+      "point": [
+        159,
+        28
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "workspace-activity"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        282,
+        28
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "workspace-settings"
+    },
+    {
+      "id": "settings-open-runtime",
+      "point": [
+        160,
+        383
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "settings-view-runtime"
+    },
+    {
+      "id": "settings-back",
+      "point": [
+        91,
+        375
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "settings-open-runtime"
+    },
+    {
+      "id": "settings-open-services",
+      "point": [
+        160,
+        474
+      ],
+      "before": 35,
+      "committed": 36,
+      "observed": "settings-view-services"
+    },
+    {
+      "id": "settings-back",
+      "point": [
+        91,
+        375
+      ],
+      "before": 36,
+      "committed": 37,
+      "observed": "settings-open-services"
+    },
+    {
+      "id": "settings-open-about",
+      "point": [
+        160,
+        478
+      ],
+      "before": 37,
+      "committed": 38,
+      "observed": "settings-view-about"
+    },
+    {
+      "id": "settings-back",
+      "point": [
+        91,
+        332
+      ],
+      "before": 38,
+      "committed": 39,
+      "observed": "settings-open-about"
+    },
+    {
+      "id": "settings-open-privacy",
+      "point": [
+        160,
+        336
+      ],
+      "before": 39,
+      "committed": 40,
+      "observed": "settings-view-privacy"
+    },
+    {
+      "id": "settings-privacy-apps",
+      "point": [
+        87,
+        505
+      ],
+      "before": 40,
+      "committed": 41,
+      "observed": "workspace-apps"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        37,
+        28
+      ],
+      "before": 41,
+      "committed": 42,
+      "observed": "nav-reader"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        149,
+        546
+      ],
+      "before": 42,
+      "committed": 43,
+      "observed": "find-input"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        149,
+        546
+      ],
+      "before": 50,
+      "committed": 51,
+      "observed": "find-input"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        282,
+        28
+      ],
+      "before": 52,
+      "committed": 53,
+      "observed": "workspace-settings"
+    },
+    {
+      "id": "theme-light",
+      "point": [
+        116,
+        215
+      ],
+      "before": 53,
+      "committed": 54,
+      "observed": "appearance-summary"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        37,
+        28
+      ],
+      "before": 54,
+      "committed": 55,
+      "observed": "home-recent-reader"
+    },
+    {
+      "id": "home-recent-reader",
+      "point": [
+        161,
+        327
+      ],
+      "before": 55,
+      "committed": 56,
+      "observed": "article-title"
+    }
+  ],
+  "exits": [
+    0,
+    0
+  ],
+  "mixedScript": true,
+  "clientSizes": [
+    [
+      320,
+      568
+    ],
+    [
+      320,
+      568
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "navigation": {
+    "home": [
+      8,
+      8,
+      59,
+      40
+    ],
+    "apps": [
+      69,
+      8,
+      59,
+      40
+    ],
+    "activity": [
+      130,
+      8,
+      59,
+      40
+    ],
+    "control": [
+      192,
+      8,
+      59,
+      40
+    ],
+    "settings": [
+      253,
+      8,
+      59,
+      40
+    ]
+  },
+  "appearance": {
+    "home": 17,
+    "recent": 255,
+    "restarted": 255
+  },
+  "shortcut": {
+    "keys": [
+      "Tab",
+      "Ctrl+k",
+      "sett",
+      "Ctrl+k",
+      "ings",
+      "Escape"
+    ],
+    "before": 3,
+    "opened": 4,
+    "first": 8,
+    "filtered": 12,
+    "dismissed": 13,
+    "restored": "nav-home",
+    "visits": [
+      {
+        "keys": [
+          "Ctrl+k",
+          "settings",
+          "Tab",
+          "Return"
+        ],
+        "target": "workspace-settings",
+        "opened": 14,
+        "filtered": 22,
+        "committed": 23
+      },
+      {
+        "keys": [
+          "Ctrl+k",
+          "home",
+          "Tab",
+          "Return"
+        ],
+        "target": "home-brand",
+        "opened": 24,
+        "filtered": 28,
+        "committed": 29
+      }
+    ]
+  },
+  "scroll": {
+    "point": [
+      106,
+      284
+    ],
+    "direction": "down"
+  },
+  "connections": [
+    170,
+    195,
+    49,
+    16
+  ],
+  "keys": [
+    "reader",
+    "Tab",
+    "Return",
+    "Escape"
+  ],
+  "reader-dark": {
+    "layout": {
+      "indicator-reader": {
+        "coordinateSpace": "window-logical",
+        "height": 3.0,
+        "scaleFactor": 1.0,
+        "width": 34.0,
+        "x": 23.484375,
+        "y": 96.5
+      },
+      "article-title": {
+        "coordinateSpace": "window-logical",
+        "height": 30.0,
+        "scaleFactor": 1.0,
+        "width": 276.0,
+        "x": 22.0,
+        "y": 265.0
+      },
+      "article-body": {
+        "coordinateSpace": "window-logical",
+        "height": 45.0,
+        "scaleFactor": 1.0,
+        "width": 276.0,
+        "x": 22.0,
+        "y": 376.75
+      }
+    },
+    "scale": 1,
+    "offset": [
+      -0.484375,
+      -0.5
+    ],
+    "article-title": {
+      "area": [
+        22,
+        264,
+        298,
+        294
+      ],
+      "ink": 569
+    },
+    "article-body": {
+      "area": [
+        22,
+        376,
+        298,
+        421
+      ],
+      "ink": 424
+    }
+  },
+  "reader-light": {
+    "layout": {
+      "indicator-reader": {
+        "coordinateSpace": "window-logical",
+        "height": 3.0,
+        "scaleFactor": 1.0,
+        "width": 34.0,
+        "x": 23.484375,
+        "y": 96.5
+      },
+      "article-title": {
+        "coordinateSpace": "window-logical",
+        "height": 30.0,
+        "scaleFactor": 1.0,
+        "width": 276.0,
+        "x": 22.0,
+        "y": 265.0
+      },
+      "article-body": {
+        "coordinateSpace": "window-logical",
+        "height": 45.0,
+        "scaleFactor": 1.0,
+        "width": 276.0,
+        "x": 22.0,
+        "y": 376.75
+      }
+    },
+    "scale": 1,
+    "offset": [
+      -0.484375,
+      -0.5
+    ],
+    "article-title": {
+      "area": [
+        22,
+        264,
+        298,
+        294
+      ],
+      "ink": 560
+    },
+    "article-body": {
+      "area": [
+        22,
+        376,
+        298,
+        421
+      ],
+      "ink": 400
+    }
+  }
+}

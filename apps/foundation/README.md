@@ -66,6 +66,8 @@ python3 tools/e2e/run-linux-connections.py --out "$reports/connections"
 
 同一用例也会检查[开发窗口的安装提示](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/initial.png)。开发宿主无法读取桌面安装目录，Apps 应引导用户打开桌面版核实。导出后，Files 的[存储统计](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/saved.png)应和实际文件、回执一致。参见[复验记录](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/report.json)与[构建信息和相同截图索引](../../docs/evidence/rune-linux-2026-12-19/workspace/connections-current/inputs.json)。
 
+[Linux 窄窗复验](../../docs/evidence/rune-linux-2026-12-19/workspace/shortcut/workspace/report.json)使用真实键盘事件。Tab 聚焦首页后按 Ctrl+K，在编辑中再次按 Ctrl+K，输入仍组成 [settings](../../docs/evidence/rune-linux-2026-12-19/workspace/shortcut/workspace/shortcut.png)。按 Esc 后[焦点回到首页](../../docs/evidence/rune-linux-2026-12-19/workspace/shortcut/workspace/shortcut-return.png)。重新搜索后可以用 Tab 和 Enter 进入设置和首页。[授权确认复验](../../docs/evidence/rune-linux-2026-12-19/workspace/shortcut/connections/report.json)还检查了确认期间 Ctrl+K 不会离开当前操作，用户可取消确认。两次复验都在开发宿主上使用发布模式 JS，原图位置见各目录的 `inputs.json`。
+
 ### 验证工作台自身的签名升级
 
 使用上节构建的开发宿主、CLI 与 release JS。临时安装目录和测试签名密钥由脚本创建。运行过程中保持 Xvfb 和 xdotool 可用。
