@@ -43,6 +43,12 @@ def check_missing(name, completed):
     return {"id": name, "code": error["code"], "reason": "NODE_NOT_FOUND"}
 
 
+def check_initial_motion(snapshot):
+    require(snapshot["active_track_count"] == 0
+            and all(track["state"] == "completed" for track in snapshot["tracks"]),
+            "Initial UI Kit motion did not settle before the remount test")
+
+
 def check_graph(graph, mounted):
     groups = [item["group_id"] for item in graph["groups"]]
     identities = [item["element_id"] for item in graph["identities"]]
@@ -211,6 +217,9 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
     permissions = grants()
     rows = []
     rpc("clock", "mode", "deterministic_test")
+    # The initial Skeleton shimmers for three 650 ms passes. Cancelling it
+    # would leave inspector history unrelated to the interrupted Motion panel.
+    check_initial_motion(rpc("clock", "advance", "2100")["snapshot"])
     for i in range(cycles):
         row = {"captures": {}}
         endpoints = ENDPOINTS[::(1 if i % 2 == 0 else -1)]

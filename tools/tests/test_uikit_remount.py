@@ -36,6 +36,18 @@ class RemountTest(unittest.TestCase):
                 probe.check_missing("close", reply)
             self.assertNotIn("secret", str(raised.exception))
 
+    def test_initial_shimmer_must_finish_before_the_first_panel_switch(self):
+        track = {"track_id": "showcase-skeleton-shimmer", "state": "completed"}
+        snapshot = {"active_track_count": 0, "tracks": [track]}
+        probe.check_initial_motion(snapshot)
+        for state in ("running", "cancelled", "unsupported"):
+            with self.subTest(state=state), self.assertRaises(AssertionError):
+                probe.check_initial_motion(dict(snapshot, tracks=[dict(track, state=state)]))
+        with self.assertRaises(AssertionError):
+            probe.check_initial_motion(dict(snapshot, active_track_count=1))
+        with self.assertRaises(AssertionError):
+            probe.check_graph({"groups": [], "identities": [], "tracks": [track]}, False)
+
     def test_leftover_group_fails_even_after_removing_all_identities_and_tracks(self):
         graph = {"groups": [], "identities": [], "tracks": []}
         probe.check_graph(graph, False)
