@@ -1576,7 +1576,11 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/source-map-cache.ts",
         "tools/node-compat/process-report.ts",
-        "tools/node-compat/system.cjs"
+        "tools/node-compat/system.cjs",
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1586,7 +1590,9 @@
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/events-interop.mts",
         "tools/node-compat/module-interop.mts",
-        "tools/node-compat/report-interop.mts"
+        "tools/node-compat/report-interop.mts",
+        "tools/node-compat/worker-env-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1597,7 +1603,8 @@
         "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退",
         "sourceMapsEnabled 与 setSourceMapsEnabled、应用入口启动选项和 module 共享状态",
         "Linux process.report 配置校验、报告快照和应用目录内 JSON 写入、隐藏环境和网络接口、单行错误栈",
-        "Linux 原生平台标识与系统类型一致"
+        "Linux 原生平台标识与系统类型一致",
+        "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离"
       ],
       "note": ""
     },
@@ -2218,7 +2225,8 @@
         "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
-        "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker、SHARE_ENV 和跨线程端口转移。"
+        "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
+        "SHARE_ENV 限同一应用实例。工作线程内尚未接入 child_process，无法验证子进程继承工作线程的环境。"
       ],
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
@@ -2242,7 +2250,8 @@
         "tools/node-compat/thread-net-host.ts",
         "tools/node-compat/child-net-channel.ts",
         "tools/node-compat/worker-net.ts",
-        "tools/node-compat/net-bound.ts"
+        "tools/node-compat/net-bound.ts",
+        "tools/node-compat/process-env.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2254,7 +2263,8 @@
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/encoding-interop.mts",
         "tools/node-compat/events-interop.mts",
-        "tools/node-compat/worker-net-fixture.cjs"
+        "tools/node-compat/worker-net-fixture.cjs",
+        "tools/node-compat/worker-env-fixture.cjs"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -2265,7 +2275,8 @@
         "消息端口的事件类型与目标",
         "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据",
         "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知",
-        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口"
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口",
+        "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离"
       ],
       "note": ""
     },

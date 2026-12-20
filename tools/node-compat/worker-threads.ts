@@ -137,11 +137,13 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   return queues.get(port)?.shift();
 }
 
+import {workerEnvironment} from "./process-env.ts";
+export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {nextId, rpc, startWorker, workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
 
-interface Options { name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[] }
+interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[] }
 
 /** Executes only entries packaged by the host build. Never accepts source text. */
 export class Worker extends EventEmitter {
@@ -160,12 +162,14 @@ export class Worker extends EventEmitter {
     const list=options.transferList;
     const startup=list?.length ? prepareBindings(value,list) : undefined;
     const {data, buffers, ids} = startup ?? packWorkerData(value);
+    const variables=workerEnvironment(options.env,rpc);
     const input = encodeMessage({
+      variables,
       id: this.#id, name:this.#name, data, environment: Array.from(environment),
       ...(startup ? {tickets:startup.frame.tickets} : {}),
     });
     startup?.validate();
-    startWorker(this.#id, filename, input, ids, buffers);
+    startWorker(this.#id, filename, input, ids, buffers, variables===null);
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "service") {

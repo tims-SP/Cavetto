@@ -188,7 +188,7 @@ const cases = selection.length ? selection : [
   "event-target", "worker-message-event", "broadcastchannel-custom-inspect",
   "worker-broadcastchannel-wpt", "diagnostics-channel-web-locks",
   "worker-messaging-errors-handler", "worker-messaging-errors-invalid", "worker-messaging-errors-timeout",
-  "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
+  "worker-process-env-shared", "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
   "worker-message-mark-as-uncloneable", "worker-message-port-constructor",
   "worker-message-port-receive-message", "global-domexception",
   "domexception-cause", "domexception-subclass",

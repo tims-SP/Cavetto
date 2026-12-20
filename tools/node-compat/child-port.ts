@@ -1,5 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {environment} from "./process-env.ts";
+export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
 import {connect,deliver,busy,type Reply} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
@@ -11,7 +13,7 @@ import {encodeMessage} from "./thread-message.ts";
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
+type WorkerInput = {variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadControl?: (op: string, message?: string) => unknown[];
@@ -28,6 +30,9 @@ const control = host.__cavettoThreadControl;
 delete host.__cavettoThreadControl;
 if (!control) throw new Error("Worker channel unavailable");
 const post = control;
+process.env=input.variables===null
+  ? environment({},request=>post("env",JSON.stringify(request)))
+  : environment(Object.fromEntries(input.variables));
 export const workerData = input.tickets
   ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
   : unpackWorkerData(input.data,control("buffers"),control("keys"));

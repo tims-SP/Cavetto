@@ -34,4 +34,5 @@ async function compare(name:string,listen=false) {
 try {
   await compare("worker-services-fixture.cjs");
   await compare("worker-net-fixture.cjs",true);
+  await compare("worker-env-fixture.cjs");
 } finally {rmSync(dir,{recursive:true,force:true});}
