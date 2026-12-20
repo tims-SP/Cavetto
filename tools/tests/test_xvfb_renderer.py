@@ -58,6 +58,24 @@ class CompositorPath(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_cpu_capture(dict(suite, os_smoke=smoke), raw)
 
+    def test_actual_software_cpu_selection_is_not_the_forced_cpu_lane(self):
+        source = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/effects/selection"
+        base = "linux-x86_64-uikit-"
+        image = source / (base + "compositor.png")
+        suite = json.loads((source / (base + "full.json")).read_text())
+        effect = suite["os_smoke"]["compositor_e2e"]
+        self.assertEqual(effect["requested_renderer"], "auto")
+        self.assertEqual(digest(image.read_bytes()), effect["screenshot"]["sha256"])
+        self.assertEqual(json.loads(json.dumps(x11.check_effect_pixels(image, effect["sample_bounds"]))),
+                         effect["samples"])
+        drawn = effect["drawn_renderers"]
+        self.assertEqual(drawn[0], x11.verify_compositor(effect["render_stats"], "auto"))
+        self.assertEqual([f["tier"] for f in drawn], ["SoftwareCpu"] * 3)
+        self.assertLess(drawn[0]["drawn_frames"], drawn[1]["drawn_frames"])
+        self.assertLess(drawn[1]["drawn_frames"], drawn[2]["drawn_frames"])
+        with self.assertRaisesRegex(ValueError, "forced CPU"):
+            verify_cpu_capture(suite, image.read_bytes())
+
     def test_launcher_selects_the_requested_backend_without_mutating_the_parent(self):
         env = {"DISPLAY": ":12", "VK_DRIVER_FILES": "/mesa.json"}
         cpu = x11.compositor_env(env, "cpu")
