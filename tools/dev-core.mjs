@@ -57,6 +57,7 @@ export function nativePlan(argv) {
   if (installed && nodeFlags.length) throw Error("Signed Foundation packages do not support Node");
   if (bundle && foundation && nodeFlags.length) throw Error("Use Node selection when building Foundation");
   let profile = option("--profile");
+  let selection = options[0];
   if (foundation) {
     profile ??= "release";
     fallback("--feed", "apps/foundation/welcome.xml");
@@ -66,13 +67,22 @@ export function nativePlan(argv) {
     // An explicit standalone bundle must never be rebuilt or routed through
     // the Foundation feed loader. The host verifies the bytes and permissions.
     const manifest = JSON.parse(readFileSync(bundle + ".manifest.json", "utf8"));
-    if (options.length && (manifest.node_compat !== true || (targets &&
-        (targets.size !== 1 || !targets.has(manifest.artifact_id?.split(":")[0]))))) {
-      throw Error("Node selection does not match the prebuilt application");
+    profile ??= manifest.build_profile === "debug" || (selection && manifest.build_profile === "dev")
+      ? manifest.build_profile : "release";
+    if (selection) {
+      const id = typeof manifest.artifact_id === "string" && /^([a-zA-Z0-9_-]+):(debug|dev|release)$/.exec(manifest.artifact_id);
+      const name = id && id[1];
+      if (!name || manifest.node_compat !== true || id[2] !== profile ||
+          (manifest.build_profile !== undefined && manifest.build_profile !== profile) ||
+          (targets && (targets.size !== 1 || !targets.has(name)))) {
+        throw Error("Node selection does not match the prebuilt application");
+      }
+      // Pin even a bare opt-in to the application inspected before compilation.
+      selection = "--node-compat=" + name;
     }
-    profile ??= manifest.build_profile === "debug" ? "debug" : "release";
     fallback("--framework", typeof manifest.framework === "string" ? manifest.framework : "solid");
   }
+  if (selection) defaults.push(selection);
   fallback("--profile", profile);
   if (!installed) fallback("--data-dir", foundation ? ".cavetto/core" : ".cavetto/apps");
   if (control) {

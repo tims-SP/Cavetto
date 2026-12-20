@@ -1974,11 +1974,61 @@ fn node_storage_follows_foundation_install_across_reload() -> Result<(), String>
         Ok(Sources {
             default_feed: false,
             bundles,
-            skins: BTreeMap::new(),
+            skins: BTreeMap::from([("shell-deck".into(), test_skin_bundle("shell-deck", true))]),
             articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
         })
     };
     let mut app = Workspace::start(&mut runtime, sources()?, dir.path().join("library"))?;
+    let images = APPS[IMAGES];
+    let retained = app.core.app_sandbox_dir(images)?.join("retained.txt");
+    fs::write(&retained, b"original").map_err(|e| e.to_string())?;
+    let healthy = app.bundled_sources[images].clone();
+    let exited = provider_script(
+        images,
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#,
+    );
+    app.bundled_sources.insert(images.into(), exited);
+    app.release_optional(&mut runtime, IMAGES)?;
+    for mode in [Restore::Retry, Restore::Enable, Restore::Install] {
+        match mode {
+            Restore::Retry => {}
+            Restore::Enable => {
+                app.core
+                    .set_app_enabled(images, false)
+                    .map_err(|e| e.to_string())?;
+            }
+            Restore::Install => {
+                app.core
+                    .uninstall_tiered(images, UninstallLevel::RetainAppData)?;
+            }
+        }
+        let before = app
+            .core
+            .install_status(images)
+            .map_err(|e| e.to_string())?
+            .unwrap();
+        let error = app
+            .restore_optional(&mut runtime, images, mode)
+            .unwrap_err();
+        assert!(error.contains("retired generation"), "{error}");
+        assert!(!app.apps.contains_key(&IMAGES));
+        let after = app
+            .core
+            .install_status(images)
+            .map_err(|e| e.to_string())?
+            .unwrap();
+        assert_eq!(
+            (before.installed, before.enabled, before.sandbox_retained),
+            (after.installed, after.enabled, after.sandbox_retained)
+        );
+        assert_eq!(fs::read(&retained).map_err(|e| e.to_string())?, b"original");
+    }
+    app.bundled_sources.insert(images.into(), healthy);
+    app.restore_optional(&mut runtime, images, Restore::Install)?;
+    assert!(runtime.subject(app.apps[&IMAGES].target)?.is_live());
     let original = app.apps[&BOARD].target;
     let mut candidate = sources()?;
     // Exiting after emitting a valid frame must not replace the live board.
@@ -2003,6 +2053,34 @@ fn node_storage_follows_foundation_install_across_reload() -> Result<(), String>
             .join("storage/node-files/generation.txt");
         assert_eq!(fs::read_to_string(file).unwrap(), APPS[index].repeat(2));
     }
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"switch_skin","skin":"deck"}),
+    )?;
+    assert_eq!(app.skin(), Skin::deck());
+    app.close(&mut runtime);
+
+    // A deck that exits with both surfaces present still needs the standard shell.
+    let exited_deck = provider_script(
+        "shell-deck",
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([
+            ["create",1,"fragment","",""],
+            ["create",2,"element","column",""], ["attr",2,"id","app-surface"], ["insert",1,2,null],
+            ["create",3,"element","column",""], ["attr",3,"id","aux-surface"], ["insert",1,3,null]
+        ])); process.exit(0);"#,
+    );
+    let app = Workspace::start(
+        &mut runtime,
+        sources()?.with_skin("shell-deck", exited_deck),
+        dir.path().join("library"),
+    )?;
+    assert_eq!(app.skin(), Skin::columns());
+    assert!(runtime.subject(app.shell())?.is_live());
     app.close(&mut runtime);
     Ok(())
 }

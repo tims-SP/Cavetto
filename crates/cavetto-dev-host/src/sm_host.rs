@@ -226,6 +226,8 @@ impl WorkspacePoll {
 
 #[derive(Default)]
 pub(super) struct HostServices {
+    #[cfg(feature = "node-compat")]
+    pub node_artifacts: Vec<String>,
     #[cfg(feature = "devtools")]
     pub tools: DevTools,
     pub input_observer: Option<cavetto_runtime::HostInputObserver>,
@@ -833,11 +835,7 @@ pub(super) fn spawn(
                 let spaces = Workspace::native_spaces(root, system_root)?;
                 let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
                 #[cfg(feature = "node-compat")]
-                let selected: Vec<String> = match &bundle {
-                    RuntimeBundle::App(app) if app.script.requires_node() => vec![app.script.artifact_id().to_owned()],
-                    RuntimeBundle::App(_) => Vec::new(),
-                    RuntimeBundle::Foundation(sources) => sources.node_artifacts().map(str::to_owned).collect(),
-                };
+                let selected = services.node_artifacts;
                 #[cfg(feature = "node-compat")]
                 core.configure_node_apps(
                     move |candidate| {
@@ -1100,7 +1098,10 @@ mod responsiveness {
             root.join("app"),
             shared.clone(),
             wake,
-            super::HostServices::default(),
+            super::HostServices {
+                node_artifacts: vec!["idle-node".into()],
+                ..Default::default()
+            },
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);

@@ -5,9 +5,13 @@ import {
 
 // Read the intrinsic TypedArray brand across realms. Neither an own
 // Symbol.toStringTag nor a clamped byte view is a Uint8Array destination.
-const typedArrayName = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag
-)!.get!;
+const typedArrayName = (() => {
+  const getter = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag
+  )?.get;
+  if (!getter) throw new TypeError("Missing TypedArray brand getter");
+  return getter;
+})();
 const custom = Symbol.for("nodejs.util.inspect.custom");
 function invalidThis(name: string): never {
   throw Object.assign(new TypeError('Value of "this" must be of type '+name), {code:"ERR_INVALID_THIS"});

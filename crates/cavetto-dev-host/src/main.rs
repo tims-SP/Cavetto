@@ -2,7 +2,7 @@
 //! `cavetto-dev-host`: Cavetto desktop application with optional RPC and MCP.
 
 use clap::Parser;
-use cavetto_dev_host::{start_host, BundleSource};
+use cavetto_dev_host::{start_host_with_node_selection, BundleSource};
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use std::path::PathBuf;
@@ -22,6 +22,15 @@ struct Args {
     installation: Option<PathBuf>,
     #[arg(long, requires = "installation")]
     publisher_key: Option<PathBuf>,
+    /// Allow Node for a comma-separated list of built applications, or all when bare.
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "*",
+        conflicts_with = "installation"
+    )]
+    node_compat: Option<String>,
     /// Framework identifier ("solid")
     #[arg(long, default_value = "solid")]
     framework: String,
@@ -75,12 +84,13 @@ fn main() {
         }
     } else { source };
     let ui_backend = Arc::new(RuneUiBackend::new());
-    let init = start_host(
+    let init = start_host_with_node_selection(
         source,
         args.framework.clone(),
         args.profile.clone(),
         &data_dir,
         ui_backend,
+        args.node_compat.as_deref(),
     )
     .unwrap_or_else(|err| {
         eprintln!("Cannot start Cavetto: {err}");

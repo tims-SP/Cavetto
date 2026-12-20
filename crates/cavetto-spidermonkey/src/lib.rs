@@ -140,6 +140,7 @@ impl Bundle {
         struct Manifest {
             #[serde(default)]
             node_compat: bool,
+            build_profile: Option<String>,
             artifact_id: String,
             artifact_digest: String,
             #[cfg(not(target_os = "wasi"))]
@@ -150,6 +151,22 @@ impl Bundle {
         let m: Manifest = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
         if m.artifact_id.trim().is_empty() || m.artifact_id.contains('\0') {
             return Err("invalid artifact id".into());
+        }
+        if m.node_compat {
+            // Worker-only manifests have no build profile. Application
+            // manifests must agree with the identity pinned by the host.
+            if let Some(profile) = m.build_profile.as_deref() {
+                let (name, suffix) = m
+                    .artifact_id
+                    .split_once(':')
+                    .ok_or("Invalid Node identity")?;
+                if name.is_empty()
+                    || suffix != profile
+                    || !matches!(profile, "debug" | "dev" | "release")
+                {
+                    return Err("Node artifact does not match its build profile".into());
+                }
+            }
         }
         if format!("{:x}", Sha256::digest(source.as_bytes())) != m.artifact_digest {
             return Err("source digest mismatch".into());

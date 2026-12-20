@@ -120,6 +120,7 @@ impl JsQueue {
         let sender = Arc::downgrade(&self.ready);
         move || {
             if let Some(tx) = sender.upgrade() {
+                // This unbounded channel fails only after the owner has shut down.
                 drop(tx.send(Signal::StorageChanged));
             }
         }

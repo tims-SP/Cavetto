@@ -1,3 +1,4 @@
+// @ts-check
 // Spec: docs/specs/node-compat.md
 /** @param {string[]} args */
 export function nodeOptions(args) {
