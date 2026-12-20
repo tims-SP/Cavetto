@@ -436,6 +436,33 @@ impl Stream {
         info
     }
 }
+/// Read at most one TLS record chunk from a buffered TLS stream. tokio-rustls
+/// 0.26 coalesces several records inside one `poll_read`; copying only the
+/// current `poll_fill_buf` chunk keeps the plaintext fragment bound visible to
+/// the caller without touching plain or hyper transports.
+fn read_one_tls_record<T: tokio::io::AsyncBufRead + Unpin>(
+    stream: &mut T,
+    cx: &mut Context<'_>,
+    b: &mut ReadBuf<'_>,
+) -> Poll<IoResult<()>> {
+    if b.remaining() == 0 {
+        return Poll::Ready(Ok(()));
+    }
+    let mut pinned = Pin::new(stream);
+    match pinned.as_mut().poll_fill_buf(cx) {
+        Poll::Pending => Poll::Pending,
+        Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+        Poll::Ready(Ok(chunk)) => {
+            if chunk.is_empty() {
+                return Poll::Ready(Ok(()));
+            }
+            let n = chunk.len().min(b.remaining());
+            b.put_slice(&chunk[..n]);
+            pinned.as_mut().consume(n);
+            Poll::Ready(Ok(()))
+        }
+    }
+}
 impl AsyncRead for Stream {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -444,9 +471,9 @@ impl AsyncRead for Stream {
     ) -> Poll<IoResult<()>> {
         match &mut *self {
             Self::Tcp(s) => Pin::new(s).poll_read(cx, b),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, b),
+            Self::Tls(s) => read_one_tls_record(s.as_mut(), cx, b),
             #[cfg(target_os = "linux")]
-            Self::ExplicitCa(s, _) => Pin::new(s.as_mut()).poll_read(cx, b),
+            Self::ExplicitCa(s, _) => read_one_tls_record(s.as_mut(), cx, b),
             Self::Upgraded(s) => Pin::new(s.as_mut()).poll_read(cx, b),
             Self::Accepted(s) => Pin::new(s.as_mut()).poll_read(cx, b),
         }

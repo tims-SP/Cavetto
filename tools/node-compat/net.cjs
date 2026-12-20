@@ -4,6 +4,7 @@ const {EventEmitter}=require('events');
 const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
 const {route}=require('./http-proxy.ts');
+const fragment=require('./tls-fragment.ts');
 const addresses=require('./net-address.ts');
 const bound=require('./net-bound.ts');
 const {BoundSocket}=bound;
@@ -207,7 +208,11 @@ class Socket extends Duplex{
     return;
    }
    const id=b.nextId();
-   const part=chunk.subarray(offset,offset+1024*1024);
+   // A TLS socket may cap the plaintext handed to the native provider. The
+   // bound is private per-instance state, never derived from peer data.
+   const bound=fragment.getMaxSendFragment(this);
+   const limit=this.encrypted&&bound>0?bound:1024*1024;
+   const part=chunk.subarray(offset,offset+limit);
    this._writes.set(id,advance);
    if(!b.write(this._id,id,part)){
     this._writes.delete(id);
@@ -236,7 +241,24 @@ class Socket extends Duplex{
   if(this._id!==null)b.rpc('command',this._id,'end');
   cb();
  }
- _destroy(err,cb){bound.release(this);this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
+ _cleanup(err,cb){bound.release(this);this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
+ _destroy(err,cb){
+  // A TLS peer that already sent EOF may be waiting for our close_notify. When
+  // the application destroys the socket from its 'end' listener, flush the
+  // alert through _final and wait for the native ACK before cancelling the
+  // host socket. Any error, pending write, or half-closed state keeps the
+  // ordinary immediate teardown path.
+  if(this.encrypted && !err && this.readableEnded && this._id!==null &&
+     !this.writableEnded && this._writes.size===0 && !this._closingTls){
+   this._closingTls=true;
+   this._final(finalErr=>{
+    this._closingTls=false;
+    this._cleanup(finalErr||err,cb);
+   });
+   return;
+  }
+  this._cleanup(err,cb);
+ }
  _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs).unref()}}
  setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this.timeout=this._timeoutMs=ms;this._touch();return this}
  _option(key,value){

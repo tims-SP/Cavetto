@@ -394,7 +394,7 @@ try {
       tls.BENCH_SERVER_KEY = key("agent8-key.pem");
       tls.BENCH_HOST_CA = key("fake-startcom-root-cert.pem");
     }
-    if (test.startsWith("https-") && text.includes("agent1-key.pem")) {
+    if ((test.startsWith("https-") || test==="tls-max-send-fragment") && text.includes("agent1-key.pem")) {
       const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
       tls.BENCH_SERVER_CERT = key("agent1-cert.pem");
       tls.BENCH_SERVER_KEY = key("agent1-key.pem");

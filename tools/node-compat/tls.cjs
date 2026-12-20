@@ -2,6 +2,7 @@ const {getCACertificates,setDefaultCACertificates,hasDefaultOverride}=require(".
 const peer=require("./tls-peer.ts");
 const {X509Certificate,createHash}=require("./crypto.cjs");
 const tlsContext=require("./tls-context.ts");
+const fragment=require("./tls-fragment.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 class TLSSocket extends Socket{
  #hasCA;#rejectUnauthorized;#servername;
@@ -83,6 +84,21 @@ class TLSSocket extends Socket{
  }
  getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
  isSessionReused(){return this._tlsInfo?.resumed===true}
+ setMaxSendFragment(size){
+  if(typeof size!=='number'){
+   throw Object.assign(TypeError('The "size" argument must be of type number. Received '+require('./argument-errors.ts').received(size)),{code:'ERR_INVALID_ARG_TYPE'});
+  }
+  if(!Number.isInteger(size)||size<-2147483648||size>2147483647){
+   const expected=Number.isInteger(size)?'>= -2147483648 && <= 2147483647':'an integer';
+   throw Object.assign(RangeError('The value of "size" is out of range. It must be '+expected+'. Received '+size),{code:'ERR_OUT_OF_RANGE'});
+  }
+  if(this.destroyed)throw new TypeError('Cannot set max send fragment on a destroyed socket');
+  // The native provider only supports the documented 512..16384 range. An
+  // unsupported size is rejected without disturbing the previous bound.
+  if(size<512||size>16384)return false;
+  fragment.setMaxSendFragment(this,size);
+  return true;
+ }
 }
 // Shared dial path for tls.connect() and TLSSocket#connect(). The optional
 // override carries a servername set with setServername() before connecting.

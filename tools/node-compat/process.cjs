@@ -74,7 +74,7 @@ function getBuiltinModule(id) {
 // The working directory is realm-local and always inside the app capability.
 let directory = "/";
 const proc = Object.assign(new EventEmitter(), {
-  features: Object.freeze({tls: true, rustCryptoExtensions: rpc("native_crypto_extensions")}),
+  features: Object.freeze({tls: true, openssl_is_boringssl: false, rustCryptoExtensions: rpc("native_crypto_extensions")}),
   env: require("./process-env.ts").environment(rpc("env")), execPath: "/cavetto", argv: ["/cavetto",...rpc("entry_argv")], argv0: "cavetto", execArgv: [], platform: "cavetto",
   title: "cavetto",
   release: {name:"node",lts:"Krypton",
