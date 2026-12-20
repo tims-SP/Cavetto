@@ -38,12 +38,13 @@ function isRelativeEntry(value: unknown): value is [string, MainFormat, MainFact
 
 export function installMainEntries(): void {
   const g = globalThis as { __cavettoInstallMainEntries?: unknown };
-  delete g.__cavettoInstallMainEntries;
+  let installed = false;
   Object.defineProperty(g, "__cavettoInstallMainEntries", {
     configurable: true,
     enumerable: false,
-    writable: true,
+    writable: false,
     value: (input: unknown) => {
+      if (installed) throw new Error("Entry factories already installed");
       if (!Array.isArray(input)) throw new TypeError("expected an array of entry tuples");
       const staged = new Map<string, MainEntry>();
       for (const tuple of input) {
@@ -55,6 +56,8 @@ export function installMainEntries(): void {
         }
         staged.set(resolved, Object.freeze({ format, factory }));
       }
+      installed = true;
+      delete g.__cavettoInstallMainEntries;
       for (const [key, entry] of staged) entries.set(key, entry);
     },
   });

@@ -11,7 +11,7 @@ function run(program, args) {
 
 const control = process.argv.includes("--control");
 const flags = process.argv.slice(2);
-const nodeFlags = flags.filter(arg => arg === "--node-compat" || arg.startsWith("--node-compat=") || arg.startsWith("--node-worker="));
+const nodeFlags = flags.filter(arg => arg === "--node-compat" || arg.startsWith("--node-compat=") || arg.startsWith("--node-worker=") || arg.startsWith("--node-main="));
 const args = flags.filter(arg => arg !== "--control" && !nodeFlags.includes(arg));
 const options = [];
 function fallback(key, value) {
@@ -21,6 +21,9 @@ function fallback(key, value) {
 mkdirSync(".cavetto", {recursive: true});
 fallback("--feed", "apps/foundation/welcome.xml");
 const installed = args.some(arg => arg === "--installation" || arg.startsWith("--installation="));
+if (installed && nodeFlags.some(arg => arg.startsWith("--node-main="))) {
+  throw new Error("Main entries must be bundled before installation");
+}
 if (installed && nodeFlags.some(arg => arg.startsWith("--node-worker="))) {
   throw new Error("Worker entries must be bundled before installation");
 }

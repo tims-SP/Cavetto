@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // JavaScript is bundled ahead of time. Synchronous hooks can redirect a
 // request to a registered builtin or supply JSON data.
+import {mainEntry} from "./module-main.ts";
 import {findJSON,parseJSON,readJSON} from "./module-json.ts";
 import {hasHooks,resolveHooks,loadHooks,type ResolveResult,type LoadResult} from "./module-hooks.ts";
 export {registerHooks} from "./module-hooks.ts";
@@ -85,7 +86,11 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const target=request && findJSON(request,roots??lookupPaths(file,request)??[]);
+      const direct=posix.isAbsolute(request) || /^\.{1,2}\//.test(request)
+        ? posix.resolve(posix.dirname(file),request) : undefined;
+      const compiled=direct ? mainEntry(direct) : undefined;
+      const target=compiled ? direct : request && findJSON(request,roots??lookupPaths(file,request)??[]);
+      if(compiled)format=compiled.format;
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
@@ -106,11 +111,17 @@ function resolvedName(request:string,url:string){
   return url;
 }
 
-function loadRequest(resolution:ResolveResult){
+function loadRequest(resolution:ResolveResult, mod?:Module){
   const {url,importAttributes}=resolution;
-  const format=resolution.format ?? (url.startsWith("node:")?"builtin":url.endsWith(".json")?"json":undefined);
+  const compiled=mod?.filename && url.startsWith("file:") ? mainEntry(mod.filename) : undefined;
+  let selected=false;
+  const format=resolution.format ?? compiled?.format ?? (url.startsWith("node:")?"builtin":url.endsWith(".json")?"json":undefined);
   function fallback(target:string,context:{format?:string|undefined}):LoadResult {
     if(target.startsWith("node:"))return {source:null,format:"builtin"};
+    if(compiled && target===url && context.format===compiled.format){
+      selected=true;
+      return {format:compiled.format,source:null};
+    }
     if(context.format==="json" || target.endsWith(".json"))return readJSON(target);
     throw Object.assign(new Error("Unsupported module format for "+target),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
   }
@@ -122,6 +133,13 @@ function loadRequest(resolution:ResolveResult){
       throw Object.assign(new Error("No such built-in module: "+url),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
     }
     return host.__cavettoNodeModules[key];
+  }
+  if(selected && compiled && mod?.filename && result.source==null && (result.format??format)===compiled.format){
+    // Only the build-time factory may execute. A hook supplying source text
+    // cannot turn a runtime string into an executable JavaScript module.
+    const local=createRequire(mod.filename);
+    compiled.factory.call(mod.exports,mod.exports,local,mod,mod.filename,posix.dirname(mod.filename));
+    return mod.exports;
   }
   if((result.format??format)==="json")return parseJSON(resolvedName("",url),result.source);
   throw Object.assign(new Error("Unsupported module format for "+url),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
@@ -165,10 +183,11 @@ function initialize(mod:Module,filename:string,resolution:ResolveResult) {
   if(mod.loaded)throw Object.assign(new Error("Module already loaded"),{code:"ERR_INTERNAL_ASSERTION"});
   mod.filename=filename;
   mod.paths=lookupPaths(posix.resolve(filename),"package")??[];
-  mod.exports=loadRequest(resolution);
+  mod.exports=loadRequest(resolution,mod);
   mod.loaded=true;
 }
 
+const startedESM = new Set<string>();
 export function runMain(main:unknown=process.argv[1]):void {
   if(typeof main!=="string")throw invalidType("paths[0]","string",main);
   const resolution=resolveRequest(main,posix.resolve("index.js"),false,undefined,true);
@@ -177,7 +196,14 @@ export function runMain(main:unknown=process.argv[1]):void {
     return undefined;
   }
   const target=resolvedName("",resolution.url);
-  if(cache[target])return undefined;
+  if(mainEntry(target)?.format==="module"){
+    if(startedESM.has(target))return;
+    startedESM.add(target);
+    // A prebundled ESM entry executes after the caller's current promise jobs.
+    queueMicrotask(()=>queueMicrotask(()=>initialize(new Module(target),target,resolution)));
+    return;
+  }
+  if(cache[target])return;
   const mod=new Module(target,null);
   Object.defineProperty(mod,"id",{value:".",enumerable:true,configurable:true,writable:true});
   cache[target]=mod;
