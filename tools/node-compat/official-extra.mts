@@ -45,6 +45,7 @@ const cases = selection.length ? selection : [
   "cluster-setup-primary-argv", "cluster-setup-primary-cumulative",
   "cluster-setup-primary-emit", "cluster-setup-primary-multiple",
   "cluster-worker-constructor", "cluster-disconnect-with-no-workers",
+  "http-import-websocket", "websocket", "http-proxy",
   "event-target", "worker-message-event", "broadcastchannel-custom-inspect",
   "worker-broadcastchannel-wpt", "diagnostics-channel-web-locks",
   "worker-messaging-errors-handler", "worker-messaging-errors-invalid", "worker-messaging-errors-timeout",
@@ -129,7 +130,7 @@ try {
       plugins:[harness,config.app]});
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
-        BENCH_OFFICIAL_LISTEN:(test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

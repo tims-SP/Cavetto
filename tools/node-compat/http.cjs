@@ -1,6 +1,7 @@
 // HTTP/1.1 client semantics on the scoped TCP/TLS provider. The
 // separate native listener uses Hyper; no redirect policy or proxy bypass.
 const {Writable}=require('stream'),{EventEmitter}=require('events'),{Buffer}=require('buffer');
+const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
 const {HTTPParser}=require('http-parser-js');
 const {IncomingMessage:UpstreamIncomingMessage}=require('./vendor/gjsify-http/incoming-message.ts');
 const {STATUS_CODES,METHODS:UPSTREAM_METHODS}=require('./vendor/gjsify-http/constants.ts');
@@ -9,6 +10,27 @@ const {validateHeaderName}=require('./vendor/gjsify-http/validators.ts');
 const net=require('./net.cjs'),tls=require('./tls.cjs'),dns=require('./dns.cjs');
 const {URL}=require('whatwg-url');
 const METHODS=[...UPSTREAM_METHODS.filter(m=>m!=='PRI'),'QUERY'].sort();
+// The pool belongs to this bootstrap, never to the process or another app.
+let maxIdleParsers=1000;
+const idleParsers=[];
+function setMaxIdleHTTPParsers(max){
+ if(typeof max!=='number')throw Object.assign(TypeError('max must be a number'),{code:'ERR_INVALID_ARG_TYPE'});
+ if(!Number.isSafeInteger(max)||max<1)throw Object.assign(RangeError('max must be a positive safe integer'),{code:'ERR_OUT_OF_RANGE'});
+ maxIdleParsers=max;
+ if(idleParsers.length>max)idleParsers.length=max;
+}
+function acquireParser(){
+ const parser=idleParsers.pop()||new HTTPParser();
+ parser.initialize(HTTPParser.RESPONSE);
+ parser.maxHeaderSize=16384;
+ return parser;
+}
+function releaseParser(parser){
+ if(idleParsers.length>=maxIdleParsers)return;
+ // Drop callback closures, any unfinished headers and input buffers before reuse.
+ for(const key of Object.keys(parser))delete parser[key];
+ idleParsers.push(parser);
+}
 const MAX_BODY=8*1024*1024;
 const error=(code,message)=>Object.assign(Error(message),{code});
 class IncomingMessage extends UpstreamIncomingMessage {
@@ -16,10 +38,35 @@ class IncomingMessage extends UpstreamIncomingMessage {
   destroy(e){const done=this.complete;const result=super.destroy(e);if(done)this.aborted=false;return result}
 }
 class Agent extends EventEmitter{
- constructor(options={}){super();this.options=options;this.protocol='http:';this.defaultPort=80;this.keepAlive=false;this.sockets=new Set()}
+ constructor(options={},protocol='http:'){
+  super();
+  this.options=options;
+  this.protocol=protocol;
+  this.defaultPort=80;
+  this.keepAlive=!!options.keepAlive;
+  this.sockets=new Set();
+  this[route]=proxyConfig(options.proxyEnv,protocol);
+ }
  destroy(){for(const s of this.sockets)s.destroy();this.sockets.clear()}
 }
 const globalAgent=new Agent();
+function setGlobalProxyFromEnv(env=process.env){
+ validateEnv(env);
+ const httpProxy=proxyConfig(env,'http:',true);
+ const httpsProxy=proxyConfig(env,'https:',true);
+ if(!httpProxy&&!httpsProxy)return ()=>{};
+ const https=require('./https.cjs');
+ const httpAgent=module.exports.globalAgent,httpsAgent=https.globalAgent;
+ const options={keepAlive:true,scheduling:'lifo',timeout:5000,proxyEnv:env};
+ const nextHttp=httpProxy&&new Agent({...options});
+ const nextHttps=httpsProxy&&new https.Agent({...options});
+ if(nextHttp)module.exports.globalAgent=nextHttp;
+ if(nextHttps)https.globalAgent=nextHttps;
+ return ()=>{
+  if(nextHttp)module.exports.globalAgent=httpAgent;
+  if(nextHttps)https.globalAgent=httpsAgent;
+ };
+}
 function parseOptions(input,options,protocol){
  let o={};
  if(typeof input==='string'||input instanceof URL){const u=new URL(input);o={protocol:u.protocol,hostname:u.hostname,port:u.port,path:u.pathname+u.search,auth:u.username?decodeURIComponent(u.username)+':'+decodeURIComponent(u.password):undefined};}
@@ -62,7 +109,7 @@ class ClientRequest extends OutgoingMessage {
   this.path=o.path||'/';if(!this.path.startsWith('/')||/[^\x21-\x7e]/.test(this.path))throw error('ERR_UNESCAPED_CHARACTERS','invalid request target');
   this.protocol=o.protocol;this.host=o.hostname||o.host||'127.0.0.1';this.host=this.host.replace(/^\[|\]$/g,'');
   this.port=Number(o.port||(this.protocol==='https:'?443:80));if(!Number.isInteger(this.port)||this.port<=0||this.port>65535)throw error('ERR_SOCKET_BAD_PORT','invalid port');
-  this.options=o;this.agent=o.agent===false?null:o.agent||globalAgent;
+  this.options=o;this.agent=o.agent===false?null:o.agent||(this.protocol==='https:'?require('./https.cjs'):module.exports).globalAgent;
   this.chunks=[];this.length=0;this.headersSent=false;this.aborted=false;this.socket=null;this.res=null;this.timeoutMs=o.timeout||0;
   if(o.socketPath!==undefined&&typeof o.socketPath!=='string')throw error('ERR_INVALID_ARG_TYPE','Invalid socket path');
   if(Array.isArray(o.headers)){
@@ -123,7 +170,9 @@ class ClientRequest extends OutgoingMessage {
  async start(){
    if(this.destroyed)return;
    let ip=this.host;
-   if(!this.options.socketPath&&!this.options.lookup&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:this.options.family||0});ip=r.address}
+   const config=this.agent?.[route];
+   const proxy=config&&!this.options.socketPath&&!config.bypass(ip,this.port)?config:null;
+   if(!this.options.socketPath&&(proxy||!this.options.lookup)&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:this.options.family||0});ip=r.address}
    if(this.destroyed)return;
    if(!Array.isArray(this.options.headers)&&!this.hasHeader('host')){const host=this.host.includes(':')?'['+this.host+']':(this.options.hostname||this.options.host||'localhost');this.setHeader('Host',host+((this.protocol==='https:'?443:80)===this.port?'':':'+this.port))}
    // A single request per connection: response framing cannot leak into a later request.
@@ -132,18 +181,31 @@ class ClientRequest extends OutgoingMessage {
    if(this.#chunked)this.setHeader('Transfer-Encoding','chunked');
    if(this.hasHeader('content-length')&&(!/^\d+$/.test(String(this.getHeader('content-length')))||Number(this.getHeader('content-length'))!==this.length))throw error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch');
    if(this.length&&!this.#chunked&&!this.hasHeader('content-length'))this.setHeader('Content-Length',String(this.length));
-   let raw=this.method+' '+this.path+' HTTP/1.1\r\n';
+   let path=this.path;
+   if(proxy&&this.protocol==='http:'){
+     // Forward only the numeric destination authorized by Rust. Keep the
+     // original host header for virtual hosting, including non-default ports.
+     path='http://'+(net.isIP(ip)===6?'['+ip+']':ip)+(this.port===80?'':':'+this.port)+path;
+     if(proxy.auth&&!this.hasHeader('proxy-authorization'))this.setHeader('Proxy-Authorization','Basic '+proxy.auth);
+   }
+   let raw=this.method+' '+path+' HTTP/1.1\r\n';
    for(const {name,value} of this.headers.values())for(const x of Array.isArray(value)?value:[value])raw+=name+': '+String(x)+'\r\n';
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
    const target={host:ip,port:this.port,path:this.options.socketPath,lookup:this.options.lookup,
     family:this.options.family,hints:this.options.hints,localAddress:this.options.localAddress,
     autoSelectFamily:this.options.autoSelectFamily};
-   const socket=this.protocol==='https:'?tls.connect({...target,servername:this.options.servername||this.options.hostname||this.options.host||'localhost',ca:this.options.ca??this.agent?.options?.ca,rejectUnauthorized:this.options.rejectUnauthorized??this.agent?.options?.rejectUnauthorized}):this.options.createConnection
+   if(proxy){
+     target.host=proxy.host;
+     target.port=proxy.port;
+     target.lookup=undefined;
+     target[route]={ip,port:this.port,secureProxy:proxy.secureProxy,auth:proxy.auth};
+   }
+   const socket=this.protocol==='https:'?tls.connect({...target,servername:this.options.servername||this.options.hostname||this.options.host||'localhost',ca:this.options.ca??this.agent?.options?.ca,rejectUnauthorized:this.options.rejectUnauthorized??this.agent?.options?.rejectUnauthorized}):!proxy&&this.options.createConnection
       ? this.options.createConnection({host:ip,port:this.port},()=>{})
       :net.createConnection(target);
    this.socket=socket;if(this.agent?.sockets instanceof Set){this.agent.sockets.add(socket);socket.once('close',()=>this.agent.sockets.delete(socket))}
    if(this.timeoutMs)socket.setTimeout(this.timeoutMs,()=>this.emit('timeout'));
-   const parser=new HTTPParser(HTTPParser.RESPONSE);parser.maxHeaderSize=16384;let res,done=false,bodyBytes=0,interim=false;
+   let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
    const fail=e=>{if(done)return;done=true;if(res&&!res.complete)res.destroy(e);else this.destroy(e);socket.destroy()};
    parser[HTTPParser.kOnHeadersComplete]=info=>{
       if(info.upgrade||info.statusCode===101)throw error('ENOTSUP','protocol upgrade not installed');
@@ -162,9 +224,16 @@ class ClientRequest extends OutgoingMessage {
    };
    parser[HTTPParser.kOnBody]=(chunk,offset,length)=>{if(!res||done)return;bodyBytes+=length;if(bodyBytes>MAX_BODY)throw error('EFBIG','response body limit');if(!res.push(chunk.subarray(offset,offset+length)))socket.pause()};
    parser[HTTPParser.kOnMessageComplete]=()=>{if(interim){interim=false;return}if(done||!res)return;done=true;res.complete=true;socket.removeListener('data',onData);res.push(null);socket.destroy();this.emit('close')};
-   const onData=chunk=>{try{const r=parser.execute(chunk);if(r instanceof Error)fail(r)}catch(e){fail(e)}};socket.on('data',onData);
-   socket.on('end',()=>{try{const r=parser.finish();if(r instanceof Error)fail(r);if(!done)fail(error('ECONNRESET','incomplete response'))}catch(e){fail(e)}});
-   socket.on('error',fail);socket.on('close',()=>{if(!done)fail(error('ECONNRESET','socket closed'))});
+   const onData=chunk=>{if(!parser)return;try{const r=parser.execute(chunk);if(r instanceof Error)fail(r)}catch(e){fail(e)}};socket.on('data',onData);
+   socket.on('end',()=>{if(!parser)return;try{const r=parser.finish();if(r instanceof Error)fail(r);if(!done)fail(error('ECONNRESET','incomplete response'))}catch(e){fail(e)}});
+   socket.on('error',fail);socket.once('close',()=>{
+     socket.removeListener('data',onData);
+     const finished=parser;
+     parser=null;
+     // close can fire inside execute(). Recycle only after the stack unwinds.
+     queueMicrotask(()=>releaseParser(finished));
+     if(!done)fail(error('ECONNRESET','socket closed'));
+   });
    const ready=new Promise((resolve,reject)=>{
     const failed=e=>reject(e);
     const closed=()=>reject(error('ECONNRESET','socket closed before connect'));
@@ -183,7 +252,7 @@ class ClientRequest extends OutgoingMessage {
 function requestFor(protocol,input,o,cb){if(typeof input==='function'){cb=input;input={}}if(typeof o==='function'){cb=o;o={}}return new ClientRequest(parseOptions(input,o,protocol),cb)}
 const request=(input,o,cb)=>requestFor('http:',input,o,cb);
 function get(...args){const r=request(...args);r.end();return r}
-module.exports={isValidHeaderName,isValidHeaderValue,maxHeaderSize:16384,request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue};
+module.exports={setGlobalProxyFromEnv,setMaxIdleHTTPParsers,isValidHeaderName,isValidHeaderValue,maxHeaderSize:16384,request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue};
 Object.assign(module.exports,require('./http-server.cjs')(module.exports));
 const {MessageEvent,CloseEvent}=require("./message-events.ts");
-Object.assign(module.exports,{MessageEvent,CloseEvent});
+Object.assign(module.exports,{MessageEvent,CloseEvent,WebSocket:require("./websocket.ts").WebSocket});

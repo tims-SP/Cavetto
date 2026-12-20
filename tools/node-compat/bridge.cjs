@@ -50,6 +50,7 @@ function pump(){
  if(kind==='http2')s.hostResponse(value);
  else if(kind==='packet'){const data=read(id,value[0]);if(data!==null)s.hostData(data,value[1])}
  else if(kind==='data'){const data=read(id,value);if(data!==null)s.hostData(data)}
+ else if(kind==='ws_close')s.hostCloseFrame(...value);
  else if(kind==='connect')s.hostConnected(value);
  else if(kind==='write')s.hostWritten(value);
  else if(kind==='end')s.push(null);

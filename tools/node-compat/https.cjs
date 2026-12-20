@@ -1,7 +1,7 @@
 const http=require('./http.cjs');
-class Agent extends http.Agent{constructor(o){super(o);this.protocol='https:';this.defaultPort=443}}
+class Agent extends http.Agent{constructor(o){super(o,'https:');this.defaultPort=443}}
 const globalAgent=new Agent();
-const request=(input,o,cb)=>{if(typeof o==='function'){cb=o;o={}}return http.requestFor('https:',input,{agent:globalAgent,...o},cb)};
+const request=(input,o,cb)=>{if(typeof o==='function'){cb=o;o={}}return http.requestFor('https:',input,o,cb)};
 function get(...args){const r=request(...args);r.end();return r}
 class SecureServer extends http.Server {
  constructor(options,listener){

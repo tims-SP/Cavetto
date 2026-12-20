@@ -901,7 +901,9 @@
         "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB，每个连接处理一个请求。未实现 HTTP/2 或转发代理",
         "严格 CSP 下 Fastify 5.6 因 new Function 被拒绝",
         "分块上传按读取需求传递数据，可在请求结束前读取响应。Linux 可通过授权的 socketPath 通信",
-        "原生 fetch 复用 node-fetch 2 和同一 HTTP 授权通道。响应体是 Node 流，未覆盖完整 WHATWG Fetch 行为。"
+        "原生 fetch 复用 node-fetch 2 和同一 HTTP 授权通道。响应体是 Node 流，未覆盖完整 WHATWG Fetch 行为。",
+        "代理和目标须在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。",
+        "WebSocket 每条消息和待发字节各限 8 MiB，发送队列最多 4096 项。未协商压缩扩展，未对照 wss 和自定义 dispatcher。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -915,7 +917,11 @@
         "tools/node-compat/http-headers.ts",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/build.cjs",
-        "tools/node-compat/message-events.ts"
+        "tools/node-compat/message-events.ts",
+        "tools/node-compat/http-proxy.ts",
+        "crates/cavetto-spidermonkey/src/node_io/proxy.rs",
+        "tools/node-compat/websocket.ts",
+        "crates/cavetto-spidermonkey/src/node_io/websocket.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -929,7 +935,9 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/p0-smoke.cjs",
         "tools/node-compat/worker-services-interop.mts",
-        "tools/node-compat/worker-services-fixture.cjs"
+        "tools/node-compat/worker-services-fixture.cjs",
+        "tools/node-compat/http-proxy-interop.mts",
+        "tools/node-compat/websocket-interop.mts"
       ],
       "tested_surfaces": [
         "HTTP/1.1 客户端与服务端",
@@ -941,7 +949,9 @@
         "固定长度请求在写满后即可接收响应，并发客户端的异步上下文隔离。每次请求仍使用独立连接",
         "isValidHeaderName、isValidHeaderValue 的 strict 和 relaxed 校验",
         "通过全局 fetch 读取分块 gzip 响应，验证未授权端口被拒绝",
-        "MessageEvent 与 CloseEvent 的全局构造器、只读属性与初始化参数"
+        "MessageEvent 与 CloseEvent 的全局构造器、只读属性与初始化参数",
+        "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道",
+        "HTTP 响应解析器空闲上限及重复请求、WebSocket 全局构造器、子协议、文本、Blob、跨块二进制和双向关闭"
       ],
       "note": ""
     },
@@ -989,7 +999,8 @@
       "restrictions": [
         "复用 TLS/HTTP 子集；必须校验证书，无完整 Agent/连接池配置",
         "仅支持宿主指定的身份和 HTTP/1.1 协商，监听不支持自定义 ALPN 回调",
-        "Linux 支持授权的 socketPath 和回环源地址绑定。rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链"
+        "Linux 支持授权的 socketPath 和回环源地址绑定。rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链",
+        "代理和目标须在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
@@ -1003,18 +1014,22 @@
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "tools/node-compat/tls.cjs",
         "tools/node-compat/net.cjs",
-        "crates/cavetto-spidermonkey/src/node_server/unix.rs"
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/http-proxy.ts",
+        "crates/cavetto-spidermonkey/src/node_io/proxy.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
         "tools/node-compat/official-baseline.cjs",
-        "tools/node-compat/official-cohorts.json"
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/http-proxy-interop.mts"
       ],
       "tested_surfaces": [
         "HTTPS 构造参数与 HTTP/1.1 默认 ALPN、宿主证书匹配及超时属性",
         "AbortSignal 取消与监听器释放、服务端套接字超时销毁和关闭",
-        "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接"
+        "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
+        "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道"
       ],
       "note": ""
     },

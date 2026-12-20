@@ -2,6 +2,7 @@ const {Duplex}=require('stream');
 const {EventEmitter}=require('events');
 const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
+const {route}=require('./http-proxy.ts');
 const addresses=require('./net-address.ts');
 const dns=require('./dns.cjs').promises;
 function error(reason,code){
@@ -72,7 +73,7 @@ class Socket extends Duplex{
    if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
    this.remoteAddress=ip;
    this.remoteFamily=type;
-   this._id=b.rpc('connect',ip,this.remotePort,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false);
+   this._id=b.rpc('connect',ip,this.remotePort,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route]);
    b.sockets.set(this._id,this);
    if(this._wantRead)this._read();
   };

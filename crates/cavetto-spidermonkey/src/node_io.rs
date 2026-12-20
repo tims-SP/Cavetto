@@ -197,6 +197,8 @@ impl Drop for Payload {
     }
 }
 mod http2;
+mod websocket;
+mod proxy;
 enum Command {
     Http2(Value, tokio::sync::OwnedSemaphorePermit),
     Write(u64, Payload),
@@ -246,6 +248,7 @@ enum Event {
     Http2(u64, Value, tokio::sync::OwnedSemaphorePermit),
     Accepted(u64, Socket, Value),
     Connected(u64, Value),
+    WebSocketClose(u64, u16, String),
     Data(u64, Vec<u8>),
     Packet(u64, Vec<u8>, SocketAddr),
     Write(u64, u64),
@@ -363,7 +366,7 @@ impl Acceptor {
 enum Stream {
     Accepted(Box<dyn Incoming>),
     Tcp(TcpStream),
-    Tls(Box<TlsStream<TcpStream>>),
+    Tls(Box<TlsStream<Box<dyn Incoming>>>),
     #[cfg(target_os = "linux")]
     ExplicitCa(Box<tokio_rustls::client::TlsStream<Box<dyn Incoming>>>, bool),
     Upgraded(Box<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>),
@@ -443,10 +446,11 @@ impl AsyncWrite for Stream {
     }
 }
 async fn handshake(
-    tcp: TcpStream,
+    tcp: impl Incoming + 'static,
     config: Option<Arc<rustls::ClientConfig>>,
     name: String,
 ) -> Result<Stream, String> {
+    let tcp: Box<dyn Incoming> = Box::new(tcp);
     let config = config.ok_or("TLS host trust root missing")?;
     let name = rustls::pki_types::ServerName::try_from(name).map_err(|e| e.to_string())?;
     let tls = tokio::time::timeout(
@@ -477,6 +481,8 @@ struct TlsTarget {
 async fn run_socket(
     mut resource: Resource,
     bound: Option<Arc<tokio::net::TcpListener>>,
+    ws: Option<Value>,
+    proxy: Option<proxy::Proxy>,
     http2: bool,
     addr: SocketAddr,
     source: Option<std::net::IpAddr>,
@@ -505,14 +511,22 @@ async fn run_socket(
             .map_err(|e| e.to_string())?;
         drop(bound);
         tcp.set_nodelay(true).map_err(|e| e.to_string())?;
+        let transport = if let Some(proxy) = proxy {
+            proxy.open(Stream::Tcp(tcp), tls_config.clone(), tls.is_some()).await?
+        } else {
+            Stream::Tcp(tcp)
+        };
         let stream = match tls {
             #[cfg(target_os = "linux")]
             Some(TlsTarget { name, explicit_ca: Some((ca, direct, alias)) }) => {
-                explicit_ca::connect(tcp, &name, &ca, direct, alias).await?
+                explicit_ca::connect(transport, &name, &ca, direct, alias).await?
             }
-            Some(target) => handshake(tcp, tls_config.clone(), target.name).await?,
-            None => Stream::Tcp(tcp),
+            Some(target) => handshake(transport, tls_config.clone(), target.name).await?,
+            None => transport,
         };
+        if let Some(options) = ws {
+            return websocket::drive(&resource, stream, options, &mut commands).await;
+        }
         if http2 {
             return http2::drive(&resource, stream, &mut commands)
                 .await
@@ -757,24 +771,12 @@ impl NodeIo {
         Ok(socket.bind(&endpoint.into()).is_ok())
     }
 
-    pub fn connect(
-        &mut self,
-        host: &str,
-        port: u16,
-        tls: Option<String>,
-        http2: bool,
-        ca: Option<&str>,
-        local_address: Option<&str>,
-        allow_local_alias: bool,
+    fn authorize_peer(
+        &self,
+        addr: SocketAddr,
         server: &super::node_server::NodeServer,
-    ) -> Result<u64, String> {
-        if self.metrics.event_overflow.load(Ordering::Acquire) {
-            return Err("ENOBUFS: event queue exhausted".into());
-        }
-        let ip = host
-            .parse()
-            .map_err(|_| "ENOTSUP: DNS provider not installed")?;
-        let addr = SocketAddr::new(ip, port);
+    ) -> Result<(String, Option<Arc<tokio::net::TcpListener>>), String> {
+        let (ip, port) = (addr.ip(), addr.port());
         let endpoint = self.endpoint.ok_or("EACCES: endpoint not granted")?;
         let paired = server.paired_ipv6(addr);
         let bound = if endpoint.port() == 0 && ip.is_loopback() && (ip == endpoint.ip() || paired) {
@@ -788,6 +790,45 @@ impl NodeIo {
         } else {
             return Err("EACCES: endpoint not granted".into());
         };
+        let scope = if paired { "[::1]:0".to_owned() } else { endpoint.to_string() };
+        if !self
+            .permissions
+            .evaluate(&self.ctx, TCP_CAPABILITY, Some(&scope), None, false)
+            .allowed
+        {
+            return Err("EACCES: endpoint not granted".into());
+        }
+        Ok((scope, bound))
+    }
+
+    pub fn connect(
+        &mut self,
+        host: &str,
+        port: u16,
+        tls: Option<String>,
+        http2: bool,
+        ca: Option<&str>,
+        local_address: Option<&str>,
+        allow_local_alias: bool,
+        ws: Option<Value>,
+        proxy: Option<&Value>,
+        server: &super::node_server::NodeServer,
+    ) -> Result<u64, String> {
+        if self.metrics.event_overflow.load(Ordering::Acquire) {
+            return Err("ENOBUFS: event queue exhausted".into());
+        }
+        let ip = host
+            .parse()
+            .map_err(|_| "ENOTSUP: DNS provider not installed")?;
+        let addr = SocketAddr::new(ip, port);
+        let (scope, bound) = self.authorize_peer(addr, server)?;
+        let mut proxy = proxy.map(proxy::Proxy::parse).transpose()?;
+        if let Some(proxy) = &mut proxy {
+            if http2 || ws.is_some() { return Err("EINVAL: unsupported proxy transport".into()); }
+            let (target_scope, listener) = self.authorize_peer(proxy.target, server)?;
+            if target_scope != scope { return Err("EACCES: proxy scope mismatch".into()); }
+            proxy.listener = listener;
+        }
         // An explicit source can only select a loopback address when the
         // destination is an owned listener. It never expands the peer grant.
         let source = local_address.map(|value| value.parse::<std::net::IpAddr>())
@@ -796,14 +837,6 @@ impl NodeIo {
             if bound.is_none() || !local.is_loopback() || local.is_ipv4() != ip.is_ipv4() {
                 return Err("EACCES: source address not authorized".into());
             }
-        }
-        let scope = if paired { "[::1]:0".to_owned() } else { endpoint.to_string() };
-        if !self
-            .permissions
-            .evaluate(&self.ctx, TCP_CAPABILITY, Some(&scope), None, false)
-            .allowed
-        {
-            return Err("EACCES: endpoint not granted".into());
         }
         if self.sockets.len() >= MAX_SOCKETS {
             return Err("EMFILE: socket budget".into());
@@ -837,7 +870,7 @@ impl NodeIo {
             }
         }
         self.runtime.spawn(run_socket(
-            resource, bound, http2, addr, source, tls, tls_config, commands, rx,
+            resource, bound, ws, proxy, http2, addr, source, tls, tls_config, commands, rx,
         ));
         Ok(id)
     }
@@ -1141,6 +1174,12 @@ impl NodeIo {
                 Event::Http2(id, message, _permit) => {
                     if self.valid(id).is_some() {
                         out.push(json!(["http2", id, message]));
+                    }
+                }
+                Event::WebSocketClose(id, code, reason) => {
+                    // Like EOF, this terminal event outlives the resource lease.
+                    if self.sockets.get(&id).is_some_and(|s| !*s.cancel.borrow()) {
+                        out.push(json!(["ws_close", id, [code, reason]]));
                     }
                 }
                 Event::Connected(id, tls) => {

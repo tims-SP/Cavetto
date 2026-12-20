@@ -402,6 +402,8 @@ impl NodeHost {
                     a[5].as_str(),
                     a[6].as_str(),
                     a[7].as_bool() == Some(true),
+                    a.get(8).filter(|v| !v.is_null()).cloned(),
+                    a.get(9).filter(|v| !v.is_null()),
                     &self.server
                 )?)
             }

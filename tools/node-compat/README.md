@@ -19,10 +19,14 @@ node tools/node-compat/diff-interop.mts "$exe" > diff-interop.json
 node tools/node-compat/histogram-interop.mts "$exe" > histogram-interop.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
 node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
+node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
+node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > http-proxy-interop.json
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extra.jsonl
 ```
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 143-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 146-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+
+The WebSocket client comparison checks subprotocol negotiation, text, Blob, split binary transfers and both close directions against a loopback echo service. Messages and queued bytes are bounded to 8 MiB each. The proxy comparison uses the pinned upstream TLS fixture. It checks proxy authentication, bypass rules, CONNECT, restoration and repeated requests with the idle parser limit set to one. Both peers must fall within the same TCP grant. The comparisons do not exercise secure WebSockets or TLS to the proxy itself.
 
 The worker comparison runs the same parent and worker entry on Node and the native host. It checks local message events, cross-thread broadcast and acknowledgments, shared ownership, lock cancellation and exclusive waiter ordering. The native queue tags service frames separately from ordinary messages. Locks and broadcasts are scoped to one application generation. Cross-thread traffic is bounded JSON. Only the parent supports a directed send timeout. Nested workers, shared environment variables and transfer lists remain unsupported.
 
@@ -38,7 +42,7 @@ The suite includes original REPL, WASI validation and resource timing tests. Inc
 
 The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 143-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 146-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Process fork and IPC are still missing. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 
