@@ -322,7 +322,11 @@ try {
       ["--report-exclude-env","excludeEnv"],["--report-exclude-network","excludeNetwork"],
     ]);
     const reportSettings = flags.flatMap(flag=>reports.has(flag)?[reports.get(flag)!]:[]);
-    if (flags.some(flag=>!reports.has(flag)&&!["--no-warnings","--expose-internals","--no-use-openssl-ca","--no-use-system-ca"].includes(flag))) throw Error("Unsupported flags: "+name);
+    // Only these two permission fixtures read their own prebundled entry.
+    // The child-process flag selects a single fixed replacement grant.
+    const permissionExec = test==="process-execve-permission-granted" || test==="process-execve-permission-fail";
+    const execFlags = permissionExec ? ["--permission","--allow-fs-read=*","--allow-child-process"] : [];
+    if (flags.some(flag=>!reports.has(flag)&&!execFlags.includes(flag)&&!["--no-warnings","--expose-internals","--no-use-openssl-ca","--no-use-system-ca"].includes(flag))) throw Error("Unsupported flags: "+name);
     // Pipes themselves add a PipeWrap to getActiveResourcesInfo. Redirect
     // output to a regular file so that the reference sees no extra handles.
     const log = join(dir,name+".log");
@@ -469,6 +473,9 @@ try {
     } else await build(bundle);
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_EXEC_ARGV:(permissionExec ? flags.includes("--allow-child-process")
+          : ["process-execve","process-execve-on-exit","process-execve-socket"].includes(test))
+          ? JSON.stringify([filename,"replaced"]) : undefined,
         BENCH_CREDENTIALS:["process-euid-egid","process-uid-gid","process-initgroups","process-setgroups"].includes(test)?"1":"0",
         BENCH_SOURCE_MAPS:sourceMaps?"1":undefined,
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
@@ -480,7 +487,7 @@ try {
         BENCH_DNS_HOSTS:test.startsWith("net-") ? "localhost" : process.env.BENCH_DNS_HOSTS,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:(test.startsWith("dgram-") || test==="net-boundsocket") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(tls.BENCH_SERVER_CERT || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(tls.BENCH_SERVER_CERT || test === "process-execve-socket" || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

@@ -175,6 +175,10 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     }
     Object.defineProperty(setTraceSigInt,"name",{value:"setTraceSigInt",configurable:true});
     util.setTraceSigInt=setTraceSigInt;
+    process.execve=function execve(execPath) {
+      throw Object.assign(new TypeError("Calling process.execve is not supported in workers"),
+        {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
+    };
     require('worker_threads');
     require('./worker-sqlite-provider.ts');
     process.getBuiltinModule=id=>{
