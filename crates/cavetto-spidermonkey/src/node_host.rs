@@ -408,6 +408,29 @@ impl NodeHost {
                         _ => "EIO: cannot bind UDP socket",
                     })?
             }
+            "tls_export" => {
+                let length = a[1]
+                    .as_u64()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .ok_or("EINVAL: keying material length")?;
+                let label = a[2].as_str().ok_or("EINVAL: keying material label")?;
+                let context = match a.get(3) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(encoded)) => {
+                        if encoded.len() > 87380 {
+                            return Err("ERR_OUT_OF_RANGE: context".into());
+                        }
+                        Some(
+                            STANDARD
+                                .decode(encoded)
+                                .map_err(|_| "EINVAL: keying material context")?,
+                        )
+                    }
+                    Some(_) => return Err("EINVAL: keying material context".into()),
+                };
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                json!(STANDARD.encode(self.io.export_keying_material(id, length, label, context)?))
+            }
             "tls_local_certificate" => {
                 use base64::{engine::general_purpose::STANDARD, Engine};
                 // A PEM file may contain more than a certificate. Only return

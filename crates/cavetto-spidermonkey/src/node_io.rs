@@ -218,6 +218,12 @@ enum Command {
     Resume,
     Upgrade(String, Option<Arc<rustls::ClientConfig>>),
     End(Option<u64>),
+    Export {
+        length: usize,
+        label: String,
+        context: Option<Vec<u8>>,
+        reply: std::sync::mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
 }
 struct Timer {
     referenced: bool,
@@ -317,8 +323,37 @@ impl Drop for Resource {
             .send(Event::Closed(self.id, std::mem::take(&mut self.error)));
     }
 }
-trait Incoming: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Incoming for T {}
+trait Incoming: AsyncRead + AsyncWrite + Unpin + Send {
+    fn as_any(&self) -> &dyn std::any::Any;
+}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Incoming for T {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+impl dyn Incoming {
+    /// Export keying material only for the accepted TCP TLS server stream.
+    /// The boxed trait object is downcast to the concrete tokio-rustls type so
+    /// no other transport can satisfy the request.
+    fn export_keying_material(
+        &self,
+        out: &mut [u8],
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<(), rustls::Error> {
+        let any = self.as_any();
+        match any.downcast_ref::<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>() {
+            Some(stream) => stream
+                .get_ref()
+                .1
+                .export_keying_material(out, label, context)
+                .map(|_| ()),
+            None => Err(rustls::Error::General(
+                "keying material unavailable for transport".into(),
+            )),
+        }
+    }
+}
 
 /// Accepted sockets get their own revocable handles. A graceful listener close
 /// stops accepting connections without terminating clients that are draining.
@@ -419,6 +454,38 @@ pub(super) fn describe_tls(info: &mut Value, state: &rustls::CommonState) {
 }
 
 impl Stream {
+    /// Export keying material from the established TLS session. Only the
+    /// rustls public API is used; no raw secrets leave the provider.
+    fn export_keying_material(
+        &self,
+        out: &mut [u8],
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Tls(s) => s
+                .get_ref()
+                .1
+                .export_keying_material(out, label, context)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            #[cfg(target_os = "linux")]
+            Self::ExplicitCa(s, _) => s
+                .get_ref()
+                .1
+                .export_keying_material(out, label, context)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Self::Accepted(s) => s
+                .as_ref()
+                .export_keying_material(out, label, context)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Self::Tcp(_) | Self::Upgraded(_) => {
+                Err("ERR_TLS_INVALID_STATE: not a TLS socket".into())
+            }
+        }
+    }
     fn tls_info(&self) -> Value {
         let mut info = json!({});
         let state: &rustls::CommonState = match self {
@@ -682,6 +749,15 @@ async fn drive_socket(
           Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
           Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
           Some(Command::End(cb))=>{ending=true;on_shutdown=cb}
+          Some(Command::Export{length,label,context,reply})=>{
+           // Recombine the split halves only for this command, then split
+           // them back so the reactor keeps its single-owner invariant.
+           let stream=reader.unsplit(writer);
+           let mut out=vec![0u8;length];
+           let result=stream.export_keying_material(&mut out,label.as_bytes(),context.as_deref());
+           (reader,writer)=tokio::io::split(stream);
+           let _=reply.try_send(result.map(|_|out));
+          }
          },
          result=async {if let Some((_,p,offset))=pending.front(){writer.write(&p.data[*offset..]).await.map(Written::Bytes)}else{writer.flush().await.map(|_|Written::Flushed)}},if writing=>match result{
           Ok(Written::Bytes(0))=>return Err("socket write returned zero".into()),
@@ -1165,6 +1241,45 @@ impl NodeIo {
             Some(dest) => Command::Datagram(cb, payload, dest),
             None => Command::Write(cb, payload),
         }).is_ok()
+    }
+    /// Synchronous keying-material export on a caller-authorized live TLS
+    /// socket. Bounded by the caller's length and a short reply timeout; the
+    /// async reactor is never blocked.
+    pub fn export_keying_material(
+        &self,
+        id: u64,
+        length: usize,
+        label: &str,
+        context: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        const MAX_LENGTH: usize = 1024 * 1024;
+        const MAX_LABEL: usize = 249;
+        const MAX_CONTEXT: usize = 65535;
+        if length == 0 || length > MAX_LENGTH {
+            return Err("ERR_OUT_OF_RANGE: keying material length".into());
+        }
+        if label.len() > MAX_LABEL {
+            return Err("ERR_OUT_OF_RANGE: keying material label".into());
+        }
+        if context.as_ref().is_some_and(|v| v.len() > MAX_CONTEXT) {
+            return Err("ERR_OUT_OF_RANGE: keying material context".into());
+        }
+        let socket = self
+            .valid(id)
+            .ok_or("ERR_TLS_INVALID_STATE: socket unavailable")?;
+        let (reply, response) = std::sync::mpsc::sync_channel(1);
+        socket
+            .tx
+            .try_send(Command::Export {
+                length,
+                label: label.to_owned(),
+                context,
+                reply,
+            })
+            .map_err(|_| "ERR_TLS_INVALID_STATE: socket busy".to_string())?;
+        response
+            .recv_timeout(Duration::from_millis(250))
+            .map_err(|_| "ERR_TLS_INVALID_STATE: keying material timeout".to_string())?
     }
     pub fn command(&mut self, id: u64, op: &str, name: &str) -> bool {
         if op == "close" {

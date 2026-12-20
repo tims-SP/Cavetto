@@ -84,6 +84,16 @@ class TLSSocket extends Socket{
  }
  getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
  isSessionReused(){return this._tlsInfo?.resumed===true}
+ exportKeyingMaterial(length,label,context){
+  const exportKeying=require('./tls-export.ts');
+  const size=exportKeying.validateLength(length);
+  const name=exportKeying.validateLabel(label);
+  const data=exportKeying.validateContext(context);
+  exportKeying.validateEstablished(this._tlsInfo,this._id);
+  const out=b.rpc('tls_export',this._id,size,name,data===null?null:data.toString('base64'));
+  if(typeof out!=='string')throw Object.assign(Error('TLS keying material unavailable'),{code:'ERR_TLS_INVALID_STATE'});
+  return Buffer.from(out,'base64');
+ }
  setMaxSendFragment(size){
   if(typeof size!=='number'){
    throw Object.assign(TypeError('The "size" argument must be of type number. Received '+require('./argument-errors.ts').received(size)),{code:'ERR_INVALID_ARG_TYPE'});
