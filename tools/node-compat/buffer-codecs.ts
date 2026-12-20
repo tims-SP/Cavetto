@@ -3,6 +3,7 @@
 // method on another ArrayBufferView. Keep their bounds rules separate from
 // the clamping done by public write() and toString().
 import {Buffer} from "buffer";
+import {installBufferCompare} from "./buffer-compare.ts";
 
 const codecs = ["ascii","base64","base64url","hex","latin1","ucs2","utf8"] as const;
 type Codec = typeof codecs[number];
@@ -168,7 +169,6 @@ export function installBufferCodecs() {
     writeBigUint64LE: proto.writeBigUInt64LE, writeBigUint64BE: proto.writeBigUInt64BE,
     toString, toLocaleString:toString,
     inspect:inspectBytes, [Symbol.for("nodejs.util.inspect.custom")]:inspectBytes,
-    equals(this: Uint8Array, other: Uint8Array) { return Buffer.compare(this,other) === 0; },
     copy(this: Uint8Array, target: Uint8Array, targetStart?:number, start?:number,end?:number) {
       return copy.call(bytes(this),bytes(target),targetStart,start,end);
     },
@@ -191,4 +191,5 @@ export function installBufferCodecs() {
       return writeBytes(buf,enc ? encoding(enc) : "utf8",text,offset,Math.min(length ?? buf.byteLength,buf.byteLength-offset));
     }
   });
+  installBufferCompare(Buffer);
 }
