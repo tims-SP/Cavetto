@@ -4,7 +4,7 @@ import { Button } from "./base.jsx";
 import type { ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
-interface LabelProps extends BaseProps { text?: unknown; }
+interface LabelProps extends BaseProps { text?: unknown; selectable?: boolean | undefined; }
 interface FieldProps extends BaseProps { theme?: string; label?: unknown; description?: unknown; error?: unknown; }
 interface TextInputProps extends BaseProps, ControlProps {
   testId?: string | undefined; value?: string | undefined;
@@ -34,7 +34,7 @@ interface InputOTPProps { id?: string | undefined; value?: string | undefined; p
 
 /** UI Kit primitive for the `Label` component. */
 export function Label(props: LabelProps) {
-  return <label id={props.id} fontSize={scales.fontSize.sm} fontWeight="medium">{props.children ?? props.text}</label>;
+  return <label id={props.id} selectable={props.selectable} fontSize={scales.fontSize.sm} fontWeight="medium">{props.children ?? props.text}</label>;
 }
 
 /** UI Kit primitive for the `Field` component. */

@@ -23,6 +23,13 @@ declare global {
   var __cavettoReadDevOwnership: (() => string) | undefined;
 }
 function applyProperty(n: SceneNode, k: string, v: unknown, previous: unknown) {
+  if (k === "selectable" && v != null) {
+    // Reject before replacing an already valid value or mutating the Scene.
+    if (typeof v !== "boolean") throw new TypeError("selectable must be a boolean");
+    if (n.type !== "element" || !/^(label|text|span|p|paragraph)$/i.test(n.name)) {
+      throw new TypeError("selectable requires a plain text element");
+    }
+  }
   if(/^on[A-Z]/.test(k)){
     const event=k.slice(2).toLowerCase();
     swapListener(n,event,previous,v);

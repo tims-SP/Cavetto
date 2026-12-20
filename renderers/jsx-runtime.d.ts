@@ -7,7 +7,22 @@ import type { Element as SolidElement } from "solid-js";
 
 export namespace JSX {
   type Element = SolidElement;
+  type PlainTextElement = Record<string, unknown> & {
+    /** Opt into copyable plain text without adding a Tab stop. */
+    selectable?: boolean | undefined;
+  };
+  type ControlElement = Record<string, unknown> & { selectable?: never };
   interface IntrinsicElements {
+    label: PlainTextElement;
+    text: PlainTextElement;
+    span: PlainTextElement;
+    p: PlainTextElement;
+    paragraph: PlainTextElement;
+    button: ControlElement;
+    input: ControlElement;
+    textarea: ControlElement;
+    checkbox: ControlElement;
+    switch: ControlElement;
     [elementName: string]: Record<string, unknown>;
   }
   interface IntrinsicAttributes {

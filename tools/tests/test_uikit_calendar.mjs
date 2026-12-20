@@ -1,49 +1,10 @@
 // Solid component tests against the shared Scene in a VM. Real focus and rendered
 // pixels are checked separately by tools/e2e/run-project-calendar.py.
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import { build } from "esbuild";
-import { solidPlugin } from "../app-build.mjs";
+import { render as mount } from "./uikit_scene.mjs";
 
-const { outputFiles: [bundle] } = await build({
-  stdin: {
-    contents: [
-      'import { mount } from "./packages/cavetto-sdk/src/index.ts";',
-      'import { createComponent } from "./renderers/solid.ts";',
-      'import { getRoot } from "./shared/scene.js";',
-      'import { Calendar, DatePicker, Chart } from "./packages/ui-kit/solid/data_content.tsx";',
-      'globalThis.scene = getRoot;',
-      'mount(() => createComponent({ Calendar, DatePicker, Chart }[globalThis.control], globalThis.props));',
-    ].join("\n"),
-    resolveDir: process.cwd(),
-  },
-  bundle: true, write: false, format: "iife", platform: "browser",
-  conditions: ["browser", "module"], plugins: [solidPlugin(true)],
-  define: { "process.env.NODE_ENV": '"production"' },
-});
-const script = new vm.Script(bundle.text);
-
-function render(control, props, Clock = Date) {
-  const ctx = vm.createContext({
-    console, performance, queueMicrotask, setTimeout, clearTimeout,
-    control, props: { id: "date", ...props }, Date: Clock,
-  });
-  script.runInContext(ctx);
-  ctx.__cavettoTick();
-  function node(id) {
-    const queue = [ctx.scene()];
-    while (queue.length) {
-      const current = queue.pop();
-      if (current.attrs?.id === id) return current;
-      queue.push(...current.children);
-    }
-  }
-  function click(id) {
-    assert(node(id), id);
-    ctx.__cavettoDispatchEvent({ publicId: id, eventType: "click" });
-    ctx.__cavettoTick();
-  }
-  return { node, click };
+function render(control, props, clock) {
+  return mount(control, { id: "date", ...props }, clock);
 }
 
 for (const [year, month, locale, start, days, column] of [

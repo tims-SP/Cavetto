@@ -26,7 +26,7 @@ interface MarkerProps extends BaseProps { color?: string; }
 interface ProgressProps extends BaseProps { value?: number | string; width?: number; }
 interface SkeletonProps extends BaseProps { animated?: boolean; repeatCount?: number; width?: number | string; height?: number; }
 interface SpinnerProps extends BaseProps { theme?: string; repeatCount?: number; label?: unknown; }
-interface TypographyProps extends BaseProps { variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
+interface TypographyProps extends BaseProps { selectable?: boolean | undefined; variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
 interface DirectionProps extends BaseProps { dir?: "row" | "column"; }
 
 /** UI Kit primitive for the `Button` component. */
@@ -290,7 +290,7 @@ const TYPOGRAPHY_SIZES = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
 /** UI Kit primitive for the `Typography` component. */
 export function Typography(props: TypographyProps) {
   const fs = () => TYPOGRAPHY_SIZES[props.variant || "p"] || 14;
-  return <label id={props.id} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
+  return <label id={props.id} selectable={props.selectable} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
 }
 
 /** UI Kit primitive for the `Direction` component. */

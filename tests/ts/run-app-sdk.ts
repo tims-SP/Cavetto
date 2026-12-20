@@ -289,6 +289,11 @@ try {
   assert.equal(digest(debug), working);
   assert.equal(digest(debug + ".manifest.json"), sidecar);
 
+  fs.writeFileSync(main, example.replace('id="count" selectable', 'id="count" selectable="false"'));
+  npm(project, buildDebug, /TS2322/);
+  assert.equal(digest(debug), working);
+  assert.equal(digest(debug + ".manifest.json"), sidecar);
+
   fs.writeFileSync(main, source);
   const valid = JSON.parse(fs.readFileSync(config, "utf8"));
   for (const invalid of [
@@ -308,6 +313,7 @@ try {
   assert.equal(multilingual.name, multilingualName);
   assert.deepEqual(multilingual.capabilities, []);
   const counter = await run(debug, undefined, "increment");
+  assert.equal(counter.attribute("count", "selectable"), true);
   assert(counter.hasText("0"));
   await counter.click("increment");
   assert(counter.hasText("1"));

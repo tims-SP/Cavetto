@@ -87,13 +87,15 @@ function Counter() {
   const [count, setCount] = createSignal(0);
   return (
     <column padding={16} gap={8}>
-      <Label>{count()}</Label>
+      <Label id="count" selectable>{count()}</Label>
       <Button id="increment" label="增加" onClick={() => setCount(value => value + 1)} />
     </column>
   );
 }
 mount(Counter);
 ~~~
+
+需要让用户复制文字时，可以给 Label、Typography 或原生的 label、text、span、p、paragraph 设置 selectable。默认不启用。文字里的变量、空格和换行可以一起选中。独立的子控件和带样式的子元素保留单独的布局，此时请在需要复制的文字节点上分别设置这个属性。该选项不增加 Tab 停留点，也不允许应用自行读取剪贴板。
 
 页内导航可以使用 `<Button role="link" label="阅读计划" onClick={openPlan} />`。由应用提供 openPlan，负责切换页面。按 Enter 或点击才会调用它。Space 在当前页面或弹层内向后滚动，Shift+Space 向前滚动。此角色不会打开外部网址或授予网络权限。
 
