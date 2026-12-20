@@ -109,6 +109,7 @@ mod tests {
             .apply_batch(&[
                 json!(["create", 1, "fragment", "", ""]),
                 json!(["create", 2, "element", "input", ""]),
+                json!(["attr", 2, "ariaLabel", "Search text"]),
                 json!(["attr", 2, "width", 160]),
                 json!(["attr", 2, "height", 48]),
                 json!(["event", 2, "input", true]),
@@ -132,25 +133,38 @@ mod tests {
         (rt, sink)
     }
 
+    // Rune queues key and IME events. Pump before retiring the injection
+    // guard or checking the intent so negative cases exercise delivery too.
+    fn deliver(rt: &mut Runtime<RuneView>) {
+        rt.frame(1. / 60.);
+        frame_drawn(rt);
+    }
+
     #[test]
     fn window_find_ignores_other_modifiers_injection_repeats_and_pending_publication() {
         let (mut rt, sink) = window();
         let mut shifted = shortcut();
         shifted.mods.shift = true;
         rt.key(shifted);
+        deliver(&mut rt);
         let mut alt = shortcut();
         alt.mods.alt = true;
         rt.key(alt);
+        deliver(&mut rt);
         rt.key(KeyEvent {
             key: Key::Text("k".into()),
             mods: Mods::default(),
         });
+        deliver(&mut rt);
         rt.repeat_key(shortcut());
+        deliver(&mut rt);
         rt.state.injected.replace(Some(Vec::new()));
         rt.key(shortcut());
+        deliver(&mut rt);
         rt.state.injected.take();
         assert!(sink.0.lock().is_empty());
         rt.key(shortcut());
+        deliver(&mut rt);
         assert_eq!(*sink.0.lock(), vec![7]);
         rt.state
             .shared
@@ -160,6 +174,7 @@ mod tests {
             .apply_batch(&[json!(["attr", 3, "label", "Changed"])])
             .unwrap();
         rt.key(shortcut());
+        deliver(&mut rt);
         assert_eq!(*sink.0.lock(), vec![7]);
     }
 
@@ -170,13 +185,15 @@ mod tests {
             key: Key::Tab,
             mods: Mods::default(),
         });
-        rt.frame(1. / 60.);
-        frame_drawn(&rt);
+        deliver(&mut rt);
         assert_eq!(rt.state.inputs.focused, Some(2));
         rt.key(shortcut());
+        deliver(&mut rt);
         rt.ime(Ime::Preedit("zhong".into(), None, Vec::new()));
         rt.key(shortcut());
+        deliver(&mut rt);
         rt.ime(Ime::Commit("中".into()));
+        deliver(&mut rt);
         assert!(sink.0.lock().is_empty());
         let (mut rt, sink) = window();
         rt.update(|view, _| {
@@ -196,9 +213,9 @@ mod tests {
                 .unwrap();
             assert!(view.refresh(false));
         });
-        rt.frame(1. / 60.);
-        frame_drawn(&rt);
+        deliver(&mut rt);
         rt.key(shortcut());
+        deliver(&mut rt);
         assert!(sink.0.lock().is_empty());
     }
 }
