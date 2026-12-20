@@ -63,12 +63,18 @@ fn text(app: &Workspace, name: &str) -> Result<String, String> {
     Ok(scene.text_content(id))
 }
 
+fn check_home_count(label: &str, count: usize) {
+    // A layout name may follow the count, including after restart.
+    let summary = label.split(" · ").next().unwrap_or_default();
+    assert_eq!(summary, format!("{count} of {count} visible"));
+}
+
 fn recheck(dist: &Path, profile: &Path, digest: &str) -> Result<(), String> {
     let spaces = Workspace::native_spaces(profile.join("library"), profile.join("system"))?;
     let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
     let sources = Sources::load(dist, "release", &profile.join("welcome.xml"))?;
     let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
-    assert!(text(&app, "home-count")?.ends_with("3 total"));
+    check_home_count(&text(&app, "home-count")?, 3);
     assert_eq!(text(&app, "board-title")?, "Save a story for later");
     press(&mut app, &mut runtime, "nav-settings")?;
     assert_eq!(text(&app, "appearance-summary")?, "Light theme");
@@ -117,11 +123,11 @@ fn main() -> Result<(), String> {
     let sources = || Sources::load(dist, "release", &feed);
     let mut app = Workspace::start_with_spaces(&mut core, sources()?, spaces.clone())?;
     assert!(app.scene().find_by_public_id("board").is_some());
-    assert!(text(&app, "home-count")?.ends_with("2 total"));
+    check_home_count(&text(&app, "home-count")?, 2);
     press(&mut app, &mut core, "home-edit")?;
     press(&mut app, &mut core, "home-add-news")?;
     press(&mut app, &mut core, "home-edit")?;
-    assert!(text(&app, "home-count")?.ends_with("3 total"));
+    check_home_count(&text(&app, "home-count")?, 3);
     let hidden = click(&app, "nav-reader")?;
     press(&mut app, &mut core, "nav-apps")?;
     assert!(app.scene().find_by_public_id("board").is_none());
