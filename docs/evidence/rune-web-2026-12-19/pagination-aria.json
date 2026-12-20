@@ -1,0 +1,213 @@
+{
+  "earlier": {
+    "result": {
+      "event": "baseline-missing-navigation",
+      "target": "web",
+      "source_sha256": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+      "bundle_sha256": "3099f6820a8065deaa11d435fe17ea4f920a9552d2cd2a5a6102c5082108f769"
+    },
+    "browser": "156.0.8078.79",
+    "observations": [
+      {
+        "event": "navigation-aria",
+        "target": "web",
+        "stage": "initial",
+        "scene_role": "navigation",
+        "scene_name": "选择片段",
+        "nav_count": 0,
+        "document_next_count": 1,
+        "focus_proxy_next_count": 0,
+        "group": 1,
+        "contained_count": 0,
+        "roles": [
+          "group",
+          "link",
+          "none",
+          "textbox"
+        ],
+        "landmark": null
+      },
+      {
+        "event": "navigation-aria",
+        "target": "web",
+        "stage": "changed",
+        "scene_role": "navigation",
+        "scene_name": "选择片段",
+        "nav_count": 0,
+        "document_next_count": 1,
+        "focus_proxy_next_count": 0,
+        "group": 1,
+        "contained_count": 0,
+        "roles": [
+          "group",
+          "link",
+          "none",
+          "textbox"
+        ],
+        "landmark": null
+      }
+    ],
+    "steps": [],
+    "raw_report_sha256": "d36d1b4d94fc4d72435d14c702c6e02fe1b7e7f91fde060d6fdaecb8e56748a9",
+    "changed": {
+      "pkg/cavetto_rune_web_host_bg.wasm": "3bfe254d2f028729ab03b4c6d27d8471fa6bc03ef0918de1852b7b0d05c1c9d3",
+      "pkg/cavetto_rune_web_host.js": "51c915b2a76aff7d9ad18a8b000d66b1ccee9d753e0d9db0ddf6a89eac6b636b"
+    }
+  },
+  "updated": {
+    "result": {
+      "event": "navigation-verified",
+      "target": "web",
+      "source_sha256": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+      "bundle_sha256": "3099f6820a8065deaa11d435fe17ea4f920a9552d2cd2a5a6102c5082108f769"
+    },
+    "browser": "156.0.8078.79",
+    "observations": [
+      {
+        "event": "navigation-aria",
+        "target": "web",
+        "stage": "initial",
+        "scene_role": "navigation",
+        "scene_name": "选择片段",
+        "nav_count": 1,
+        "document_next_count": 1,
+        "focus_proxy_next_count": 0,
+        "group": 0,
+        "contained_count": 1,
+        "roles": [
+          "group",
+          "link",
+          "none",
+          "textbox"
+        ],
+        "landmark": "- navigation \"选择片段\":"
+      },
+      {
+        "event": "navigation-aria",
+        "target": "web",
+        "stage": "changed",
+        "scene_role": "navigation",
+        "scene_name": "选择片段",
+        "nav_count": 1,
+        "document_next_count": 1,
+        "focus_proxy_next_count": 0,
+        "group": 0,
+        "contained_count": 1,
+        "roles": [
+          "group",
+          "link",
+          "none",
+          "textbox"
+        ],
+        "landmark": "- navigation \"选择片段\":"
+      }
+    ],
+    "steps": [
+      {
+        "event": "visible-title",
+        "target": "web",
+        "mounted": "title-0",
+        "excluded": "title-1"
+      },
+      {
+        "event": "page-navigation",
+        "target": "web",
+        "previous": false,
+        "following": true
+      },
+      {
+        "event": "page-navigation",
+        "target": "web",
+        "previous": true,
+        "following": true
+      },
+      {
+        "event": "image",
+        "target": "web",
+        "file": "web-pasted.png",
+        "pixels_sha256": "1db1dc500c78590a10673cb4466659f720bc3bee5aeaf1b1d0f405b94203b05f"
+      },
+      {
+        "event": "page-navigation",
+        "target": "web",
+        "previous": true,
+        "following": false
+      },
+      {
+        "event": "visible-title",
+        "target": "web",
+        "mounted": "title-1",
+        "excluded": "title-0"
+      },
+      {
+        "event": "image",
+        "target": "web",
+        "file": "web-guide.png",
+        "pixels_sha256": "c5835aac9bdc705d35f12bd369e782bed4ccffef7ad5ebe4aa70f4f0818472fa"
+      },
+      {
+        "event": "image",
+        "target": "web",
+        "file": "web-dialog.png",
+        "pixels_sha256": "39482838dbcf7f95be9f911db98401a418923eb5da836061d383de881a23dca8"
+      },
+      {
+        "event": "link",
+        "target": "web",
+        "first_y": 350.5,
+        "last_y": 394.75,
+        "reverse": true,
+        "focus_restored": true
+      },
+      {
+        "event": "visible-title",
+        "target": "web",
+        "mounted": "title-0",
+        "excluded": "title-1"
+      },
+      {
+        "event": "excerpts-passed",
+        "target": "web",
+        "page_boundaries": true,
+        "remounted": true,
+        "cleared": true
+      }
+    ],
+    "raw_report_sha256": "3f998f16f4fed785c22c5cfa0257a3663862b6a018a89c4a09193f2dc4f827ed",
+    "changed": {
+      "pkg/cavetto_rune_web_host_bg.wasm": "5f3907855a09344397393ab9bd401c8b103004ca5df018170984a6d1178d0453",
+      "pkg/cavetto_rune_web_host.js": "9d3c35c130b8bee2ace17e5fc6a2a59a868c2eae4cebd088adf8f35dd008ab1a"
+    }
+  },
+  "shared": {
+    "bin/cavetto-web-bridge": "b9116301cb2ac61a9d3c41558454b775a435c8b0b818429cb9c37ad21bd3c14d",
+    "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "platforms/web/cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+    "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+    "cavetto-sdk-0.1.0.tgz": "7deac5f2b46aa7c1aef6968294d2e584b3234cb938a918702ef3111bfa6a1452"
+  }
+}

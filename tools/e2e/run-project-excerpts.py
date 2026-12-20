@@ -75,17 +75,33 @@ def exercise(project, click, key, capture):
         if box and container["y"] - 1 <= box["y"] < container["y"] + container["height"] - 1:
             return box["y"]
 
+    def check_navigation(previous, following):
+        if not web:
+            return
+        # Query the browser's semantic document. The logical Scene role by
+        # itself cannot establish that the landmark reached assistive tools.
+        document = project.page.locator('[role="document"]')
+        region = document.get_by_role("navigation", name="选择片段", exact=True)
+        back = region.get_by_role("button", name="上一页", exact=True)
+        forward = region.get_by_role("button", name="下一页", exact=True)
+        until(lambda: region.count() == back.count() == forward.count() == 1
+              and back.is_enabled() == previous and forward.is_enabled() == following,
+              "browser pagination landmark and enabled states", timeout=10)
+        project.record("page-navigation", previous=previous, following=following)
+
     require(project.node("read-more")["role"] == "link", "full text must have link semantics")
     require(project.node("pages")["role"] == "navigation", "missing page navigation")
     project.expect_state("clear", "enabled", False)
     project.expect_state("books-prev", "enabled", False)
     project.expect_state("pages-prev", "enabled", False)
+    check_navigation(False, True)
     click("pages-prev")
     excerpt("1. 雨停在窗沿。")
     click("pages-next")
     text = "2. 水滴落进茶杯。"
     excerpt(text)
     project.expect_state("pages-prev", "enabled", True)
+    check_navigation(True, True)
     copy_excerpt(project, key, text)
     click("clip")
     project.expect_state("clip", "focused", True)
@@ -97,6 +113,7 @@ def exercise(project, click, key, capture):
     click("pages-next")
     excerpt("3. 屋檐下又响起脚步。")
     project.expect_state("pages-next", "enabled", False)
+    check_navigation(True, False)
     click("books-next")
     excerpt("1. 木门轻响。")
     title(1)

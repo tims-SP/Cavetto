@@ -145,6 +145,27 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.report["find"] = {"viewport": [320, 568], "empty": True, "escape": True,
                                  "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings"}
 
+    def settings_routes():
+        click("settings-open-services", "settings-view-services")
+        node("settings-control-status", "Developer control is available.")
+        node("settings-manager-status", "Package manager unavailable.")
+        assert not canvas.read("settings-services-apps")
+        canvas.snapshot("settings-services")
+        click("settings-back", "settings-open-runtime")
+        assert not canvas.read("settings-manager-status")
+        click("settings-open-runtime", "settings-view-runtime")
+        click("settings-runtime-control", "control-runtime", boots[-1]["engine"])
+        assert not canvas.read("settings-view-runtime")
+        click("nav-settings", "settings-open-privacy")
+        click("settings-open-privacy", "settings-view-privacy")
+        click("settings-privacy-apps", "apps-manager-unavailable")
+        assert not canvas.read("apps-manage")
+        click("nav-settings", "settings-open-about")
+        click("settings-open-about", "settings-platform", "Web · " + boots[-1]["engine"])
+        click("settings-recovery-activity", "workspace-activity")
+        assert not canvas.read("settings-platform")
+        click("nav-settings", "appearance-summary", "Dark theme")
+
     with host():
         check_boot()
         started = time.monotonic()
@@ -163,6 +184,7 @@ def drive(options, browser, *, host, cli, boots, **_):
                 previous = node("control-revision")[0]["name"]
                 assert click("control-refresh", "control-revision")["name"] != previous
             canvas.snapshot("workspace-" + name)
+        settings_routes()
         node("appearance-summary", "Dark theme")
         click("theme-light", "appearance-summary", "Light theme")
         assert library("appearance") == {"theme": "light"}
