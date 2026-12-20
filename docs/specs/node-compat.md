@@ -48,7 +48,7 @@
 
 ### 原生实例退出
 
-`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
+`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
 
 ## 2. 阶段策略与密码学选型（R8–R13）
 
@@ -148,6 +148,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 单独运行 `test-net-boundsocket.js`。当前云主机允许普通用户绑定端口 1，原版 Node 不能触发该文件预期的 EACCES。在使用默认低端口权限的独立 Linux 网络命名空间中，原版 Node 和应用都以普通用户身份通过原文件。见[复跑命令](../../tools/node-compat/README.md)。
 - 新增的 [510 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 Worker 线程 CPU 统计、TLS 发送分片、48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
 - [子进程信号对照](../../tools/node-compat/process-kill-interop.mts) 使用隔离的入口子进程核对 `process.kill` 的默认信号、数字信号、存活查询、错误以及退出与关闭顺序。原生端只按当前应用发起的活动启动编号转发 SIGTERM、SIGKILL、SIGINT 和 SIGHUP。信号 0 查询该编号是否仍登记，完成事件先清理登记再通知应用。未开放宿主 PID 或进程组。
+- [reallyExit 对照](../../tools/node-compat/really-exit-interop.mts) 在 Node 24 与原生应用上比较静态启动脚本的 `process.reallyExit` 退出码与 `process.exit` 基线，覆盖整数、数字字符串、小数、负数和零；核对 `exit`、`beforeExit`、Promise 任务及调用后的代码未执行，并确认零退出场景的 PASS 结果在终止前已写入。
 - [进程对照](../../tools/node-compat/process-interop.mts) 核对 `process.allowedNodeEnvironmentFlags` 的 287 个不同名称、包含重复别名的 291 次枚举和 1732 个输入。该集合描述 Node 24 的参数，实际宿主仍只识别已接入的选项。`config` 以冻结对象提供宿主信息，`mainModule` 描述预打包入口，`moduleLoadList` 记录预加载的公开模块。原版与应用的 `test-process-config.js` 均因缺少 config.gypi 跳过，单独检查了只读属性和目标架构。
 - `process.finalization` 使用按实例隔离的弱引用，支持单次注销、按对象注销和退出回调。独立脚本在宿主确认空闲后触发 beforeExit，监听器可以继续安排工作。常驻应用空闲时保持运行。新增 5 个官方用例，另在两端运行 4 个未修改的退出脚本及 Worker 隔离检查。依赖强制垃圾回收的脚本尚未验证。
 - [提供方对照](../../tools/node-compat/crypto-provider-interop.mts) 核验非 FIPS 模式、参数类型、属性描述符和 DEP0093。Rust 构建不提供 FIPS 模式或 OpenSSL 自定义引擎。启用请求返回 ERR_CRYPTO_FIPS_UNAVAILABLE，Worker 设置模式返回 ERR_WORKER_UNSUPPORTED_OPERATION，加载外部引擎返回 ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED。与启用了相应提供方的 Node 构建存在能力差异。

@@ -139,6 +139,9 @@ Object.defineProperty(proc, "exitCode", {
     exitCode = value | 0;
   },
 });
+proc.reallyExit = function reallyExit(code) {
+  terminateInstance(code | 0);
+};
 proc.exit = function exit(code) {
   if (arguments.length) proc.exitCode = code;
   if (!exiting) {
