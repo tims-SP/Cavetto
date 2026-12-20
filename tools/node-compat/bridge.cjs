@@ -86,6 +86,7 @@ function pump(){
  else if(kind==='data'){const data=read(id,value);if(data!==null)s.hostData(data)}
  else if(kind==='ws_close')s.hostCloseFrame(...value);
  else if(kind==='connect')s.hostConnected(value,local);
+ else if(kind==='tls_session'&&!s.destroyed)s._setHostSession(value);
  else if(kind==='write')s.hostWritten(value);
  else if(kind==='end'){
   s.push(null);

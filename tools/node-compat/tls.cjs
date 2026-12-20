@@ -7,7 +7,9 @@ const fragment=require("./tls-fragment.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 // Only a live ClientHello callback can select the identity used by rustls.
 const activeHellos=new WeakMap();
+const offeredSessions=new WeakMap();
 class TLSSocket extends Socket{
+ #session=null;
  #hasCA;#rejectUnauthorized;#servername;
  constructor(socket,settings){
   const wrap=socket instanceof Socket && settings?.isServer===true;
@@ -135,6 +137,10 @@ class TLSSocket extends Socket{
     return;
    }
   }
+  if(typeof info?.session==='string'){
+   const copy=Buffer.from(info.session,'base64');
+   if(copy.length===32)this.#session=copy;
+  }
   super.hostConnected(info,local);
  }
  getPeerCertificate(detailed=false){
@@ -157,6 +163,35 @@ class TLSSocket extends Socket{
   return peer.ephemeralKey(this._tlsInfo?.group);
  }
  getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
+ getSession(){
+  if(this.destroyed)return null;
+  return this.#session===null?undefined:Buffer.from(this.#session);
+ }
+ setSession(session){
+  if(session===undefined)return;
+  if(this.destroyed){
+   if(typeof session==='string'||Buffer.isBuffer(session))return;
+   throw TypeError("Cannot read properties of null (reading 'setSession')");
+  }
+  if(typeof session!=='string'&&!ArrayBuffer.isView(session))
+   throw Object.assign(TypeError('Session must be a buffer'),{code:'ERR_INVALID_ARG_TYPE'});
+  // A token is only an offer. The Rust store validates the destination and
+  // trust policy before passing the corresponding session to rustls.
+  offeredSessions.delete(this);
+  if(typeof session==='string'?session.length!==32:session.byteLength!==32)return;
+  const copy=typeof session==='string'?Buffer.from(session,'latin1'):
+   Buffer.from(new Uint8Array(session.buffer,session.byteOffset,session.byteLength));
+  offeredSessions.set(this,copy.toString('base64'));
+ }
+ _setHostSession(value){
+  if(typeof value!=='string')return;
+  const copy=Buffer.from(value,'base64');
+  if(copy.length!==32)return;
+  this.#session=copy;
+  // A resumed handshake can refresh rustls state without a new Node session event.
+  if(!this.isSessionReused())this.emit('session',Buffer.from(copy));
+ }
+
  isSessionReused(){return this._tlsInfo?.resumed===true}
  exportKeyingMaterial(length,label,context){
   const exportKeying=require('./tls-export.ts');
@@ -194,7 +229,11 @@ class TLSSocket extends Socket{
 // Shared dial path for tls.connect() and TLSSocket#connect(). The optional
 // override carries a servername set with setServername() before connecting.
 function dial(s,o,override){
+ s._tlsVersion=tlsVersion(o);
  if(o.enableTrace===true)s._trace=true;
+ if(o.session!==undefined)s.setSession(o.session);
+ const sessionToken=offeredSessions.get(s)??null;
+ offeredSessions.delete(s);
  let protocols=null;
  if(o.path===undefined && !o.socket){
   protocols=o.ALPNProtocols===undefined ? s._alpnWire??null : require('./alpn.ts').alpnWire(o.ALPNProtocols);
@@ -212,9 +251,9 @@ function dial(s,o,override){
     throw Object.assign(TypeError('Invalid CA certificate'),{code:'ERR_INVALID_ARG_TYPE'});
    }).join('\n');
    if(!ca.trim()||ca.length>256*1024)throw Object.assign(Error('Invalid CA bundle'),{code:'ERR_INVALID_ARG_VALUE'});
-   return s._connect(o,name,ca,protocols);
+   return s._connect(o,name,ca,protocols,sessionToken);
   }
-  if(!o.socket)return s._connect(o,name,undefined,protocols);
+  if(!o.socket)return s._connect(o,name,undefined,protocols,sessionToken);
   const old=o.socket;
   s._scope=context.snapshot();
   s.connecting=true;
@@ -235,6 +274,12 @@ function connect(...args){
  const s=new TLSSocket(o);
  if(cb)s.once('secureConnect',cb);
  return dial(s,o);
+}
+function tlsVersion(options){
+ const method=options?.secureProtocol;
+ if(options?.maxVersion==='TLSv1.2'||/^TLSv1_2(_client|_server)?_method$/.test(method))return 'TLSv1.2';
+ if(options?.minVersion==='TLSv1.3'||/^TLSv1_3(_client|_server)?_method$/.test(method))return 'TLSv1.3';
+ return null;
 }
 function copyTicketKeys(keys){
  if(!ArrayBuffer.isView(keys))throw Object.assign(TypeError('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(keys)),{code:'ERR_INVALID_ARG_TYPE'});
@@ -261,6 +306,7 @@ class Server extends TcpServer{
    if(ALPNProtocols!==undefined)throw Object.assign(TypeError('Conflicting ALPN options'),{code:'ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS'});
   }
   this._tls=true;
+  this._tlsVersion=tlsVersion(options);
   this._alpnProtocols=protocols;
   this._alpnCallback=ALPNCallback;
   this._trace=options?.enableTrace===true;

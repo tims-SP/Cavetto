@@ -83,7 +83,7 @@ class Socket extends Duplex{
   if(cb)this.once('connect',cb);
   return this._connect(o,null);
  }
- _connect(o,name,ca,alpnProtocols=null){
+ _connect(o,name,ca,alpnProtocols=null,session=null){
   const reservation=bound.reserved(this);
   if(reservation){
    if(o.localPort!==undefined||o.localAddress!==undefined)
@@ -137,7 +137,9 @@ class Socket extends Duplex{
    this._destination={address:ip,port,family:type};
    if(reservation && reservation.address.family!==type)
     throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
-   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,name!==null && !!this._trace);
+   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,
+     name!==null && !!this._trace,session,name!==null && !!this.encrypted,
+     this._tlsVersion);
    if(reservation)bound.consumed(this);
    b.sockets.set(this._id,this);
    if(this._unref)this._option("ref",false);
@@ -363,7 +365,7 @@ class Server extends EventEmitter{
   try{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
     :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback,!!this._trace,
-      this._tls&&typeof this.getTicketKeys==='function'?this.getTicketKeys().toString('base64'):undefined);
+      this._tls&&typeof this.getTicketKeys==='function'?this.getTicketKeys().toString('base64'):undefined,this._tlsVersion);
    if(binding)bound.consumed(this);
   }catch(e){
    bound.release(this);
