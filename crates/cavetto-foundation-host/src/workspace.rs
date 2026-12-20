@@ -448,7 +448,8 @@ impl Workspace {
         let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles, self.feed.session_only());
         let mut state = super::reading::reader_state(&self.articles, progress);
         state["value"]["theme"] = json!(self.dashboard.theme());
-        state["value"]["collectBlocked"] = json!(blocked);
+        state["value"]["collectBlocked"] = json!(blocked || self.projections.board_denied);
+        state["value"]["boardStorageDenied"] = json!(self.projections.board_denied);
         state["value"]["feed"] = self.feed_state();
         runtime.message(reader.target, &state).map(|_| ())
     }
@@ -519,15 +520,19 @@ impl Workspace {
         })
     }
 
-    pub(super) fn home_state(&self) -> Value {
-        let mut value = self.home.payload();
+    pub(super) fn primary_home(&self) -> bool {
         let current_shell = self
             .core
             .presentation_state()
             .scene(self.apps[&SHELL].mount);
-        let primary = self.active == HOME
+        self.active == HOME
             && self.dashboard.section == Section::Home
-            && current_shell.is_ok_and(|scene| scene.find_by_public_id("nav-apps").is_some());
+            && current_shell.is_ok_and(|scene| scene.find_by_public_id("nav-apps").is_some())
+    }
+
+    pub(super) fn home_state(&self) -> Value {
+        let mut value = self.home.payload();
+        let primary = self.primary_home();
         value["primary"] = json!(primary);
         if primary {
             let recent = self.dashboard.recent.iter().filter_map(|&(index, target)| {

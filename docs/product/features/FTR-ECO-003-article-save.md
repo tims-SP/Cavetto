@@ -24,6 +24,10 @@ The [platform capabilities](../../specs/capability-and-platform.md) report inter
 
 Where the Host exposes connection controls, revoking article sharing disables **Add to board**. Revoking file access disables **Save as…**. Review the connection in **Apps** to restore access, then return to the article. The Host checks permission again when it handles the action.
 
+The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.
+
+The save worker rechecks Board’s storage permission while waiting for the library lock, during staging and before publication. Revocation while waiting cancels the task without replacing the last completed receipt. A later revocation cannot turn a published file into a cancelled save. Files still verifies the actual result.
+
 Files accepts one active save per Workspace. A second Save as while it runs reopens the existing task. Switching Shell layout, navigating away or removing a Board reference leaves confirmed work intact. Files receives a complete snapshot with a generation-local task ID, revision, phase, prepared bytes and total bytes. The terminal snapshot accompanies the existing typed receipt. The Shell sees a short status. Neither Reader nor Board receives the task handle. Task IDs alone grant no access.
 
 The Host coalesces intermediate progress into one current snapshot. Opening Files again reads that snapshot. The native thread stages bounded chunks in a temporary file, while the Web provider prepares a validated byte array. These counters describe preparation. Completion requires a successful independent read. Waiting for a contended library writer lock is bounded to 90 seconds. On browsers without Web Locks only the transactional IndexedDB path is supported and the competing-lock test is unavailable.

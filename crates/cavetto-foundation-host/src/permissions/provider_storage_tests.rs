@@ -1,0 +1,236 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
+//! Revoke through the real gateway. No permission or disk edits for recovery.
+use super::*;
+
+fn revoke(app: &Workspace, role: usize) -> Result<(), String> {
+    let owner = &app.apps[&role].subject;
+    app.core
+        .gateway(owner)?
+        .revoke(owner.generation(), "storage.app")
+}
+
+fn collect(app: &mut Workspace, runtime: &mut Runtime) -> Result<String, String> {
+    let article = app.articles[0].id.clone();
+    send(app, runtime, SHELL, json!({"action":"reader"}))?;
+    send(
+        app,
+        runtime,
+        READER,
+        json!({"action":"collect","id":article}),
+    )?;
+    assert_eq!(app.active, BOARD);
+    Ok(article)
+}
+
+#[test]
+fn retiring_a_board_projection_invalidates_the_picker_without_a_task() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+    let article = collect(&mut app, &mut runtime)?;
+    let board = app.apps[&BOARD].subject.clone();
+    let path = app.core.data_dir(&board)?.join("board.json");
+    let index = fs::read(&path).unwrap();
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    assert!(app.picker.is_some());
+    let gateway = app.core.gateway(&board)?;
+    // The permission is available again before the event is delivered. This
+    // must not redeem the picker that was issued under the previous grant.
+    gateway.set_os_denied(board.generation(), "storage.app", true)?;
+    gateway.set_os_denied(board.generation(), "storage.app", false)?;
+    gateway.grant(
+        board.generation(),
+        "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap(),
+    )?;
+    assert!(app.needs_poll());
+    assert!(send(&mut app, &mut runtime, FILES, json!({"action":"documents"})).is_err());
+    assert!(app.picker.is_none() && !app.saving());
+    assert!(app.core.tasks().history(&board)?.is_empty());
+    assert!(storage::files(&home).unwrap().is_empty());
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(
+        app.provider_payload(BOARD)?.unwrap()["items"][0]["id"],
+        article
+    );
+    revoke(&app, BOARD)?;
+    assert!(app.needs_poll());
+    assert!(app.poll(&mut runtime)?);
+    assert!(!app.needs_poll());
+    let payload = app.provider_payload(BOARD)?.unwrap();
+    assert_eq!(payload["storageDenied"], true);
+    assert_eq!(payload["items"], json!([]));
+    for action in ["remove", "save_as"] {
+        assert!(send(
+            &mut app,
+            &mut runtime,
+            BOARD,
+            json!({"action":action,"id":article})
+        )
+        .is_err());
+    }
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    assert!(app.projections.board_denied);
+    assert!(send(
+        &mut app,
+        &mut runtime,
+        READER,
+        json!({"action":"collect","id":article})
+    )
+    .is_err());
+    assert_eq!(fs::read(&path).unwrap(), index);
+    assert!(app.core.tasks().history(&board)?.is_empty());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn a_blocked_writer_loses_storage_without_polling_or_overwriting_prior_success(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let spaces = Workspace::native_spaces(root.clone(), dir.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    let article = collect(&mut app, &mut runtime)?;
+    let board = app.apps[&BOARD].subject.clone();
+    let files = app.apps[&FILES].subject.clone();
+    let state = app.core.data_dir(&files)?.join("last-save.json");
+    let save =
+        |app: &mut Workspace, runtime: &mut Runtime, folder: &str| -> Result<TaskId, String> {
+            send(
+                app,
+                runtime,
+                BOARD,
+                json!({"action":"save_as","id":article}),
+            )?;
+            send(app, runtime, FILES, json!({"action":folder}))?;
+            Ok(app.active_task.as_ref().unwrap().0.clone())
+        };
+    let first = save(&mut app, &mut runtime, "archive")?;
+    let wait = Duration::from_secs(10);
+    let completed = app.core.tasks().watch(&files, &first)?.wait(wait)?;
+    assert!(matches!(completed.status, Status::Succeeded(_)));
+    assert!(app.poll(&mut runtime)?);
+    let Some(Receipt::Saved { file, .. }) = &app.receipt else {
+        return Err("first receipt missing".into());
+    };
+    let published = root.join(file);
+    let bytes = fs::read(&published).unwrap();
+    let receipt = fs::read(&state).unwrap();
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(root.join(".save.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    let next = save(&mut app, &mut runtime, "documents")?;
+    let mut watch = app.core.tasks().watch(&files, &next)?;
+    assert!(!watch.latest()?.is_terminal());
+    revoke(&app, BOARD)?;
+    // Neither polling Workspace nor an explicit cancel is needed, even when
+    // the writer has not been able to acquire the destination's lock yet.
+    assert_eq!(watch.wait(wait)?.status, Status::Cancelled);
+    assert_eq!(app.core.tasks().snapshot(&board, &first)?, completed);
+    assert_eq!(app.core.tasks().history(&board)?.len(), 2);
+    assert!(app.poll(&mut runtime)?);
+    assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
+    assert_eq!(fs::read(&state).unwrap(), receipt);
+    assert_eq!(fs::read(&published).unwrap(), bytes);
+    assert_eq!(storage::files(&root).unwrap().len(), 1);
+    drop(lock);
+    app.close(&mut runtime);
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
+    assert_eq!(fs::read(&state).unwrap(), receipt);
+    assert_eq!(fs::read(&published).unwrap(), bytes);
+    assert_eq!(app.provider_payload(BOARD)?.unwrap()["items"], json!([]));
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+        .save(home.join("confidential.png"))
+        .map_err(|e| e.to_string())?;
+    fs::write(home.join("confidential.txt"), "Confidential passage.").unwrap();
+
+    send(
+        &mut app,
+        &mut runtime,
+        HOME,
+        json!({"action":"home_add","provider":"news"}),
+    )?;
+    let path = app
+        .core
+        .data_dir(&app.apps[&HOME].subject)?
+        .join("home.json");
+    let layout = fs::read(&path).unwrap();
+    revoke(&app, HOME)?;
+    assert!(app.poll(&mut runtime)?);
+    let payload = app.provider_payload(HOME)?.unwrap();
+    assert_eq!(payload["primary"], true);
+    assert_eq!(payload["placements"], json!([]));
+    assert_eq!(payload["storageDenied"], true);
+    assert!(send(&mut app, &mut runtime, HOME, json!({"action":"home_reset"})).is_err());
+    assert_eq!(fs::read(&path).unwrap(), layout);
+    let click = gesture(
+        &app,
+        "nav-reader",
+        json!({"action":"open_workspace_app","app":"reader"}),
+    );
+    app.dispatch(&mut runtime, &[click])?;
+    assert_eq!(app.active, READER);
+
+    for (owner, name, file, key) in [
+        (IMAGES, "images", "confidential.png", "items"),
+        (BOOKS, "books", "confidential.txt", "shelf"),
+    ] {
+        send(&mut app, &mut runtime, SHELL, json!({"action":name}))?;
+        send(
+            &mut app,
+            &mut runtime,
+            owner,
+            json!({"action":format!("{name}_import"),"path":file}),
+        )?;
+        let payload = app.provider_payload(owner)?.unwrap();
+        let id = payload[key][0]["id"].as_str().unwrap();
+        let path = app
+            .core
+            .data_dir(&app.apps[&owner].subject)?
+            .join(format!("{name}.json"));
+        let data = fs::read(&path).unwrap();
+        revoke(&app, owner)?;
+        assert!(app.needs_poll());
+        assert!(app.poll(&mut runtime)?);
+        assert!(!app.needs_poll());
+        let hidden = app.provider_payload(owner)?.unwrap();
+        assert_eq!(hidden[key], json!([]));
+        assert_eq!(hidden["available"], json!([]));
+        assert!(!hidden.to_string().to_lowercase().contains("confidential"));
+        assert!(!hidden.to_string().contains(id));
+        assert!(send(
+            &mut app,
+            &mut runtime,
+            owner,
+            json!({"action":format!("{name}_remove"),"id":id})
+        )
+        .is_err());
+        assert_eq!(fs::read(path).unwrap(), data);
+        assert!(home.join(file).is_file());
+    }
+    app.close(&mut runtime);
+    Ok(())
+}

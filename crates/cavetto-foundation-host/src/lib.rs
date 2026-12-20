@@ -15,6 +15,7 @@ mod feed;
 mod generation;
 mod library;
 mod provider_access;
+mod provider_storage;
 mod providers;
 mod reading;
 mod save;
@@ -438,6 +439,7 @@ struct Picker {
     article: usize,
     lease: Lease,
     request: SaveRequest,
+    storage: AppStorageLease,
 }
 
 // The trusted host fixes the application role and declarations. Neither a
@@ -566,6 +568,7 @@ pub struct Workspace {
     home: HomeState,
     media: MediaState,
     video_access: Option<AppStorageLease>,
+    projections: provider_storage::Projections,
     scene: Scene,
 }
 
@@ -673,6 +676,7 @@ impl Workspace {
                 home: state.home,
                 media: std::mem::take(&mut staged.media),
                 video_access: None,
+                projections: provider_storage::Projections::default(),
                 scene: Scene::default(),
             };
             app.refresh_reader_appearance(runtime)?;
@@ -720,6 +724,7 @@ impl Workspace {
             return Err(error);
         }
         self.library = library::Library::default();
+        self.projections = provider_storage::Projections::default();
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
         }
@@ -802,14 +807,6 @@ impl Workspace {
         self.video_access = None;
     }
 
-    fn video_storage<T: Send + 'static>(&self, resource: T) -> Result<AppStorageLease, String> {
-        let owner = self.apps.get(&VIDEO).ok_or("video unavailable")?;
-        if owner.subject.app() != APPS[VIDEO] {
-            return Err("wrong video provider".into());
-        }
-        self.core.hold_app_storage(&owner.subject, resource)
-    }
-
     // Admit storage access before opening the decoder. The gateway owns only
     // weak worker and display guards, even for a pause between host polls.
     fn start_video(
@@ -818,7 +815,7 @@ impl Workspace {
     ) -> Result<(), String> {
         self.release_video_access();
         let revoker = std::sync::Arc::new(std::sync::OnceLock::new());
-        self.video_access = Some(self.video_storage(revoker.clone())?);
+        self.video_access = Some(self.provider_storage(VIDEO, revoker.clone())?);
         let result = open(&mut self.media.videos).and_then(|stream| {
             // This cell is written exactly once. Hand the final reference to
             // the gateway, including when it revoked while the decoder opened.
@@ -844,6 +841,7 @@ impl Workspace {
     pub fn needs_poll(&self) -> bool {
         self.saving() || self.media.videos.has_player() || self.library.request.is_some()
             || self.feed.selecting()
+            || self.storage_expired()
             || self.detached_optional().is_some()
     }
 
@@ -952,6 +950,9 @@ impl Workspace {
     }
 
     fn provider_payload(&mut self, index: usize) -> Result<Option<Value>, String> {
+        if let Some(redacted) = self.denied_projection(index) {
+            return Ok(Some(redacted));
+        }
         match index {
             BOARD => {
                 // The Board owns its opaque references. A title is Reader
@@ -1013,22 +1014,7 @@ impl Workspace {
                 &self.root,
                 &self.core.data_dir(&self.apps[&BOOKS].subject)?,
             ))),
-            VIDEO => {
-                // Never scan Home or expose the old playlist to a revoked
-                // generation, including when no decoder is running.
-                let read = self.video_storage(());
-                if read.is_err() || (self.media.videos.has_player() && !self.video_access_live()) {
-                    self.media.videos.stop();
-                    self.release_video_access();
-                    return Ok(Some(json!({
-                        "playlist": [], "available": [], "current": null,
-                        "position": 0, "playing": false, "surface": false,
-                        "playback": "unsupported", "subtitle_files": [],
-                        "status": "Video storage access is unavailable."
-                    })));
-                }
-                Ok(Some(self.media.videos.payload(&self.root)))
-            }
+            VIDEO => Ok(Some(self.media.videos.payload(&self.root))),
             _ => Ok(None),
         }
     }
@@ -1159,6 +1145,17 @@ impl Workspace {
         {
             self.library.cancel();
         }
+        let aux = self.companion();
+        let mut sync_apps = Vec::new();
+        if self.dashboard.section == workspace::Section::Home {
+            sync_apps.push(self.active);
+        }
+        if let Some(aux_idx) = aux {
+            if aux_idx != self.active {
+                sync_apps.push(aux_idx);
+            }
+        }
+        self.reconcile_storage(runtime, &sync_apps)?;
         let current_skin = self.skin();
         let mut unavailable = Vec::new();
         let mut disabled = Vec::new();
@@ -1189,17 +1186,6 @@ impl Workspace {
             "skin": current_skin.as_str(),
             "status": self.status,
         });
-
-        let aux = self.companion();
-        let mut sync_apps = Vec::new();
-        if self.dashboard.section == workspace::Section::Home {
-            sync_apps.push(self.active);
-        }
-        if let Some(aux_idx) = aux {
-            if aux_idx != self.active {
-                sync_apps.push(aux_idx);
-            }
-        }
 
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
@@ -1273,6 +1259,12 @@ impl Workspace {
         let Some(first) = events.first() else {
             return Ok(());
         };
+        if self.storage_expired() {
+            // A new grant must not implicitly approve an input issued against
+            // the old projection or an outstanding offer from an older grant.
+            self.publish(runtime)?;
+            return Err(provider_storage::DENIED.into());
+        }
         let bindings = self.active_bindings();
         let expected_rev = self.scene.revision();
         let (_, mount_id, _) = self.core.presentation().route_slot(
@@ -1323,7 +1315,10 @@ impl Workspace {
                 self.release_video_access();
             }
             if let Err(error) = applied {
-                if let Some(message) = feedback {
+                if error == provider_storage::DENIED {
+                    self.status = error.clone();
+                    self.publish(runtime)?;
+                } else if let Some(message) = feedback {
                     match owner {
                         HOME => self.home.status = message.into(),
                         IMAGES => self.media.images.status = message.into(),
@@ -1459,22 +1454,7 @@ impl Workspace {
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         self.access.dismiss();
-        let _operation = if owner == VIDEO {
-            if self.media.videos.has_player() {
-                if !self.video_access_live() {
-                    self.stop_playback()?;
-                    return Err("video access revoked".into());
-                }
-                None
-            } else if matches!(action, VideoPlay) {
-                // start_video binds its own cancellable lease before opening.
-                None
-            } else {
-                Some(self.video_storage(())?)
-            }
-        } else {
-            None
-        };
+        let operation = self.storage_for_action(owner, &action)?;
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
                 self.status = "Access unchanged.".into();
@@ -1590,6 +1570,7 @@ impl Workspace {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());
                 };
+                let storage = operation.ok_or(provider_storage::DENIED)?;
                 let board_provider = self.collect_provider()?;
                 let files_provider = self.save_provider()?;
                 let lease = self.core.exchange().collect(
@@ -1612,6 +1593,7 @@ impl Workspace {
                         self.library.cancel();
                         self.picker = Some(Picker {
                             article: index,
+                            storage,
                             lease,
                             request,
                         });
@@ -1647,8 +1629,13 @@ impl Workspace {
                 self.snapshot = Some(task_to_json(&snap));
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
-                let picker = self.picker.take().ok_or("no save request")?;
                 let files_provider = self.save_provider()?;
+                let board_sub = self.collect_provider()?;
+                let picker = self.picker.take().ok_or("no save request")?;
+                if !picker.storage.permits(&board_sub) {
+                    self.core.exchange().release(&picker.lease);
+                    return Err(provider_storage::DENIED.into());
+                }
                 let result = self
                     .core
                     .exchange()
@@ -1667,11 +1654,11 @@ impl Workspace {
                 } else {
                     Folder::Archive
                 };
-                let board_sub = self.collect_provider()?;
                 let (task_id, rel_file) = match queue_save(
                     &mut self.core,
                     &board_sub,
                     &files_provider,
+                    picker.storage,
                     &self.root,
                     folder,
                     data,
@@ -1874,7 +1861,13 @@ impl Workspace {
         let changed = self.poll_video();
         let library = self.poll_library();
         let feed = self.poll_feed(runtime)?;
-        if self.poll_save()? || changed || library || feed || self.detached_optional().is_some() {
+        if self.poll_save()?
+            || changed
+            || library
+            || feed
+            || self.storage_expired()
+            || self.detached_optional().is_some()
+        {
             self.publish(runtime)?;
             return Ok(true);
         }

@@ -56,6 +56,14 @@ pub enum SaveError {
 /// A trusted provider's recovery journal, owned by the worker for the entire
 /// operation. Core alone decides whether publication and verification succeed.
 pub trait SaveJournal: Send + 'static {
+    /// Additional revocable producer authority, checked before admission, while
+    /// staging and at the last cancellation boundary. This never grants access
+    /// or replaces the caller's normal authorization of the destination.
+    /// Providers with no additional lease keep the existing save contract.
+    fn is_authorized(&self) -> bool {
+        true
+    }
+
     /// Acquire the writer lease and persist intent before any destination I/O.
     /// A cancelled waiter returns `Ok(false)` without replacing another record.
     ///
@@ -245,12 +253,16 @@ impl Job {
         content: &[u8],
         mut journal: Option<&mut dyn SaveJournal>,
     ) -> Result<Status, SaveError> {
-        if self.cancelled() {
+        if self.cancelled()
+            || journal
+                .as_ref()
+                .is_some_and(|writer| !writer.is_authorized())
+        {
             return Ok(Status::Cancelled);
         }
         if let Some(writer) = journal.as_mut() {
             if !writer.begin(&|| self.cancelled())? {
-                return if self.cancelled() {
+                return if self.cancelled() || !writer.is_authorized() {
                     Ok(Status::Cancelled)
                 } else {
                     Err(SaveError::Io)
@@ -258,7 +270,7 @@ impl Job {
             }
         }
         let status = self
-            .write(dir, name, content)
+            .write(dir, name, content, journal.as_deref())
             .unwrap_or_else(Status::Failed);
         if let Some(writer) = journal {
             writer
@@ -268,8 +280,16 @@ impl Job {
         Ok(status)
     }
 
-    fn write(&self, dir: &Path, name: &str, content: &[u8]) -> Result<Status, SaveError> {
-        if self.cancelled() {
+    fn write(
+        &self,
+        dir: &Path,
+        name: &str,
+        content: &[u8],
+        journal: Option<&dyn SaveJournal>,
+    ) -> Result<Status, SaveError> {
+        let cancelled =
+            || self.cancelled() || journal.is_some_and(|writer| !writer.is_authorized());
+        if cancelled() {
             return Ok(Status::Cancelled);
         }
         // A provider may have waited for another writer. Do not follow a
@@ -281,6 +301,9 @@ impl Job {
         let mut hash = Sha256::new();
         let mut bytes = 0;
         for chunk in content.chunks(CHUNK) {
+            if cancelled() {
+                return Ok(Status::Cancelled);
+            }
             file.write_all(chunk).map_err(|_| SaveError::Io)?;
             hash.update(chunk);
             bytes += chunk.len() as u64;
@@ -289,7 +312,7 @@ impl Job {
             }
         }
         file.as_file().sync_all().map_err(|_| SaveError::Io)?;
-        if self.cancelled() {
+        if cancelled() {
             return Ok(Status::Cancelled);
         }
         // The atomic create is the last cancellation boundary. Existing files
@@ -520,7 +543,7 @@ impl Tasks {
     /// recovery journal. The writer runs on the bounded save worker.
     ///
     /// # Errors
-    /// Rejects an invalid destination or failed task admission. Later provider
+    /// Rejects an expired producer, invalid destination, or failed admission. Later provider
     /// and filesystem errors are observable via the returned task ID.
     pub fn save_with_journal(
         &mut self,
@@ -531,6 +554,17 @@ impl Tasks {
         content: Vec<u8>,
         mut journal: Option<Box<dyn SaveJournal>>,
     ) -> Result<TaskId, String> {
+        let check_producer = || {
+            if journal
+                .as_ref()
+                .is_some_and(|writer| !writer.is_authorized())
+            {
+                Err("save authority expired".to_string())
+            } else {
+                Ok(())
+            }
+        };
+        check_producer()?;
         if !valid_name(name) || !directory.is_dir() {
             return Err("invalid save destination".into());
         }
@@ -540,6 +574,9 @@ impl Tasks {
         if journal.is_some() && dir != directory {
             return Err("save destination changed after approval".into());
         }
+        // Resolving the destination may block. A grant revoked in the
+        // meantime must not create an entry in the user's task history.
+        check_producer()?;
         let (id, job) = self.admit(caller, provider, content.len())?;
         let content = content.into_boxed_slice();
         let root = self.root.clone();
@@ -705,6 +742,72 @@ mod tests {
     }
 
     #[test]
+    fn an_expired_producer_cannot_admit_or_publish_a_save() {
+        struct Producer {
+            job: Option<Arc<Job>>,
+            finished: Option<Status>,
+        }
+
+        impl SaveJournal for Producer {
+            fn is_authorized(&self) -> bool {
+                self.job.as_ref().is_some_and(|job| {
+                    // The last staged byte deterministically precedes publication.
+                    let record = job.record.lock().unwrap();
+                    record.snapshot.completed < record.snapshot.total
+                })
+            }
+
+            fn begin(&mut self, _: &dyn Fn() -> bool) -> Result<bool, SaveError> {
+                assert!(self.is_authorized());
+                Ok(true)
+            }
+
+            fn finish(&mut self, status: &Status) -> Result<(), SaveError> {
+                self.finished = Some(status.clone());
+                Ok(())
+            }
+        }
+
+        let root = tempdir().unwrap();
+        let dest = tempdir().unwrap();
+        let path = dest.path().canonicalize().unwrap();
+        let caller = Subject::test("board");
+        let provider = Subject::test("files");
+        let mut tasks = Tasks::open(root.path()).unwrap();
+        let denied = Producer {
+            job: None,
+            finished: None,
+        };
+        assert_eq!(
+            tasks
+                .save_with_journal(
+                    &caller,
+                    &provider,
+                    &path,
+                    "denied.txt",
+                    b"abc".to_vec(),
+                    Some(Box::new(denied))
+                )
+                .unwrap_err(),
+            "save authority expired"
+        );
+        assert!(tasks.jobs.is_empty());
+        let (_, job) = tasks.admit(&caller, &provider, 3).unwrap();
+        let mut expiry = Producer {
+            job: Some(job.clone()),
+            finished: None,
+        };
+        assert_eq!(
+            job.run(&path, "late.txt", b"abc", Some(&mut expiry))
+                .unwrap(),
+            Status::Cancelled
+        );
+        assert_eq!(expiry.finished, Some(Status::Cancelled));
+        assert_eq!(job.record.lock().unwrap().snapshot.completed, 3);
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+    }
+
+    #[test]
     fn journal_failure_before_writing_and_after_commit_have_distinct_results() {
         struct Fault {
             fail_before_write: bool,
@@ -847,7 +950,7 @@ mod tests {
         // Force both sides of the race without relying on scheduler timing.
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
         let mut early = tasks.watch(&caller, &id).unwrap();
-        let written = job.write(dest.path(), "a", b"1").unwrap();
+        let written = job.write(dest.path(), "a", b"1", None).unwrap();
         assert!(tasks.cancel(&caller, &id).unwrap());
         assert_eq!(
             early.latest().unwrap().status,
@@ -878,7 +981,7 @@ mod tests {
             tasks.snapshot(&provider, &id).unwrap().status,
             Status::CancellationRequested
         );
-        let status = job.write(dest.path(), "a", b"1").unwrap();
+        let status = job.write(dest.path(), "a", b"1", None).unwrap();
         job.complete(journal.path(), status);
         assert_eq!(
             tasks.snapshot(&caller, &id).unwrap().status,
@@ -895,7 +998,7 @@ mod tests {
         let provider = Subject::test("files");
         let mut tasks = Tasks::open(journal.path()).unwrap();
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
-        job.write(dest.path(), "a", b"1").unwrap();
+        job.write(dest.path(), "a", b"1", None).unwrap();
         drop(tasks);
         let recovered = Tasks::open(journal.path()).unwrap();
         let state = recovered.snapshot(&caller, &id).unwrap();
@@ -974,7 +1077,9 @@ mod tests {
                     watch.recv_timeout(WAIT).unwrap().status,
                     Status::CancellationRequested
                 );
-                let result = job.write(&dir, &format!("item-{index}"), b"1").unwrap();
+                let result = job
+                    .write(&dir, &format!("item-{index}"), b"1", None)
+                    .unwrap();
                 job.complete(&root, result);
             });
             tasks.workers.insert(id, worker);

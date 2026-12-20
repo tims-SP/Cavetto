@@ -34,7 +34,9 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
     let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
     let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces.clone())?;
     app.open_app(READER)?;
+    assert_eq!(app.feed_state()["revision"], 0);
     app.replace_feed(ONE)?;
+    assert_eq!(app.feed_state()["revision"], 1);
     let owner = app.apps[&READER].subject.clone();
     let board = app.apps[&BOARD].subject.clone();
     let private = app.core.data_dir(&owner)?;
@@ -46,6 +48,7 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
         .collect(&owner, &board, first, Duration::from_secs(30))?;
     app.change_board(vec![old_id.clone()])?;
     assert!(app.replace_feed(b"<feed/>").is_err());
+    assert_eq!(app.feed_state()["revision"], 1);
     assert_eq!(app.articles[0].id, old_id);
     assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
     app.replace_feed(ONE)?;
@@ -55,6 +58,7 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
     );
     fs::write(private.join(FILE), b"externally changed").unwrap();
     assert_eq!(app.replace_feed(TWO), Err(CHANGED.into()));
+    assert_eq!(app.feed_state()["revision"], 2);
     assert_eq!(app.articles[0].id, old_id);
     assert_eq!(
         app.core.exchange().read(&board, &lease)?,

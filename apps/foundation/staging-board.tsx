@@ -12,6 +12,7 @@ interface BoardState {
   items: BoardItem[];
   saveBlocked?: boolean;
   unavailable?: boolean;
+  storageDenied?: boolean;
 }
 
 start<BoardState>({ items: [] }, (state, request) => {
@@ -47,10 +48,16 @@ start<BoardState>({ items: [] }, (state, request) => {
       </row>
       <Show when={!state().unavailable} fallback={
         <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
-          <label id="board-unavailable" color={theme().bad}>Cannot read this collection. Check your saved data and file access, then retry.</label>
-          <row>
-            <Action id="board-retry" onClick={() => request("retry_board")}>Retry</Action>
-          </row>
+          <label id="board-unavailable" color={theme().bad}>
+            {state().storageDenied
+              ? "Board storage access is unavailable. Saved articles have not been removed."
+              : "Cannot read this collection. Check your saved data and file access, then retry."}
+          </label>
+          <Show when={!state().storageDenied}>
+            <row>
+              <Action id="board-retry" onClick={() => request("retry_board")}>Retry</Action>
+            </row>
+          </Show>
         </column>
       }>
         <Show when={item()} fallback={

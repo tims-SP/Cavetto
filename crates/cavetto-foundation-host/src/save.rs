@@ -5,6 +5,7 @@ use super::{
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
 };
 use cavetto_core::{
+    storage::AppStorageLease,
     tasks::{verify_saved_file, SaveError, SaveJournal, Status, TaskId},
     Core, Subject,
 };
@@ -37,6 +38,7 @@ struct LibraryWriter {
     state_dir: PathBuf,
     record: LastSave,
     lease: Option<File>,
+    authorized: Box<dyn Fn() -> bool + Send>,
 }
 
 impl LibraryWriter {
@@ -76,9 +78,17 @@ impl LibraryWriter {
 }
 
 impl SaveJournal for LibraryWriter {
+    fn is_authorized(&self) -> bool {
+        (self.authorized)()
+    }
+
     fn begin(&mut self, cancelled: &dyn Fn() -> bool) -> Result<bool, SaveError> {
-        self.lease = self.acquire(cancelled).map_err(|_| SaveError::Io)?;
-        if self.lease.is_none() || cancelled() {
+        // Waiting for the library lock must not outlive the producer's
+        // authority or overwrite a previous completion with a stale intent.
+        self.lease = self
+            .acquire(&|| cancelled() || !self.is_authorized())
+            .map_err(|_| SaveError::Io)?;
+        if self.lease.is_none() || cancelled() || !self.is_authorized() {
             return Ok(false);
         }
         self.persist().map_err(|_| SaveError::Io)?;
@@ -95,10 +105,14 @@ pub(super) fn queue_save(
     core: &mut Core,
     caller: &Subject,
     provider: &Subject,
+    storage: AppStorageLease,
     home: &Path,
     folder: Folder,
     data: Vec<u8>,
 ) -> Result<(TaskId, String), &'static str> {
+    if !storage.permits(caller) {
+        return Err("Board storage access expired");
+    }
     if data.is_empty() || data.len() > ARTICLE_LIMIT {
         return Err("Invalid article size");
     }
@@ -118,7 +132,9 @@ pub(super) fn queue_save(
     let state_dir = core
         .data_dir(provider)
         .map_err(|_| "Files storage unavailable")?;
+    let owner = caller.clone();
     let writer = LibraryWriter {
+        authorized: Box::new(move || storage.permits(&owner)),
         home,
         state_dir,
         record: LastSave {
@@ -292,6 +308,7 @@ mod tests {
                 result: None,
             },
             lease: None,
+            authorized: Box::new(|| true),
         }
     }
 

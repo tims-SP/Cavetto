@@ -1854,6 +1854,7 @@ fn a_new_shell_cannot_replace_live_workers_with_an_incomplete_home() -> Result<(
 }
 
 mod provider_access_tests;
+mod provider_storage_tests;
 
 #[test]
 fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(

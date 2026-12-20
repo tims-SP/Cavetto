@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Action, applications, Heading, interaction, start, theme } from "./app.tsx";
 import { AppMark, BrandMark } from "./workspace-marks.tsx";
 
@@ -15,6 +15,7 @@ interface HomeState {
   placements: Placement[];
   next_id: number;
   status?: string;
+  storageDenied?: boolean;
   notice?: string;
   primary?: boolean;
   recent?: readonly string[];
@@ -42,6 +43,13 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
   const [editing, setEditing] = createSignal(false);
   const [pendingReset, setPendingReset] = createSignal(false);
   const [selection, setSelection] = createSignal<number>();
+  createEffect(() => state().storageDenied, denied => {
+    if (denied) {
+      setPendingReset(false);
+      setSelection(undefined);
+      setEditing(false);
+    }
+  });
   const count = () => state().placements.length;
   const full = () => count() >= MAX_WIDGETS;
   const visible = createMemo(() => state().placements.filter(entry => !entry.hidden));
@@ -91,7 +99,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
           <BrandMark />
           <Heading>{primary() ? "Cavetto" : "Home"}</Heading>
         </row>
-        <Action id="home-edit" quiet compact onClick={toggle}>{editing() ? "Done" : "Edit canvas"}</Action>
+        <Show when={!state().storageDenied}>
+          <Action id="home-edit" quiet compact onClick={toggle}>{editing() ? "Done" : "Edit canvas"}</Action>
+        </Show>
       </row>
       <Show when={primary()}>
         <column id="home-launchers" gap={8} minWidth={0}>
@@ -119,7 +129,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
           </For>
         </column>
       </Show>
-      <Show when={recent().length && !editing()}>
+      <Show when={!state().storageDenied && recent().length && !editing()}>
         <row id="home-recent" gap={8} align="center" flexWrap={true}>
           <label color={theme().muted} fontSize={13}>Recently opened</label>
           <For each={recent()}>
@@ -132,7 +142,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
       <Show when={state().notice}>
         <label id="home-notice" color={theme().warn}>{state().notice}</label>
       </Show>
-      <Show when={editing()}>
+      <Show when={!state().storageDenied && editing()}>
         <column id="home-editor" gap={12} minWidth={0} radius={12} padding={12} background={theme().group}>
           <Heading level={3}>Edit canvas</Heading>
           <row gap={6} flexWrap={true}>
@@ -174,33 +184,35 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
           </row>
         </column>
       </Show>
-      <row align="center" justify="between" flexWrap={true} gap={8}>
-        <Heading level={2}>Canvas</Heading>
-        <label id="home-count" color={theme().muted} fontSize={13}>
-          {visible().length + " of " + count() + " visible" + (layout() ? " · " + layout() : "")}
-        </label>
-      </row>
-      <row flexWrap={true} minWidth={0} gap={10}>
-        <For each={visible()} fallback={
-          <label color={theme().muted}>Choose Edit canvas to show or add a widget.</label>
-        }>
-          {(item: Placement) => (
-            <column id={"home-widget-" + item.id} gap={8} minWidth={152} flexGrow={1} flexShrink={1}
-              width={item.size === "Wide" ? 480 : item.size === "Compact" ? 164 : 226}
-              padding={14} radius={12} borderColor={theme().line} borderWidth={1} background={theme().paper}>
-              <Heading level={3}>{target(item)?.label || "Unavailable widget"}</Heading>
-              <Show when={item.size !== "Compact" || !target(item)}>
-                <label color={theme().muted} fontSize={13}>{target(item)?.hint || "Remove this incompatible widget."}</label>
-              </Show>
-              <Show when={primary() && target(item)}>
-                <row>
-                  <Action id={"home-open-" + item.id} compact onClick={() => open(target(item)?.id)}>Open</Action>
-                </row>
-              </Show>
-            </column>
-          )}
-        </For>
-      </row>
+      <Show when={!state().storageDenied}>
+        <row align="center" justify="between" flexWrap={true} gap={8}>
+          <Heading level={2}>Canvas</Heading>
+          <label id="home-count" color={theme().muted} fontSize={13}>
+            {visible().length + " of " + count() + " visible" + (layout() ? " · " + layout() : "")}
+          </label>
+        </row>
+        <row flexWrap={true} minWidth={0} gap={10}>
+          <For each={visible()} fallback={
+            <label color={theme().muted}>Choose Edit canvas to show or add a widget.</label>
+          }>
+            {(item: Placement) => (
+              <column id={"home-widget-" + item.id} gap={8} minWidth={152} flexGrow={1} flexShrink={1}
+                width={item.size === "Wide" ? 480 : item.size === "Compact" ? 164 : 226}
+                padding={14} radius={12} borderColor={theme().line} borderWidth={1} background={theme().paper}>
+                <Heading level={3}>{target(item)?.label || "Unavailable widget"}</Heading>
+                <Show when={item.size !== "Compact" || !target(item)}>
+                  <label color={theme().muted} fontSize={13}>{target(item)?.hint || "Remove this incompatible widget."}</label>
+                </Show>
+                <Show when={primary() && target(item)}>
+                  <row>
+                    <Action id={"home-open-" + item.id} compact onClick={() => open(target(item)?.id)}>Open</Action>
+                  </row>
+                </Show>
+              </column>
+            )}
+          </For>
+        </row>
+      </Show>
       <Show when={state().status && state().status !== "Ready"}>
         <label id="home-status" role="status" color={theme().muted} fontSize={13}>{state().status}</label>
       </Show>

@@ -984,6 +984,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   const library = await openLibrary(boot.installation);
   let entries = new Map(boot.feed.map(item => [item.reader.id, item]));
   let feedTask = null, feedStatus = "", feedSource = boot.feedSource;
+  // A session-local marker. Reordering or cancelling a selection must not
+  // reset the current article, even when two feeds share article ids.
+  let feedRevision = 0;
   const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
     ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
     ["http:", "https:"].includes(location.protocol);
@@ -1294,7 +1297,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
         boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
-      value.feed = {source:feedSource, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
+      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
     }
     return state(1, value);
   }
@@ -1334,6 +1337,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
         await library.store(READER_SOURCE, {version:1, records:[...records.values()]}, READER_LIMIT);
         entries = records;
         feedSource = "local";
+        feedRevision++;
         if (!validProgress(progress)) progress = null;
         feedStatus = "Local feed saved.";
       } catch {

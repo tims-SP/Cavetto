@@ -2,7 +2,7 @@
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
 interface Article {
   id: string;
@@ -12,6 +12,7 @@ interface Article {
 
 interface LocalFeed {
   source: "welcome" | "local" | "override";
+  revision?: number;
   canOpen: boolean;
   pending: boolean;
   notice?: string;
@@ -23,6 +24,7 @@ interface FeedState {
   feed?: LocalFeed;
   articles: Article[];
   collectBlocked?: boolean;
+  boardStorageDenied?: boolean;
   trackProgress?: boolean;
   progress?: { id: string; page: number } | null;
 }
@@ -32,21 +34,47 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const [titles, setTitles] = createSignal(false);
   const [sources, setSources] = createSignal(false);
   const feed = () => state().feed;
-  // Keep the cursor through theme and permission updates, but never apply
-  // a previous collection's article index to a replacement feed.
-  const identity = createMemo(() => state().articles.map(entry => entry.id).join("."));
-  const [selected, setCursor] = createSignal<{ id: string; page: number; feed: string }>();
-  const cursor = () => selected()?.feed === identity() ? selected() : undefined;
-  const index = () => Math.max(0, state().articles.findIndex(entry => entry.id === cursor()?.id));
+  // Keep the visible article (including the first implicit selection) on
+  // reorder or refresh. Only a committed source change starts a new list.
+  type Cursor = { article: Article; page: number; explicit: boolean };
+  const [cursor, setCursor] = createSignal<Cursor | "missing">();
+  const source = () => (feed()?.source ?? "embedded") + "/" + (feed()?.revision ?? 0);
+  let previousSource = source();
+  const index = createMemo(() => {
+    const current = cursor();
+    if (!current) return 0;
+    if (current === "missing") return -1;
+    const prior = current.article;
+    const entries = state().articles;
+    const found = entries.findIndex(entry => entry.id === prior.id);
+    if (found < 0 || entries.some((entry, i) => i !== found && entry.id === prior.id)) return -1;
+    const entry = entries[found]!;
+    return entry.title === prior.title
+      && (entry.pages?.length ?? 0) === (prior.pages?.length ?? 0)
+      && (entry.pages ?? []).every((text, page) => text === prior.pages?.[page]) ? found : -1;
+  });
+  createEffect(() => ({
+    current: cursor(), first: state().articles[0], position: index(), key: source(),
+  }), ({ current, first, position, key }) => {
+    if (previousSource !== key || (!current && first)) {
+      previousSource = key;
+      setTitles(false);
+      setCursor(first ? { article: first, page: 0, explicit: false } : undefined);
+    } else if (current && current !== "missing" && position < 0) {
+      // Never move a pending Add to board to another article at the same index.
+      setCursor("missing");
+    }
+  });
   const page = () => {
-    const selected = cursor();
-    return selected?.id === article()?.id && selected && selected.page < pages().length ? selected.page : 0;
+    const current = cursor();
+    return current && current !== "missing" && current.page < pages().length ? current.page : 0;
   };
   const article = () => state().articles[index()];
   const pages = () => article()?.pages || [];
   const resume = () => {
     const { articles, progress } = state();
-    if (!progress || cursor()) return;
+    const current = cursor();
+    if (!progress || (current && current !== "missing" && current.explicit)) return;
     const target = articles.findIndex(item => item.id === progress.id);
     const length = articles[target]?.pages?.length || 1;
     if (target < 0 || !Number.isSafeInteger(progress.page) || progress.page < 0
@@ -55,8 +83,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
   };
   const select = (target: number, nextPage: number) => {
     const entry = state().articles[target];
-    if (!entry || nextPage < 0 || nextPage >= (entry.pages?.length || 1)) return;
-    setCursor({ id: entry.id, page: nextPage, feed: identity() });
+    if (!entry || state().articles.some((other, i) => i !== target && other.id === entry.id)) return;
+    if (nextPage < 0 || nextPage >= (entry.pages?.length || 1)) return;
+    setCursor({ article: entry, page: nextPage, explicit: true });
     if (state().trackProgress) request("read_progress", { id: entry.id, page: nextPage });
   };
   const move = (delta: number) => {
@@ -117,7 +146,14 @@ start<FeedState>({ articles: [] }, (state, request) => {
         </column>
       </Show>
       <Show when={article()} fallback={
-        <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
+        <Show when={state().articles.length > 0} fallback={
+          <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
+        }>
+          <column gap={8}>
+            <label id="article-missing" color={theme().warn}>This article is no longer in the feed.</label>
+            <Action id="article-open-first" onClick={() => select(0, 0)}>Open first article</Action>
+          </column>
+        </Show>
       }>
         <row id="reading-desk" minWidth={0} width="full" gap={12} flexWrap={true} align="start">
           <Show when={state().articles.length > 1}>
@@ -154,7 +190,11 @@ start<FeedState>({ articles: [] }, (state, request) => {
                 onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
             </row>
             <Show when={state().collectBlocked === true}>
-              <label id="collect-blocked" width="full" color={theme().warn}>Article sharing is off. Review access in Apps.</label>
+              <label id="collect-blocked" width="full" color={theme().warn}>
+                {state().boardStorageDenied
+                  ? "Board storage access is unavailable. You can still read articles."
+                  : "Article sharing is off. Review access in Apps."}
+              </label>
             </Show>
             <row flexWrap={true} align="center" gap={8}>
               <Show when={pages().length > 1}

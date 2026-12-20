@@ -16,6 +16,8 @@ Start on Home with Board alongside it. Open Reader, Board, Files, Images, Books 
 
 Use **Find** to search workspace pages and built-in apps. Press Tab to reach a matching entry and Enter to open it. Escape closes the search. Switching pages starts the new page at the top. Updates to the current page preserve its scroll container.
 
+Reader keeps the same article and page when its source reorders entries. When the selected article disappears, changes content or no longer has a unique identifier, collection stops until you select an article again. **Open first article** chooses the first unambiguous entry at the top of the list. Opening a replacement feed successfully starts a new selection. Cancelling or failing to save the replacement keeps the old selection.
+
 On desktop, **Apps → App connections** controls Reader to Board sharing and Board to Files saving. The initial built-in installation configures these two links when all three providers are new and no previous policy exists. An explicit revocation takes effect immediately. Reader titles disappear from Board when sharing is off, and saving requires both links. Previously exported files stay in Cavetto Home. Changes to a participating installation, release or grant epoch retire that link. Use **Review access** and confirm the named connection in the desktop window to restore it. An RPC client cannot approve the request. See the [host authority rules](../../../crates/cavetto-foundation-host/README.md).
 
 Switching workspace layouts preserves application state. A Shell-only browser view sends `shellOnly: true` with `active: 0` and `mounts: []`. Keep provider Scenes private and route input only to the Shell. An ordinary workspace update without mounts must fail.

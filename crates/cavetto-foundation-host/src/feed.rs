@@ -48,6 +48,7 @@ pub struct FeedRequest {
 
 pub(super) struct Feed {
     source: Source,
+    revision: u32,
     digest: Option<String>,
     request: Option<LibraryRequest>,
     review: Option<InstallReview>,
@@ -62,6 +63,7 @@ impl Feed {
             } else {
                 Source::Session
             },
+            revision: 0,
             digest: None,
             request: None,
             review: None,
@@ -127,6 +129,9 @@ impl Feed {
     // Check the exact bytes seen at load time. Preserve an unreadable XML
     // document in the same private directory before a user replaces it.
     fn commit(&mut self, dir: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+        // Session-local marker only. Never expose source paths, content
+        // fingerprints or the filename to a provider.
+        let revision = self.revision.checked_add(1).ok_or(STORAGE)?;
         let path = dir.join(FILE);
         let last = storage::read_index(&path, storage::LIMIT).map_err(|_| STORAGE)?;
         if last.as_deref().map(sha256_hex) != self.digest {
@@ -150,6 +155,7 @@ impl Feed {
         }
         storage::write_private(&path, bytes).map_err(|_| STORAGE)?;
         self.source = Source::Local;
+        self.revision = revision;
         self.digest = Some(sha256_hex(bytes));
         Ok(())
     }
@@ -200,7 +206,7 @@ impl Workspace {
         } else {
             "File selection is unavailable. Check desktop permissions and your system file chooser."
         };
-        json!({"source":source, "canOpen":can_open, "notice":notice,
+        json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
             "pending":self.feed.selecting(), "status":self.feed.status, "upgrade":upgrade})
     }
 

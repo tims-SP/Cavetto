@@ -108,6 +108,9 @@ async function verifyReading() {
   await reader.load({ articles: entries.toReversed(), trackProgress: true, collectBlocked: true });
   reader.rendered("Article sharing is off. Review access in Apps.");
   await reader.click("collect");
+  await reader.load({ articles: entries.toReversed(), trackProgress: true, collectBlocked: true, boardStorageDenied: true });
+  reader.rendered("Board storage access is unavailable. You can still read articles.");
+  await reader.click("collect");
   await reader.load({ articles: entries.toReversed(), trackProgress: true, collectBlocked: false });
   await reader.click("collect", { action: "collect", id: "5" });
   await reader.click("article-page-prev", { action: "read_progress", id: "5", page: 0 });
@@ -132,6 +135,12 @@ async function verifyReading() {
   await board.click("save-as");
   await board.click("board-pick-0");
   await board.click("board-remove");
+  await board.load({ items: [], unavailable: true, storageDenied: true });
+  board.rendered("Board storage access is unavailable. Saved articles have not been removed.");
+  await board.click("board-retry");
+  await board.click("save-as");
+  await board.load({ items: [], unavailable: true });
+  await board.click("board-retry", { action: "retry_board" });
   board.clean();
 }
 
