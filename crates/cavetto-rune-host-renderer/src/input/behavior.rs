@@ -2,6 +2,7 @@
 //! handling with a recording event sink. OS input belongs in run-native-project.py.
 
 mod anchored_press;
+mod context;
 
 use crate::{node_key, RuneView};
 use cavetto_scene_mutation::{

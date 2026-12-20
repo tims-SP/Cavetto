@@ -37,10 +37,12 @@ export function render(control, props, Clock = Date) {
       queue.push(...current.children);
     }
   }
-  function click(id) {
+  function dispatch(id, eventType, detail = {}) {
     assert(node(id), id);
-    ctx.__cavettoDispatchEvent({ publicId: id, eventType: "click" });
+    const accepted = ctx.__cavettoDispatchEvent({ ...detail, publicId: id, eventType });
     ctx.__cavettoTick();
+    return accepted;
   }
-  return { node, click, createElement: ctx.createElement, setProp: ctx.setProp };
+  const click = id => dispatch(id, "click");
+  return { node, click, dispatch, createElement: ctx.createElement, setProp: ctx.setProp };
 }

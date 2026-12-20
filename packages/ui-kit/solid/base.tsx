@@ -13,6 +13,12 @@ interface ButtonProps extends BaseProps, ControlProps {
   checked?: boolean | undefined;
   expanded?: boolean | undefined;
   loading?: boolean; loadingLabel?: string; onClick?: (ev: unknown) => void;
+  /** Request an anchored menu from a secondary press, keyboard or touch hold. */
+  onContextMenu?: ((event: {
+    type: "contextmenu";
+    point?: readonly [number, number] | null;
+    stopPropagation(): void;
+  }) => void) | undefined;
 }
 interface BadgeProps extends BaseProps { theme?: string; variant?: "default" | "secondary" | "destructive"; label?: unknown; }
 interface CardProps extends BaseProps { theme?: string; title?: unknown; description?: unknown; }
@@ -63,6 +69,7 @@ export function Button(props: ButtonProps) {
       fontSize={recipe().fontSize}
       radius={recipe().radius}
       stateRecipes={recipe().stateRecipes}
+      onContextMenu={props.disabled || props.loading ? undefined : props.onContextMenu}
       onClick={(ev: unknown) => !props.disabled && !props.loading && props.onClick?.(ev)}
     >
       {props.loading && props.loadingLabel ? props.loadingLabel : props.children ?? props.label ?? "Button"}

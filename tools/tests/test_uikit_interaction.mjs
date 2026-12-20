@@ -29,6 +29,22 @@ for (const component of ["Typography", "Label"]) {
 }
 console.log("UI_KIT_TEXT_AND_LINK_OK");
 
+for (const options of [{}, { disabled: true }, { loading: true }, { onContextMenu: undefined }]) {
+  const actions = [];
+  const view = render("Button", {
+    id: "actions", label: "Menu", onClick: () => actions.push("click"),
+    onContextMenu: ev => actions.push([ev.type, ev.point, ev.target.attrs.id]), ...options,
+  });
+  const enabled = !Object.keys(options).length;
+  assert.equal(view.dispatch("actions", "contextmenu", { point: [25, 14] }), enabled);
+  assert.deepEqual(actions, enabled ? [["contextmenu", [25, 14], "actions"]] : []);
+  if (!options.disabled && !options.loading) {
+    view.click("actions");
+    assert.equal(actions.at(-1), "click");
+  }
+}
+console.log("UI_KIT_CONTEXT_MENU_OK");
+
 for (const [component, padding] of [["Tooltip", 6], ["Popover", 12], ["HoverCard", 12]]) {
   const view = render(component, {
     id: "surface", open: true, anchorRef: "trigger", children: "Details", content: "Help",

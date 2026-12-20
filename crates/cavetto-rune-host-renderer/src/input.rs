@@ -300,6 +300,42 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
     })
 }
 
+// Register a context action only at an explicit button. Rune handles pointer
+// capture, release outside, keyboard menus and touch holds. Never take a menu
+// from an embedded control, text selection or another application.
+fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
+    let id = node.id;
+    if !view.scene.has_listener(id, "contextmenu") || !view.scene.input_path(id, id) {
+        return el;
+    }
+    let mut children = node.children.clone();
+    while let Some(child) = children.pop() {
+        let Some(n) = view.scene.node(child) else {
+            return el;
+        };
+        if !view.scene.same_surface(id, child)
+            || focusable(n)
+            || matches!(
+                category(n),
+                NodeCategory::Input | NodeCategory::Textarea | NodeCategory::OverlayScope
+            )
+            || flag(n, "selectable")
+        {
+            return el;
+        }
+        children.extend_from_slice(&n.children);
+    }
+    let generation = view.generation;
+    let scene = view.scene.clone();
+    el.on_secondary_press(move |view: &mut RuneView, point, _| {
+        if view.generation == generation && view.scene.same_snapshot(&scene) {
+            view.emit(id, "contextmenu", |event| {
+                event.point = Some([point.x, point.y])
+            });
+        }
+    })
+}
+
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     let mut el = grid::navigation(view, node, accessible(node, el));
     if flag(node, "disabled") {
@@ -317,6 +353,9 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
         && node.attrs.get("selectable").is_some_and(|v| v == true)
     {
         el = el.selectable(true);
+    }
+    if category(node) == NodeCategory::Button {
+        el = context_action(view, node, el);
     }
     if !focusable(node) {
         return el.focusable(false);

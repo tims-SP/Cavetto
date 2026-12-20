@@ -355,7 +355,10 @@ export function UIKitShowcaseApp() {
                 </row>
                 <row gap={8} align="center">
                   <Button id="showcase-open-dropdown-btn" variant="secondary" onClick={() => setDropdownOpen((v) => !v)}>DropdownMenu</Button>
-                  <Button id="showcase-open-contextmenu-btn" variant="outline" onClick={() => setContextOpen((v) => !v)}>ContextMenu</Button>
+                  <Button id="showcase-open-contextmenu-btn" variant="outline" expanded={contextOpen()}
+                    description="Click, right-click or press Shift+F10 to choose an input preview."
+                    onClick={() => setContextOpen((v) => !v)}
+                    onContextMenu={() => setContextOpen(true)}>ContextMenu</Button>
                   <Button id="showcase-open-sheet-btn" onClick={() => setSheetOpen(true)}>Sheet</Button>
                   <Button id="showcase-open-drawer-btn" variant="secondary" onClick={() => setDrawerOpen(true)}>Drawer</Button>
                   <Button id="showcase-open-toast-btn" variant="outline" onClick={() => setToastOpen((v) => !v)}>Toast</Button>
