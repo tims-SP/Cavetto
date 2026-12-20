@@ -52,6 +52,7 @@ node tools/node-compat/strip-types-interop.mts "$exe" > strip-types-interop.json
 node tools/node-compat/run-main-interop.mts "$exe" > run-main-interop.json
 node tools/node-compat/main-build-interop.mts > main-build-interop.json
 node tools/node-compat/main-script-interop.mts "$exe" > main-script-interop.json
+node tools/node-compat/main-trace-interop.mts "$exe" > main-trace-interop.json
 node tools/node-compat/compile-cache-interop.mts "$exe" > compile-cache-interop.json
 node tools/node-compat/worker-limits-interop.mts "$exe" /workspace/node-official > worker-limits-interop.json
 node tools/node-compat/tls-export-interop.mts "$exe" /workspace/node-official > tls-export-interop.json
