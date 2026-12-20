@@ -53,6 +53,16 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
             ):
                 if phrase in message:
                     details.append(category)
+                    if category == "Rune paint timeout":
+                        # Only publish fixed waitForPaintedFrame states. Neither
+                        # timing values nor unrecognised text belong in the log.
+                        match = re.search(
+                            r"Timed out waiting for Rune to paint revision [0-9]+ "
+                            r"\((no new frame|older revision|frame late by [0-9]+ms|older snapshot|"
+                            r"missing current bounds|viewport offset unchanged), budget ", message)
+                        if match:
+                            reason = match[1]
+                            details.append("late frame" if reason.startswith("frame late") else reason)
                     break
         if command == "app" and code == "HOST_ERROR" and isinstance(message, str):
             # Never forward a build path, engine diagnostic or generation

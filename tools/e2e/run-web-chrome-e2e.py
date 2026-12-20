@@ -32,7 +32,7 @@ from PIL import Image, ImageStat
 
 from browser_launcher import launch_browser, normalize_window, resolve_browser
 from browser_metrics import canvas_origin, median_tree_rss_kib
-from dev_credentials import control_env, session_token
+from dev_credentials import control_env, control_failure, session_token
 
 
 def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test_key: str | None = None) -> dict:
@@ -54,18 +54,14 @@ def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *a
     if lease_epoch is not None:
         cmd.extend(["--lease-epoch", str(lease_epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=25)
-    return json.loads(out)
-
-
-def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint]
-    if lease_epoch is not None:
-        cmd.extend(["--lease-epoch", str(lease_epoch)])
-    cmd.extend(args)
-    proc = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
-    raw = (proc.stdout or proc.stderr or "{}").strip()
-    return json.loads(raw)
+    try:
+        proc = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
+    except subprocess.TimeoutExpired:
+        raise subprocess.SubprocessError(f"cavetto-dev {args[0]} timed out") from None
+    if proc.returncode:
+        # Keep startup probes retryable without printing command arguments.
+        raise subprocess.SubprocessError(str(control_failure(args[0], proc)))
+    return json.loads(proc.stdout)
 
 
 def bridge_ready(process, stream, timeout=20):
@@ -307,7 +303,7 @@ def verify_single_target(
         try:
             ready = bridge_ready(bridge_proc, ready_stream)
             test_key = ready.pop("preview_test_key")
-            assert ready.get("engine") == "spidermonkey-worker", f"Unexpected engine: {ready}"
+            assert ready.get("engine") == "spidermonkey-worker", "Unexpected Web bridge engine"
 
             rpc_endpoint = ready["rpc_endpoint"]
             web_url = ready["web_url"]
@@ -500,11 +496,8 @@ def verify_single_target(
                 assert mot_snap["ok"] and mot_snap["data"]["snapshot"]["clock_mode"] == "live_debug"
             elif framework == "redux":
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-btn", env))
-                w_fault = run_cli_allow_fail(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
-                if not w_fault.get("ok"):
-                    badge_q = run_cli_allow_fail(cli_bin, rpc_endpoint, token, epoch, "query", "--id", "save-state-badge")
-                    st_dbg = http_json(f"{web_url}bridge/state")
-                    raise AssertionError(f"redux: wait fault-alert failed: {w_fault} | click={clicks[-1]} | badge={badge_q} | bridge_state={st_dbg}")
+                w_fault = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
+                assert w_fault.get("ok"), "redux: wait fault-alert failed"
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "retry-save-btn", env))
                 w_toast = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "saved-toast")
                 assert w_toast["ok"], f"redux: wait saved-toast failed: {w_toast}"
