@@ -46,6 +46,7 @@ pub(super) enum Restore {
 }
 
 pub(super) struct Staged {
+    pub(super) feed: super::feed::Feed,
     pub(super) targets: BTreeMap<usize, Target>,
     pub(super) bundles: BTreeMap<String, Bundle>,
     pub(super) articles: Vec<Article>,
@@ -63,6 +64,7 @@ impl Staged {
         sources: Sources,
     ) -> Result<Self, String> {
         let Sources {
+            default_feed,
             bundles,
             skins,
             articles,
@@ -77,6 +79,7 @@ impl Staged {
             .filter(|skin| matches!(skin.as_str(), "columns" | "rows" | "deck"))
             .unwrap_or_else(Skin::columns);
         let mut candidate = Self {
+            feed: super::feed::Feed::new(default_feed),
             targets: BTreeMap::new(),
             bundles: skins,
             articles,
@@ -189,8 +192,9 @@ impl Staged {
             let subject = activate_core_app(core, role)?;
             if index == READER {
                 // Private checkpoints require an activated Reader subject.
+                self.feed.restore(core, &subject, &mut self.articles);
                 let dir = core.data_dir(&subject)?;
-                if let Some(progress) = Position::load(&dir, &self.articles) {
+                if let Some(progress) = Position::load(&dir, &self.articles, self.feed.session_only()) {
                     runtime.message(target, &reader_state(&self.articles, Some(progress)))?;
                 }
             }

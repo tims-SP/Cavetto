@@ -37,7 +37,7 @@ fn provider(name: &str) -> Bundle {
     provider_with_buttons(name, &[])
 }
 
-fn provider_with_buttons(name: &str, buttons: &[&str]) -> Bundle {
+pub(super) fn provider_with_buttons(name: &str, buttons: &[&str]) -> Bundle {
     versioned_provider(name, buttons, None)
 }
 
@@ -124,6 +124,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
     let sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: std::collections::BTreeMap::new(),
         articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
@@ -323,6 +324,7 @@ fn cancelled_waiter_preserves_the_last_receipt_and_reload_verifies_it() -> Resul
     let home = dir.path().join("apps/foundation");
     let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
@@ -463,6 +465,7 @@ fn native_vm_storage_belongs_to_the_installed_sandbox_across_restarts() -> Resul
     let system = dir.path().join("system");
     let spaces = Workspace::native_spaces(home.clone(), system.clone())?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap(),
@@ -520,6 +523,7 @@ fn files_panel_contains_only_authorized_names_and_survives_a_redirected_folder(
     let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
     let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
     let sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
@@ -587,6 +591,7 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
 
     let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     let broken_sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -626,6 +631,7 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     // Valid shell-deck mounts both app-surface (Reader) and aux-surface (Board) concurrently.
     let root_deck = dir.path().join("deck");
     let deck_sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles,
@@ -781,6 +787,7 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
 
     let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -1115,6 +1122,7 @@ fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() 
     let root = dir.path().join("library");
     let sources = || {
         Sources {
+            default_feed: true,
             bundles: APPS.into_iter().map(provider).collect(),
             skins: BTreeMap::new(),
             articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
@@ -1181,6 +1189,7 @@ fn unreadable_optional_index_is_quarantined_until_a_successful_retry() -> Result
         .unwrap();
     let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -1274,6 +1283,7 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
     let root = dir.path().join("library");
     let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -1356,6 +1366,7 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     let root = dir.path().join("library");
     let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -1392,21 +1403,21 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     assert!(!root.join("reader-progress.json").exists());
     workspace.close(&mut runtime);
     let workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
-    let position = Position::load(&private, &articles).unwrap();
+    let position = Position::load(&private, &articles, false).unwrap();
     assert_eq!(position.id, *id);
     assert_eq!(position.page, 0);
-    assert!(Position::load(&private, &articles[..1]).is_none());
+    assert!(Position::load(&private, &articles[..1], false).is_none());
     assert_eq!(fs::read(&index).unwrap(), saved);
     workspace.close(&mut runtime);
     fs::write(&index, b"{").unwrap();
     let workspace = Workspace::start(&mut runtime, sources(), root)?;
-    assert!(Position::load(&private, &articles).is_none());
+    assert!(Position::load(&private, &articles, false).is_none());
     assert_eq!(fs::read(&index).unwrap(), b"{");
     workspace.close(&mut runtime);
     Ok(())
 }
 
-fn dashboard_sources() -> Sources {
+pub(super) fn dashboard_sources() -> Sources {
     let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
     bundles[FILES] = versioned_provider("file-manager", &[], Some(7));
     bundles[SHELL] = provider_with_buttons(
@@ -1433,6 +1444,7 @@ fn dashboard_sources() -> Sources {
     );
     bundles[HOME] = provider_with_buttons("home", &["nav-reader", "nav-files", "nav-board"]);
     Sources {
+        default_feed: true,
         bundles,
         skins: BTreeMap::new(),
         articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
@@ -1440,7 +1452,7 @@ fn dashboard_sources() -> Sources {
     }
 }
 
-fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
+pub(super) fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
     let scene = app.scene();
     let node = scene.find_by_public_id(id).expect("control mounted");
     serde_json::from_value(json!({

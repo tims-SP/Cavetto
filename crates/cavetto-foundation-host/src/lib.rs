@@ -11,6 +11,7 @@ use cavetto_core::{
     tasks::{Status, TaskId},
     Core, Subject,
 };
+mod feed;
 mod generation;
 mod library;
 mod provider_access;
@@ -22,6 +23,7 @@ mod workspace;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
+pub use feed::FeedRequest;
 pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
@@ -89,6 +91,9 @@ fn web_records(articles: Vec<Article>) -> Result<Value, String> {
 }
 
 pub struct Sources {
+    // Only a desktop boot with no caller-supplied --feed owns the default
+    // reading list. Debug, signed preview and explicit inputs are isolated.
+    default_feed: bool,
     bundles: Vec<Bundle>,
     skins: BTreeMap<String, Bundle>,
     articles: Vec<Article>,
@@ -111,6 +116,7 @@ impl Sources {
             bundles.push(bundle);
         }
         Ok(Self {
+            default_feed: false,
             bundles,
             skins: BTreeMap::new(),
             articles: storage::parse_feed(&text(feed)?)?,
@@ -161,6 +167,7 @@ impl Sources {
             skins.insert(role.to_string(), bundle);
         }
         Ok(Self {
+            default_feed: feed.is_none(),
             bundles,
             skins,
             articles: match feed {
@@ -201,6 +208,7 @@ impl Sources {
             }
         }
         Ok(Self {
+            default_feed: false,
             bundles,
             skins,
             articles: storage::read_feed(feed)?,
@@ -249,6 +257,10 @@ enum Action {
         #[serde(default)]
         skin: Option<String>,
     },
+    OpenFeed {},
+    ReviewFeedUpdate {},
+    ConfirmFeedUpdate {},
+    CancelFeedUpdate {},
     ReadProgress {
         id: String,
         page: usize,
@@ -442,7 +454,11 @@ fn bundled_manifest(app: &str) -> Result<Manifest, String> {
     match app {
         "shell" => manifest.dependencies = vec![board(), files()],
         "shell-deck" => {}
-        "feed-reader" => manifest.dependencies = vec![board()],
+        "feed-reader" => {
+            manifest.dependencies = vec![board()];
+            manifest.version = 2;
+            manifest.capabilities = vec!["file.picker".into()];
+        }
         "staging-board" => {
             manifest.provides = vec![collect];
             manifest.dependencies = vec![files()];
@@ -525,6 +541,7 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
 }
 
 pub struct Workspace {
+    feed: feed::Feed,
     core: Core,
     apps: Applications,
     bundled_sources: BTreeMap<String, Bundle>,
@@ -632,6 +649,7 @@ impl Workspace {
                     staged.fresh_links,
                 )?,
                 dashboard: workspace::Dashboard::load(&core),
+                feed: std::mem::replace(&mut staged.feed, feed::Feed::new(false)),
                 active: staged.initial,
                 core,
                 apps,
@@ -716,6 +734,7 @@ impl Workspace {
         self.bundled_sources = staged.bundles;
         self.resources = resources;
         self.articles = staged.articles;
+        self.feed = staged.feed;
         self.board = state.board;
         self.active = staged.initial;
         self.dashboard.reset_navigation();
@@ -748,6 +767,7 @@ impl Workspace {
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
         self.saving() || self.media.videos.has_player() || self.library.request.is_some()
+            || self.feed.selecting()
             || self.detached_optional().is_some()
     }
 
@@ -770,6 +790,7 @@ impl Workspace {
 
     pub fn close(mut self, runtime: &mut Runtime) {
         self.library.cancel();
+        self.feed.dismiss();
         let _ = self.stop_playback();
         if let Some((ref task_id, _)) = self.active_task {
             if let Ok(files_provider) = self.save_provider() {
@@ -1003,7 +1024,9 @@ impl Workspace {
     /// activation, and cannot advance a pending picker or permission decision.
     pub fn show_find(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         self.dashboard.clear_request();
-        if self.picker.is_some() || self.library.request.is_some() || self.access.reviewing() {
+        if self.picker.is_some() || self.library.request.is_some() || self.access.reviewing()
+            || self.feed.busy()
+        {
             return Ok(false);
         }
         let Some(id) = self.scene.root_id().and_then(|root| {
@@ -1028,6 +1051,10 @@ impl Workspace {
 
     fn publish_shell(&mut self, runtime: &mut Runtime, find: bool) -> Result<(), String> {
         self.dashboard.clear_request();
+        if self.feed.busy() && !self.reader_active() {
+            self.feed.dismiss();
+            self.refresh_reader_appearance(runtime)?;
+        }
         while let Some(idx) = self.detached_optional() {
             self.release_optional(runtime, idx)?;
             self.status = format!("{} is no longer available", APPS[idx]);
@@ -1169,6 +1196,9 @@ impl Workspace {
             .iter()
             .find_map(|(&idx, app)| (app.mount == mount_id).then_some(idx))
             .ok_or("unmounted target")?;
+        if self.feed.selecting() && owner != SHELL {
+            return Err("finish the current file selection first".into());
+        }
         let target = self.apps[&owner].target;
         let revision = runtime.scene(target)?.revision();
         let mut local = events.to_vec();
@@ -1380,7 +1410,7 @@ impl Workspace {
                     return Err("invalid reading position".into());
                 }
                 let dir = self.core.data_dir(&self.apps[&READER].subject)?;
-                if progress.save(&dir).is_err() {
+                if progress.save(&dir, self.feed.session_only()).is_err() {
                     self.status = "Could not save the reading position.".into();
                 }
             }
@@ -1720,7 +1750,8 @@ impl Workspace {
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
         let library = self.poll_library();
-        if self.poll_save()? || changed || library || self.detached_optional().is_some() {
+        let feed = self.poll_feed(runtime)?;
+        if self.poll_save()? || changed || library || feed || self.detached_optional().is_some() {
             self.publish(runtime)?;
             return Ok(true);
         }

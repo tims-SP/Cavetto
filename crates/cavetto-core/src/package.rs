@@ -214,6 +214,31 @@ impl Core {
         Ok(manifest)
     }
 
+    /// Recheck a live, host-bound package against the complete known role
+    /// before offering a declaration change. No executable bytes leave Core.
+    ///
+    /// # Errors
+    /// Rejects stale callers and records that fail selection or integrity checks.
+    pub fn matches_active_package(
+        &self,
+        subject: &Subject,
+        expected: &Manifest,
+        payload: &[u8],
+    ) -> Result<bool, String> {
+        self.gateway(subject)?;
+        if expected.app != subject.app() || expected.version != subject.version() {
+            return Ok(false);
+        }
+        let release = self.store.active(subject.app())?;
+        Ok(release.installation == subject.installation()
+            && release.version == subject.version()
+            && release.publisher == expected.publisher
+            && release.schema == expected.schema
+            && release.artifact == payload
+            && self.running[subject.app()].manifest.as_ref() == Some(expected)
+            && self.manifest(subject.app())? == *expected)
+    }
+
     pub fn manifest(&self, app: &str) -> Result<Manifest, String> {
         self.store
             .manifest(app)?

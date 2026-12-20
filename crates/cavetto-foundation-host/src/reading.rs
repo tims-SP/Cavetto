@@ -6,7 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
-const PROGRESS: &str = "reader-progress.json";
+fn progress_name(session: bool) -> &'static str {
+    if session {
+        "reader-session-progress.json"
+    } else {
+        "reader-progress.json"
+    }
+}
 const PROGRESS_BYTES: u64 = 4096;
 const PAGE_CHARS: usize = 320;
 const BOARD: &str = "board.json";
@@ -47,14 +53,14 @@ impl Position {
             })
     }
 
-    pub(super) fn load(dir: &Path, articles: &[Article]) -> Option<Self> {
-        let data = storage::read_index(&dir.join(PROGRESS), PROGRESS_BYTES).ok()??;
+    pub(super) fn load(dir: &Path, articles: &[Article], session: bool) -> Option<Self> {
+        let data = storage::read_index(&dir.join(progress_name(session)), PROGRESS_BYTES).ok()??;
         let position: Self = serde_json::from_slice(&data).ok()?;
         position.valid(articles).then_some(position)
     }
 
-    pub(super) fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let path = dir.join(PROGRESS);
+    pub(super) fn save(&self, dir: &Path, session: bool) -> std::io::Result<()> {
+        let path = dir.join(progress_name(session));
         storage::check_index(&path, PROGRESS_BYTES)?;
         storage::write_private(&path, &serde_json::to_vec(self)?)
     }

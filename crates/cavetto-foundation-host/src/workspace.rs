@@ -82,6 +82,7 @@ pub enum DesktopRequest {
     ManageApps,
     Launch { id: String },
     ProviderAccess(super::ProviderAccessRequest),
+    Reader(super::FeedRequest),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -268,6 +269,15 @@ impl Workspace {
         {
             return Ok(());
         }
+        if previous.provider_access_available != current.provider_access_available {
+            if !current.provider_access_available {
+                self.feed.dismiss();
+            }
+            if let Err(error) = self.refresh_reader_appearance(runtime) {
+                self.dashboard.context = previous;
+                return Err(error);
+            }
+        }
         if let Err(error) = self.publish(runtime) {
             self.dashboard.context = previous;
             return Err(error);
@@ -286,6 +296,9 @@ impl Workspace {
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<DesktopRequest>, String> {
+        if let Some(request) = self.reader_request(owner, event, action)? {
+            return Ok(Some(DesktopRequest::Reader(request)));
+        }
         let context = &self.dashboard.context;
         let (button, request) = match action {
             Action::ProviderAccess { capability, change } => {
@@ -421,10 +434,11 @@ impl Workspace {
     ) -> Result<(), String> {
         let blocked = !self.provider_allowed(super::provider_access::Link::Collect);
         let reader = &self.apps[&READER];
-        let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles);
+        let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles, self.feed.session_only());
         let mut state = super::reading::reader_state(&self.articles, progress);
         state["value"]["theme"] = json!(self.dashboard.theme());
         state["value"]["collectBlocked"] = json!(blocked);
+        state["value"]["feed"] = self.feed_state();
         runtime.message(reader.target, &state).map(|_| ())
     }
 
