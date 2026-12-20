@@ -61,6 +61,7 @@ interface Projection {
   tasks: readonly Task[] | null;
   latestSave?: { status: string; bytes?: number } | null;
   revision: number;
+  findRequest?: boolean;
   engine?: string;
   prefsError?: boolean;
 }

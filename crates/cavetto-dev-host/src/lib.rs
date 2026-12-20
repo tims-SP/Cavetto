@@ -35,6 +35,11 @@ mod reload;
 pub use js_queue::JsQueue;
 
 impl UiEventSink for JsQueue {
+    fn request_find(&self, generation: u64, origin: &Scene) -> bool {
+        self.workspace_find
+            && self.send(JsCmd::WindowFind { generation, origin: origin.clone() }).is_ok()
+    }
+
     fn dispatch_native_events(
         &self,
         generation: u64,
@@ -171,6 +176,8 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
 pub enum JsCmd {
     /// Reflect a real control transport attachment in the desktop dashboard.
     ControlAttached(bool),
+    /// A desktop window command, never a HostEvent or a trusted activation.
+    WindowFind { generation: u64, origin: Scene },
     /// Complete text values from the platform input method, never RPC or replay.
     NativeEdit {
         generation: u64,

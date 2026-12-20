@@ -285,6 +285,10 @@ impl ProviderAccess {
         })
     }
 
+    pub(super) fn reviewing(&self) -> bool {
+        self.confirmation.is_some()
+    }
+
     pub(super) fn dismiss(&mut self) {
         self.confirmation = None;
     }

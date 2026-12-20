@@ -493,6 +493,13 @@ fn usable_controls(
 
 /// Sink used by any UI backend to deliver captured event chains back into the active app runtime.
 pub trait UiEventSink: Send + Sync {
+    /// Request a window's own Find UI. The backend retains the raw key and
+    /// modifiers. This is never a click or a user grant. Only an explicitly
+    /// interested window consumes the shortcut, all other sinks decline.
+    fn request_find(&self, _generation: u64, _origin: &Scene) -> bool {
+        false
+    }
+
     /// Deliver a physical UI event with its immutable rendering snapshot.
     /// RPC and replay stay on the exact-revision path below.
     ///

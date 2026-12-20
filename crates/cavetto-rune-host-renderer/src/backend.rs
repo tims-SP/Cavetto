@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 mod commands;
 mod inject;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod shortcut;
 pub(super) use inject::{confirm_drawn_scroll, Pending};
 
 #[cfg(target_os = "android")]
@@ -209,6 +211,10 @@ impl UiBackendHost for RuneUiBackend {
             .application(options)
             .args([])
             .on_frame_drawn(frame_drawn);
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            app = app.on_key_capture(shortcut::capture);
+        }
         if let Some(id) = self.application_id {
             app = app.app_id(id);
         }

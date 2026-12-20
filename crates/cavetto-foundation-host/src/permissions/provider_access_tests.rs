@@ -137,6 +137,11 @@ fn access_requires_two_verified_presses_and_does_not_resurrect_retired_leases() 
     assert!(request(&mut app, &mut runtime, "collect", "confirm").is_err());
     act(&mut app, &mut runtime, "collect", "allow")?;
     assert!(!app.provider_allowed(Collect));
+    let review = app.scene().revision();
+    assert!(!app.show_find(&mut runtime)?);
+    assert_eq!(app.scene().revision(), review);
+    assert!(app.take_desktop_request().is_none());
+    assert!(!app.provider_allowed(Collect));
     let cancel = gesture(
         &app,
         "provider-collect-cancel",

@@ -987,7 +987,34 @@ impl Workspace {
         serde_json::to_value(result?).map_err(|e| e.to_string())
     }
 
+    /// A typed window command for the Shell only. It is not routed through
+    /// activation, and cannot advance a pending picker or permission decision.
+    pub fn show_find(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
+        self.dashboard.clear_request();
+        if self.picker.is_some() || self.library.request.is_some() || self.access.reviewing() {
+            return Ok(false);
+        }
+        let Some(id) = self.scene.root_id().and_then(|root| {
+            self.scene.resolve_surface_target(root, None, Some("workspace-find"))
+        }) else {
+            return Ok(false);
+        };
+        if !self.scene.node(id).is_some_and(|node| {
+            node.name == "button"
+                && node.listeners.contains_key("click")
+                && node.attrs.get("disabled") != Some(&Value::Bool(true))
+        }) {
+            return Ok(false);
+        }
+        self.publish_shell(runtime, true)?;
+        Ok(true)
+    }
+
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+        self.publish_shell(runtime, false)
+    }
+
+    fn publish_shell(&mut self, runtime: &mut Runtime, find: bool) -> Result<(), String> {
         self.dashboard.clear_request();
         while let Some(idx) = self.detached_optional() {
             self.release_optional(runtime, idx)?;
@@ -1015,8 +1042,14 @@ impl Workspace {
                 }
             }
         }
+        let mut workspace = self.workspace_state(runtime);
+        if find {
+            // Only this publication asks to open Find. Do not persist it in
+            // preferences or repeat it when a worker updates its status.
+            workspace["findRequest"] = Value::Bool(true);
+        }
         let shell_state = json!({
-            "workspace": self.workspace_state(runtime),
+            "workspace": workspace,
             "unavailable": unavailable,
             "disabled": disabled,
             "failed": failed,

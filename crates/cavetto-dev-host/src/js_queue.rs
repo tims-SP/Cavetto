@@ -36,6 +36,8 @@ enum Signal {
 pub struct JsQueue {
     state: Arc<Mutex<State>>,
     ready: mpsc::Sender<Signal>,
+    // Set by the owner before publishing clones. The role cannot change on reload.
+    pub(super) workspace_find: bool,
 }
 
 pub(super) struct Commands {
@@ -50,6 +52,7 @@ pub(super) fn channel() -> (JsQueue, Commands) {
         JsQueue {
             state: state.clone(),
             ready: wake,
+            workspace_find: false,
         },
         Commands { state, ready },
     )
@@ -229,6 +232,23 @@ mod tests {
     use super::*;
     use cavetto_scene_mutation::contract::EventPhase;
     use cavetto_scene_mutation::ui_backend::UiEventSink;
+
+    #[test]
+    fn find_is_opt_in_never_an_activation_and_declines_a_closed_queue() {
+        let (mut queue, receiver) = channel();
+        let scene = cavetto_scene_mutation::Scene::default();
+        assert!(!queue.request_find(3, &scene));
+        assert_eq!(queue.telemetry()["pending"], 0);
+        queue.workspace_find = true;
+        assert!(queue.request_find(3, &scene));
+        let JsCmd::WindowFind { generation, origin } = receiver.recv().unwrap() else {
+            panic!("expected a window command, never a click")
+        };
+        assert_eq!(generation, 3);
+        assert!(origin.same_snapshot(&scene));
+        queue.close();
+        assert!(!queue.request_find(3, &scene));
+    }
 
     #[test]
     fn replay_motion_retains_every_sample_and_cannot_bypass_admission() {

@@ -74,6 +74,8 @@ fn installed_provider(
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
             if (message.type === "state") {
+                if (message.value.workspace?.findRequest && role !== "shell")
+                    throw Error("Find command leaked to " + role);
                 if (role !== "file-manager" && (["task", "picker", "files"]
                         .some(field => field in message.value) ||
                         (["reader", "board", "shell"].includes(role) && "receipt" in message.value)))
@@ -1414,6 +1416,7 @@ fn dashboard_sources() -> Sources {
             "nav-home",
             "nav-settings",
             "aux-surface",
+            "workspace-find",
             "apps-manage",
             "apps-launch-0",
             "apps-launch-1",
@@ -1446,6 +1449,31 @@ fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
         "value": request, "pointer_capture": false, "sequence": 1, "timestamp_monotonic_ns": 0
     }))
     .unwrap()
+}
+
+#[test]
+fn find_is_bound_to_the_shell_and_never_consumes_a_desktop_request() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut sources = dashboard_sources();
+    // The Home provider may not opt another Shell into a global command by
+    // borrowing its public id, even in a correctly composed workspace.
+    sources.bundles[SHELL] = provider("shell");
+    sources.bundles[HOME] = provider_with_buttons("home", &["workspace-find"]);
+    let mut app = Workspace::start(&mut runtime, sources, dir.path().join("older"))?;
+    let before = app.scene().revision();
+    assert!(!app.show_find(&mut runtime)?);
+    assert_eq!(app.scene().revision(), before);
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join("current"))?;
+    let before = app.scene().revision();
+    assert!(app.show_find(&mut runtime)?);
+    assert!(app.scene().revision() > before);
+    assert!(app.take_desktop_request().is_none());
+    assert!(app.workspace_state(&runtime).get("findRequest").is_none());
+    app.close(&mut runtime);
+    Ok(())
 }
 
 #[test]

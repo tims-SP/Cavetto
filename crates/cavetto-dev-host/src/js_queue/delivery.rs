@@ -41,6 +41,7 @@ pub(super) fn cancel(command: JsCmd, reason: &str) {
         | JsCmd::StorageUninstall { reply, .. } => reject(reply, reason),
         JsCmd::DispatchEvents { reply: None, .. }
         | JsCmd::NativeEdit { .. }
+        | JsCmd::WindowFind { .. }
         | JsCmd::DebugSync
         | JsCmd::ControlAttached(_) => {}
     }

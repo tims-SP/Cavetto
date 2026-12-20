@@ -94,7 +94,12 @@ def drive(options, env, *, host, cli, storage, read_file, no_files, **_):
             view.click("nav-apps", "provider-save-revoke")
             view.click("provider-save-revoke", "provider-save-allow")
             view.click("provider-collect-allow", "provider-collect-cancel")
+            # A shortcut cannot confirm or cover a pending disclosure. A real
+            # Cancel click must still hit the same review, and leave it denied.
+            view.window.key("ctrl+k")
             view.click("provider-collect-cancel", "provider-collect-allow")
+            require(not cli("query", "--id", "find-input")["matches"], "Search displaced the review")
+            view.report["reviewShortcut"] = "Ctrl+k followed by Cancel"
             connections(view, "cancelled-review", collect=False, save=False)
             require(no_files(), "Permission review wrote to Home")
         with view.session():

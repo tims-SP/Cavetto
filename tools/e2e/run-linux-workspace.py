@@ -53,6 +53,63 @@ def scroll_to_session(view):
     view.click(control, "workspace-control")
 
 
+def window_shortcut(view):
+    """Use a real focus target, preserve an edit, cancel, then visit a result."""
+    _, before = view.node("home-brand")
+
+    def focused(name):
+        item, _ = view.node(name)
+        return item.get("bounds") and item["states"].get("focused")
+
+    view.window.key("Tab")
+    until(lambda: focused("nav-home"), "first keyboard focus on Home", timeout=25)
+    view.window.key("ctrl+k")
+    field, opened = view.node("find-input", minimum=before + 1)
+    require(field.get("bounds"), "Window search was not visible")
+
+    def typed(value):
+        item, revision = view.node("find-input", minimum=opened)
+        if item.get("value") == value and item["states"].get("focused"):
+            return revision
+        return None
+
+    view.window.type("sett", delay=100)
+    first = until(lambda: typed("sett"), "window search auto-focus")
+    view.window.key("ctrl+k")
+    view.window.type("ings", delay=100)
+    filtered = until(lambda: typed("settings"), "uninterrupted search after the repeated shortcut")
+    require(filtered > first, "No fresh editor publication")
+    view.node("find-settings", "Settings", filtered)
+    require(not view.cli("query", "--id", "find-board")["matches"], "Search was reset")
+    view.snapshot("shortcut")
+    view.window.key("Escape")
+    until(lambda: not view.cli("query", "--id", "find-input")["matches"], "closed shortcut search")
+    _, dismissed = view.node("home-brand", minimum=filtered + 1)
+    until(lambda: focused("nav-home"), "focus restored to Home", timeout=25)
+    view.snapshot("shortcut-return")
+    view.report["shortcut"] = {
+        "keys": ["Tab", "Ctrl+k", "sett", "Ctrl+k", "ings", "Escape"],
+        "before": before, "opened": opened, "first": first, "filtered": filtered, "dismissed": dismissed,
+        "restored": "nav-home", "visits": [],
+    }
+    for term, destination in (("settings", "workspace-settings"), ("home", "home-brand")):
+        view.window.key("ctrl+k")
+        _, opened = view.node("find-input", minimum=dismissed + 1)
+        view.window.type(term, delay=100)
+        filtered = until(lambda: typed(term), f"shortcut filter for {term}")
+        view.window.key("Tab")
+        until(lambda: focused("find-" + term), f"focus on {term} result", timeout=25)
+        view.window.key("Return")
+        page, dismissed = view.node(destination, minimum=filtered + 1)
+        require(page.get("bounds") and not view.cli("query", "--id", "find-input")["matches"],
+                f"Shortcut failed to open {term}")
+        view.report["shortcut"]["visits"].append({
+            "keys": ["Ctrl+k", term, "Tab", "Return"], "target": destination,
+            "opened": opened, "filtered": filtered, "committed": dismissed,
+        })
+        view.snapshot("shortcut-" + term)
+
+
 def search(view, title):
     view.click("workspace-find", "find-input")
     view.window.type("reader", delay=120)
@@ -148,6 +205,7 @@ def drive(options, env, *, host, cli, **_):
             view.node("home-brand")
             view.node("nav-reader")
             surface(view, "home", light=False)
+            window_shortcut(view)
             scroll_to_session(view)
             view.snapshot("control")
             view.click("nav-apps", "workspace-apps")

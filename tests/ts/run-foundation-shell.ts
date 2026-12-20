@@ -204,6 +204,17 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains("2 running · 1 in layout") && contains("Available"));
   enter("home");
   act("nav-reader", null); // The Home provider owns this launcher.
+  enter("home", { revision: 2, findRequest: true });
+  assert.ok(created("workspace-search") && created("find-input") && created("find-reader"));
+  assert.ok(!created("apps-manage") && !created("apps-launch-0"));
+  act("find-close", null);
+  enter("home", { revision: 2, findRequest: true });
+  assert.ok(!created("find-input"), "A duplicate command cannot reopen the closed search");
+  enter("home", { revision: 3 });
+  assert.ok(!created("find-input"), "A normal update must not open Find");
+  enter("home", { revision: 4, findRequest: true });
+  assert.ok(created("find-input"));
+  act("find-close", null);
   act("workspace-find", null);
   assert.ok(created("workspace-search") && created("find-input"));
   assert.ok(created("find-reader") && created("find-files") && created("find-control"));

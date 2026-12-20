@@ -408,6 +408,26 @@ impl App {
                     }
                 }
             }
+            JsCmd::WindowFind { generation, origin } => {
+                let Some(workspace) = &mut self.workspace else { return };
+                // A second publication or Shell replacement can happen while the
+                // command waits in the FIFO, including within one generation.
+                if self.generation != generation || !workspace.scene().same_snapshot(&origin)
+                    || !self.shared.0.lock().painted_input_scene(generation, true)
+                        .is_ok_and(|scene| scene.same_snapshot(&origin))
+                {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    return;
+                }
+                // No event chain, no activation token, no desktop request.
+                let started = Instant::now();
+                let result = workspace.show_find(&mut self.core);
+                if let Err(error) = result.and_then(|changed| {
+                    if changed { self.publish(Some(started)) } else { Ok(()) }
+                }) {
+                    self.record_publish_error(error);
+                }
+            }
             JsCmd::NativeEdit { generation, origin, mut events } => {
                 if generation != self.generation
                     || !self.scene().is_ok_and(|scene| scene.accept_local_edit(&origin, &mut events))
@@ -690,7 +710,8 @@ pub(super) fn spawn(
     debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
     services: HostServices,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
-    let (tx, rx) = js_queue::channel();
+    let (mut tx, rx) = js_queue::channel();
+    tx.workspace_find = matches!(&bundle, RuntimeBundle::Foundation(_));
     let (ready, startup) = mpsc::sync_channel(1);
     let owner = std::thread::Builder::new()
         .name("cavetto-core".into())

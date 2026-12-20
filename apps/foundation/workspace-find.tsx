@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createMemo, createSignal, For } from "solid-js";
+import { createEffect, createMemo, createSignal, For } from "solid-js";
 import { Dialog, Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, theme } from "./app.tsx";
 import { sections, type PaneProps } from "./workspace-ui.tsx";
@@ -27,6 +27,15 @@ export function WorkspaceFind(props: PaneProps) {
     setOpen(value);
     if (!value) setQuery("");
   };
+  // A window command may only reveal the same empty search as the button.
+  // No key data, app identity or permission request crosses into this VM.
+  let lastFind = 0;
+  createEffect(() => props.state.workspace, command => {
+    if (command?.findRequest === true && command.revision > lastFind) {
+      lastFind = command.revision;
+      change(true);
+    }
+  });
   const visit = (item: (typeof destinations)[number]) => {
     if (!open() || !results().includes(item)) return;
     change(false);
