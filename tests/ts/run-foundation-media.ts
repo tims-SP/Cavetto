@@ -85,6 +85,48 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
   };
 }
 
+async function verifyPassages() {
+  const reader = open("feed-reader");
+  const a = { id: "a", title: "No result in the title", pages: ["Café at the quay"] };
+  const b = { id: "b", title: "South", pages: ["Arrival", "山 · Café · café", "Rain starts"] };
+  const c = { id: "c", title: "North", pages: ["Wind", "河 · Cafe", "\u0301 by the sea"] };
+  const load = (articles: typeof a[], revision = 1) =>
+    reader.load({ articles, trackProgress: true, feed: { source: "local", revision } });
+  await load([a, b, c]);
+  await reader.click("article-find");
+  reader.rendered("Search article text");
+  await reader.search("passage-search", "TITLE", 1);
+  reader.rendered("No matches");
+  await reader.click("passage-next");
+  await reader.search("passage-search", "  CAFE\u0301 ", 2);
+  reader.rendered("Matches · 3");
+  await reader.click("collect", { action: "collect", id: "a" });
+  await reader.click("passage-next", { action: "read_progress", id: "b", page: 1 });
+  reader.rendered("山 · Café · café");
+  await reader.click("collect", { action: "collect", id: "b" });
+  await reader.click("passage-prev", { action: "read_progress", id: "a", page: 0 });
+  await reader.click("passage-prev", { action: "read_progress", id: "c", page: 1 });
+  await reader.search("passage-search", "Café by the sea", 3);
+  reader.rendered("Matches · 1");
+  await reader.click("passage-next");
+  await reader.search("passage-search", "arrival山", 4);
+  await reader.click("passage-next", { action: "read_progress", id: "b", page: 0 });
+  await reader.click("passage-clear");
+  await reader.click("passage-prev");
+  await reader.click("collect", { action: "collect", id: "b" });
+  await reader.search("passage-search", "Rain", 5);
+  await load([b, a, c]);
+  await reader.click("passage-next", { action: "read_progress", id: "b", page: 2 });
+  await load([c], 2);
+  await reader.click("passage-next");
+  await reader.click("article-find");
+  await reader.search("passage-search", "河", 6);
+  await reader.click("passage-next", { action: "read_progress", id: "c", page: 1 });
+  await reader.click("article-find");
+  await reader.click("passage-prev");
+  reader.clean();
+}
+
 async function verifyReading() {
   const entries = Array.from({ length: 7 }, (_, index) => ({
     id: String(index),
@@ -382,6 +424,7 @@ async function verifyHomeSearch() {
 
 await verifyHomeSearch();
 await verifyReading();
+await verifyPassages();
 await verifyImages();
 await verifyBooks();
 await verifyVideo();

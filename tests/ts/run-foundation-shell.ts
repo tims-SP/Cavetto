@@ -201,10 +201,13 @@ function verifyReader() {
   local.act("collect", { action: "collect", id: "a" });
   local.update({ articles: [a], feed: { ...data, source: "override" } });
   assert.ok(local.contains("Session feed") && !local.created("reader-open-feed"));
-  local.update({ articles: [a], feed: { ...data, canOpen: false, upgrade: "available" } });
+  local.update({ articles: [a, b], feed: { ...data, canOpen: false, upgrade: "available" } });
+  assert.ok(local.created("article-titles"));
   local.act("reader-feed-upgrade", { action: "review_feed_update" });
-  local.update({ articles: [a], feed: { ...data, canOpen: false, upgrade: "confirm" } });
+  local.update({ articles: [a, b], feed: { ...data, canOpen: false, upgrade: "confirm" } });
   assert.ok(local.created("reader-feed-policy"));
+  local.act("article-find", null);
+  local.act("article-titles", null);
   local.act("reader-feed-cancel", { action: "cancel_feed_update" });
   local.act("reader-feed-confirm", { action: "confirm_feed_update" });
   assert.deepEqual(local.warnings, []);

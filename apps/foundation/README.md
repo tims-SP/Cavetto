@@ -30,7 +30,7 @@ Reader 在自己的存储空间保存所选文件的副本。原文件被移动�
 
 ### 收集、保存和导入
 
-在 Reader 中选择文章并点 **Add to board**。打开 Board，选 **Save as…**，再在 Files 选择 **Documents** 或 **Archive**。确认保存后可展开 **Show receipt** 查看文件名和 SHA-256。相同名称不会覆盖现有文件。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
+在 Reader 中用 **Titles** 找标题，或用 **Find text** 搜索当前订阅源的正文。**Matches** 按页计数，跨页短语计入起始页。输入或清空搜索词会保留阅读位置。用 **Next match** 或 **Previous match** 跳到匹配页，确认当前文章后点 **Add to board**。打开 Board，选 **Save as…**，再在 Files 选择 **Documents** 或 **Archive**。确认保存后可展开 **Show receipt** 查看文件名和 SHA-256。相同名称不会覆盖现有文件。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
 
 支持系统文件选择器的环境可在 **Files** 选择 **Import a file…**，将单个受支持的图片、文本类图书或视频复制到 Cavetto Home 的 `Imports/`。上限为 32 MiB，Linux 本地字幕文件上限为 512 KiB。拒绝隐藏名、空文件和已有目标。**Open folder** 仅在宿主支持打开 Cavetto Home 时出现。
 
