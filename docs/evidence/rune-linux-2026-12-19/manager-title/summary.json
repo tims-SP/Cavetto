@@ -1,0 +1,246 @@
+{
+  "feature": "FTR-ECO-005",
+  "observedUtc": "2026-12-20",
+  "application": {
+    "capabilities": [
+      "storage.app"
+    ],
+    "digest": "ce8007e98011f2d9ed4d36ae0fd9a7a307b92f95a18f008191b19f34a6ef8f3c",
+    "id": "org.example.notes",
+    "name": "Cavetto 笔记",
+    "publisher": "9b4cbab346f8da0105cecc42fc7f6317c091264203cb5ecdb7ebe4093868a6a1",
+    "version": 1
+  },
+  "damagedCopySha256": "39aa9d847a0fcee95be3d1dba825bca527d5fe0bf8fbf307f54000e270ed0940",
+  "sourceFix": "2da33f7c9db32109cfd294322231590fa533035b",
+  "detector": "08bd410d5cfbc309c5ce230653232562f358ce37",
+  "environment": "Linux x86_64，调试版桌面，Xvfb + xfwm4，独立用户，820×680，1 倍缩放。Vulkan 由 Mesa llvmpipe 软件实现。",
+  "procedure": "签名测试包与可信公钥预选后，XTEST 在 (172,384) 点击 Verify package。点击前连接 X11，在绿色签名标题第一次可见时记录，继续固定观察四秒。未点击信任安装。",
+  "boundaries": "缺字首样本为实际观测，不能排除采样间隙内的画面。空白页不提供可信信号。该证据不覆盖物理设备、实际显卡、字体缺失的 Linux 系统或发行构建。",
+  "images": {
+    "missing.png": "2616fc1697ef766df7d23f203125ef672aa17353b71bb27680d2420abedbcd18",
+    "rendered.png": "7e338ffcce4cfbfa383af900ca13878dced35cac071377f857c8bec4a1abf703",
+    "preselected.png": "86860b11796bffd89503927461aa5dc71b30580243c6469c0e50369bbb0a20b5",
+    "review.png": "b081899a5c56a56955b48e152fb590555ecb27676e738f04c624f4bc2b3b73ec",
+    "rejected.png": "374f3240f2a2ac725b2998c0ceb78ee29f90cdac775fbb987aa27666ba84132c"
+  },
+  "runs": {
+    "cjk-cpu-1": {
+      "stage": "before",
+      "binarySha256": "e11a1629f4c69c2d3666a7f2387bed17ee301fa9429502772430271e52cb23f4",
+      "recordSha256": "506ecce0cdeeb76b6a76d2815ce3ce4e6f2181127574f2d96c51a0c7f2aa0655",
+      "recordedUtc": "2026-12-20T00:21:17Z",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "missing on first observation",
+      "first": "missing.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        7,
+        7
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 137,
+      "changed_ms": [
+        490
+      ],
+      "span_ms": 4010,
+      "max_gap_ms": 127
+    },
+    "cjk-gpu-1": {
+      "stage": "before",
+      "binarySha256": "e11a1629f4c69c2d3666a7f2387bed17ee301fa9429502772430271e52cb23f4",
+      "recordSha256": "307032e0828f05f9d73e20858bb4a8e6da70e7f15bfb1130631515696f4ed302",
+      "recordedUtc": "2026-12-20T00:21:51Z",
+      "mode": "wgpu Vulkan llvmpipe",
+      "outcome": "readable",
+      "first": "rendered.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        18,
+        19
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 168,
+      "changed_ms": [],
+      "span_ms": 4010,
+      "max_gap_ms": 122
+    },
+    "title-cpu-1": {
+      "stage": "before",
+      "binarySha256": "e11a1629f4c69c2d3666a7f2387bed17ee301fa9429502772430271e52cb23f4",
+      "recordSha256": "66b16be3b9fbfb4a40b70f1df0abe2aad8db297594f0e4d9a678368056c628fc",
+      "recordedUtc": "2026-12-20T00:26:20Z",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "missing on first observation",
+      "first": "missing.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        7,
+        7
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 181,
+      "changed_ms": [
+        202
+      ],
+      "span_ms": 4050,
+      "max_gap_ms": 85,
+      "first_gap_ms": 5,
+      "invalid_at_ms": 0
+    },
+    "title-reject-0015-1": {
+      "stage": "before",
+      "binarySha256": "e11a1629f4c69c2d3666a7f2387bed17ee301fa9429502772430271e52cb23f4",
+      "recordSha256": "c49bf14c40fee7abd65e05ddcfc7477a078a63f75916f388c3f11dae89abc0e1",
+      "recordedUtc": "2026-12-20T00:33:18Z",
+      "cliSha256": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "bad signature rejected",
+      "confirmationVisible": false,
+      "library": "empty",
+      "settled": "rejected.png",
+      "exit": 0
+    },
+    "title-cpu-0030-1": {
+      "stage": "after",
+      "binarySha256": "a4a9c362442b28a52e8895f742b169f1fdbc409112766d3f55edfed63968d8b5",
+      "recordSha256": "c7577b69a1367e65171e80a83a394c6607bc8644f358101ec5a5a0ab972d575a",
+      "recordedUtc": "2026-12-20T00:34:38Z",
+      "cliSha256": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "readable",
+      "first": "rendered.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        18,
+        19
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 122,
+      "changed_ms": [],
+      "span_ms": 4016,
+      "max_gap_ms": 266,
+      "first_gap_ms": 60,
+      "invalid_at_ms": null,
+      "library": "empty",
+      "exit": 0,
+      "publisherFingerprint": "all 64 hex characters matched"
+    },
+    "title-cpu-0030-2": {
+      "stage": "after",
+      "binarySha256": "a4a9c362442b28a52e8895f742b169f1fdbc409112766d3f55edfed63968d8b5",
+      "recordSha256": "c1701b48d80a9b90392bd37fc5cc181633f249bd851a1b995dbced1ab3ba2c37",
+      "recordedUtc": "2026-12-20T00:35:06Z",
+      "cliSha256": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "readable",
+      "first": "rendered.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        18,
+        19
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 160,
+      "changed_ms": [],
+      "span_ms": 4009,
+      "max_gap_ms": 88,
+      "first_gap_ms": 8,
+      "invalid_at_ms": null,
+      "library": "empty",
+      "exit": 0,
+      "publisherFingerprint": "all 64 hex characters matched"
+    },
+    "title-cpu-0030-3": {
+      "stage": "after",
+      "binarySha256": "a4a9c362442b28a52e8895f742b169f1fdbc409112766d3f55edfed63968d8b5",
+      "recordSha256": "2bd47455ea8799d9242f2ed74ed1b4cec93f549f1af6837365d42944ce884541",
+      "recordedUtc": "2026-12-20T00:35:36Z",
+      "cliSha256": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "readable",
+      "first": "rendered.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        18,
+        19
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 150,
+      "changed_ms": [],
+      "span_ms": 4030,
+      "max_gap_ms": 112,
+      "first_gap_ms": 60,
+      "invalid_at_ms": null,
+      "library": "empty",
+      "exit": 0,
+      "publisherFingerprint": "all 64 hex characters matched"
+    },
+    "title-gpu-0030-1": {
+      "stage": "after",
+      "binarySha256": "a4a9c362442b28a52e8895f742b169f1fdbc409112766d3f55edfed63968d8b5",
+      "recordSha256": "fb4261eb2114efa2ed523bc50fd740a92f090c9f8b217aa92dc11c61f08d2413",
+      "recordedUtc": "2026-12-20T00:45:23Z",
+      "cliSha256": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "mode": "wgpu Vulkan llvmpipe",
+      "outcome": "readable",
+      "first": "rendered.png",
+      "last": "rendered.png",
+      "settled": "review.png",
+      "firstGlyphWidths": [
+        18,
+        19
+      ],
+      "lastGlyphWidths": [
+        18,
+        19
+      ],
+      "frames": 170,
+      "changed_ms": [],
+      "span_ms": 4008,
+      "max_gap_ms": 85,
+      "first_gap_ms": 14,
+      "invalid_at_ms": null,
+      "library": "empty",
+      "exit": 0,
+      "publisherFingerprint": "all 64 hex characters matched"
+    },
+    "title-reject-0030-1": {
+      "stage": "after",
+      "binarySha256": "a4a9c362442b28a52e8895f742b169f1fdbc409112766d3f55edfed63968d8b5",
+      "recordSha256": "db42d28f8d808df89187930b471486b1de55c1a25f519e6365e3c6d660e1dd21",
+      "recordedUtc": "2026-12-20T00:36:21Z",
+      "cliSha256": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "mode": "RUNE_CPU_FIRST=only, VK_DRIVER_FILES=/dev/null",
+      "outcome": "bad signature rejected",
+      "confirmationVisible": false,
+      "library": "empty",
+      "settled": "rejected.png",
+      "exit": 0
+    }
+  }
+}
