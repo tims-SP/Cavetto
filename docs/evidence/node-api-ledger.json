@@ -2167,7 +2167,8 @@
         "跟踪仅输出记录头元数据和明文首个握手消息的类型。队列紧张时丢弃诊断，不提供完整报文、会话内容或密钥。",
         "TLS 监听器的原始连接提供端点、归属和销毁控制。应用数据读写由加密套接字处理。未开放明文旁路。",
         "Server 票据共享仅限同一应用代的原生 TCP 监听器。48 字节用于选择 rustls 管理的票据提供方，不支持跨进程导入或导出底层票据密钥。动态身份切换禁用复用。",
-        "原生 TCP 客户端的 getSession 与 setSession 使用同一应用代内的会话句柄，只在授权目标、主机名、协议和信任策略一致时复用。不支持 Node 序列化会话互换、服务端会话导出、Unix 或升级连接的会话传递。"
+        "原生 TCP 客户端的 getSession 与 setSession 使用同一应用代内的会话句柄，只在授权目标、主机名、协议和信任策略一致时复用。不支持 Node 序列化会话互换、服务端会话导出、Unix 或升级连接的会话传递。",
+        "getTLSTicket 限本代原生 TCP 客户端已接收并由 rustls 接受的票据。JS 的会话与票据对应表最多 128 项。未接入其他宿主或库导出的会话。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -2198,7 +2199,9 @@
         "crates/cavetto-spidermonkey/src/node_io/upgrade.rs",
         "crates/cavetto-spidermonkey/src/node_server/accepted.rs",
         "crates/cavetto-spidermonkey/src/node_server/tickets.rs",
-        "crates/cavetto-spidermonkey/src/node_io/sessions.rs"
+        "crates/cavetto-spidermonkey/src/node_io/sessions.rs",
+        "crates/cavetto-spidermonkey/src/node_io/finished.rs",
+        "crates/cavetto-spidermonkey/src/node_io/client_tickets.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2225,7 +2228,10 @@
         "tools/node-compat/tls-ticket-keys-interop.mts",
         "tools/node-compat/tls-ticket-rotation-interop.mts",
         "tools/node-compat/tls-session-interop.mts",
-        "tools/node-compat/tls-session-state-interop.mts"
+        "tools/node-compat/tls-session-state-interop.mts",
+        "tools/node-compat/tls-finished-interop.mts",
+        "tools/node-compat/tls-finished-peer-interop.mts",
+        "tools/node-compat/tls-ticket-value-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -2250,7 +2256,8 @@
         "ALPNCallback 内同步 write 与 end 延迟至握手完成后发送，核对数据顺序、异步回调、正常结束和连接身份",
         "原生 TCP 在 connection 事件后才开始 TLS 握手。对比端点、服务器归属、ALPN 和 secureConnection 顺序、提前关闭监听器及同步拒绝连接。",
         "Linux tls.Server.getTicketKeys 和 setTicketKeys 副本、视图边界、错误及两个 TCP 监听器之间的 TLS 1.3 复用、轮换和恢复",
-        "Linux TLS 1.2 和 1.3 客户端 getSession、setSession、session 事件、连接前后状态、无效输入、真实复用和新握手"
+        "Linux TLS 1.2 和 1.3 客户端 getSession、setSession、session 事件、连接前后状态、无效输入、真实复用和新握手",
+        "Linux TLS 1.2 和 TLS 1.3 的 getFinished、getPeerFinished 双向对照及独立 Node 客户端复验。getTLSTicket 首次、恢复、无效会话和销毁状态。"
       ],
       "note": ""
     },
