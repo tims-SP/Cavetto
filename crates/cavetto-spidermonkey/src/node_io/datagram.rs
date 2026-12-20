@@ -19,12 +19,44 @@ pub(crate) fn scope(local: SocketAddr, peer: SocketAddr) -> String {
     format!("{local}>{peer}")
 }
 
-fn address(endpoint: SocketAddr) -> Value {
+pub(super) fn address(endpoint: SocketAddr) -> Value {
     json!({"address": endpoint.ip().to_string(), "port": endpoint.port(),
            "family": if endpoint.is_ipv4() { "IPv4" } else { "IPv6" }})
 }
 
 impl NodeIo {
+    pub(crate) fn udp_option(&self, id: u64, op: &str, value: Option<u32>) -> Result<Value, &'static str> {
+        self.valid(id).ok_or("EBADF: datagram socket is closed")?;
+        let socket = if self.udp_id == Some(id) {
+            self.fixed_udp.upgrade()
+        } else {
+            self.local_udp.get(&id).cloned()
+        }.ok_or("EBADF: expected a bound datagram socket")?;
+        let sock = socket2::SockRef::from(socket.as_ref());
+        let ipv6 = socket.local_addr().map_err(|_| "EBADF: socket address")?.is_ipv6();
+        let result = match (op, value) {
+            ("recv", None) => sock.recv_buffer_size().map(|n| json!(n)),
+            ("send", None) => sock.send_buffer_size().map(|n| json!(n)),
+            ("recv", Some(n)) => sock.set_recv_buffer_size(n as usize).map(|_| Value::Null),
+            ("send", Some(n)) => sock.set_send_buffer_size(n as usize).map(|_| Value::Null),
+            ("ttl", Some(n @ 1..=255)) => {
+                if ipv6 { sock.set_unicast_hops_v6(n) } else { sock.set_ttl_v4(n) }
+                    .map(|_| json!(n))
+            }
+            ("broadcast", Some(n)) => sock.set_broadcast(n != 0).map(|_| Value::Null),
+            ("multicast_ttl", Some(n @ 0..=255)) => {
+                if ipv6 { sock.set_multicast_hops_v6(n) } else { sock.set_multicast_ttl_v4(n) }
+                    .map(|_| json!(n))
+            }
+            ("multicast_loop", Some(n)) => {
+                if ipv6 { sock.set_multicast_loop_v6(n != 0) } else { sock.set_multicast_loop_v4(n != 0) }
+                    .map(|_| json!(n != 0))
+            }
+            _ => return Err("EINVAL: invalid datagram socket option"),
+        };
+        result.map_err(|_| "EINVAL: cannot apply datagram socket option")
+    }
+
     pub(crate) fn bind_udp(
         &mut self,
         local: SocketAddr,
@@ -32,6 +64,11 @@ impl NodeIo {
     ) -> std::io::Result<Value> {
         use std::io::{Error, ErrorKind};
         let denied = || Error::from(ErrorKind::PermissionDenied);
+        if local.port() != 0 && self.local_udp.iter().any(|(id, socket)| {
+            self.valid(*id).is_some() && socket.local_addr().ok() == Some(local)
+        }) {
+            return Err(ErrorKind::AddrInUse.into());
+        }
         let (_, peer) = granted
             .filter(|(allowed, peer)| {
                 local == *allowed
@@ -105,6 +142,7 @@ impl NodeIo {
             self.local_udp.insert(id, socket.clone());
         } else {
             self.udp_id = Some(id);
+            self.fixed_udp = Arc::downgrade(&socket);
         }
         self.runtime.spawn(drive(resource, socket, commands, rx, local_only));
         Ok(json!({"id":id, "local":address(bound), "peer":address(peer)}))

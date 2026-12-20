@@ -695,7 +695,9 @@ impl Runtime {
                         &context,
                         UDP_CAPABILITY,
                         GrantScope::HostLocked {
-                            hosts: vec![udp_scope(local, peer)],
+                            hosts: std::iter::once(udp_scope(local, peer))
+                                .chain(config.udp_v6_pair().map(|(a, b)| udp_scope(a, b)))
+                                .collect(),
                         },
                     )
                     .map_err(|error| error.to_string())?;

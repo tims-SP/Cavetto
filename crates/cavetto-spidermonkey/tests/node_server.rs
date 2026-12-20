@@ -608,6 +608,11 @@ fn scoped_udp_datagrams() {
           if (bytes.toString() !== 'pong') throw Error('unexpected payload');
           state('RECEIVED');
         });
+        udp.setRecvBufferSize(10000);
+        udp.setSendBufferSize(15000);
+        if (udp.getRecvBufferSize() < 10000 || udp.getSendBufferSize() < 15000 || udp.setTTL(16) !== 16) {
+          throw Error('fixed-peer UDP options');
+        }
         let wrongPeer=false, budget=false;
         try { udp.send('wrong peer', port, '127.0.0.2') } catch (e) { wrongPeer = e.code === 'EACCES'; }
         try { udp.send(Buffer.alloc(65508),port) } catch (e) { budget = e.code === 'EMSGSIZE'; }
@@ -918,8 +923,19 @@ fn instance_local_udp_and_unreferenced_timers() -> Result<(), String> {
     let b = core.activate_node_compat(bundle("udp-b", r#"
         const s = __cavettoNodeModules.dgram.createSocket('udp4');
         s.bind(0);
-        __cavettoNodeModules['assert/strict'].throws(
-            ()=>s.send('outside',Number(process.env.PORT),'127.0.0.1'),{code:'EACCES'});
+        const assert = __cavettoNodeModules['assert/strict'];
+        const port = Number(process.env.PORT);
+        assert.throws(()=>s.send('outside',port,'127.0.0.1'),{code:'EACCES'});
+        const other = __cavettoNodeModules.dgram.createSocket('udp4');
+        other.connectSync(port,'127.0.0.1');
+        assert.throws(()=>other.send('outside'),{code:'EACCES'});
+        other.disconnect();
+        other.connectSync(s.address().port,'127.0.0.2');
+        assert.throws(()=>other.send('wrong address'),{code:'EACCES'});
+        other.close();
+        const v6 = __cavettoNodeModules.dgram.createSocket('udp6');
+        assert.throws(()=>v6.bindSync(),{code:'EACCES'});
+        v6.close();
         process.exit();
     "#), other)?;
     assert_eq!(core.node_exit_code(b)?, Some(0));

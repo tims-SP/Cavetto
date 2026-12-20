@@ -32,13 +32,19 @@ class Socket extends Duplex{
   this._scope=context.snapshot();
   this._id=null;
   this.connecting=false;
-  this.pending=true;
+  this._local=null;
+  this._peer=null;
   this._wantRead=false;
   this._writes=new Map();
   this._timeout=null;
   this._timeoutMs=0;
-  this.bytesRead=0;
-  this.bytesWritten=0;
+  this._bytesRead=0;
+  this._bytesWritten=0;
+  this._inFlight=0;
+ }
+ emit(event,...args){
+  if(event==='close'&&!args.length)return super.emit(event,!!this._hadError);
+  return super.emit(event,...args);
  }
  connect(port,host,cb){
   let o;
@@ -54,6 +60,13 @@ class Socket extends Duplex{
   }
   this._attemptTimeout=o.autoSelectFamilyAttemptTimeout===undefined?attemptTimeout:checkedAttemptTimeout(o.autoSelectFamilyAttemptTimeout);
   if(this.connecting||this._id!==null)throw error('socket already connected','ERR_SOCKET_ALREADY_BOUND');
+  if(this.destroyed){
+   this._undestroy();
+   this._hadError=false;
+   this._bytesRead=this._bytesWritten=this._inFlight=0;
+   this._local=this._peer=this._destination=this._resolving=null;
+   this._wantRead=false;
+  }
   this._scope=context.snapshot();
   if(o.path!==undefined){
    this.connecting=true;
@@ -64,16 +77,15 @@ class Socket extends Duplex{
    }catch(e){queueMicrotask(()=>this.destroy(e))}
    return this;
   }
-  this.remotePort=portNumber(o.port);
+  const port=portNumber(o.port);
   this.connecting=true;
   const host=o.host||'127.0.0.1';
   const open=(ip,family)=>{
    if(this.destroyed)return;
    const type=family===6?'IPv6':'IPv4';
    if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
-   this.remoteAddress=ip;
-   this.remoteFamily=type;
-   this._id=b.rpc('connect',ip,this.remotePort,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route]);
+   this._destination={address:ip,port,family:type};
+   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route]);
    b.sockets.set(this._id,this);
    if(this._wantRead)this._read();
   };
@@ -110,36 +122,83 @@ class Socket extends Duplex{
   if(o.timeout)this.setTimeout(o.timeout);
   return this;
  }
- hostConnected(tls){
-  this.connecting=false;this.pending=false;this._touch();
+ _adoptEndpoints(info){
+  const endpoint=(address,port,family)=>address ? {address,port,family:family??('IPv'+addresses.isIP(address))} : null;
+  this._local=endpoint(info.localAddress,info.localPort,info.localFamily);
+  this._peer=endpoint(info.remoteAddress,info.remotePort,info.remoteFamily);
+ }
+ hostConnected(tls,local){
+  if(local)this._local=local;
+  if(this._destination)this._peer=this._destination;
+  this.connecting=false;this._touch();
   if(tls){this.authorized=!this.authorizationError;this._tlsInfo=tls;this.emit('secureConnect')}
   else this.emit('connect');
   this.emit('ready');if(this._wantRead)this._read();else if(!this.destroyed&&!this.isPaused())this.read(0);
  }
- hostData(bytes){this.bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
+ hostData(bytes){this._bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
  hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
- hostClosed(reason){this._id=null;this.connecting=false;this.pending=false;for(const cb of this._writes.values())cb(error(reason||'socket closed'));this._writes.clear();if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}}
+ hostClosed(reason){this._id=null;this.connecting=false;for(const cb of this._writes.values())cb(error(reason||'socket closed'));this._writes.clear();if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}}
  _read(){this._wantRead=true;if(this._id!==null)b.rpc('command',this._id,'resume')}
  _write(chunk,enc,cb){
   if(this._resolving){this._resolving.then(()=>this._write(chunk,enc,cb),cb);return}
   if(this._id===null){cb(error('socket not connected'));return}
-  const id=b.nextId();
-  this._writes.set(id,context.bind(cb));
-  if(!b.write(this._id,id,chunk)){this._writes.delete(id);cb(error('EACCES: write rejected or queue full'));return}
-  this.bytesWritten+=chunk.length;
+  // Keep only one bounded native payload in flight. Writable retains the
+  // original chunk until all slices finish, and calls the user callback once.
+  let offset=0;
+  const advance=context.bind(err=>{
+   if(err||offset===chunk.length){
+    this._inFlight=0;
+    cb(err);
+    return;
+   }
+   const id=b.nextId();
+   const part=chunk.subarray(offset,offset+1024*1024);
+   this._writes.set(id,advance);
+   if(!b.write(this._id,id,part)){
+    this._writes.delete(id);
+    this._inFlight=0;
+    cb(error('EACCES: write rejected or queue full'));
+    return;
+   }
+   offset+=part.length;
+   this._inFlight=offset;
+   this._bytesWritten+=part.length;
+  });
+  advance();
  }
  _final(cb){
   if(this._resolving){this._resolving.then(()=>this._final(cb),cb);return}
   if(this._id!==null)b.rpc('command',this._id,'end');
   cb();
  }
- _destroy(err,cb){if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
+ _destroy(err,cb){this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
  _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs)}}
  setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this._timeoutMs=ms;this._touch();return this}
  setNoDelay(){return this}setKeepAlive(){return this}ref(){return this}unref(){return this}destroySoon(){this.end();return this}
- address(){return {address:this.localAddress,port:this.localPort,family:this.localFamily}}
+ address(){return this.localAddress ? {...this._local} : {}}
+ get pending(){return this.connecting||this._id===null}
+ get readyState(){
+  if(this.connecting)return 'opening';
+  if(this.readable)return this.writable?'open':'readOnly';
+  return this.writable?'writeOnly':'closed';
+ }
+ // Writable counts the current write until its callback. That chunk is
+ // already included in the number of bytes accepted by the native queue.
+ get bufferSize(){return this._id===null&&!this.connecting?undefined:Math.max(0,this.writableLength-this._inFlight)}
+ get bytesWritten(){return this._bytesWritten===undefined?undefined:this._bytesWritten+(this.bufferSize??0)}
+ get bytesRead(){return this._bytesRead}
+ get localAddress(){return this._id===null?undefined:this._local?.address}
+ get localPort(){return this._id===null?undefined:this._local?.port}
+ get localFamily(){return this._id===null?undefined:this._local?.family}
+ get remoteAddress(){return this._peer?.address}
+ get remotePort(){return this._peer?.port}
+ get remoteFamily(){return this._peer?.family}
+}
+for(const key of ['readyState','bufferSize','bytesWritten','bytesRead','localAddress','localPort','localFamily','remoteAddress','remotePort','remoteFamily']){
+ Object.defineProperty(Socket.prototype,key,{configurable:false,enumerable:key!=='readyState'&&key!=='bufferSize'});
 }
 class Server extends EventEmitter{
+ get listening(){return this._listening}
  constructor(options,listener){
   super();
   if(typeof options==='function'){listener=options;options={}}
@@ -147,7 +206,7 @@ class Server extends EventEmitter{
   this._id=null;
   this._address=null;
   this._connections=new Set();
-  this.listening=false;
+  this._listening=false;
   if(listener)this.on('connection',listener);
  }
  listen(port=0,host,backlog,callback){
@@ -157,12 +216,13 @@ class Server extends EventEmitter{
   if(typeof port==='function'){callback=port;port=0}
   const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
   if(typeof port==='object'){host=port.host;port=port.port}
+  if(host==='localhost')host='127.0.0.1';
   const endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls)
    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true);
   this._id=endpoint.id;
   this._address=endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
   this._scope=context.snapshot();
-  this.listening=true;
+  this._listening=true;
   b.servers.set(this._id,this);
   if(callback)this.once('listening',callback);
   queueMicrotask(()=>{if(this.listening)this.emit('listening')});
@@ -178,7 +238,8 @@ class Server extends EventEmitter{
    return;
   }
   const socket=this._socket();
-  Object.assign(socket,info,{server:this,_scope:this._scope,_id:id,pending:false});
+  socket._adoptEndpoints(info);
+  Object.assign(socket,{server:this,_scope:this._scope,_id:id});
   if(this._tls){socket._tlsInfo=info;socket.servername=info.servername??false}
   if(this.options.pauseOnConnect)socket.pause();
   b.sockets.set(id,socket);
@@ -196,15 +257,24 @@ class Server extends EventEmitter{
   if(this._id===null){if(cb)queueMicrotask(()=>cb(error('server is not running','ERR_SERVER_NOT_RUNNING')));return this}
   if(cb)this.once('close',cb);
   b.rpc('server_close',this._id);
-  this.listening=false;
+  this._listening=false;
   return this;
  }
- _closed(){this.listening=false;this._address=null;this._id=null;this._finishClose()}
+ _closed(){this._listening=false;this._address=null;this._id=null;this._finishClose()}
  _finishClose(){if(this._id===null&&!this._connections.size)this.emit('close')}
 }
+Object.defineProperty(Server.prototype,"listening",{enumerable:true});
 function createConnection(...args){return new Socket().connect(...args)}
+// Node also accepts net.Server(listener) and net.Socket() without new.
+function callable(ctor,name){
+ Object.defineProperty(ctor,'name',{value:name});
+ const wrapper=new Proxy(ctor,{apply(target,receiver,args){return Reflect.construct(target,args)}});
+ Object.defineProperty(ctor.prototype,'constructor',{value:wrapper});
+ return wrapper;
+}
+const TcpSocket=callable(Socket,'Socket'), TcpServer=callable(Server,'Server');
 module.exports={getDefaultAutoSelectFamily:()=>selectFamily,setDefaultAutoSelectFamily,
- getDefaultAutoSelectFamilyAttemptTimeout:()=>attemptTimeout,setDefaultAutoSelectFamilyAttemptTimeout,Socket,Stream:Socket,connect:createConnection,createConnection,...addresses,Server,createServer:(...args)=>new Server(...args)};
+ getDefaultAutoSelectFamilyAttemptTimeout:()=>attemptTimeout,setDefaultAutoSelectFamilyAttemptTimeout,Socket:TcpSocket,Stream:TcpSocket,connect:createConnection,createConnection,...addresses,Server:TcpServer,createServer:(...args)=>new Server(...args)};
 
 // Host-backed platform feature probe for the official common/net helper.
 Object.defineProperty(module.exports,Symbol.for("cavetto.net.canBindLoopback"),{

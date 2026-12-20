@@ -32,6 +32,8 @@ pub struct NodeConfig {
     pub listen: Option<SocketAddr>,
     /// Also authorize [::1]:0 for this generation's paired 127.0.0.1:0
     /// self-listener. Only ports currently owned on IPv4 may be mirrored.
+    /// With an instance-local 127.0.0.1:0 UDP pair, also enable ::1:0 UDP.
+    /// Fixed-peer datagram grants remain single-family.
     pub dual_stack_loopback: bool,
     /// Linux only. Exact virtual path in this app’s private directory. Requires app_files.
     pub unix_listen: Option<String>,
@@ -53,6 +55,12 @@ pub struct NodeConfig {
     pub server_identity: Option<(String, String)>,
 }
 impl NodeConfig {
+    pub(super) fn udp_v6_pair(&self) -> Option<(SocketAddr, SocketAddr)> {
+        let v4 = SocketAddr::from(([127, 0, 0, 1], 0));
+        let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0));
+        (self.dual_stack_loopback && self.udp == Some((v4, v4))).then_some((v6, v6))
+    }
+
     /// Host-owned application profile. No OS environment or network grants are inherited.
     pub fn sandboxed(bootstrap: &str) -> Self {
         Self {
@@ -323,6 +331,16 @@ impl NodeHost {
             "child_spawn" | "child_spawn_sync" | "child_kill" | "child_ref" => {
                 return Err("ENOTSUP: child process platform".into())
             }
+            "udp_option" => {
+                let op = a[1].as_str().ok_or("EINVAL: expected a socket option")?;
+                let value = if a[2].is_null() {
+                    None
+                } else {
+                    Some(a[2].as_u64().and_then(|v| u32::try_from(v).ok())
+                        .ok_or("EINVAL: invalid socket option value")?)
+                };
+                self.io.udp_option(id, op, value)?
+            }
             "udp_bind" => {
                 let ip = a[0]
                     .as_str()
@@ -332,8 +350,13 @@ impl NodeHost {
                     .as_u64()
                     .and_then(|v| u16::try_from(v).ok())
                     .ok_or("EINVAL: UDP port")?;
+                let addr = SocketAddr::new(ip, port);
+                let mut grant = self.config.udp;
+                if addr.is_ipv6() {
+                    grant = self.config.udp_v6_pair().or(grant);
+                }
                 self.io
-                    .bind_udp(SocketAddr::new(ip, port), self.config.udp)
+                    .bind_udp(addr, grant)
                     .map_err(|err| match err.kind() {
                         std::io::ErrorKind::PermissionDenied => {
                             "EACCES: datagram endpoint not granted"

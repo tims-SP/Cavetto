@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Cavetto uses virtual descriptors. No application descriptor is attached to a TTY.
+import * as cursor from "./cursor.ts";
 export function isatty(_fd: unknown): boolean { return false; }
 
 function rejectDescriptor(fd: number): never {
@@ -8,9 +9,63 @@ function rejectDescriptor(fd: number): never {
   }
   throw Object.assign(new Error("No terminal attached"), {code: "ERR_TTY_INIT_FAILED"});
 }
+type Env = Record<string,string|undefined>;
+type Callback = (error?: Error | null) => void;
+function colorDepth(env:Env) {
+  const term = env.TERM ?? "";
+  const forced = env.FORCE_COLOR;
+  if (forced !== undefined) {
+    if (forced === "" || forced === "true" || forced === "1") return 4;
+    if (forced === "2") return 8;
+    if (forced === "3") return 24;
+    return 1;
+  }
+  if ("NO_COLOR" in env || "NODE_DISABLE_COLORS" in env || term === "dumb") return 1;
+  if (env.TMUX) return 24;
+  if ("CI" in env) {
+    if ("GITHUB_ACTIONS" in env || "GITEA_ACTIONS" in env) return 24;
+    return ["TRAVIS","CIRCLECI","APPVEYOR","GITLAB_CI","BUILDKITE","DRONE"].some(k=>k in env) ? 8 : 1;
+  }
+  if (env.TERM_PROGRAM === "iTerm.app") return Number.parseInt(env.TERM_PROGRAM_VERSION ?? "0",10) >= 3 ? 24 : 8;
+  if (env.TERM_PROGRAM === "Apple_Terminal") return 8;
+  if (["Hyper","HyperTerm","MacTerm","vscode"].includes(env.TERM_PROGRAM ?? "") ||
+      /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") || /^xterm-(truecolor|kitty)$/i.test(term)) return 24;
+  if (/^xterm-256/i.test(term)) return 8;
+  return env.COLORTERM || /^(ansi|color|linux|screen|rxvt|tmux|vt100|xterm|cygwin|konsole|putty)/i.test(term) ? 4 : 1;
+}
+
 export class ReadStream {
   constructor(fd: number) { rejectDescriptor(fd); }
+  setRawMode(this:{_handle:{setRawMode(mode:boolean):number};isRaw:boolean;emit(type:string,error:Error):void},mode:boolean) {
+    const raw = !!mode;
+    const errno = this._handle.setRawMode(raw);
+    if (errno) this.emit("error",Object.assign(new Error("setRawMode failed"),{errno,syscall:"setRawMode"}));
+    else this.isRaw = raw;
+    return this;
+  }
 }
 export class WriteStream {
   constructor(fd: number) { rejectDescriptor(fd); }
+  getWindowSize(this:{columns:number;rows:number}) { return [this.columns,this.rows]; }
+  getColorDepth(env:Env = process.env) { return colorDepth(env); }
+  hasColors(count?:number|Env,env:Env=process.env) {
+    if (count && typeof count === "object") { env = count; count = 16; }
+    if (arguments.length === 0) count = 16;
+    if (typeof count !== "number")
+      throw Object.assign(new TypeError('The "count" argument must be of type number'),{code:"ERR_INVALID_ARG_TYPE"});
+    if (!Number.isInteger(count) || count < 2 || count > 0xffffffff)
+      throw Object.assign(new RangeError('The value of "count" is out of range'),{code:"ERR_OUT_OF_RANGE"});
+    return count <= 2 ** colorDepth(env);
+  }
+  cursorTo(this:NodeJS.WritableStream,x:number,y?:number|Callback,cb?:Callback) { return cursor.cursorTo(this,x,y,cb); }
+  moveCursor(this:NodeJS.WritableStream,x:number,y:number,cb?:Callback) { return cursor.moveCursor(this,x,y,cb); }
+  clearLine(this:NodeJS.WritableStream,dir:number,cb?:Callback) { return cursor.clearLine(this,dir,cb); }
+  clearScreenDown(this:NodeJS.WritableStream,cb?:Callback) { return cursor.clearScreenDown(this,cb); }
+}
+Object.defineProperty(WriteStream.prototype,"isTTY",{value:true,writable:true,configurable:true,enumerable:true});
+for (const [name,type] of Object.entries({ReadStream,WriteStream})) {
+  Object.defineProperty(type,"name",{value:name});
+  for (const key of Object.getOwnPropertyNames(type.prototype)) {
+    if (key !== "constructor") Object.defineProperty(type.prototype,key,{enumerable:true});
+  }
 }

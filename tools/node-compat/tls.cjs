@@ -9,7 +9,7 @@ class TLSSocket extends Socket{
   this.#hasCA=options.ca!==undefined;
   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
  }
- hostConnected(info){
+ hostConnected(info,local){
   // Only a successful native chain and hostname check reaches this callback.
   // A self-signed leaf pinned by the host is not an application trust root.
   if(info?.localAlias){
@@ -18,12 +18,11 @@ class TLSSocket extends Socket{
    this.authorizationError='DEPTH_ZERO_SELF_SIGNED_CERT';
    if(this.#rejectUnauthorized){
     this.connecting=false;
-    this.pending=false;
     this.destroy(Object.assign(Error('self-signed certificate'),{code:this.authorizationError}));
     return;
    }
   }
-  super.hostConnected(info);
+  super.hostConnected(info,local);
  }
  getPeerCertificate(){throw Error('ENOTSUP: certificate introspection')}
  getProtocol(){return this._tlsInfo?.protocol||null}
@@ -55,9 +54,7 @@ function connect(...args){
   const old=o.socket;
   s._scope=context.snapshot();
   s.connecting=true;
-  s.remoteAddress=old.remoteAddress;
-  s.remotePort=old.remotePort;
-  s.remoteFamily=old.remoteFamily;
+  s._adoptEndpoints(old);
   s._id=old._id;
   old._id=null;
   b.sockets.set(s._id,s);

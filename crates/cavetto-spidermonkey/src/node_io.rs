@@ -247,7 +247,7 @@ enum Event {
     Child(u64, Value),
     Http2(u64, Value, tokio::sync::OwnedSemaphorePermit),
     Accepted(u64, Socket, Value),
-    Connected(u64, Value),
+    Connected(u64, Value, Option<SocketAddr>),
     WebSocketClose(u64, u16, String),
     Data(u64, Vec<u8>),
     Packet(u64, Vec<u8>, SocketAddr),
@@ -355,7 +355,7 @@ impl Acceptor {
         let result = tokio::select! {
             biased;
             _ = cancelled(&mut rx) => Err("EACCES: accepted socket revoked".into()),
-            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, &mut commands) => result,
+            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, None, &mut commands) => result,
         };
         if let Err(error) = result {
             resource.error = error;
@@ -511,6 +511,7 @@ async fn run_socket(
             .map_err(|e| e.to_string())?;
         drop(bound);
         tcp.set_nodelay(true).map_err(|e| e.to_string())?;
+        let local = tcp.local_addr().map_err(|e| e.to_string())?;
         let transport = if let Some(proxy) = proxy {
             proxy.open(Stream::Tcp(tcp), tls_config.clone(), tls.is_some()).await?
         } else {
@@ -532,7 +533,7 @@ async fn run_socket(
                 .await
                 .map_err(|error| error.to_string());
         }
-        drive_socket(&resource, stream, tls_config, &mut commands).await
+        drive_socket(&resource, stream, tls_config, Some(local), &mut commands).await
     };
     let result = tokio::select! {biased;_=cancelled(&mut cancel)=>Err("EACCES: capability revoked or closed".into()),r=result=>r};
     if let Err(e) = result {
@@ -543,13 +544,14 @@ async fn drive_socket(
     resource: &Resource,
     stream: Stream,
     tls_config: Option<Arc<rustls::ClientConfig>>,
+    local: Option<SocketAddr>,
     commands: &mut mpsc::Receiver<Command>,
 ) -> Result<(), String> {
     let id = resource.id;
     if !matches!(stream, Stream::Accepted(_)) {
         resource
             .emitter
-            .send(Event::Connected(id, stream.tls_info()));
+            .send(Event::Connected(id, stream.tls_info(), local));
     }
     let (mut reader, mut writer) = tokio::io::split(stream);
     let mut capacity = 4096usize;
@@ -575,7 +577,7 @@ async fn drive_socket(
                 let stream = handshake(tcp, tls_config.clone(), name).await?;
                 let info = stream.tls_info();
                 (reader, writer) = tokio::io::split(stream);
-                resource.emitter.send(Event::Connected(id, info));
+                resource.emitter.send(Event::Connected(id, info, local));
             }
             if ending && !ended {
                 writer.shutdown().await.map_err(|e| e.to_string())?;
@@ -632,6 +634,7 @@ async fn run_upgrade(
             &resource,
             Stream::Upgraded(Box::new(hyper_util::rt::TokioIo::new(stream))),
             None,
+            None,
             &mut commands,
         )
         .await
@@ -659,6 +662,7 @@ pub struct NodeIo {
     rx: mpsc::Receiver<Event>,
     sockets: HashMap<u64, Socket>,
     udp_id: Option<u64>,
+    fixed_udp: std::sync::Weak<tokio::net::UdpSocket>,
     local_udp: HashMap<u64, Arc<tokio::net::UdpSocket>>,
     #[cfg(target_os = "linux")]
     children: HashMap<u64, process::Running>,
@@ -725,6 +729,7 @@ impl NodeIo {
             sockets: HashMap::new(),
             h2_limit: Arc::new(tokio::sync::Semaphore::new(16)),
             udp_id: None,
+            fixed_udp: std::sync::Weak::new(),
             local_udp: HashMap::new(),
             #[cfg(target_os = "linux")]
             children: HashMap::new(),
@@ -938,10 +943,10 @@ impl NodeIo {
                 let stream=if let Some(name)=tls {
                     explicit_ca::connect(socket,&name,&roots,direct,None).await?
                 }else{
-                    resource.emitter.send(Event::Connected(id, Value::Null));
+                    resource.emitter.send(Event::Connected(id, Value::Null, None));
                     Stream::Accepted(Box::new(socket))
                 };
-                drive_socket(&resource,stream,None,&mut commands).await
+                drive_socket(&resource,stream,None,None,&mut commands).await
             };
             let result=tokio::select! {
                 biased;
@@ -1024,8 +1029,13 @@ impl NodeIo {
         // cannot redirect a queued write by closing and reusing a port.
         let peer = match (self.local_udp.contains_key(&id), port) {
             (true, Some(port)) => {
+                // Equal ephemeral ports can exist in both address families.
+                let Some(source) = self.local_udp.get(&id).and_then(|s| s.local_addr().ok()) else {
+                    return false;
+                };
                 let Some((_, socket)) = self.local_udp.iter().find(|(other, socket)| {
-                    socket.local_addr().is_ok_and(|a| a.port() == port) && self.valid(**other).is_some()
+                    socket.local_addr().is_ok_and(|a| a.port() == port && a.ip() == source.ip())
+                        && self.valid(**other).is_some()
                 }) else { return false };
                 Some(socket.clone())
             }
@@ -1182,9 +1192,9 @@ impl NodeIo {
                         out.push(json!(["ws_close", id, [code, reason]]));
                     }
                 }
-                Event::Connected(id, tls) => {
+                Event::Connected(id, tls, local) => {
                     if self.valid(id).is_some() {
-                        out.push(json!(["connect", id, tls]));
+                        out.push(json!(["connect", id, tls, local.map(datagram::address)]));
                     }
                 }
                 Event::Packet(id, bytes, source) => {

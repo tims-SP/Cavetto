@@ -78,6 +78,8 @@ npm run test:node:engine
 - **原生共享内存和密钥**。Node 实例启用 SharedArrayBuffer 和 Atomics。Node 密码接口将支持的共享输入复制到有界快照，随机填充显式写回目标视图。WebCrypto 的 `sign` 和 `verify` 拒绝共享缓冲区和共享视图。HMAC 验签提交时同时复制消息和标签，Rust 任务仅返回匹配结果。直接传给 structuredClone 的 CryptoKey 在当前实例内共享原生句柄，算法和用途的可见属性独立，保留不可导出约束。workerData 在同一进程中使用 SpiderMonkey 结构化克隆传递缓冲区，非对称密钥在各自的句柄表中保留用途和导出限制。
 - **独立脚本和嵌入应用**。定时器的 ref、unref 和 refresh 影响原生引用计数。官方样例驱动在连续两轮无待处理工作后调用实例内的 process.exit，检查退出码、回调计数、警告和退出断言。退出时实例回收未显式关闭的文件描述符。驱动仍检查退出后及关闭后的资源计数。嵌入应用不会因为定时器取消引用而自动退出。
 - **地址规则**。BlockList 支持单个和批量地址、范围、子网、CIDR、删除、清空和 JSON 导入导出。IPv4 与对应的映射 IPv6 使用相同的地址位。单独通过本地消息端口克隆时，包装对象独立、规则共享。未覆盖跨线程与嵌套克隆。规则顺序可能与参考端不同。SocketAddress 的 IPv6 flowlabel 超过 20 位时抛出 RangeError，参考端在边界输入处触发了进程断言。完整上游 SocketAddress 文件依赖私有绑定，公开行为在 [双端对照](../../tools/node-compat/events-interop.mts) 中单独核验。
+- **套接字生命周期**。Tokio 将本地端点随连接事件传给应用。TCP 关闭后保留对端和已读写字节数，重连时重置。大块写入按 1 MiB 分批发送，最后一次确认后调用写回调。bufferSize 仅统计尚未交给宿主的 JavaScript 缓冲数据。原生端 [套接字对照](../../tools/node-compat/socket-interop.mts) 校验 TCP 状态、地址、计数、UDP 事件、缓冲区大小以及 TTY 原型方法。应用未连接真实终端。
+- **UDP 同步接口**。bindSync 立即返回本地地址，connectSync 立即设置远端，listening 与 connect 事件在 nextTick 分发。通配地址只覆盖本实例的回环端点。宿主为本实例配置相同的 127.0.0.1:0 收发端点并显式开启 dual_stack_loopback 时，增加独立的 [::1]:0 范围。固定对端不扩展。发送时同时匹配同代实例、地址和端口。socket2 提供收发缓冲区、TTL、广播与组播选项，设置选项不会新增发送范围或组播成员资格。
 - **网络拦截**。TCP 客户端和服务端、UDP 连接、发送与接收分别应用地址规则。宿主授权检查仍然独立。对端没有发送数据便关闭连接时，在空读缓冲区推进 EOF，保留尚未读取的数据。
 - **异步资源**。AsyncLocalStorage 的名称、EventEmitterAsyncResource 的资源引用和 Domain 的成员属性与 Node 的原型描述符对照。执行监听器时切换到创建资源的上下文，调用结束后恢复原上下文。
 - **取消信号转移**。在同一上下文通过 structuredClone 或本地消息端口转移已标记的 AbortSignal。已取消的信号立即复制原因，后续取消异步通知接收方。[双端对照](../../tools/node-compat/events-interop.mts) 检查循环引用、重复引用、Map、Set 和原因副本。未支持跨线程转移。
@@ -110,12 +112,12 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 91 个。
 
-这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，162 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
+这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，119 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
 
-- 新增的 [229 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、地址规则、异步资源、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。两个运行时均通过这 229 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。
+- 新增的 [259 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、地址规则、异步资源、TCP 重连与计数、UDP 同步接口和套接字选项、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。两个运行时均通过这 259 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。
 - `console.table` 支持数组、对象、集合和 Map。SpiderMonkey 缺少非消耗式迭代器预览，表格会推进传入的 Map 或 Set 迭代器，二元数组值也可能被当成条目。控制台的 TTY 清屏和颜色在自定义输出流上验证。
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
-- 另行运行的 `test-util-format.js` 未通过，不计入 229 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
+- 另行运行的 `test-util-format.js` 未通过，不计入 259 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
 - Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
 - 原生 `fs` 和 `fs/promises` 在应用目录内支持硬链接、符号链接及读取链接目标。路径限 UTF-8。虚拟绝对链接在磁盘上使用相对目标，跨目录层级移动后可能失效。Linux 通过 rustix 执行 `chown`、`fchown`、`lchown` 及 `FileHandle.chown`，遵循系统权限。多硬链接普通文件不允许修改所有权。与 Node 24 Linux 一致，`fs.lchmod`、`fs.lchmodSync` 的值为 `undefined`，Promise 版本拒绝并报告 `ERR_METHOD_NOT_IMPLEMENTED`。
 - 原生 `fs.Utf8Stream` 保留 Node.js v24.24.0 的 [MIT 许可流实现](../../tools/node-compat/vendor/node/UPSTREAM.md)。构建时注入参数校验、计时器和应用内的 `fs`。Rust 继续管理文件描述符和刷新，同步重试等待 100 ms。每个应用同时提交最多 8 项异步文件操作，等待队列另限 256 项和 8 MiB。扩展测试覆盖部分写入、重试、重新打开、定时刷新和子进程输出。

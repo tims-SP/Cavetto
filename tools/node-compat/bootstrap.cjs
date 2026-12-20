@@ -139,6 +139,10 @@ if (!__CAVETTO_WEB__) {
     dgram: require("./dgram.ts"), dns, "dns/promises": dns.promises,
     "node:sqlite": require("./sqlite.ts"), worker_threads: require("./worker-threads.ts"),
   });
+  for (const stream of [modules.tty.ReadStream,modules.tty.WriteStream]) {
+    Object.setPrototypeOf(stream,modules.net.Socket);
+    Object.setPrototypeOf(stream.prototype,modules.net.Socket.prototype);
+  }
   globalThis.WebSocket=modules.http.WebSocket;
   let replBuiltins = modules.module.builtinModules.filter(name=>!name.startsWith("node:")).sort();
   for (const [key,code] of [["builtinModules","DEP0191"],["_builtinLibs","DEP0142"]]) {

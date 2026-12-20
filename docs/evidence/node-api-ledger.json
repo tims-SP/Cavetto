@@ -632,21 +632,24 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "仅限宿主授权的回环端点对。两端为同一零端口地址时只能向本实例持有的 UDP 套接字发送。单包 65507 字节，不提供广播与组播"
+        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围，尚不支持加入组播组。"
       ],
       "source_refs": [
         "tools/node-compat/dgram.ts",
         "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
-        "tools/node-compat/net-address.ts"
+        "tools/node-compat/net-address.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/socket-interop.mts"
       ],
       "tested_surfaces": [
         "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
-        "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文"
+        "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文",
+        "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离"
       ],
       "note": ""
     },
@@ -1147,7 +1150,8 @@
       "restrictions": [
         "TCP 只允许已授权的端点。每代可监听一个数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
         "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径，客户端只连接本代监听的套接字",
-        "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。"
+        "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
+        "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -1165,7 +1169,8 @@
         "tools/node-compat/run-linux-ci.sh",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/socket-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TCP/TLS 客户端连接",
@@ -1174,7 +1179,8 @@
         "IP 解析、BlockList、SocketAddress、回环监听及 DNS 与 TCP 分开授权",
         "地址族和连接尝试超时选择参数校验",
         "跟踪 TCP 监听和双向连接，未暂停的套接字接收对端关闭事件",
-        "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截"
+        "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截",
+        "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件"
       ],
       "note": ""
     },
@@ -1926,17 +1932,23 @@
       "reference_export_count": 3,
       "platform_limits": [],
       "restrictions": [
-        "应用没有真实 TTY，终端流构造明确失败"
+        "应用没有真实 TTY，终端流构造明确失败。未验证真实终端的原始模式切换，环境颜色探测未覆盖全部终端。"
       ],
       "source_refs": [
-        "tools/node-compat/tty.ts"
+        "tools/node-compat/tty.ts",
+        "tools/node-compat/cursor.ts",
+        "tools/node-compat/bootstrap.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/socket-interop.mts",
+        "crates/cavetto-spidermonkey/tests/node_server.rs"
       ],
       "tested_surfaces": [
-        "isatty 返回 false，拒绝无效文件描述符"
+        "isatty 返回 false，拒绝无效文件描述符",
+        "原生 Socket 原型继承、虚拟输出上的光标移动与清屏、窗口尺寸读取、常见环境变量下的颜色深度"
       ],
       "note": ""
     },

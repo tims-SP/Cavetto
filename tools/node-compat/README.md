@@ -20,12 +20,15 @@ node tools/node-compat/histogram-interop.mts "$exe" > histogram-interop.json
 node tools/node-compat/sqlite-interop.mts "$exe" > sqlite-interop.json
 node tools/node-compat/encoding-interop.mts "$exe" > encoding-interop.json
 node tools/node-compat/events-interop.mts "$exe" > events-interop.json
+node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
 node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
 node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
 node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > http-proxy-interop.json
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extra.jsonl
 ```
+
+The socket probe compares TCP lifecycle properties and byte counters, UDP event order and socket options, and terminal helpers on virtual output. TCP writes are submitted in chunks of at most 1 MiB. The reported bufferSize covers queued JavaScript bytes only. There is no physical TTY.
 
 The events probe compares SocketAddress parsing and cloning, sorted BlockList rules and shared updates, AsyncLocalStorage restoration and property descriptors. It also checks same-realm AbortSignal transfer and exception delivery in nextTick and timer callbacks. Startup throws, unhandled promise rejections and process abort flags are outside the implemented capture path. The separate `domain-set-uncaught-exception-capture-after-load` probe fails on SpiderMonkey stack syntax and the bundled script location after checking the error code.
 
@@ -35,7 +38,7 @@ The encoding probe compares byte ranges, partial writes, incremental decoder sta
 
 The native SQLite session bindings need libclang and Clang headers at build time. The SQLite interoperability probe exchanges main-database images, changesets and patchsets with Node 24, checks rollback and table filtering, and opens the application backup with stock Node for an integrity check. Eleven upstream SQLite files cover transactions, column metadata, binding, functions, aggregates, authorizers, reentrant calls, configuration and limits. The ESM runner bundles imports and top-level await before executing the entry in an async scope. File-backed connections and host extensions remain unavailable. The separate sqlite-timeout probe needs shared file locks and fails before acquiring one.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 229-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 259-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
 
@@ -57,7 +60,7 @@ The suite includes original REPL, WASI validation and resource timing tests. Inc
 
 The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 229-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 259-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Process fork and IPC are still missing. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 
@@ -113,7 +116,7 @@ Six-target CI runs desktop native tests, targets Android/iOS simulators with the
 
 The standalone official driver checks referenced timers and queued work before finishing a script. An unreferenced timer does not keep it alive. The instance runs exit assertions and releases remaining file descriptors before the driver samples resource counts. Embedded applications remain under host lifecycle control. A failing or unfinished top-level `node:test` case fails the script.
 
-A host may authorize a fixed loopback UDP peer or set both endpoints to the same loopback address with port zero for sockets within one instance. DNS wire queries use the granted datagram transport. Setting a resolver address grants no additional access. The resolver has no TCP fallback or implicit system server.
+A host may authorize a fixed loopback UDP peer or set both endpoints to the same loopback address with port zero for sockets within one instance. When both endpoints are 127.0.0.1:0 and dual_stack_loopback is enabled, the instance can also use [::1]:0. The two address families have separate destinations even if a port number is reused. A wildcard UDP bind remains scoped to the instance’s loopback interface. The socket options for broadcast and multicast do not grant new destinations. DNS wire queries use the granted datagram transport. Setting a resolver address grants no additional access. The resolver has no TCP fallback or implicit system server.
 
 ## P0 HTTP, filesystem, DNS and compression
 

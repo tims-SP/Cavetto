@@ -81,7 +81,7 @@ fn main() -> Result<(), String> {
             listen: local,
             entry,
             commands: BTreeMap::new(),
-            dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1") && local.is_some(),
+            dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1") && (local.is_some() || env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")),
             unix_listen: env::var("BENCH_UNIX_LISTEN").ok(),
             udp: (env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")).then(|| {
                 let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));

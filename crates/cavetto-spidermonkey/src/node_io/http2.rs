@@ -65,7 +65,7 @@ pub(super) async fn drive(
         .context("HTTP/2 handshake")?;
     resource
         .emitter
-        .send(Event::Connected(resource.id, json!({"alpnProtocol":"h2"})));
+        .send(Event::Connected(resource.id, json!({"alpnProtocol":"h2"}), None));
     let mut active = JoinSet::new();
     tokio::pin!(connection);
     loop {

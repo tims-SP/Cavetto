@@ -68,7 +68,7 @@ module.exports=function install(http){
   }
  }
  class UpgradeSocket extends (require('./net.cjs').Socket){
-  constructor(id,m){super({allowHalfOpen:false});this._id=id;this._upgraded=false;this.pending=false;for(const k of ['remoteAddress','remotePort','localAddress','localPort','encrypted'])this[k]=m[k]}
+  constructor(id,m){super({allowHalfOpen:false});this._id=id;this._upgraded=false;this._adoptEndpoints(m);this.encrypted=m.encrypted}
   _read(){if(this._upgraded)super._read();else this._wantRead=true}
   _sendBody(chunk,cb){
    const token=b.nextId();

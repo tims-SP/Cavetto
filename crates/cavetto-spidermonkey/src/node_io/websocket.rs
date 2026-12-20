@@ -74,7 +74,7 @@ pub(super) async fn drive(
     let id = resource.id;
     resource
         .emitter
-        .send(Event::Connected(id, json!({"protocol":protocol})));
+        .send(Event::Connected(id, json!({"protocol":protocol}), None));
     let mut credit = false;
     let mut incoming: Option<(u8, bytes::Bytes)> = None;
     let mut sending = Vec::new();

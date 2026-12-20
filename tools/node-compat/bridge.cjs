@@ -39,7 +39,7 @@ function pump(){
  // Rust has already removed terminal request slots while building the
  // batch. Do not allow an earlier write ack to start a new write on one.
  for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}
- for(const [kind,id,value] of events){
+ for(const [kind,id,value,local] of events){
  try {
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
@@ -66,7 +66,7 @@ function pump(){
  else if(kind==='packet'){const data=read(id,value[0]);if(data!==null)s.hostData(data,value[1])}
  else if(kind==='data'){const data=read(id,value);if(data!==null)s.hostData(data)}
  else if(kind==='ws_close')s.hostCloseFrame(...value);
- else if(kind==='connect')s.hostConnected(value);
+ else if(kind==='connect')s.hostConnected(value,local);
  else if(kind==='write')s.hostWritten(value);
  else if(kind==='end'){
   s.push(null);

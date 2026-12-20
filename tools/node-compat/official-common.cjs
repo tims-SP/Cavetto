@@ -46,6 +46,7 @@ const allowedGlobals = new Set();
 let checkGlobals = false;
 const common={
  localhostIPv4:"127.0.0.1",
+ get inFreeBSDJail(){return platform==="freebsd"?unsupported("inFreeBSDJail"):false},
  skipIfSQLiteMissing(){if(!process.getBuiltinModule("node:sqlite")?.DatabaseSync) common.skip("missing SQLite")},
  allowGlobals(...values){
   if(!checkGlobals)for(const key of Object.keys(globalThis))allowedGlobals.add(globalThis[key]);

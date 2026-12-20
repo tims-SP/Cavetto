@@ -3,7 +3,7 @@
 import {execFileSync, spawnSync} from "node:child_process";
 import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
 import {join, resolve} from "node:path";
-import {tmpdir} from "node:os";
+import {networkInterfaces,tmpdir} from "node:os";
 import {build, type Plugin} from "esbuild";
 import config from "./build.cjs";
 
@@ -14,7 +14,19 @@ const here = import.meta.dirname;
 const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf8"));
 const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
+const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "dgram-bind-sync", "dgram-connect-sync", "dgram-setTTL", "dgram-multicast-setTTL",
+  "dgram-setBroadcast", "dgram-multicast-loopback", "dgram-createSocket-type", "dgram-sendto",
+  "dgram-connect-send-callback-buffer", "dgram-connect-send-callback-buffer-length",
+  "dgram-connect-send-callback-multi-buffer", "dgram-connect-send-multi-buffer-copy",
+  "dgram-connect-send-empty-buffer", "dgram-connect-send-empty-array",
+  "dgram-connect-send-default-host", "dgram-connect-send-empty-packet",
+  "dgram-connect-send-multi-string-array", "dgram-address", "dgram-bind-default-address",
+  "net-local-address-port", "net-remote-address", "net-remote-address-port",
+  "net-socket-local-address", "net-socket-byteswritten", "net-bytes-read", "net-bytes-stats",
+  "net-socket-ready-without-cb", "net-access-byteswritten", "net-reconnect",
+  "net-bytes-written-large",
   "net-blocklist", "net-server-blocklist", "dgram-blocklist",
   "blocklist", "blocklist-clone", "eventemitter-asyncresource", "asyncresource-bind",
   "async-hooks-asyncresource-constructor", "async-hooks-constructor", "async-hooks-enable-disable",
@@ -180,8 +192,9 @@ try {
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):undefined,
-        BENCH_UDP_LOCAL:test === "dgram-blocklist" ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-socket-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
+        BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test === "http-proxy" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};
