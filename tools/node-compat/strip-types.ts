@@ -29,8 +29,8 @@ export function stripTypeScriptTypes(
   if ("error" in response)
     throw Object.assign(new SyntaxError(response.message), {code: response.error});
   if (sourceMap && response.map) {
-    const map = JSON.parse(response.map) as {mappings: string; names: string[]};
-    const obj = {version: 3, sources: [sourceUrl], names: map.names, mappings: map.mappings};
+    const map = JSON.parse(response.map) as {mappings: string; names: string[]; sources: string[]};
+    const obj = {version: 3, sources: map.sources.map(() => sourceUrl), names: map.names, mappings: map.mappings};
     return (
       response.code +
       "\n\n//# sourceMappingURL=data:application/json;base64," +

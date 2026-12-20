@@ -15,6 +15,14 @@ fn run(code: String, transform: bool, source_map: bool) -> Value {
     let options = match serde_json::from_value(json!({
         "mode": if transform { "transform" } else { "strip-only" },
         "sourceMap": source_map,
+        // Amaro 1.1.11 defaults (src/transform.ts)
+        "deprecatedTsModuleAsError": true,
+        "transform": {
+            "verbatimModuleSyntax": true,
+            "nativeClassProperties": true,
+            "noEmptyExport": true,
+            "importNotUsedAsValues": "preserve",
+        },
     })) {
         Ok(options) => options,
         Err(error) => {
