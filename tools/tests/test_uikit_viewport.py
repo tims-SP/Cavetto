@@ -245,9 +245,13 @@ class CanvasTest(unittest.TestCase):
         image.paste(canvas, (28, 40))
         with self.assertRaisesRegex(AssertionError, "text"):
             geometry.vector_pixels(image, self.viewport, self.vector)
-        draw.text((22, 12), "P0 Vector Curve + Line + Text", fill="#f4f1ea")
+        draw.text((66, 44), "Quadratic path", fill="#f4f1ea")
         image.paste(canvas, (28, 40))
         self.assertEqual(geometry.vector_pixels(image, self.viewport, self.vector)["curve_samples"], 5)
+        overlap = image.copy()
+        ImageDraw.Draw(overlap).text((70, 58), "Over the line", fill="#f4f1ea")
+        with self.assertRaisesRegex(AssertionError, "over the curve"):
+            geometry.vector_pixels(overlap, self.viewport, self.vector)
         image.paste("#1b1c1a", (254, 86, 266, 96))
         with self.assertRaisesRegex(AssertionError, "curve"):
             geometry.vector_pixels(image, self.viewport, self.vector)

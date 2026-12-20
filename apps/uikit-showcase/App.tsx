@@ -439,8 +439,8 @@ export function UIKitShowcaseApp() {
                   }
                   right={
                     <column gap={6}>
-                      <label fontWeight="semibold">Detail Pane ({treeSelected()})</label>
-                      <label fontSize={12} color={themes.dark.mutedForeground}>Ratio: {splitRatio()}</label>
+                      <label fontWeight="semibold">{`Details for ${treeSelected()}`}</label>
+                      <label fontSize={12} color={themes.dark.mutedForeground}>{`Left pane ${Math.round(splitRatio() * 100)}%`}</label>
                     </column>
                   }
                 />
@@ -480,7 +480,7 @@ export function UIKitShowcaseApp() {
                 ]}
               />
               <BottomSheet id="showcase-bottomsheet" open={bottomSheetOpen()} title="Preview details" description="Current mobile and desktop selections" onOpenChange={setBottomSheetOpen}>
-                <label id="showcase-preview-details">Tab: {mobileTab()} · Tool: {activeTool()} · Node: {treeSelected()}</label>
+                <label id="showcase-preview-details">{`${mobileTab()} · ${activeTool()} · ${treeSelected()}`}</label>
               </BottomSheet>
             </column>
           </Show>
@@ -498,7 +498,7 @@ export function UIKitShowcaseApp() {
                 gap={8}
               >
                 <label fontSize={14} fontWeight="bold" textRenderingMode="subpixel">
-                  Design System P3 & Motion Architecture (M1–M7)
+                  Motion and drawing
                 </label>
 
                 <row gap={8} align="center">
@@ -595,7 +595,7 @@ export function UIKitShowcaseApp() {
                     { kind: "rect", x: 6, y: 6, w: 348, h: 78, color: { r: 0.106, g: 0.110, b: 0.102, a: 1.0 }, radius: 6 },
                     { kind: "line", x1: 18, y1: 68, x2: 340, y2: 68, width: 2, color: { r: 0.267, g: 0.278, b: 0.255, a: 1.0 } },
                     { kind: "path", fill: false, stroke_width: 2.5, color: { r: 0.510, g: 0.616, b: 0.537, a: 1.0 }, ops: [{ op: "move_to", x: 18, y: 60 }, { op: "curve_to", x: 140, y: 14, cx: 80, cy: 14 }, { op: "curve_to", x: 260, y: 52, cx: 200, cy: 52 }, { op: "line_to", x: 336, y: 22 }] },
-                    { kind: "text", text: "P0 Vector Curve + Line + Text", x: 22, y: 12, size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
+                    { kind: "text", text: "Quadratic path", x: 66, y: 44, size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
                   ]}
                 />
               </panel>

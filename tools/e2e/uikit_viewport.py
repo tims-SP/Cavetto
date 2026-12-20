@@ -337,13 +337,15 @@ def vector_pixels(image, viewport, rect):
             or not all(_same(pixel(x, 68), (68, 71, 65)) for x in range(24, 331, 10))):
         raise AssertionError("Missing vector background or line")
     # Sample each section in the curve's local coordinate system. Allow
-    # antialiasing at a fractional y and avoid the text overlap on the left.
+    # antialiasing at a fractional y. The caption must fit below the curve.
     curve = [(48, 40), (230, 50), (260, 52), (298, 37), (332, 24)]
     for x, y in curve:
         if not any(_same(pixel(x + dx, y + dy), (130, 157, 137))
                    for dx in (-1, 0, 1) for dy in (-2, -1, 0, 1, 2)):
             raise AssertionError(f"Missing vector curve at {x}, {y}")
-    columns = sum(any(min(pixel(x, y)) >= 158 for y in range(12, 32)) for x in range(22, 205))
+    if any(min(pixel(x, y)) >= 158 for y in range(8, 38) for x in range(22, 206)):
+        raise AssertionError("Unexpected text over the curve")
+    columns = sum(any(min(pixel(x, y)) >= 158 for y in range(44, 64)) for x in range(66, 178))
     if columns < 45:
         raise AssertionError("Missing shaped canvas text")
     return {"curve_samples": len(curve), "text_columns": columns}
