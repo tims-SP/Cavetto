@@ -71,6 +71,16 @@ function digestOf(context:object):string {
   return digest;
 }
 
+export function keyCertIdentity(context:unknown):string {
+  if(context===null || typeof context!=="object" || Array.isArray(context)) {
+    invalid("context","of type object",context);
+  }
+  const opts=context as Options;
+  const hasIdentity=contextIdentity(context)!==undefined || opts.key!=null || opts.cert!=null || opts.pfx!=null;
+  if(!hasIdentity) throw new Error("SetKeyCert");
+  return digestOf(context as object);
+}
+
 // Push the current registry to the native listener. The host rejects any
 // identity that was not installed, so a stale digest surfaces as EACCES.
 function sync(server:object,id:unknown):void {
@@ -104,11 +114,7 @@ export function setSecureContext(server:object,options:unknown):undefined {
   if(options===null || typeof options!=="object" || Array.isArray(options)) {
     invalid("options","of type object",options);
   }
-  const opts=options as Options;
-  const digest=serverIdentity(opts);
-  if(digest===undefined || !rpc("tls_context_check",digest)) {
-    throw Object.assign(new Error("TLS identity must be installed by the host"),{code:"EACCES"});
-  }
+  const digest=digestOf(options);
   const id=(server as {_id?:unknown})._id;
   if(typeof id==="number") rpc("tls_context_set",id,null,digest);
   defaults.set(server,digest);

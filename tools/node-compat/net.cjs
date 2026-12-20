@@ -359,7 +359,7 @@ class Server extends EventEmitter{
   let endpoint;
   try{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
-    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null);
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback);
    if(binding)bound.consumed(this);
   }catch(e){bound.release(this);throw e}
   this._id=endpoint.id;
@@ -379,10 +379,12 @@ class Server extends EventEmitter{
      (this.options.blockList && (!info.remoteAddress || !info.remoteFamily ||
       this.options.blockList.check(info.remoteAddress,info.remoteFamily)))){
    b.rpc('command',id,'close');
+   if(info.helloToken!==undefined)this._tlsHelloFailed(info.helloToken);
    this.emit('drop',info);
    return;
   }
-  const socket=this._socket();
+  const socket=info.helloToken===undefined?this._socket():this._takeHello(info.helloToken);
+  if(!socket||socket.destroyed){b.rpc('command',id,'close');return}
   socket._adoptEndpoints(info);
   Object.assign(socket,{server:this,_scope:this._scope,_id:id});
   socket._pipe=typeof this._address==="string";

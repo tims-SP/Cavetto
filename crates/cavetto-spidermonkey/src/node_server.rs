@@ -38,6 +38,7 @@ mod chunked;
 mod validation;
 mod field_case;
 mod http2;
+mod hello;
 pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
@@ -298,6 +299,8 @@ pub struct UpgradeTicket {
     pub lease: Arc<SocketLease>,
 }
 enum Event {
+    ClientHello(u64, u64, Value, hello::Reply),
+    HelloFailed(u64, u64),
     Connection(u64, u64, Value, ConnectionControl),
     Trailers(u64, Vec<String>, Vec<String>),
     ConnectionClosed(u64, u64),
@@ -961,6 +964,7 @@ pub struct NodeServer {
     #[cfg(target_os = "linux")]
     unix_reserved: HashMap<u64, bound::Held<unix::Reservation>>,
     listeners: HashMap<u64, Listener>,
+    hellos: HashMap<u64, hello::Reply>,
     requests: HashMap<u64, RequestSlot>,
     connections: HashMap<u64, ConnectionControl>,
     draining: HashSet<u64>,
@@ -1000,6 +1004,7 @@ impl NodeServer {
             unix_reserved: HashMap::new(),
             listener_limit: if self_dial { 16 } else { 1 },
             listeners: HashMap::new(),
+            hellos: HashMap::new(),
             requests: HashMap::new(),
             connections: HashMap::new(),
             draining: HashSet::new(),
@@ -1101,6 +1106,19 @@ impl NodeServer {
         resolver.set(pattern, identity)
     }
 
+    pub(super) fn reply_hello(
+        &mut self,
+        token: u64,
+        index: Option<usize>,
+        identity: Option<Arc<rustls::sign::CertifiedKey>>,
+    ) -> bool {
+        let Some(reply) = self.hellos.remove(&token) else { return false };
+        match index {
+            Some(index) => reply.send(hello::Choice { index, identity }).is_ok(),
+            None => true, // dropping the sender rejects this handshake
+        }
+    }
+
     pub fn listen(
         &mut self,
         host: &str,
@@ -1112,7 +1130,11 @@ impl NodeServer {
         validation: u64,
         reservation: Option<u64>,
         protocols: Vec<Vec<u8>>,
+        callback: bool,
     ) -> Result<Value, String> {
+        if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
+            return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
+        }
         let header_deadline = timeouts.into_iter().filter(|v| *v != 0)
             .map(Duration::from_millis).fold(IO_TIMEOUT, Duration::min);
         if self.metrics.event_overflow.load(Ordering::Acquire) {
@@ -1247,7 +1269,27 @@ impl NodeServer {
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
                         let handshake_started=std::time::Instant::now();
-                        let (stream, leaf, sigalgs)=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),contexts::with_leaf(tls.accept(stream)))=>match r{Ok((Ok(s),leaf,sigalgs))=>(s,leaf,sigalgs),_=>return}};
+                        let mut token = None;
+                        let accepted = {
+                            let handshake = async {
+                                if callback {
+                                    hello::accept(tls, stream, &events, sid, &mut token).await
+                                } else {
+                                    tls.accept(stream).await
+                                }
+                            };
+                            tokio::select! {
+                                biased;
+                                _ = cancelled(&mut c) => None,
+                                result = tokio::time::timeout(Duration::from_secs(5), contexts::with_leaf(handshake)) => result.ok(),
+                            }
+                        };
+                        let Some((Ok(stream), leaf, sigalgs)) = accepted else {
+                            if let Some(token) = token {
+                                let _ = events.send(Event::HelloFailed(sid, token));
+                            }
+                            return;
+                        };
                         if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") { return; }
                         let handshake_ns=handshake_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
@@ -1258,6 +1300,7 @@ impl NodeServer {
                                 let mut info = metadata();
                                 let tls = stream.get_ref().1;
                                 info["servername"] = json!(tls.server_name());
+                                if let Some(token) = token { info["helloToken"] = json!(token); }
                                 if let Some(leaf) = leaf {
                                     use base64::{engine::general_purpose::STANDARD, Engine};
                                     info["localLeaf"] = json!(STANDARD.encode(leaf.as_ref()));
@@ -1646,6 +1689,16 @@ impl NodeServer {
         for _ in 0..EVENT_LIMIT {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
+                Event::ClientHello(server, token, info, reply) => {
+                    if !reply.is_closed() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                        self.hellos.insert(token, reply);
+                        out.push(json!(["tls_hello", server, info]));
+                    }
+                }
+                Event::HelloFailed(server, token) => {
+                    self.hellos.remove(&token);
+                    out.push(json!(["tls_hello_failed", server, token]));
+                }
                 Event::Connection(server, id, info, control) => {
                     self.connections.insert(id, control);
                     if !info.is_null() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {

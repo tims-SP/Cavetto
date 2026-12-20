@@ -545,6 +545,21 @@ impl NodeHost {
             // Select an installed identity for one raw TCP TLS listener. The
             // application supplies only a digest; the host resolves it against
             // its own configuration, so a forged digest cannot install a key.
+            "tls_hello_reply" => {
+                let token = a[0].as_u64().ok_or("EINVAL: TLS ClientHello token")?;
+                let index = a[1].as_u64().and_then(|i| usize::try_from(i).ok());
+                let identity = if a[2].is_null() || index.is_none() {
+                    None
+                } else {
+                    let digest = a[2].as_str().ok_or("EINVAL: identity digest")?;
+                    Some(super::node_server::contexts::resolve_identity(
+                        &self.config.server_identity,
+                        &self.server_contexts,
+                        digest,
+                    )?)
+                };
+                json!(self.server.reply_hello(token, index, identity))
+            }
             "tls_context_set" => {
                 let listener = a[0].as_u64().ok_or("EINVAL: listener id")?;
                 let pattern = match a[1].as_str() {
@@ -603,6 +618,7 @@ impl NodeHost {
                 a[7].as_u64().unwrap_or(0),
                 a[8].as_u64(),
                 alpn::decode(&a[9])?,
+                a[10].as_bool() == Some(true),
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);

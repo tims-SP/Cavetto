@@ -5,6 +5,8 @@ const tlsContext=require("./tls-context.ts");
 const tlsSni=require("./tls-sni.ts");
 const fragment=require("./tls-fragment.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
+// Only a live ClientHello callback can select the identity used by rustls.
+const activeHellos=new WeakMap();
 class TLSSocket extends Socket{
  #hasCA;#rejectUnauthorized;#servername;
  constructor(options={}){
@@ -99,6 +101,13 @@ class TLSSocket extends Socket{
   if(typeof out!=='string')throw Object.assign(Error('TLS keying material unavailable'),{code:'ERR_TLS_INVALID_STATE'});
   return Buffer.from(out,'base64');
  }
+ setKeyCert(options){
+  if(this.destroyed)return;
+  const digest=tlsSni.keyCertIdentity(options);
+  const hello=activeHellos.get(this);
+  if(!hello)throw Object.assign(Error('No pending TLS handshake'),{code:'ERR_TLS_INVALID_STATE'});
+  hello.identity=digest;
+ }
  setMaxSendFragment(size){
   if(typeof size!=='number'){
    throw Object.assign(TypeError('The "size" argument must be of type number. Received '+require('./argument-errors.ts').received(size)),{code:'ERR_INVALID_ARG_TYPE'});
@@ -165,9 +174,48 @@ class Server extends TcpServer{
    throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
   }
   super(options);
+  const {ALPNProtocols,ALPNCallback}=options??{};
+  if(ALPNCallback!==undefined){
+   if(typeof ALPNCallback!=='function')throw Object.assign(TypeError('Expected an ALPN callback'),{code:'ERR_INVALID_ARG_TYPE'});
+   if(ALPNProtocols!==undefined)throw Object.assign(TypeError('Conflicting ALPN options'),{code:'ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS'});
+  }
   this._tls=true;
   this._alpnProtocols=protocols;
+  this._alpnCallback=ALPNCallback;
+  this._hello=new Map();
   if(listener)this.on('secureConnection',listener);
+ }
+ _tlsHello({token,servername,protocols}){
+  const socket=this._socket();
+  socket.server=this;
+  socket.servername=servername??false;
+  socket._scope=this._scope;
+  this._hello.set(token,socket);
+  const hello={identity:null};
+  activeHellos.set(socket,hello);
+  try{
+   const selected=context.scope(this._scope,this._alpnCallback,socket,[{servername,protocols:protocols.slice()}]);
+   const index=protocols.indexOf(selected);
+   if(index<0&&selected!==undefined)
+    throw Object.assign(TypeError('The ALPN callback returned an invalid protocol'),{code:'ERR_TLS_ALPN_CALLBACK_INVALID_RESULT'});
+   if(!b.rpc('tls_hello_reply',token,socket.destroyed?-1:index,hello.identity))this._tlsHelloFailed(token);
+  }catch(error){
+   b.rpc('tls_hello_reply',token,-1,null);
+   this._tlsHelloFailed(token);
+   throw error;
+  }finally{activeHellos.delete(socket)}
+ }
+ _closed(){
+  for(const token of this._hello.keys())this._tlsHelloFailed(token);
+  super._closed();
+ }
+ _takeHello(token){
+  const socket=this._hello.get(token);
+  this._hello.delete(token);
+  return socket;
+ }
+ _tlsHelloFailed(token){
+  this._takeHello(token)?.destroy();
  }
  addContext(servername,context){
   return tlsSni.addContext(this,servername,context);

@@ -46,6 +46,8 @@ function pump(){
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){fire(id);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
+ if(kind==='tls_hello'){const server=servers.get(id);if(server)server._tlsHello(value);else rpc("tls_hello_reply",value.token,-1,null);continue}
+ if(kind==='tls_hello_failed'){servers.get(id)?._tlsHelloFailed(value);continue}
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}
  if(kind==='http_disconnected'){servers.get(id)?._disconnected(value);continue}
  if(kind==='http_request'){const server=servers.get(value.server);if(server)server._request(id,value);else rpc('http_abort',id);continue}
