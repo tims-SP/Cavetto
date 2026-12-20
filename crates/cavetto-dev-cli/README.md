@@ -15,6 +15,12 @@
 ## 内部组成
 - `src/`：CLI 参数解析、协议客户端与子命令。
 
+## 选择与诊断目标
+
+在工程目录运行 `cavetto-dev targets`，用 `cavetto-dev --target <pid> doctor` 核对 `target.backend`、`execution_mode`、脚本引擎、会话和浏览器连接。选择失败或断开时查 `connection_error`。本地 `display` 与 `wayland_display` 只反映命令行进程的环境。检查实际绘制路径用 `cavetto-dev --target <pid> render stats`，图形验收仍需核对窗口或浏览器画面。
+
+普通命令输出一份结果，执行成功返回 0，客户端或写入错误返回 1，收到明确失败回执返回 2。管道下游提前关闭时保留操作的退出码。使用 `mcp-stdio` 时，客户端关闭结果管道后中继在发现写入中断时停止读取请求。
+
 ## 签名与安装独立应用
 
 这里的 `package` 和 `registry` 命令适用于[从 SDK 工程单独发布的应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。更新随系统分组交付的 Shell、Reader 等应用时，请查看 [Foundation 整组签名与试用](#foundation-整组签名与试用)。两种格式、授权边界和安装目录彼此独立。

@@ -878,6 +878,16 @@ fn source_bundle(path: &Path, revision: Option<&str>, target: &Value) -> Result<
     }))
 }
 
+/// A pipeline consumer may finish before we do. A closed pipe is normal,
+/// but a full filesystem or a failed flush must be reported to the caller.
+fn output_line(mut destination: impl Write, line: &str) -> io::Result<bool> {
+    match writeln!(destination, "{line}").and_then(|()| destination.flush()) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn main() {
     let builder = std::thread::Builder::new()
         .name("cavetto-dev-cli".to_string())
@@ -888,7 +898,10 @@ fn main() {
             match run(&cli) {
                 Ok(val) => {
                     if !matches!(cli.cmd, Cmd::McpStdio) {
-                        println!("{}", render(&val, cli.format));
+                        if let Err(err) = output_line(io::stdout().lock(), &render(&val, cli.format)) {
+                            let _ = writeln!(io::stderr().lock(), "cavetto-dev output error: {err}");
+                            return 1;
+                        }
                     }
                     if val.get("ok").and_then(Value::as_bool) == Some(false) {
                         2
@@ -897,7 +910,7 @@ fn main() {
                     }
                 }
                 Err(err) => {
-                    eprintln!("cavetto-dev error: {err}");
+                    let _ = writeln!(io::stderr().lock(), "cavetto-dev error: {err}");
                     1
                 }
             }
@@ -1820,7 +1833,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     continue;
                 }
                 let req: Value = serde_json::from_str(&l).unwrap_or(json!({}));
-                match client
+                let reply = match client
                     .post(&url)
                     .bearer_auth(&token)
                     .json(&req)
@@ -1828,31 +1841,27 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     .and_then(|r| r.text())
                 {
                     Ok(txt) if txt.is_empty() => continue,
-                    Ok(txt) => {
-                        let _ = writeln!(stdout, "{txt}");
-                        let _ = stdout.flush();
-                    }
-                    Err(e) => {
-                        let _ = writeln!(stdout, "{}", json!({"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":e.to_string()}}));
-                        let _ = stdout.flush();
-                    }
+                    Ok(txt) => txt,
+                    Err(e) => json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32000,"message":e.to_string()}}).to_string(),
+                };
+                if !output_line(&mut stdout, &reply).map_err(|e| format!("writing MCP reply: {e}"))? {
+                    break;
                 }
             }
             Ok(json!({ "ok": true }))
         }
         Cmd::Doctor => {
-            let zed = PathBuf::from(".zed-source/Cargo.toml").exists();
-            let xvfb = std::env::var("DISPLAY").ok();
             let live = discover_ready_targets(&default_ready_dir(), false);
-            let resolved = resolve_endpoint(cli).ok();
-            let status = resolved.as_ref().map(|ep| {
-                rpc_at(cli, ep, "session.status", json!({}))
-                    .unwrap_or_else(|e| json!({"ok": false, "error": e}))
-            }).unwrap_or(Value::Null);
+            let resolved = resolve_endpoint(cli);
+            let status = resolved.as_ref().map_err(Clone::clone)
+                .and_then(|ep| rpc_at(cli, ep, "session.status", json!({})))
+                .unwrap_or_else(|e| json!({"ok": false, "error": e}));
             Ok(json!({
-                "zed_v1_30_2_staged": zed,
-                "display": xvfb,
-                "resolved_endpoint": resolved,
+                "display": std::env::var("DISPLAY").ok(),
+                "wayland_display": std::env::var("WAYLAND_DISPLAY").ok(),
+                "resolved_endpoint": resolved.ok().filter(|ep| reqwest::Url::parse(ep).is_ok_and(|url|
+                    url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
+                )),
                 "session_id": status["sessionId"],
                 "preview_url": status["data"]["app"]["preview_url"],
                 "target": status["data"]["target"],
@@ -1867,6 +1876,42 @@ fn run(cli: &Cli) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_stops_when_the_reader_leaves_and_reports_other_failures() {
+        struct FailingWriter(io::ErrorKind, bool);
+        impl Write for FailingWriter {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.1 { Ok(bytes.len()) } else { Err(self.0.into()) }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+        let mut bytes = Vec::new();
+        assert!(output_line(&mut bytes, "one").unwrap());
+        assert_eq!(bytes, b"one\n");
+        for flush in [true, false] {
+            assert!(!output_line(FailingWriter(io::ErrorKind::BrokenPipe, flush), "two").unwrap());
+            let failure = output_line(FailingWriter(io::ErrorKind::StorageFull, flush), "three");
+            assert_eq!(failure.unwrap_err().kind(), io::ErrorKind::StorageFull);
+        }
+    }
+
+    #[test]
+    fn doctor_explains_missing_targets_and_never_echoes_endpoint_secrets() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("absent.json");
+        let cli = Cli::parse_from(["cli", "--ready-file", missing.to_str().unwrap(), "doctor"]);
+        let diagnosis = run(&cli).unwrap();
+        assert!(diagnosis["connection_error"].as_str().unwrap().contains("ready file"));
+        assert!(diagnosis["target"].is_null() && diagnosis["resolved_endpoint"].is_null());
+        assert!(diagnosis.get("zed_v1_30_2_staged").is_none());
+        let cli = Cli::parse_from(["cli", "--endpoint", "https://example.invalid/?key=private-value", "doctor"]);
+        let diagnosis = run(&cli).unwrap();
+        assert!(diagnosis["resolved_endpoint"].is_null());
+        assert!(!diagnosis.to_string().contains("private-value"));
+    }
 
     #[test]
     fn acquire_keeps_default_ttl_and_allows_short_preview_leases() {
