@@ -28,6 +28,8 @@ node tools/node-compat/module-resolution-interop.mts "$exe" /workspace/node-offi
 node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official > process-kill-interop.json
 node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
 node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
+node tools/node-compat/worker-cpu-interop.mts "$exe" /workspace/node-official > worker-cpu-interop.json
+node tools/node-compat/tls-fragment-interop.mts "$exe" /workspace/node-official > tls-fragment-interop.json
 node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
 node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json

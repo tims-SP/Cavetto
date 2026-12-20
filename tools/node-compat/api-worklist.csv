@@ -36,7 +36,7 @@ P2,module,顶层,getCompileCacheDir,宿主与引擎边界,尚缺名称,核对未
 P3,worker_threads,原型,Worker.stdin,流与生命周期,已补齐名称,核对 stdin 选项、写入背压、结束和 Worker 退出后的流状态
 P3,worker_threads,原型,Worker.stdout,流与生命周期,已补齐名称,核对默认转发、独立捕获、跨块 UTF-8、背压和退出前排空
 P3,worker_threads,原型,Worker.stderr,流与生命周期,已补齐名称,核对诊断输出与 stdout 分离、默认转发、重定向及结束顺序
-P3,worker_threads,原型,Worker.cpuUsage,宿主统计,尚缺名称,对照线程独立 CPU 用量、前次读数差值和退出后的错误
+P3,worker_threads,原型,Worker.cpuUsage,宿主统计,已补齐名称,对照线程独立 CPU 用量、前次读数差值和退出后的错误
 P3,worker_threads,原型,Worker.resourceLimits,宿主统计,尚缺名称,核对可执行的资源限制、无效输入及退出后的属性值，排除 V8 实现细节
 P3,worker_threads,顶层,moveMessagePortToContext,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
 P3,worker_threads,原型,Worker.getHeapSnapshot,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
@@ -73,7 +73,7 @@ P4,tls,原型,TLSSocket.getSharedSigalgs,握手信息,尚缺名称,核对本地�
 P4,tls,原型,TLSSocket.disableRenegotiation,协议控制,已补齐名称,核对重复禁用、后续协商错误及既有连接状态
 P4,tls,原型,TLSSocket.renegotiate,协议控制,已补齐名称,按 TLS 版本核对协商结果、回调、错误及禁用后的行为
 P4,tls,原型,TLSSocket.enableTrace,协议控制,尚缺名称,核对调用时机、重复调用和跟踪输出的作用范围，避免记录秘密
-P4,tls,原型,TLSSocket.setMaxSendFragment,协议控制,尚缺名称,核对合法边界、越界值、返回值及真实 TLS 记录分片
+P4,tls,原型,TLSSocket.setMaxSendFragment,协议控制,已补齐名称,核对合法边界、越界值、返回值及真实 TLS 记录分片
 P5,async_hooks,顶层,asyncWrapProviders,诊断枚举,已补齐名称,对照 Node 24 枚举及属性描述符，区分实际事件来源
 P5,console,顶层,context,引擎专有，排除,按范围排除,Inspector 控制台诊断
 P5,console,顶层,createTask,引擎专有，排除,按范围排除,Inspector 控制台诊断

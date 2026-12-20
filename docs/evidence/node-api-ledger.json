@@ -2059,7 +2059,8 @@
         "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。",
         "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。",
         "详细对端证书只从宿主提供的 extra 补全本地根。服务端密钥和证书须与宿主安装的身份一致。",
-        "rustls 禁止传统重协商，未接入 TLS 1.2 成功重协商。"
+        "rustls 禁止传统重协商，未接入 TLS 1.2 成功重协商。",
+        "发送分片上限为 512 至 16384 字节，作用于后续写入。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -2078,7 +2079,8 @@
         "crates/cavetto-spidermonkey/src/node_io/trust.rs",
         "tools/node-compat/x509.ts",
         "tools/node-compat/tls-peer.ts",
-        "tools/node-compat/tls-peer-interop.mts"
+        "tools/node-compat/tls-peer-interop.mts",
+        "tools/node-compat/tls-fragment.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2090,7 +2092,8 @@
         "tools/node-compat/tls-interop.mts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/tls-ca-interop.mts",
-        "tools/node-compat/tls-control-interop.mts"
+        "tools/node-compat/tls-control-interop.mts",
+        "tools/node-compat/tls-fragment-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -2103,7 +2106,8 @@
         "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性",
         "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝",
         "Rustls 回环连接的本地与对端证书、两级及三级证书链、协商套件和临时密钥信息，另对照握手前与关闭后的返回值。",
-        "握手前设置 SNI、服务端拒绝修改、TLS 1.3 重协商错误与回调时序"
+        "握手前设置 SNI、服务端拒绝修改、TLS 1.3 重协商错误与回调时序",
+        "TLS 发送分片的整数边界、应用消息内容、写回调和收到 EOF 后立即销毁"
       ],
       "note": ""
     },
@@ -2343,7 +2347,8 @@
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
         "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
         "SHARE_ENV 限同一应用实例。Linux 工作线程仅支持同步启动经宿主授权的应用入口，不支持任意命令、异步子进程或 IPC。",
-        "工作线程标准流共用服务帧，每路待发送数据上限为 1 MiB。"
+        "工作线程标准流共用服务帧，每路待发送数据上限为 1 MiB。",
+        "线程 CPU 统计只在 Linux 原生端验证，采样在子线程处理请求时发生。"
       ],
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
@@ -2394,7 +2399,9 @@
         "tools/node-compat/worker-env-fixture.cjs",
         "tools/node-compat/worker-child-fixture.cjs",
         "tools/node-compat/worker-stdio-interop.mts",
-        "tools/node-compat/worker-stdio-fixture.cjs"
+        "tools/node-compat/worker-stdio-fixture.cjs",
+        "tools/node-compat/worker-cpu-interop.mts",
+        "tools/node-compat/worker-cpu-fixture.cjs"
       ],
       "tested_surfaces": [
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
@@ -2408,7 +2415,8 @@
         "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口",
         "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
         "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
-        "预打包 Worker 的标准输入、二进制输出、错误流、默认转发与跨帧写入"
+        "预打包 Worker 的标准输入、二进制输出、错误流、默认转发与跨帧写入",
+        "Worker.cpuUsage 的累计与差值、同步校验、并发请求和退出后的拒绝"
       ],
       "note": ""
     },
