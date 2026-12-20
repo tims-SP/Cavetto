@@ -1810,7 +1810,7 @@
       "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "仅 dot 和简化 TAP 文本生成器"
+        "支持事件流输入。未接入 Node CLI 的报告器加载和文件重定向。TAP 格式、Spec 覆盖率表、彩色输出及异常堆栈仍有差异。"
       ],
       "source_refs": [
         "tools/node-compat/test-reporters.ts"
@@ -1820,7 +1820,10 @@
         "tools/node-compat/portable-smoke.ts"
       ],
       "tested_surfaces": [
-        "dot 消费测试事件"
+        "dot 消费测试事件",
+        "JUnit 的嵌套套件、跳过计数、时间单位与 XML 转义",
+        "Spec 事件缩进、跳过提示和诊断文本",
+        "LCOV 多文件、匿名函数、分支和行覆盖率排序"
       ],
       "note": ""
     }

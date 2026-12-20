@@ -98,7 +98,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。本轮前后注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 138 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。本轮前后注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 135 个。
 
 这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，235 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
 
@@ -111,6 +111,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - `process.env`、`title`、`umask` 只更改当前应用，文件创建仍受宿主掩码约束。`os.userInfo()` 返回当前 Linux 账户信息，应用主目录路径保持虚拟化。优先级读写仅面向当前运行线程。共享宿主默认不授权修改优先级，独占运行线程可通过 `NodeConfig.allow_thread_priority` 开启。
 - 文件 Blob 按块读取并核对元数据，watchFile 使用轮询。压缩流在关闭时统一向 Rust 任务提交数据，输入与输出各限 8 MiB，尚未实现增量处理。
 - `node:buffer` 的 `constants` 与旧名称共享数值。Buffer 上限来自 buffer 6，字符串上限来自 SpiderMonkey 的 `JS::MaxStringLength`。额外运行的 `test-buffer-constants.js` 因 V8 与 SpiderMonkey 的 RangeError 文本不同而失败。单独验证上限长度的字符串可创建，增加一个字符即抛出 RangeError。
+- `node:test/reporters` 的五个公开名称均可加载。双端冒烟用合成事件检查 JUnit 嵌套和转义、Spec 缩进与诊断、LCOV 多文件覆盖率输出。未接入 Node CLI 加载报告器和重定向输出的流程，因此未将上游 CLI 测试计为通过。TAP 仍为简化实现，Spec 覆盖率表、颜色和错误堆栈尚未对齐。
 - 原生 `node:perf_hooks` 支持手动记录资源计时，含网络阶段、响应体属性、缓冲区溢出事件与观察者。事件循环利用率按当前应用进入宿主事件循环后等待下一次输入的时长计算，应用内同步操作计为活跃时间。未接入 fetch 自动采集。常量表用于读取参考数值，不采集 V8 垃圾回收事件。
 - 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。直方图共享仅覆盖同一应用内的顶层结构化克隆，尚未覆盖嵌套对象和跨 Worker 传递。
 - 原生 `node:repl` 的 `isValidSyntax` 通过 Rust 绑定解析并直接释放 SpiderMonkey stencil，不实例化、缓存或执行输入。顶层 await 的支持仍受脚本解析语境限制。编辑模式支持补全共同前缀。额外运行的 `test-repl-custom-eval.js` 在 SpiderMonkey 通过，参考 Node 超时。

@@ -22,6 +22,8 @@ node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extr
 
 The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 125-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
 
+The portable smoke test feeds nested test events to JUnit and Spec, then checks LCOV output for multiple files with out-of-order line hits. These checks cover the public reporters independently of Node CLI process startup and output redirection.
+
 The histogram comparison checks byte-for-byte CBOR exports and cross-runtime imports for 15 layouts. The upstream density tests read the original `qrde-r-oracle.json` fixture. Histogram sharing covers top-level structured clones in one application. Nested graphs and cross-worker transfers remain unverified.
 
 The standalone Linux runner uses a dedicated thread and enables `NodeConfig.allow_thread_priority` for the OS tests. Keep it disabled for shared runtime threads, since a priority change persists beyond the realm. The active TCP handle case uses an ephemeral loopback listener. Reference stdout and stderr go to a regular file to avoid a test-runner pipe changing the active handles.
