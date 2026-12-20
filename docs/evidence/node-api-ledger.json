@@ -1262,7 +1262,8 @@
         "名称取自 Node 24.24.0 快照，限已注册内置模块，不提供运行时源码加载。",
         "编译缓存仅限原生应用入口的 SpiderMonkey 受保护 stencil，按虚拟目录和产物归属，需要应用文件授权；不提供通用 JS 模块缓存",
         "module.stripTypeScriptTypes 仅返回转换文本，不加载或执行结果，不提供文件模块分析",
-        "module.register 仅用于原生目标及显式打包的加载器。动态导入只执行预打包入口、内置模块和 JSON。加载器使用独立 Worker，消息受现有 JSON 通道预算约束，不支持传递 MessagePort。"
+        "module.register 仅用于原生目标及显式打包的加载器。动态导入只执行预打包入口、内置模块和 JSON。加载器使用独立 Worker，消息受现有 JSON 通道预算约束，不支持传递 MessagePort。",
+        "原生插件 ABI 不在当前宿主授权范围。process.dlopen 只对齐 Node 禁用插件时的拒绝行为。未提供本地二进制加载。"
       ],
       "source_refs": [
         "tools/node-compat/module.ts",
@@ -1285,7 +1286,8 @@
         "tools/node-compat/loader-build.cjs",
         "tools/node-compat/module-loader-worker.ts",
         "tools/node-compat/module-register.ts",
-        "crates/cavetto-spidermonkey/src/node_threads.rs"
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "tools/node-compat/process.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1303,7 +1305,8 @@
         "tools/node-compat/run-main-interop.mts",
         "tools/node-compat/main-script-interop.mts",
         "tools/node-compat/main-build-interop.mts",
-        "tools/node-compat/module-register-interop.mts"
+        "tools/node-compat/module-register-interop.mts",
+        "tools/node-compat/addon-interop.mts"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
@@ -1316,7 +1319,8 @@
         "enableCompileCache、flushCompileCache、getCompileCacheDir 的启用和禁用、重复调用、路径冲突、冷启动、热启动及失效",
         "module.stripTypeScriptTypes 按 Node 24.24.0 的 36 组源文本和 17 组转换输入核对空白、注释、枚举、语法与选项诊断、sourceURL 和内联源码映射",
         "module.runMain 通过包目录和文件路径重复加载预打包脚本，核对 CJS 主模块身份、缓存以及 ESM 相对 Promise 和 setImmediate 的执行顺序",
-        "Linux module.register 异步钩子链、初始化数据和同步错误、内部线程、虚拟 JSON、内置模块与并发导入缓存"
+        "Linux module.register 异步钩子链、初始化数据和同步错误、内部线程、虚拟 JSON、内置模块与并发导入缓存",
+        "Linux createRequire 对 .node 的应用文件查找、包入口、扩展优先级、失败缓存清理和 process.dlopen 的禁用行为及 JS 分派"
       ],
       "note": ""
     },
@@ -1691,7 +1695,8 @@
         "process.reallyExit 仅终止当前应用实例，跳过监听器，不终止宿主进程",
         "应用中止只终止该实例，只有独立的 Linux 子入口测试进程发出 SIGABRT",
         "仅 Linux 独占进程显式选择 IsolatedCredentials 后可以修改进程身份，授权仍受操作系统限制。特权切换到另一用户及组尚未验证。",
-        "仅接受宿主预先授权的 /cavetto 和完整参数。未授权路径返回 ERR_ACCESS_DENIED，不支持任意原生程序及其 ENOENT 终止路径。"
+        "仅接受宿主预先授权的 /cavetto 和完整参数。未授权路径返回 ERR_ACCESS_DENIED，不支持任意原生程序及其 ENOENT 终止路径。",
+        "原生插件 ABI 不在当前宿主授权范围。process.dlopen 只对齐 Node 禁用插件时的拒绝行为。未提供本地二进制加载。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1729,7 +1734,8 @@
         "tools/node-compat/process-signals.ts",
         "tools/node-compat/process-credentials.ts",
         "crates/cavetto-spidermonkey/src/node_host/credentials.rs",
-        "tools/node-compat/process-execve.ts"
+        "tools/node-compat/process-execve.ts",
+        "tools/node-compat/module-json.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1749,7 +1755,8 @@
         "tools/node-compat/really-exit-interop.mts",
         "tools/node-compat/process-abort-interop.mts",
         "tools/node-compat/process-credentials-interop.mts",
-        "tools/node-compat/process-execve-interop.mts"
+        "tools/node-compat/process-execve-interop.mts",
+        "tools/node-compat/addon-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1769,7 +1776,8 @@
         "process.reallyExit 终止当前应用实例并跳过退出监听器",
         "process.abort 的不可构造性、隔离子进程 SIGABRT 和 exit、close 顺序",
         "Linux 独占进程对照 setuid、seteuid、setgid、setegid、setgroups 和 initgroups，覆盖当前身份、未知名称、参数边界和默认宿主拒绝",
-        "Linux 独占进程通过 execve 替换应用入口。同一 PID、环境与工作目录、退出处理、参数校验、Worker、进程权限及端口重新绑定"
+        "Linux 独占进程通过 execve 替换应用入口。同一 PID、环境与工作目录、退出处理、参数校验、Worker、进程权限及端口重新绑定",
+        "Linux createRequire 对 .node 的应用文件查找、包入口、扩展优先级、失败缓存清理和 process.dlopen 的禁用行为及 JS 分派"
       ],
       "note": ""
     },
