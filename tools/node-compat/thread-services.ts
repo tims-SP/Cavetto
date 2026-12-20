@@ -9,6 +9,7 @@ type Delivery={kind:"send";id:number;to:number;text:string};
 type Receipt={kind:"receipt";id:number;to:number;status:Status};
 export type Request=LockRequest|BroadcastRequest|Delivery|Receipt|{kind:"cancel";id:number};
 export type Reply=LockReply|{kind:"data";id:number;value:unknown}|{kind:"message";id:number;from:number;text:string}|{kind:"result";id:number;status:Status};
+export type CpuReply={kind:"cpu";request:number;user:number;system:number}|{kind:"cpu";request:number;error:string};
 let threadId=0;
 let send:(req:Request)=>void;
 let next=1;

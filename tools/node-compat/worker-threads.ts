@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {EventEmitter} from "node:events";
 
-import type {Request} from "./thread-services.ts";
+import type {CpuReply,Request} from "./thread-services.ts";
 import type {Returned} from "./thread-net-protocol.ts";
 import {postBindings,prepareBindings,restore} from "./thread-net-host.ts";
 import {service,disconnect} from "./thread-hub.ts";
@@ -140,6 +140,7 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
 }
 
 import {workerEnvironment} from "./process-env.ts";
+import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {nextId, rpc, startWorker, workerEvents} from "./bridge.cjs";
@@ -184,6 +185,26 @@ class WorkerOutput extends Readable {
   endStream() { this.push(null); }
 }
 
+type CpuSample = {user: number; system: number};
+type CpuPending = {resolve: (sample: CpuSample) => void; reject: (error: Error) => void};
+let cpuRequest = 0;
+
+/**
+ * Node renders coded errors as "TypeError [ERR_CODE]: message". SpiderMonkey's
+ * default Error.prototype.toString ignores the code property, so install a
+ * non-enumerable toString that preserves name, code and message.
+ */
+function codedError<T extends Error>(error: T, code: string): T {
+  Object.defineProperty(error, "code", {value: code, enumerable: true, writable: true, configurable: true});
+  Object.defineProperty(error, "toString", {
+    value: () => `${error.name} [${code}]: ${error.message}`,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+  return error;
+}
+
 /** Executes only entries packaged by the host build. Never accepts source text. */
 export class Worker extends EventEmitter {
   #id = nextId();
@@ -192,6 +213,7 @@ export class Worker extends EventEmitter {
   readonly #stdin: WorkerStdin | null;
   readonly #stdout: WorkerOutput;
   readonly #stderr: WorkerOutput;
+  readonly #cpuPending = new Map<number, CpuPending>();
   constructor(filename: string, options: Options = {}) {
     super();
     if (typeof filename !== "string") {
@@ -232,7 +254,19 @@ export class Worker extends EventEmitter {
     workerStdio.attach(this.#id, "stderr", this.#stderr);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "service") {
-        const frame=value as Request|Returned;
+        const frame=value as Request|Returned|CpuReply;
+        if (frame.kind === "cpu") {
+          const pending = this.#cpuPending.get(frame.request);
+          if (pending) {
+            this.#cpuPending.delete(frame.request);
+            if ("error" in frame) {
+              pending.reject(Object.assign(new Error(frame.error), {code: frame.error.startsWith("ENOTSUP") ? "ENOTSUP" : "EIO"}));
+            } else {
+              pending.resolve({user: frame.user, system: frame.system});
+            }
+          }
+          return;
+        }
         if(frame.kind==="returnBindings") return this.emit("message",restore(this.#id,frame));
         if(workerStdio.intercept(this.#id, frame)) return;
         return service(this.#id,frame);
@@ -241,6 +275,10 @@ export class Worker extends EventEmitter {
         workerStdio.close(this.#id);
         disconnect(this.#id);
         workerEvents.delete(this.#id);
+        for (const pending of this.#cpuPending.values()) {
+          pending.reject(Object.assign(new Error("Worker is not running"), {code: "ERR_WORKER_NOT_RUNNING"}));
+        }
+        this.#cpuPending.clear();
         this.#id = -1;
       }
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
@@ -270,6 +308,57 @@ export class Worker extends EventEmitter {
     if (this.#stopping || this.#id===-1) return;
     if (transferList.length) postBindings(this.#id,value,transferList);
     else rpc("worker_post", this.#id, encodeMessage(value));
+  }
+  /**
+   * Sample the worker's own JS thread CPU time. The request travels over the
+   * private worker_service channel and is answered by the child's control("cpu")
+   * case, never through public messages.
+   */
+  cpuUsage(prev?: {user: number; system: number}): Promise<{user: number; system: number}> {
+    if (prev) {
+      if (typeof prev !== "object" || Array.isArray(prev)) {
+        throw codedError(new TypeError(`The "prev" argument must be of type object. Received ${received(prev)}`), "ERR_INVALID_ARG_TYPE");
+      }
+      for (const key of ["user", "system"] as const) {
+        const value = prev[key];
+        if (typeof value !== "number") {
+          throw codedError(new TypeError(`The "prev.${key}" argument must be of type number. Received ${received(value)}`), "ERR_INVALID_ARG_TYPE");
+        }
+        if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) {
+          throw codedError(new RangeError(`The value of "prev.${key}" is out of range. It must be >= 0 && <= ${Number.MAX_SAFE_INTEGER}. Received ${value}`), "ERR_OUT_OF_RANGE");
+        }
+      }
+    }
+    if (process.platform === "sunos") {
+      throw Object.assign(new Error("Operation failed: worker.cpuUsage() is not available on SunOS"), {code: "ERR_OPERATION_FAILED"});
+    }
+    const id = this.#id;
+    if (id === -1 || this.#stopping) {
+      return Promise.reject(Object.assign(new Error("Worker is not running"), {code: "ERR_WORKER_NOT_RUNNING"}));
+    }
+    return new Promise((resolve, reject) => {
+      if (this.#cpuPending.size >= 64) {
+        reject(Object.assign(new Error("Too many pending cpuUsage requests"), {code: "ENOBUFS"}));
+        return;
+      }
+      const request = ++cpuRequest;
+      this.#cpuPending.set(request, {
+        resolve: (current) => {
+          if (!prev) resolve({user: current.user, system: current.system});
+          else resolve({user: current.user - prev.user, system: current.system - prev.system});
+        },
+        reject,
+      });
+      try {
+        if (!rpc("worker_service", id, encodeMessage({kind: "cpu", request}))) {
+          this.#cpuPending.delete(request);
+          reject(Object.assign(new Error("Worker is not running"), {code: "ERR_WORKER_NOT_RUNNING"}));
+        }
+      } catch (error) {
+        this.#cpuPending.delete(request);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
   }
   async terminate(): Promise<number> {
     if (this.#id === -1) return 0;

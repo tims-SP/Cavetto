@@ -6,6 +6,7 @@ type Control = {
   (op:"post"|"service", message:string): void;
   (op:"env", message:string): unknown;
   (op:"entry_spawn_sync", message:string): Result;
+  (op:"cpu"): {kind:"cpu";user:number;system:number};
 };
 const host=globalThis as typeof globalThis & {__cavettoThreadControl?:Control};
 const channel=host.__cavettoThreadControl;

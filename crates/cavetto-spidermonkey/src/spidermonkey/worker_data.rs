@@ -136,6 +136,27 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 return Err("cannot decode worker environment".into());
             }
         }
+        "cpu" => {
+            #[cfg(target_os = "linux")]
+            {
+                use nix::sys::resource::{getrusage, UsageWho};
+                use nix::sys::time::TimeValLike;
+                let usage = getrusage(UsageWho::RUSAGE_THREAD)
+                    .map_err(|e| format!("getrusage: {e}"))?;
+                let response = json!({
+                    "kind": "cpu",
+                    "user": usage.user_time().num_microseconds(),
+                    "system": usage.system_time().num_microseconds(),
+                });
+                if !parse_json(cx, &response.to_string(), rval) {
+                    return Err("cannot decode worker cpu usage".into());
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return Err("ENOTSUP: worker.cpuUsage() is not available on this platform".into());
+            }
+        }
         "buffers" => {
             let packet = child
                 .packet

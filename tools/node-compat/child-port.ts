@@ -6,7 +6,7 @@ import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
-import {connect,deliver,busy,type Reply} from "./thread-services.ts";
+import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
@@ -15,6 +15,7 @@ import type {NetReply,Transfer,Ticket} from "./thread-net-protocol.ts";
 import {encodeMessage} from "./thread-message.ts";
 import {Readable,Writable} from "node:stream";
 import {childStdio} from "./worker-stdio.ts";
+type CpuRequest = {kind: "cpu"; request: number};
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
@@ -22,7 +23,7 @@ type WorkerInput = {filename: string; variables: [string,string][]|null; id: num
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
-  __cavettoThreadService: (frame:Reply|NetReply|Transfer)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|Transfer|CpuRequest)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -61,10 +62,22 @@ connect(threadId,frame=>transmit("service",encodeMessage(frame)));
 setupNet(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService=frame=>runEntry(()=>{
   if(frame.kind==="net") return receiveNet(frame);
+  if(frame.kind==="cpu") return deliverCpu(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
   if(childStdio.interceptChild(frame)) return;
   deliver(frame);
 });
+function deliverCpu(frame: CpuRequest) {
+  let reply: CpuReply;
+  try {
+    const sample = control("cpu");
+    reply = {kind: "cpu", request: frame.request, user: sample.user, system: sample.system};
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    reply = {kind: "cpu", request: frame.request, error: message.startsWith("ENOTSUP") ? message : "EIO: " + message};
+  }
+  transmit("service", encodeMessage(reply));
+}
 class ParentPort extends EventEmitter {
   postMessage(value: unknown, transfer: readonly unknown[] = []) {
     if (closed) return;
