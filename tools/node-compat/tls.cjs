@@ -8,8 +8,12 @@ const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),c
 // Only a live ClientHello callback can select the identity used by rustls.
 const activeHellos=new WeakMap();
 const offeredSessions=new WeakMap();
+// During a pending dial Node exposes the offered ticket. Keep only a bounded
+// index of public ticket values. Only the host can decide to resume a session.
+const sessionTickets=new Map();
 class TLSSocket extends Socket{
  #session=null;
+ #ticket;
  #hasCA;#rejectUnauthorized;#servername;
  constructor(socket,settings){
   const wrap=socket instanceof Socket && settings?.isServer===true;
@@ -137,6 +141,7 @@ class TLSSocket extends Socket{
     return;
    }
   }
+  if(!info?.resumed)this.#ticket=typeof info?.ticket==='string'?info.ticket:undefined;
   if(typeof info?.session==='string'){
    const copy=Buffer.from(info.session,'base64');
    if(copy.length===32)this.#session=copy;
@@ -169,6 +174,10 @@ class TLSSocket extends Socket{
  getPeerFinished(){
   return this.destroyed?null:this._tlsInfo?.peerFinished?Buffer.from(this._tlsInfo.peerFinished,'base64'):undefined;
  }
+ getTLSTicket(){
+  if(this.destroyed)return null;
+  if(this.#ticket!==undefined)return Buffer.from(this.#ticket,'base64');
+ }
  getSession(){
   if(this.destroyed)return null;
   return this.#session===null?undefined:Buffer.from(this.#session);
@@ -187,13 +196,20 @@ class TLSSocket extends Socket{
   if(typeof session==='string'?session.length!==32:session.byteLength!==32)return;
   const copy=typeof session==='string'?Buffer.from(session,'latin1'):
    Buffer.from(new Uint8Array(session.buffer,session.byteOffset,session.byteLength));
-  offeredSessions.set(this,copy.toString('base64'));
+  const token=copy.toString('base64');
+  offeredSessions.set(this,token);
+  if(!this._tlsInfo)this.#ticket=sessionTickets.get(token);
  }
- _setHostSession(value){
+ _setHostSession([value,ticket]){
   if(typeof value!=='string')return;
   const copy=Buffer.from(value,'base64');
   if(copy.length!==32)return;
   this.#session=copy;
+  if(typeof ticket==='string'){
+   if(sessionTickets.size>=128)sessionTickets.delete(sessionTickets.keys().next().value);
+   sessionTickets.set(value,ticket);
+   if(!this.isSessionReused())this.#ticket=ticket;
+  }
   // A resumed handshake can refresh rustls state without a new Node session event.
   if(!this.isSessionReused())this.emit('session',Buffer.from(copy));
  }
