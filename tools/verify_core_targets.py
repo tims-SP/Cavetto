@@ -125,7 +125,10 @@ def check_inputs(flow, target, name):
             # Signed test packages omit the optional separate Deck VM.
             steps.extend(["skin-deck", "nav-reader", "article-next", "article-prev",
                           "skin-deck" if signed else "skin-switch", "nav-board"])
-        steps.extend(("skin-switch nav-reader nav-board save-as save-cancel save-as save-documents "
+        steps.extend("skin-switch nav-reader nav-board save-as save-cancel".split())
+        if target == "web":
+            steps.extend(["nav-activity", "nav-home", "nav-reader", "nav-board"])
+        steps.extend(("save-as save-documents "
                       "skin-switch nav-reader nav-board save-as skin-switch save-stop "
                       "nav-board save-as save-documents").split())
         if signed:

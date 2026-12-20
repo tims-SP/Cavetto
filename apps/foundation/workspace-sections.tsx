@@ -20,12 +20,78 @@ const tips: Record<string, string> = {
 };
 const pageSize = 8;
 
+function warning(phase: string) {
+  return ["failed", "unknown", "conflict"].includes(phase);
+}
+
+function SaveRow(props: { task: Task; id?: string }) {
+  const size = () => {
+    const { prepared, phase, bytes } = props.task;
+    if (bytes === undefined) return "";
+    const progress = prepared !== undefined && ["waiting", "preparing", "committing", "cancelling"].includes(phase);
+    return (progress ? prepared + " / " : "") + bytes + " bytes";
+  };
+  return (
+    <row id={props.id} gap={8} align="center" flexWrap={true} justify="between">
+      <row gap={8} align="center" minWidth={0} flexShrink={1}>
+        <column width={7} height={7} radius={4} flexShrink={0}
+          background={warning(props.task.phase) ? theme().warn : theme().muted} />
+        <label color={warning(props.task.phase) ? theme().warn : theme().ink} fontSize={14} flexShrink={1}>
+          {phases[props.task.phase] || props.task.phase}
+        </label>
+      </row>
+      <Show when={!props.id}>
+        <label color={theme().muted} fontSize={13}>{"Save · " + props.task.id.slice(0, 8)}</label>
+      </Show>
+      <Show when={size()}>
+        <label color={theme().muted} fontSize={13}>{size()}</label>
+      </Show>
+    </row>
+  );
+}
+
+export function RecentSaves(props: PaneProps) {
+  const tasks = () => props.state.workspace?.tasks;
+  return (
+    <column id="home-saves" width="full" minWidth={0} flexShrink={0} padding={14} gap={12} radius={14}
+      background={theme().surface} borderColor={theme().line} borderWidth={1}>
+      <row justify="between" align="center" flexWrap={true} gap={6}>
+        <Heading level={2}>Recent saves</Heading>
+        <Action id="home-activity" quiet compact onClick={() => props.request("workspace", { section: "activity" })}>
+          View activity
+        </Action>
+      </row>
+      <Show when={tasks()?.length} fallback={
+        <column gap={6} minWidth={0}>
+          <label color={theme().ink} fontSize={14}>
+            {tasks() ? "No saves yet." : "Task history is unavailable."}
+          </label>
+          <Show when={tasks()}>
+            <label color={theme().muted} width="full" fontSize={13}>
+              Add an article from Reader to your board, then choose Save as.
+            </label>
+          </Show>
+        </column>
+      }>
+        <For each={tasks()?.slice(0, 3)}>
+          {(task, index) => <SaveRow id={"home-save-" + index()} task={task} />}
+        </For>
+      </Show>
+      <row gap={8} flexWrap={true}>
+        <Show when={tasks()?.length === 0}>
+          <Action id="home-save-reader" compact onClick={() => props.request("reader")}>Open Reader</Action>
+        </Show>
+        <Action id="home-save-files" compact onClick={() => props.request("files")}>Open Files</Action>
+      </row>
+    </column>
+  );
+}
+
 function Activity(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
   const latest = () => props.state.workspace?.latestSave;
   const [offset, setOffset] = createSignal(0);
   const [issues, setIssues] = createSignal(false);
-  const warning = (phase: string) => ["failed", "unknown", "conflict"].includes(phase);
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
   const pages = () => Math.ceil(filtered().length / pageSize);
   const page = () => Math.min(offset(), Math.max(0, pages() - 1));
@@ -73,20 +139,7 @@ function Activity(props: PaneProps) {
             <label id="activity-no-issues" color={theme().muted}>No issues in the available history.</label>
           </Show>
           <For each={filtered().slice(page() * pageSize, (page() + 1) * pageSize)}>
-            {(task: Task) => (
-              <row gap={10} align="center" flexWrap={true} justify="between">
-                <label color={theme().muted} fontSize={13}>{"Save · " + task.id.slice(0, 8)}</label>
-                <Show when={task.bytes !== undefined}>
-                  <label color={theme().muted} fontSize={13}>
-                    {task.prepared !== undefined && ["waiting", "preparing", "committing", "cancelling"].includes(task.phase)
-                      ? task.prepared + " / " + task.bytes + " bytes" : task.bytes + " bytes"}
-                  </label>
-                </Show>
-                <label color={warning(task.phase) ? theme().warn : theme().ink}>
-                  {phases[task.phase] || task.phase}
-                </label>
-              </row>
-            )}
+            {task => <SaveRow task={task} />}
           </For>
           <Show when={pages() > 1}>
             <row gap={10} align="center" flexWrap={true}>

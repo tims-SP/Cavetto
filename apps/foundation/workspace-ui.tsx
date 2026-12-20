@@ -56,6 +56,7 @@ interface Projection {
   catalogIncomplete?: boolean;
   controlAvailable: boolean;
   installed: readonly Installed[];
+  blockedConnection?: Connection["capability"] | null;
   access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;

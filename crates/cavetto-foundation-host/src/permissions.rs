@@ -1900,6 +1900,11 @@ fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
     assert_eq!(waiting["tasks"][0]["prepared"], 0);
     assert!(waiting["latestSave"].is_null());
     assert!(!waiting.to_string().contains(task.as_str()));
+    let home = json!({"action":"workspace","section":"home"});
+    send(&mut app, &mut runtime, SHELL, home)?;
+    let overview = app.workspace_state(&runtime);
+    assert_eq!(overview["tasks"], waiting["tasks"]);
+    assert!(overview["latestSave"].is_null());
     drop(lock);
     let deadline = Instant::now() + Duration::from_secs(10);
     while app.saving() {
@@ -1915,6 +1920,15 @@ fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
     else {
         return Err("expected a verified receipt".into());
     };
+    let overview = app.workspace_state(&runtime);
+    assert_eq!(overview["tasks"][0]["phase"], "saved");
+    assert!(overview["latestSave"].is_null());
+    assert_eq!(app.status, "Saved. Open Files for the receipt.");
+    let serialized = overview.to_string();
+    for private in [file.as_str(), sha256.as_str(), article.as_str(), task.as_str()] {
+        assert!(!serialized.contains(private));
+    }
+    send(&mut app, &mut runtime, SHELL, activity.clone())?;
     let saved = app.workspace_state(&runtime);
     assert_eq!(saved["latestSave"], json!({"status":"saved","bytes":bytes}));
     let last = &saved["tasks"][0];

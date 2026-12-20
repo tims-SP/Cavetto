@@ -1960,7 +1960,9 @@ impl Workspace {
             self.snapshot = Some(task_to_json(&snap));
             return Ok(match self.dashboard.section {
                 workspace::Section::Activity => true,
-                workspace::Section::Home => self.active == FILES || self.companion() == Some(FILES),
+                workspace::Section::Home => {
+                    self.primary_home() || self.active == FILES || self.companion() == Some(FILES)
+                }
                 _ => false,
             });
         }
@@ -1969,7 +1971,7 @@ impl Workspace {
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status);
         self.status = match &receipt {
-            Receipt::Saved { file, .. } => format!("Saved · {file}"),
+            Receipt::Saved { .. } => "Saved. Open Files for the receipt.".into(),
             Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),
             Receipt::Failed { .. } => "Save failed".into(),
             Receipt::Cancelled => "Save cancelled".into(),

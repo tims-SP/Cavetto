@@ -145,7 +145,8 @@ class CoreTargetChecks(unittest.TestCase):
     def test_web_development_requires_navigation_and_changed_receipt_after_edit(self):
         actions = ("nav-apps nav-activity nav-control nav-settings theme-light theme-dark nav-home nav-reader "
                    "nav-board nav-reader article-next article-prev article-next article-prev collect "
-                   "skin-switch nav-reader nav-board save-as save-cancel save-as save-documents skin-switch "
+                   "skin-switch nav-reader nav-board save-as save-cancel nav-activity nav-home nav-reader "
+                   "nav-board save-as save-documents skin-switch "
                    "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
                    "nav-files nav-board save-as save-documents nav-board nav-board save-as save-archive "
                    "nav-board board-remove").split()

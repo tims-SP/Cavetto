@@ -1093,6 +1093,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     // Progress is optional and a damaged checkpoint cannot block reading.
   }
   let receipt = await lastSave(library);
+  // Dismissing a picker changes the Files result, but never starts a task.
+  // Preserve the last admitted save separately, without its path or stop ID.
+  let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
   let active = 1, picker = null, revision = 0;
   // Session-only launcher history. Passive mounts and automatic transitions
   // after collecting an article or saving a file do not count as launches.
@@ -1377,28 +1380,30 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     snapshot = task.snapshot;
     if (task.result) {
       receipt = task.result;
+      lastTask = {phase:receipt.status, bytes:receipt.bytes};
       task = null;
-      status = receipt.status === "saved" ? "Saved · " + receipt.file :
+      status = receipt.status === "saved" ? "Saved. Open Files for the receipt." :
         receipt.status === "conflict" ? "Already exists. Existing file unchanged." :
         receipt.status === "cancelled" ? "Save cancelled" :
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
       return true;
     }
-    return section === "activity" || (section === "home" && (active === 3 || companionFor(active) === 3));
+    return showsSaves() || (section === "home" && (active === 3 || companionFor(active) === 3));
   }
   function failedProviders() {
     return Object.keys(indexes).filter(name => unavailable.has(indexes[name]));
   }
+  function showsSaves() {
+    return section === "activity" || (workspace && section === "home" && active === 4);
+  }
   function activity() {
-    // Files owns receipts and file names. Only transfer status and size
-    // while the user is viewing Activity. The browser retains one save.
-    if (section !== "activity") return [];
-    if (task) return [{id:String(task.snapshot.id), phase:task.snapshot.phase, bytes:task.snapshot.totalBytes}];
-    if (!receipt) return [];
-    if (receipt.status === "unknown") return null;
-    const phase = ["saved", "recovered"].includes(receipt.status) ? "saved" :
-      receipt.status === "cancelled" ? "cancelled" : "failed";
-    return [{id:snapshot ? String(snapshot.id) : "latest", phase, bytes:receipt.bytes}];
+    // Files keeps the full receipt. Browser storage only retains the latest save.
+    if (!showsSaves()) return [];
+    if (task) {
+      const { phase, totalBytes, preparedBytes } = task.snapshot;
+      return [{id:"current", phase, bytes:totalBytes, prepared:preparedBytes}];
+    }
+    return lastTask ? [{id:"latest", ...lastTask}] : [];
   }
   function projection(mounted, shell, shellManifest) {
     const apps = vms.map((vm, index) => {
@@ -1413,6 +1418,8 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       section, platform:"web", theme, prefsError, revision:revision + 1,
       managerAvailable:false, installed:[], controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
+      latestSave:section === "activity" && !task && receipt
+        ? {status:receipt.status, bytes:receipt.bytes} : null,
     };
   }
   function homePayload(layout) {

@@ -590,6 +590,13 @@ def verify(args, env, root, browser=None, *, driver=None):
         click("save-cancel")
         assert no_files()
         assert node("shell-status")["name"] == "Save cancelled"
+        if browser:
+            # Cancelling the destination picker created no Files task.
+            click("nav-activity")
+            node("activity-empty")
+            click("nav-home")
+            click("nav-reader")
+            click("nav-board")
         click("save-as")
         if args.task:
             from foundation_task import cancel_and_retry
@@ -599,6 +606,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             click("save-documents")
         saved = until(receipt)
         assert saved["status"] == "saved", saved
+        assert node("shell-status")["name"] == "Saved. Open Files for the receipt."
         file = storage / saved["file"]
         assert file.parent == storage / "Documents"
         contents = read_file(file)

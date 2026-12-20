@@ -259,6 +259,30 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("home");
   assert.ok(created("home-runtime") && contains("Linux · JavaScript"));
   assert.ok(contains("3 running") && contains("Unavailable"));
+  assert.ok(created("home-activity") && created("home-save-0") && contains("Saved"));
+  act("home-activity", { action: "workspace", section: "activity" });
+  enter("home", { tasks: null });
+  assert.ok(contains("Task history is unavailable."));
+  enter("home", { tasks: [] });
+  assert.ok(contains("No saves yet."));
+  act("home-save-reader", { action: "reader" });
+  enter("home", { blockedConnection: "save" });
+  assert.ok(created("shell-connections") && contains("Review saving access"));
+  act("shell-connections", { action: "workspace", section: "apps" });
+  enter("apps", { blockedConnection: "save" });
+  act("shell-connections", null);
+  enter("home", { blockedConnection: "collect" });
+  assert.ok(created("shell-connections") && contains("Review sharing access"));
+  act("shell-connections", { action: "workspace", section: "apps" });
+  enter("home", { blockedConnection: null });
+  act("shell-connections", null);
+  enter("home", { tasks: [
+    { id: "waiting", phase: "waiting", prepared: 0, bytes: 79 },
+    ...workspace.tasks, { id: "bad", phase: "conflict" }, { id: "older", phase: "failed" },
+  ] });
+  assert.ok(contains("0 / 79 bytes") && contains("Name already in use") && !contains("Failed"));
+  assert.ok(created("home-save-2") && !created("home-save-3"));
+  act("home-save-files", { action: "files" });
   act("home-apps", { action: "workspace", section: "apps" });
   act("home-control", { action: "workspace", section: "control" });
   enter("home", { controlAvailable: true, apps: workspace.apps.map((item, index) =>

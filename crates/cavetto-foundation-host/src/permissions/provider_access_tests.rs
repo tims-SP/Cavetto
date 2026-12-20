@@ -131,8 +131,12 @@ fn access_requires_two_verified_presses_and_does_not_resurrect_retired_leases() 
     )
     .unwrap_err();
     assert!(app.picker.is_none());
+    let blocked = app.workspace_state(&runtime);
+    assert_eq!(blocked["blockedConnection"], "collect");
+    assert!(blocked["access"].is_null());
     apps(&mut app, &mut runtime)?;
     assert!(request(&mut app, &mut runtime, "collect", "confirm").is_err());
+    assert!(app.workspace_state(&runtime)["blockedConnection"].is_null());
     let _discarded = request(&mut app, &mut runtime, "collect", "allow")?;
     assert!(request(&mut app, &mut runtime, "collect", "confirm").is_err());
     act(&mut app, &mut runtime, "collect", "allow")?;
@@ -172,6 +176,15 @@ fn access_requires_two_verified_presses_and_does_not_resurrect_retired_leases() 
         reopened.provider_payload(BOARD)?.unwrap()["saveBlocked"],
         true
     );
+    assert!(reopened.workspace_state(&runtime)["blockedConnection"].is_null());
+    desktop(&mut reopened, &mut runtime)?;
+    assert_eq!(reopened.workspace_state(&runtime)["blockedConnection"], "save");
+    apps(&mut reopened, &mut runtime)?;
+    act(&mut reopened, &mut runtime, "save", "allow")?;
+    act(&mut reopened, &mut runtime, "save", "confirm")?;
+    let home = json!({"action":"workspace","section":"home"});
+    send(&mut reopened, &mut runtime, SHELL, home)?;
+    assert!(reopened.workspace_state(&runtime)["blockedConnection"].is_null());
     reopened.close(&mut runtime);
     Ok(())
 }

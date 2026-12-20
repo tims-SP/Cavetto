@@ -3,7 +3,7 @@ import { For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
-import { WorkspaceSection } from "./workspace-sections.tsx";
+import { RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
 import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
@@ -105,11 +105,14 @@ function Canvas(props: ShellProps) {
         {/* Home forms one continuous canvas, including a wrapped Board.
             Split applications retain independent scroll positions. */}
         <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
-          width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
+          gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
           <column id="app-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
             minHeight={0} minWidth={0}
             background={theme().surface} borderColor={theme().line} borderWidth={1}
             radius={14} padding={rail() ? 4 : 14} overflow={home() ? undefined : "scroll"} />
+          <Show when={home() && props.state.workspace}>
+            <RecentSaves state={props.state} request={props.request} />
+          </Show>
         </column>
         <Show when={split()}>
           <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
@@ -143,6 +146,11 @@ function Footer(props: ShellProps) {
           {props.state.status || "Ready"}
         </label>
       </column>
+      <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection}>
+        <Action id="shell-connections" compact onClick={() => props.request("workspace", { section: "apps" })}>
+          {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
+        </Action>
+      </Show>
       <WorkspaceFind state={props.state} request={props.request} />
       <Action id="skin-switch" quiet compact onClick={() => props.deck
         ? props.request("switch_skin", { skin: "columns" })

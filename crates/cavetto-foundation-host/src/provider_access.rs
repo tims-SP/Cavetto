@@ -300,6 +300,23 @@ impl Workspace {
             .is_ok_and(|connection| connection.allowed(&mut self.core))
     }
 
+    // Only suggest a connection the user can review here. Keep identities
+    // and confirmation state inside Apps, even when Board is mounted on Home.
+    pub(super) fn blocked_connection(&mut self) -> Option<Link> {
+        if self.dashboard.section != Section::Home
+            || !self.dashboard.provider_management()
+            || self.access.policy.is_none()
+        {
+            return None;
+        }
+        let board = self.active == BOARD || self.companion() == Some(BOARD);
+        Link::ALL.into_iter().find(|&link| {
+            (board || (link == Link::Collect && self.active == READER))
+                && link.resolve(&self.core, &self.apps)
+                    .is_ok_and(|connection| !connection.allowed(&mut self.core))
+        })
+    }
+
     pub(super) fn provider_state(&mut self) -> Value {
         let mut rows = Vec::new();
         for link in Link::ALL {
