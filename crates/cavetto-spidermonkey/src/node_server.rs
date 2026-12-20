@@ -1031,6 +1031,11 @@ impl NodeServer {
         Ok(self.accept_tls_with(tls, raw, h2, Vec::new())?.0)
     }
 
+    pub(super) fn upgrade_acceptor(&self, protocols: Vec<Vec<u8>>) -> Result<TlsAcceptor, String> {
+        let (acceptor, _) = self.accept_tls_with(true, true, false, protocols)?;
+        acceptor.ok_or_else(|| "EACCES: TLS identity not installed".into())
+    }
+
     /// Build the TLS acceptor and, for a raw TCP listener, the dynamic SNI
     /// resolver handle that `tls_context_set` mutates. The resolver keeps the
     /// original single-identity configuration as its fallback, so a listener

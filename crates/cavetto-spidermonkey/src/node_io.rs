@@ -25,6 +25,8 @@ use tokio_rustls::{client::TlsStream, TlsConnector};
 mod datagram;
 mod tcp;
 mod records;
+mod upgrade;
+use upgrade::Upgrade;
 pub(super) mod trace;
 mod trust;
 pub(super) use tcp::NetworkRef;
@@ -220,7 +222,7 @@ enum Command {
     Write(u64, Payload),
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
-    Upgrade(String, Option<Arc<rustls::ClientConfig>>),
+    Upgrade(Upgrade),
     End(Option<u64>),
     Export {
         length: usize,
@@ -330,8 +332,12 @@ impl Drop for Resource {
 }
 trait Incoming: AsyncRead + AsyncWrite + Unpin + Send {
     fn as_any(&self) -> &dyn std::any::Any;
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any + Send>;
 }
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Incoming for T {
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any + Send> {
+        self
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -723,20 +729,15 @@ async fn drive_socket(
     let mut pending: VecDeque<(u64, Payload, usize)> = VecDeque::new();
     let mut completed = vec![];
     let mut flush_needed = false;
-    let mut upgrade = None;
+    let mut upgrade: Option<Upgrade> = None;
     enum Written {
         Bytes(usize),
         Flushed,
     }
     loop {
         if pending.is_empty() && !flush_needed {
-            if let Some((name, config)) = upgrade.take() {
-                let stream = reader.unsplit(writer);
-                let Stream::Tcp(tcp) = stream else {
-                    return Err("already encrypted".into());
-                };
-                let stream = handshake(tcp, config, name).await?;
-                let info = stream.tls_info();
+            if let Some(upgrade) = upgrade.take() {
+                let (stream,info) = upgrade.apply(reader.unsplit(writer), resource).await?;
                 (reader, writer) = tokio::io::split(stream);
                 resource.emitter.send(Event::Connected(id, info, local));
             }
@@ -763,7 +764,7 @@ async fn drive_socket(
           None=>return Ok::<(),String>(()),
           Some(Command::Resume)=>resume=true,
           Some(Command::Write(cb,p))=>{if ending{return Err("write after end".into())}if p.data.is_empty(){resource.emitter.send(Event::Write(id,cb))}else{pending.push_back((cb,p,0));}}
-          Some(Command::Upgrade(name,config))=>{upgrade=Some((name,config));resume=false;}
+          Some(Command::Upgrade(next))=>{upgrade=Some(next);resume=false;}
           Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
           Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
           Some(Command::End(cb))=>{ending=true;on_shutdown=cb}
@@ -1336,7 +1337,7 @@ impl NodeIo {
         let cmd = match op {
             "upgrade" => {
                 s.read_credit = false;
-                Command::Upgrade(name.into(), self.default_trust.as_ref().unwrap_or(&self.host_trust).config.clone())
+                Command::Upgrade(Upgrade::Client(name.into(), self.default_trust.as_ref().unwrap_or(&self.host_trust).config.clone()))
             }
             "end" => Command::End(name.parse().ok()),
             _ => return false,
