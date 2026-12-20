@@ -1053,6 +1053,8 @@ impl NodeTasks {
             // permit 1000+ small authentication jobs without unbounded memory.
             let output = if args[0] == "random" {
                 args[1][0].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
+            } else if args[0] == "prime.generate" {
+                args[1][0].as_u64().unwrap_or(0).div_ceil(8).min(MAX_BINARY as u64) as usize
             } else if args[0] == "asym.generate" {
                 4096
             } else if args[0].as_str().is_some_and(super::node_crypto::is_argon2) {

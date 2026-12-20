@@ -31,6 +31,7 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
 }
 
 mod mac;
+mod primes;
 
 trait HashState: Send {
     fn update(&mut self, input: &[u8]);
@@ -899,6 +900,8 @@ pub(super) fn stateless(
     aad: &[u8],
 ) -> TaskResult {
     match op {
+        "prime.check" => primes::check(args, a),
+        "prime.generate" => primes::generate(args, a, b),
         "random" => {
             let mut out = vec![0; number(&args[0], 0, MAX_BINARY as u64)?];
             fill(&mut out)?;

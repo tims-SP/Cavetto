@@ -31,7 +31,7 @@ struct Child {
     rx: Option<Receiver<Value>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
-    owner: Option<JoinHandle<Result<()>>>,
+    owner: Option<JoinHandle<Result<u8>>>,
 }
 
 impl Child {
@@ -306,11 +306,14 @@ impl Threads {
                 let result = owner
                     .join()
                     .unwrap_or_else(|_| Err(anyhow!("worker panicked")));
-                if let Err(error) = result {
-                    if !cancelled {
-                        out.push(json!(["worker", id, ["error", error.to_string()]]));
+                if !cancelled {
+                    match result {
+                        Ok(status) => code = status,
+                        Err(error) => {
+                            out.push(json!(["worker", id, ["error", error.to_string()]]));
+                            code = 1;
+                        }
                     }
-                    code = 1;
                 }
             }
             out.push(json!(["worker", id, ["exit", code]]));
@@ -328,7 +331,7 @@ fn run_child(
     outgoing: &SyncSender<Value>,
     stopped: &AtomicBool,
     wake: &Wake,
-) -> Result<()> {
+) -> Result<u8> {
     #[cfg(target_os = "linux")]
     let wait = init.wait.clone();
     let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
@@ -368,7 +371,7 @@ fn run_child(
             send(json!(["message", message]))?;
         }
         if batch["done"] == true {
-            break;
+            return Ok(batch["exitCode"].as_u64().unwrap_or(0) as u8);
         }
         let Ok(message) = incoming.recv() else { break };
         match message {
@@ -376,7 +379,7 @@ fn run_child(
             Inbox::Service(value) => call(c"__cavettoThreadService", value)?,
         };
     }
-    Ok(())
+    Ok(0)
 }
 
 #[cfg(test)]

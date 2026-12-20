@@ -128,18 +128,20 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 49 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 45 个。
 
 这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，27 个待核对成员中有的定义在实例上。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 11 个名称，12 项按引擎范围排除，余下 64 项包括 41 个顶层名称和 23 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 15 个名称，12 项按引擎范围排除，余下 60 项包括 37 个顶层名称和 23 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 - [目录对照](../../tools/node-compat/directory-interop.mts) 核对三种缓冲区大小、递归读取、符号链接、原始字节和关闭行为。Unix 下用 Buffer 访问非 UTF-8 文件名时，解码后仍执行相同的虚拟路径组件检查。打开时仍取受限快照，链接、监听和非 UTF-8 父目录尚需扩展核验。
 - `async_hooks.asyncWrapProviders` 提供固定版本的 68 个标识。枚举表不代表每种资源都已接入生命周期钩子。
 - 单独运行 `test-net-boundsocket.js`。当前云主机允许普通用户绑定端口 1，原版 Node 不能触发该文件预期的 EACCES。在使用默认低端口权限的独立 Linux 网络命名空间中，原版 Node 和应用都以普通用户身份通过原文件。见[复跑命令](../../tools/node-compat/README.md)。
-- 新增的 [488 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
+- 新增的 [489 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
 - [进程对照](../../tools/node-compat/process-interop.mts) 核对 `process.allowedNodeEnvironmentFlags` 的 287 个不同名称、包含重复别名的 291 次枚举和 1732 个输入。该集合描述 Node 24 的参数，实际宿主仍只识别已接入的选项。`config` 以冻结对象提供宿主信息，`mainModule` 描述预打包入口，`moduleLoadList` 记录预加载的公开模块。原版与应用的 `test-process-config.js` 均因缺少 config.gypi 跳过，单独检查了只读属性和目标架构。
 - `process.finalization` 使用按实例隔离的弱引用，支持单次注销、按对象注销和退出回调。独立脚本在宿主确认空闲后触发 beforeExit，监听器可以继续安排工作。常驻应用空闲时保持运行。新增 5 个官方用例，另在两端运行 4 个未修改的退出脚本及 Worker 隔离检查。依赖强制垃圾回收的脚本尚未验证。
+- [素数对照](../../tools/node-compat/prime-interop.mts) 覆盖同步及回调、bigint 和二进制输入、安全素数、默认和显式余数。RustCrypto 负责素性检查。长任务在候选或检查批次之间核对 30 秒预算，二进制输入沿用宿主 8 MiB 总量限制。
+- [Worker 对照](../../tools/node-compat/worker-services-interop.mts) 验证预打包的固定源码入口、退出码和待执行密码任务的取消。构建时由 Babel 解析字面量，使用原有 Worker 表与独立上下文。运行时只能查表。动态源码和插值模板未支持。
 - [ECDH 对照](../../tools/node-compat/ecdh-interop.mts) 验证五条已注册曲线的三种点编码、密钥对导入、转换与协商。错误的混合点奇偶位会被拒绝，之前的密钥仍可继续使用。
 - [MAC 对照](../../tools/node-compat/mac-interop.mts) 逐一验证 11 个名称，比较一次输入和分段输入、原始密钥和 KeyObject。WebCrypto KMAC 复用 Rust 任务和密钥权限，校验只返回布尔值。CMAC 使用 AES-CBC，GMAC 使用 AES-GCM 及现有的附加数据缓冲预算。6 个上游文件的测试适配器按 MAC 能力判断可用性，保留原始断言。
 - [SPKAC 对照](../../tools/node-compat/certificate-interop.mts) 对比新生成的 RSA、P-256、P-384、Ed25519 请求、公钥导出及篡改后的验证结果。旧算法的验证仅用于 SPKAC，TLS 信任和签名策略保持原样。宿主未配置专用安全堆，secureHeapUsed 返回 Node 默认统计，未实现安全堆命令行选项。
@@ -151,7 +153,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
 - [模块对照](../../tools/node-compat/module-interop.mts) 分别在开启和关闭 Source Map 时比对 22 种路径输入、配置状态、入口映射、调用位置及搜索路径。原生端读取宿主显式传入的 `NODE_OPTIONS=--enable-source-maps`，入口脚本只解析内联数据或应用私有文件。SpiderMonkey 保留原有堆栈格式。生成代码开关记录在配置中，未加载运行时生成的脚本。
 - 单独运行的 `test-find-package-json.js` 仍在动态加载嵌套 CJS 文件时失败。前面的参数校验和文件 URL 断言通过，后续 ESM、子进程、加载钩子等分支未完整验证。
-- 另行运行的 `test-util-format.js` 未通过，不计入 488 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
+- 另行运行的 `test-util-format.js` 未通过，不计入 489 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
 - Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
 - 原生 `fs` 和 `fs/promises` 在应用目录内支持硬链接、符号链接及读取链接目标。路径限 UTF-8。虚拟绝对链接在磁盘上使用相对目标，跨目录层级移动后可能失效。Linux 通过 rustix 执行 `chown`、`fchown`、`lchown` 及 `FileHandle.chown`，遵循系统权限。多硬链接普通文件不允许修改所有权。与 Node 24 Linux 一致，`fs.lchmod`、`fs.lchmodSync` 的值为 `undefined`，Promise 版本拒绝并报告 `ERR_METHOD_NOT_IMPLEMENTED`。
 - 原生 `fs.Utf8Stream` 保留 Node.js v24.24.0 的 [MIT 许可流实现](../../tools/node-compat/vendor/node/UPSTREAM.md)。构建时注入参数校验、计时器和应用内的 `fs`。Rust 继续管理文件描述符和刷新，同步重试等待 100 ms。每个应用同时提交最多 8 项异步文件操作，等待队列另限 256 项和 8 MiB。扩展测试覆盖部分写入、重试、重新打开、定时刷新和子进程输出。

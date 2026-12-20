@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {exit,exitCode,hasExited,runEntry} from "./worker-exit.ts";
 import {installFinalization} from "./process-finalization.ts";
 import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
@@ -53,13 +54,14 @@ function transmit(kind:"post"|"service",text:string) {
 }
 Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
+process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)));
 setupNet(frame=>transmit("service",encodeMessage(frame)));
-host.__cavettoThreadService=frame=>{
+host.__cavettoThreadService=frame=>runEntry(()=>{
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
   deliver(frame);
-};
+});
 class ParentPort extends EventEmitter {
   postMessage(value: unknown, transfer: readonly unknown[] = []) {
     if (closed) return;
@@ -69,13 +71,13 @@ class ParentPort extends EventEmitter {
   close() { closed = true; }
 }
 export const parentPort = new ParentPort();
-host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
+host.__cavettoThreadReceive = message => runEntry(()=>{ parentPort.emit("message", message); });
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
   const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
-  if (idle()) process.emit("beforeExit",0);
-  const done=idle();
-  if(done) process.emit("exit",0);
-  return JSON.stringify({done, messages: []});
+  if (idle()) runEntry(()=>{process.emit("beforeExit",exitCode())});
+  const done=hasExited()||idle();
+  if(done&&!hasExited())process.emit("exit",exitCode());
+  return JSON.stringify({done,exitCode:exitCode(),messages:[]});
 };

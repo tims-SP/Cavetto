@@ -97,17 +97,45 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     globalThis.Buffer=require('buffer').Buffer;
     globalThis.crypto=require('crypto').webcrypto;
     require('worker_threads');
-    require(${JSON.stringify(path.resolve(entry))});
+    require("./worker-exit.ts").runEntry(()=>require(${JSON.stringify(path.resolve(entry))}));
     ${after}
   `;
   const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
-    define:{__CAVETTO_WEB__:"false",...define},
+    define:{__CAVETTO_WEB__:"false",__CAVETTO_CHILD__:"true",...define},
     plugins: [workerPort,...plugins,makeBoot(true)], minify: true, write: false,
     banner: {js: "globalThis.__cavettoThreadStart = input => { globalThis.__cavettoThreadInput = input;"},
     footer: {js: "};"}});
   return result.outputFiles[0].text;
 }
-module.exports = {base, app, webApp, buildBootstrap, workerSource};
+// Literal Worker inputs are discovered at build time. An interpolated template
+// or a variable cannot add code to the application's immutable worker table.
+async function literalWorkerEntries(entry, text) {
+  const entries=Object.create(null);
+  if(!/\bnew\s+Worker\s*\(/.test(text)||!text.includes("eval"))return entries;
+  const babel=require("@babel/core");
+  const ast=babel.parseSync(text,{filename:entry,babelrc:false,configFile:false,sourceType:"unambiguous"});
+  const literals=new Set();
+  babel.traverse(ast,{NewExpression({node}) {
+    if(node.callee.type!=="Identifier"||node.callee.name!=="Worker")return;
+    const [body,options]=node.arguments;
+    if(options?.type!=="ObjectExpression"||!options.properties.some(p=>
+      p.type==="ObjectProperty"&&!p.computed&&(p.key.name??p.key.value)==="eval"&&
+      p.value.type==="BooleanLiteral"&&p.value.value===true))return;
+    if(body?.type==="StringLiteral")literals.add(body.value);
+    if(body?.type==="TemplateLiteral"&&!body.expressions.length)literals.add(body.quasis[0].value.cooked);
+  }});
+  for(const body of literals){
+    const filename=path.resolve(entry)+".inline-worker.cjs";
+    const literal={name:"worker-literal",setup(build){
+      build.onResolve({filter:/[.]inline-worker[.]cjs$/},args=>args.path===filename?{path:filename}:undefined);
+      build.onLoad({filter:/[.]inline-worker[.]cjs$/},args=>args.path===filename?
+        {contents:body,loader:"js",resolveDir:path.dirname(filename)}:undefined);
+    }};
+    entries["[worker eval]\n"+body]=await workerSource(filename,{plugins:[literal]});
+  }
+  return entries;
+}
+module.exports = {base, app, webApp, buildBootstrap, workerSource,literalWorkerEntries};
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;

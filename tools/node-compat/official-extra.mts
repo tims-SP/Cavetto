@@ -32,7 +32,7 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-error",
   "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
-  "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
+  "crypto-prime", "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",
@@ -370,13 +370,15 @@ try {
     mkdirSync(data);
     const filename="/official-source/"+name;
     const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify("/official-source")};
-    let banner;
+    const entries=await config.literalWorkerEntries(source,text);
     if(/\bnew\s+Worker\(\s*__filename\b/.test(text)) {
       const child=await config.workerSource(source,{plugins:[harness],define,
         after:`const h=require("./official-common.cjs"),take=globalThis.__cavettoThreadTake;
           globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
-      banner={js:"// cavetto-workers "+JSON.stringify({[filename]:child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+      entries[filename]=child;
     }
+    const banner=Object.keys(entries).length?{js:"// cavetto-workers "+JSON.stringify(entries)
+      .replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")}:undefined;
     const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
       plugins:[harness,config.app]};
     if (esm) {

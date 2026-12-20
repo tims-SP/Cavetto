@@ -152,9 +152,11 @@ export class Worker extends EventEmitter {
   readonly #name: string;
   constructor(filename: string, options: Options = {}) {
     super();
-    if (typeof filename !== "string" || options.eval) {
+    if (typeof filename !== "string") {
       throw Object.assign(new TypeError("Expected a bundled worker path"), {code: "ERR_WORKER_PATH"});
     }
+    // Exact lookup in the host's digest-checked worker table. No runtime compilation.
+    if(options.eval)filename="[worker eval]\n"+filename;
     if(options.name!=null && typeof options.name!=="string")
       throw Object.assign(new TypeError("Expected a worker name"),{code:"ERR_INVALID_ARG_TYPE"});
     this.#name=options.name?.trim() || "WorkerThread";

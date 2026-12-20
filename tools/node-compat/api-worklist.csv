@@ -6,10 +6,10 @@ P1,crypto,顶层,createMac,公开接口,已补齐名称,按 Rust 实际提供方
 P1,crypto,顶层,getMacs,公开接口,已补齐名称,按 Rust 实际提供方逐个对照算法、流式输入和错误
 P1,crypto,顶层,Certificate,证书与容器,已补齐名称,核验 SPKAC、证书链、密钥导入及格式错误
 P1,crypto,顶层,parsePKCS12,证书与容器,尚缺名称,核验 SPKAC、证书链、密钥导入及格式错误
-P1,crypto,顶层,checkPrime,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
-P1,crypto,顶层,checkPrimeSync,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
-P1,crypto,顶层,generatePrime,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
-P1,crypto,顶层,generatePrimeSync,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,checkPrime,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,checkPrimeSync,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,generatePrime,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,generatePrimeSync,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
 P1,crypto,顶层,DiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,DiffieHellmanGroup,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,ECDH,公开接口,已补齐名称,按组对照 Node 密钥导入、公开格式和双方协商

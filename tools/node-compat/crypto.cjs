@@ -468,7 +468,8 @@ const webcrypto={subtle,CryptoKey,getRandomValues(v){if(!ArrayBuffer.isView(v)||
 const ciphers=require("./crypto-cipher.cjs")({sync,bytes,buffer,invalid,error,secretInfo:k=>secrets.get(k)});
 const {macFactory,getMacs}=require("./crypto-mac.ts");
 const createMac=macFactory({sync,bytes,secret:key=>secrets.get(key),digest:normalized});
-module.exports={createMac,getMacs,Certificate,secureHeapUsed,...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
+const primes=require("./crypto-primes.ts").primeProvider({bytes,ab,sync,asyncOp});
+module.exports={...primes,createMac,getMacs,Certificate,secureHeapUsed,...asymmetric.node,...ciphers,createHash:(a,o)=>new Hash(a,o),createHmac:(a,k,o)=>new Hmac(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,randomUUIDv7,argon2,argon2Sync,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,scryptSync,scrypt,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
 
 // These Node convenience APIs reuse the same bounded native providers.
 function hash(algorithm, data, output = "hex") {

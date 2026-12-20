@@ -480,6 +480,7 @@
         "Linux 通过 RustCrypto 和 x509-parser 支持 AES-ECB、AES Key Wrap、DES-EDE3-CBC、扩展 GCM IV、PEM 证书公钥和 PKCS#1 签名恢复。privateEncrypt 和 publicDecrypt 只接受普通 RSA 的 PKCS#1 签名填充",
         "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商",
         "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。",
+        "素数检查与生成采用 RustCrypto crypto-primes，支持安全素数、余数约束、大端字节与 bigint。长任务在候选或检查批次之间核对 30 秒执行预算。",
         "ECDH 提供可调用构造函数与 convertKey。已验证 P-256、P-384、P-521、secp256k1 和 brainpoolP256r1 的三种 SEC1 点格式。",
         "Certificate 解析 SPKAC，验证 RSA、P-256/SHA-256、P-384/SHA-384 和 Ed25519 签名。secureHeapUsed 只报告无安全堆时的状态。",
         "createMac 的 11 个名称复用 Rust 密钥表、摘要和 AEAD。CMAC 和 GMAC 仅支持 AES，GMAC 遵守 AEAD 缓冲上限。KMAC 的原生和 WebCrypto 入口共享实现。",
@@ -509,6 +510,9 @@
         "crates/cavetto-spidermonkey/src/node_asymmetric/spkac.rs",
         "tools/node-compat/certificate-interop.mts",
         "crates/cavetto-spidermonkey/src/node_crypto/mac.rs",
+        "tools/node-compat/crypto-primes.ts",
+        "tools/node-compat/prime-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_crypto/primes.rs",
         "tools/node-compat/crypto-ecdh.ts",
         "tools/node-compat/ecdh-interop.mts",
         "tools/node-compat/crypto-mac.ts",
@@ -1958,7 +1962,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
+        "Worker 仅运行预打包条目，支持构建期收集的字符串字面量和无插值模板。退出码可回传父线程。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
         "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
@@ -1967,6 +1971,8 @@
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
         "tools/node-compat/child-port.ts",
+        "tools/node-compat/worker-exit.ts",
+        "tools/node-compat/worker-inline-fixture.cjs",
         "tools/node-compat/worker-data.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
         "crates/cavetto-spidermonkey/src/node_threads.rs",
