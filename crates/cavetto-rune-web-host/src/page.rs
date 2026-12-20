@@ -2,7 +2,7 @@
 //! without ever waiting for a Worker, frame, condition variable or channel.
 
 use cavetto_motion::MotionDomain;
-use cavetto_rune_host_renderer::{frame_drawn, view, RuneView};
+use cavetto_rune_host_renderer::{frame_drawn_with_viewports, view, RuneView};
 use cavetto_scene_mutation::{
     contract::HostEvent,
     ui_backend::{publish_ui_host_state, UiEventSink, UiHostState},
@@ -32,6 +32,7 @@ type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
 struct Draw {
     effects: [usize; 3],
     render_path: Value,
+    viewports: Vec<Value>,
 }
 
 pub(super) struct Page {
@@ -183,7 +184,8 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
         .font_url("/pkg/Inter-SemiBold.ttf")
         .on_frame_drawn(move |runtime| {
             let before = frames.0.lock().frame_seq;
-            frame_drawn(runtime);
+            let mut viewports = Vec::new();
+            frame_drawn_with_viewports(runtime, Some(&mut viewports));
             let (frame, revision, visible) = {
                 let host = frames.0.lock();
                 // A generation can retire while a previous draw is pending.
@@ -199,6 +201,10 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
             painted.replace(Draw {
                 effects: runtime.state.drawn_effects(),
                 render_path: runtime.state.render_path(),
+                viewports: viewports
+                    .into_iter()
+                    .map(|v| json!({"node":v.node,"publicId":v.public_id,"offset":v.offset}))
+                    .collect(),
             });
             // The callback may request a snapshot, so release all locks first.
             js_on_frame_drawn(frame, revision, visible);
@@ -340,10 +346,17 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
         &empty
     };
     let focus = host.painted_focused.filter(|_| current);
+    let draw = runtime.last_draw.borrow();
+    let viewports = if current {
+        draw.viewports.as_slice()
+    } else {
+        &[]
+    };
     let mut report = json!({
         "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
         "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
         "generation":host.generation, "boundsByNode":bounds, "motion":motion,
+        "scrollViewports":viewports,
     });
     if include_tree.unwrap_or(true) {
         let captured_ns = web_sys::window()

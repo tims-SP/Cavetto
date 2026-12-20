@@ -275,6 +275,27 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
 /// building an element tree must never increment a frame counter. This records
 /// draw completion, not compositor presentation or display scanout.
 pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
+    frame_drawn_with_viewports(rt, None);
+}
+
+/// A visible viewport in the drawn generation. Unlike a child rectangle the
+/// offset remains measurable when an entire page of children gets replaced.
+pub struct DrawnViewport {
+    pub node: u64,
+    pub public_id: Option<String>,
+    pub offset: [f64; 2],
+}
+
+/// Collect optional viewport measurements in the existing element walk.
+/// Only Web needs these for asynchronous wheel receipts. The desktop driver
+/// reads the relevant viewport directly from its live Runtime.
+pub fn frame_drawn_with_viewports(
+    rt: &rune::Runtime<RuneView>,
+    mut viewports: Option<&mut Vec<DrawnViewport>>,
+) {
+    if let Some(out) = viewports.as_mut() {
+        out.clear();
+    }
     let state = &rt.state;
     let now = Instant::now();
     let built = state.rendered.take();
@@ -333,7 +354,9 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
             focus = Some(id);
         }
         let [x, y, width, height] = el.rect;
-        let group_opacity = state.filters.group_opacity(&state.scene, id, el.layer_opacity);
+        let group_opacity = state
+            .filters
+            .group_opacity(&state.scene, id, el.layer_opacity);
         let visible =
             el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. && el.layer_opacity > 0.;
         local.insert(
@@ -369,6 +392,25 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
         }
         if !visible {
             continue;
+        }
+        if let Some(out) = viewports.as_mut() {
+            // Rune also resolves an ordinary child's key to its enclosing
+            // viewport. Never publish that child as a separate wheel target.
+            if el.scroll_axes != [false, false]
+                && input::scroll_viewport(&state.scene, id) == Some(id)
+            {
+                if let Some((x, y)) = el.key.as_deref().and_then(|key| rt.scroll_offset_f64(key)) {
+                    if x.is_finite() && y.is_finite() {
+                        out.push(DrawnViewport {
+                            node: id,
+                            public_id: cavetto_scene_mutation::contract::extract_public_id(
+                                &node.attrs,
+                            ),
+                            offset: [x, y],
+                        });
+                    }
+                }
+            }
         }
         effects[0] += usize::from(el.blur > 0.);
         effects[1] += usize::from(el.backdrop_blur > 0.);

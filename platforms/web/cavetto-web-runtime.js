@@ -1458,7 +1458,7 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   return report;
 }
 
-function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation) {
+function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation, accept) {
   const deadline = performance.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     let reason = "no new frame";
@@ -1483,6 +1483,10 @@ function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500
           reason = "missing current bounds";
           return;
         }
+        if (accept && !accept(snap)) {
+          reason = "viewport offset unchanged";
+          return;
+        }
         resolve(snap);
       } catch (error) {
         reject(error);
@@ -1492,7 +1496,9 @@ function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500
     }
     const timer = setTimeout(() => {
       frameWaiters.delete(inspect);
-      reject(Error("Timed out waiting for Rune to paint revision " + minRev +
+      const unchanged = accept && (reason === "no new frame" || reason === "viewport offset unchanged");
+      reject(Error((unchanged ? "NODE_NOT_ACTIONABLE: wheel did not move a visible viewport. " : "") +
+        "Timed out waiting for Rune to paint revision " + minRev +
         " (" + reason + ", budget " + timeoutMs + "ms, last painted " + latestPaintedRev +
         ", frame " + latestFrameSeq + ", previous " + minFrameSeq + ")"));
     }, timeoutMs);
@@ -1531,6 +1537,49 @@ function dispatchControlEvents(payload, events) {
       return events;
     },
   }, 10000);
+}
+
+// A wheel can be handled by Rune without changing any application state.
+// Its receipt needs two drawn offsets from the same generation and viewport.
+function wheelRequest(payload, before) {
+  if (payload.scrollDelta != null && payload.value != null) {
+    throw Error("INVALID_ARGUMENT: provide one scroll delta");
+  }
+  const amount = payload.scrollDelta ?? payload.value ?? [0, -40];
+  const delta = typeof amount === "number" ? [0, amount] : amount;
+  if (!Array.isArray(delta) || delta.length !== 2 || !delta.every(Number.isFinite)
+      || delta.every(value => value === 0)) {
+    throw Error("INVALID_ARGUMENT: expected a nonzero finite scroll delta");
+  }
+  if (!Array.isArray(before.scrollViewports)) {
+    throw Error("UNSUPPORTED_CAPABILITY: rebuild the Web host to measure scroll offsets");
+  }
+  const point = payload.resolvedPoint;
+  if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) {
+    throw Error("NODE_NOT_ACTIONABLE: scroll requires a visible viewport or point");
+  }
+  const [x, y] = point;
+  const candidates = before.scrollViewports.filter(({node, publicId}) => {
+    if (payload.requestedTarget != null &&
+        (node !== payload.geometry?.node || payload.requestedTarget !== publicId)) return false;
+    const b = before.boundsByNode?.[node];
+    return b && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
+  });
+  if (!candidates.length) throw Error("NODE_NOT_ACTIONABLE: no matching scroll viewport");
+  return {delta, candidates};
+}
+
+function confirmWheel(request, after, capture) {
+  for (const {node, publicId, offset} of request.candidates) {
+    const next = after.scrollViewports?.find(item => item.node === node && item.publicId === publicId);
+    if (!next || !request.delta.some((d, axis) => (offset[axis] - next.offset[axis]) * d > 0)) continue;
+    capture.routedNodeId = node;
+    capture.routedPublicId = publicId;
+    capture.listenerInvoked = capture.events.some(event =>
+      event.event_type === "scroll" && event.target_node_id === node);
+    return true;
+  }
+  return false;
 }
 
 // Rune accepts text through its own browser editor. Dispatch a single paste
@@ -1586,7 +1635,8 @@ async function handleBridgeCommand(cmd) {
     let data = {};
     if (cmd_type === "host_input") {
       const preInputFrame = latestFrameSeq;
-      const preInputRev = checkedInputScene(payload, true).sceneRevision;
+      const before = checkedInputScene(payload, true);
+      const preInputRev = before.sceneRevision;
       if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
       const canvas = inputCanvas();
       if (!canvas) {
@@ -1594,6 +1644,7 @@ async function handleBridgeCommand(cmd) {
       }
       const crect = canvas.getBoundingClientRect();
       const action = String(payload?.action || "click");
+      const wheel = action === "scroll" ? wheelRequest(payload, before) : null;
       const pt = Array.isArray(payload?.resolvedPoint) ? payload.resolvedPoint : null;
       const clientX = pt ? crect.left + Number(pt[0]) : crect.left + crect.width * 0.5;
       const clientY = pt ? crect.top + Number(pt[1]) : crect.top + crect.height * 0.5;
@@ -1702,24 +1753,15 @@ async function handleBridgeCommand(cmd) {
           } else {
             dispatchKeyName("Escape");
           }
-        } else if (action === "scroll") {
-          if (payload.scrollDelta != null && payload.value != null) {
-            throw Error("INVALID_ARGUMENT: provide one scroll delta");
-          }
-          const amount = payload.scrollDelta ?? payload.value ?? [0, -40];
-          const delta = typeof amount === "number" ? [0, amount] : amount;
-          if (!Array.isArray(delta) || delta.length !== 2 || !delta.every(Number.isFinite)
-              || delta.every(value => value === 0)) {
-            throw Error("INVALID_ARGUMENT: expected a nonzero finite scroll delta");
-          }
+        } else if (wheel) {
           // rune-window sends the wheel delta at the *last pointer position*.
           // It negates DOM pixel deltas to obtain Rune's direction convention.
           dispatchPointer("pointermove", "mousemove", 0, 0);
           canvas.dispatchEvent(
             new WheelEvent("wheel", {
               ...evInitBase,
-              deltaX: -delta[0],
-              deltaY: -delta[1],
+              deltaX: -wheel.delta[0],
+              deltaY: -wheel.delta[1],
               deltaMode: 0,
             })
           );
@@ -1731,6 +1773,17 @@ async function handleBridgeCommand(cmd) {
       }
 
       if (cap.events.length) {
+        if (action === "click" || action === "toggle" || action === "change") {
+          // A press may dismiss another overlay or blur a field before it
+          // activates a control. Report the actual activation and still
+          // deliver every callback to the app in its original order.
+          const activation = cap.events.find(event => event.phase === "target" &&
+            (event.event_type === "click" || event.event_type === "change"));
+          if (activation) {
+            cap.routedNodeId = activation.target_node_id;
+            cap.routedPublicId = activation.public_id ?? null;
+          }
+        }
         cap.promises.push(dispatchControlEvents(payload, cap.events));
       }
       if (cap.promises.length > 0) {
@@ -1748,8 +1801,9 @@ async function handleBridgeCommand(cmd) {
         snap = frameSnapshot();
       } catch (_e) {}
       const committedRev = Number(snap.sceneRevision ?? 0);
-      if (committedRev > preInputRev) {
-        snap = await waitForPaintedFrame(preInputFrame, true, 1200, committedRev);
+      if (wheel || committedRev > preInputRev) {
+        snap = await waitForPaintedFrame(preInputFrame, true, 1200, Math.max(preInputRev, committedRev),
+          before.generation, wheel ? frame => confirmWheel(wheel, frame, cap) : null);
       } else {
         await sleep(20);
         snap = frameSnapshot();

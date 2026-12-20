@@ -42,6 +42,7 @@
 - **逻辑调用**经桌面和 Web 共用的 [`resolve`](../../crates/cavetto-dev-host/src/framework_events.rs::resolve) 查找唯一目标并构造 `framework.invoke` 派发链。缺少有效监听器时返回明确错误。此路径不验证屏幕命中，不能充当真实窗口输入的验收证据。
 - **文本事件序号**由宿主分配。调试接口仅对文本目标用 [`next_input_epoch`](../../crates/cavetto-scene-mutation/src/ui_backend.rs::next_input_epoch) 递增序号。真实编辑队列可在完整链上携带源字段的序号，以便复核排队期间的绑定。只有直接输入目标能向自身的受控值回写确认。
 - **Web 预览的文字自动化**通过 [`checked_editor`](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs::checked_editor) 校验已绘制的可写受控字段。`act note-input --action type --value "CLI 笔记"` 在该字段取得 Rune 焦点后，发送只携带内存文本的 [粘贴事件](../../platforms/web/cavetto-web-runtime.js::insertEditorText)，不读取或写入系统剪贴板。省略目标时必须已有焦点，纯坐标请求须先点击聚焦。单次上限为 64 KiB UTF-8。字段禁用、只读、输入法组合未结束或场景已更新时拒绝操作。自动化回执和真实键盘输入在 [Web 项目验收](../../tools/e2e/run-web-project.py) 中分开检查。
+- **Web 预览的滚动回执**按 Rune 的逻辑坐标解释增量。向下翻阅可用 `act showcase-scroll-body --action scroll --anchor left --value=-195`。浏览器先定位指针，再向画布派发反号的 DOM 像素增量。宿主按[真实绘制的视口](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn_with_viewports)校验滚动前后的代次、节点、公开 ID 和偏移方向。只有[同一视口确实移动](../../platforms/web/cavetto-web-runtime.js::confirmWheel)后才报告成功。滚动可以没有应用监听器。触及边缘无法继续时返回不可操作，旧宿主无法提供测量时提示重新构建。[浏览器实测](../../tools/e2e/run-web-rendering.py)分别使用真实滚轮、按 ID 操作、坐标操作和边缘请求。
 - **监听器与闭包边界**：JS 侧持有回调闭包，Rust 不序列化或持有 JS 函数指针。反桥通过明确定义的 JS 入口按 `node_id` + `generation` 派发，派发前校验监听器是否仍有效。
 
 ---

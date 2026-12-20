@@ -44,6 +44,65 @@ def frame(page):
     }""")
 
 
+def measure_wheel(page, ready, cli, report):
+    """Compare a browser wheel, a directed CLI scroll, a point and an inert edge."""
+    body = "showcase-scroll-body"
+
+    def position():
+        return page.evaluate("""async name => {
+            const api = await import('/pkg/cavetto_rune_web_host.js');
+            const s = JSON.parse(api.cavetto_web_snapshot(false));
+            const v = s.scrollViewports?.filter(item => item.publicId === name);
+            if (!v) throw Error('Web host cannot measure scroll offsets');
+            if (v.length !== 1) return null;
+            return {node:v[0].node, y:v[0].offset[1], frame:s.frameSeq, generation:s.generation,
+                    bounds:s.boundsByNode[v[0].node]};
+        }""", body)
+
+    suite.run_cli(cli, ready, "acquire")
+    initial = until(position, "drawn showcase viewport", timeout=20)
+    require(initial["y"] == 0, "Initial showcase scroll was not at the top")
+    b = initial["bounds"]
+    x, y = b["x"] + 1, b["y"] + b["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.wheel(0, 195)
+    moved = until(lambda: (p if (p := position()) and p["y"] > 0 else None),
+                  "browser wheel displacement", timeout=10)
+    require(moved["node"] == initial["node"] and moved["frame"] > initial["frame"],
+            "Wheel did not draw a newer frame")
+    readings = report["wheel"] = {"initial": initial, "browser": moved}
+    # A real pointer over the HUD must not redirect the following CLI gesture.
+    page.mouse.move(2, 2)
+
+    def act(name, before, delta, *target):
+        data = suite.run_cli(cli, ready, "act", *target, "--action", "scroll", "--value=" + delta)["data"]
+        receipt = data["outcome"]
+        require(receipt["route"] == "host_input" and receipt["routedNodeId"] == initial["node"]
+                and receipt["routedPublicId"] == body and receipt["eventDispatched"]
+                and receipt["frameChanged"] and not receipt["listenerInvoked"],
+                "Incorrect wheel routing or synthetic listener")
+        after = position()
+        require(after and after["node"] == initial["node"] and after["generation"] == initial["generation"]
+                and after["frame"] > before["frame"], "Stale wheel receipt")
+        readings[name] = {**after, "routed": receipt["routedPublicId"], "frameId": receipt["frameId"]}
+        return after
+
+    restored = act("up", moved, "1000", body, "--anchor", "left")
+    require(restored["y"] == 0, "Directed CLI scroll missed the top edge")
+    # The batch envelope succeeds independently of each enclosed action.
+    command = ready.parent / "wheel-limit.json"
+    params = {"action": "scroll", "point": [x, y], "scrollDelta": [0, 195]}
+    command.write_text(json.dumps({"steps": [{"method": "host.input", "params": params}]}))
+    data = suite.run_cli(cli, ready, "batch", "--file", str(command), "--stop-on-error")["data"]
+    denied = data["receipts"][0]
+    require(data["allOk"] is False and denied["ok"] is False and denied["method"] == "host.input"
+            and "NODE_NOT_ACTIONABLE" in denied["error"]["message"] and position()["y"] == 0,
+            "A clamped wheel was reported as a successful scroll")
+    readings["edge"] = "NODE_NOT_ACTIONABLE"
+    down = act("down", restored, "[0,-195]", "--point", f"{x},{y}")
+    require(down["y"] > 0, "Negative Rune delta did not reveal later rows")
+
+
 def measure(page, ready, args, report):
     def bounds(name):
         return suite.wait_bounds(str(args.cli), ready, name, timeout=25)["bounds"]
@@ -110,6 +169,9 @@ def measure(page, ready, args, report):
     pill.click()
     panel.wait_for(state="visible")
     require("Content blur was skipped" not in note.text_content(), "Stale skipped blur notice")
+    page.keyboard.press("Escape")
+    panel.wait_for(state="hidden")
+    measure_wheel(page, ready, str(args.cli), report)
     report["result"] = result
 
 
