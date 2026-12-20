@@ -24,7 +24,7 @@ The [platform capabilities](../../specs/capability-and-platform.md) report inter
 
 Where the Host exposes connection controls, revoking article sharing disables **Add to board**. Revoking file access disables **Save as…**. Review the connection in **Apps** to restore access, then return to the article. The Host checks permission again when it handles the action.
 
-The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.
+The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. After Board regains access, the mounted Board or Reader refreshes without navigation. Runtime permission commands do not change Board’s grant. Web Preview uses the browser library for this workflow. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.
 
 The save worker rechecks Board’s storage permission while waiting for the library lock, during staging and before publication. Revocation while waiting cancels the task without replacing the last completed receipt. A later revocation cannot turn a published file into a cancelled save. Files still verifies the actual result.
 
