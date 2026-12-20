@@ -85,13 +85,35 @@ Portable archive
   It cannot restore data or undo upgrades made to your profile.
 
 First steps
-  From Home, select Reader and choose Add to board. In Board, choose
-  Save as, then Documents or Archive. Open Files to see the saved copy.
-  Close and reopen Cavetto to check your saved work.
-  To read an RSS or Atom file, run cavetto --feed "/path/to/feed.xml".
+  From Home, open Reader, choose an article and select Add to board.
+  Open Board and choose Save as. In Files, pick Documents or Archive.
+  Choose Show receipt to check the file name. Close and reopen Cavetto
+  to find your copy in Files.
+
+  To read your own articles, open Reader, Source, Open feed. Choose a
+  UTF-8 RSS or Atom file (.xml, .rss or .atom) up to 2 MiB containing
+  1 to 64 articles with text. Reader keeps a private copy for next time.
+  Choose the file again to refresh it. Canceling or selecting an invalid
+  file keeps the previous articles. To open a feed for one session, run
+    cavetto --feed "/path/to/feed.xml"
+  If you see Enable local feeds, review the changes and choose Update
+  Reader. The update turns off sharing with Board. To share again, open
+  Apps, App connections, Reader to Board, Review access, Allow sharing.
+
+  To copy a picture, book or video into Cavetto, open Files and select
+  Import a file. Choose one supported file up to 32 MiB. Subtitles are
+  limited to 512 KiB. Look in Imports for the copy. Existing files with
+  the same name are kept. Rename your original or choose another file
+  if the import reports a conflict.
+
+Installing signed apps
   To review a local signed application, open Apps and choose Manage packages
   or run cavetto --apps. Verify the publisher key through a separate trusted
-  channel before installing. Open an installed app from Apps or run
+  channel before installing. Check the requested permissions on each update.
+  An app requesting file.picker can ask you to select one RSS or Atom file
+  at a time. The app receives its text (up to 2 MiB) and may save a copy.
+  It gets no file name, path or lasting access to the original. Choose
+  Cancel to share nothing. Open an installed app from Apps or run
     cavetto --app APP_ID
   --check verifies the embedded resources without creating your profile.
   --check --app APP_ID instead verifies that user's installed application.
