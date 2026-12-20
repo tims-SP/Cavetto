@@ -11,6 +11,7 @@ use serde_json::Value;
 pub(super) struct Confirmation {
     id: u64,
     target: [f32; 2],
+    drawn: bool,
 }
 
 fn viewport(pending: &Pending) -> Option<u64> {
@@ -85,7 +86,7 @@ pub(super) fn begin(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         if !pending.current(view) {
             return reject("STALE_FRAME: target changed before scroll");
         }
-        if view.pending.is_some() || view.injected.borrow().is_some() {
+        if view.pending.borrow().is_some() || view.injected.borrow().is_some() {
             return reject("BUSY: input still pending");
         }
         let Some(pos) = before else {
@@ -100,35 +101,62 @@ pub(super) fn begin(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             return reject(UiInputPermit::EXPIRED);
         }
         view.injected.replace(Some(Vec::new()));
-        pending.scroll = Some(Confirmation { id, target });
-        view.pending = Some(pending);
+        pending.scroll = Some(Confirmation {
+            id,
+            target,
+            drawn: false,
+        });
+        view.pending.replace(Some(pending));
+        tx.live_only();
         tx.scroll_to_instant(key, target[0], target[1]);
-        tx.wake_after(std::time::Duration::ZERO);
+        tx.wake_after(std::time::Duration::from_millis(16));
     });
     tx.request_poll();
 }
 
-pub(super) fn confirm(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
-    let state = pending.scroll.take().expect("scroll confirmation");
-    let key = node_key(view.generation, state.id);
-    tx.read_scroll_offset(key, move |view: &mut RuneView, current, tx| {
-        let moved = current.is_some_and(|position| position.offset == state.target);
-        let listener = !pending.scene.has_listener(state.id, "scroll")
+fn ready(view: &RuneView, pending: &Pending) -> bool {
+    let Some(state) = &pending.scroll else {
+        return false;
+    };
+    state.drawn
+        && (!pending.scene.has_listener(state.id, "scroll")
             || view.injected.borrow().as_ref().is_some_and(|batch| {
                 batch.iter().any(|event| {
                     event.event_type == "scroll"
                         && event.target_node_id == state.id
                         && event.scroll_offset == Some(state.target)
                 })
-            });
-        if moved && listener {
-            return finish(view, pending, Ok(()));
-        }
-        if current.is_none() || !pending.current(view) || pending.job.permit.expired() {
-            return finish(view, pending, Err(UiInputPermit::UNKNOWN.into()));
-        }
-        pending.scroll = Some(state);
-        view.pending = Some(pending);
-        tx.wake_after(std::time::Duration::ZERO);
-    });
+            }))
+}
+
+/// A matching drawn frame can arrive before the scroll callback or vice
+/// versa. A poll never injects a second scroll and never forces a redraw.
+pub(super) fn poll(view: &RuneView, tx: &mut Tx, pending: Pending) {
+    if ready(view, &pending) {
+        return finish(view, pending, Ok(()));
+    }
+    view.pending.replace(Some(pending));
+    tx.wake_after(std::time::Duration::from_millis(16));
+}
+
+/// Complete on the first frame that drew this exact viewport position. A
+/// read queued from inside a pick callback would wait for a later frame.
+pub(crate) fn confirm_drawn_scroll(rt: &rune::Runtime<RuneView>) {
+    let view = &rt.state;
+    let Some(mut pending) = view.pending.borrow_mut().take_if(|p| p.scroll.is_some()) else {
+        return;
+    };
+    if pending.job.permit.expired() || !pending.current(view) {
+        return finish(view, pending, Err(UiInputPermit::UNKNOWN.into()));
+    }
+    let state = pending.scroll.as_mut().expect("checked pending scroll");
+    let key = node_key(view.generation, state.id);
+    let Some((x, y)) = rt.scroll_offset_f64(&key) else {
+        return finish(view, pending, Err(UiInputPermit::UNKNOWN.into()));
+    };
+    state.drawn = [x as f32, y as f32] == state.target;
+    if ready(view, &pending) {
+        return finish(view, pending, Ok(()));
+    }
+    view.pending.replace(Some(pending));
 }

@@ -14,6 +14,7 @@ use std::{cell::Cell, rc::Rc, sync::mpsc};
 
 mod backdrop;
 mod scroll;
+pub(crate) use scroll::confirm_drawn_scroll;
 #[cfg(test)]
 mod tests;
 
@@ -186,14 +187,19 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
         // Both reads are queued together against the same drawn frame.
         let viewport = Rc::new(Cell::new(None));
         let visible = viewport.clone();
-        tx.read_layout("cavetto-surface", move |_: &mut RuneView, rect, _| {
+        tx.read_layout("cavetto-surface", move |_: &mut RuneView, rect, tx| {
             visible.set(rect);
+            tx.live_only();
         });
         tx.element_at_with(
             x,
             y,
             Pick::new().interactive(interactive),
             move |view: &mut RuneView, picked, tx| {
+                if !interactive {
+                    // A scroll pick only schedules another live read.
+                    tx.live_only();
+                }
                 if !pending.job.permit.pending() {
                     let _ = pending.job.reply.send(Err(UiInputPermit::EXPIRED.into()));
                     return;
@@ -243,7 +249,7 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
 }
 
 fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
-    if view.pending.is_some() || view.injected.borrow().is_some() {
+    if view.pending.borrow().is_some() || view.injected.borrow().is_some() {
         let _ = pending
             .job
             .reply
@@ -398,7 +404,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             } else {
                 tx.request_poll();
             }
-            view.pending = Some(pending);
+            view.pending.replace(Some(pending));
         }
         Ok(false) => finish(view, pending, Ok(())),
         Err(error) => finish(view, pending, Err(error)),
@@ -414,15 +420,15 @@ pub(super) fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
         return true;
     }
     if pending.scroll.is_some() {
-        scroll::confirm(view, tx, pending);
-        return true;
+        scroll::poll(view, tx, pending);
+        return false;
     }
     if let Some(focus) = &pending.wait_focus {
         if view.inputs.focused != focus.target() {
             // Rune resolves tx.focus when this turn commits. request_poll
             // may run several times *before* that layout, so only the real
             // focus callback (or the caller's deadline) resolves the wait.
-            view.pending = Some(pending);
+            view.pending.replace(Some(pending));
             tx.wake_after(std::time::Duration::ZERO);
             return false;
         }
@@ -446,7 +452,7 @@ pub(super) fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
     true
 }
 
-fn finish(view: &mut RuneView, pending: Pending, operation: Result<(), String>) {
+fn finish(view: &RuneView, pending: Pending, operation: Result<(), String>) {
     let events = view.injected.take().unwrap_or_default();
     let outcome = operation.and_then(|()| {
         if !pending.current(view) {

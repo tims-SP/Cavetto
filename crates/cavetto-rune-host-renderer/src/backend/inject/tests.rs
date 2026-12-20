@@ -134,6 +134,7 @@ fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, 
     });
     for _ in 0..10 {
         rt.frame(0.);
+        crate::frame_drawn(rt);
         rt.update(|view, tx| {
             flush(view, tx);
         });
@@ -272,7 +273,7 @@ fn expired_inputs_cannot_move_or_focus_a_future_frame() {
         rt.update(move |view, tx| request(view, tx, job));
         rt.frame(0.);
         assert!(matches!(result.try_recv(), Ok(Err(e)) if e == UiInputPermit::EXPIRED));
-        assert!(rt.state.pending.is_none());
+        assert!(rt.state.pending.borrow().is_none());
         assert!(rt.state.injected.borrow().is_none());
         assert_eq!(rt.state.inputs.focused, None);
         assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)).unwrap().1, 0.);
@@ -399,5 +400,53 @@ fn modal_background_keeps_focus_and_applies_the_declared_outside_press_policy() 
         assert_eq!(inside.routed_public_id.as_deref(), Some("cancel"));
         assert_eq!(sink.events.lock().last().unwrap().event_type, "click");
         assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn scroll_confirmation_requires_one_draw_and_no_extra_poll_or_activation() {
+    for listen in [false, true] {
+        for params in [
+            json!({"targetId":"list","action":"scroll","scrollDelta":[0,-60]}),
+            json!({"point":[20,70],"action":"scroll","value":-60}),
+        ] {
+            let (mut rt, sink) = fixture(listen);
+            let (reply, result) = mpsc::channel();
+            let req = serde_json::from_value(params).unwrap();
+            rt.update_if(move |view, tx| {
+                request(
+                    view,
+                    tx,
+                    UiInputJob {
+                        permit: UiInputPermit::until(
+                            std::time::Instant::now() + std::time::Duration::from_secs(5),
+                        ),
+                        req,
+                        generation: 1,
+                        reply,
+                    },
+                );
+                false
+            });
+            rt.update_if(flush);
+            rt.frame(0.);
+            assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)), Some((0., 60.)));
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            crate::frame_drawn(&rt);
+            let outcome = result.try_recv().unwrap().unwrap();
+            assert_eq!(outcome.routed_node_id, Some(3));
+            assert_eq!(outcome.listener_invoked, listen);
+            assert!(rt.state.pending.borrow().is_none());
+            assert!(rt.state.injected.borrow().is_none());
+
+            // A second draw and a later poll may not repeat either the
+            // viewport mutation or a listener dispatched in the first frame.
+            assert!(!rt.update_if(flush));
+            rt.frame(0.);
+            crate::frame_drawn(&rt);
+            assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)), Some((0., 60.)));
+            assert_eq!(sink.events.lock().len(), usize::from(listen));
+            assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+        }
     }
 }

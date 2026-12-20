@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 mod commands;
 mod inject;
-pub(super) use inject::Pending;
+pub(super) use inject::{confirm_drawn_scroll, Pending};
 
 #[cfg(target_os = "android")]
 pub(super) struct WakeLease(Receiver<()>);

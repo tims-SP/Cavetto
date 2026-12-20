@@ -61,7 +61,7 @@ pub struct RuneView {
     #[cfg(not(target_family = "wasm"))]
     injected: std::cell::RefCell<Option<Vec<HostEvent>>>,
     #[cfg(not(target_family = "wasm"))]
-    pending: Option<backend::Pending>,
+    pending: std::cell::RefCell<Option<backend::Pending>>,
     // Android registers a window with the Activity and returns immediately.
     // Keep its wake channel alive until the registered state is torn down.
     #[cfg(target_os = "android")]
@@ -95,7 +95,7 @@ impl RuneView {
             #[cfg(not(target_family = "wasm"))]
             injected: std::cell::RefCell::new(None),
             #[cfg(not(target_family = "wasm"))]
-            pending: None,
+            pending: std::cell::RefCell::new(None),
             #[cfg(target_os = "android")]
             _wake_lease: None,
         };
@@ -445,4 +445,8 @@ pub fn frame_drawn(rt: &rune::Runtime<RuneView>) {
     drop(host);
     state.shared.1.notify_all();
     drop(retired);
+    // Only acknowledge after the new geometry is visible to readers. This
+    // may enqueue JS work, so no host or Motion lock may be held here.
+    #[cfg(not(target_family = "wasm"))]
+    backend::confirm_drawn_scroll(rt);
 }
