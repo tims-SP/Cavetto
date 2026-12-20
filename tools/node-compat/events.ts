@@ -6,6 +6,8 @@ import {received} from "./argument-errors.ts";
 import {setTargetLimit, targetLimit} from "./event-target-limits.ts";
 import {resistAbort} from "./abort.ts";
 
+import {validateMaxListeners} from "./listener-limit.ts";
+
 type Emitter = EventEmitter | EventTarget;
 type Listener = (...args: unknown[]) => void;
 type Name = string | symbol;
@@ -134,18 +136,6 @@ function invalidTarget(name: string, value: unknown) {
     `The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received(value)}`),
     {code: "ERR_INVALID_ARG_TYPE"});
 }
-function validateMaxListeners(count: unknown) {
-  if (typeof count !== "number") {
-    throw Object.assign(new TypeError(
-      `The "setMaxListeners" argument must be of type number. Received ${received(count)}`),
-      {code: "ERR_INVALID_ARG_TYPE"});
-  }
-  if (!(count >= 0)) {
-    throw Object.assign(new RangeError(
-      `The value of "setMaxListeners" is out of range. It must be >= 0. Received ${String(count)}`),
-      {code: "ERR_OUT_OF_RANGE"});
-  }
-}
 export function getMaxListeners(target: Emitter) {
   if (typeof (target as EventEmitter | null)?.getMaxListeners === "function")
     return EventEmitter.prototype.getMaxListeners.call(target);
@@ -161,7 +151,7 @@ export function setMaxListeners(count = EventEmitter.defaultMaxListeners, ...tar
   }
   for (const target of targets) {
     if (targetLimit(target) !== undefined) setTargetLimit(target, count);
-    else if (typeof (target as EventEmitter).setMaxListeners === "function") (target as EventEmitter).setMaxListeners(count);
+    else if (typeof (target as EventEmitter | null)?.setMaxListeners === "function") (target as EventEmitter).setMaxListeners(count);
     else throw invalidTarget("eventTargets", target);
   }
 }

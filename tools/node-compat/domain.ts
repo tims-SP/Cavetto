@@ -83,7 +83,7 @@ export function installDomains() {
     const domain = this.domain;
     if (!domain) return emit.call(this, name, ...args);
     if (name === "error" && this.listenerCount(name) === 0) {
-      const error = args[0] ?? new Error("Unhandled error.");
+      const error = args[0] || new Error("Unhandled error.");
       if (error instanceof Error) Object.assign(error, {domain, domainEmitter: this, domainThrown: false});
       domain.emit(name, error);
       return false;
