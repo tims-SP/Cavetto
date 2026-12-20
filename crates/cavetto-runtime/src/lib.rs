@@ -4164,13 +4164,8 @@ impl CavettoRuntime {
                     .map_err(|e| ("STORE_ERROR", e, true))?;
                 let snap = self.host.coherent_observation();
                 let mut scene_diags = Vec::new();
-                for (&nid, node) in snap.rendered_scene.nodes() {
-                    let _ = cavetto_scene_mutation::contract::parse_layout_and_visual(
-                        nid,
-                        None,
-                        &node.attrs,
-                        &mut scene_diags,
-                    );
+                for node in snap.rendered_scene.nodes().values() {
+                    let _ = snap.rendered_scene.parse_node_layout(node, &mut scene_diags);
                 }
                 let active_ivs = self.evidence.list_interventions(Some(sid), Some("active"), 100).unwrap_or_default();
                 let active_hooks = self.test_control.list_hooks();

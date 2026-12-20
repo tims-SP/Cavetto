@@ -4,9 +4,7 @@
 
 use crate::sourcemap::SourceLookupRegistry;
 use cavetto_evidence_store::{monotonic_ns_now, EvidenceStoreBackend};
-use cavetto_scene_mutation::contract::{
-    extract_public_id, parse_focus_props, parse_layout_and_visual, BoundsRect,
-};
+use cavetto_scene_mutation::contract::{extract_public_id, parse_focus_props, BoundsRect};
 use cavetto_scene_mutation::Scene;
 use image::{Rgba, RgbaImage};
 use parking_lot::Mutex;
@@ -331,7 +329,7 @@ pub fn inspect_node_detail(
     let node = scene.node(target_id).unwrap();
     let mut diags = Vec::new();
     let (layout, visual, _overlay, _render_meta) =
-        parse_layout_and_visual(target_id, None, &node.attrs, &mut diags);
+        scene.parse_node_layout(node, &mut diags);
     let focus = parse_focus_props(&node.attrs);
 
     let mut ancestors = Vec::new();
@@ -541,6 +539,39 @@ pub fn annotate_png_overlay(
 mod tests {
     use super::*;
     use crate::visual::encode_rgba_png;
+
+    #[test]
+    fn inspector_reports_selection_on_the_owner_and_preserves_anonymous_text() {
+        let mut scene = Scene::default();
+        scene.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "label", ""]),
+            json!(["attr", 2, "id", "pages"]),
+            json!(["attr", 2, "selectable", true]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "text", "", "Pages: "]),
+            json!(["insert", 2, 3, null]),
+            json!(["create", 4, "text", "", "9"]),
+            json!(["insert", 2, 4, null]),
+        ]).unwrap();
+        let bounds = BTreeMap::from([(2, BoundsRect {
+            x: 10., y: 30., width: 160., height: 28.,
+            coordinate_space: "window_logical".into(), scale_factor: Some(1.),
+        })]);
+        let sources = SourceLookupRegistry::new();
+        let inspect = |scene: &Scene, id| {
+            inspect_node_detail(scene, &bounds, None, None, &sources, "rev-2", Some(id), None).unwrap()
+        };
+        let label = inspect(&scene, 2);
+        assert_eq!(label["styles"]["attrs"]["selectable"], true);
+        assert_eq!(label["boxModel"]["bounds"]["width"], 160.);
+        assert_eq!(label["diagnostics"], json!([]));
+        let fragment = inspect(&scene, 3);
+        assert_eq!(fragment["identity"]["data"], "Pages: ");
+        assert_eq!(fragment["boxModel"]["boundsAvailable"], false);
+        scene.apply_batch(&[json!(["attr", 4, "id", "explicit-fragment"])]).unwrap();
+        assert_eq!(inspect(&scene, 2)["diagnostics"][0]["code"], "unsupported_property");
+    }
 
     #[test]
     fn inspector_hit_test_annotated_capture_and_t4_null_perf() {
