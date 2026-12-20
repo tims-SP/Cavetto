@@ -29,7 +29,7 @@ P2,module,顶层,runMain,加载器,尚缺名称,按包入口分别执行 CJS 与
 P2,module,顶层,syncBuiltinESMExports,加载器,已补齐名称,内置模块修改前后对照已导入的命名绑定，核对删除及新增属性的可见性
 P2,module,顶层,register,加载器,尚缺名称,核对父 URL、初始化数据、异步钩子顺序及初始化错误
 P2,module,顶层,registerHooks,加载器,已补齐名称,核对同步 resolve 与 load 链的注册顺序、短路、传递及注销
-P2,module,顶层,stripTypeScriptTypes,加载器,尚缺名称,对照类型擦除、转换、注释、换行、源映射与不支持语法的错误位置
+P2,module,顶层,stripTypeScriptTypes,加载器,已补齐名称,对照类型擦除、转换、注释、换行、源映射与不支持语法的错误位置
 P2,module,顶层,enableCompileCache,宿主与引擎边界,已补齐名称,核对首次、重复、禁用及目录不可写时的状态和目录，不要求 V8 格式
 P2,module,顶层,flushCompileCache,宿主与引擎边界,已补齐名称,核对未启用与重复刷盘，重启后在真实 SpiderMonkey 缓存中验证命中
 P2,module,顶层,getCompileCacheDir,宿主与引擎边界,已补齐名称,核对未启用时的返回值及启用后与缓存目录的一致性
