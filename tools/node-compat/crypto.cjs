@@ -521,6 +521,7 @@ module.exports.parsePKCS12=require("./crypto-pkcs12.ts").pkcs12Provider({
   bytes,sync,adopt:asymmetric.adoptNodeKey,Certificate:module.exports.X509Certificate
 });
 
+Object.assign(module.exports,require("./crypto-dh.ts").dhProvider({sync,bytes,keyClean}));
 let warnedPseudo=false;
 for(const alias of ['pseudoRandomBytes','prng','rng']){
  Object.defineProperty(module.exports,alias,{configurable:true,writable:true,value:function(size,cb){

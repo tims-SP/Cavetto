@@ -3,7 +3,7 @@ const {Writable}=require('stream');
 const {received}=require('./argument-errors.ts');
 module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash,keyInfo,integer,algo,keyDescription}){
  const records=new WeakMap();
- const constants=Object.freeze({RSA_PKCS1_PADDING:1,RSA_NO_PADDING:3,RSA_PKCS1_OAEP_PADDING:4,RSA_PKCS1_PSS_PADDING:6,RSA_PSS_SALTLEN_DIGEST:-1,RSA_PSS_SALTLEN_AUTO:-2,RSA_PSS_SALTLEN_MAX_SIGN:-2});
+ const constants=Object.freeze({DH_CHECK_P_NOT_PRIME:1,DH_CHECK_P_NOT_SAFE_PRIME:2,DH_UNABLE_TO_CHECK_GENERATOR:4,DH_NOT_SUITABLE_GENERATOR:8,RSA_PKCS1_PADDING:1,RSA_NO_PADDING:3,RSA_PKCS1_OAEP_PADDING:4,RSA_PKCS1_PSS_PADDING:6,RSA_PSS_SALTLEN_DIGEST:-1,RSA_PSS_SALTLEN_AUTO:-2,RSA_PSS_SALTLEN_MAX_SIGN:-2});
  // Node's legacy error properties remain part of the public API.
  function providerError(code,id,library,fn,reason){
   return Object.assign(error(code,`error:${id}:${library}:${fn}:${reason}`),{library,reason,function:fn});

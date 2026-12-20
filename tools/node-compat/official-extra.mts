@@ -32,6 +32,9 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-error",
   "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
+  "crypto-dh-constructor", "crypto-dh-generate-keys", "crypto-dh-errors", "crypto-dh-group-setters",
+  "crypto-dh-known-groups", "crypto-dh-padding", "crypto-dh-shared", "crypto-dh-modp2",
+  "crypto-dh-modp2-views", "crypto-dh-curves", "crypto-dh-odd-key", "crypto-dh",
   "crypto-pkcs12", "crypto-prime", "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
@@ -238,6 +241,8 @@ const harness: Plugin = {
     // provider version. Probe the actual Rust-backed capability instead.
     // Never install a synthetic process.versions.openssl in the application.
     b.onResolve({filter:/^\.\.\/common\/crypto$/},arg=>{
+      if(/test-crypto-dh(-(errors|known-groups|odd-key|curves))?\.js$/.test(arg.importer))
+        return {path:"dh",namespace:"extra-crypto-capability"};
       if(arg.importer.endsWith("/test-crypto-pkcs12.js"))
         return {path:"pkcs12",namespace:"extra-crypto-capability"};
       if(/test-(crypto-mac(-errors|-vectors)?|webcrypto-(keygen-kmac|sign-verify-kmac|kmac-empty-output))\.js$/.test(arg.importer))
@@ -250,6 +255,10 @@ const harness: Plugin = {
       // Run the stricter legacy-format rejection assertion on the Rust provider.
       if(${args.path==="pkcs12"})exports.hasOpenSSL3=typeof c.parsePKCS12==="function";
       exports.hasOpenSSL=(major,minor)=>{
+        if(${args.path==="dh"}){
+          if(major!==3||minor!==undefined)throw Error("Unexpected DH feature guard");
+          return typeof c.getDiffieHellman==="function"&&typeof c.createDiffieHellman==="function";
+        }
         if(${args.path==="mac"}){
           if(major!==3||minor!==undefined)throw Error("Unexpected MAC feature guard");
           return typeof c.getMacs==="function"&&typeof c.createMac==="function"&&c.getMacs().length>0;

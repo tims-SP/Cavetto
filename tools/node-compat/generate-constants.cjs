@@ -32,3 +32,15 @@ const source = JSON.stringify(spec, null, 2) + '\n';
 if (process.argv.includes('--check')) {
   if (fs.readFileSync(dest, 'utf8') !== source) throw Error('Stale Linux ABI constants');
 } else fs.writeFileSync(dest, source);
+
+// Public MODP parameters (RFC 2409 and RFC 3526), shared by all Rust targets.
+const groups = [1, 2, 5, 14, 15, 16, 17, 18].map(id => {
+  const name = 'modp' + id;
+  const dh = require('node:crypto').getDiffieHellman(name);
+  if (dh.getGenerator('hex') !== '02') throw Error('Unexpected MODP generator');
+  return name + ' ' + dh.getPrime('hex') + '\n';
+}).join('');
+const modp = path.join(__dirname, '../../crates/cavetto-spidermonkey/src/node_crypto/modp.txt');
+if (process.argv.includes('--check')) {
+  if (fs.readFileSync(modp, 'utf8') !== groups) throw Error('Stale MODP parameters');
+} else fs.writeFileSync(modp, groups);
