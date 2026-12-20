@@ -2,7 +2,7 @@
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
     model::{Change, Draft, Entry, Review},
-    Action, FileDialog, InstallationFile, Manager, Page,
+    Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
 use cavetto_core::{app::AppInfo, storage::UninstallLevel};
 use cavetto_scene_mutation::Scene;
@@ -93,8 +93,15 @@ impl Tree {
         self.actions.insert(control, action);
     }
 
+    fn app_name(&mut self, parent: u64, name: &str, size: u32) {
+        // The manager worker holds no UI lock. Resolve the verified name
+        // (capped at 80 characters by Core) before publishing any actions.
+        RuneUiBackend::prewarm_label(name, size, 600);
+        self.text(parent, name, size, INK);
+    }
+
     fn identity(&mut self, parent: u64, info: &AppInfo) {
-        self.text(parent, &info.name, 20, INK);
+        self.app_name(parent, &info.name, 20);
         self.text(
             parent,
             &format!("{}   ·   Version {}", info.id, info.version),
@@ -169,7 +176,7 @@ impl Tree {
             let card = self.card(parent);
             let status = &entry.status;
             let name = entry.info.as_ref().map_or(status.id.as_str(), |a| &a.name);
-            self.text(card, name, 18, INK);
+            self.app_name(card, name, 18);
             let running = manager.children.contains_key(&status.id);
             let state = if !status.installed {
                 "Uninstalled · private data kept"
