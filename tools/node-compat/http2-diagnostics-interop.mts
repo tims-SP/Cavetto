@@ -139,4 +139,3 @@ try {
   assert.deepEqual(run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app2")]),aborted);
   console.log(JSON.stringify({...actual,aborted}));
 } finally { rmSync(dir,{recursive:true,force:true}); }
-

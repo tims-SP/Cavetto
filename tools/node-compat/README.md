@@ -58,6 +58,7 @@ node tools/node-compat/tls-export-interop.mts "$exe" /workspace/node-official > 
 node tools/node-compat/worker-cpu-interop.mts "$exe" /workspace/node-official > worker-cpu-interop.json
 node tools/node-compat/tls-fragment-interop.mts "$exe" /workspace/node-official > tls-fragment-interop.json
 node tools/node-compat/module-register-interop.mts "$exe" > module-register-interop.json
+node tools/node-compat/module-diagnostics-interop.mts "$exe" > module-diagnostics-interop.json
 node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
 node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
