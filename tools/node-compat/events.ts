@@ -12,6 +12,16 @@ type Emitter = EventEmitter | EventTarget;
 type Listener = (...args: unknown[]) => void;
 type Name = string | symbol;
 type Options = {signal?: AbortSignal; close?: Name[]};
+type OnOptions = {
+  signal?: AbortSignal;
+  close?: Name[];
+  highWaterMark?: number;
+  highWatermark?: number;
+  lowWaterMark?: number;
+  lowWatermark?: number;
+};
+
+const WATERMARK_DATA = Symbol.for("nodejs.watermarkData");
 
 export function abortError(signal: AbortSignal) {
   return Object.assign(new Error("The operation was aborted", {cause: signal.reason}), {
@@ -37,6 +47,10 @@ export function addAbortListener(signal: AbortSignal, listener: () => void) {
 
 function invalidArg(message: string) {
   return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+}
+
+function outOfRange(message: string) {
+  return Object.assign(new RangeError(message), {code: "ERR_OUT_OF_RANGE"});
 }
 
 function onceSignal(options: unknown): AbortSignal | undefined {
@@ -71,14 +85,36 @@ export async function once(target: Emitter, name: Name, options: Options = {}) {
   });
 }
 
-export function on(target: Emitter, name: Name, {signal, close = []}: Options = {}) {
+function validateWatermark(value: number, name: string) {
+  if (typeof value !== "number") {
+    throw invalidArg(`The "options.${name}" property must be of type number. Received ${received(value)}`);
+  }
+  if (!Number.isSafeInteger(value) || value < 1) {
+    const range = Number.isInteger(value) ? ">= 1 && <= 9007199254740991" : "an integer";
+    const shown = Math.abs(value) > 2 ** 32 ? String(value).replace(/\B(?=(\d{3})+(?!\d))/g, "_") : String(value);
+    throw outOfRange(`The value of "options.${name}" is out of range. It must be ${range}. Received ${shown}`);
+  }
+  return value;
+}
+
+function privateQueue<T>(
+  target: Emitter,
+  name: Name,
+  options: OnOptions,
+  mapper: (args: unknown[]) => T,
+) {
+  const signal = onceSignal(options);
+  const close = options.close ?? [];
+  const high = validateWatermark(options.highWaterMark ?? options.highWatermark ?? Number.MAX_SAFE_INTEGER, "highWaterMark");
+  const low = validateWatermark(options.lowWaterMark ?? options.lowWatermark ?? 1, "lowWaterMark");
   if (signal?.aborted) throw abortError(signal);
   const off: (() => void)[] = [];
-  const queue: unknown[][] = [];
-  type Result = IteratorResult<unknown[], undefined>;
+  const queue: T[] = [];
+  type Result = IteratorResult<T, undefined>;
   const waiters: {resolve: (result: Result) => void; reject: (reason: unknown) => void}[] = [];
   let closed = false;
   let failure: unknown;
+  let paused = false;
   const done: Result = {done: true, value: undefined};
   function finish(error?: unknown) {
     if (closed) return;
@@ -93,17 +129,29 @@ export function on(target: Emitter, name: Name, {signal, close = []}: Options = 
   }
   off.push(listen(target, name, (...args) => {
     const next = waiters.shift();
-    if (next) next.resolve({done: false, value: args});
-    else queue.push(args);
+    if (next) next.resolve({done: false, value: mapper(args)});
+    else {
+      queue.push(mapper(args));
+      if (!paused && queue.length > high) {
+        paused = true;
+        (target as Emitter & {pause(): void}).pause();
+      }
+    }
   }));
   if (name !== "error" && "on" in target) off.push(listen(target, "error", finish));
   if (signal) off.push(listen(signal, "abort", () => finish(abortError(signal))));
   for (const event of close) off.push(listen(target, event, () => finish()));
-  return {
+  const iterator: AsyncIterableIterator<T> = {
     [Symbol.asyncIterator]() { return this; },
     async next(): Promise<Result> {
-      const value = queue.shift();
-      if (value) return {done: false, value};
+      if (queue.length) {
+        const value = queue.shift()!;
+        if (paused && queue.length < low) {
+          paused = false;
+          (target as Emitter & {resume(): void}).resume();
+        }
+        return {done: false, value};
+      }
       if (failure !== undefined) {
         const error = failure;
         failure = undefined;
@@ -113,7 +161,6 @@ export function on(target: Emitter, name: Name, {signal, close = []}: Options = 
       return new Promise((resolve, reject) => waiters.push({resolve, reject}));
     },
     async return(): Promise<Result> {
-      queue.length = 0;
       finish();
       return done;
     },
@@ -122,6 +169,22 @@ export function on(target: Emitter, name: Name, {signal, close = []}: Options = 
       throw error;
     },
   };
+  Object.defineProperty(iterator, WATERMARK_DATA, {value: {
+    get size() { return queue.length; },
+    get low() { return low; },
+    get high() { return high; },
+    get isPaused() { return paused; },
+  }});
+  return iterator;
+}
+
+export function on(target: Emitter, name: Name, options: OnOptions = {}) {
+  validateOnceTarget(target);
+  return privateQueue<unknown[]>(target, name, options, (args) => args);
+}
+
+export function onLine(target: EventEmitter) {
+  return privateQueue(target, "line", {close: ["close"], highWaterMark: 1024}, args => String(args[0]));
 }
 
 export function getEventListeners(emitter: Emitter, eventName: Name) {
