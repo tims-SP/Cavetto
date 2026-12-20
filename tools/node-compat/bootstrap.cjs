@@ -103,7 +103,7 @@ const modules = {
   buffer, events, stream, "stream/promises": require("stream/promises"),
   "stream/web": web, "stream/consumers": require("./stream-consumers.ts"),
   string_decoder: require("./string-decoder.ts"),
-  path, "path/posix": path.posix, "path/win32": path.win32, punycode: require("punycode/"),
+  path, "path/posix": path.posix, "path/win32": path.win32, punycode: require("./punycode.cjs"),
   util, "util/types": util.types, sys: util, assert, "assert/strict": assert.strict,
   process: globalThis.process, crypto, url: {...require("url"), ...url, URLPattern:require("./url-pattern.cjs"), ...require("./url-helpers.ts")},
   os: optional.os, diagnostics_channel: optional.diagnostics, async_hooks: optional.async_hooks,
@@ -181,6 +181,20 @@ if (!__CAVETTO_WEB__) {
   const {loadDomain} = require("./exception-capture.ts");
   const domain = modules.domain;
   Object.defineProperty(modules,"domain",{enumerable:true,get() {loadDomain(); return domain;}});
+}
+// Keep internal IDNA conversions separate from access to the deprecated
+// builtin. Node 24 exposes the 2.1.0 API. The package stays at 2.3.1.
+{
+  const punycode = modules.punycode;
+  let warned = false;
+  Object.defineProperty(modules,"punycode",{enumerable:true,get() {
+    const pending = process.execArgv.includes("--pending-deprecation");
+    if (!warned && (pending || !/(^|[\\/])node_modules[\\/]/.test(process.argv[1] ?? ""))) {
+      warned = true;
+      process.emitWarning("The \x60punycode\x60 module is deprecated. Please use a userland alternative instead.", "DeprecationWarning", "DEP0040");
+    }
+    return punycode;
+  }});
 }
 Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,

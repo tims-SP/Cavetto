@@ -326,7 +326,7 @@ try {
     // The child-process flag selects a single fixed replacement grant.
     const permissionExec = test==="process-execve-permission-granted" || test==="process-execve-permission-fail";
     const execFlags = permissionExec ? ["--permission","--allow-fs-read=*","--allow-child-process"] : [];
-    if (flags.some(flag=>!reports.has(flag)&&!execFlags.includes(flag)&&!["--no-warnings","--expose-internals","--no-use-openssl-ca","--no-use-system-ca"].includes(flag))) throw Error("Unsupported flags: "+name);
+    if (flags.some(flag=>!reports.has(flag)&&!execFlags.includes(flag)&&!["--pending-deprecation","--no-warnings","--expose-internals","--no-use-openssl-ca","--no-use-system-ca"].includes(flag))) throw Error("Unsupported flags: "+name);
     // Pipes themselves add a PipeWrap to getActiveResourcesInfo. Redirect
     // output to a regular file so that the reference sees no extra handles.
     const log = join(dir,name+".log");
@@ -434,6 +434,7 @@ try {
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures",${JSON.stringify(sourceDir)});
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
+        if (${flags.includes("--pending-deprecation")}) process.execArgv.push("--pending-deprecation");
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
         ${entry}
         h.bodyDone();
