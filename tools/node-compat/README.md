@@ -15,6 +15,7 @@ cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --fe
 exe=crates/cavetto-spidermonkey/target/debug/examples/node_async
 node tools/node-compat/generate-constants.cjs --check
 node tools/node-compat/runtime-gaps.mts "$exe" > runtime-gaps.json
+python3 tools/node-compat/check-worklist.py runtime-gaps.json
 node tools/node-compat/diff-interop.mts "$exe" > diff-interop.json
 node tools/node-compat/histogram-interop.mts "$exe" > histogram-interop.json
 node tools/node-compat/sqlite-interop.mts "$exe" > sqlite-interop.json
@@ -68,7 +69,7 @@ The standalone node_async driver emits beforeExit at quiescence. A listener can 
 
 Run `node tools/node-compat/tls-ca-interop.mts "$exe"` to compare seven fresh HTTPS requests with the repository's v3 test identity. The probe checks clearing and replacing roots, a per-request override, rollback, a sliced DataView, duplicate roots and rejection of an incorrect hostname. Nine upstream tests exercise the public CA methods. The bundled list comes from the Mozilla snapshot in webpki-root-certs and may differ from the Node snapshot. The extra list contains host-configured roots. The sandbox has no ambient system store. The default inventory initially combines bundled and extra. Rustls only uses roots also authorized by the host.
 
-The [API worklist](api-worklist.csv) retains all 87 original name differences from `991c145`, with scope and validation notes. The inventory still reports excluded names. Run `node tools/node-compat/directory-interop.mts "$exe"` on Linux to compare recursive directory traversal, buffer sizes and Unix byte names. Dir uses the bounded Rust snapshot taken at open time.
+The [API worklist](api-worklist.csv) retains all 87 original name differences from `991c145`, with scope and validation notes. The inventory still reports excluded names. After reviewing changes, run `python3 tools/node-compat/check-worklist.py runtime-gaps.json --update` to refresh name presence. The check reports newly exposed prototype members for classification and preserves the reviewed scope. Run `node tools/node-compat/directory-interop.mts "$exe"` on Linux to compare recursive directory traversal, buffer sizes and Unix byte names. Dir uses the bounded Rust snapshot taken at open time.
 
 Run `node tools/node-compat/argon2-interop.mts "$exe"` to compare the three Argon2 variants across the sync, callback and WebCrypto APIs. The probe compares real Node and SpiderMonkey without test helpers. It checks sliced views, 48 bytes of associated data, mutation after dispatch, AES key derivation and 36 errors. For the two additional upstream Argon2 files only, the harness maps the provider version guard to the availability of both public functions. All vector assertions are unchanged. The runtime uses rust-argon2 with sequential lanes inside existing crypto jobs. Memory in KiB multiplied by passes must fit 2,000,000, equivalent to the scrypt work budget.
 
