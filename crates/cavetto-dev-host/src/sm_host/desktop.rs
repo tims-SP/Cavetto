@@ -235,7 +235,10 @@ impl Desktop {
                     self.refresh(workspace, rt, None)?;
                 }
                 if failed {
-                    workspace.report_desktop_error(rt, "The app closed unexpectedly or could not start. Check its installation in Manage apps.")?;
+                    workspace.report_desktop_error(
+                        rt,
+                        "The app closed unexpectedly or could not start. Check the version in Apps or choose Manage packages.",
+                    )?;
                 }
             }
             if !self.children.is_empty() {

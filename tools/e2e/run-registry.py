@@ -223,7 +223,7 @@ throw new Error("Trial aborted after denied staged write");
     def command(self, app_id):
         return [self.desktop, "--app", app_id, "--data-dir", self.user]
 
-    def expect_error(self, marker, *, app_id=APP, blank=False):
+    def expect_error(self, marker, *, app_id=APP, blank=False, expected_version=None):
         # Use a terminal exactly as an interactive user would. This keeps the
         # expected diagnostic on stderr instead of opening a modal dialog.
         master, terminal = pty.openpty()
@@ -248,7 +248,13 @@ throw new Error("Trial aborted after denied staged write");
             require(process.returncode == 1, "expected a rejected desktop launch")
             os.set_blocking(master, False)
             text = os.read(master, 65536).decode(errors="replace")
-            require(marker in text, f"expected {marker!r}, got {text[-300:]}")
+            require(marker in text, f"missing expected diagnostic {marker!r}")
+            if expected_version is not None:
+                lines = text.splitlines()
+                require(any(head.startswith(f"Cavetto: {app_id} version ")
+                            and action.startswith(f"Version {expected_version} is selected.")
+                            for head, action in zip(lines, lines[1:])),
+                        "desktop did not report the recovered selection")
             if blank:
                 elapsed = time.monotonic() - start
                 require(elapsed >= 30, "blank launch skipped its trial deadline")
@@ -355,7 +361,7 @@ throw new Error("Trial aborted after denied staged write");
         pending = self.manage("status", app_id=JOURNAL)
         require(pending["needs_confirmation"] and pending["version"] == 5
                 and pending["previous"] == 4, "missing blank trial")
-        self.expect_error("No usable frame", app_id=JOURNAL, blank=True)
+        self.expect_error("No usable frame", app_id=JOURNAL, blank=True, expected_version=4)
         state = self.manage("status", app_id=JOURNAL)
         require(state["highest"] == 5 and state["version"] == 4
                 and not state["needs_confirmation"], "failed to restore confirmed journal")
@@ -374,7 +380,7 @@ throw new Error("Trial aborted after denied staged write");
         with self.serving():
             self.publish(2, fail=True)
             self.install(2)
-        self.expect_error(TRIAL_FAILURE)
+        self.expect_error(TRIAL_FAILURE, expected_version=1)
         self.window("recovered", 1, FIRST)
         with self.serving():
             self.publish(3)

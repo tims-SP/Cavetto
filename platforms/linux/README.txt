@@ -121,6 +121,10 @@ Installing signed apps
   --check verifies the embedded resources without creating your profile.
   --check --app APP_ID instead verifies that user's installed application.
 
+  If an update fails on first launch, check the selected version in Apps.
+  When the previous version appears, choose Open to use it again. Otherwise
+  choose Manage packages to inspect the installation.
+
 Find an app in a registry running on this computer
   Ask the operator for a private desktop access file and confirm the
   address with them. Keep the file private. Anyone holding it can read
