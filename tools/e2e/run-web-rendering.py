@@ -44,6 +44,34 @@ def frame(page):
     }""")
 
 
+def rejected_wheel(cli, ready, params, expected):
+    # A successful batch call can contain an unsuccessful action.
+    command = ready.parent / "wheel-limit.json"
+    command.write_text(json.dumps({"steps": [{"method": "host.input", "params": params}]}))
+    data = suite.run_cli(cli, ready, "batch", "--file", str(command), "--stop-on-error")["data"]
+    require(len(data["receipts"]) == 1 and data["allOk"] is False, "Expected a single failed action")
+    denied = data["receipts"][0]
+    require(denied["ok"] is False and denied["method"] == "host.input"
+            and expected in denied["error"]["message"], f"Expected a rejected wheel with {expected}")
+
+
+def measure_legacy_wheel(ready, cli, report):
+    """A binding or page without measurement support must leave other input working."""
+    before = suite.wait_bounds(cli, ready, "showcase-btn-primary")["bounds"]
+    suite.run_cli(cli, ready, "acquire")
+    rejected_wheel(cli, ready, {
+        "action": "scroll", "targetId": "showcase-scroll-body", "anchor": "left", "scrollDelta": [0, -195],
+    }, "UNSUPPORTED_CAPABILITY")
+    require(suite.wait_bounds(cli, ready, "showcase-btn-primary")["bounds"] == before,
+            "An unmeasurable wheel moved the visible button")
+    click = suite.run_cli(cli, ready, "act", "tab-compositor-btn")["data"]["outcome"]
+    require(click["routedPublicId"] == "tab-compositor-btn" and click["listenerInvoked"]
+            and suite.wait_bounds(cli, ready, "compositor-crisp-sibling")["bounds"]["width"] > 0,
+            "Wheel capability detection interrupted normal clicks")
+    report["wheel"] = {"scrollRejection": "UNSUPPORTED_CAPABILITY", "unmoved": True,
+                       "subsequentActivation": click["routedPublicId"]}
+
+
 def measure_wheel(page, ready, cli, report):
     """Compare a browser wheel, a directed CLI scroll, a point and an inert edge."""
     body = "showcase-scroll-body"
@@ -51,13 +79,26 @@ def measure_wheel(page, ready, cli, report):
     def position():
         return page.evaluate("""async name => {
             const api = await import('/pkg/cavetto_rune_web_host.js');
-            const s = JSON.parse(api.cavetto_web_snapshot(false));
+            const s = JSON.parse(api.cavetto_web_snapshot(true));
             const v = s.scrollViewports?.filter(item => item.publicId === name);
             if (!v) throw Error('Web host cannot measure scroll offsets');
-            if (v.length !== 1) return null;
+            const nodes = [s.gcp.root];
+            for (const item of nodes) nodes.push(...item.children);
+            const button = nodes.filter(item => item.id === "showcase-btn-primary");
+            if (v.length !== 1 || button.length !== 1 || !button[0].bounds) return null;
             return {node:v[0].node, y:v[0].offset[1], frame:s.frameSeq, generation:s.generation,
-                    bounds:s.boundsByNode[v[0].node]};
+                    buttonY:button[0].bounds.y, bounds:s.boundsByNode[v[0].node]};
         }""", body)
+
+    def check_frame(before, after):
+        require(after and after["node"] == before["node"] and after["generation"] == before["generation"]
+                and after["frame"] > before["frame"], "Wheel did not draw a newer frame in the same viewport")
+        # The offset alone cannot prove that the content moved. Both readings
+        # are from one draw. Allow at most one physical pixel for rounding.
+        displacement = after["buttonY"] - before["buttonY"]
+        delta = after["y"] - before["y"]
+        require(displacement * delta < 0 and abs(displacement + delta) * before["bounds"]["scaleFactor"] <= 1,
+                "A button in the scroller did not move with the reported wheel offset")
 
     suite.run_cli(cli, ready, "acquire")
     initial = until(position, "drawn showcase viewport", timeout=20)
@@ -68,8 +109,7 @@ def measure_wheel(page, ready, cli, report):
     page.mouse.wheel(0, 195)
     moved = until(lambda: (p if (p := position()) and p["y"] > 0 else None),
                   "browser wheel displacement", timeout=10)
-    require(moved["node"] == initial["node"] and moved["frame"] > initial["frame"],
-            "Wheel did not draw a newer frame")
+    check_frame(initial, moved)
     readings = report["wheel"] = {"initial": initial, "browser": moved}
     # A real pointer over the HUD must not redirect the following CLI gesture.
     page.mouse.move(2, 2)
@@ -82,22 +122,17 @@ def measure_wheel(page, ready, cli, report):
                 and receipt["frameChanged"] and not receipt["listenerInvoked"],
                 "Incorrect wheel routing or synthetic listener")
         after = position()
-        require(after and after["node"] == initial["node"] and after["generation"] == initial["generation"]
-                and after["frame"] > before["frame"], "Stale wheel receipt")
+        check_frame(before, after)
         readings[name] = {**after, "routed": receipt["routedPublicId"], "frameId": receipt["frameId"]}
         return after
 
     restored = act("up", moved, "1000", body, "--anchor", "left")
     require(restored["y"] == 0, "Directed CLI scroll missed the top edge")
-    # The batch envelope succeeds independently of each enclosed action.
-    command = ready.parent / "wheel-limit.json"
     params = {"action": "scroll", "point": [x, y], "scrollDelta": [0, 195]}
-    command.write_text(json.dumps({"steps": [{"method": "host.input", "params": params}]}))
-    data = suite.run_cli(cli, ready, "batch", "--file", str(command), "--stop-on-error")["data"]
-    denied = data["receipts"][0]
-    require(data["allOk"] is False and denied["ok"] is False and denied["method"] == "host.input"
-            and "NODE_NOT_ACTIONABLE" in denied["error"]["message"] and position()["y"] == 0,
-            "A clamped wheel was reported as a successful scroll")
+    rejected_wheel(cli, ready, params, "NODE_NOT_ACTIONABLE")
+    edge = position()
+    require(edge["y"] == 0 and edge["buttonY"] == restored["buttonY"],
+            "A rejected wheel moved a viewport at its top edge")
     readings["edge"] = "NODE_NOT_ACTIONABLE"
     down = act("down", restored, "[0,-195]", "--point", f"{x},{y}")
     require(down["y"] > 0, "Negative Rune delta did not reveal later rows")
@@ -171,7 +206,12 @@ def measure(page, ready, args, report):
     require("Content blur was skipped" not in note.text_content(), "Stale skipped blur notice")
     page.keyboard.press("Escape")
     panel.wait_for(state="hidden")
-    measure_wheel(page, ready, str(args.cli), report)
+    if args.verify_legacy_wheel_rejection:
+        measure_legacy_wheel(ready, str(args.cli), report)
+        if result == "effects_verified":
+            result = "legacy_wheel_rejection_verified"
+    else:
+        measure_wheel(page, ready, str(args.cli), report)
     report["result"] = result
 
 
@@ -181,7 +221,8 @@ def check(args):
              *sorted(Path("platforms/web").glob("cavetto-*.*")), *sorted(Path("pkg").glob("*.wasm")),
              Path("pkg/cavetto_rune_web_host.js"), *sorted(Path("pkg").glob("Inter-*.ttf")),
              *sorted(Path("pkg/snippets").rglob("*.js"))]
-    report = {"requested": "default", "inputs": {
+    mode = "legacy_wheel_rejection" if args.verify_legacy_wheel_rejection else "default"
+    report = {"requested": mode, "inputs": {
         str(f) if "snippets" in f.parts else f.name: sha256(f) for f in files}}
     with tempfile.TemporaryDirectory(prefix="cavetto-web-effects-") as home, ExitStack() as stack:
         root = Path(home)
@@ -220,8 +261,12 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", type=Path, default=Path("dist/uikit-showcase.debug.js"))
     parser.add_argument("--executable", default=shutil.which("chromium"))
     parser.add_argument("--out", type=Path, required=True, help="A fresh output directory")
+    parser.add_argument("--verify-legacy-wheel-rejection", action="store_true",
+                        help="Use only with a legacy page or binding. Require explicit wheel rejection, consistent effects and working clicks.")
     if not __debug__:
         parser.error("Python optimizations disable the pixel assertions")
-    outcome = check(parser.parse_args())
+    args = parser.parse_args()
+    outcome = check(args)
     print(outcome)
-    raise SystemExit(0 if outcome == "effects_verified" else 1)
+    expected = "legacy_wheel_rejection_verified" if args.verify_legacy_wheel_rejection else "effects_verified"
+    raise SystemExit(0 if outcome == expected else 1)
