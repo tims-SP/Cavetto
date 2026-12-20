@@ -1,29 +1,26 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-INSTALL-TRUST)
 //! Local, operator-controlled distribution. No Runtime RPC, private signing
 //! key, production service or application code participates in this protocol.
-mod client;
 mod server;
 mod store;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::Result;
 use cavetto_core::app;
+use cavetto_registry_client::{
+    token, Client, Download, Release, BINARY, CATALOG, CATALOG_LIMIT, JSON, REQUEST_TIMEOUT,
+};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, File},
-    io::{Read, Write},
+    fs::File,
+    future::Future,
+    io::Write,
     net::SocketAddr,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use uuid::Uuid;
 
-const CATALOG: &str = "/v1/apps";
-const CATALOG_LIMIT: usize = 512 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const BINARY: &str = "application/octet-stream";
-const JSON: &str = "application/json";
 const STAGING: &str = ".cavetto-staging-";
 
 #[derive(Args)]
@@ -45,6 +42,9 @@ pub(super) struct Serve {
     /// Write a new JSON descriptor containing the URL, never a token.
     #[arg(long)]
     ready_file: Option<PathBuf>,
+    /// Create a private, session-only read invitation for the installed desktop.
+    #[arg(long)]
+    desktop_access: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -107,6 +107,28 @@ pub(super) enum Command {
     },
 }
 
+fn run_request<T>(request: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(request)
+}
+
+impl Endpoint {
+    fn client(&self) -> Result<Client> {
+        Client::for_cli(&self.url, &self.token_file)
+    }
+}
+
+impl Selection {
+    fn download(&self) -> Result<(Download, Vec<u8>)> {
+        let release = Release::new(&self.id, self.version)?;
+        let public = app::read_public_key(&self.public)?;
+        let candidate = run_request(self.endpoint.client()?.download(release))?;
+        Ok((candidate.verify(&public)?, public))
+    }
+}
+
 pub(super) fn run(command: &Command) -> Result<Value> {
     let data = match command {
         Command::Token { out } => {
@@ -119,10 +141,17 @@ pub(super) fn run(command: &Command) -> Result<Value> {
             endpoint,
             package,
             public,
-        } => client::publish(endpoint, package, public)?,
-        Command::List(endpoint) => client::list(endpoint)?,
+        } => {
+            let bytes = app::read_package(package)?;
+            let key = app::read_public_key(public)?;
+            serde_json::to_value(run_request(endpoint.client()?.publish(bytes, &key))?)?
+        }
+        Command::List(endpoint) => {
+            let applications = run_request(endpoint.client()?.list())?;
+            json!({ "applications": applications, "verified": false })
+        }
         Command::Download { selection, out } => {
-            let download = client::download(selection)?;
+            let (download, _) = selection.download()?;
             write_new(out, &download.bytes)?;
             serde_json::to_value(download.info)?
         }
@@ -132,75 +161,12 @@ pub(super) fn run(command: &Command) -> Result<Value> {
         } => {
             // Do not open or recover any user state before a successful download
             // under the caller's independent pin and exact requested identity.
-            let download = client::download(selection)?;
+            let (download, public) = selection.download()?;
             let mut core = super::package::profile(data_dir.as_deref())?;
-            serde_json::to_value(core.import_app(&download.bytes, &download.public)?)?
+            serde_json::to_value(core.import_app(&download.bytes, &public)?)?
         }
     };
     Ok(json!({ "ok": true, "data": data }))
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Release {
-    id: String,
-    version: u64,
-}
-
-impl Release {
-    fn new(id: &str, version: u64) -> Result<Self> {
-        app::validate_release(id, version)?;
-        Ok(Self {
-            id: id.into(),
-            version,
-        })
-    }
-
-    fn parse(id: &str, version: &str) -> Option<Self> {
-        let number = version.parse::<u64>().ok()?;
-        if version != number.to_string() {
-            return None;
-        }
-        Self::new(id, number).ok()
-    }
-
-    fn route(&self) -> String {
-        format!("{CATALOG}/{}/{}", self.id, self.version)
-    }
-
-    fn verify(&self, bytes: &[u8], public: &[u8]) -> Result<app::AppInfo> {
-        let info = app::verify(bytes, public)?;
-        ensure!(
-            info.id == self.id && info.version == self.version,
-            "package identity does not match the requested release"
-        );
-        Ok(info)
-    }
-}
-
-// Read only a newly minted registry token, never an arbitrary file such as a
-// PKCS#8 signing key. No secret appears in a URL, command argument or report.
-fn token(path: &Path) -> Result<String> {
-    let meta = fs::symlink_metadata(path).context("cannot read registry token")?;
-    ensure!(meta.is_file(), "expected a regular registry token file");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        ensure!(
-            meta.permissions().mode() & 0o077 == 0,
-            "registry token file must be private (chmod 600)"
-        );
-    }
-    let mut raw = String::new();
-    File::open(path)?.take(80).read_to_string(&mut raw)?;
-    let value = raw.strip_suffix('\n').unwrap_or(&raw);
-    let valid = value.strip_prefix("cvreg1_").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-    });
-    ensure!(valid, "expected a credential from 'registry token'");
-    Ok(value.to_owned())
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {

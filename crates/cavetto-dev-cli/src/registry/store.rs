@@ -4,6 +4,7 @@ use super::{write_new, Release, Serve, CATALOG_LIMIT, STAGING};
 use anyhow::{ensure, Context, Result};
 use cavetto_core::app::{self, AppInfo};
 use cavetto_install::Lease;
+use cavetto_registry_client::MAX_RELEASES;
 use hyper::StatusCode;
 use serde_json::json;
 use std::{
@@ -13,7 +14,6 @@ use std::{
 };
 
 const MAX_STORAGE: u64 = 512 * 1024 * 1024;
-const MAX_RELEASES: usize = 256;
 
 pub(super) struct Store {
     root: PathBuf,
@@ -38,18 +38,16 @@ fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-impl Release {
-    fn filename(&self) -> String {
-        format!("app-{}-v{}.cavetto", self.id, self.version)
-    }
+fn filename(release: &Release) -> String {
+    format!("app-{}-v{}.cavetto", release.id(), release.version())
+}
 
-    fn from_filename(name: &str) -> Option<Self> {
-        let (id, version) = name
-            .strip_prefix("app-")?
-            .strip_suffix(".cavetto")?
-            .rsplit_once("-v")?;
-        Self::parse(id, version)
-    }
+fn from_filename(name: &str) -> Option<Release> {
+    let (id, version) = name
+        .strip_prefix("app-")?
+        .strip_suffix(".cavetto")?
+        .rsplit_once("-v")?;
+    Release::parse(id, version)
 }
 
 impl Store {
@@ -102,7 +100,7 @@ impl Store {
                     .context("registry storage limit exceeded")?;
                 continue;
             }
-            let release = Release::from_filename(&name).context("invalid registry filename")?;
+            let release = from_filename(&name).context("invalid registry filename")?;
             let bytes = app::read_package(&file.path())?;
             ensure!(
                 store.has_capacity(&bytes),
@@ -110,7 +108,7 @@ impl Store {
             );
             let public = store
                 .pins
-                .get(&release.id)
+                .get(release.id())
                 .context("missing publisher pin for stored application")?;
             let info = release
                 .verify(&bytes, public)
@@ -134,9 +132,9 @@ impl Store {
 
     pub(super) fn download(&self, release: &Release) -> Result<Vec<u8>, StatusCode> {
         let expected = self.entries.get(release).ok_or(StatusCode::NOT_FOUND)?;
-        let bytes = app::read_package(&self.root.join(release.filename()))
+        let bytes = app::read_package(&self.root.join(filename(release)))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let pin = self.pins.get(&release.id).ok_or(StatusCode::FORBIDDEN)?;
+        let pin = self.pins.get(release.id()).ok_or(StatusCode::FORBIDDEN)?;
         let actual = release
             .verify(&bytes, pin)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -151,7 +149,7 @@ impl Store {
         release: Release,
         bytes: &[u8],
     ) -> Result<(StatusCode, String), StatusCode> {
-        let pin = self.pins.get(&release.id).ok_or(StatusCode::FORBIDDEN)?;
+        let pin = self.pins.get(release.id()).ok_or(StatusCode::FORBIDDEN)?;
         let info = release
             .verify(bytes, pin)
             .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
@@ -167,7 +165,7 @@ impl Store {
         if !self.has_capacity(bytes) {
             return Err(StatusCode::INSUFFICIENT_STORAGE);
         }
-        write_new(&self.root.join(release.filename()), bytes)
+        write_new(&self.root.join(filename(&release)), bytes)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let digest = info.digest.clone();
         self.used += bytes.len() as u64;

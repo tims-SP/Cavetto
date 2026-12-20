@@ -86,6 +86,10 @@ fn package(root: &Path, version: u64, label: &str, secret: &str) -> Vec<u8> {
 }
 
 fn serve(root: &Path, bind: &str, public: &str, read: &str) -> Child {
+    serve_with(root, bind, public, read, &[])
+}
+
+fn serve_with(root: &Path, bind: &str, public: &str, read: &str, extra: &[&str]) -> Child {
     command(root)
         .args([
             "registry",
@@ -103,6 +107,7 @@ fn serve(root: &Path, bind: &str, public: &str, read: &str) -> Child {
             "--ready-file",
             "ready.json",
         ])
+        .args(extra)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -139,10 +144,14 @@ impl Drop for Server {
 
 impl Server {
     fn new(root: &Path) -> Self {
+        Self::start(root, &[])
+    }
+
+    fn start(root: &Path, extra: &[&str]) -> Self {
         let mut server = Self {
             root: root.to_path_buf(),
             url: String::new(),
-            child: serve(root, "127.0.0.1:0", PUBLIC, READ),
+            child: serve_with(root, "127.0.0.1:0", PUBLIC, READ, extra),
         };
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
@@ -575,4 +584,104 @@ fn service_rejects_readable_secrets_and_preserves_foreign_ready_files() {
         .success());
     assert!(wait_exit(&mut server.child));
     assert_eq!(fs::read(ready).unwrap(), b"replaced by owner");
+}
+
+#[cfg(unix)]
+#[test]
+fn invitation_is_private_read_only_and_bound_to_one_listener() {
+    use cavetto_registry_client::Client as Registry;
+    use std::os::unix::fs::MetadataExt;
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let first = package(root, 1, "v1.cavetto", "sign.pk8");
+    let access = root.join("desktop.access");
+    let server = Server::start(root, &["--desktop-access", "desktop.access"]);
+    assert_eq!(access.metadata().unwrap().mode() & 0o077, 0);
+    let bytes = fs::read(&access).unwrap();
+    let private: Value = serde_json::from_slice(&bytes).unwrap();
+    let read = private["read"].as_str().unwrap();
+    assert!(read.starts_with("cvdesk1_"));
+    let public = fs::read_to_string(root.join("ready.json")).unwrap();
+    assert!(!public.contains("cvdesk1_") && !public.contains("cvreg1_"));
+    assert!(Registry::for_cli(&server.url, &access).is_err());
+    let client = Registry::for_desktop(fs::File::open(&access).unwrap()).unwrap();
+    assert_eq!(format!("http://{}", client.address()), server.url);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    assert!(runtime.block_on(client.list()).unwrap().is_empty());
+    let http = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let unauthorized = http
+        .post(format!("{}/v1/apps/{ID}/1", server.url))
+        .bearer_auth(read)
+        .header("content-type", "application/octet-stream")
+        .body(first.clone())
+        .send()
+        .unwrap();
+    assert_eq!(unauthorized.status().as_u16(), 401);
+    assert_eq!(server.upload(1, first.clone()), 201);
+    let listing = runtime.block_on(client.list()).unwrap();
+    assert_eq!(listing.len(), 1);
+    let fetch = || {
+        runtime
+            .block_on(client.download(listing[0].release().unwrap()))
+            .unwrap()
+    };
+    assert!(fetch()
+        .verify(&app::read_public_key(&root.join("other.pub")).unwrap())
+        .is_err());
+    let download = fetch()
+        .verify(&app::read_public_key(&root.join(PUBLIC)).unwrap())
+        .unwrap();
+    assert_eq!(download.bytes, first);
+    assert!(listing[0].matches(&download.info));
+    let mut changed = listing[0].clone();
+    changed.name = "Other".into();
+    assert!(!changed.matches(&download.info));
+    assert!(!root.join("profile").exists());
+    server.stop();
+    assert!(!access.exists());
+    let next = Server::start(root, &["--desktop-access", "desktop.access"]);
+    let old = http
+        .get(format!("{}/v1/apps", next.url))
+        .bearer_auth(read)
+        .send()
+        .unwrap();
+    assert_eq!(old.status().as_u16(), 401);
+    fs::write(&access, vec![b'!'; bytes.len()]).unwrap();
+    next.stop();
+    assert_eq!(fs::read(&access).unwrap(), vec![b'!'; bytes.len()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_invitation_never_overwrites_or_leaks_into_the_store() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    fs::write(root.join("existing"), "keep").unwrap();
+    for path in [
+        "existing",
+        "store/desktop.access",
+        "store/objects/desktop.access",
+    ] {
+        let mut child = serve_with(
+            root,
+            "127.0.0.1:0",
+            PUBLIC,
+            READ,
+            &["--desktop-access", path],
+        );
+        assert!(!wait_exit(&mut child));
+        assert!(!root.join("ready.json").exists());
+    }
+    assert_eq!(fs::read(root.join("existing")).unwrap(), b"keep");
+    assert!(!root.join("store/desktop.access").exists());
+    assert!(!root.join("store/objects/desktop.access").exists());
 }

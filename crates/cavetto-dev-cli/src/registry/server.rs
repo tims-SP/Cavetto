@@ -5,6 +5,7 @@ use super::{
 };
 use anyhow::{ensure, Result};
 use cavetto_core::app::MAX_PACKAGE_BYTES;
+use cavetto_registry_client::DESKTOP_PREFIX;
 use http_body_util::{BodyExt, Full};
 use hyper::{
     body::{Bytes, Incoming},
@@ -18,7 +19,7 @@ use serde_json::{json, Value};
 use std::{
     convert::Infallible,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use subtle::ConstantTimeEq;
@@ -32,6 +33,7 @@ type HttpResult<T> = Result<T, StatusCode>;
 struct Service {
     authority: String,
     read: String,
+    desktop: Option<String>,
     publish: String,
     store: Mutex<Store>,
     operations: Arc<Semaphore>,
@@ -55,7 +57,14 @@ impl Service {
         };
         let mut auth = headers.get_all(header::AUTHORIZATION).iter();
         let value = auth.next().ok_or(StatusCode::UNAUTHORIZED)?;
-        if auth.next().is_some() || !bool::from(value.as_bytes().ct_eq(expected.as_bytes())) {
+        let desktop_read = *request.method() == Method::GET
+            && self
+                .desktop
+                .as_deref()
+                .is_some_and(|token| bool::from(value.as_bytes().ct_eq(token.as_bytes())));
+        if auth.next().is_some()
+            || !(desktop_read || bool::from(value.as_bytes().ct_eq(expected.as_bytes())))
+        {
             return Err(StatusCode::UNAUTHORIZED);
         }
         Ok(())
@@ -232,8 +241,18 @@ async fn listen(options: &Serve, store: Store, read: String, publish: String) ->
     } else {
         address.to_string()
     };
+    // Access is a separate ephemeral capability, never a copy of the
+    // CLI read or publish token. Its lifetime ends with this listener.
+    let desktop = options.desktop_access.as_ref().map(|_| {
+        format!(
+            "{DESKTOP_PREFIX}{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        )
+    });
     let service = Arc::new(Service {
         authority,
+        desktop: desktop.as_ref().map(|read| format!("Bearer {read}")),
         read,
         publish,
         store: Mutex::new(store),
@@ -255,6 +274,28 @@ async fn listen(options: &Serve, store: Store, read: String, publish: String) ->
     #[cfg(not(unix))]
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);
+    // Publish after binding. A failure creating either file removes only
+    // our own unchanged one. Keep the public ready file free of credentials.
+    let access = if let (Some(path), Some(read)) = (&options.desktop_access, desktop) {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        ensure!(
+            !parent
+                .canonicalize()?
+                .starts_with(options.root.canonicalize()?),
+            "Keep desktop access outside the registry data directory."
+        );
+        let bytes = serde_json::to_vec(&json!({"url":url,"read":read}))?;
+        write_new(path, &bytes)?;
+        Some(Ready {
+            path: path.clone(),
+            bytes,
+        })
+    } else {
+        None
+    };
     let ready = if let Some(path) = &options.ready_file {
         let bytes = serde_json::to_vec(&json!({"url":url,"session":Uuid::new_v4().to_string()}))?;
         write_new(path, &bytes)?;
@@ -282,6 +323,7 @@ async fn listen(options: &Serve, store: Store, read: String, publish: String) ->
     }
     drop(listener);
     drop(ready);
+    drop(access);
     while jobs.join_next().await.is_some() {}
     Ok(json!({"stopped":true}))
 }
