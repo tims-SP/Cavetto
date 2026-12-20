@@ -340,7 +340,7 @@ def build(arch, verified_bundle):
     return cargo_release(result.stdout, target)
 
 
-def verify_binary(binary, arch, version, cwd):
+def verify_linux_elf(binary, arch, cwd):
     if not stat.S_ISREG(binary.lstat().st_mode) or not os.access(binary, os.X_OK):
         raise ValueError("Expected an executable desktop file")
     with binary.open("rb") as file:
@@ -349,6 +349,10 @@ def verify_binary(binary, arch, version, cwd):
         raise ValueError("Desktop package architecture mismatch")
     dynamic = run("readelf", "-dW", binary, cwd=cwd, env={**os.environ, "LC_ALL": "C"})
     verify_dynamic(dynamic)
+
+
+def verify_binary(binary, arch, version, cwd):
+    verify_linux_elf(binary, arch, cwd)
     with tempfile.TemporaryDirectory(dir=cwd) as profile:
         # No developer HOME, project configuration, library path or display server.
         env = {"HOME": profile, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
@@ -499,6 +503,53 @@ def write_deb(payload, destination, arch, version, revision, epoch):
                 raise ValueError(f"Debian package did not retain {name}")
         run("desktop-file-validate", extracted / entry.relative_to(root))
         verify_binary(installed, arch, version, work)
+
+
+def stage_devkit_bins(source, root, arch):
+    for name in ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge"):
+        path = source / name
+        if not stat.S_ISREG(path.lstat().st_mode) or not os.access(path, os.X_OK):
+            raise ValueError(f"Expected executable development tool: {path}")
+        target = root / "bin" / name
+        copy(path, target, 0o755)
+        verify_linux_elf(target.resolve(), arch, root)
+
+
+def package_devkit(out, stage_web_assets):
+    """Assemble the SDK and both development hosts, without desktop release assets."""
+    arch = platform.machine()
+    if platform.system() != "Linux" or arch not in ARCHITECTURES:
+        raise ValueError("Build the development kit on native x86_64 or aarch64 Linux")
+    epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or run("git", "log", "-1", "--format=%ct"))
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise ValueError("Choose an empty directory for the development kit")
+    with tempfile.TemporaryDirectory(dir=out) as directory:
+        work = Path(directory)
+        root = work / "cavetto-dev"
+        stage_web_assets(Path.cwd(), root)
+        stage_devkit_bins(Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "debug", root, arch)
+        notices = root / "Linux-notices.txt"
+        notices.write_text("Cavetto Linux development host\n", encoding="utf-8")
+        append_notices(notices)
+        copy(ROOT / "packages/cavetto-sdk/README.md", root / "README.md")
+        run("npm", "pack", "--workspace=@cavetto/sdk", "--pack-destination", root)
+        sdk, = root.glob("cavetto-sdk-*.tgz")
+        with tarfile.open(sdk, "r:gz") as package:
+            for name in ("package/package.json", "package/dist/cli.mjs", "package/dist/notes.tsx"):
+                member = package.getmember(name)
+                if not member.isfile() or not member.size:
+                    raise ValueError(f"Invalid packed SDK entry: {name}")
+        paths = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
+        (root / installer.SUMS).write_text(sums(root, paths), encoding="utf-8")
+        archive = work / f"Cavetto-DevKit-linux-{arch}.tar.gz"
+        write_archive(root, archive, epoch)
+        manifest = work / installer.SUMS
+        manifest.write_text(sums(work, [archive.name]), encoding="ascii")
+        for path in (archive, manifest):
+            path.replace(out / path.name)
+            print(out / path.name)
 
 
 def package(out, deb, verified_bundle):

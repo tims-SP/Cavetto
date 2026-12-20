@@ -116,6 +116,25 @@ python3 tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer gpu \
 
 CPU 组合限定 Rune 软件绘制，并隔离 Vulkan 驱动。GPU 组合要求 Vulkan，使用 Lavapipe 时仍需单独验收物理显卡。两组都检查实际绘制后端、旋转命中与原位置未命中、内容及背景模糊、分组透明度和双向滚动。[标准套件](../../tests/ts/run-runtime-suite.ts) 在重载后另行验证每次点击的事件序号、提交版本及独立画面。确认帧缺失、动作结果未知或超时都要保留原始失败记录，在新会话重测。禁止重发可能已经执行的点击。
 
+### Linux 开发套件和 Web Preview
+
+[开发工具打包器](../../tools/package_core.py)将已构建的三份 Linux 工具、Web Preview 和当前检出的 SDK 组成一个本地开发包。先按[浏览器开发指南](../../README.md#browser-development)准备依赖并运行一次 `npm run dev:core:web`，正常退出，保留同次构建的 `pkg`、媒体缓存和 Cargo 目标目录。再在同一检出目录执行以下命令。输出目录需为空。
+
+```sh
+cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli \
+  --bin cavetto-dev-host --bin cavetto-dev --bin cavetto-web-bridge
+python3 tools/package_core.py linux --dev-kit --out target/linux-kit
+cd target/linux-kit
+sha256sum -c SHA256SUMS
+tar -xzf "Cavetto-DevKit-linux-$(uname -m).tar.gz"
+cd cavetto-dev
+sha256sum -c SHA256SUMS
+export CAVETTO_DEV_HOME="$PWD"
+export SDK_TARBALL="$PWD/cavetto-sdk-0.1.0.tgz"
+```
+
+在另一目录按套件内的 [README.md](../../packages/cavetto-sdk/README.md) 初始化笔记项目。只使用可信构建，校验和用于检测文件损坏。安装依赖需要 npm 镜像或缓存。调试工具仅用于本地开发，不能随桌面 Release 部署。编译器与应用代码共用同一个 npm 包，原生宿主和浏览器桥接程序各自负责窗口和 Worker。打包检查架构、动态库、WASM 接口、JS 导出与资源闭包，运行验收另用 `tools/e2e/run-native-project.py` 和 `tools/e2e/run-web-project.py`，各指定独立的 `--out` 和相同的 `--dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"`。
+
 ### Linux 调试器在断线、重载和退出时恢复
 
 在已安装前端依赖的仓库根目录运行。需要上节的 X11 工具和一个解包后的 Linux 开发套件，`CAVETTO_DEV_HOME` 下要有 `bin/cavetto-dev-host` 和 `bin/cavetto-dev`。每次指定新的输出目录。

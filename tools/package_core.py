@@ -206,12 +206,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=(*DESKTOP, "web", "android-emulator", "ios-simulator"))
     parser.add_argument("--out", type=Path, default=Path("target/core-distribution"))
-    parser.add_argument("--release", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--dev-kit", action="store_true",
+                       help="Pack the SDK, native development host and Web Preview together on Linux")
+    modes.add_argument("--release", action="store_true",
                         help="Build the Linux desktop with embedded release assets and a user installer")
     parser.add_argument("--deb", action="store_true",
                         help="Also build and verify a native Debian package (requires --release)")
     args = parser.parse_args()
-    if args.release:
+    if args.dev_kit:
+        if args.target != "linux" or args.deb:
+            parser.error("--dev-kit requires linux without --deb")
+        import linux_desktop
+        linux_desktop.package_devkit(args.out, stage_web_assets)
+    elif args.release:
         if args.target != "linux":
             parser.error("--release currently packages the Linux desktop")
         import linux_desktop

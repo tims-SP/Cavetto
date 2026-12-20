@@ -37,6 +37,50 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_devkit_binaries_require_native_executable_files(self):
+        if platform.machine() not in desktop.ARCHITECTURES:
+            self.skipTest("unsupported Linux CPU")
+        # Real ELF fixtures exercise readelf, not host behaviour.
+        source = self.root / "debug"
+        source.mkdir()
+        names = ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge")
+        for name in names:
+            shutil.copy("/bin/true", source / name)
+        arch = platform.machine()
+        stage = self.root / "kit"
+        desktop.stage_devkit_bins(source, stage, arch)
+        for name in names:
+            self.assertTrue(os.access(stage / "bin" / name, os.X_OK))
+            self.assertEqual((stage / "bin" / name).read_bytes(), (source / name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "architecture mismatch"):
+            desktop.stage_devkit_bins(source, stage, "aarch64" if arch == "x86_64" else "x86_64")
+        bridge = source / names[-1]
+        bridge.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "executable development tool"):
+            desktop.stage_devkit_bins(source, stage, arch)
+        bridge.unlink()
+        with self.assertRaises(FileNotFoundError):
+            desktop.stage_devkit_bins(source, stage, arch)
+        bridge.symlink_to("/bin/true")
+        with self.assertRaisesRegex(ValueError, "executable development tool"):
+            desktop.stage_devkit_bins(source, stage, arch)
+
+    def test_devkit_staging_failure_keeps_previous_outputs(self):
+        def fail(_, root):
+            root.mkdir()
+            (root / "partial").touch()
+            raise ValueError("incomplete Web kit")
+
+        with patch.object(desktop.platform, "machine", return_value="x86_64"), \
+                patch.dict(os.environ, SOURCE_DATE_EPOCH="1"):
+            with self.assertRaisesRegex(ValueError, "incomplete Web kit"):
+                desktop.package_devkit(self.root, fail)
+            self.assertEqual(list(self.root.iterdir()), [])
+            previous = self.file("SHA256SUMS", b"previous")
+            with self.assertRaisesRegex(ValueError, "empty directory"):
+                desktop.package_devkit(self.root, fail)
+            self.assertEqual(previous.read_bytes(), b"previous")
+
     def release_files(self):
         self.file("apps/foundation/welcome.xml", b"<feed/>")
         shared = self.file("node_modules/ui/node_modules/dep/index.js", b"export default 1")
