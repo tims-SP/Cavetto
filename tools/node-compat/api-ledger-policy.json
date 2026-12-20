@@ -615,9 +615,12 @@
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/tracing-channel-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
+        "traceSync 的返回值、无订阅路径、嵌套存储顺序、错误与参数校验",
         "tracingChannel 订阅与 tracePromise 事件顺序"
       ],
       "note": ""
@@ -732,10 +735,12 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/events-interop.mts",
         "tools/node-compat/listener-count-interop.mts",
+        "tools/node-compat/get-listeners-interop.mts",
         "tools/node-compat/event-limits-interop.mts"
       ],
       "tested_surfaces": [
         "listenerCount 按函数身份统计重复、一次性和符号监听器",
+        "getEventListeners 对原生 EventTarget 返回独立数组并保留监听器对象身份",
         "getMaxListeners 与 setMaxListeners 的 EventTarget、AbortSignal、初始化快照、参数错误与更新顺序",
         "once 的 abort 清理及 on 的迭代与释放",
         "带 captureRejections 的构造与 domain 错误转发",

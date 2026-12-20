@@ -94,6 +94,8 @@ npm run test:node:engine
 - **UDP 同步接口**。bindSync 立即返回本地地址，connectSync 立即设置远端，listening 与 connect 事件在 nextTick 分发。通配地址只覆盖本实例的回环端点。宿主为本实例配置相同的 127.0.0.1:0 收发端点并显式开启 dual_stack_loopback 时，增加独立的 [::1]:0 范围。固定对端不扩展。发送时同时匹配同代实例、地址和端口。每个本地 UDP 接收端最多保留 32 条已发送但尚未交付的记录，内容计入队列字节配额。发送端关闭后仍按来源和内容匹配，每次接收只消费一条记录。socket2 提供收发缓冲区、TTL、广播与组播选项，成员管理限回环接口，加入组播组不扩大允许收发的地址范围。IPv4 已对照指定来源及普通成员的加入与退出。IPv6 指定来源成员操作返回 ENOTSUP。
 - **网络拦截**。TCP 客户端和服务端、UDP 连接、发送与接收分别应用地址规则。宿主授权检查仍然独立。对端没有发送数据便关闭连接时，在空读缓冲区推进 EOF，保留尚未读取的数据。
 - **事件监听器**。[listenerCount 对照](../../tools/node-compat/listener-count-interop.mts) 覆盖同一函数重复注册、一次性包装函数、符号事件及移除后的计数。[监听上限对照](../../tools/node-compat/event-limits-interop.mts) 检查原生 EventTarget 在创建时保存默认值、AbortSignal 的初值 0、多目标更新、导出符号和参数错误。尚未对齐超过上限时的警告。
+- **监听器快照**。[getEventListeners 对照](../../tools/node-compat/get-listeners-interop.mts) 核对原生 EventTarget 去重、捕获标志、对象身份、一次性监听器、数组副本、AbortSignal 和非法目标。官方 test-events-static-geteventlisteners.js 依赖未提供的 internal/event_target 私有符号，无法打包，未计为通过。
+- **诊断通道**。[同步追踪对照](../../tools/node-compat/tracing-channel-interop.mts) 核对通道参数、绑定替换、嵌套存储顺序、无订阅时的直接调用、订阅后的结果和异常。转换函数抛错时保留原上下文并把异常交给下一次 nextTick。单独运行 9 个官方文件，不改变固定组和扩展组分母。
 - **输入分行**。[readline 对照](../../tools/node-compat/readline-lines-interop.mts) 验证非终端按 U+2028 和 U+2029 分行，终端保留字符。用例包含跨块 UTF-8、相邻分隔符、U+0085 和尾行。完整终端补全和历史仍待实现。
 - **异步资源**。AsyncLocalStorage 的名称、EventEmitterAsyncResource 的资源引用和 Domain 的成员属性与 Node 的原型描述符对照。执行监听器时切换到创建资源的上下文，调用结束后恢复原上下文。
 - **取消信号转移**。在同一上下文通过 structuredClone 或本地消息端口转移已标记的 AbortSignal。已取消的信号立即复制原因，后续取消异步通知接收方。[双端对照](../../tools/node-compat/events-interop.mts) 检查循环引用、重复引用、Map、Set 和原因副本。未支持跨线程转移。
