@@ -248,7 +248,7 @@ impl App {
         loop {
             let Some(workspace) = self.workspace.as_mut() else {
                 if self.picker.pending() {
-                    let result = self.picker.tick(&mut self.core, self.target);
+                    let result = self.picker.tick(&mut self.core, self.target, rx);
                     if let Err(error) = result.and_then(|changed| {
                         if changed { self.publish(None) } else { Ok(()) }
                     }) {
@@ -791,6 +791,9 @@ pub(super) fn spawn(
                 Ok(mut app) => {
                     let _ = ready.send(Ok(app.core.engine_version()));
                     while let Some(command) = app.next_command(&rx) {
+                        if rx.is_closed() {
+                            app.picker.retire();
+                        }
                         app.handle(command);
                     }
                     if let Some(ref holder) = app.debug_ctrl {

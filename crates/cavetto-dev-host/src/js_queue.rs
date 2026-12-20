@@ -186,6 +186,12 @@ impl JsQueue {
 }
 
 impl Commands {
+    /// Shutdown stops new OS prompts and uncommitted deliveries immediately.
+    /// Already accepted input still drains before the ordered close sentinel.
+    pub(super) fn is_closed(&self) -> bool {
+        self.state.lock().closed
+    }
+
     pub fn recv(&self) -> Result<JsCmd, mpsc::RecvError> {
         match self.ready.recv()? {
             Signal::Command => Ok(self.take()),
@@ -419,8 +425,10 @@ mod tests {
         let (queue, commands) = channel();
         let surviving = queue.clone();
         queue.send(drag("end", 1, 1, 1)).unwrap();
+        assert!(!commands.is_closed());
         queue.close();
         queue.close();
+        assert!(commands.is_closed());
         assert!(surviving.send(drag("start", 2, 1, 1)).is_err());
         assert!(commands.recv().is_ok());
         assert!(matches!(

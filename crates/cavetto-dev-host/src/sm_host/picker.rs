@@ -43,6 +43,11 @@ impl Picker {
         self.pending.is_some()
     }
 
+    pub(super) fn retire(&mut self) {
+        self.protected = None;
+        self.cancel();
+    }
+
     pub(super) fn cancel(&mut self) {
         self.pending = None;
     }
@@ -68,7 +73,16 @@ impl Picker {
 
     /// A single fixed message delivers the result to the same generation.
     /// Never put the document, JS exception or platform path in diagnostics.
-    pub(super) fn tick(&mut self, runtime: &mut Runtime, target: Target) -> Result<bool, String> {
+    pub(super) fn tick(
+        &mut self,
+        runtime: &mut Runtime,
+        target: Target,
+        rx: &super::js_queue::Commands,
+    ) -> Result<bool, String> {
+        if rx.is_closed() {
+            self.retire();
+            return Ok(false);
+        }
         let Some((start, request)) = self.pending.as_mut() else {
             return Ok(false);
         };
@@ -86,6 +100,10 @@ impl Picker {
         };
         self.pending = None;
         let message = json!({"type":"file.picker", "requestId":id, "result":result});
+        if rx.is_closed() {
+            self.retire();
+            return Ok(false);
+        }
         match runtime.message(target, &message) {
             Ok(Value::Bool(true)) => Ok(true),
             _ => Err("The app could not receive the document selection.".into()),
