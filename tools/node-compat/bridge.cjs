@@ -47,6 +47,12 @@ function pump(){
  if(kind==='timer'){fire(id);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
  if(kind==='tls_trace'){process.stderr.write(value);continue}
+ if(kind==='tls_raw'){
+  const server=servers.get(id);
+  if(server)server._rawConnection(value);else rpc('tls_raw',value.rawToken,false);
+  continue;
+ }
+ if(kind==='tls_raw_closed'){servers.get(id)?._rawClosed(value);continue}
  if(kind==='tls_hello'){const server=servers.get(id);if(server)server._tlsHello(value);else rpc("tls_hello_reply",value.token,-1,null);continue}
  if(kind==='tls_hello_failed'){servers.get(id)?._tlsHelloFailed(value);continue}
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}

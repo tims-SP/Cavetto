@@ -313,7 +313,7 @@ class Socket extends Duplex{
  unref(){this._unref=true;this._option('ref',false);return this}
  destroySoon(){this.end();return this}
  address(){return this.localAddress ? {...this._local} : {}}
- get pending(){return this.connecting||this._id===null}
+ get pending(){return this.connecting||(this._id===null&&!this._tlsTransport)}
  get readyState(){
   if(this.connecting)return 'opening';
   if(this.readable)return this.writable?'open':'readOnly';
@@ -321,12 +321,12 @@ class Socket extends Duplex{
  }
  // Writable counts the current write until its callback. That chunk is
  // already included in the number of bytes accepted by the native queue.
- get bufferSize(){return this._id===null&&!this.connecting?undefined:Math.max(0,this.writableLength-this._inFlight)}
+ get bufferSize(){return this._id===null&&!this._tlsTransport&&!this.connecting?undefined:Math.max(0,this.writableLength-this._inFlight)}
  get bytesWritten(){return this._bytesWritten===undefined?undefined:this._bytesWritten+(this.bufferSize??0)}
  get bytesRead(){return this._bytesRead}
- get localAddress(){return this._id===null&&!bound.reserved(this)?undefined:this._local?.address}
- get localPort(){return this._id===null&&!bound.reserved(this)?undefined:this._local?.port}
- get localFamily(){return this._id===null&&!bound.reserved(this)?undefined:this._local?.family}
+ get localAddress(){return this._id===null&&!this._tlsTransport&&!bound.reserved(this)?undefined:this._local?.address}
+ get localPort(){return this._id===null&&!this._tlsTransport&&!bound.reserved(this)?undefined:this._local?.port}
+ get localFamily(){return this._id===null&&!this._tlsTransport&&!bound.reserved(this)?undefined:this._local?.family}
  get remoteAddress(){return this._peer?.address}
  get remotePort(){return this._peer?.port}
  get remoteFamily(){return this._peer?.family}
@@ -385,6 +385,11 @@ class Server extends EventEmitter{
   }
   const socket=info.helloToken===undefined?this._socket():this._takeHello(info.helloToken);
   if(!socket||socket.destroyed){b.rpc('command',id,'close');return}
+  if(info.rawToken!==undefined&&!this._attachRaw(socket,info.rawToken)){
+   b.rpc('command',id,'close');
+   socket.destroy();
+   return;
+  }
   socket._adoptEndpoints(info);
   Object.assign(socket,{server:this,_scope:this._scope,_id:id});
   socket._pipe=typeof this._address==="string";

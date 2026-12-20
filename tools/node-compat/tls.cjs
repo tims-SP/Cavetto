@@ -97,6 +97,21 @@ class TLSSocket extends Socket{
   if(callback)process.nextTick(callback,error);
   return false;
  }
+ hostClosed(reason){
+  if(this.connecting && !this._tlsInfo && /^(?:tls handshake eof|Connection reset by peer(?: \(os error \d+\))?)$/.test(reason)){
+   // Like the TLS client in Node, surface EOF before reporting that the
+   // transport closed without establishing a secure connection.
+   this._id=null;
+   this.connecting=false;
+   this.once('end',()=>this.destroy(Object.assign(
+    Error('Client network socket disconnected before secure TLS connection was established'),
+    {code:'ECONNRESET'})));
+   this.push(null);
+   this.resume();
+   return;
+  }
+  super.hostClosed(reason);
+ }
  hostConnected(info,local){
   const negotiated=info?.alpnProtocol;
   this.alpnProtocol=typeof negotiated==='string'&&negotiated!==""?negotiated:false;
@@ -242,6 +257,49 @@ class Server extends TcpServer{
   this._hello=new Map();
   if(listener)this.on('secureConnection',listener);
  }
+ #raw=new Map();
+ _rawConnection(info){
+  const {remoteAddress,remoteFamily,rawToken}=info;
+  if(this._connections.size>=this.maxConnections ||
+     (this.options.blockList && (!remoteAddress || !remoteFamily ||
+      this.options.blockList.check(remoteAddress,remoteFamily)))){
+   b.rpc('tls_raw',rawToken,false);
+   this.emit('drop',info);
+   return;
+  }
+  const raw=new Socket();
+  raw._adoptEndpoints(info);
+  Object.assign(raw,{server:this,_scope:this._scope,_tlsTransport:true});
+  if(this.options.pauseOnConnect)raw.pause();
+  this.#raw.set(rawToken,raw);
+  raw.once('close',()=>{
+   raw._tlsTransport=false;
+   if(this.#raw.get(rawToken)===raw)this.#raw.delete(rawToken);
+   b.rpc('tls_raw',rawToken,false);
+  });
+  let allow=false;
+  try{
+   context.scope(this._scope,()=>this.emit('connection',raw),undefined,[]);
+   allow=!raw.destroyed;
+  }finally{
+   if(!b.rpc('tls_raw',rawToken,allow)||!allow)this._rawClosed(rawToken);
+  }
+ }
+ _attachRaw(socket,token){
+  const raw=this.#raw.get(token);
+  if(!raw||raw.destroyed)return false;
+  // rustls owns the TCP stream. Never put decrypted data on this socket.
+  this.#raw.delete(token);
+  raw.once('close',()=>socket.destroy());
+  socket.once('close',()=>raw.destroy());
+  return true;
+ }
+ _rawClosed(token){
+  const raw=this.#raw.get(token);
+  if(!raw)return;
+  this.#raw.delete(token);
+  if(!raw.destroyed)raw.destroy();
+ }
  _tlsHello({token,servername,protocols}){
   const socket=this._socket();
   socket.server=this;
@@ -269,6 +327,7 @@ class Server extends TcpServer{
   }finally{activeHellos.delete(socket)}
  }
  _closed(){
+  for(const token of this.#raw.keys())this._rawClosed(token);
   for(const token of this._hello.keys())this._tlsHelloFailed(token);
   super._closed();
  }
