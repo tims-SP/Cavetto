@@ -46,6 +46,20 @@ python3 tools/e2e/run-linux-registry.py \
 
 Require an empty profile after cancellation and wrong-key rejection. During the update, stop the service after choosing the version and key, verify the error and reopen the installed app offline. Restart at the same numeric loopback address. The original invitation must fail authentication. Use fresh access to cancel a pending download, retry the update and confirm the saved note. Edit it in version 2. The first page must list 10, 9 and 2 in descending numeric order. The second page lists 1. Reject an ordinary downgrade, then explicitly restore the previous installation and check the edited text again. Finish by uninstalling and confirming deletion of private application data. No test credential, private key, system picker contents or raw command line belongs in the report.
 
+### Check one-file consent in a signed Linux application
+
+Follow the [SDK feed example](../../../packages/cavetto-sdk/README.md#打开本地订阅文件). A signed declaration of `file.picker` permits a user-initiated request. Each request still needs a new choice in the system dialog. Only the selected UTF-8 text reaches the application. The 2 MiB input limit includes any byte order mark. A cancellation, denial or invalid file must yield an error code alone, without a path, name, content or reusable grant.
+
+Run the [signed picker test](../../../tools/e2e/run-linux-picker.py) using the [manager prerequisites](../../../tools/e2e/run-linux-manager.py), an unpacked development kit and the matching packed SDK. Each run needs a fresh output directory. Use `--portal-prefix` for a custom GTK portal installation and `--offline` only if npm has a populated cache.
+
+```sh
+python3 tools/e2e/run-linux-picker.py \
+  --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" \
+  --desktop "$(command -v cavetto)" --out "$PWD/target/signed-picker"
+```
+
+Install version 1 with no requests and check denial. Cancel the update that adds `file.picker` and confirm that version 1 still cannot read. Install version 2 and verify that a delayed request fails. Exercise cancellation, invalid input, RSS selection and a second selection after editing the same file. Restart, choose an Atom document and check the article and character counts. Version 3 removes the permission. A click must be denied again. Uninstall and check removal of private application data.
+
 ### One project from development to installation
 
 Run the [combined acceptance test](../../../tools/e2e/run-ecosystem.py) from the repository root. Use the unpacked development kit with its Web assets, a packed SDK and the **installed** desktop executable. Follow the [desktop test prerequisites](../../../tools/e2e/run-linux-manager.py) and install Python Playwright, Chromium, Tesseract with English data, Pillow, Node and npm. Pass `--portal-prefix` for a nonstandard installation of the GTK portal. Use `--offline` only with a populated npm cache. The evidence directory must be new.
