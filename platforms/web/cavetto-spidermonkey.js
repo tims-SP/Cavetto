@@ -160,7 +160,8 @@ async function openVM(boot, deadline, provider = false, wake) {
     activate:projectTicket ? async () => {
       for (let attempt = 0; ; attempt++) {
         try {
-          const result = await projectRequest("activate", projectTicket, {},
+          const result = await projectRequest("activate", projectTicket,
+            picker ? {pickerProtocol: 1} : {},
             AbortSignal.any([lifetime.signal, AbortSignal.timeout(1200)]));
           if (!result.ok) throw Error("Preview project activation rejected");
           active = true;

@@ -56,6 +56,10 @@ Agent 可用 `app status` 或 MCP `app.status` 读取 `telemetry.project_watch`�
 
 应用返回 `DENIED` 时，用 `cap list` 或只读 MCP `capability.list` 检查 `project.app_id`、`project.code_revision` 和 `project.declared`。例如，宿主对 `storage.app` 报告 `granted`，但运行中的工程未声明它，应用仍无法保存。请在 cavetto.json 的 permissions 中补上声明，等重载成功后再查。空数组表示未声明任何能力，project 为 null 或缺失时无法据此判断。声明本身不授予权限，选择文件仍需用户实际操作。
 
+排查 Web Preview 的 `file.picker` 时，先确认工程已声明，再用 `app status` 或只读 MCP `app.status` 检查 `telemetry.browser_connected` 和 `telemetry.project_file_picker`。后者记录最近激活的浏览器工程握手。核对 `app_id`、`code_revision` 和 `protocol: 1`。值为 null 或字段缺失时，无法确认浏览器选择器已接入，请核对页面连接并使用配套的预览工具和 Worker。`cap list` 的 `file_dialog` 描述原生对话框。浏览器走单独的文件选择入口。
+
+`activation: "user_gesture"` 表示每次都要用户在当前页面直接操作。Agent 的 `act` 能测试拒绝路径。验收成功路径时，在页面按钮的同步回调中发起请求，核对接收应用并选择文件，再检查应用显示的结果。握手信息不会随对话框开关改变，也不能证明用户已授权。
+
 Web Preview 顶栏显示 **Build failed** 时，画面仍来自上一次成功构建。显示 **Reload failed** 时，构建已完成，自动重载未获确认。点击顶栏提示查看下一步，再检查启动预览的终端。如果另一个控制者持有租约，请等租约到期再保存。下一次保存并成功重载后，提示自动消失。
 
 ## 应用契约

@@ -225,7 +225,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     };
   }
   if (capId === "file.picker") {
-    return { status: "unsupported", reason: "No user-activated file picker in Web Preview" };
+    return { status: "unsupported", reason: "This probe cannot open files. SDK projects require file.picker and a direct user gesture." };
   }
   if (capId === "os.health") {
     return {

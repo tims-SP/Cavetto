@@ -721,7 +721,11 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn host_telemetry(&self) -> Value {
-        let project_watch = self.project.as_ref().and_then(|project| project.watch_snapshot());
+        let (project_watch, project_file_picker) = self
+            .project
+            .as_ref()
+            .map(|project| project.telemetry())
+            .unwrap_or_default();
         let g = self.shared.0.lock();
         // `firstFrameMs` is reported by the page once the first Rune frame is
         // painted; it is measured from navigationStart, so it covers wasm fetch,
@@ -740,6 +744,7 @@ impl HostDriver for WebProxyHostDriver {
             .and_then(Value::as_u64);
         json!({
             "project_watch": project_watch,
+            "project_file_picker": project_file_picker,
             "backend": self.ui_backend_name(),
             "renderer": g.browser_reports["renderer"],
             "webgpu_api_present": g.browser_reports["webgpuApiPresent"],
