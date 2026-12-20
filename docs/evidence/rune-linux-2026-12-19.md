@@ -8,6 +8,14 @@
 - 使用原生 Linux 二进制、Xvfb、xfwm4 与 XTEST。窗口来自真实宿主，输入经 X11 窗口系统分发。这里没有物理显卡、高 DPI 面板、Wayland 或真机触控结论。
 - [本轮文件清单](rune-linux-2026-12-19/SHA256SUMS) 可用 `(cd docs/evidence/rune-linux-2026-12-19 && sha256sum -c SHA256SUMS)` 校验。图像包含窗口局部。以下另记录输入、数据和二次启动结果。
 
+### 12 月 20 日双宿主开发套件 0404
+
+按[开发套件打包说明](../specs/devtools-and-ci-runbook.md#linux-开发套件和-web-preview)的 `linux --dev-kit` 入口组装，复用 0342 的 Linux 开发宿主和 V14 的 Web 资源、桥接程序。打包从已冻结的 Web 资源目录执行，通过 `CARGO_TARGET_DIR` 指定三份可执行文件。对照[产物摘要](rune-linux-2026-12-19/sdk-0404/artifacts.sha256)解包后，40 份文件通过校验。运行回执登记的 38 份文件与解包内容一致，另两份为 README 和 Linux 媒体说明。相比手工组装，打包器按导入图去掉了两个生成类型文件和四个未引用脚本。没有将 V14 记为最新源码的全量重建。
+
+- 按 0351 的命令对解包的开发工具和 SDK 重跑[原生笔记](rune-linux-2026-12-19/sdk-0404/native.json)和[浏览器笔记](rune-linux-2026-12-19/sdk-0404/web.json)。CPU 预览额外拒绝缺少默认初始化、错误的模块地址和不存在的具名导入。
+- 使用 `python3 tools/e2e/run-project-excerpts.py --offline --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" --executable chromium --out "$out"`，在同一个仓库外工程先运行 Linux，再运行 Chromium。[摘录簿操作回执](rune-linux-2026-12-19/sdk-0404/excerpt.json)核对源码、配置、调试和 Release 摘要，测试中文选择复制、粘贴、翻页、正反向滚动、弹窗焦点恢复、重挂及清空。可比对[原生](rune-linux-2026-12-19/sdk-0404/native-pasted.png)与[浏览器](rune-linux-2026-12-19/sdk-0404/web-pasted.png)画面。
+- 独立审查还发现两个边界。嵌入容器在动画中移动时首帧原点待实测。单独重授私有存储后，要等下一次状态发布才刷新被拒的页面。当前直接根挂载及 Apps 的连接授权没有覆盖这两条路径。后续跟踪 M1-REMOUNT 与 M1-SHELL。
+
 ### 12 月 20 日 SDK 联测 0351
 
 用 Node 24.24.0、npm 离线缓存与 [SDK 和工具包摘要](rune-linux-2026-12-19/sdk-0351/artifacts.sha256) 所指的文件，在仓库外分别通过公开脚手架创建笔记项目。使用 `tools/e2e/run-native-project.py --ime` 和 `tools/e2e/run-web-project.py --executable chromium`，均传 `--offline --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" --out "$out"`，各用独立输出目录。回执中的 versions 对应运行时的实际文件，工具包内另含 46 个文件的 SHA256SUMS。解包后逐项核对校验和并比对 bin、pkg、platforms。
