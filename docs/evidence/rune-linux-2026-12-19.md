@@ -10,6 +10,10 @@
 
 ### 12 月 20 日安装和媒体补测
 
+- [0344 Linux 本地候选](rune-linux-2026-12-19/installation-0344/README.md)是基于 dc39ba0 应用源码和 31b8009 打包规则的 Release。便携包与 Debian 包通过断网隔离安装、X11 和嵌套 Wayland 实测。卸载后文章保留。
+- [0342 播放回归](rune-linux-2026-12-19/media-0342/README.md)覆盖开发宿主的换行字幕、进度、暂停、断声与恢复。先前的[失败和对照](rune-linux-2026-12-19/media-0316/README.md)、[静态解码对照](rune-linux-2026-12-19/static-decoder/README.md)、[媒体槽绘制](rune-linux-2026-12-19/media-surface/README.md)、[PCM 输出](rune-linux-2026-12-19/pcm-output/summary.json)与[切换采样率](rune-linux-2026-12-19/pcm-output/rate-switch/README.md)各有独立范围。
+- [三轮挂载](rune-linux-2026-12-19/remount/observed.json)记录 Linux 与 Web Preview 同源测试。Web 动画代理位置需在新版重验。另见[文件选择焦点](rune-linux-2026-12-19/picker/focus-linux.json)、[签名应用选择文件](rune-linux-2026-12-19/signed-picker/summary.json)、[订阅升级](rune-linux-2026-12-19/workspace/feeds/upgrade-0224/report.json)和[四版本分发](rune-linux-2026-12-19/registry-window/resilience/summary.json)。
+
 - [0115 冻结安装验证](rune-linux-2026-12-19/installation-0115/summary.json)覆盖便携包、隔离 Debian 安装、桌面入口、数据留存与嵌套 Wayland。该版本仍带有调试脚本依赖。安装后签名应用的更新、回退和剩余状态分别查[标准窗口](rune-linux-2026-12-19/release-manager/standard/summary.json)和[紧凑窗口](rune-linux-2026-12-19/release-manager/compact/summary.json)。
 - [文件选择](rune-linux-2026-12-19/picker/picker.json)与[图片库](rune-linux-2026-12-19/images/summary.json)是单独的开发构建。结果按各自报告内的摘要核对。
 - [外部播放器基线](rune-linux-2026-12-19/media-before/report.json)在 X11 开发宿主观察独立 mpv 窗口的画面变化、定位与进度恢复。它只用于迁移回归比对。嵌入式播放还须在无系统播放器的安装环境验证同窗口画面、声音、字幕、定位和停止。
