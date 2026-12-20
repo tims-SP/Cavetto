@@ -313,7 +313,10 @@ export async function launchProject(options) {
   let running = false;
   const stop = () => {
     abort.abort();
-    if (child && child.exitCode === null && child.signalCode === null) child.kill();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      if (child.stdin?.writable) child.stdin.end();
+      child.kill();
+    }
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -341,9 +344,9 @@ export async function launchProject(options) {
       ...(tls ? ["--tls"] : []),
     ];
 
-    // A private one-way pipe to the SDK preview. Old bridges do not opt in.
+    // Only SDK hosts advertising watch_feedback receive terminal save results.
     // Keep diagnostics and paths in the developer's terminal.
-    const watchPreview = web && !noWatch;
+    const watchProject = !noWatch;
     let feedback = false;
     /** @param {"B" | "R" | "S"} outcome */
     function reportSave(outcome) {
@@ -388,15 +391,13 @@ export async function launchProject(options) {
 
     if (abort.signal.aborted) return;
     console.log("Starting", host, ...args);
-    const proc = watchPreview
-      ? spawn(host, args, {
-          cwd: root, stdio: ["pipe", "pipe", "inherit"],
-          env: { ...process.env, CAVETTO_PREVIEW_WATCH: "1" },
-        })
-      : spawn(host, args, { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+    const env = { ...process.env, CAVETTO_PREVIEW_WATCH: watchProject ? "1" : undefined };
+    const proc = watchProject
+      ? spawn(host, args, { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] })
+      : spawn(host, args, { cwd: root, env, stdio: ["ignore", "pipe", "inherit"] });
     proc.stdin?.on("error", () => {
       feedback = false;
-      if (!abort.signal.aborted) console.error("Web Preview build status unavailable. Check this terminal.");
+      if (!abort.signal.aborted) console.error("Project build status unavailable. Check this terminal.");
     });
     child = proc;
     const lines = createInterface({ input: proc.stdout });
@@ -417,7 +418,7 @@ export async function launchProject(options) {
           if (!record || record.pid !== proc.pid || record.session_id !== info.session_id
             || (web && info.engine !== "spidermonkey-worker")) throw new Error("Unexpected development target");
           session = record.session_id;
-          feedback = watchPreview && info.watch_feedback === true;
+          feedback = watchProject && info.watch_feedback === true;
           clearTimeout(readyTimer);
           console.log(line);
           if (web) console.log("Web Preview", info.web_url);

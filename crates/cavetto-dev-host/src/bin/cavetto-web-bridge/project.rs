@@ -72,7 +72,7 @@ pub(super) struct Project {
     base: PathBuf,
     pub(super) id: String,
     generations: Mutex<Generations>,
-    watch_failure: Mutex<Option<&'static str>>,
+    pub(super) watch: cavetto_dev_host::project::watch::Watch,
 }
 
 impl Project {
@@ -100,44 +100,8 @@ impl Project {
             base,
             id: build.info.id,
             generations: Mutex::new(Generations::default()),
-            watch_failure: Mutex::new(None),
+            watch: Default::default(),
         })
-    }
-
-    /// Read only the last save outcome from the launcher. The pipe cannot
-    /// submit a command, select a project, or carry compiler output to a page.
-    ///
-    /// # Errors
-    /// Returns the OS error if the pipe reader thread cannot be started.
-    pub(super) fn start_feedback(self: &std::sync::Arc<Self>) -> std::io::Result<()> {
-        let project = self.clone();
-        std::thread::Builder::new()
-            .name("preview-feedback".into())
-            .spawn(move || {
-                if let Err(error) = project.read_feedback(std::io::stdin().lock()) {
-                    eprintln!("Preview feedback stopped ({})", error.kind());
-                }
-            })?;
-        Ok(())
-    }
-
-    fn read_feedback(&self, mut source: impl std::io::Read) -> std::io::Result<()> {
-        let mut byte = [0];
-        while source.read(&mut byte)? != 0 {
-            let failure = match byte[0] {
-                b'B' => Some("build"),
-                b'R' => Some("reload"),
-                b'S' => None,
-                _ => return Err(std::io::ErrorKind::InvalidData.into()),
-            };
-            *self.watch_failure.lock() = failure;
-        }
-        Ok(())
-    }
-
-    /// Last failed watcher stage, independent of the running VM's health.
-    pub(super) fn watch_failure(&self) -> Option<&'static str> {
-        *self.watch_failure.lock()
     }
 
     fn namespace(&self) -> String {
@@ -215,6 +179,12 @@ impl Project {
 
     pub(super) fn take_source_map(&self) -> Option<ParsedSourceMap> {
         self.generations.lock().active.as_mut()?.source_map.take()
+    }
+
+    /// Sample the launcher's last result while holding the active build stable.
+    pub(super) fn watch_snapshot(&self) -> Option<Value> {
+        let generations = self.generations.lock();
+        self.watch.snapshot(generations.active.as_ref().map(|grant| grant.artifact.code_revision.as_str()))
     }
 
     pub(super) fn active_artifact(&self) -> Option<ArtifactManifest> {
@@ -321,24 +291,6 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("dist/app.debug.js.map"), map).unwrap();
-    }
-
-    #[test]
-    fn launcher_feedback_is_bounded_and_only_success_clears_a_failure() {
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        build(&dir, "org.example.notes", &[]);
-        let project = Project::open_at(&dir, dir.join("state")).unwrap();
-        assert_eq!(project.watch_failure(), None);
-        project.read_feedback(&b"B"[..]).unwrap();
-        assert_eq!(project.watch_failure(), Some("build"));
-        let bad = project.read_feedback(&b"?S"[..]).unwrap_err();
-        assert_eq!(bad.kind(), std::io::ErrorKind::InvalidData);
-        assert_eq!(project.watch_failure(), Some("build"));
-        project.read_feedback(&b"SR"[..]).unwrap();
-        assert_eq!(project.watch_failure(), Some("reload"));
-        project.read_feedback(&b"S"[..]).unwrap();
-        assert_eq!(project.watch_failure(), None);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

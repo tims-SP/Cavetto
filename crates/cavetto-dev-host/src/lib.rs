@@ -275,6 +275,7 @@ pub struct LiveBridge {
     #[cfg(feature = "devtools")]
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
+    watch: Option<project::watch::Watch>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -741,8 +742,13 @@ impl HostDriver for LiveBridge {
 
     fn host_telemetry(&self) -> Value {
         let rss = current_process_rss_kib();
+        let project_watch = self.watch.as_ref().and_then(|watch| {
+            let metadata = self.metadata.lock();
+            watch.snapshot(metadata.artifact.as_ref().map(|build| build.code_revision.as_str()))
+        });
         let g = self.shared.0.lock();
         json!({
+            "project_watch": project_watch,
             "first_frame_ms": g.first_frame_ms,
             "generation_frame": reload::timing(&g),
             "last_paint_gap_us": g.last_paint_gap_us,
@@ -1206,6 +1212,9 @@ impl HostDriver for LiveBridge {
 #[must_use]
 pub struct HostLifetime {
     pub runtime: Arc<CavettoRuntime>,
+    /// SDK launcher feedback, owned by the native host process.
+    #[cfg(feature = "control-server")]
+    pub watch: Option<project::watch::Watch>,
     queue: JsQueue,
     owner: Option<std::thread::JoinHandle<()>>,
 }
@@ -1322,7 +1331,11 @@ pub fn start_host_with_node_selection(
         },
     )?;
 
+    let watch = (cfg!(feature = "control-server") && profile == "debug"
+        && matches!(&bundle_source, BundleSource::FilePath { path, .. } if project::is_project(path)))
+        .then(project::watch::Watch::default);
     let driver = Arc::new(LiveBridge {
+        watch: watch.clone(),
         shared: shared.clone(),
         js_tx: js_tx.clone(),
         motion_tx,
@@ -1364,6 +1377,8 @@ pub fn start_host_with_node_selection(
     Ok(HostRuntimeInit {
         lifetime: HostLifetime {
             runtime,
+            #[cfg(feature = "control-server")]
+            watch,
             queue: js_tx.clone(),
             owner: Some(owner),
         },

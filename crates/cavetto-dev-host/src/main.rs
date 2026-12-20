@@ -101,6 +101,16 @@ fn main() {
     });
 
     #[cfg(feature = "control-server")]
+    let _watch_reader = init.lifetime.watch.as_ref().filter(|_| args.control.enabled()).and_then(|watch| {
+        match watch.start(|err| eprintln!("Project feedback stopped ({})", err.kind())) {
+            Ok(reader) => reader,
+            Err(err) => {
+                eprintln!("Project feedback unavailable ({})", err.kind());
+                None
+            }
+        }
+    });
+    #[cfg(feature = "control-server")]
     let _control = args.control.attach(&init, &data_dir).unwrap_or_else(|err| {
         eprintln!("Cannot attach control server: {err}");
         std::process::exit(1)

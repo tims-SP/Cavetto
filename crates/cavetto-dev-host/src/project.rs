@@ -1,6 +1,8 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/runtime-and-core.md.
 //! Read one developer-selected SDK build. No filename comes from JS or the manifest.
 
+pub mod watch;
+
 use anyhow::{ensure, Context, Result};
 use cavetto_core::app::{inspect_build, BuildInfo};
 use cavetto_runtime::sourcemap::ParsedSourceMap;

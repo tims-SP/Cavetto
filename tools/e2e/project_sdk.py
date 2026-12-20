@@ -141,6 +141,27 @@ class NotesProject:
         require((process.returncode == 0) is (not rejected), f"cavetto-dev {args[0]} unexpected exit status")
         return response["error"] if rejected else response["data"]
 
+    def watch_result(self, outcome, *, after=-1, revision=None):
+        """Wait for a terminal launcher result using only the public control interface."""
+        def observed():
+            status = self.control("app", "status")
+            watch = status["telemetry"].get("project_watch")
+            if watch is None:
+                return None
+            require(set(watch) == {"connected", "sequence", "outcome", "active_code_revision"},
+                    "unexpected project feedback fields")
+            require(watch["connected"] is True, "feedback disconnected")
+            if watch["sequence"] <= after or watch["outcome"] != outcome:
+                return None
+            return watch
+
+        watch = until(observed, self.target + " watcher " + outcome, timeout=50)
+        active = self.control("app", "update-status")["active_code_revision"]
+        require(watch["active_code_revision"] == active and (revision is None or active == revision),
+                "watch status disagrees with the active build")
+        self.record("project-watch", **watch)
+        return watch["sequence"]
+
     def query(self, public_id):
         result = self.control("query", "--id", public_id)
         matches = result["matches"]

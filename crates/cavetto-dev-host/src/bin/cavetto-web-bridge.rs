@@ -715,6 +715,7 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn host_telemetry(&self) -> Value {
+        let project_watch = self.project.as_ref().and_then(|project| project.watch_snapshot());
         let g = self.shared.0.lock();
         // `firstFrameMs` is reported by the page once the first Rune frame is
         // painted; it is measured from navigationStart, so it covers wasm fetch,
@@ -732,6 +733,7 @@ impl HostDriver for WebProxyHostDriver {
             .get("uaMemoryBytes")
             .and_then(Value::as_u64);
         json!({
+            "project_watch": project_watch,
             "backend": self.ui_backend_name(),
             "renderer": g.browser_reports["renderer"],
             "webgpu_api_present": g.browser_reports["webgpuApiPresent"],
@@ -1409,7 +1411,7 @@ async fn handle_web_conn(
             command
         };
         let mut reply = json!({ "command": cmd });
-        if let Some(stage) = access.project.as_ref().and_then(|p| p.watch_failure()) {
+        if let Some(stage) = access.project.as_ref().and_then(|p| p.watch.failure()) {
             reply["watchFailure"] = stage.into();
         }
         let payload = serde_json::to_vec(&reply).unwrap();
@@ -1962,13 +1964,17 @@ async fn main() {
     if let Some(key) = &access.tests {
         ready["preview_test_key"] = key.clone().into();
     }
-    if let Some(project) = &access.project {
-        if std::env::var_os("CAVETTO_PREVIEW_WATCH").as_deref() == Some(std::ffi::OsStr::new("1")) {
-            match project.start_feedback() {
-                Ok(()) => ready["watch_feedback"] = true.into(),
-                Err(error) => eprintln!("Preview feedback unavailable ({})", error.kind()),
+    let watch_reader = access.project.as_ref().and_then(|project| {
+        match project.watch.start(|err| eprintln!("Project feedback stopped ({})", err.kind())) {
+            Ok(reader) => reader,
+            Err(err) => {
+                eprintln!("Project feedback unavailable ({})", err.kind());
+                None
             }
         }
+    });
+    if watch_reader.is_some() {
+        ready["watch_feedback"] = true.into();
     }
     ready["web_url"] = web_url.into();
     ready["coop_coep"] = true.into();

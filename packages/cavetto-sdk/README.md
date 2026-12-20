@@ -51,6 +51,8 @@ ready=.cavetto/native-runtime-ready.json
 
 保存 src 目录中的代码、cavetto.json 或 tsconfig.json 会触发调试构建并请求宿主重载。编译失败时，修复终端提示的错误并再次保存。更改应用 ID 需要先退出宿主，再重新启动。可加 --no-watch 关闭监听。Ctrl+C 结束当前开发会话。原生开发状态按项目真实路径和应用 ID 隔离，默认保存在 ~/.local/state/cavetto-dev/native/projects 下，设置 XDG_STATE_HOME 可以更改状态根目录。Web 与原生使用独立的数据空间。
 
+Agent 可用 `app status` 或 MCP `app.status` 读取 `telemetry.project_watch`。在同一会话内，先记下 `sequence`，保存后等序号增大，再检查 `outcome`。初始为 `idle`。构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。用 `active_code_revision` 核对当前运行版本，再查询目标控件确认操作结果。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。两端各自计数，连续编辑可能合并成一次构建。
+
 Web Preview 顶栏显示 **Build failed** 时，画面仍来自上一次成功构建。显示 **Reload failed** 时，构建已完成，自动重载未获确认。点击顶栏提示查看下一步，再检查启动预览的终端。如果另一个控制者持有租约，请等租约到期再保存。下一次保存并成功重载后，提示自动消失。
 
 ## 应用契约

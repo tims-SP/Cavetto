@@ -71,10 +71,11 @@ def develop(native, web):
             native.status("No saved note")
             require(native.ready != web.ready and web.ready.is_file(), "development descriptors collided")
             before = shared_revision(native, web)
+            idle = {host: host.watch_result("idle", revision=before["revision"]) for host in (native, web)}
             generation = web.state()["generation"]
             native.source.write_text(original + "\nconst broken: = ;\n")
-            for host in (native, web):
-                until(lambda: "Debug build failed" in host.log.read_text(), host.target + " TSX diagnostic")
+            failed = {host: host.watch_result("build_failed", after=seq, revision=before["revision"])
+                      for host, seq in idle.items()}
             require(sha256(native.bundle) == before["bundle_sha256"], "failed build replaced shared code")
             require(web.state()["generation"] == generation, "invalid code reached the Worker")
             native.status("No saved note")
@@ -88,7 +89,9 @@ def develop(native, web):
             web.check_watch_feedback()
             web.status("Restored locally")
             web.expect_value(browser_note)
-            until(lambda: "Reloaded native application" in native.log.read_text(), "Linux reload")
+            expected = artifact(native, "debug")["revision"]
+            for host, seq in failed.items():
+                host.watch_result("reloaded", after=seq, revision=expected)
             native.record("reloaded", **native.engine_observation())
             after = shared_revision(native, web)
             require(after["revision"] != before["revision"], "change had no effect")
