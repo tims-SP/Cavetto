@@ -1,7 +1,8 @@
 //! A bounded local HTTP/1.1 service, independent of the dev-control listener.
 //! No request can supply a public key, touch an installed profile or run JS.
 use super::{
-    store::Store, token, write_new, Release, Serve, BINARY, CATALOG, JSON, REQUEST_TIMEOUT,
+    directory, publication::Publication, store::Store, token, Release, Serve, BINARY, CATALOG,
+    JSON, REQUEST_TIMEOUT,
 };
 use anyhow::{ensure, Result};
 use cavetto_core::app::MAX_PACKAGE_BYTES;
@@ -18,8 +19,6 @@ use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use std::{
     convert::Infallible,
-    fs,
-    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use subtle::ConstantTimeEq;
@@ -214,24 +213,6 @@ async fn connection(socket: tokio::net::TcpStream, service: Arc<Service>) {
     let _ = tokio::time::timeout(REQUEST_TIMEOUT, http).await;
 }
 
-struct Ready {
-    path: PathBuf,
-    bytes: Vec<u8>,
-}
-
-impl Drop for Ready {
-    fn drop(&mut self) {
-        if self
-            .path
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() == self.bytes.len() as u64)
-            && fs::read(&self.path).is_ok_and(|current| current == self.bytes)
-        {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
 async fn listen(options: &Serve, store: Store, read: String, publish: String) -> Result<Value> {
     let listener = TcpListener::bind(options.listen).await?;
     let address = listener.local_addr()?;
@@ -277,10 +258,7 @@ async fn listen(options: &Serve, store: Store, read: String, publish: String) ->
     // Publish after binding. A failure creating either file removes only
     // our own unchanged one. Keep the public ready file free of credentials.
     let access = if let (Some(path), Some(read)) = (&options.desktop_access, desktop) {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
+        let parent = directory(path);
         ensure!(
             !parent
                 .canonicalize()?
@@ -288,21 +266,13 @@ async fn listen(options: &Serve, store: Store, read: String, publish: String) ->
             "Keep desktop access outside the registry data directory."
         );
         let bytes = serde_json::to_vec(&json!({"url":url,"read":read}))?;
-        write_new(path, &bytes)?;
-        Some(Ready {
-            path: path.clone(),
-            bytes,
-        })
+        Some(Publication::create(path, bytes)?)
     } else {
         None
     };
     let ready = if let Some(path) = &options.ready_file {
         let bytes = serde_json::to_vec(&json!({"url":url,"session":Uuid::new_v4().to_string()}))?;
-        write_new(path, &bytes)?;
-        Some(Ready {
-            path: path.clone(),
-            bytes,
-        })
+        Some(Publication::create(path, bytes)?)
     } else {
         None
     };

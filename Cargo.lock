@@ -540,6 +540,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "reqwest",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

@@ -685,3 +685,30 @@ fn desktop_invitation_never_overwrites_or_leaks_into_the_store() {
     assert!(!root.join("store/desktop.access").exists());
     assert!(!root.join("store/objects/desktop.access").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn shutdown_preserves_byte_identical_replacements_of_both_publications() {
+    use same_file::Handle;
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let mut server = Server::start(root, &["--desktop-access", "desktop.access"]);
+    let replacements = ["ready.json", "desktop.access"].map(|name| {
+        let path = root.join(name);
+        let different = root.join("owned-by-another-process");
+        fs::copy(&path, &different).unwrap();
+        let owner = Handle::from_path(&different).unwrap();
+        fs::rename(&different, &path).unwrap();
+        (path, owner)
+    });
+    assert!(Command::new("kill")
+        .args(["-TERM", &server.child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    assert!(wait_exit(&mut server.child));
+    for (path, owner) in replacements {
+        assert_eq!(Handle::from_path(path).unwrap(), owner);
+    }
+}

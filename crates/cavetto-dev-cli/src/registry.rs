@@ -1,6 +1,7 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-INSTALL-TRUST)
 //! Local, operator-controlled distribution. No Runtime RPC, private signing
 //! key, production service or application code participates in this protocol.
+mod publication;
 mod server;
 mod store;
 
@@ -169,19 +170,22 @@ pub(super) fn run(command: &Command) -> Result<Value> {
     Ok(json!({ "ok": true, "data": data }))
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = path
-        .parent()
+fn directory(path: &Path) -> &Path {
+    path.parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or(Path::new("."))
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<File> {
+    let dir = directory(path);
     let mut temp = tempfile::Builder::new()
         .prefix(STAGING)
         .rand_bytes(16)
         .tempfile_in(dir)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(path).map_err(|e| e.error)?;
+    let published = temp.persist_noclobber(path).map_err(|e| e.error)?;
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
-    Ok(())
+    Ok(published)
 }
