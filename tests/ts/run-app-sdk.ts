@@ -257,6 +257,46 @@ async function checkScene(bundle: string): Promise<void> {
   assert.equal(saved, note);
 }
 
+// Exercise both published package exports as a consumer. This stub probes the
+// SDK's argument and response handling, not whether a host grants access.
+function checkPickerModule(conditions: string[]): void {
+  const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { picker } from "@cavetto/sdk";
+    const pick = () => picker.pickText({ kind: "feed" });
+    const failed = code => ({ ok: false, code });
+    assert.deepEqual(await pick(), failed("UNSUPPORTED_CAPABILITY"));
+    let opened = 0;
+    globalThis.__cavettoCapabilityCall = (...args) => {
+      assert.deepEqual(args, ["file.picker", "pickText", "feed"]);
+      return { status: "pending", requestId: ++opened };
+    };
+    for (const bad of [
+      null, {}, [], { kind: "text" }, { kind: "feed", path: "wrong" }, Object.create({ kind: "feed" }),
+      { kind: "feed", [Symbol()]: true }, { get kind() { throw Error("invalid"); } },
+    ]) assert.deepEqual(await picker.pickText(bad), failed("INVALID_ARGUMENT"));
+    assert.equal(opened, 0);
+    const first = pick();
+    assert.deepEqual(await pick(), failed("BUSY"));
+    assert.equal(opened, 1);
+    const receive = (requestId, result) => globalThis.__cavettoReceive({ type: "file.picker", requestId, result });
+    assert.equal(receive(2, { ok: true, text: "wrong" }), false);
+    assert.equal(receive(1, { ok: true, text: "chosen", path: "private" }), true);
+    assert.deepEqual(await first, { ok: true, text: "chosen" });
+    assert.equal(receive(1, { ok: true, text: "late" }), false);
+    for (const bad of [null, { ok: true, text: 8 }, { ok: false, code: "other" },
+                       { get ok() { throw Error("invalid"); } }]) {
+      const pending = pick();
+      assert.equal(receive(opened, bad), true);
+      assert.deepEqual(await pending, failed("IO_ERROR"));
+    }
+    globalThis.__cavettoCapabilityCall = () => ({ status: "pending", requestId: 0 });
+    assert.deepEqual(await pick(), failed("IO_ERROR"));
+  `], { cwd: project, encoding: "utf8", timeout: 30_000 });
+  if (test.error) throw test.error;
+  assert.equal(test.status, 0, test.stderr);
+}
+
 try {
   const location = path.relative(root, scratch);
   assert(path.isAbsolute(location) || location.startsWith(".." + path.sep), "Use a temporary directory outside the repository");
@@ -267,6 +307,8 @@ try {
   const init = ["init", "notes", "--id=org.example.notes", "--name=我的笔记", "--sdk=" + sdk];
   npm(scratch, ["exec", "--yes", "--package=" + sdk, "--", "cavetto-app", ...init]);
   npm(project, ["install"]);
+  checkPickerModule([]);
+  checkPickerModule(["--conditions=development"]);
   assert(!fs.lstatSync(path.join(project, "node_modules/@cavetto/sdk")).isSymbolicLink());
   const source = fs.readFileSync(main, "utf8");
   const readme = fs.readFileSync(path.join(project, "node_modules/@cavetto/sdk/README.md"), "utf8");
@@ -547,11 +589,16 @@ try {
   assert.equal(next, 1);
   assert(opener.hasText("Choosing"));
   assert.equal(opener.attribute("pick-feed", "disabled"), true);
+  assert.equal(opener.attribute("pick-feed", "busy"), true);
+  await opener.click("pick-feed");
+  assert.equal(next, 1, "do not start a second request while loading");
   const result = { ok: true, text: "茶🎉\r\n花" };
   assert.equal(await opener.receive({ type: "file.picker", requestId: 2, result }), false);
   assert.equal(await opener.receive({ type: "other", requestId: 1, result }), false);
   assert.equal(await opener.receive({ type: "file.picker", requestId: 1, result }), true);
   assert(opener.hasText("Selected"));
+  assert.equal(opener.attribute("pick-feed", "busy"), false);
+  assert.equal(opener.attribute("pick-feed", "disabled"), false);
   assert(opener.hasText("5 个字符 · 2 行"));
   assert.equal(await opener.receive({ type: "file.picker", requestId: 1, result }), false);
   for (const code of ["CANCELLED", "TOO_LARGE", "INVALID_ENCODING", "INVALID_CONTENT", "TIMEOUT", "DENIED", "INVALID_FILE", "IO_ERROR", "BUSY", "UNSUPPORTED_CAPABILITY", "unexpected"]) {

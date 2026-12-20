@@ -38,7 +38,12 @@ function receive(message: unknown): boolean {
     || !("requestId" in message) || message.requestId !== pending.requestId) return false;
   const { resolve } = pending;
   pending = undefined;
-  resolve(decode("result" in message ? message.result : undefined));
+  try {
+    resolve(decode("result" in message ? message.result : undefined));
+  } catch {
+    // A malformed reply must not leave this request unresolved forever.
+    resolve(failure("IO_ERROR"));
+  }
   return true;
 }
 
@@ -51,12 +56,16 @@ export const picker = Object.freeze({
    */
   async pickText(options: { readonly kind: "feed" }): Promise<PickTextResult> {
     if (!options || typeof options !== "object") return failure("INVALID_ARGUMENT");
-    const fields = Reflect.ownKeys(options);
-    if (fields.length !== 1 || fields[0] !== "kind" || options.kind !== "feed") return failure("INVALID_ARGUMENT");
-    if (pending) return failure("BUSY");
-    const call: unknown = Reflect.get(globalThis, "__cavettoCapabilityCall");
-    if (typeof call !== "function") return failure("UNSUPPORTED_CAPABILITY");
     try {
+      const fields = Reflect.ownKeys(options);
+      if (fields.length !== 1 || fields[0] !== "kind" || options.kind !== "feed") return failure("INVALID_ARGUMENT");
+    } catch {
+      return failure("INVALID_ARGUMENT");
+    }
+    if (pending) return failure("BUSY");
+    try {
+      const call: unknown = Reflect.get(globalThis, "__cavettoCapabilityCall");
+      if (typeof call !== "function") return failure("UNSUPPORTED_CAPABILITY");
       const existing: unknown = Reflect.get(globalThis, "__cavettoReceive");
       if (existing !== receive && (existing !== undefined
         || !Reflect.defineProperty(globalThis, "__cavettoReceive", { value: receive }))) {
