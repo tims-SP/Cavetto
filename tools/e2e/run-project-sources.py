@@ -69,6 +69,11 @@ def observer(project):
     for tool, fields in (("ui.inspect_node", {"nodeId", "publicId"}),
                          ("source.lookup", {"sourceFile", "line"}), ("ui.hit_test_inspect", {"x", "y"})):
         require(fields <= schemas[tool]["properties"].keys(), "missing MCP selectors for " + tool)
+    for tool, option in (("capability.grant", "scope"), ("capability.revoke", "osRevoke")):
+        schema = schemas[tool]
+        require(schema["additionalProperties"] is False and schema["required"] == ["capabilityId"]
+                and set(schema["properties"]) == {"leaseEpoch", "capabilityId", option},
+                "unexpected runtime permission selectors for " + tool)
     return lambda tool, **args: request("tools/call", {"name": tool, "arguments": args})["structuredContent"]
 
 

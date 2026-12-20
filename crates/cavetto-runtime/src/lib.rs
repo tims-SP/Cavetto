@@ -1891,48 +1891,75 @@ impl CavettoRuntime {
                     format!("{} registered capabilities", caps.len()),
                     json!({
                         "capabilities": caps,
+                        "permission_target": "runtime",
                         "project": self.host.active_project_capabilities(),
                         "file_dialog": self.capability_backend.file_dialog_report(),
                     }),
                     vec![],
                 ))
             }
-            "capability.grant" => {
+            "capability.grant" | "capability.revoke" => {
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     g.clone()
                 };
-                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let scope = p.get("scope")
-                    .map(|v| serde_json::from_value::<GrantScope>(v.clone()))
-                    .transpose()
-                    .map_err(|_| ("INVALID_ARGUMENT", "invalid capability scope".into(), false))?
-                    .unwrap_or(GrantScope::Session);
-                if matches!(scope, GrantScope::UserPickedPath { .. }) || p.get("picked_path").is_some() {
+                let grant = req.method == "capability.grant";
+                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT", "missing capabilityId".into(), false,
+                ))?;
+                if grant && p.get("picked_path").is_some() {
                     return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
                 }
+                // MCP forwards leaseEpoch alongside the operation arguments. Never
+                // silently apply an app-targeted change to the runtime registry.
+                if let Some(epoch) = p.get("leaseEpoch") {
+                    if epoch.as_u64() != Some(s.lease_epoch) {
+                        return Err(("INVALID_ARGUMENT", "invalid controller lease epoch".into(), false));
+                    }
+                }
+                let option = if grant { "scope" } else { "osRevoke" };
+                if p.as_object().is_some_and(|args| {
+                    args.keys().any(|key| key != "capabilityId" && key != "leaseEpoch" && key != option)
+                }) {
+                    return Err(("INVALID_ARGUMENT", "Unsupported option for a runtime permission change. Application targets are unavailable.".into(), false));
+                }
+                // A revoke may retire an unsupported capability, but a typo
+                // must never persist a denial for an unregistered capability.
+                if !grant && !self.permissions.list_capabilities().iter().any(|(d, _, _)| d.id == cap_id) {
+                    return Err(("INVALID_ARGUMENT", "unknown runtime capability, check capability.list".into(), false));
+                }
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions
-                    .grant(&ctx, cap_id, scope)
-                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
-                Ok((format!("granted capability '{cap_id}'"), json!({ "ok": true }), vec![]))
-            }
-            "capability.revoke" => {
-                let s = {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    g.clone()
+                let change = if grant {
+                    let scope = p.get("scope")
+                        .map(|v| serde_json::from_value::<GrantScope>(v.clone()))
+                        .transpose()
+                        .map_err(|_| ("INVALID_ARGUMENT", "invalid capability scope".into(), false))?
+                        .unwrap_or(GrantScope::Session);
+                    if matches!(scope, GrantScope::UserPickedPath { .. }) {
+                        return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
+                    }
+                    // Serde ignores extra fields on unit variants such as session.
+                    if p.get("scope").is_some_and(|value| value != &json!(scope)) {
+                        return Err(("INVALID_ARGUMENT", "unexpected capability scope fields".into(), false));
+                    }
+                    self.permissions.grant(&ctx, cap_id, scope)
+                } else {
+                    let os_rev = match p.get("osRevoke") {
+                        None => false,
+                        Some(Value::Bool(value)) => *value,
+                        Some(_) => return Err(("INVALID_ARGUMENT", "osRevoke must be boolean".into(), false)),
+                    };
+                    self.permissions.deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
                 };
-                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let os_rev = p.get("osRevoke").and_then(Value::as_bool).unwrap_or(false);
-                let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions
-                    .deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
-                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
-                Ok((format!("revoked capability '{cap_id}'"), json!({ "ok": true }), vec![]))
+                change.map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
+                let verb = if grant { "granted" } else { "revoked" };
+                Ok((
+                    format!("{verb} runtime capability '{cap_id}'"),
+                    json!({"ok": true, "permission_target": "runtime"}),
+                    vec![],
+                ))
             }
             "capability.invoke" => {
                 let s = {
@@ -6852,6 +6879,50 @@ mod tests {
         assert!(!entries.contains("private-feed.xml"));
         assert!(!entries.contains("file.picker"));
         assert!(entries.contains("example-value"));
+    }
+
+    #[test]
+    fn capability_changes_never_silently_retarget_an_application_request() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |epoch, method: &str, params: Value| {
+            rt.handle_request(RuntimeRequest {
+                request_id: String::new(),
+                principal_id: "storage-controller".into(),
+                lease_epoch: epoch,
+                method: method.into(),
+                params,
+            })
+        };
+        let lease = call(None, "session.lease.acquire", json!({"role":"controller"}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let request = |method, params| call(Some(epoch), method, params);
+        let cap = json!({"capabilityId":"storage.app"});
+        let list = || request("capability.list", json!({}))["data"].clone();
+        let before = list();
+        for (method, params) in [
+            ("capability.revoke", json!({"appId":"board"})),
+            ("capability.revoke", json!({"leaseEpoch":"invalid"})),
+            ("capability.revoke", json!({"osRevoke":"false"})),
+            ("capability.grant", json!({"scope":{"kind":"session","app_id":"board"}})),
+            ("capability.grant", json!({"project":"board"})),
+        ] {
+            let mut invalid = params;
+            invalid["capabilityId"] = cap["capabilityId"].clone();
+            assert_eq!(request(method, invalid)["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(list(), before);
+        }
+        for id in ["", "storage.ap"] {
+            let reply = request("capability.revoke", json!({"capabilityId":id}));
+            assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+        }
+        assert_eq!(before["permission_target"], "runtime");
+        for method in ["capability.revoke", "capability.grant"] {
+            let mut params = cap.clone();
+            params["leaseEpoch"] = json!(epoch);
+            let result = request(method, params);
+            assert_eq!(result["data"]["permission_target"], "runtime");
+            assert_eq!(result["data"]["ok"], true);
+        }
     }
 
     #[test]

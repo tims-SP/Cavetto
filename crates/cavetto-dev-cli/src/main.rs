@@ -379,12 +379,10 @@ enum Cmd {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// Inspect host capabilities. Permission changes target the runtime only.
     Cap {
-        sub: String, // list | grant | revoke | invoke
-        id: Option<String>,
-        action: Option<String>,
-        #[arg(long)]
-        host: Option<String>,
+        #[command(subcommand)]
+        action: CapabilityAction,
     },
     State {
         sub: String, // list | read | edit | dispatch
@@ -471,6 +469,22 @@ enum Cmd {
     },
     McpStdio,
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum CapabilityAction {
+    /// List runtime permissions and separate SDK project declarations.
+    List,
+    /// Grant a persistent runtime permission. Leaves app permissions unchanged.
+    Grant {
+        id: String,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Revoke a runtime permission. Leaves app permissions unchanged.
+    Revoke { id: String },
+    /// Invoke a host capability with the active controller lease.
+    Invoke { id: String, action: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -1587,27 +1601,21 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "limit": limit
             }),
         ),
-        Cmd::Cap {
-            sub,
-            id,
-            action,
-            host,
-        } => match sub.as_str() {
-            "list" => rpc(cli, "capability.list", json!({})),
-            "grant" => {
+        Cmd::Cap { action } => match action {
+            CapabilityAction::List => rpc(cli, "capability.list", json!({})),
+            CapabilityAction::Grant { id, host } => {
                 let scope = match host {
                     Some(h) => json!({"kind": "host_locked", "hosts": [h]}),
                     None => json!({"kind": "persistent"}),
                 };
                 rpc(cli, "capability.grant", json!({ "capabilityId": id, "scope": scope }))
             }
-            "revoke" => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
-            "invoke" => rpc(
+            CapabilityAction::Revoke { id } => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
+            CapabilityAction::Invoke { id, action } => rpc(
                 cli,
                 "capability.invoke",
                 json!({ "capabilityId": id, "action": action.as_deref().unwrap_or("invoke"), "args": {} }),
             ),
-            other => Err(format!("unknown cap subcommand '{other}'")),
         },
         Cmd::State { sub, target, arg1, arg2, expected_revision, file } => match sub.as_str() {
             "list" => rpc(cli, "state.list", json!({})),
@@ -1906,6 +1914,18 @@ mod tests {
         );
         for ttl in ["0", "4", "-1", "3601", "1.5", "abc"] {
             assert!(Cli::try_parse_from(["cli", "acquire", "--ttl-secs", ttl]).is_err());
+        }
+    }
+
+    #[test]
+    fn capability_changes_reject_unused_targets() {
+        for args in [
+            vec!["grant", "storage.app", "board"],
+            vec!["revoke", "storage.app", "board"],
+            vec!["revoke", "storage.app", "--host", "example.org"],
+            vec!["grant"],
+        ] {
+            assert!(Cli::try_parse_from(["cli", "cap"].into_iter().chain(args)).is_err());
         }
     }
 

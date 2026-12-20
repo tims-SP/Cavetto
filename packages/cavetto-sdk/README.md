@@ -54,6 +54,8 @@ ready=.cavetto/native-runtime-ready.json
 
 Agent 可用 `app status` 或 MCP `app.status` 读取 `telemetry.project_watch`。在同一会话内，先记下 `sequence`，保存后等序号增大，再检查 `outcome`。初始为 `idle`。构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。用 `active_code_revision` 核对当前运行版本，再查询目标控件确认操作结果。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。两端各自计数，连续编辑可能合并成一次构建。
 
+查看 `cap list` 时先核对 `permission_target`。`runtime` 表示宿主运行时的权限。即使 `cap revoke storage.app` 成功，工程仍可能保存笔记。`cap grant` 也无法替工程添加缺失的声明。验证工程权限时，使用隔离的测试项目修改声明，确认重载成功并实际读写数据。
+
 应用返回 `DENIED` 时，用 `cap list` 或只读 MCP `capability.list` 检查 `project.app_id`、`project.code_revision` 和 `project.declared`。例如，宿主对 `storage.app` 报告 `granted`，但运行中的工程未声明它，应用仍无法保存。请在 cavetto.json 的 permissions 中补上声明，等重载成功后再查。空数组表示未声明任何能力，project 为 null 或缺失时无法据此判断。声明本身不授予权限，选择文件仍需用户实际操作。
 
 排查 Web Preview 的 `file.picker` 时，先确认工程已声明，再用 `app status` 或只读 MCP `app.status` 检查 `telemetry.browser_connected` 和 `telemetry.project_file_picker`。后者记录最近激活的浏览器工程握手。核对 `app_id`、`code_revision` 和 `protocol: 1`。值为 null 或字段缺失时，无法确认浏览器选择器已接入，请核对页面连接并使用配套的预览工具和 Worker。`cap list` 的 `file_dialog` 描述原生对话框。浏览器走单独的文件选择入口。

@@ -114,8 +114,8 @@ pub fn mcp_tools_manifest() -> Value {
         ("motion.replay", "Replay deterministic motion/gesture trajectory"),
         ("scenario.run", "Execute declarative Scenario IR with multi-assertion outcomes and evidence verification"),
         ("capability.list", "List host support and permission states alongside the active SDK project declarations (not grants)"),
-        ("capability.grant", "Grant capability authorization scope dynamically"),
-        ("capability.revoke", "Revoke capability and terminate bound handles"),
+        ("capability.grant", "Grant a runtime permission. Application and SDK project grants stay unchanged."),
+        ("capability.revoke", "Revoke a runtime permission and terminate its bound handles. Application grants stay unchanged."),
         ("capability.invoke", "Invoke registered host capability (subject to default-deny permissions)"),
         ("capability.network.request", "Execute HTTP/HTTPS request through Cavetto Network Gateway"),
         ("lifecycle.phase.set", "Transition unified AppLifecyclePhase (active/inactive/background/suspended/terminating)"),
@@ -219,6 +219,27 @@ pub fn mcp_tools_manifest() -> Value {
 fn inspection_schema(name: &str) -> Value {
     let mut schema = json!({"type":"object","additionalProperties":true});
     match name {
+        "capability.grant" | "capability.revoke" => {
+            schema["additionalProperties"] = json!(false);
+            schema["required"] = json!(["capabilityId"]);
+            schema["properties"] = json!({
+                "capabilityId":{"type":"string","minLength":1,"description":"Runtime capability ID from capability.list"},
+                "leaseEpoch":{"type":"integer","description":"Active controller lease epoch"},
+            });
+            if name == "capability.grant" {
+                schema["properties"]["scope"] = json!({
+                    "type":"object", "description":"Defaults to session. Only the host can confirm a file selection.",
+                    "oneOf":[
+                        {"properties":{"kind":{"enum":["allow_once","session","persistent"]}},
+                         "required":["kind"],"additionalProperties":false},
+                        {"properties":{"kind":{"const":"host_locked"},"hosts":{"type":"array","items":{"type":"string"}}},
+                         "required":["kind","hosts"],"additionalProperties":false}
+                    ]
+                });
+            } else {
+                schema["properties"]["osRevoke"] = json!({"type":"boolean"});
+            }
+        }
         "ui.inspect_node" | "source.lookup" => {
             schema["properties"] = json!({
                 "publicId":{"type":"string","description":"Application control ID, without #"},
@@ -768,6 +789,8 @@ mod tests {
         for (method, args) in [
             ("session.lease.acquire", json!({})),
             ("session.lease.acquire", json!({"role":"owner"})),
+            ("capability.revoke", json!({"capabilityId":"storage.app"})),
+            ("capability.grant", json!({"capabilityId":"storage.app"})),
             ("host.input", json!({"action":"click"})),
             ("operation.batch", json!({})),
         ] {
