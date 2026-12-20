@@ -74,7 +74,7 @@ const cache:Record<string,Module> = Object.create(null);
 const aliases=new Map<string,string>();
 const conditions=Object.freeze(["require","node","node-addons","module-sync"]);
 
-function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown) {
+function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
   const roots=options===undefined?undefined:resolvePaths(id,options,file);
@@ -88,15 +88,16 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       const target=request && findJSON(request,roots??lookupPaths(file,request)??[]);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
-        const message="Cannot find module '"+request+"'\nRequire stack:\n- "+file;
-        throw Object.assign(new Error(message),{code:"MODULE_NOT_FOUND",requireStack:[file]});
+        let message="Cannot find module '"+request+"'";
+        if(!isMain)message+=("\nRequire stack:\n- "+file);
+        throw Object.assign(new Error(message),{code:"MODULE_NOT_FOUND",requireStack:isMain?[]:[file]});
       }
       url=pathToFileURL(target).href;
     }
     return Object.setPrototypeOf({url,format,importAttributes:undefined},null);
   }
   if(!hasHooks())return fallback(id);
-  return resolveHooks(id,{parentURL:pathToFileURL(file).href,importAttributes:undefined,conditions},fallback);
+  return resolveHooks(id,{parentURL:isMain?undefined:pathToFileURL(file).href,importAttributes:undefined,conditions},fallback);
 }
 
 function resolvedName(request:string,url:string){
@@ -166,6 +167,30 @@ function initialize(mod:Module,filename:string,resolution:ResolveResult) {
   mod.paths=lookupPaths(posix.resolve(filename),"package")??[];
   mod.exports=loadRequest(resolution);
   mod.loaded=true;
+}
+
+export function runMain(main:string=process.argv[1]!):undefined {
+  const filename=posix.resolve(main);
+  const existing=cache[filename];
+  if(existing)return undefined;
+  const resolution=resolveRequest(main,filename,false,undefined,true);
+  const target=resolution.url.startsWith("node:")?filename:resolvedName("",resolution.url);
+  const cached=cache[target];
+  if(cached){
+    Object.assign(process,{mainModule:cached});
+    return undefined;
+  }
+  const mod=new Module(filename,null);
+  Object.defineProperty(mod,"id",{value:".",enumerable:true,configurable:true});
+  cache[target]=mod;
+  Object.assign(process,{mainModule:mod});
+  try {
+    initialize(mod,target,resolution);
+  } catch(error) {
+    delete cache[target];
+    throw error;
+  }
+  return undefined;
 }
 
 export function createRequire(filename: string | URL) {
@@ -285,10 +310,10 @@ export class Module {
   declare paths?:string[];
   readonly children: Module[] = [];
   #parent: Module | undefined;
-  constructor(id = "", parent?: Module) {
+  constructor(id = "", parent?: Module | null) {
     this.id = id;
     this.path = posix.dirname(id);
-    this.#parent = parent;
+    this.#parent = parent ?? undefined;
     parent?.children.push(this);
   }
   get parent() {return this.#parent;}
