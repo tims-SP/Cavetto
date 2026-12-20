@@ -9,6 +9,7 @@ import platform
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ from contextlib import contextmanager
 from PIL import Image, ImageOps
 
 import linux_packages as packages
-from manager_x11 import button_text, manager_buttons, running, text_point, words
+from manager_x11 import button_text, manager_buttons, running, words
 from project_sdk import require, sha256, until
 from project_x11 import X11, desktop, ocr
 from verify_core_targets import WELCOME_EXPORT
@@ -87,18 +88,40 @@ def launch(binary, entry, work, session, env, outcome):
         require(outcome["exit_status"] == 0, "Desktop did not exit cleanly")
 
 
+def launcher(image, label, session):
+    """Read only labels on a row of peer launch controls, excluding explanatory text."""
+    # Home has two rows of three icon tiles. Older installed packages have a
+    # single row of six short buttons. Either can sit next to a card that
+    # mentions Reader or Files. A text match anywhere on that card is unsafe.
+    for heights, count in (((82, 92), 3), ((36, 46), 6)):
+        controls = manager_buttons(image, min_width=76, height_range=heights)
+        row = []
+        for left, top, right, bottom in controls:
+            if row:
+                x, y, end, _ = row[-1]
+                if abs(left - x) <= 2 and abs(top - y) <= 2:
+                    continue  # Duplicate runs along a rounded corner.
+                if abs(top - y) > 1 or abs((right - left) - (end - x)) > 3 or not 5 <= left - end <= 12:
+                    row = []
+            row.append((left, top, right, bottom))
+            if len(row) != count:
+                continue
+            for x, y, end, edge in row:
+                # Only the lower half of an icon tile contains its label.
+                line = (x, (y + edge) // 2 if count == 3 else y, end, edge)
+                if words(ocr(button_text(image, line), session, 7)) == words(label):
+                    return (x + end) // 2, (y + edge) // 2
+            return None
+
+
 def button(image, label, session):
     """Use the visible label on a real button, never an occurrence in the article body."""
-    navigation = label in ("Reader", "Files")
-    controls = manager_buttons(image, min_width=32, height_range=(32, 48) if navigation else (24, 40))
-    if navigation:
-        point = text_point(image, label, session)
-        if point and any(x <= point[0] < right and y <= point[1] < bottom
-                         for x, y, right, bottom in controls):
-            return point
+    if label in ("Reader", "Files"):
+        return launcher(image, label, session)
+    controls = manager_buttons(image, min_width=32, height_range=(24, 40))
     for bounds in controls:
         left, top, right, bottom = bounds
-        if not navigation and image.getpixel((left + 8, top + 5))[0] < 200:
+        if image.getpixel((left + 8, top + 5))[0] < 200:
             continue
         if words(ocr(button_text(image, bounds), session, 7)) == words(label):
             return (left + right) // 2, (top + bottom) // 2
@@ -152,7 +175,72 @@ def saved_file(profile):
     return {"file": file.name, "bytes": size, "sha256": digest}
 
 
-def exercise(release, deb, work, out, report):
+def manager_evidence(folder, target, elf, versions):
+    """Bind each independent end-to-end report to the installed bytes and its SDK."""
+    path = folder / "summary.json"
+    data = json.loads(path.read_text())
+    events = data["events"]
+    compact = target == "linux-manager-compact"
+    require(data["target"] == target and data["desktop_sha256"] == elf and data["versions"] == versions,
+            "Manager evidence belongs to a different build or scenario")
+    require(events and all(e["target"] == target and e["event"] != "failure" for e in events)
+            and events[-1]["event"] == "complete" and events[-1]["desktop_exit"] == 0
+            and events[-1]["app_removed"] and events[-1]["private_data_removed"],
+            "Manager install, exit or removal is incomplete")
+    verified = [e for e in events if e["event"] == "verified"]
+    require(len(verified) == 1 and verified[0]["versions"] == ([1] if compact else [1, 2])
+            and verified[0]["desktop_environment"] == "isolated-x11"
+            and verified[0]["rendering"] == "default", "Manager process used an unexpected environment")
+    publisher = verified[0]["publisher_sha256"]
+    trusted = [(e["version"], e["sha256"]) for e in events if e["event"] == "trusted-fingerprint"]
+    require(trusted == [(v, publisher) for v in ([1, 1] if compact else [1, 2, 2, 2])],
+            "Manager trust review is missing or belongs to another publisher")
+    signed = {e["version"]: e["sha256"] for e in events if e["event"] == "signed"}
+    opened = [(e["version"], e["digest"]) for e in events if e["event"] == "opened-selection"]
+    require(set(signed) == {1, 2} and signed[1] != signed[2]
+            and opened == [(v, signed[v]) for v in ([1, 1] if compact else [1, 2, 1, 2, 2])],
+            "The desktop did not open the selected signed packages in order")
+    frames = set()
+    for event in events:
+        if event["event"] != "frame":
+            continue
+        image = folder / event["image"]
+        require(event["image"] == image.name and image.suffix == ".png" and image.is_file()
+                and not image.is_symlink() and image.name not in frames and sha256(image) == event["sha256"],
+                "Missing, duplicate or changed manager screenshot")
+        frames.add(image.name)
+    expected = ({"initial-application-saved.png", "initial-purge-cancel.png", "reinstall-application-opened.png"}
+                if compact else {"wrong-key-rejected.png", "broken-copy-rejected.png", "first-saved.png",
+                                 "updated-saved.png", "rolled-back-opened.png", "retained-opened.png",
+                                 "empty-opened.png"})
+    require(expected <= frames, "Missing manager acceptance screenshots")
+    return {"summary_sha256": sha256(path), "frames": len(frames), "publisher_sha256": publisher}
+
+
+def installed_managers(binary, work, out, report, options):
+    sdk = options.sdk.resolve(strict=True)
+    home = options.dev_home.resolve(strict=True)
+    versions = {"bin/cavetto-dev": sha256(home / "bin/cavetto-dev"), sdk.name: sha256(sdk)}
+    report["developer_tools"] = versions
+    report["managers"] = {}
+    for target in ("linux-manager", "linux-manager-compact"):
+        folder = out / target
+        require(not folder.exists(), "Expected new manager evidence directories")
+        result = {"status": "failed", "summary": target + "/summary.json"}
+        report["managers"][target] = result
+        command = [sys.executable, Path(__file__).resolve().with_name("run-linux-manager.py"),
+                   "--desktop", binary, "--dev-home", home, "--sdk", sdk, "--out", folder,
+                   "--portal-prefix", options.portal_prefix.resolve()]
+        if options.offline:
+            command.append("--offline")
+        if target == "linux-manager-compact":
+            command.append("--compact")
+        run = subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL)
+        require(run.returncode == 0, f"{target} failed, see the independent report")
+        result.update(manager_evidence(folder, target, report["elf_sha256"], versions), status="passed")
+
+
+def exercise(release, deb, work, out, report, *, manager=None):
     report.update(display="Xvfb + xfwm4", input="XTEST", frames=[], launches=[], retained=[],
                   platform=platform.freedesktop_os_release().get("PRETTY_NAME"),
                   kernel=platform.release(), arch=platform.machine())
@@ -194,13 +282,30 @@ def exercise(release, deb, work, out, report):
         run("dpkg-private-root", installed)
         packages.remove_deb(arguments, work, env)
         report["retained"].append({"after": "dpkg remove", **saved_file(profile)})
+        if manager is not None:
+            # Complete the ordinary install, restart and dpkg checks first.
+            # Reinstall the same portable ELF and exercise it as two independent
+            # recipients while preserving the original user's saved article.
+            binary, _ = packages.portable(release, work, env)
+            try:
+                installed_managers(binary, work, out, report, manager)
+            finally:
+                packages.remove_portable(work, env)
+                report["retained"].append({"after": "manager uninstall", **saved_file(profile)})
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--dev-home", type=Path, help="Also exercise the installed manager using this CLI kit")
+    parser.add_argument("--sdk", type=Path, help="Public SDK tarball for both manager scenarios")
+    parser.add_argument("--offline", action="store_true", help="Use a pre-filled npm cache for SDK builds")
+    parser.add_argument("--portal-prefix", type=Path, help="Prefix containing the XDG GTK portal (default /usr)")
     args = parser.parse_args()
+    if (args.dev_home is None) != (args.sdk is None) or (args.dev_home is None and (args.offline or args.portal_prefix)):
+        parser.error("--dev-home and --sdk are both required for manager options")
+    args.portal_prefix = args.portal_prefix or Path("/usr")
     require(os.geteuid() != 0, "Use a non-root account")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -212,7 +317,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="cavetto-installed-", dir="/tmp") as directory:
             work = Path(directory)
             release, deb = packages.artifacts(args.packages.resolve(), work, files)
-            exercise(release, deb, work, out, report)
+            exercise(release, deb, work, out, report, manager=args if args.dev_home else None)
         report["status"] = "passed"
     finally:
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

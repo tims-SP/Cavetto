@@ -124,6 +124,19 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失或呈现为窄的十六进制占位框，就会在信任安装前中断。该检查只针对这个固定名称和版式。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
 
+### Linux 安装包和第三方应用联验
+
+在未安装 Cavetto 的 Linux 机器上以普通用户运行。除上述窗口和开发依赖外，还要准备 `dpkg`、`desktop-file-validate`、`gio` 和 `xprop`。将同一构建的 portable 压缩包、Debian 包与 `SHA256SUMS` 放入单独目录。[Linux 安装工作流](../../.github/workflows/cavetto-linux-desktop.yml)从仓库构建发布版 CLI 和 SDK。已有产物时，可直接指定路径。
+
+```sh
+python3 tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
+  --out target/reports/installed --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"
+```
+
+[验收脚本](../../tools/e2e/run-linux-desktop.py)先从桌面入口启动、保存文章、重启，再用独立的 dpkg 根目录安装并复核保留内容。省略 `--dev-home` 和 `--sdk` 只执行这三次启动。同时传入两者后，脚本重新安装同一个 portable 构建，分别以独立的用户目录跑 GTK 选择器全流程和窄窗预选流程，最后再卸载并核对最初保存的文章。两个管理器窗口都使用隔离的 X11 登录环境，保留默认渲染选项，不继承构建环境的开发令牌、动态库路径或调试参数。管理器参数支持 `--offline` 和 `--portal-prefix`。
+
+在输出目录中查看 `report.json`、`linux-manager/summary.json` 和 `linux-manager-compact/summary.json`。三份报告应指向同一桌面可执行文件摘要。报告还核对 CLI、SDK、签名版本与打开版本的摘要，保留独立窗口截图。该工作流使用虚拟显示器、临时发布者和私有 dpkg 根目录，不涵盖系统全局安装和物理机显示设备。
+
 ## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
 
 - 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进交付制品。

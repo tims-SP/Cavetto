@@ -41,7 +41,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig1-dev fonts-dejavu-core fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
             libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon \
-            libglib2.0-bin tesseract-ocr tesseract-ocr-eng
+            libglib2.0-bin tesseract-ocr tesseract-ocr-eng xdg-desktop-portal xdg-desktop-portal-gtk
           python -m pip install -r tools/tests/requirements.txt
           npm ci --no-audit --no-fund
       - name: Record build identity and check the locked upstream graph
@@ -51,13 +51,26 @@ jobs:
           rustc -vV > target/reports/toolchain.txt
           python tools/verify_rune_dependencies.py
           python -m unittest discover -s tools/tests -p 'test_linux_desktop*.py' -v
+          python -m unittest tools.tests.test_linux_manager -v
       - name: Build and verify the two release packages
         run: |
           python tools/package_core.py linux --release --deb --out target/linux-desktop
           (cd target/linux-desktop && sha256sum --check SHA256SUMS)
-      - name: Exercise the installed desktop as a non-root user without Vulkan
+      - name: Prepare the release CLI and public SDK for signing isolated test apps
         run: |
-          python -u tools/e2e/run-linux-desktop.py --packages target/linux-desktop --out target/reports/installed
+          kit="$RUNNER_TEMP/cavetto-kit"
+          mkdir -p "$kit/bin"
+          cargo build --locked --release -p cavetto-dev-cli --bin cavetto-dev
+          install -m 755 target/release/cavetto-dev "$kit/bin/cavetto-dev"
+          npm pack ./packages/cavetto-sdk --pack-destination "$kit"
+      - name: Exercise the installed desktop and signed applications as a non-root user
+        run: |
+          kit="$RUNNER_TEMP/cavetto-kit"
+          sdk=("$kit"/cavetto-sdk-*.tgz)
+          test "${#sdk[@]}" -eq 1
+          test -f "${sdk[0]}"
+          python -u tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
+            --out target/reports/installed --dev-home "$kit" --sdk "${sdk[0]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

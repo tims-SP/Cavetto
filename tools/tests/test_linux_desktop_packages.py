@@ -1,5 +1,7 @@
 """Linux package checks reject stale bundles, private build paths and unsafe installer inputs."""
+import importlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,13 +10,16 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 if sys.platform == "linux":
+    from PIL import Image, ImageDraw
     tools = Path(__file__).resolve().parents[1]
     with patch.object(sys, "path", [str(tools), str(tools / "e2e"), *sys.path]):
         import linux_desktop as desktop
         import linux_packages as packages
+        installed = importlib.import_module("run-linux-desktop")
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux desktop packaging")
@@ -103,6 +108,94 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         self.assertEqual(isolated["PATH"], "/usr/bin:/bin")
         self.assertNotIn("LD_LIBRARY_PATH", isolated)
         self.assertNotIn("CAVETTO_DEV_RUNTIME_TOKEN", isolated)
+
+    def test_launcher_reads_peer_buttons_instead_of_matching_the_board_description(self):
+        for size, width, n, y, height in (((1024, 768), 207, 3, 117, 86),
+                                           ((960, 680), 193, 3, 117, 86),
+                                           ((960, 680), 92, 6, 105, 43)):
+            image = Image.new("RGB", size, "#0B0B0D")
+            draw = ImageDraw.Draw(image)
+            draw.rounded_rectangle((710, 141, 948, 185), 6, fill="#202022")
+            draw.text((715, 158), "Use Add to board in Reader. Files", fill="white")
+            with patch.object(installed, "ocr", return_value="Reader") as recognize:
+                self.assertIsNone(installed.button(image, "Reader", {}))
+                recognize.assert_not_called()
+            for i in range(n):
+                x = 22 + i * (width + 8)
+                draw.rounded_rectangle((x, y, x + width - 1, y + height - 1), 10, fill="#202022")
+            for index, label in ((0, "Reader"), (2, "Files")):
+                with (patch.object(installed, "ocr", side_effect=["Reader", "Board", "Files"]),
+                      patch.object(installed, "button_text", wraps=installed.button_text) as crop):
+                    point = installed.button(image, label, {})
+                self.assertEqual(point, (22 + index * (width + 8) + width // 2, y + height // 2))
+                self.assertEqual(crop.call_args.args[1][1], y + (height // 2 if n == 3 else 0))
+
+    def test_installed_manager_requires_matching_build_releases_and_frames(self):
+        target = "linux-manager-compact"
+        versions = {"bin/cavetto-dev": "cli", "cavetto-sdk.tgz": "sdk"}
+        summary = self.root / "summary.json"
+        events = [dict(event="signed", version=v, sha256=f"signed-{v}") for v in (1, 2)]
+        events.append(dict(event="verified", versions=[1], publisher_sha256="publisher",
+                           desktop_environment="isolated-x11", rendering="default"))
+        for _ in range(2):
+            events.append(dict(event="trusted-fingerprint", version=1, sha256="publisher"))
+            events.append(dict(event="opened-selection", version=1, digest="signed-1"))
+        for label in ("initial-application-saved", "initial-purge-cancel", "reinstall-application-opened"):
+            image = self.file(label + ".png", label.encode())
+            events.append(dict(event="frame", image=image.name, sha256=installed.sha256(image)))
+        events.append(dict(event="complete", desktop_exit=0, app_removed=True, private_data_removed=True))
+
+        def verify(**overrides):
+            data = dict(target=target, versions=versions, desktop_sha256="installed",
+                        events=[dict(item, target=target) for item in events])
+            data.update(overrides)
+            summary.write_text(json.dumps(data))
+            return installed.manager_evidence(self.root, target, "installed", versions)
+
+        self.assertEqual(verify()["summary_sha256"], installed.sha256(summary))
+        for override in (dict(versions={"bin/cavetto-dev": "previous"}), dict(desktop_sha256="other"),
+                         dict(target="linux-manager"), dict(events=[])):
+            with self.assertRaises(AssertionError):
+                verify(**override)
+        for row, field, value in ((2, "rendering", "diagnostic"), (3, "sha256", "untrusted"),
+                                  (4, "digest", "signed-2"), (-1, "private_data_removed", False),
+                                  (-2, "image", str(image)), (-2, "image", "../outside.png")):
+            with patch.dict(events[row], {field: value}), self.assertRaises(AssertionError):
+                verify()
+        image.write_bytes(b"changed")
+        with self.assertRaisesRegex(AssertionError, "screenshot"):
+            verify()
+
+    def test_manager_invocations_use_the_installed_binary_and_separate_evidence(self):
+        tools = self.file("kit/bin/cavetto-dev", b"cli")
+        sdk = self.file("kit/cavetto-sdk.tgz", b"SDK")
+        binary = self.file("installed/bin/cavetto", b"ELF")
+        options = SimpleNamespace(dev_home=tools.parents[1], sdk=sdk, portal_prefix=self.root, offline=True)
+        report = {"elf_sha256": installed.sha256(binary)}
+        with (patch.object(installed.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run,
+              patch.object(installed, "manager_evidence", return_value={}) as evidence):
+            installed.installed_managers(binary, self.root, self.root, report, options)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(evidence.call_count, 2)
+        for index, target in enumerate(("linux-manager", "linux-manager-compact")):
+            args = run.call_args_list[index].args[0]
+            self.assertEqual(args[args.index("--desktop") + 1], binary)
+            self.assertEqual(args[args.index("--out") + 1], self.root / target)
+            self.assertIn("--offline", args)
+            self.assertEqual("--compact" in args, bool(index))
+            self.assertEqual(report["managers"][target]["status"], "passed")
+        with patch.object(installed.subprocess, "run", return_value=SimpleNamespace(returncode=1)):
+            with self.assertRaisesRegex(AssertionError, "linux-manager failed"):
+                installed.installed_managers(binary, self.root, self.root, report, options)
+        self.assertEqual(report["managers"]["linux-manager"]["status"], "failed")
+
+    def test_manager_options_require_both_a_cli_kit_and_an_sdk(self):
+        for option in (["--sdk", "sdk.tgz"], ["--dev-home", "kit"], ["--offline"], ["--portal-prefix", "/usr"]):
+            argv = ["desktop", "--packages", "release", "--out", "reports", *option]
+            with (patch.object(sys, "argv", argv), patch.object(sys, "stderr", io.StringIO()) as err,
+                  self.assertRaises(SystemExit)):
+                installed.main()
+            self.assertIn("--dev-home and --sdk", err.getvalue())
 
     def test_archive_rejects_different_directory_and_escaping_link(self):
         archive = self.root / "sample.tar.gz"
