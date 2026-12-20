@@ -720,6 +720,7 @@ dependencies = [
 name = "cavetto-host-video"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "reqwest",
  "serde_json",
  "tempfile",

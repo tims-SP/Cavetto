@@ -1154,18 +1154,17 @@ impl VideosState {
             return Err("seek position must be a finite non-negative number".into());
         }
         let record = self.checked_current(root)?;
-        let previous = self.positions.get(&record.id).copied().unwrap_or(0.0);
-        let mut next = self.draft();
-        next.positions.insert(record.id.clone(), position);
-        next.status = format!("Seek {position:.1}s");
-        self.commit(business, next)?;
-        if let Err(error) = self.send_seek(position) {
-            self.stop();
-            self.positions.insert(record.id, previous);
-            self.save(business)?;
-            return Err(error);
+        if self.session.is_some() {
+            // Keep the last confirmed checkpoint on disk until the decoder
+            // returns a frame belonging to this seek.
+            self.send_seek(position)?;
+            self.status = "Seeking…".into();
+            return Ok(());
         }
-        Ok(())
+        let mut next = self.draft();
+        next.positions.insert(record.id, position);
+        next.status = format!("Seek {position:.1}s");
+        self.commit(business, next)
     }
 
     pub fn step(&mut self, business: &Path, delta: i32) -> Result<(), String> {
@@ -1230,6 +1229,10 @@ impl VideosState {
             "playlist":playlist,
             "available":available,
             "playback":if playback::LOCAL_PLAYBACK { "local" } else { "unsupported" },
+            "surface":self.session.is_some(),
+            "subtitle_capable":playback::LOCAL_PLAYBACK,
+            "caption":self.session.as_ref().and_then(|s|s.caption.as_deref()),
+            "audio_missing":self.session.as_ref().is_some_and(|s|s.audio_missing),
             "subtitle_files":scan_library(root, &["srt", "vtt"], cavetto_host_video::CAPTION_LIMIT, 100),
             "current":id,
             "position":position,

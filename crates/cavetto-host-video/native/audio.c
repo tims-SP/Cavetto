@@ -34,7 +34,7 @@ enum { CV_PLAYBACK_RATE = 48000, CV_CHANNELS = 2, CV_CAPACITY = CV_PLAYBACK_RATE
 struct CvAudio {
     ma_pcm_rb queue;
     ma_device device;
-    int ready, playing;
+    int ready, playing, double_speed;
 };
 
 /* Real-time thread. The queue is stable until device shutdown completes.
@@ -62,8 +62,8 @@ static int32_t open_device(CvAudio *audio) {
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;
     config.playback.channels = CV_CHANNELS;
-    config.sampleRate = CV_PLAYBACK_RATE;
-    config.periodSizeInFrames = CV_PLAYBACK_RATE / 100;
+    config.sampleRate = CV_PLAYBACK_RATE * (audio->double_speed ? 2 : 1);
+    config.periodSizeInFrames = config.sampleRate / 100;
     config.periods = 3;
     config.noPreSilencedOutputBuffer = MA_TRUE;
     config.noFixedSizedCallback = MA_TRUE;
@@ -116,6 +116,13 @@ int32_t cv_audio_pause(CvAudio *audio) {
         audio->ready = audio->playing = 0;
     }
     return MA_SUCCESS;
+}
+
+void cv_audio_set_double_speed(CvAudio *audio, int32_t enabled) {
+    if (audio->double_speed != !!enabled) {
+        cv_audio_pause(audio);
+        audio->double_speed = !!enabled;
+    }
 }
 
 int32_t cv_audio_flush(CvAudio *audio) {

@@ -5,6 +5,7 @@ use std::{ffi::c_void, ptr::NonNull};
 
 unsafe extern "C" {
     fn cv_audio_open() -> *mut c_void;
+    fn cv_audio_set_double_speed(audio: *mut c_void, enabled: i32);
     fn cv_audio_play(audio: *mut c_void) -> i32;
     fn cv_audio_pause(audio: *mut c_void) -> i32;
     fn cv_audio_flush(audio: *mut c_void) -> i32;
@@ -27,6 +28,11 @@ impl Audio {
         let raw = NonNull::new(unsafe { cv_audio_open() })
             .ok_or_else(|| "Audio output unavailable. Check the playback device.".to_owned())?;
         Ok(Self { raw, submitted: 0 })
+    }
+
+    pub(crate) fn set_double_speed(&mut self, enabled: bool) {
+        // SAFETY: the same worker has flushed the device and owns this handle.
+        unsafe { cv_audio_set_double_speed(self.raw.as_ptr(), enabled.into()) }
     }
 
     /// Resume reopens the output, which may have disappeared during pause.

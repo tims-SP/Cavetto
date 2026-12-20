@@ -10,6 +10,8 @@
 typedef struct CvAudio CvAudio;
 CvAudio *cv_audio_open(void);
 void cv_audio_close(CvAudio *audio);
+/* Called after flush. The input stays at 48 kHz in media time. */
+void cv_audio_set_double_speed(CvAudio *audio, int32_t enabled);
 int32_t cv_audio_play(CvAudio *audio);
 int32_t cv_audio_pause(CvAudio *audio);
 int32_t cv_audio_flush(CvAudio *audio);

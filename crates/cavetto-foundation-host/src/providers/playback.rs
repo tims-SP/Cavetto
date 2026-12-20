@@ -1,9 +1,9 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-//! A session owns one private mpv process for one selected item. The caller
-//! checks the active provider before polling. No process survives a reload.
+//! One authorized item owns one worker and an out-of-band display stream.
 use super::{library_path, open_regular, validate_existing_path, VideosState, VIDEO_LIMIT};
 use cavetto_host_video::{Player, CAPTION_LIMIT};
-use serde_json::json;
+use cavetto_scene_mutation::ui_backend::UiMediaStream;
+
 use std::{
     fs::File,
     io::{Read, Seek},
@@ -11,14 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CAPTION_TRACK: &str = "Cavetto subtitles";
-pub(super) const LOCAL_PLAYBACK: bool = cfg!(all(
-    unix,
-    not(any(target_os = "android", target_os = "ios"))
+pub(super) const LOCAL_PLAYBACK: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
 ));
 
 pub(super) struct Playback {
     player: Player,
+    stream: UiMediaStream,
+    pub(super) caption: Option<String>,
+    pub(super) audio_missing: bool,
     started: Instant,
     next_sample: Instant,
     next_position: Instant,
@@ -29,6 +34,14 @@ pub(super) struct Playback {
 }
 
 impl VideosState {
+    pub(crate) fn stream(&self) -> Option<&UiMediaStream> {
+        self.session.as_ref().map(|s| &s.stream)
+    }
+
+    pub(crate) fn cancel_on_drop(&self) -> Option<impl Send + Sync + 'static> {
+        self.session.as_ref().map(|s| s.player.cancel_on_drop())
+    }
+
     pub fn has_player(&self) -> bool {
         self.session.is_some()
     }
@@ -100,21 +113,27 @@ impl VideosState {
         let file = self.checked_file(root)?;
         let id = self.current.as_deref().ok_or("select a video first")?;
         if let Some(session) = &mut self.session {
-            session
-                .player
-                .send(json!(["set_property", "pause", false]))?;
+            session.player.set_paused(false)?;
             session.pending_pause = Some((false, Instant::now()));
         } else {
             let start = self.positions.get(id).copied().unwrap_or(0.0);
-            let player = Player::launch_file(file, start)?;
+            let stream = UiMediaStream::new();
+            let surface = stream.clone();
+            let player = Player::launch_file(file, start, move |w, h, pixels| {
+                surface.publish(w, h, pixels)
+            })?;
+            player.set_captions(self.active_subtitle())?;
             let now = Instant::now();
             self.session = Some(Playback {
                 player,
+                stream,
+                caption: None,
+                audio_missing: false,
                 started: now,
                 next_sample: now,
                 next_position: now,
                 last_checkpoint: now,
-                captions_pending: self.active_subtitle().is_some(),
+                captions_pending: false,
                 awaiting_frame: true,
                 pending_pause: None,
             });
@@ -129,10 +148,8 @@ impl VideosState {
 
     pub fn pause(&mut self, business: &Path, root: &Path) -> Result<(), String> {
         if let Some(session) = &mut self.session {
-            session
-                .player
-                .send(json!(["set_property", "pause", true]))?;
-            // Keep the last acknowledged state until mpv supplies the actual
+            session.player.set_paused(true)?;
+            // Keep the last acknowledged state until the decoder supplies the actual
             // stopped timestamp. A speculative "Paused" revision here can
             // invalidate the very next click on a seek control.
             session.pending_pause = Some((true, Instant::now()));
@@ -145,11 +162,13 @@ impl VideosState {
         self.save(business)
     }
 
-    pub(super) fn send_seek(&self, position: f64) -> Result<(), String> {
-        if let Some(session) = &self.session {
-            session
-                .player
-                .send(json!(["seek", position, "absolute+exact"]))?;
+    pub(super) fn send_seek(&mut self, position: f64) -> Result<(), String> {
+        if let Some(session) = &mut self.session {
+            session.player.seek(position)?;
+            session.awaiting_frame = true;
+            session.started = Instant::now();
+            session.next_sample = session.started;
+            session.caption = None;
         }
         Ok(())
     }
@@ -184,7 +203,7 @@ impl VideosState {
         }
     }
 
-    /// Sample the player's IPC state without waiting for a decoder response.
+    /// Sample the worker's state without waiting for a decoder response.
     /// Publish playback position at most once per second. Each publish
     /// changes the composed Surface revision, including for pending clicks.
     /// Pause and completion take effect on the next sample without waiting.
@@ -196,68 +215,47 @@ impl VideosState {
         if now < session.next_sample {
             return Ok(false);
         }
-        session.next_sample = now + Duration::from_millis(250);
+        session.next_sample = now + Duration::from_millis(50);
         let state = session.player.status();
         let id = self.current.as_ref().ok_or("no active video")?;
         let position = state.checkpoint_position();
         let timeout = position.is_none() && session.started.elapsed() > Duration::from_secs(45);
         let unresponsive = session.pending_pause.is_some_and(|(target, sent)| {
-            state.prop("pause").as_bool() != Some(target)
-                && sent.elapsed() > Duration::from_secs(10)
+            state.paused != target && sent.elapsed() > Duration::from_secs(10)
         });
-        if state.done.is_some() || timeout || unresponsive || state.error.is_some() {
-            let status = match state.done.as_deref() {
-                Some("eof") => {
-                    self.positions.insert(id.clone(), 0.0);
-                    "Video finished"
-                }
-                Some("quit" | "stop") => "Stopped",
-                _ if timeout => "Video took too long to open",
-                _ if unresponsive => "No response from the media player. Try playing again.",
-                _ => "Playback failed. Check the file and the local media player.",
+        if state.finished || timeout || unresponsive || state.error.is_some() {
+            let message = if let Some(error) = state.error {
+                format!("Playback failed. {error}")
+            } else if timeout {
+                "Video took too long to open".into()
+            } else if unresponsive {
+                "The decoder stopped responding".into()
+            } else {
+                self.positions.insert(id.clone(), 0.0);
+                "Video finished".into()
             };
             self.stop();
-            self.status = status.into();
+            self.status = message;
             self.save(business)?;
             return Ok(true);
         }
-        if !state.loaded {
-            return Ok(false);
-        }
         if session.captions_pending {
-            // Retire only copies loaded by this session. Embedded subtitles
-            // and the source file in Home must survive replacement or clear.
-            for track in state.prop("track-list").as_array().into_iter().flatten() {
-                if track["type"] == "sub"
-                    && track["external"] == true
-                    && track["title"] == CAPTION_TRACK
-                {
-                    if let Some(track_id) = track["id"].as_i64() {
-                        session.player.send(json!(["sub-remove", track_id]))?;
-                    }
-                }
-            }
-            if let Some(text) = self
-                .subtitles
-                .get(id)
-                .filter(|_| !self.invalid_subtitles.contains(id))
-            {
-                session.player.send(json!([
-                    "sub-add",
-                    format!("memory://{text}"),
-                    "select",
-                    CAPTION_TRACK
-                ]))?;
-            } else {
-                session.player.send(json!(["set_property", "sid", "no"]))?;
-            }
+            session.player.set_captions(
+                self.subtitles
+                    .get(id)
+                    .filter(|_| !self.invalid_subtitles.contains(id))
+                    .map(String::as_str),
+            )?;
             session.captions_pending = false;
         }
-        // mpv can report pause=false while video output is still starting.
-        // Wait for a real playback position before claiming it is running.
-        let (Some(position), Some(paused)) = (position, state.prop("pause").as_bool()) else {
+        let Some(position) = position else {
             return Ok(false);
         };
+        let paused = state.paused;
+        let presentation_changed =
+            session.caption != state.caption || session.audio_missing != state.audio_missing;
+        session.caption = state.caption;
+        session.audio_missing = state.audio_missing;
         if session
             .pending_pause
             .is_some_and(|(target, _)| target != paused)
@@ -275,7 +273,7 @@ impl VideosState {
         if changed || paused || now >= session.next_position {
             session.next_position = now + Duration::from_secs(1);
             let current = self.positions.entry(id.clone()).or_default();
-            if (*current - position).abs() >= 0.1 {
+            if first_frame || acknowledged || (*current - position).abs() >= 0.1 {
                 *current = position;
                 changed = true;
             }
@@ -285,7 +283,7 @@ impl VideosState {
             session.last_checkpoint = now;
             self.save(business)?;
         }
-        Ok(changed)
+        Ok(changed || presentation_changed)
     }
 }
 
@@ -314,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a Linux display, mpv and a local 8s MP4 in CAVETTO_TEST_VIDEO"]
+    #[ignore = "requires a local 8s MP4 in CAVETTO_TEST_VIDEO"]
     fn real_video_session_stops_and_restores_only_the_checkpoint() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
@@ -339,28 +337,30 @@ mod tests {
         video.play(&dir, &home).unwrap();
         assert!(!video.playing, "opening is not a decoder acknowledgement");
         wait_for(&mut video, &dir, |v, s| {
-            v.playing && s.seconds() > 0.1 && s.prop("sub-text") == "Local text"
+            v.playing
+                && s.checkpoint_position().unwrap_or(-1.0) > 0.1
+                && s.caption.as_deref() == Some("Local text")
         });
         video.pause(&dir, &home).unwrap();
         assert!(video.pausing());
         assert!(video.playing, "queued pause is not an acknowledgement");
-        wait_for(&mut video, &dir, |v, s| {
-            !v.playing && s.prop("pause") == true
-        });
+        wait_for(&mut video, &dir, |v, s| !v.playing && s.paused);
         assert!(!video.pausing());
         video.clear_subtitle(&dir).unwrap();
-        wait_for(&mut video, &dir, |_, s| {
-            s.tracks("sub") == "Off" && s.prop("sub-text").as_str().unwrap_or_default().is_empty()
-        });
+        wait_for(&mut video, &dir, |_, s| s.caption.is_none());
         assert_eq!(
             VideosState::load(&dir).unwrap().payload(&home)["subtitle_loaded"],
             false
         );
         assert!(home.join("captions.srt").is_file());
         video.subtitle_file(&dir, &home, "captions.srt").unwrap();
-        wait_for(&mut video, &dir, |_, s| s.prop("sub-text") == "Local text");
+        wait_for(&mut video, &dir, |_, s| {
+            s.caption.as_deref() == Some("Local text")
+        });
         video.seek(&dir, &home, 3.0).unwrap();
-        wait_for(&mut video, &dir, |_, s| (s.seconds() - 3.0).abs() < 0.2);
+        wait_for(&mut video, &dir, |_, s| {
+            (s.checkpoint_position().unwrap_or(-1.0) - 3.0).abs() < 0.2
+        });
         video.checkpoint_and_stop(&dir).unwrap();
         assert!(!video.has_player());
         let mut restored = VideosState::load(&dir).unwrap();
@@ -368,7 +368,9 @@ mod tests {
         assert!((restored.positions[&chosen] - 3.0).abs() < 0.2);
 
         restored.play(&dir, &home).unwrap();
-        wait_for(&mut restored, &dir, |v, s| v.playing && s.seconds() >= 3.0);
+        wait_for(&mut restored, &dir, |v, s| {
+            v.playing && s.checkpoint_position().unwrap_or(-1.0) >= 3.0
+        });
         restored.step(&dir, 1).unwrap();
         assert!(!restored.has_player() && !restored.playing);
         assert_ne!(restored.current.as_deref(), Some(chosen.as_str()));

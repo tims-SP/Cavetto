@@ -21,7 +21,11 @@ interface VideoState {
   pausing?: boolean;
   playback?: "local" | "browser" | "unsupported";
   surface?: boolean;
+  unavailable_reason?: string;
   subtitle_capable?: boolean;
+  subtitle_invalid?: boolean;
+  audio_missing?: boolean;
+  caption?: string | null;
   subtitle_files?: string[];
   subtitle_loaded?: boolean;
   status?: string;
@@ -39,7 +43,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const transition = () => state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
   const playbackStatus = () => canPlay()
     ? transition() || (state().playing ? "Playing" : "Paused")
-    : "Playback unavailable on this host";
+    : state().unavailable_reason || "Playback unavailable on this host";
   function importVideo() {
     const path = files.item();
     if (!path) return;
@@ -79,16 +83,23 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
               {"Current · " + current()?.name}
             </label>
-            <Show when={state().playback === "browser" && state().surface}>
-              <panel id="video-output" width="full" height={172} flexShrink={0} background="#08080A" />
+            <Show when={canPlay() && state().surface}>
+              <media_surface id="video-output" surfaceId="video-output" width="full" height={172}
+                flexShrink={0} background="#08080A" />
+              <Show when={state().caption}>
+                <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
+              </Show>
+              <Show when={state().audio_missing}>
+                <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Playing without sound.</label>
+              </Show>
             </Show>
             <column minWidth={0} padding={14} gap={12} background={theme().group} radius={12}>
               <label id="video-position" color={theme().ink} fontWeight="medium" fontSize={18}>
                 {state().position.toFixed(1) + "s · " + playbackStatus()}
               </label>
-              <Show when={state().playback === "local"}>
+              <Show when={canPlay() && !state().surface}>
                 <label id="video-device" color={theme().muted} fontSize={14}>
-                  Video opens in a separate player window. Leaving this page saves the position and stops playback.
+                  Leaving this page saves the position and stops playback.
                 </label>
               </Show>
               <row flexWrap={true} align="center" gap={8}>
@@ -115,11 +126,12 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 </Show>
               </row>
             </column>
-            <Show when={canPlay() && state().subtitle_capable !== false}>
+            <Show when={canPlay() && state().subtitle_capable === true}>
               <column gap={9} minWidth={0}>
                 <Heading level={3}>Subtitles</Heading>
                 <label id="video-subtitle-state" color={theme().muted} fontSize={14}>
-                  {state().subtitle_loaded ? "Subtitles loaded" : captions.item()
+                  {state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
+                    : state().subtitle_loaded ? "Subtitles loaded" : captions.item()
                     ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
                 </label>
                 <Show when={captions.item()}>

@@ -1,4 +1,4 @@
-//! Remote input is explicit. Never pass pasted URLs to a shell, mpv's
+//! Remote input is explicit. Never pass pasted URLs to a shell, the decoder's
 //! automatic playlist/network handlers, or a redirect-selected origin.
 use crate::{captions, err, CAPTION_LIMIT};
 use serde_json::json;
@@ -159,8 +159,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[ignore = "requires HTTPS access to MDN and mpv"]
-    fn public_video_loads_in_mpv_and_download_is_removed() {
+    #[ignore = "requires HTTPS access to MDN and a decodable MP4"]
+    fn public_video_loads_in_decoder_and_download_is_removed() {
         let reply = fetch(
             "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4".into(),
             false,
@@ -171,11 +171,16 @@ mod tests {
             panic!("expected a video")
         };
         let path = file.path().to_owned();
-        let player = super::super::Player::launch(&path, 0.).unwrap();
+        let player = super::super::Player::launch_file(
+            std::fs::File::open(&path).unwrap(),
+            0.,
+            |_, _, _| true,
+        )
+        .unwrap();
         let until = Instant::now() + Duration::from_secs(8);
         loop {
             let status = player.status();
-            if status.loaded && status.prop("video-format").is_string() {
+            if status.checkpoint_position().is_some() {
                 break;
             }
             assert!(Instant::now() < until, "{status:?}");
