@@ -138,6 +138,10 @@ jobs:
         run: |
           set -o pipefail
           node tools/node-compat/official-baseline.cjs node-official crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official | tee results/node-compat/official.log
+          python tools/node-compat/validate-evidence.py --check-current \
+            --official-report results/node-compat/official/report.json \
+            --runtime crates/cavetto-spidermonkey/target/release/examples/node_async \
+            | tee results/node-compat/official-regression.log
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'
         run: |

@@ -116,13 +116,58 @@ def validate_manifest() -> dict:
     }
 
 
+def assess_official(validator, filename: str) -> tuple[list[dict], str, dict]:
+    start = time.monotonic()
+
+    def check(name: str, status: str, detail: str) -> dict:
+        return {"name": name, "status": status, "detail": detail[:400],
+                "duration_ms": int((time.monotonic() - start) * 1000),
+                "exit_code": {"PASS": 0, "FAIL": 1}.get(status),
+                "argv": ["internal", "check-current", filename]}
+
+    try:
+        summary = validator.assess_current_report(Path(filename))
+    except (validator.ValidationError, OSError, json.JSONDecodeError) as exc:
+        detail = f"invalid official report: {exc}"
+        return [check("official-report", "FAIL", detail)], "NOT_RUN", {"error": detail[:400]}
+
+    baseline = summary["by_cohort"]["baseline"]
+    controls = summary["missing_controls"]
+    healthy = summary["reference_healthy"] and not controls
+    suites = [check("official-node-reference", "PASS" if healthy else "FAIL",
+                    f"Node baseline {baseline['node_pass']}/{baseline['total']}, missing controls {controls}")]
+    losses = summary["core_regressions"]
+    status = "FAIL" if losses else ("PASS" if healthy else "UNVERIFIED")
+    suites.append(check("official-core-regression", status,
+                        f"paired {summary['confirmed']}/{summary['required']} previously working cases, lost {losses}"))
+    if summary["unresolved"]:
+        suites.append(check("official-remaining", "UNVERIFIED",
+                            f"{summary['unresolved']}/{summary['sample']} without paired PASS, Core {summary['core_counts']}"))
+    return suites, "HEALTHY" if healthy else "UNHEALTHY", summary
+
+
+def publish_evidence(out: Path, envelope: dict) -> None:
+    """Link a complete local file without replacing a previous run."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staged = tempfile.NamedTemporaryFile(dir=out.parent, mode="w", encoding="utf-8", delete=False)
+    try:
+        with staged:
+            staged.write(json.dumps(envelope, indent=2, ensure_ascii=False) + "\n")
+        os.link(staged.name, out)
+    finally:
+        Path(staged.name).unlink(missing_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--level", choices=["module", "regression", "acceptance"], default="module")
-    parser.add_argument("--output", default=str(ROOT / "docs" / "evidence" / "node-stage-a-local.json"))
+    parser.add_argument("--output", type=Path, default=ROOT / "results" / "node-compat" / f"stage-a-{time.time_ns()}.json",
+                        help="new local evidence file, defaults to results/node-compat/stage-a-<timestamp>.json")
     parser.add_argument("--official-report", help="official-baseline report.json to validate and record")
     parser.add_argument("--no-write", action="store_true")
     args = parser.parse_args()
+    if not args.no_write and args.output.exists():
+        parser.error("evidence exists, select a new --output")
 
     validator = load_validator()
     nv = node_version()
@@ -146,32 +191,8 @@ def main() -> int:
     report_summary = None
     reference_verdict = "NOT_RUN"
     if args.official_report:
-        started = time.time()
-        try:
-            manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-            report = json.loads(Path(args.official_report).read_text(encoding="utf-8"))
-            report_summary = validator.validate_official_report(report, manifest)
-            baseline = report_summary["by_cohort"].get("baseline", {})
-            # Match the 80% reference health gate used by official-baseline.cjs.
-            healthy = bool(baseline.get("total", 0)) and baseline["node_pass"] >= (baseline["total"] * 4 + 4) // 5
-            reference_verdict = "HEALTHY" if healthy else "UNHEALTHY"
-            suites.append({
-                "name": "official-report",
-                "status": "PASS" if healthy else "FAIL",
-                "exit_code": 0 if healthy else 1,
-                "duration_ms": int((time.time() - started) * 1000),
-                "detail": f"{report_summary['sample']} cases; baseline node pass {baseline.get('node_pass', 0)}/{baseline.get('total', 0)}",
-                "argv": ["internal", "validate-official-report", args.official_report],
-            })
-        except Exception as exc:  # noqa: BLE001
-            suites.append({
-                "name": "official-report",
-                "status": "FAIL",
-                "exit_code": 1,
-                "duration_ms": int((time.time() - started) * 1000),
-                "detail": f"invalid official report: {exc}"[:400],
-                "argv": ["internal", "validate-official-report", args.official_report],
-            })
+        checks, reference_verdict, report_summary = assess_official(validator, args.official_report)
+        suites.extend(checks)
     else:
         suites.append({
             "name": "official-report",
@@ -229,15 +250,15 @@ def main() -> int:
     commit = git("rev-parse", "HEAD")
     tree = git("rev-parse", "HEAD^{tree}")
     envelope = {
-        "schema": "cavetto.node-evidence.v1",
+        "schema": "cavetto.node-evidence.v2",
         "stage": "A",
         "scope": f"Stage A acceptance entry ({args.level}): cohort manifest, catalog/ledger checks, regression and optional Linux runtime evidence.",
-        "version": {"commit": commit, "tree": tree, "runtime_commit": commit},
+        "version": {"commit": commit, "tree": tree, "runtime_commit": "unknown"},
         "environment": {
             "platform": sys.platform,
             "arch": platform.machine(),
             "runner": "local",
-            "engine": "SpiderMonkey 153.9.0 (opt-in node-compat Core)",
+            "engine": "opt-in node-compat Core" if args.level == "acceptance" else "not invoked by static checks",
             "build": "local (" + args.level + ")",
         },
         "parameters": {
@@ -255,8 +276,8 @@ def main() -> int:
         },
         "performance": {"runs": [], "median": {}, "note": "performance is measured by the stage-specific scripts (e.g. run-r81-perf.py)"},
         "peak_resources": {"note": "captured by stage-specific runtime workloads; see referenced evidence"},
-        "copy_accounting": {"copied_reads": 0, "copied_bytes": 0,
-                            "note": "no runtime workload in static levels; runtime stages report cargo/JS atomic counters"},
+        "copy_accounting": {"measured": False, "copied_reads": None, "copied_bytes": None,
+                            "note": "This entry does not import counters from runtime workloads."},
         "authorization_revocation": {"note": "not exercised by static levels; runtime stages record permission and revocation witnesses"},
         "gc_and_close": {"after_gc": {}, "after_close": {},
                          "note": "populated by runtime workloads; see stage-specific evidence"},
@@ -268,12 +289,14 @@ def main() -> int:
             "Official Node reference verdicts and Cavetto Core verdicts stay separate fields.",
         ],
     }
+    validator.validate_envelope(envelope)
     if not args.no_write:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(envelope, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        validator.validate_envelope(envelope)
-        print(f"evidence written: {out}")
+        try:
+            publish_evidence(args.output, envelope)
+        except OSError as exc:
+            print(f"FAIL evidence publication: {exc}", file=sys.stderr)
+            return 1
+        print(f"evidence written: {args.output}")
     # Keep stdout machine-readable. The no-write test entry has no evidence
     # file, so its caller would otherwise lose the name and cause of a failure.
     for suite in suites:

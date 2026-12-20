@@ -1,6 +1,7 @@
 {
-  "schema": "cavetto.node-evidence-schema.v1",
-  "envelope": "cavetto.node-evidence.v1",
+  "schema": "cavetto.node-evidence-schema.v2",
+  "envelope": "cavetto.node-evidence.v2",
+  "historical_envelopes": ["cavetto.node-evidence.v1"],
   "description": "Unified Node compatibility acceptance evidence. Existing per-stage reports (docs/evidence/node-r*.json) remain the source payloads; this envelope carries the fields required by plan A08 so every stage reports the same minimum facts.",
   "required_sections": {
     "version": {
@@ -36,8 +37,8 @@
       "required": []
     },
     "copy_accounting": {
-      "required": ["copied_reads", "copied_bytes"],
-      "types": "non-negative integers"
+      "required": ["measured", "copied_reads", "copied_bytes"],
+      "types": "measured is boolean. Both counts are non-negative integers when measured and null otherwise. Historical v1 fields cannot prove a zero-copy path."
     },
     "authorization_revocation": {
       "required": []
@@ -54,7 +55,9 @@
       "every selected case appears exactly once",
       "every row carries both an independent Node reference verdict and a Cavetto Core verdict",
       "SKIP, TIMEOUT, BUNDLE_UNSUPPORTED, HARNESS_UNSUPPORTED and FAIL are never counted as PASS",
-      "per-cohort denominators match official-cohorts.json"
+      "the pinned Node version, checkout, exact case names and denominators match official-cohorts.json",
+      "current runs include input digests and retain each previously paired PASS by name",
+      "unresolved cases are reported separately from control health and regression checks"
     ]
   }
 }

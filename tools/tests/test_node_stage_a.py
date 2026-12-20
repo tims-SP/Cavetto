@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import copy
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -98,6 +100,23 @@ class TestOfficialCohorts(unittest.TestCase):
 
 
 class TestEvidenceSchema(unittest.TestCase):
+    def test_unmeasured_v2_counters_are_distinct_from_measured_zero(self):
+        data = valid_envelope()
+        data["schema"] = "cavetto.node-evidence.v2"
+        copies = data["copy_accounting"]
+        with self.assertRaises(validate_evidence.ValidationError):
+            validate_evidence.validate_envelope(data)
+        copies["measured"] = True
+        validate_evidence.validate_envelope(data)
+        copies["measured"] = False
+        with self.assertRaises(validate_evidence.ValidationError):
+            validate_evidence.validate_envelope(data)
+        copies.update(copied_reads=None, copied_bytes=None)
+        validate_evidence.validate_envelope(data)
+        del copies["copied_reads"]
+        with self.assertRaises(validate_evidence.ValidationError):
+            validate_evidence.validate_envelope(data)
+
     def test_valid_envelope_passes(self):
         validate_evidence.validate_envelope(valid_envelope())
 
@@ -174,6 +193,27 @@ class TestOfficialReport(unittest.TestCase):
         with self.assertRaises(validate_evidence.ValidationError):
             validate_evidence.validate_official_report(report, self.manifest)
 
+    def test_fixed_identity_is_checked_even_when_totals_are_identical(self):
+        for change in ("swap", "rename", "extend", "binary", "totals", "verdict"):
+            report = self.make_report()
+            first = report["results"][0]
+            other = next(item for item in report["results"] if item["cohort"] != first["cohort"])
+            if change == "swap":
+                first["cohort"], other["cohort"] = other["cohort"], first["cohort"]
+            elif change == "rename":
+                first["name"] = report["selected"][0] = "test-unrelated.js"
+            elif change == "extend":
+                report["results"].append(dict(first, cohort="extra", name="test-extra.js"))
+                report["selected"].append("test-extra.js")
+            elif change == "binary":
+                report["node_version"] = "v20.0.0"
+            elif change == "totals":
+                report["cohorts_manifest"]["total_denominator"] += 1
+            elif change == "verdict":
+                first["core"]["verdict"] = "OK"
+            with self.subTest(change=change), self.assertRaises(validate_evidence.ValidationError):
+                validate_evidence.validate_official_report(report, self.manifest)
+
     def test_cohort_denominator_drift_fails(self):
         report = self.make_report()
         report["results"][0]["cohort"] = "r82"
@@ -187,11 +227,109 @@ class TestOfficialReport(unittest.TestCase):
         report["selected"] = [r["name"] for r in rows]
         report["r82_selected"] = []
         report.pop("cohorts_manifest", None)
+        self.assertEqual(validate_evidence.validate_official_report(report, self.manifest)["sample"], 128)
+        with self.assertRaises(validate_evidence.ValidationError):
+            validate_evidence.validate_official_report(report, self.manifest, current=True)
         # Historical evidence has 128 fixed cases; omit r82 from the validator's current-manifest comparison.
         historical = copy.deepcopy(self.manifest)
         historical["cohorts"].pop("r82")
         summary = validate_evidence.validate_official_report(report, historical)
         self.assertEqual(summary["sample"], 128)
+
+
+class TestCurrentOfficialRun(unittest.TestCase):
+    """Use the archived outcomes as inputs to the comparison algorithm only."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "official.json"
+        self.runner = load_module("run_stage_a", "run-stage-a.py")
+        self.report = json.loads(validate_evidence.FLOOR.read_text(encoding="utf-8"))
+        self.report["input_sha256"] = {
+            key: hashlib.sha256((NODE_DIR / key).read_bytes()).hexdigest()
+            for key in ("official-cohorts.json", "official-common.cjs", "official-baseline.cjs")
+        }
+        self.report["input_sha256"].update({"node_async": "1" * 64, "bootstrap.js": "2" * 64})
+        self.supported = next(row for row in self.report["results"] if row["core"]["verdict"] == "PASS")
+
+    def assess(self):
+        self.path.write_text(json.dumps(self.report))
+        checks, verdict, summary = self.runner.assess_official(validate_evidence, str(self.path))
+        return {item["name"]: item["status"] for item in checks}, verdict, summary
+
+    def test_existing_gaps_are_visible_and_do_not_count_as_new_losses(self):
+        checks, verdict, summary = self.assess()
+        self.assertEqual(verdict, "HEALTHY")
+        self.assertEqual(checks, {"official-node-reference": "PASS", "official-core-regression": "PASS",
+                                  "official-remaining": "UNVERIFIED"})
+        self.assertEqual((summary["required"], summary["confirmed"], summary["unresolved"]), (31, 31, 111))
+        self.assertEqual(summary["report_sha256"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+
+    def test_new_success_cannot_hide_a_regression_with_the_same_total(self):
+        was_missing = next(row for row in self.report["results"] if row["core"]["verdict"] == "FAIL")
+        was_missing["core"] = self.supported["core"]
+        self.supported["core"] = {"verdict": "TIMEOUT"}
+        checks, verdict, summary = self.assess()
+        self.assertEqual(verdict, "HEALTHY")
+        self.assertEqual(checks["official-core-regression"], "FAIL")
+        self.assertEqual(summary["core_counts"]["PASS"], 31)
+        self.assertEqual(summary["core_regressions"], {self.supported["name"]: "TIMEOUT"})
+        self.assertEqual(summary["new_pairs"], [was_missing["name"]])
+
+    def test_baseline_health_needs_at_least_45_of_56_even_when_all_known_pairs_pass(self):
+        gaps = [row for row in self.report["results"]
+                if row["cohort"] == "baseline" and row["core"]["verdict"] != "PASS"]
+        for row in gaps[:11]:
+            row["node"]["verdict"] = "SKIP"
+        self.assertEqual(self.assess()[1], "HEALTHY")
+        gaps[11]["node"]["verdict"] = "SKIP"
+        checks, verdict, summary = self.assess()
+        self.assertEqual(verdict, "UNHEALTHY")
+        self.assertEqual(checks["official-core-regression"], "UNVERIFIED")
+        self.assertEqual(summary["confirmed"], 31)
+
+    def test_missing_control_cannot_confirm_core_regression_or_success(self):
+        self.supported["node"]["verdict"] = "SKIP"
+        checks, verdict, summary = self.assess()
+        self.assertEqual(verdict, "UNHEALTHY")
+        self.assertEqual(checks["official-node-reference"], "FAIL")
+        self.assertEqual(checks["official-core-regression"], "UNVERIFIED")
+        self.assertEqual(summary["missing_controls"], {self.supported["name"]: "SKIP"})
+
+    def test_all_core_failures_cannot_pass_a_healthy_node_reference(self):
+        for row in self.report["results"]:
+            row["core"] = {"verdict": "FAIL"}
+        checks, verdict, summary = self.assess()
+        self.assertEqual(verdict, "HEALTHY")
+        self.assertEqual(checks["official-core-regression"], "FAIL")
+        self.assertEqual(len(summary["core_regressions"]), 31)
+
+    def test_current_gate_rejects_unverified_inputs_or_process_failure(self):
+        for missing in ("node_async", "official-baseline.cjs"):
+            digest = self.report["input_sha256"].pop(missing)
+            self.assertEqual(self.assess()[0], {"official-report": "FAIL"})
+            self.report["input_sha256"][missing] = digest
+        self.report["input_sha256"]["official-baseline.cjs"] = "0" * 64
+        self.assertEqual(self.assess()[0], {"official-report": "FAIL"})
+        self.supported["core"]["status"] = 1
+        with self.assertRaisesRegex(validate_evidence.ValidationError, "Core PASS"):
+            validate_evidence.validate_official_report(self.report, current=True)
+
+    def test_current_gate_rejects_stale_runtime_or_replaced_floor(self):
+        self.assess()
+        with self.assertRaisesRegex(validate_evidence.ValidationError, "node_async"):
+            validate_evidence.assess_current_report(self.path, runtime=self.path)
+        with patch.object(validate_evidence, "FLOOR", self.path):
+            with self.assertRaisesRegex(validate_evidence.ValidationError, "floor changed"):
+                validate_evidence.assess_current_report(self.path)
+
+    def test_publication_preserves_the_first_run(self):
+        self.runner.publish_evidence(self.path, {"original": True})
+        with self.assertRaises(FileExistsError):
+            self.runner.publish_evidence(self.path, {"original": False})
+        self.assertEqual(json.loads(self.path.read_text()), {"original": True})
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
 
 class TestStageARunner(unittest.TestCase):

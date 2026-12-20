@@ -8,10 +8,27 @@ The confirmed next-stage plan is [Linux-first Node.js API compatibility / six-ta
 
 ## Stage A acceptance (A03/A06/A08)
 
-- `official-cohorts.json` is the single predeclared source of official Node sample cohorts: baseline 56, extended 16, R5 8, R6 22, R7 14, R8.1 12 (128 frozen historical cases) plus predeclared R8.2 14 cases (total 142). `official-baseline.cjs` refuses to run if a selected file is missing from the pinned Node source commit, if a denominator drifts, or if a case is reused across cohorts. Per-case Node reference verdicts and Cavetto Core verdicts remain separate fields (`node.verdict` / `core.verdict`); SKIP/UNSUPPORTED/TIMEOUT are never counted as PASS.
-- `run-stage-a.py` is the Linux-first Stage A entry: `--level module` (cohort manifest, docs catalog, API ledger static check), `--level regression` (adds Python node-compat unit tests and JS syntax checks), `--level acceptance` (adds Cavetto Core node-compat cargo tests and `run-linux-ci.sh` when docker is available). Missing prerequisites are recorded as `UNVERIFIED` with a reason instead of passing.
-- `evidence-schema.json` + `validate-evidence.py` define/validate the unified evidence envelope (version/commit, environment, parameters, actual pass/fail/skip/unverified, independent Node reference, performance, peak resources, copy accounting, authorization/revocation, GC/after-close, CI links) and validate `official-baseline.cjs` reports. Example: `python3 tools/node-compat/run-stage-a.py --level regression`; evidence is written to `docs/evidence/node-stage-a-local.json`.
-- Node v24.24.0 is required for `generate-api-ledger.cjs --check` (the `--check` regenerates the reference inventory from the running Node); with another local Node version the runner records `api-ledger-static` as `UNVERIFIED` rather than a false pass or false failure.
+Use Node.js v24.24.0 for the reference inventory and official comparison. Run the checks from the repository root.
+
+```sh
+python3 tools/node-compat/run-stage-a.py --level regression
+```
+
+The runner creates a new `results/node-compat/stage-a-<timestamp>.json`. Use `--output` with a new file to choose the location. Existing evidence is preserved, including [the historical Stage A run](../../docs/evidence/node-stage-a-local.json). Each level includes the checks above it.
+
+| Level | Additional checks |
+| --- | --- |
+| `module` | Validate the case list, documentation catalog and API ledger. The ledger requires the pinned Node version. |
+| `regression` | Run the Node compatibility Python tests and JavaScript syntax checks. |
+| `acceptance` | Run Cargo tests with the optional Node compatibility feature and the Linux workloads when Docker is available. |
+
+Attach a fresh report from [the official comparison](#p0-tests) with `--official-report` at any level. Otherwise this comparison is marked `SKIP`. Missing prerequisites and unresolved coverage remain explicit. A zero exit code means that the checks run without failures. Inspect the skipped and unverified counts before using the result for acceptance.
+
+- [The declared cases](official-cohorts.json) freeze 56 baseline, 16 extended, 8 R5, 22 R6, 14 R7, 12 R8.1 and 14 R8.2 tests. Validation checks every filename against its cohort, the Node commit and the binary version. Historical 128-case artifacts remain readable. Current comparisons require all 142 cases and hashes of the runtime, bootstrap and comparison tools.
+- `official-node-reference` requires at least 80% of the original 56 reference cases to pass and a working Node control for each previously successful pair. `official-core-regression` checks the 31 paired passes in [the frozen run](../../docs/evidence/node-official-baseline-v24.24.0.json) by name. New successes and lost cases are listed independently. A missing control prevents confirming the pair.
+- `official-remaining` is `UNVERIFIED` whenever any test lacks a paired pass. The report preserves each failure, unsupported harness operation, skip and timeout alongside the separate Node and Core verdicts. Sample results describe these cases only.
+- [Evidence schema v2](evidence-schema.json) records `measured: false` and null copy counters when no metrics are imported. The validator can still read v1 reports. Their integer fields alone cannot establish a zero-copy path.
+
 
 ## Architecture
 
@@ -53,11 +70,18 @@ node tools/node-compat/build.cjs
 cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_p0 --test node_async --test runtime
 cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async
 bash tools/node-compat/run-p0-ci.sh
-# Official source checkout must match the pinned commit documented by official-baseline.cjs.
-node tools/node-compat/official-baseline.cjs /path/to/node-source crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official
+# Set NODE_SOURCE to a clean Node.js checkout at 5ce7963b998f5e944b6f18def1dbe23e7e2e164d including test/.
+mkdir -p results/node-compat
+out=$(mktemp -d results/node-compat/official-XXXXXXXX)
+runtime=crates/cavetto-spidermonkey/target/release/examples/node_async
+node tools/node-compat/official-baseline.cjs "$NODE_SOURCE" "$runtime" "$out"
+python3 tools/node-compat/validate-evidence.py --check-current --runtime "$runtime" --official-report "$out/report.json"
+python3 tools/node-compat/run-stage-a.py --level regression --official-report "$out/report.json"
 ```
 
-Official baseline uses unchanged official test bodies with a narrow explicitly limited harness, and independently executes each case under actual Node. It is a reproducible stratified subset, not a full official-suite pass rate. Missing internals, skipped cases, timeouts and unsupported harness helpers remain visible. Web tests portable stream/compression only; raw TCP/TLS, DNS and app-directory provider are not exposed to the WASI browser module. Native mobile simulator runs use the same real node-fetch/jsonfile workload.
+Node runs the official test bodies with its own common harness in an isolated copy. Core runs the same bodies with a limited adapter. The runner records a partial report under a unique staging directory until all cases have run and the input hashes match. Publication refuses an existing `report.json`. Use a new directory after a failed run.
+
+Web tests cover portable stream and compression behavior. The WASI browser module does not expose raw TCP/TLS, DNS or the app-directory provider. Native mobile simulators run the node-fetch and jsonfile workloads separately.
 
 
 ## R4 descriptor and codec robustness
