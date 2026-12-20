@@ -259,6 +259,7 @@ impl NodeServer {
         self.requests.insert(
             rid,
             RequestSlot {
+                raw_trailers: None,
                 h2: None,
                 close_on_abort: None,
                 interim: None,

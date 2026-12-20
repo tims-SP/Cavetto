@@ -76,6 +76,7 @@ impl NodeServer {
         acceptor: Option<Acceptor>,
         encrypted: bool,
         deadline: u64,
+        validation: u64,
     ) -> Result<Value, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("EIO: event queue failed".into());
@@ -110,6 +111,7 @@ impl NodeServer {
             )
             .map_err(|_| "EACCES: Unix listener denied")?;
         let grant = Arc::new(ListenerGrant {
+            validation,
             stop_accepting: watch::channel(false).0,
             permissions: self.permissions.clone(),
             handle,

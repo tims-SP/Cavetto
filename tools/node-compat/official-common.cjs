@@ -115,7 +115,7 @@ function init(fixtures,sourceName,sourceBytes){
  process.once=(name,fn)=>name==='exit'?process.on(name,fn):once(name,fn);
 }
 function finish(code=0,worker=false){
- for(const c of counters) if(c.atLeast?c.actual<c.expected:c.actual!==c.expected)throw Error('mustCall expected '+c.expected+' actual '+c.actual);
+ for(const c of counters) if(c.atLeast?c.actual<c.expected:c.actual!==c.expected)throw Error('mustCall expected '+c.expected+' actual '+c.actual+' (registration '+(counters.indexOf(c)+1)+' of '+counters.length+')');
  for(const fn of exits)fn(code);
  if(expectedWarnings.length||observedWarnings.length){
   for(const {name,message,code} of expectedWarnings){

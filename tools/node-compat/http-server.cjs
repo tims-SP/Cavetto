@@ -2,6 +2,7 @@
 // HTTP framing, connection lifecycle, quotas, and revocation.
 const {EventEmitter}=require('events'),{Buffer}=require('buffer'),b=require('./bridge.cjs');
 const fail=(code,message)=>Object.assign(Error(message),{code});
+const {validationFlags}=require('./http-validation.ts');
 const checkingInterval=Symbol.for('cavetto.http.connectionsCheckingInterval');
 module.exports=function install(http){
  const {IncomingMessage,OutgoingMessage,STATUS_CODES}=http;
@@ -65,6 +66,15 @@ module.exports=function install(http){
    return true;
   }
   resume(){return this}
+  end(data,encoding,callback){
+   if(typeof data==='function'){callback=data;data=undefined}
+   if(typeof encoding==='function'){callback=encoding;encoding=undefined}
+   if(data!=null)this.write(data,encoding);
+   if(this._connection!==undefined)b.rpc('http_end_connection',this._connection);
+   if(!this._httpMessage||this._httpMessage.finished)this.writable=false;
+   if(callback)process.nextTick(callback);
+   return this;
+  }
   destroy(e){if(!this.destroyed){this.destroyed=true;this.writable=this.readable=false;if(this.id!==null)b.rpc('http_abort',this.id);if(e&&this.listenerCount('error'))this.emit('error',e);this.emit('close',!!e)}return this}
   setTimeout(ms,callback){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid socket timeout');
@@ -159,9 +169,6 @@ module.exports=function install(http){
       (this.hasHeader('transfer-encoding')&&!/\bchunked\b/i.test(this.getHeader('transfer-encoding'))))){
      throw fail('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
    }
-   if(this._trailers.length&&!this.hasHeader('trailer')&&this.req.httpVersion==='1.1'&&!this.hasHeader('content-length')){
-     this.setHeader('Trailer',[...new Set(this._trailers.map(pair=>pair[0]))].join(', '));
-   }
    const pairs=[];for(const {name,value}of this.headers.values())for(const v of [].concat(value))pairs.push([name,String(v)]);
    if(this._id===undefined){
     this._head='HTTP/1.1 '+status+' '+(this.statusMessage||STATUS_CODES[status]||'unknown')+'\r\n';
@@ -174,8 +181,12 @@ module.exports=function install(http){
      if(/[\r\n]/.test(this.statusMessage||''))throw fail('ERR_INVALID_CHAR','Invalid status message');
      this._chunked=true;
      this.socket._httpMessage=this;
-     if(!this.hasHeader('transfer-encoding'))pairs.push(['Transfer-Encoding','chunked']);
      if(this.sendDate&&!this.hasHeader('date'))pairs.push(['Date',new Date().toUTCString()]);
+     if(!this.hasHeader('connection')){
+      const close=/(?:^|,)\s*close\s*(?:,|$)/i.test(this.req.headers?.connection||'');
+      pairs.push(['Connection',close?'close':'keep-alive']);
+     }
+     if(!this.hasHeader('transfer-encoding'))pairs.push(['Transfer-Encoding','chunked']);
      this._wireHead='HTTP/1.1 '+status+' '+(this.statusMessage||STATUS_CODES[status]||'unknown')+'\r\n'
        +pairs.map(([k,v])=>k+': '+v+'\r\n').join('')+'\r\n';
     }
@@ -263,7 +274,7 @@ module.exports=function install(http){
  }
  Object.assign(ServerResponse.prototype,{statusCode:200,statusMessage:undefined});
  class Server extends EventEmitter{
-  constructor(options,listener){super();if(typeof options==='function'){listener=options;options={}}this.options=options||{};
+  constructor(options,listener){super();if(typeof options==='function'){listener=options;options={}}this.options=options||{};this._validation=validationFlags(this.options);
    Object.assign(this,require('./http-options.ts').serverTimeouts(this.options));
    this.timeout=0;this._connections=new Set();this._incoming=new Map();
    this.on('connection',socket=>{
@@ -280,7 +291,7 @@ module.exports=function install(http){
    if(path===undefined&&(!Number.isInteger(port)||port<0||port>65535))throw fail('ERR_SOCKET_BAD_PORT','invalid or unsupported listener port');
    let a;
    if(path!==undefined&&this._http2)throw fail('ENOTSUP','Unix HTTP/2 unavailable');
-   try { a=path!==undefined?b.rpc('unix_listen',path,false,!!this._tls,this.headersTimeout):b.rpc('server_listen',host||'127.0.0.1',port,!!this._tls,false,!!this._http2,this.headersTimeout,this.requestTimeout); }
+   try { a=path!==undefined?b.rpc('unix_listen',path,false,!!this._tls,this.headersTimeout,this._validation):b.rpc('server_listen',host||'127.0.0.1',port,!!this._tls,false,!!this._http2,this.headersTimeout,this.requestTimeout,this._validation); }
    catch(e){
     if(e.code!=='EADDRINUSE')throw e;
     queueMicrotask(()=>this.emit('error',e));return this;
@@ -341,7 +352,7 @@ module.exports=function install(http){
     req.httpVersion=info.versionMajor+'.'+info.versionMinor;
     req.rawHeaders=info.headers.slice();
     req.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;
-    res=new (this.options.ServerResponse||ServerResponse)(req);
+    res=new (this.options.ServerResponse||ServerResponse)(req);res._validation=this._validation;
     if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
      res.writeHead(400,{Connection:'close'});res.end();return;
     }
@@ -394,11 +405,13 @@ module.exports=function install(http){
    this._incoming.delete(m.connection);
    if(incoming?.destroyed){b.rpc('http_abort',id);return}
    req.socket=m.upgrade?new UpgradeSocket(id,m):incoming||new RequestSocket(id,m);
-   req.socket.id=id;req.method=m.method;req.url=m.url;req.httpVersion=m.version;[req.httpVersionMajor,req.httpVersionMinor]=m.version.split('.').map(Number);
+   req.socket.id=id;
+   if(!this._http2)req.socket._connection=m.connection;
+   req.method=m.method;req.url=m.url;req.httpVersion=m.version;[req.httpVersionMajor,req.httpVersionMinor]=m.version.split('.').map(Number);
    req.rawHeaders=m.rawHeaders;
    req.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;
    if(m.upgrade){req.complete=true;req.push(null);b.sockets.set(id,req.socket);if(!this.emit('upgrade',req,req.socket,Buffer.alloc(0))){b.sockets.delete(id);req.socket.destroy()}return}
-   const res=new (this.options.ServerResponse||ServerResponse)(req);b.responses.set(id,res);
+   const res=new (this.options.ServerResponse||ServerResponse)(req);res._validation=this._validation;b.responses.set(id,res);
    const data=m.body?b.read(id,m.body):null;if(m.body&&!data){b.rpc('http_abort',id);b.responses.delete(id);return}
    req.socket.setTimeout(this.timeout);
    this._connections.add(req.socket);
@@ -407,7 +420,7 @@ module.exports=function install(http){
     req._read=()=>{if(!req.complete&&!b.rpc('http_read',id))req.destroy()};
     req.once('close',()=>{if(!req.complete)b.rpc('http_abort',id)});
    }else{
-    req.complete=true;if(data)req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));req.push(null);
+    req.complete=true;if(m.rawTrailers?.length)req._receiveTrailers(m.rawTrailers);if(data)req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));req.push(null);
    }
    if(this._http2)return this.dispatch(req,res,m);
    if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){

@@ -1,4 +1,5 @@
 const {Duplex}=require('stream');
+const {idle}=require('./http-symbols.ts');
 const {EventEmitter}=require('events');
 const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
@@ -26,12 +27,25 @@ function portNumber(port){
     !Number.isInteger(+port) || +port<0 || +port>65535) throw error('invalid port','ERR_SOCKET_BAD_PORT');
  return Number(port);
 }
+function writeAfterFIN(data,encoding,callback){
+ if(!this.writableEnded)return Duplex.prototype.write.call(this,data,encoding,callback);
+ const err=error('This socket has been ended by the other party','EPIPE');
+ const done=typeof encoding==='function'?encoding:callback;
+ if(typeof done==='function')process.nextTick(done,err);
+ this.destroy(err);
+ return false;
+}
+function onReadableStreamEnd(){
+ if(!this.allowHalfOpen)this.write=writeAfterFIN;
+ if(this[idle])this.destroy();
+}
 class Socket extends Duplex{
  constructor(opts={}){
   super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
   this._scope=context.snapshot();
   this._id=null;
   this.connecting=false;
+  this.on('end',onReadableStreamEnd);
   this._local=null;
   this._peer=null;
   this._wantRead=false;
@@ -62,6 +76,7 @@ class Socket extends Duplex{
   if(this.connecting||this._id!==null)throw error('socket already connected','ERR_SOCKET_ALREADY_BOUND');
   if(this.destroyed){
    this._undestroy();
+   if(this.write===writeAfterFIN)delete this.write;
    this._hadError=false;
    this._bytesRead=this._bytesWritten=this._inFlight=0;
    this._local=this._peer=this._destination=this._resolving=null;
@@ -144,7 +159,7 @@ class Socket extends Duplex{
   else this.emit('connect');
   this.emit('ready');if(this._wantRead)this._read();else if(!this.destroyed&&!this.isPaused())this.read(0);
  }
- hostData(bytes){this._bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
+ hostData(bytes){if(this[idle])return this.destroy();this._bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
  hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
  hostClosed(reason){this._id=null;this.connecting=false;for(const cb of this._writes.values())cb(error(reason||'socket closed'));this._writes.clear();if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}}
  _read(){this._wantRead=true;if(this._id!==null)b.rpc('command',this._id,'resume')}

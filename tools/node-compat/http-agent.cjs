@@ -6,7 +6,7 @@ const {Buffer}=require('buffer');
 const {route,proxyConfig}=require('./http-proxy.ts');
 const {callable}=require('./crypto-options.ts');
 const net=require('./net.cjs');
-const idle=Symbol("idle listeners");
+const {idle}=require('./http-symbols.ts');
 const objects=new WeakMap();
 let serial=0;
 
@@ -200,9 +200,12 @@ class Agent extends EventEmitter {
        this.totalSocketCount>this.maxTotalSockets||!this.keepSocketAlive(socket))return socket.destroy();
     socket._httpMessage=null;
     const discard=()=>socket.destroy();
-    for(const event of ['data','error','timeout','end'])socket.once(event,discard);
+    // Native sockets reject unexpected idle bytes at host delivery, before
+    // any data can reach the next request. Keep guards on custom streams.
+    const guards=socket instanceof net.Socket?['error']:['data','error','timeout','end'];
+    for(const event of guards)socket.once(event,discard);
     socket[idle]=()=>{
-      for(const event of ['data','error','timeout','end'])socket.removeListener(event,discard);
+      for(const event of guards)socket.removeListener(event,discard);
       delete socket[idle];
     };
     (this.freeSockets[name]??=[]).push(socket);

@@ -16,6 +16,10 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "http-agent-keepalive", "http-agent-keepalive-delay",
+  "http-header-value-relaxed", "http-outgoing-renderHeaders",
+  "http-raw-headers", "http-set-trailers",
+  "net-socket-no-halfopen-enforcer",
   "http2-perform-server-handshake", "http2-generic-streams",
   "http2-generic-streams-sendfile", "http2-stream-backpressure-unread-peer",
   "http2-backpressure", "http2-respond-file",
@@ -191,6 +195,10 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    b.onResolve({filter:/^_http_agent$/},()=>({path:"_http_agent",namespace:"extra-agent"}));
+    b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));
+    b.onResolve({filter:/^internal\/http$/},()=>({path:join(here,"http-symbols.ts")}));
+    b.onResolve({filter:/^_http_common$/},()=>({path:join(here,"http-validation.ts")}));
     // The socket test inspects the live session timer via this internal key.
     b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));

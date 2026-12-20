@@ -405,7 +405,7 @@ impl NodeHost {
                     return Err("EACCES: Unix listener path not granted".into());
                 }
                 let raw = (a[1] == true).then(|| self.io.acceptor());
-                self.server.listen_unix(path, self.tasks.socket_parent(path)?, raw, a[2] == true, a[3].as_u64().unwrap_or(0))?
+                self.server.listen_unix(path, self.tasks.socket_parent(path)?, raw, a[2] == true, a[3].as_u64().unwrap_or(0), a[4].as_u64().unwrap_or(0))?
             }
             #[cfg(target_os = "linux")]
             "unix_connect" => {
@@ -425,6 +425,7 @@ impl NodeHost {
                 (a[3].as_bool() == Some(true)).then(|| self.io.acceptor()),
                 a[4].as_bool() == Some(true),
                 [a[5].as_u64().unwrap_or(0), a[6].as_u64().unwrap_or(0)],
+                a[7].as_u64().unwrap_or(0),
             )?,
             "server_close" => json!(self.server.close(id)),
             "http_head" => {
@@ -460,6 +461,10 @@ impl NodeHost {
             }
             "http_close_connections" => {
                 self.server.close_connections(id, a[1].as_bool().unwrap_or(false));
+                Value::Null
+            }
+            "http_end_connection" => {
+                self.server.end_connection(id);
                 Value::Null
             }
             "http_abort" => json!(self.server.abort(id, a[1].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0))),

@@ -816,7 +816,7 @@
       ],
       "restrictions": [
         "HTTP/1.1 支持进程内连接复用。应用交给 connection 的 Duplex 仅解析单个普通请求，正文上限 1 MiB。原生连接收到对端写半关闭时，最多额外等待 100 毫秒，便于已排队的响应结束。",
-        "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB。Hyper 发送尾字段要求客户端声明 TE 和响应声明 Trailer。首个请求头保留拼写和顺序。HTTP/1 响应保留应用字段名的拼写，Hyper 仍决定字段顺序。",
+        "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB。响应尾字段最多 100 个、16 KiB。HTTP/1 请求头和尾字段在采集结果与 Hyper 解析结果一致时保留原始拼写和顺序，响应字段顺序仍由 Hyper 决定。显式宽松模式只放宽普通字段值，未覆盖所有 llhttp 宽松选项。",
         "严格 CSP 下 Fastify 5.6 因 new Function 被拒绝",
         "分块上传按读取需求传递数据，可在请求结束前读取响应。Linux 可通过授权的 socketPath 通信",
         "原生 fetch 复用 node-fetch 2 和同一 HTTP 授权通道。响应体是 Node 流，未覆盖完整 WHATWG Fetch 行为。",
@@ -843,7 +843,11 @@
         "tools/node-compat/http-agent.cjs",
         "tools/node-compat/net.cjs",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/src/node_server/field_case.rs"
+        "crates/cavetto-spidermonkey/src/node_server/field_case.rs",
+        "crates/cavetto-spidermonkey/src/node_server/chunked.rs",
+        "crates/cavetto-spidermonkey/src/node_server/validation.rs",
+        "tools/node-compat/http-symbols.ts",
+        "tools/node-compat/http-validation.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -860,7 +864,8 @@
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/http-proxy-interop.mts",
         "tools/node-compat/websocket-interop.mts",
-        "tools/node-compat/http-interop.mts"
+        "tools/node-compat/http-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_server/chunked/tests.rs"
       ],
       "tested_surfaces": [
         "HTTP/1.1 客户端与服务端",
@@ -869,7 +874,7 @@
         "非法帧/Content-Length 冲突拒绝",
         "请求取消、客户端超时、请求头数组、重复绑定、状态码及服务端超时选项校验",
         "响应头随首批数据发送或显式刷新，异步关闭后释放连接检查定时器",
-        "固定长度请求在写满后即可接收响应，并发客户端的异步上下文隔离。每次请求仍使用独立连接",
+        "固定长度请求在写满后即可接收响应，并发客户端的异步上下文隔离",
         "isValidHeaderName、isValidHeaderValue 的 strict 和 relaxed 校验",
         "通过全局 fetch 读取分块 gzip 响应，验证未授权端口被拒绝",
         "MessageEvent 与 CloseEvent 的全局构造器、只读属性与初始化参数",
@@ -877,7 +882,8 @@
         "HTTP 响应解析器空闲上限及重复请求、WebSocket 全局构造器、子协议、文本、Blob、跨块二进制和双向关闭",
         "HTTP/1.1 Agent 排队、连接替换、复用时的异步上下文与调度，取消信号、重复字段、分块尾字段、临时响应与关闭空闲连接",
         "stream.finished 的关闭时序、双工流写失败回调、空闲连接关闭与保留部分请求头、管线化请求中响应字段校验",
-        "客户端上传流使用有界原生分片。响应提早结束时，仍有待写数据的连接不进入空闲池。"
+        "客户端上传流使用有界原生分片。响应提早结束时，仍有待写数据的连接不进入空闲池。",
+        "Agent 复用、监听器清理与远端 EOF、未协商和重复尾字段、原始请求头、宽松字段校验及响应头渲染"
       ],
       "note": ""
     },

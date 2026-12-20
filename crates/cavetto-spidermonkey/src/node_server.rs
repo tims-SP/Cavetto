@@ -32,6 +32,8 @@ use tokio_rustls::TlsAcceptor;
 
 #[cfg(target_os = "linux")]
 mod unix;
+mod chunked;
+mod validation;
 mod field_case;
 mod http2;
 pub const UNIX_LISTEN: &str = "network.unix.listen";
@@ -90,6 +92,7 @@ impl Events {
     }
 }
 struct ListenerGrant {
+    validation: u64,
     stop_accepting: watch::Sender<bool>,
     permissions: Arc<DynamicPermissionEngine>,
     handle: String,
@@ -254,6 +257,7 @@ struct RequestSlot {
     interim: Option<mpsc::Sender<Interim>>,
     reset: Option<Arc<AtomicU64>>,
     trailers: Trailers,
+    raw_trailers: Option<chunked::Fields>,
     grant: RequestGrant,
     head: Option<oneshot::Sender<ReplyHead>>,
     pending_head: Option<ReplyHead>,
@@ -396,6 +400,7 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
     id: u64,
     events: Events,
     output: SharedInput,
+    original: Option<chunked::Request>,
 ) -> Result<(), ()> {
     let mut received = 0usize;
     while requests.recv().await.is_some() {
@@ -408,7 +413,9 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
                 Ok(_) => {}
                 Err(frame) => {
                     if let Ok(fields) = frame.into_trailers() {
-                        events.send(Event::Trailers(id, flat_fields(&fields))).map_err(|_| ())?;
+                        let raw = original.as_ref().and_then(|capture| capture.trailers(&fields))
+                            .unwrap_or_else(|| flat_fields(&fields));
+                        events.send(Event::Trailers(id, raw)).map_err(|_| ())?;
                     }
                 }
             }
@@ -433,7 +440,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     close_on_abort: Option<watch::Sender<bool>>,
     busy: Arc<()>,
     mut writer: Option<Box<dyn AsyncWrite + Send + Unpin>>,
-    prefix: Option<Vec<u8>>,
+    mut original: Option<chunked::Request>,
     field_names: Option<field_case::PendingNames>,
     connection: u64,
     server: u64,
@@ -493,7 +500,18 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     if lengths > 1 || lengths > 0 && req.headers().contains_key(hyper::header::TRANSFER_ENCODING) {
         return reject(StatusCode::BAD_REQUEST);
     }
-    let streaming = req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
+    // A complete small chunked request can already be buffered alongside
+    // the head. Consume those frames before an immediate response can
+    // release the upload slot. Partial requests still use read credits.
+    let mut ready_trailers = Vec::new();
+    let transfers = req.headers().get_all(hyper::header::TRANSFER_ENCODING);
+    if transfers.iter().count() > 1 && !(grant.listener.as_ref()
+        .is_some_and(|g|g.validation & validation::LENIENT_TRANSFER != 0)
+        && transfers.iter().all(|value|value.as_bytes().eq_ignore_ascii_case(b"chunked"))) {
+        return reject(StatusCode::BAD_REQUEST);
+    }
+    let streaming = (req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
+        && !original.as_ref().is_some_and(chunked::Request::complete))
         || (h2_reply.is_some() && !req.body().is_end_stream());
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
@@ -506,11 +524,16 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         loop{
             let frame=std::future::poll_fn(|cx|Pin::new(&mut body).poll_frame(cx)).await;
             match frame{
-                Some(Ok(frame))=>if let Ok(data)=frame.into_data(){
+                Some(Ok(frame))=>match frame.into_data(){
+                Ok(data)=>{
                     if input.bytes.len().saturating_add(data.len())>REQUEST_LIMIT{return Err(StatusCode::PAYLOAD_TOO_LARGE)}
                     if !reserve(&metrics,data.len()){return Err(StatusCode::SERVICE_UNAVAILABLE)}
                     metrics.read.fetch_add(data.len() as u64,Ordering::Relaxed);input.bytes.extend_from_slice(&data);
                 },
+                Err(frame)=>if let Ok(fields)=frame.into_trailers(){
+                    ready_trailers=original.as_ref().and_then(|capture|capture.trailers(&fields))
+                        .unwrap_or_else(||flat_fields(&fields));
+                }},
                 Some(Err(_))=>return Err(StatusCode::BAD_REQUEST),
                 None=>return Ok(())
             }
@@ -538,10 +561,10 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let (interim_tx, mut notices) = mpsc::channel::<Interim>(16);
     let (tx, rx) = mpsc::channel(8);
     let (abort, mut aborted) = watch::channel(false);
-    let raw = prefix.and_then(|data| original_fields(&data, &parts.headers))
+    let raw = original.as_mut().and_then(|request| request.headers.take())
         .unwrap_or_else(|| flat_fields(&parts.headers));
     let stream_id = h2_reply.as_ref().map(|r| r.id);
-    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
         let output = input.clone();
@@ -554,7 +577,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
                 biased;
                 _ = cancelled(&mut cancel) => {},
                 _ = cancelled(&mut aborted) => {},
-                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, rid, events, output)) => {
+                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, rid, events, output, original)) => {
                     if !matches!(result, Ok(Ok(()))) { stop.send_replace(true); }
                 }
             }
@@ -564,7 +587,9 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         None
     };
     let trailers = Arc::new(Mutex::new(None));
+    let raw_trailers = (parts.version == hyper::Version::HTTP_11).then(chunked::Fields::default);
     let slot = RequestSlot {
+        raw_trailers: raw_trailers.clone(),
         close_on_abort,
         h2: h2_reply.clone(),
         interim: (writer.is_some() || h2_reply.is_some()).then_some(interim_tx),
@@ -637,7 +662,11 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         })
     };
     if let Some(names) = field_names {
-        names.set(head.names);
+        let mut spelling = head.names;
+        if !suppressed && head.headers.contains_key(hyper::header::TRANSFER_ENCODING) {
+            spelling.trailers = raw_trailers;
+        }
+        names.set(spelling);
     }
     *response.status_mut() = head.status;
     *response.headers_mut() = head.headers;
@@ -646,18 +675,20 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
 // Hyper owns parsing. Retain access to the transport on a header deadline
 // so the server can send a 408 after Hyper relinquishes the connection.
 // The lock is never held across await or shared between concurrent writers.
-type Prefix = Arc<Mutex<Option<Vec<u8>>>>;
+type Prefix = Arc<Mutex<chunked::Capture>>;
 struct HttpTransport<I> {
     io: Arc<Mutex<I>>,
     prefix: Prefix,
+    relaxed: bool,
     active: Weak<()>,
     eof_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     casing: Option<field_case::Writer>,
+    output: chunked::Output,
 }
 
 impl<I> HttpTransport<I> {
     fn new(io: Arc<Mutex<I>>, prefix: Prefix) -> Self {
-        Self { io, prefix, active: Weak::new(), eof_deadline: None, casing: None }
+        Self { io, prefix, relaxed: false, active: Weak::new(), eof_deadline: None, casing: None, output: chunked::Output::default() }
     }
 }
 
@@ -667,31 +698,8 @@ fn flat_fields(headers: &hyper::HeaderMap) -> Vec<String> {
     }).collect()
 }
 
-// Preserve wire spelling and order on the first HTTP/1 request. Only expose
-// metadata when every field agrees with Hyper's parsed message.
-fn original_fields(data: &[u8], headers: &hyper::HeaderMap) -> Option<Vec<String>> {
-    let mut fields = [httparse::EMPTY_HEADER; 100];
-    let mut parsed = httparse::Request::new(&mut fields);
-    if !parsed.parse(data).ok()?.is_complete() || parsed.headers.len() != headers.len() {
-        return None;
-    }
-    let mut seen = HashMap::new();
-    let mut raw = Vec::with_capacity(headers.len() * 2);
-    for field in parsed.headers.iter() {
-        let name = field.name.to_ascii_lowercase();
-        let index = seen.entry(name.clone()).or_insert(0);
-        let value = headers.get_all(&name).iter().nth(*index)?;
-        if value.as_bytes() != field.value {
-            return None;
-        }
-        *index += 1;
-        raw.push(field.name.to_owned());
-        raw.push(latin1(value.as_bytes()));
-    }
-    Some(raw)
-}
-
 struct ConnectionControl {
+    drain: watch::Sender<bool>,
     server: u64,
     active: Weak<()>,
     stop: watch::Sender<bool>,
@@ -716,12 +724,8 @@ impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
                     return Poll::Pending;
                 }
             }
-            let mut data = self.prefix.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(prefix) = data.as_mut() {
-                let bytes = &dst.filled()[before..];
-                let n = bytes.len().min(16384usize.saturating_sub(prefix.len()));
-                prefix.extend_from_slice(&bytes[..n]);
-            }
+            let mut capture=self.prefix.lock().unwrap_or_else(|e| e.into_inner());
+            capture.read(&mut dst.filled_mut()[before..],self.relaxed);
         }
         result
     }
@@ -733,17 +737,24 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
         let Some(casing) = this.casing.as_mut() else {
             return Pin::new(&mut *io).poll_write(cx, src);
         };
-        let result = Pin::new(&mut *io).poll_write(cx, casing.prepare(src));
+        let prepared = casing.prepare(src, &mut this.output);
+        let result = this.output.write(&mut *io, cx, prepared);
         if let Poll::Ready(Ok(written)) = result {
             casing.advance(written);
         }
         result
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_flush(cx)
+        let this = self.get_mut();
+        let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        Pin::new(&mut *io).poll_flush(cx)
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_shutdown(cx)
+        let this = self.get_mut();
+        let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        Pin::new(&mut *io).poll_shutdown(cx)
     }
 }
 
@@ -775,13 +786,17 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         return;
     }
     let active = Arc::new(());
-    let prefix = Arc::new(Mutex::new(Some(Vec::new())));
+    let relaxed = grant.validation & validation::RELAXED != 0;
+    let prefix = Prefix::default();
+    let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
     let (stop_socket, mut socket_cancel) = watch::channel(false);
+    let (drain, mut ending) = watch::channel(false);
     let _connection = {
         let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
             "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
         let control = ConnectionControl {
+            drain,
             server,
             active: Arc::downgrade(&active),
             stop: stop_socket.clone(),
@@ -799,7 +814,15 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 biased;
                 _ = cancelled(&mut cancel) => false,
                 _ = cancelled(&mut socket_cancel) => false,
-                _ = cancelled(&mut stop) => {
+                _ = async {
+                    tokio::select! {
+                        _ = cancelled(&mut stop) => {},
+                        _ = cancelled(&mut ending) => {},
+                    }
+                    // Node leaves the selected response headers intact when
+                    // server.close() is called from inside its handler.
+                    let _ = tokio::time::timeout(IO_TIMEOUT, in_handler.wait_for(|busy| !*busy)).await;
+                } => {
                     $conn.as_mut().graceful_shutdown();
                     tokio::select! {
                         biased;
@@ -821,12 +844,14 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let names = casing.as_ref().map(|writer| writer.names.clone());
     let svc = service_fn(move |req: Request<Incoming>| {
         let writer = if req.version() == hyper::Version::HTTP_11 {
-            let stream = HttpTransport::new(response_io.clone(), Arc::new(Mutex::new(None)));
+            let stream = HttpTransport::new(response_io.clone(), Prefix::default());
             Some(Box::new(stream) as Box<dyn AsyncWrite + Send + Unpin>)
         } else {
             None
         };
-        let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).request(req.headers(),relaxed);
+        let serving = serving.clone();
+        serving.send_replace(true);
         let field_names = names.clone();
         let close_on_abort = Some(stop_socket.clone());
         let busy = active.clone();
@@ -835,12 +860,12 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let metrics = metrics.clone();
         let lease = weak.clone();
         async move {
-            Ok::<_, Infallible>(
-                service(
-                    req, None, None, close_on_abort, busy, writer, prefix, field_names, connection, server, local, peer, encrypted, grant.into(), events, metrics, lease,
-                )
-                .await,
-            )
+            let response = service(
+                req, None, None, close_on_abort, busy, writer, prefix, field_names,
+                connection, server, local, peer, encrypted, grant.into(), events, metrics, lease,
+            ).await;
+            serving.send_replace(false);
+            Ok::<_, Infallible>(response)
         }
     });
     let mut builder = http1::Builder::new();
@@ -854,6 +879,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let timed_out = {
         let mut transport = HttpTransport::new(io.clone(), prefix);
         transport.active = activity;
+        transport.relaxed = relaxed;
         transport.casing = casing;
         let conn = builder
             .serve_connection(TokioIo::new(transport), svc)
@@ -861,7 +887,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         drive_connection!(conn)
     };
     if timed_out {
-        let mut stream = HttpTransport::new(io, Arc::new(Mutex::new(None)));
+        let mut stream = HttpTransport::new(io, Prefix::default());
         let reply = async {
             stream.write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n").await?;
             stream.shutdown().await
@@ -991,6 +1017,7 @@ impl NodeServer {
         raw: Option<Acceptor>,
         h2: bool,
         timeouts: [u64; 2],
+        validation: u64,
     ) -> Result<Value, String> {
         let header_deadline = timeouts.into_iter().filter(|v| *v != 0)
             .map(Duration::from_millis).fold(IO_TIMEOUT, Duration::min);
@@ -1056,6 +1083,7 @@ impl NodeServer {
             )
             .map_err(|error| error.to_string())?;
         let grant = Arc::new(ListenerGrant {
+            validation,
             stop_accepting: watch::channel(false).0,
             permissions: self.permissions.clone(),
             handle,
@@ -1217,13 +1245,24 @@ impl NodeServer {
             if size > 16384 {
                 return Err("EFBIG: response headers".into());
             }
-            names.push(key);
+            let spelling = key;
             let key = hyper::header::HeaderName::from_bytes(key.as_bytes())
                 .map_err(|_| "EINVAL: header name")?;
             let bytes = value
                 .chars()
                 .map(|c| u8::try_from(c as u32).map_err(|_| "EINVAL: header value"))
                 .collect::<Result<Vec<_>, _>>()?;
+            let mut bytes = bytes;
+            let original = if slot.raw_trailers.is_some() && slot.grant.listener.as_ref()
+                .is_some_and(|g|g.validation & validation::RELAXED != 0)
+                && validation::ordinary(&key) && bytes.iter().copied().any(validation::extra) {
+                let original = bytes.clone();
+                for b in &mut bytes {
+                    if validation::extra(*b) { *b=b'?'; }
+                }
+                Some(original)
+            } else { None };
+            names.push(spelling, original);
             let value = hyper::header::HeaderValue::from_bytes(&bytes)
                 .map_err(|_| "EINVAL: header value")?;
             if key == hyper::header::CONTENT_LENGTH
@@ -1395,6 +1434,11 @@ impl NodeServer {
         slot.interim.as_ref().ok_or("ENOTSUP: HTTP/1.1 required")?
             .try_send(Interim { bytes, status: status as u16, headers }).map_err(|_| "ENOBUFS: interim response queue".into())
     }
+    pub fn end_connection(&self, id: u64) {
+        if let Some(connection) = self.connections.get(&id) {
+            connection.drain.send_replace(true);
+        }
+    }
     pub fn close_connections(&self, server: u64, idle_only: bool) {
         for control in self.connections.values() {
             if control.server == server && (!idle_only || control.active.strong_count() <= 1) {
@@ -1409,6 +1453,7 @@ impl NodeServer {
                     return Err("EFBIG: trailer count".into());
                 }
                 let mut output = hyper::HeaderMap::new();
+                let mut raw = Vec::new();
                 let mut size = 0;
                 for pair in pairs {
                     let name = pair[0].as_str().ok_or("EINVAL: trailer name")?;
@@ -1423,9 +1468,26 @@ impl NodeServer {
                         .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: trailer value")?;
                     let val = hyper::header::HeaderValue::from_bytes(&bytes)
                         .map_err(|_| "EINVAL: trailer value")?;
-                    output.append(key, val);
+                    if r.raw_trailers.is_some() {
+                        // Keep the same field exclusions as Hyper's H1 encoder.
+                        use hyper::header::*;
+                        if !matches!(key, AUTHORIZATION | CACHE_CONTROL | CONTENT_ENCODING
+                            | CONTENT_LENGTH | CONTENT_RANGE | CONTENT_TYPE | HOST | MAX_FORWARDS
+                            | SET_COOKIE | TRAILER | TRANSFER_ENCODING | TE | CONNECTION | UPGRADE) {
+                            raw.extend_from_slice(name.as_bytes());
+                            raw.extend_from_slice(b": ");
+                            raw.extend_from_slice(val.as_bytes());
+                            raw.extend_from_slice(b"\r\n");
+                        }
+                    } else {
+                        output.append(key, val);
+                    }
                 }
-                *r.trailers.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+                if let Some(fields) = &r.raw_trailers {
+                    *fields.lock().unwrap_or_else(|e| e.into_inner()) = raw;
+                } else {
+                    *r.trailers.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+                }
             }
             r.output.take();
             Ok(true)

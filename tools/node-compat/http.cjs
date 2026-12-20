@@ -95,8 +95,28 @@ function parseOptions(input,options,protocol){
  if(o.protocol!==protocol)throw error('ERR_INVALID_PROTOCOL','Protocol mismatch');
  return o;
 }
+const {validationFlags,checkField}=require('./http-validation.ts');
+const {kOutHeaders}=require('./http-symbols.ts');
 class OutgoingMessage extends Writable {
- constructor(autoDestroy=false){super({autoDestroy:autoDestroy===true});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];}
+ get [kOutHeaders](){
+  return Object.assign(Object.create(null),Object.fromEntries([...this.headers].map(([key,{name,value}])=>[key,[name,value]])));
+ }
+ set [kOutHeaders](fields){
+  if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');
+  const previous=this.headers;
+  this.headers=new Map();
+  try{
+   for(const [name,value] of Object.values(fields??{}))this.setHeader(name,value);
+  }catch(err){
+   this.headers=previous;
+   throw err;
+  }
+ }
+ _renderHeaders(){
+  if(this._header||this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','Cannot render headers after they are sent to the client');
+  return Object.fromEntries([...this.headers.values()].map(({name,value})=>[name,value]));
+ }
+ constructor(autoDestroy=false){super({autoDestroy:autoDestroy===true});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];this._validation=0;}
  get socket(){return this._socket}
  set socket(value){this._socket=value}
  get connection(){return this.socket}
@@ -150,7 +170,7 @@ class OutgoingMessage extends Writable {
    if(this._implicitHeader===OutgoingMessage.prototype._implicitHeader&&!this.headersSent)this._implicitHeader();
    return super.write(chunk,enc,cb);
  }
- setHeader(k,v){if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])validateHeaderValue(k,String(x));if(v===undefined)validateHeaderValue(k,v);this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
+ setHeader(k,v){if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])checkField(this._validation,k,String(x));if(v===undefined)validateHeaderValue(k,v);this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
  getHeader(k){return this.headers.get(String(k).toLowerCase())?.value}
  getHeaders(){return Object.assign(Object.create(null),Object.fromEntries([...this.headers].map(([k,v])=>[k,v.value])))}
  getHeaderNames(){return Object.keys(Object.fromEntries(this.headers))}
@@ -173,6 +193,7 @@ class ClientRequest extends OutgoingMessage {
   super();
   if(typeof o==='string'||o instanceof URL)o=parseOptions(o,undefined,'http:');
   o??={};
+  this._validation=validationFlags(o);
   for (const key of ['hostname','host']) {
    const value=o[key];
    if(value!=null&&typeof value!=='string'){
@@ -241,6 +262,17 @@ class ClientRequest extends OutgoingMessage {
    else {this.socket=socket;this.emit('socket',socket)}
  }
  #chunked=false;
+ #ending=false;
+ #framed;
+ end(chunk,encoding,callback){
+  this.#ending=true;
+  try{return super.end(chunk,encoding,callback)}
+  finally{this.#ending=false}
+ }
+ #tail(){
+   const fields=this._trailers.map(([k,v])=>k+': '+v+'\r\n').join('');
+   return '0\r\n'+fields+'\r\n';
+ }
  #sendChunk(chunk,cb){
   const socket=this.socket;
   if(!socket||socket.destroyed)return cb(error('ECONNRESET','socket closed'));
@@ -258,6 +290,14 @@ class ClientRequest extends OutgoingMessage {
    // has no payload. With no body, GET still sends neither TE nor length.
    if(!this.hasHeader('content-length')){
      this.#chunked=true;
+     // As for a corked end(data), submit a small complete request in one
+     // write. A peer may close immediately after returning its response.
+     if(this.#ending&&!this.#dispatch&&chunk.length<=65536){
+       this.#framed=chunk;
+       this.#dispatch=this.start();
+       this.#dispatch.then(()=>cb(),cb);
+       return;
+     }
      this.#dispatch??=this.start();
      this.#dispatch.then(()=>this.#sendChunk(chunk,cb),cb);
      return;
@@ -274,8 +314,8 @@ class ClientRequest extends OutgoingMessage {
  }
  _final(cb){
   if(this.#chunked){
-    const tail=this._trailers.map(([k,v])=>k+': '+v+'\r\n').join('');
-    this.#dispatch.then(()=>this.socket.write('0\r\n'+tail+'\r\n','latin1',cb),cb);return
+    if(this.#framed){this.#framed=undefined;cb();return}
+    this.#dispatch.then(()=>this.socket.write(this.#tail(),'latin1',cb),cb);return
   }
   (this.#dispatch??=this.start()).then(()=>cb(),e=>{this.destroy(e);cb()})}
  abort(){if(this.aborted)return;this.aborted=true;this.emit('abort');this.destroy()}
@@ -305,10 +345,17 @@ class ClientRequest extends OutgoingMessage {
      rejectUnauthorized:this.options.rejectUnauthorized??this.agent?.options?.rejectUnauthorized
    });
    const pooled=!proxy&&!this.options.createConnection&&this.agent?.addRequest;
+   const earlyError=e=>this.destroy(e);
    let socket;
    if(pooled){
      socket=await new Promise((resolve,reject)=>{
-       this.#assigned=(socket,err)=>err?reject(err):resolve(socket);
+       this.#assigned=(socket,err)=>{
+         if(err)return reject(err);
+         // A failed native connect can report its error in the same turn,
+         // before the promise continuation attaches the request parser.
+         socket.once('error',earlyError);
+         resolve(socket);
+       };
        this.agent.addRequest(this,{...target,host:this.host,_resolvedHost:target.host,socketPath:this.options.socketPath});
      });
    }else if(!proxy&&this.options.createConnection){
@@ -326,10 +373,10 @@ class ClientRequest extends OutgoingMessage {
    const timeout=this.timeoutCb=()=>this.emit('timeout');
    socket.on('timeout',timeout);
    if(this.timeoutMs)socket.setTimeout(this.timeoutMs);
-   const earlyError=e=>this.destroy(e);
    const earlyClose=()=>this.destroy(error('ECONNRESET','socket hang up'));
-   socket.once('error',earlyError);
+   if(!pooled)socket.once('error',earlyError);
    socket.once('close',earlyClose);
+   socket.once('end',earlyClose);
    if(!pooled)await Promise.resolve();
    this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose};
    if(!this.destroyed)this.emit('socket',socket);
@@ -342,6 +389,7 @@ class ClientRequest extends OutgoingMessage {
    const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose}=state;
    socket.removeListener('error',earlyError);
    socket.removeListener('close',earlyClose);
+   socket.removeListener('end',earlyClose);
    if(!this.hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
      this.setHeader('Host',this.host+':'+this.port);
    }
@@ -374,14 +422,14 @@ class ClientRequest extends OutgoingMessage {
         return true;
       }
       if(res)throw error('HPE_INVALID_CONSTANT','duplicate response');
-      res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       const lengths=[],transfers=[];
-      for(let i=0;i<info.headers.length;i+=2){const k=info.headers[i].toLowerCase(),v=info.headers[i+1];validateHeaderName(k);validateHeaderValue(k,v);
+      for(let i=0;i<info.headers.length;i+=2){const k=info.headers[i].toLowerCase(),v=info.headers[i+1];validateHeaderName(k);checkField(this._validation,k,v);
         if(k==='content-length')lengths.push(v);if(k==='transfer-encoding')transfers.push(v);
       }
       if(lengths.length>1||transfers.length>1||(lengths.length&&transfers.length)||lengths.some(v=>!/^\d+$/.test(v)))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous HTTP framing');
       if(transfers.length&&transfers[0].toLowerCase()!=='chunked')throw error('HPE_INVALID_TRANSFER_ENCODING','unsupported response framing');
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
+      res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       res.once('close',()=>{if(!res.complete)socket.destroy()});
       res.once('end',()=>{
         if(!done||!parser)return;
@@ -418,10 +466,18 @@ class ClientRequest extends OutgoingMessage {
    };
    const onEnd=()=>{
      if(!parser)return;
+     if(!res&&!done){
+       // The request still owns the socket during its premature EOF error.
+       // The subsequent close removes the socket from the agent.
+       done=true;
+       try{this.emit('error',error('ECONNRESET','socket hang up'))}
+       finally{socket.destroy()}
+       return;
+     }
      try{
        const r=parser.finish();
        if(r instanceof Error)fail(r);
-       if(!done)fail(error('ECONNRESET','incomplete response'));
+       if(!done)fail(error('ECONNRESET',res?'incomplete response':'socket hang up'));
      }catch(e){fail(e)}
    };
    const cleanup=()=>{
@@ -454,7 +510,14 @@ class ClientRequest extends OutgoingMessage {
     socket.once('error',failed);socket.once('close',closed);
     const send=()=>{
      socket.removeListener('error',failed);socket.removeListener('close',closed);
-     this.headersSent=true;socket.write(Buffer.from(raw,'latin1'));
+     this.headersSent=true;
+     if(this.#framed){
+       const head=Buffer.from(raw+this.#framed.length.toString(16)+'\r\n','latin1');
+       const tail=Buffer.from('\r\n'+this.#tail(),'latin1');
+       socket.write(Buffer.concat([head,this.#framed,tail]),err=>err?reject(err):resolve());
+       return;
+     }
+     socket.write(Buffer.from(raw,'latin1'));
      for(const chunk of this.chunks)socket.write(chunk);
      this.chunks=[];resolve();
     };
