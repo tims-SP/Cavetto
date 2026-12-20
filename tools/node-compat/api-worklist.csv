@@ -33,9 +33,9 @@ P2,module,顶层,stripTypeScriptTypes,加载器,尚缺名称,对照类型擦除�
 P2,module,顶层,enableCompileCache,宿主与引擎边界,尚缺名称,核对首次、重复、禁用及目录不可写时的状态和目录，不要求 V8 格式
 P2,module,顶层,flushCompileCache,宿主与引擎边界,尚缺名称,核对未启用与重复刷盘，重启后在真实 SpiderMonkey 缓存中验证命中
 P2,module,顶层,getCompileCacheDir,宿主与引擎边界,尚缺名称,核对未启用时的返回值及启用后与缓存目录的一致性
-P3,worker_threads,原型,Worker.stdin,流与生命周期,尚缺名称,核对 stdin 选项、写入背压、结束和 Worker 退出后的流状态
-P3,worker_threads,原型,Worker.stdout,流与生命周期,尚缺名称,核对默认转发、独立捕获、跨块 UTF-8、背压和退出前排空
-P3,worker_threads,原型,Worker.stderr,流与生命周期,尚缺名称,核对诊断输出与 stdout 分离、默认转发、重定向及结束顺序
+P3,worker_threads,原型,Worker.stdin,流与生命周期,已补齐名称,核对 stdin 选项、写入背压、结束和 Worker 退出后的流状态
+P3,worker_threads,原型,Worker.stdout,流与生命周期,已补齐名称,核对默认转发、独立捕获、跨块 UTF-8、背压和退出前排空
+P3,worker_threads,原型,Worker.stderr,流与生命周期,已补齐名称,核对诊断输出与 stdout 分离、默认转发、重定向及结束顺序
 P3,worker_threads,原型,Worker.cpuUsage,宿主统计,尚缺名称,对照线程独立 CPU 用量、前次读数差值和退出后的错误
 P3,worker_threads,原型,Worker.resourceLimits,宿主统计,尚缺名称,核对可执行的资源限制、无效输入及退出后的属性值，排除 V8 实现细节
 P3,worker_threads,顶层,moveMessagePortToContext,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
@@ -46,7 +46,7 @@ P3,worker_threads,原型,Worker.startHeapProfile,引擎专有，排除,按范围
 P3,cluster,顶层,fork,宿主进程,尚缺名称,在隔离进程核对环境覆盖、IPC、worker 注册、断连和退出事件
 P3,process,顶层,abort,宿主进程,尚缺名称,仅在隔离子进程验证终止状态、信号以及退出事件差异
 P3,process,顶层,execve,宿主进程,尚缺名称,隔离进程核对参数校验、环境传递、入口替换与目标不存在错误
-P3,process,顶层,kill,宿主进程,尚缺名称,仅使用自建子进程核对默认 SIGTERM、信号 0、无效信号与不存在的 PID
+P3,process,顶层,kill,宿主进程,已补齐名称,仅使用自建子进程核对默认 SIGTERM、信号 0、无效信号与不存在的 PID
 P3,process,顶层,reallyExit,宿主进程,尚缺名称,隔离进程核对退出码、退出事件及与 exit 的区别
 P3,process,顶层,initgroups,宿主身份,尚缺名称,隔离进程核对用户名与数字标识、附加组变化及权限错误
 P3,process,顶层,setegid,宿主身份,尚缺名称,隔离进程核对有效组变更、真实组保持、非法组与权限错误
@@ -60,7 +60,7 @@ P3,process,顶层,dlopen,原生扩展边界,尚缺名称,核对 Node-API 示例�
 P4,tls,原型,Server.addContext,证书与上下文,尚缺名称,以两个证书核对 SNI 精确名称、通配符、默认回退和无效上下文
 P4,tls,原型,Server.setSecureContext,证书与上下文,尚缺名称,替换服务端上下文，核对既有连接和新握手使用的证书
 P4,tls,原型,TLSSocket.setKeyCert,证书与上下文,尚缺名称,核对握手前选择证书、无效参数和握手完成后的行为
-P4,tls,原型,TLSSocket.setServername,证书与上下文,尚缺名称,核对客户端握手前的服务器名称、服务端误用及实际 SNI
+P4,tls,原型,TLSSocket.setServername,证书与上下文,已补齐名称,核对客户端握手前的服务器名称、服务端误用及实际 SNI
 P4,tls,原型,Server.getTicketKeys,会话与票据,尚缺名称,核对票据密钥长度、返回副本与上下文隔离，不记录密钥
 P4,tls,原型,Server.setTicketKeys,会话与票据,尚缺名称,核对票据密钥长度校验、轮换和多实例实际复用
 P4,tls,原型,TLSSocket.getSession,会话与票据,尚缺名称,分别核对 TLS 1.2 与 1.3 在握手前、建立后和关闭后的会话值
@@ -70,8 +70,8 @@ P4,tls,原型,TLSSocket.exportKeyingMaterial,握手信息,尚缺名称,核对导
 P4,tls,原型,TLSSocket.getFinished,握手信息,尚缺名称,对照本端握手完成数据与另一端的对端数据，覆盖连接关闭
 P4,tls,原型,TLSSocket.getPeerFinished,握手信息,尚缺名称,对照对端握手完成数据与另一端的本端数据，覆盖握手前状态
 P4,tls,原型,TLSSocket.getSharedSigalgs,握手信息,尚缺名称,核对本地与对端支持交集、顺序、连接阶段和协议版本
-P4,tls,原型,TLSSocket.disableRenegotiation,协议控制,尚缺名称,核对重复禁用、后续协商错误及既有连接状态
-P4,tls,原型,TLSSocket.renegotiate,协议控制,尚缺名称,按 TLS 版本核对协商结果、回调、错误及禁用后的行为
+P4,tls,原型,TLSSocket.disableRenegotiation,协议控制,已补齐名称,核对重复禁用、后续协商错误及既有连接状态
+P4,tls,原型,TLSSocket.renegotiate,协议控制,已补齐名称,按 TLS 版本核对协商结果、回调、错误及禁用后的行为
 P4,tls,原型,TLSSocket.enableTrace,协议控制,尚缺名称,核对调用时机、重复调用和跟踪输出的作用范围，避免记录秘密
 P4,tls,原型,TLSSocket.setMaxSendFragment,协议控制,尚缺名称,核对合法边界、越界值、返回值及真实 TLS 记录分片
 P5,async_hooks,顶层,asyncWrapProviders,诊断枚举,已补齐名称,对照 Node 24 枚举及属性描述符，区分实际事件来源
