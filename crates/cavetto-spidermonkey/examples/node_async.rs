@@ -163,8 +163,11 @@ fn main() -> Result<(), String> {
         };
         let exit_code = core.node_exit_code(target)?;
         if exit_code.is_some() && observer.aborted() {
+            #[cfg(target_os = "linux")]
             if child {
-                std::process::abort();
+                // mozalloc redirects abort() to SIGSEGV; only the isolated entry child may signal itself.
+                rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::ABORT)
+                    .map_err(|e| e.to_string())?;
             }
             return Err("application aborted with signal SIGABRT".into());
         }
