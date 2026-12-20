@@ -67,10 +67,7 @@ pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDial
                             if let Some(bus) = &connection {
                                 match portal(bus, dir.as_deref(), labels).await {
                                     Err(ashpd::Error::PortalNotFound(_)) => {}
-                                    Err(ashpd::Error::Response(ResponseError::Cancelled)) => {
-                                        return Ok(FileDialogResult::Cancelled);
-                                    }
-                                    Err(_) => return Err("file portal request failed".into()),
+                                    Err(error) => return portal_failure(&error, dir.is_some()),
                                     Ok(result) => return result,
                                 }
                             }
@@ -98,6 +95,31 @@ pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDial
         cancel: Some(cancel),
         worker: Some(worker),
     })
+}
+
+fn portal_failure(error: &ashpd::Error, opening_folder: bool) -> Result<FileDialogResult, String> {
+    use ashpd::{Error, PortalError};
+    // GTK returns response 1 for its Cancel button, but response 2 for
+    // Escape and window close. Response 2 can also mean an actual failure.
+    // Only an explicit cancellation is silent. Never retry a refused
+    // request through a second chooser or expose the provider's message.
+    match error {
+        Error::Response(ResponseError::Cancelled) | Error::Portal(PortalError::Cancelled(_)) => {
+            Ok(FileDialogResult::Cancelled)
+        }
+        Error::Response(ResponseError::Other) | Error::Portal(PortalError::WindowDestroyed(_)) => {
+            Err(if opening_folder {
+                "Folder not opened. The request ended before it could finish."
+            } else {
+                "No file selected. The dialog closed or the request could not finish."
+            }
+            .into())
+        }
+        Error::Portal(PortalError::NotAllowed(_)) => {
+            Err("File access denied. Check your desktop permissions.".into())
+        }
+        _ => Err("File request failed. Check the desktop portal and try again.".into()),
+    }
 }
 
 // Walk from the filesystem root through descriptors. A path with a link
@@ -301,6 +323,36 @@ async fn fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguish_gtk_cancel_from_unfinished_or_denied_requests() {
+        use ashpd::{Error, PortalError};
+        let private = "private provider details";
+        for error in [
+            Error::Response(ResponseError::Cancelled),
+            Error::Portal(PortalError::Cancelled(private.into())),
+        ] {
+            assert!(matches!(
+                portal_failure(&error, false),
+                Ok(FileDialogResult::Cancelled)
+            ));
+        }
+        for error in [
+            Error::Response(ResponseError::Other),
+            Error::Portal(PortalError::WindowDestroyed(private.into())),
+        ] {
+            for (folder, expected) in [(false, "No file selected"), (true, "Folder not opened")] {
+                let message = portal_failure(&error, folder).unwrap_err();
+                assert!(message.starts_with(expected) && !message.contains(private));
+            }
+        }
+        let denied = Error::Portal(PortalError::NotAllowed(private.into()));
+        let message = portal_failure(&denied, false).unwrap_err();
+        assert!(message.contains("denied") && !message.contains(private));
+        assert!(portal_failure(&Error::NoResponse, false)
+            .unwrap_err()
+            .contains("failed"));
+    }
 
     #[test]
     fn selected_files_exclude_intermediate_links_devices_pipes_and_aliases() {
