@@ -487,6 +487,8 @@ impl NodeHost {
                     &self.server
                 )?)
             }
+            "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),
+            "h2_control" => json!(self.io.duplex_control(id, a[1].as_str().unwrap_or(""))),
             "h2_push" => self.server.push(id, &a[1])?,
             "h2_request" => {
                 self.io.h2_request(id, &a[1])?;

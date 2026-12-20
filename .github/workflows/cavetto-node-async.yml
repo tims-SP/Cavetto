@@ -157,6 +157,7 @@ jobs:
           node tools/node-compat/socket-interop.mts "$exe" > results/node-compat/socket-interop.json
           node tools/node-compat/module-interop.mts "$exe" > results/node-compat/module-interop.json
           node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
+          node tools/node-compat/http2-interop.mts "$exe" > results/node-compat/http2-interop.json
           node tools/node-compat/report-interop.mts "$exe" > results/node-compat/report-interop.json
           node tools/node-compat/fork-entry.mts "$exe" > results/node-compat/fork-entry.json
           node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json

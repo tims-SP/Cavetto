@@ -138,7 +138,7 @@ type SharedInput = Arc<Mutex<Option<BodyInput>>>;
 struct RequestGuard {
     _busy: Arc<()>,
     id: u64,
-    metrics: Arc<Metrics>,
+    referenced: Option<Arc<Metrics>>,
     events: Events,
     finished: bool,
     input: SharedInput,
@@ -146,9 +146,9 @@ struct RequestGuard {
 impl Drop for RequestGuard {
     fn drop(&mut self) {
         self.input.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.metrics
-            .active_http_requests
-            .fetch_sub(1, Ordering::AcqRel);
+        if let Some(metrics) = &self.referenced {
+            metrics.active_http_requests.fetch_sub(1, Ordering::AcqRel);
+        }
         let _ = self.events.send(Event::Done(self.id, self.finished));
     }
 }
@@ -170,7 +170,20 @@ impl BodyInput {
         v
     }
 }
+// With an application Duplex, accepting a DATA frame into h2 is not a
+// completed JS write. Wait until h2 has released the last Bytes slice and
+// the underlying Duplex has acknowledged the flush.
+#[derive(Clone, Default)]
+pub(super) struct FlushQueue(Arc<Mutex<Vec<(Events, u64, u64)>>>);
+impl FlushQueue {
+    pub(super) fn complete(&self) {
+        for (events, id, cb) in self.0.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            let _ = events.send(Event::Write(id, cb));
+        }
+    }
+}
 struct Chunk {
+    flush: Option<(FlushQueue, Events, u64)>,
     bytes: Vec<u8>,
     metrics: Arc<Metrics>,
     cb: u64,
@@ -182,6 +195,9 @@ impl AsRef<[u8]> for Chunk {
 }
 impl Drop for Chunk {
     fn drop(&mut self) {
+        if let Some((queue, events, id)) = self.flush.take() {
+            queue.0.lock().unwrap_or_else(|e| e.into_inner()).push((events, id, self.cb));
+        }
         self.metrics
             .queued
             .fetch_sub(self.bytes.len(), Ordering::AcqRel);
@@ -199,6 +215,38 @@ struct Interim {
     headers: hyper::HeaderMap,
 }
 type Trailers = Arc<Mutex<Option<hyper::HeaderMap>>>;
+// A supplied Duplex has no listener, network grant or upgrade lease.
+// All network requests keep the original grant and revalidate it on delivery.
+#[derive(Clone)]
+struct RequestGrant {
+    flush: Option<FlushQueue>,
+    listener: Option<Arc<ListenerGrant>>,
+    cancel: watch::Sender<bool>,
+    stop_accepting: watch::Sender<bool>,
+}
+impl From<Arc<ListenerGrant>> for RequestGrant {
+    fn from(listener: Arc<ListenerGrant>) -> Self {
+        Self {
+            cancel: listener.cancel.clone(),
+            stop_accepting: listener.stop_accepting.clone(),
+            listener: Some(listener),
+            flush: None,
+        }
+    }
+}
+impl RequestGrant {
+    // In-process streams have no native handle. Like other JS streams they
+    // inherit liveness from the supplied transport (if it has a handle).
+    fn reference(&self, metrics: &Arc<Metrics>) -> Option<Arc<Metrics>> {
+        self.listener.as_ref()?;
+        metrics.active_http_requests.fetch_add(1, Ordering::AcqRel);
+        Some(metrics.clone())
+    }
+
+    fn valid(&self) -> bool {
+        !*self.cancel.borrow() && self.listener.as_ref().is_none_or(|grant| grant.valid())
+    }
+}
 struct RequestSlot {
     h2: Option<Arc<http2::Parent>>,
     // HTTP/1 abort tears down the transport. HTTP/2 only cancels this stream.
@@ -206,7 +254,7 @@ struct RequestSlot {
     interim: Option<mpsc::Sender<Interim>>,
     reset: Option<Arc<AtomicU64>>,
     trailers: Trailers,
-    grant: Arc<ListenerGrant>,
+    grant: RequestGrant,
     head: Option<oneshot::Sender<ReplyHead>>,
     pending_head: Option<ReplyHead>,
     output: Option<mpsc::Sender<Chunk>>,
@@ -244,7 +292,7 @@ struct ReplyBody {
     immediate: Option<Chunk>,
     rx: Option<mpsc::Receiver<Chunk>>,
     guard: Option<RequestGuard>,
-    grant: Option<Arc<ListenerGrant>>,
+    grant: Option<RequestGrant>,
     abort: Option<watch::Receiver<bool>>,
     events: Option<Events>,
     id: u64,
@@ -308,14 +356,16 @@ impl Body for ReplyBody {
                 }
                 Poll::Ready(None)
             }
-            Poll::Ready(Some(chunk)) => {
+            Poll::Ready(Some(mut chunk)) => {
                 let cb = chunk.cb;
                 chunk
                     .metrics
                     .written
                     .fetch_add(chunk.bytes.len() as u64, Ordering::Relaxed);
                 if let Some(events) = &self.events {
-                    if events.send(Event::Write(self.id, cb)).is_err() {
+                    if let Some(queue) = self.grant.as_ref().and_then(|g| g.flush.as_ref()).filter(|_| !chunk.bytes.is_empty()) {
+                        chunk.flush = Some((queue.clone(), events.clone(), self.id));
+                    } else if events.send(Event::Write(self.id, cb)).is_err() {
                         return Poll::Ready(Some(Err(std::io::Error::other(
                             "completion queue full",
                         ))));
@@ -390,7 +440,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
     encrypted: bool,
-    grant: Arc<ListenerGrant>,
+    grant: RequestGrant,
     events: Events,
     metrics: Arc<Metrics>,
     lease: Weak<SocketLease>,
@@ -474,13 +524,12 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         return reject(StatusCode::FORBIDDEN);
     }
     let rid = id();
-    metrics.active_http_requests.fetch_add(1, Ordering::AcqRel);
     let input_len = input.bytes.len();
     let input = Arc::new(Mutex::new((!streaming).then_some(input)));
     let mut guard = RequestGuard {
         _busy: busy,
         id: rid,
-        metrics: metrics.clone(),
+        referenced: grant.reference(&metrics),
         events: events.clone(),
         finished: false,
         input: input.clone(),
@@ -722,7 +771,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let connection = id();
     if h2 {
         let _guard = ConnectionGuard(events.clone(), server, connection);
-        http2::serve(stream, connection, server, local, peer, encrypted, grant, events, metrics, lease).await;
+        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease)).await;
         return;
     }
     let active = Arc::new(());
@@ -788,7 +837,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         async move {
             Ok::<_, Infallible>(
                 service(
-                    req, None, None, close_on_abort, busy, writer, prefix, field_names, connection, server, local, peer, encrypted, grant, events, metrics, lease,
+                    req, None, None, close_on_abort, busy, writer, prefix, field_names, connection, server, local, peer, encrypted, grant.into(), events, metrics, lease,
                 )
                 .await,
             )
@@ -1228,6 +1277,7 @@ impl NodeServer {
             }
             slot.output.take();
             Some(Chunk {
+                flush: None,
                 bytes,
                 metrics: self.metrics.clone(),
                 cb: 0,
@@ -1249,7 +1299,7 @@ impl NodeServer {
             }
             Some(UpgradeTicket {
                 upgrade: slot.upgrade.take().ok_or("EINVAL: not an upgrade")?,
-                scope: slot.grant.scope.clone(),
+                scope: slot.grant.listener.as_ref().ok_or("EINVAL: missing listener")?.scope.clone(),
                 parent: slot.grant.cancel.subscribe(),
                 lease: slot.lease.upgrade().ok_or("ECONNRESET: socket ended")?,
             })
@@ -1293,6 +1343,7 @@ impl NodeServer {
             .write_copy
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         tx.try_send(Chunk {
+            flush: None,
             bytes: bytes.to_vec(),
             metrics: self.metrics.clone(),
             cb,

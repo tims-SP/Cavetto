@@ -60,7 +60,7 @@ const common={
  mustCall:must,mustCallAtLeast:(fn,n)=>must(fn,n,true),
  mustNotCall:(msg)=>()=>{throw Error(msg||'mustNotCall callback invoked')},
  mustSucceed:(fn,n)=>must(function(e,...args){assert.ifError(e);return fn?.apply(this,args)},n),
- expectsError:(expected)=>must(e=>{assert.throws(()=>{throw e},expected);return true}),
+ expectsError:(expected,n)=>must(e=>{assert.throws(()=>{throw e},expected);return true},n),
  getArrayBufferViews({buffer,byteOffset,byteLength}){
   const types=[Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,
     globalThis.Float16Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array,DataView];

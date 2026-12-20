@@ -16,6 +16,16 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "http2-perform-server-handshake", "http2-generic-streams",
+  "http2-generic-streams-sendfile", "http2-stream-backpressure-unread-peer",
+  "http2-backpressure", "http2-respond-file",
+  "http2-respond-file-204", "http2-respond-file-304",
+  "http2-respond-file-404", "http2-respond-file-compat",
+  "http2-respond-file-error-dir", "http2-respond-file-errors",
+  "http2-respond-file-fd", "http2-respond-file-fd-errors",
+  "http2-respond-file-fd-invalid", "http2-respond-file-fd-leak",
+  "http2-respond-file-fd-range", "http2-respond-file-filehandle",
+  "http2-respond-file-push", "http2-respond-file-range",
   "http2-compat-aborted", "http2-compat-client-upload-reject",
   "http2-compat-errors", "http2-compat-expect-continue",
   "http2-compat-expect-continue-check", "http2-compat-expect-handling",
@@ -242,7 +252,7 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
-    for (const file of ["elipses.txt","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+    for (const file of ["elipses.txt","printA.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
@@ -298,7 +308,7 @@ try {
           test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:test.startsWith("dgram-") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

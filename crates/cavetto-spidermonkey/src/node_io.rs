@@ -196,6 +196,7 @@ impl Drop for Payload {
             .fetch_sub(self.data.len(), Ordering::Relaxed);
     }
 }
+mod duplex;
 mod http2;
 mod websocket;
 mod proxy;
@@ -245,6 +246,9 @@ struct Socket {
 enum Event {
     #[cfg(target_os = "linux")]
     Child(u64, Value),
+    Wire(u64, Vec<u8>, tokio::sync::oneshot::Sender<()>),
+    Consumed(u64),
+    DuplexClosed(u64, String),
     Http2(u64, Value, Option<tokio::sync::OwnedSemaphorePermit>),
     Accepted(u64, Socket, Value),
     Connected(u64, Value, Option<SocketAddr>),
@@ -532,7 +536,7 @@ async fn run_socket(
             return websocket::drive(&resource, stream, options, &mut commands).await;
         }
         if http2 {
-            return http2::drive(&resource, stream, &mut commands)
+            return http2::drive(resource.id, &resource.emitter, stream, &mut commands)
                 .await
                 .map_err(|error| error.to_string());
         }
@@ -663,6 +667,7 @@ pub struct NodeIo {
     pub metrics: Arc<Metrics>,
     emitter: Emitter,
     rx: mpsc::Receiver<Event>,
+    duplex: HashMap<u64, duplex::Session>,
     sockets: HashMap<u64, Socket>,
     udp_id: Option<u64>,
     fixed_udp: std::sync::Weak<tokio::net::UdpSocket>,
@@ -729,6 +734,7 @@ impl NodeIo {
             metrics,
             emitter,
             rx,
+            duplex: HashMap::new(),
             sockets: HashMap::new(),
             h2_limit: Arc::new(tokio::sync::Semaphore::new(16)),
             udp_id: None,
@@ -748,7 +754,6 @@ impl NodeIo {
             .filter(|s| !*s.cancel.borrow() && self.permissions.is_handle_active(&s.handle))
     }
     pub fn h2_request(&self, id: u64, request: &Value) -> Result<(), String> {
-        let socket = self.valid(id).ok_or("EACCES: HTTP/2 session unavailable")?;
         if request.to_string().len() > 384 * 1024 {
             return Err("EFBIG: HTTP/2 request exceeds budget".into());
         }
@@ -759,9 +764,13 @@ impl NodeIo {
             Some(self.h2_limit.clone().try_acquire_owned()
                 .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?)
         };
-        socket
-            .tx
-            .try_send(Command::Http2(request.clone(), permit))
+        let command = Command::Http2(request.clone(), permit);
+        let tx = if let Some(session) = self.duplex.get(&id) {
+            session.client.as_ref().ok_or("EINVAL: not a client")?
+        } else {
+            &self.valid(id).ok_or("EACCES: HTTP/2 session unavailable")?.tx
+        };
+        tx.try_send(command)
             .map_err(|_| "ENOBUFS: HTTP/2 session unavailable".into())
     }
 
@@ -1027,6 +1036,9 @@ impl NodeIo {
         Ok(())
     }
     pub fn write(&self, id: u64, cb: u64, bytes: &[u8]) -> bool {
+        if let Some(session) = self.duplex.get(&id) {
+            return session.feed(bytes);
+        }
         self.write_to(id, cb, bytes, None)
     }
     pub(super) fn write_to(&self, id: u64, cb: u64, bytes: &[u8], port: Option<u16>) -> bool {
@@ -1163,6 +1175,7 @@ impl NodeIo {
             for (_, t) in self.timers.drain() {
                 t.cancel.send_replace(true);
             }
+            self.duplex.clear();
             self.read_data.clear();
             self.rx.close();
             self.permissions
@@ -1186,11 +1199,23 @@ impl NodeIo {
                         out.push(json!(["tcp_accept", id, info]));
                     }
                 }
+                Event::Wire(id, data, ack) => self.wire_output(id, data, ack, &mut out),
+                Event::Consumed(id) => {
+                    if self.duplex.contains_key(&id) {
+                        out.push(json!(["consumed",id]));
+                    }
+                }
+                Event::DuplexClosed(id, error) => {
+                    if self.duplex.remove(&id).is_some() {
+                        self.read_data.remove(&id);
+                        out.push(json!(["close",id,error]));
+                    }
+                }
                 Event::Http2(id, message, _permit) => {
                     // A completed response can be queued immediately before
                     // a clean GOAWAY releases the transport handle. Preserve
                     // FIFO delivery, but never forward after cancellation.
-                    if self.sockets.get(&id).is_some_and(|s| !*s.cancel.borrow()) {
+                    if self.duplex.contains_key(&id) || self.sockets.get(&id).is_some_and(|s| !*s.cancel.borrow()) {
                         out.push(json!(["http2", id, message]));
                     }
                 }
@@ -1201,7 +1226,7 @@ impl NodeIo {
                     }
                 }
                 Event::Connected(id, tls, local) => {
-                    if self.valid(id).is_some() {
+                    if self.valid(id).is_some() || self.duplex.contains_key(&id) {
                         out.push(json!(["connect", id, tls, local.map(datagram::address)]));
                     }
                 }
@@ -1255,7 +1280,7 @@ impl NodeIo {
         Ok(out)
     }
     pub fn take_read(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
-        if self.valid(id).is_none() {
+        if self.valid(id).is_none() && !self.duplex.contains_key(&id) {
             return None;
         }
         self.read_data.remove(&id).filter(|v| v.len() == n)

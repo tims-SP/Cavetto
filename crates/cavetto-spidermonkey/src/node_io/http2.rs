@@ -1,6 +1,6 @@
 //! HTTP/2 prior knowledge and negotiated h2 on an already-authorized connection.
 //! Each admitted request keeps its permit through delivery or cancellation.
-use super::{Command, Emitter, Event, Resource, Stream};
+use super::{Command, Emitter, Event, Stream};
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
@@ -179,7 +179,7 @@ fn stream_error(error: anyhow::Error) -> Value {
     {
         Some(Reason::NO_ERROR | Reason::CANCEL) => json!({"trailers":null}),
         Some(reason) => {
-            json!({"error":format!("Stream closed with error code NGHTTP2_{reason:?}"),"code":"ERR_HTTP2_STREAM_ERROR"})
+            json!({"error":format!("Stream closed with error code NGHTTP2_{reason:?}"),"code":"ERR_HTTP2_STREAM_ERROR","rstCode":u32::from(reason)})
         }
         None => json!({"error":error.to_string()}),
     }
@@ -206,7 +206,8 @@ fn fields(input: &hyper::HeaderMap) -> Result<Value> {
 }
 
 pub(super) async fn drive(
-    resource: &Resource,
+    socket: u64,
+    emitter: &Emitter,
     stream: Stream,
     commands: &mut mpsc::Receiver<Command>,
 ) -> Result<()> {
@@ -220,8 +221,8 @@ pub(super) async fn drive(
         .handshake::<_, Bytes>(stream)
         .await
         .context("HTTP/2 handshake")?;
-    resource.emitter.send(Event::Connected(
-        resource.id,
+    emitter.send(Event::Connected(
+        socket,
         json!({"alpnProtocol":"h2"}),
         None,
     ));
@@ -255,8 +256,7 @@ pub(super) async fn drive(
                         Some(rx)
                     } else { None };
                     let sender = sender.clone();
-                    let emitter = resource.emitter.clone();
-                    let socket = resource.id;
+                    let emitter = emitter.clone();
                     active.push(async move {
                         let value = match tokio::time::timeout(Duration::from_secs(15), fetch(sender, request, deferred, emitter, socket)).await {
                             Ok(Ok(value)) => value,
@@ -272,7 +272,7 @@ pub(super) async fn drive(
             Some(result) = active.next(), if !active.is_empty() => {
                 let (id,value,permit) = result;
                 uploads.remove(&id);
-                resource.emitter.send(Event::Http2(resource.id, json!([id,value]), Some(permit)));
+                emitter.send(Event::Http2(socket, json!([id,value]), Some(permit)));
             }
         }
     }

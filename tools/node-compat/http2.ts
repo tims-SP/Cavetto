@@ -4,17 +4,18 @@ export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSett
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
-import {nextId, rpc, sockets} from "./bridge.cjs";
+import {bindDuplex, type Transport} from "./http2-duplex.ts";
+import {rpc, sockets, servers} from "./bridge.cjs";
 import {Server,validateHeaderName,validateHeaderValue} from "node:http";
-import {dispatch, disconnected, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {dispatch, disconnected, sessionFor, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
 
 type Headers = Record<string, string | number>;
 type Result = {headers: Headers; endStream: boolean} |
-  {error: string; code?:string} | {information:Headers} | {data:string} | {trailers:Headers|null};
-type Options = {rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
+  {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null};
+type Options = {createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
 export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
@@ -25,7 +26,8 @@ class ClientStream extends Duplex {
   #size = 0;
   #trailers: ((pairs:[string,string][])=>void)|undefined;
   deferred=false;
-  constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed=false,id=nextId()) { super();this.id=id; }
+  rstCode=0;
+  constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) { super();this.id=id; }
   sendTrailers(fields:Headers) {
     const submit=this.#trailers;
     if (!submit) throw failure("ERR_HTTP2_TRAILERS_NOT_READY");
@@ -61,7 +63,7 @@ class ClientStream extends Duplex {
   }
   deliver(result: Result) {
     if (this.destroyed) return;
-    if ("error" in result) { this.destroy(Object.assign(new Error(result.error),{code:result.code})); return; }
+    if ("error" in result) { this.rstCode=result.rstCode??0;this.destroy(Object.assign(new Error(result.error),{code:result.code})); return; }
     if ("information" in result) {
       if (result.information[":status"]===100) this.emit("continue");
       this.emit("headers",result.information,4);
@@ -83,6 +85,12 @@ class ClientStream extends Duplex {
 
 class ClientSession extends EventEmitter {
   #id: number | undefined;
+  #streamId=1;
+  #transport?:ReturnType<typeof bindDuplex>;
+  readonly type=1;
+  get socket() { return this.#transport?.view; }
+  get encrypted() { return this.socket ? !!this.socket.encrypted : this.origin.protocol==="https:"; }
+  get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
   #pending = new Map<number, ClientStream>();
   #queue = new Map<ClientStream, [string|undefined,[string,string][]|undefined]>();
   closed = false;
@@ -90,6 +98,14 @@ class ClientSession extends EventEmitter {
   connecting = true;
   constructor(readonly origin: URL, options: Options) {
     super();
+    if (options.createConnection) {
+      const socket=options.createConnection(origin,options);
+      this.#transport=bindDuplex(socket,false);
+      this.#id=this.#transport.id;
+      this.#transport.attach(this);
+      this.connecting=false;
+      return;
+    }
     if (options.rejectUnauthorized === false) throw failure("EACCES");
     void this.#open(options).catch(error => this.destroy(error));
   }
@@ -106,7 +122,7 @@ class ClientSession extends EventEmitter {
     this.connecting = false;
     for (const [stream, args] of this.#queue) this.submit(stream,...args);
     this.#queue.clear();
-    this.emit("connect", this);
+    this.emit("connect", this, this.socket);
   }
   hostResponse([id, result]: [number, Result|{promised:Headers}]) {
     if("promised" in result) {
@@ -128,7 +144,8 @@ class ClientSession extends EventEmitter {
   request(headers: Headers = {}, options: {endStream?: boolean;waitForTrailers?:boolean} = {}) {
     if (this.closed || this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
     if (this.#pending.size >= 16) throw failure("ERR_HTTP2_OUT_OF_STREAMS");
-    const stream = new ClientStream(this, {...headers},!!options.waitForTrailers);
+    const stream = new ClientStream(this, {...headers},!!options.waitForTrailers,false,this.#streamId);
+    this.#streamId+=2;
     this.#pending.set(stream.id, stream);
     stream.once("close", () => {
       this.#pending.delete(stream.id);
@@ -178,9 +195,11 @@ class ClientSession extends EventEmitter {
   }
   destroy(error?: Error) {
     if (this.destroyed) return;
+    const force=!this.closed || !!error;
     this.destroyed = true;
     this.closed = true;
-    if (this.#id !== undefined) {
+    if(this.#transport) this.#transport.release(force);
+    else if (this.#id !== undefined) {
       sockets.delete(this.#id);
       rpc("command", this.#id, "close");
     }
@@ -212,6 +231,7 @@ function server(tls: boolean, options: Options | Handler = {}, listener?: Handle
   if (typeof options === "function") { listener = options; options = {}; }
   if (options.key || options.cert) throw failure("EACCES");
   const instance = Object.assign(new Server(), {_tls: tls, _http2: true, dispatch, _disconnected: disconnected});
+  if (!tls) Object.assign(instance,{_acceptDuplex:(socket:Transport)=>acceptDuplex(instance,socket)});
   if (listener) instance.on("request", listener);
   return instance;
 }
@@ -220,4 +240,37 @@ export function createServer(options?: Options | Handler, listener?: Handler) {
 }
 export function createSecureServer(options?: Options | Handler, listener?: Handler) {
   return server(true, options, listener);
+}
+
+export function performServerHandshake(socket:Transport, _options:Options={}) {
+  return acceptDuplex(server(!!socket.encrypted),socket);
+}
+function acceptDuplex(instance:Server,socket:Transport) {
+  const transport=bindDuplex(socket,true);
+  const {id}=transport;
+  servers.set(id,instance);
+  const session=sessionFor(instance,id,transport.view as import("node:net").Socket,false);
+  const owner=Object.assign(session,{
+    close(callback?:()=>void) {
+      if(callback) session.once("close",callback);
+      if(session.closed) return;
+      session.closed=true;
+      rpc("h2_control",id,"stop");
+    },
+    destroy(error?:Error) {
+      if(session.destroyed) return;
+      servers.delete(id);
+      transport.release(!session.closed || !!error);
+      disconnected.call(instance,id);
+      if(error) session.emit("error",error);
+    },
+    hostClosed(reason:string) {
+      session.closed=true;
+      owner.destroy(reason ? new Error(reason) : undefined);
+    },
+  });
+  transport.attach(owner);
+  instance.emit("session",owner);
+  process.nextTick(()=>{ if(!session.destroyed) session.emit("connect",session,session.socket); });
+  return owner;
 }

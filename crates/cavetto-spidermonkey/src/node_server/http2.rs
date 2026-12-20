@@ -90,10 +90,10 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
     encrypted: bool,
-    grant: Arc<ListenerGrant>,
+    grant: RequestGrant,
     events: Events,
     metrics: Arc<Metrics>,
-    lease: Arc<SocketLease>,
+    lease: Weak<SocketLease>,
 ) {
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
@@ -132,7 +132,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 let grant=grant.clone();
                 let events=events.clone();
                 let metrics=metrics.clone();
-                let weak=Arc::downgrade(&lease);
+                let weak=lease.clone();
                 tasks.push(async move {
                     let reply=Arc::new(Parent{
                         id:reply.stream_id().as_u32(),
@@ -169,6 +169,19 @@ pub(super) struct Parent {
 }
 
 impl NodeServer {
+    pub fn serve_duplex<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+        &self,
+        stream: I,
+        id: u64,
+        encrypted: bool,
+        cancel: watch::Sender<bool>,
+        stop_accepting: watch::Sender<bool>,
+        flush: FlushQueue,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let grant = RequestGrant { listener: None, cancel, stop_accepting, flush: Some(flush) };
+        serve(stream, id, id, None, None, encrypted, grant, self.events.clone(), self.metrics.clone(), Weak::new())
+    }
+
     pub fn push(&mut self, parent: u64, request: &Value) -> Result<Value, String> {
         let slot = self
             .requests
@@ -225,13 +238,10 @@ impl NodeServer {
         let input = Arc::new(Mutex::new(None));
         let grant = slot.grant.clone();
         let mut cancel = grant.cancel.subscribe();
-        self.metrics
-            .active_http_requests
-            .fetch_add(1, Ordering::AcqRel);
         let guard = RequestGuard {
             _busy: Arc::new(()),
             id: rid,
-            metrics: self.metrics.clone(),
+            referenced: grant.reference(&self.metrics),
             events: self.events.clone(),
             finished: false,
             input: input.clone(),

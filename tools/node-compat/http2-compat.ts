@@ -6,6 +6,7 @@ import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
 import {validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse, type Server} from "node:http";
 import {kTimeout} from "./timer-key.ts";
+import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
 
 type Value = string | number | string[];
@@ -14,12 +15,13 @@ type Done = (error?: Error | null) => void;
 type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
 type Message = {pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string};
 type ResponseOptions = {sendDate?:boolean; endStream?:boolean};
-type Http2Stream = Duplex & {
+type Http2Stream = Duplex & FileMethods & {
   id:number;
   session:ServerSession;
   respond(headers:Fields, options?:ResponseOptions):void;
   sendTrailers(headers:Fields):void;
   additionalHeaders(fields:Fields):void;
+  pushStream(fields:Fields,callback:(err:Error|null,stream?:Http2Stream)=>void):void;
   pushResponse(fields:Fields,cb:PushCallback):void;
   setTimeout(ms:number, callback?:()=>void):void;
   close(code?:number, callback?:()=>void):void;
@@ -49,7 +51,13 @@ function field(name:string, value:Value) {
 
 class ServerSession extends Stream {
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
-  constructor(readonly socket:Socket) { super(); }
+  readonly type=0;
+  readonly connecting=false;
+  closed=false;
+  destroyed=false;
+  get encrypted() { return !!(this.socket as Socket & {encrypted?:boolean}).encrypted; }
+  get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
+  constructor(readonly socket:Socket,readonly supplied=false) { super(); }
   setTimeout(ms:number,cb?:()=>void) {
     if(!Number.isSafeInteger(ms)||ms<0) throw error("ERR_OUT_OF_RANGE","Invalid socket timeout",RangeError);
     clearTimeout(this[kTimeout]);
@@ -63,19 +71,20 @@ export function disconnected(this:Server,connection:number) {
   const active=sessions.get(this);
   const session=active?.get(connection);
   if(session) {
+    session.closed=session.destroyed=true;
     clearTimeout(session[kTimeout]);
     active?.delete(connection);
     session.emit("close");
   }
 }
-function sessionFor(server:Server,connection:number,socket:Socket) {
+export function sessionFor(server:Server,connection:number,socket:Socket,announce=true) {
   let active=sessions.get(server);
   if(!active) { active=new Map(); sessions.set(server,active); }
   let session=active.get(connection);
   if(!session) {
-    session=new ServerSession(socket);
+    session=new ServerSession(socket,!announce);
     active.set(connection,session);
-    server.emit("session",session);
+    if(announce) server.emit("session",session);
   }
   return session;
 }
@@ -344,9 +353,13 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
     write(chunk,encoding,done) {
       timer?.refresh();
       stream.session[kTimeout]?.refresh();
-      output.write(chunk,encoding,done);
+      // A supplied transport can wake the reader and writer in a single
+      // host turn. Deliver drain after the reader's pending jobs.
+      if(stream.session.supplied) {
+        output.write(chunk,encoding,err=>setImmediate(done,err));
+      } else output.write(chunk,encoding,done);
     },
-    final(done) { output.end(done); },
+    final(done) { process.nextTick(()=>output.end(done)); },
     destroy(err,done) {
       if(!output.writableFinished && !stream.writableEnded) {
         stream.emit("aborted");
@@ -380,6 +393,9 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
   stream.session=sessionFor(this,meta.connection,input.socket);
   Object.assign(stream.session.socket,{_server:this});
   stream.socket=socketFor(stream,stream.session.socket);
+  stream.pushStream=(fields,callback)=>{
+    stream.pushResponse(fields,(err,res)=>callback(err,res?.stream));
+  };
   stream.pushResponse=(fields,cb)=>{
     if(meta.pushed || (fields[":authority"] && fields[":authority"]!==headers[":authority"]) ||
         (fields[":scheme"] && fields[":scheme"]!==headers[":scheme"])) {
@@ -407,6 +423,7 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
       process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
     }
   };
+  Object.assign(stream,fileMethods(stream));
   stream.sendTrailers=fields=>output.addTrailers(fields);
   stream.additionalHeaders=fields=>{
     const {":status":status,...values}=fields;
@@ -439,7 +456,8 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
     process.nextTick(meta.pushed,null,res);
     return;
   }
-  if(this.emit("stream",stream,headers,0,raw) && !this.listenerCount("request")) return;
+  const handled=stream.session.emit("stream",stream,headers,0,raw);
+  if((this.emit("stream",stream,headers,0,raw) || handled) && !this.listenerCount("request")) return;
   const req=new Http2ServerRequest(stream,headers,{},raw);
   const res=new Http2ServerResponse(stream);
   res.req=req;

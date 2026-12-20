@@ -64,6 +64,8 @@ function pump(){
  const s=sockets.get(id);if(!s)continue;
  const handle=()=>{
  if(kind==='http2')s.hostResponse(value);
+ else if(kind==='wire')s.hostWire(value);
+ else if(kind==='consumed')s.hostConsumed();
  else if(kind==='packet'){const data=read(id,value[0]);if(data!==null)s.hostData(data,value[1])}
  else if(kind==='data'){const data=read(id,value);if(data!==null)s.hostData(data)}
  else if(kind==='ws_close')s.hostCloseFrame(...value);

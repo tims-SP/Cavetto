@@ -1020,7 +1020,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "限宿主授权端点。客户端每流请求及响应正文各限 256 KiB。服务端推送限同源 GET 或 HEAD。CONNECT 由应用处理，不自动连接其他端点。尚不支持 performServerHandshake 与完整会话控制。"
+        "网络连接限宿主授权端点。应用提供的 Duplex 最多同时绑定 32 个会话。客户端每流请求及响应正文各限 256 KiB。服务端推送限同源 GET 或 HEAD。CONNECT 由应用处理，不自动连接其他端点。会话控制、敏感首部标记和管道文件响应仍不完整。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1034,18 +1034,24 @@
         "tools/node-compat/linux-constants.json",
         "crates/cavetto-spidermonkey/src/node_server/http2.rs",
         "tools/node-compat/timer-key.ts",
-        "tools/node-compat/timer-handles.ts"
+        "tools/node-compat/timer-handles.ts",
+        "crates/cavetto-spidermonkey/src/node_io/duplex.rs",
+        "tools/node-compat/http2-duplex.ts",
+        "tools/node-compat/http2-file.ts"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/http2-interop.mts"
       ],
       "tested_surfaces": [
         "受权 h2c 与 TLS ALPN 服务端和客户端，三路并发流",
         "默认设置、打包与解包、范围和自定义设置校验",
         "Http2ServerRequest 与 Http2ServerResponse 的伪首部、状态码、分次写入、尾字段、流超时和关闭，客户端在正文结束前接收响应头和数据帧",
-        "48 个上游 http2-compat 文件覆盖客户端请求尾字段、真实 1xx、100-continue、103、CONNECT 事件、同源推送、重置与关闭、代理套接字和超时"
+        "48 个上游 http2-compat 文件覆盖客户端请求尾字段、真实 1xx、100-continue、103、CONNECT 事件、同源推送、重置与关闭、代理套接字和超时",
+        "performServerHandshake、createConnection、手动 connection 事件、重复绑定、写入背压和双方关闭。对照 HTTP/2 前言和两次 POST 的流编号及正文长度",
+        "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放"
       ],
       "note": ""
     },
