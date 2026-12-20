@@ -2,6 +2,7 @@
 //! Host-only one-shot dialogs. No path from an application enters the chooser.
 //! An OS response is scoped to one gateway and must pass admission again.
 use crate::AppGateway;
+use cavetto_platform_core::{AvailabilityState, DeploymentReadiness, SupportState};
 use std::{
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
@@ -9,10 +10,74 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub(crate) const CONFIRMATION_DESCRIPTION: &str =
+    "Accept a trusted host selection. Check file_dialog for interactive support.";
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FileDialogSupport {
     pub select_file: bool,
     pub open_folder: bool,
+}
+
+/// Interactive route on this host, independent of a caller's declarations
+/// and grants. A configured route can still be rejected by the OS at use.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileDialogReport {
+    pub support: SupportState,
+    pub select_file: AvailabilityState,
+    pub open_folder: AvailabilityState,
+    pub deployment: DeploymentReadiness,
+}
+
+impl FileDialogReport {
+    pub(crate) fn unavailable(target: &str) -> Self {
+        let reason = match target {
+            "web" => "The preview bridge has no native dialog. The browser page negotiates selection separately.",
+            "linux" => "The Linux file dialog adapter is absent from this build.",
+            "windows" => "No Windows system file dialog is connected.",
+            "macos" => "No macOS system file dialog is connected.",
+            "android" => "No Android document picker is connected.",
+            "ios" => "No iOS document picker is connected.",
+            _ => "No system file dialog is connected.",
+        };
+        let unavailable = AvailabilityState::Unavailable {
+            reason: reason.into(),
+        };
+        Self {
+            support: SupportState::Unsupported {
+                reason: reason.into(),
+            },
+            select_file: unavailable.clone(),
+            open_folder: unavailable,
+            deployment: DeploymentReadiness::Unknown,
+        }
+    }
+
+    pub(crate) fn linux() -> Self {
+        if !cfg!(all(target_os = "linux", feature = "linux-file-portal")) {
+            return Self::unavailable("linux");
+        }
+        let route = FileDialog::system_support();
+        let availability = |configured| {
+            if configured {
+                AvailabilityState::Available
+            } else {
+                AvailabilityState::TemporarilyUnavailable {
+                    reason: "No graphical session or desktop handler is configured.".into(),
+                }
+            }
+        };
+        Self {
+            support: SupportState::Supported {
+                provider_id: "linux.storage.file_picker".into(),
+                implementation: "linux-file-portal".into(),
+            },
+            select_file: availability(route.select_file),
+            open_folder: availability(route.open_folder),
+            // This read-only probe neither starts a portal nor prompts the user.
+            deployment: DeploymentReadiness::Unknown,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -62,6 +127,13 @@ impl Drop for FileDialog {
 }
 
 impl FileDialog {
+    /// Read the host's configured native routes without prompting or granting
+    /// access. Applications must still use their gateway for each request.
+    #[must_use]
+    pub fn system_support() -> FileDialogSupport {
+        platform::support()
+    }
+
     /// Open a local path supplied by a trusted native file dialog. Callers
     /// still enforce their own allowed roots, file types and byte limits.
     ///
@@ -155,7 +227,7 @@ impl AppGateway {
     /// Rejects stale generations and denied, revoked or unavailable pickers.
     pub fn file_dialog_support(&self, generation: &str) -> Result<FileDialogSupport, String> {
         self.file_dialog_lease(generation)?;
-        Ok(platform::support())
+        Ok(FileDialog::system_support())
     }
 
     /// Prompt for one regular file. Only the OS can provide a selection.

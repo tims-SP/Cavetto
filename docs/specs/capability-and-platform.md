@@ -38,6 +38,23 @@ Linux 仅向当前已绘制且可操作的按钮开放此次请求。宿主验�
 
 正常取消返回 `CANCELLED`。Linux 端部分系统门户把 Esc 或关闭按钮报告为未完成，此时返回 `IO_ERROR`。平台能力缺失、拒绝、超时、超限、编码错误和解析失败分别返回 `UNSUPPORTED_CAPABILITY`、`DENIED`、`TIMEOUT`、`TOO_LARGE`、`INVALID_ENCODING`、`INVALID_CONTENT`。关闭或替换运行实例后不得向新实例交付旧结果。Web Preview 的授权边界见[开发控制面](dev-runtime-control-plane.md)。
 
+### 文件选择的能力报告与控制边界
+
+`platform.providers` 和 `capability.list` 通过同一[网关报告](../../crates/cavetto-capability-gateway/src/file_dialog.rs)返回 `file_dialog`。读取报告不会创建对话框或申请权限。外部选择、主动选择和应用授权需要分别核对。
+
+- `file.picker` Provider 的 `*-host-confirmed-selection` 表示受信宿主可以确认已取得的选择。应用仍需声明能力，动态授权、有效代次、操作来源和用户实际选择分别校验。
+- `file_dialog.support` 标识该目标是否接入交互适配器。`select_file` 和 `open_folder` 分别报告当前能否发起请求。Linux 的 `available` 只说明已配置图形会话与候选处理器，系统门户可能在调用时拒绝或无响应。缺少会话或处理器时返回 `temporarily_unavailable`。非交互查询不能证明部署就绪，`deployment` 为 `unknown`。
+- [运行时](../../crates/cavetto-runtime/src/lib.rs)的 `capability.invoke` 要求有效控制租约。它拒绝直调 `file.picker`，也拒绝由调用者在参数顶层或 `args` 直接提供 `picked_path`。只有宿主能把用户的实际选择交给 Provider。拒绝发生在权限裁决和录制参数之前，错误消息不包含路径。普通业务对象的嵌套字段仍原样传递。`capability.grant` 拒绝调用者提供的 `user_picked_path` 授权范围，无法解析的范围也会被拒绝。
+
+| 目标 | 交互式文件选择与目录打开 | 验收边界 |
+|---|---|---|
+| Linux | 桌面启用 `linux-file-portal`，系统选择器和打开文件夹分别探测 | X11 与 GTK 门户的实窗证据只适用于相应构建与会话 |
+| Windows | 现有宿主能确认外部选择，尚未接入系统文件对话框 | 需 Windows 实窗验证 |
+| macOS | 现有宿主能确认外部选择，尚未接入系统文件对话框 | 需 macOS 实窗和沙箱验证 |
+| Android | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
+| iOS | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
+| Web | 预览桥的原生对话框为 `unsupported`。浏览器页面按安全上下文、协议、主体与用户手势独立协商文件选择，不提供系统目录打开 | 预览验收仅覆盖已测页面和浏览器。正式部署待验 |
+
 ## 2. Environment Service 与跨端 Provider 组合
 
 - **组合根模式**：平台适配器是组装入口，按实际运行时条件解析各领域 [`DomainCapabilityProvider`](../../crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider) 与 [`EnvironmentService`](../../crates/cavetto-platform-core/src/environment.rs::EnvironmentService)（Window/Display、Power/Lifecycle、Locale、Connectivity 等），不另建第二套权限系统。

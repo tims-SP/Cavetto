@@ -1858,7 +1858,10 @@ impl CavettoRuntime {
                     .into_iter()
                     .map(|(d, sup, state)| json!({"descriptor": d, "support": sup, "permission_state": state}))
                     .collect();
-                Ok((format!("{} registered capabilities", caps.len()), json!({ "capabilities": caps }), vec![]))
+                Ok((format!("{} registered capabilities", caps.len()), json!({
+                    "capabilities": caps,
+                    "file_dialog": self.capability_backend.file_dialog_report(),
+                }), vec![]))
             }
             "capability.grant" => {
                 let s = {
@@ -1868,10 +1871,14 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let scope: GrantScope = p
-                    .get("scope")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                let scope = p.get("scope")
+                    .map(|v| serde_json::from_value::<GrantScope>(v.clone()))
+                    .transpose()
+                    .map_err(|_| ("INVALID_ARGUMENT", "invalid capability scope".into(), false))?
                     .unwrap_or(GrantScope::Session);
+                if matches!(scope, GrantScope::UserPickedPath { .. }) || p.get("picked_path").is_some() {
+                    return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
+                }
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.permissions
                     .grant(&ctx, cap_id, scope)
@@ -1894,10 +1901,20 @@ impl CavettoRuntime {
                 Ok((format!("revoked capability '{cap_id}'"), json!({ "ok": true }), vec![]))
             }
             "capability.invoke" => {
-                let s = self.session.lock().clone();
+                let s = {
+                    let session = self.session.lock();
+                    session.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    session.clone()
+                };
                 let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
                 let action = p.get("action").and_then(Value::as_str).unwrap_or("invoke");
                 let args = p.get("args").cloned().unwrap_or_else(|| json!({}));
+                // Only the OS adapter can attest user selection. Reject before
+                // permission evaluation, diagnostics or recording of arguments.
+                if cap_id == "file.picker" || p.get("picked_path").is_some() || args.get("picked_path").is_some() {
+                    return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Use a file chooser in the active window.".into(), false));
+                }
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let out = self
                     .capability_backend
@@ -1964,7 +1981,11 @@ impl CavettoRuntime {
                 let reports = self.capability_backend.runtime_reports();
                 Ok((
                     format!("{} platform domain providers on '{platform}'", reports.len()),
-                    json!({ "platform": platform, "providers": reports }),
+                    json!({
+                        "platform": platform,
+                        "providers": reports,
+                        "file_dialog": self.capability_backend.file_dialog_report(),
+                    }),
                     vec![],
                 ))
             }
@@ -6734,6 +6755,61 @@ mod tests {
     }
 
     #[test]
+    fn controller_cannot_issue_or_record_picker_consent() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |epoch, method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "picker-controller".into(),
+            lease_epoch: epoch,
+            method: method.into(),
+            params,
+        });
+        let health = json!({"capabilityId":"os.health","action":"probe"});
+        assert_eq!(call(None, "capability.invoke", health.clone())["error"]["code"], "PERMISSION_DENIED");
+        let lease = call(None, "session.lease.acquire", json!({"role":"controller"}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        assert_eq!(
+            call(Some(epoch + 1), "capability.invoke", health)["error"]["code"],
+            "PERMISSION_DENIED"
+        );
+        let invoke = |method, params| call(Some(epoch), method, params);
+        let start = invoke("record.start", json!({"appId":"settings-redux","artifactDigest":"rev-picker"}));
+        assert_eq!(start["ok"], true);
+        let reject = |method, params, code: &str| {
+            let response = invoke(method, params);
+            assert_eq!(response["error"]["code"], code);
+            assert!(!response.to_string().contains("private-feed.xml"));
+        };
+        let denied = "CAPABILITY_DENIED_OR_UNSUPPORTED";
+        let selected = json!({"picked_path":"/private-feed.xml"});
+        reject("capability.invoke", json!({"capabilityId":"file.picker","args":selected}), denied);
+        reject("capability.invoke", json!({"capabilityId":"os.health","args":selected}), denied);
+        reject("capability.invoke", json!({"capabilityId":"os.health","picked_path":"/private-feed.xml"}), denied);
+        reject("capability.grant", json!({
+            "capabilityId":"file.picker","scope":{"kind":"user_picked_path","paths":["/private-feed.xml"]}
+        }), denied);
+        reject("capability.grant", json!({
+            "capabilityId":"file.picker","scope":{"kind":"user_picked_path","paths":"/private-feed.xml"}
+        }), "INVALID_ARGUMENT");
+        // General authorization still cannot substitute for a particular selection.
+        let cap = json!({"capabilityId":"file.picker"});
+        assert_eq!(invoke("capability.grant", cap.clone())["ok"], true);
+        reject("capability.invoke", cap, denied);
+        reject("capability.invoke", json!({"capabilityId":"file.picker","args":selected}), denied);
+        // Nested application data is not the provider protocol's reserved argument.
+        assert_eq!(invoke("capability.invoke", json!({
+            "capabilityId":"os.health","action":"probe","args":{"metadata":{"picked_path":"example-value"}}
+        }))["ok"], true);
+        assert_eq!(invoke("record.stop", json!({}))["ok"], true);
+        let inspected = invoke("record.inspect", json!({"recordingId":start["data"]["recording"]["recording_id"]}));
+        assert_eq!(inspected["ok"], true);
+        let entries = inspected["data"]["entries"].to_string();
+        assert!(!entries.contains("private-feed.xml"));
+        assert!(!entries.contains("file.picker"));
+        assert!(entries.contains("example-value"));
+    }
+
+    #[test]
     fn platform_providers_environment_and_permission_sync_rpc() {
         let (_dir, rt) = make_runtime(true);
         let lease = rt.handle_request(RuntimeRequest {
@@ -6755,6 +6831,17 @@ mod tests {
         assert_eq!(provs["ok"], true);
         assert_eq!(provs["data"]["platform"], "linux");
         assert!(provs["data"]["providers"].as_array().unwrap().len() >= 10);
+        let capabilities = rt.handle_request(RuntimeRequest {
+            request_id: "plat-cap-list".into(),
+            principal_id: "plat-observer".into(),
+            lease_epoch: None,
+            method: "capability.list".into(),
+            params: json!({}),
+        });
+        let routes = serde_json::to_value(rt.capability_backend.file_dialog_report()).unwrap();
+        assert!(routes["support"]["status"].is_string());
+        assert_eq!(provs["data"]["file_dialog"], routes);
+        assert_eq!(capabilities["data"]["file_dialog"], routes);
 
         let inv = rt.handle_request(RuntimeRequest {
             request_id: "plat-health".into(),

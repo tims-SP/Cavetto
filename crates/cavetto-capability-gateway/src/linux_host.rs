@@ -28,6 +28,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub trait CapabilityBackend: Send + Sync {
     fn platform_name(&self) -> &'static str;
     fn probe_all(&self) -> Vec<(CapabilityDescriptor, CapabilitySupport)>;
+    /// Never infer target UI from a development machine's desktop session.
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::unavailable(self.platform_name())
+    }
     fn invoke(
         &self,
         ctx: &ExecutionContext,
@@ -154,17 +158,14 @@ impl DomainCapabilityProvider for LinuxStorageAppProvider {
 
 struct LinuxFilePickerProvider;
 
+const CONFIRM_SELECTION: &str = "linux-host-confirmed-selection";
+
 impl DomainCapabilityProvider for LinuxFilePickerProvider {
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             provider_id: "linux.storage.file_picker".into(),
             domain_id: "file.picker".into(),
-            implementation: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                "xdg-desktop-portal"
-            } else {
-                "linux-portal-or-explicit-path"
-            }
-            .into(),
+            implementation: CONFIRM_SELECTION.into(),
             supported_features: BTreeSet::from(["file.picker".into()]),
             priority: 100,
         }
@@ -182,20 +183,15 @@ impl DomainCapabilityProvider for LinuxFilePickerProvider {
         AvailabilityState,
         DeploymentReadiness,
     ) {
-        let backend = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-            "xdg-desktop-portal"
-        } else {
-            "linux-portal-or-explicit-path"
-        };
         (
             CapabilityDescriptor {
                 id: "file.picker".into(),
                 category: "storage".into(),
                 requires_permission: true,
-                description: "User-mediated file selection via XDG Desktop Portal".into(),
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
             },
             CapabilitySupport::Supported {
-                backend: backend.into(),
+                backend: CONFIRM_SELECTION.into(),
             },
             AvailabilityState::Available,
             DeploymentReadiness::Ready,
@@ -209,7 +205,7 @@ impl DomainCapabilityProvider for LinuxFilePickerProvider {
         _args: &Value,
         picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let path = picked_path.ok_or("file.picker requires picked_path from OS portal/picker")?;
+        let path = picked_path.ok_or("file.picker requires a trusted host selection")?;
         Ok(json!({ "selected": path }))
     }
 }
@@ -706,6 +702,10 @@ impl LinuxHostBackend {
 }
 
 impl CapabilityBackend for LinuxHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::linux()
+    }
+
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }

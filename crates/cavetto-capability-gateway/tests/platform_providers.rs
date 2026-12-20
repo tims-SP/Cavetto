@@ -103,6 +103,36 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
             "{expected_name}: ProviderRuntimeReport list must not be empty"
         );
 
+        // Only the Linux desktop adapter can prompt. A Web bridge running
+        // on Linux must never inherit the development machine's chooser.
+        let dialog = backend.file_dialog_report();
+        assert_eq!(dialog.deployment, DeploymentReadiness::Unknown);
+        if expected_name == "linux" && cfg!(all(target_os = "linux", feature = "linux-file-portal")) {
+            assert!(matches!(dialog.support, SupportState::Supported { .. }));
+            for availability in [&dialog.select_file, &dialog.open_folder] {
+                assert!(matches!(
+                    availability,
+                    AvailabilityState::Available | AvailabilityState::TemporarilyUnavailable { .. }
+                ));
+            }
+        } else {
+            assert!(matches!(dialog.support, SupportState::Unsupported { .. }));
+            assert!(matches!(dialog.select_file, AvailabilityState::Unavailable { .. }));
+            assert!(matches!(dialog.open_folder, AvailabilityState::Unavailable { .. }));
+        }
+        let picker = reports.iter().find(|r| r.feature == "file.picker");
+        if matches!(expected_name, "linux" | "windows" | "macos") {
+            let support = &picker.expect("host selection provider").support;
+            if expected_name == "linux" || expected_name == std::env::consts::OS {
+                assert!(matches!(support, SupportState::Supported { implementation, .. }
+                    if implementation == &format!("{expected_name}-host-confirmed-selection")));
+            } else {
+                assert!(matches!(support, SupportState::Unsupported { .. }));
+            }
+        } else {
+            assert!(picker.is_none());
+        }
+
         let _ = backend.sync_os_permissions(&ctx, "storage.app");
 
         // storage.app operates cleanly inside each target sandbox
@@ -219,6 +249,7 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
     let backend = LinuxHostBackend::new(dir.path().join("grant"), engine.clone()).unwrap();
     let ctx = test_ctx("grant-cycle");
     let cap = "file.picker";
+    let routes = backend.file_dialog_report();
     let selection = json!({"picked_path":dir.path().join("selected.txt")});
     engine.grant(&ctx, cap, GrantScope::Session).unwrap();
     assert_eq!(
@@ -233,4 +264,5 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
         PermissionState::Revoked
     );
     assert!(backend.invoke(&ctx, cap, "select", &selection).is_err());
+    assert_eq!(backend.file_dialog_report(), routes);
 }

@@ -119,11 +119,8 @@ impl DomainCapabilityProvider for StorageAppProvider {
 struct FilePickerProvider {
     provider_id: &'static str,
     implementation: &'static str,
-    description: &'static str,
     is_supported: bool,
-    backend_label: &'static str,
     unsupported_reason: &'static str,
-    missing_path_err: &'static str,
 }
 
 impl DomainCapabilityProvider for FilePickerProvider {
@@ -145,7 +142,7 @@ impl DomainCapabilityProvider for FilePickerProvider {
         let (sup, avail) = if self.is_supported {
             (
                 CapabilitySupport::Supported {
-                    backend: self.backend_label.into(),
+                    backend: self.implementation.into(),
                 },
                 AvailabilityState::Available,
             )
@@ -164,7 +161,7 @@ impl DomainCapabilityProvider for FilePickerProvider {
                 id: "file.picker".into(),
                 category: "storage".into(),
                 requires_permission: true,
-                description: self.description.into(),
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
             },
             sup,
             avail,
@@ -179,7 +176,7 @@ impl DomainCapabilityProvider for FilePickerProvider {
         _args: &Value,
         picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let path = picked_path.ok_or(self.missing_path_err)?;
+        let path = picked_path.ok_or("file.picker requires a trusted host selection")?;
         Ok(json!({ "selected": path }))
     }
 }
@@ -580,12 +577,9 @@ impl MacosHostBackend {
             }),
             Arc::new(FilePickerProvider {
                 provider_id: "macos.file.picker",
-                implementation: "macos-nsopenpanel",
-                description: "macOS NSOpenPanel / Powerbox security-scoped selection",
+                implementation: "macos-host-confirmed-selection",
                 is_supported: cfg!(target_os = "macos"),
-                backend_label: "macos-nsopenpanel-or-explicit-path",
-                unsupported_reason: "macOS NSOpenPanel requires macOS host runner",
-                missing_path_err: "file.picker requires picked_path from NSOpenPanel/user selection",
+                unsupported_reason: "File selection confirmation requires a macOS host.",
             }),
             Arc::new(UnavailableCredentials("macos.credentials.keychain")),
             Arc::new(ClipboardProvider {
@@ -901,12 +895,9 @@ impl WindowsHostBackend {
             }),
             Arc::new(FilePickerProvider {
                 provider_id: "windows.file.picker",
-                implementation: "windows-ifileopendialog",
-                description: "Windows IFileOpenDialog / Win32 Shell picker",
+                implementation: "windows-host-confirmed-selection",
                 is_supported: cfg!(target_os = "windows"),
-                backend_label: "windows-ifileopendialog-or-explicit-path",
-                unsupported_reason: "IFileOpenDialog requires Windows host",
-                missing_path_err: "file.picker requires picked_path from IFileOpenDialog",
+                unsupported_reason: "File selection confirmation requires a Windows host.",
             }),
             Arc::new(UnavailableCredentials("windows.credentials.dpapi")),
             Arc::new(ClipboardProvider {
