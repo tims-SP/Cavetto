@@ -3,7 +3,7 @@ import {Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
-import {abortError, on} from "./events.ts";
+import {abortError, onLine} from "./events.ts";
 
 type Options = {
   input: NodeJS.ReadableStream;
@@ -12,6 +12,7 @@ type Options = {
   prompt?: string;
   signal?: AbortSignal;
   crlfDelay?: number;
+  escapeCodeTimeout?: number;
 };
 
 type QuestionOptions = {signal?: AbortSignal};
@@ -30,7 +31,9 @@ class LineReader extends EventEmitter {
   #prompt: string;
   #question: {answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
   #closed = false;
+  #iterator: AsyncIterableIterator<string> | undefined;
   line = "";
+  escapeCodeTimeout: number;
 
   constructor(options: Options | NodeJS.ReadableStream, output?: NodeJS.WritableStream) {
     super();
@@ -41,6 +44,13 @@ class LineReader extends EventEmitter {
     this.#prompt = setup.prompt ?? "> ";
     this.#crlfDelay = Math.max(100, setup.crlfDelay ?? 100);
     this.#signal = setup.signal;
+    if (setup.escapeCodeTimeout === undefined) {
+      this.escapeCodeTimeout = 500;
+    } else if (typeof setup.escapeCodeTimeout !== "number" || !Number.isFinite(setup.escapeCodeTimeout)) {
+      throw Object.assign(new TypeError("The property 'input.escapeCodeTimeout' is invalid. Received 500"), {code: "ERR_INVALID_ARG_VALUE"});
+    } else {
+      this.escapeCodeTimeout = setup.escapeCodeTimeout;
+    }
     if (this.#signal?.aborted) {
       process.nextTick(this.#onClose);
       return;
@@ -70,7 +80,7 @@ class LineReader extends EventEmitter {
   #data = (chunk: string | Buffer) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
     if (!text) return;
-    let start = text[0] === "\n" && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
+    let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.#closed; i++) {
       if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
@@ -127,15 +137,7 @@ class LineReader extends EventEmitter {
   pause() { this.input.pause(); this.emit("pause"); return this; }
   resume() { this.input.resume(); this.emit("resume"); return this; }
   [Symbol.asyncIterator]() {
-    const lines = on(this, "line", {close: ["close"]});
-    const reader = this;
-    return (async function* () {
-      try {
-        for await (const [line] of lines) yield String(line);
-      } finally {
-        reader.close();
-      }
-    })();
+    return this.#iterator ??= onLine(this);
   }
   protected ask(prompt: string, options: QuestionOptions, answer: Answer, cancel?: (error: Error) => void) {
     if (this.#closed || this.#question) {
