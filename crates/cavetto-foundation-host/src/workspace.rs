@@ -46,6 +46,8 @@ pub struct DesktopContext {
     pub catalog_incomplete: bool,
     /// Set by a trusted host capable of distinguishing OS input from RPCs.
     pub provider_access_available: bool,
+    /// Preflight for offering an optional role update. Grants no authority.
+    pub file_picker_available: bool,
     pub installed: Vec<InstalledSummary>,
 }
 
@@ -137,6 +139,10 @@ fn read_preferences(core: &Core) -> Result<Preferences, String> {
 }
 
 impl Dashboard {
+    pub(super) fn has_native_picker(&self) -> bool {
+        self.context.file_picker_available
+    }
+
     pub(super) fn provider_management(&self) -> bool {
         self.context.provider_access_available
     }
@@ -265,12 +271,17 @@ impl Workspace {
             && previous.manager_available == current.manager_available
             && previous.control_available == current.control_available
             && previous.provider_access_available == current.provider_access_available
+            && previous.file_picker_available == current.file_picker_available
             && previous.platform == current.platform
         {
             return Ok(());
         }
-        if previous.provider_access_available != current.provider_access_available {
-            if !current.provider_access_available {
+        if previous.provider_access_available != current.provider_access_available
+            || previous.file_picker_available != current.file_picker_available
+        {
+            if self.feed.busy()
+                && (!current.provider_access_available || !current.file_picker_available)
+            {
                 self.feed.dismiss();
             }
             if let Err(error) = self.refresh_reader_appearance(runtime) {

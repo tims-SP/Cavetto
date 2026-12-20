@@ -169,12 +169,15 @@ impl Workspace {
                 .is_ok_and(|support| support.select_file)
     }
 
+    fn can_upgrade_reader(&self) -> bool {
+        self.feed.source == Source::Legacy
+            && self.dashboard.provider_management()
+            && self.dashboard.has_native_picker()
+    }
+
     pub(super) fn feed_state(&self) -> Value {
         let can_open = self.can_select_feed();
-        let upgrade = if self.feed.source == Source::Legacy
-            && self.dashboard.provider_management()
-            && cfg!(target_os = "linux")
-        {
+        let upgrade = if self.can_upgrade_reader() {
             Some(if self.feed.review.is_some() {
                 "confirm"
             } else {
@@ -213,8 +216,7 @@ impl Workspace {
             && match intent {
                 Intent::Open => self.can_select_feed(),
                 _ => {
-                    cfg!(target_os = "linux")
-                        && self.feed.source == Source::Legacy
+                    self.can_upgrade_reader()
                         && (intent == Intent::Review) == self.feed.review.is_none()
                 }
             }

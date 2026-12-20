@@ -72,7 +72,7 @@ impl Workspace {
         self.access = ProviderAccess::activate(&mut self.core, runtime, &self.apps, false)?;
         self.feed.status = Some(
             if upgraded {
-                "Reader updated. To share articles, allow Reader in Apps."
+                "Reader updated. You can now open a local feed."
             } else {
                 "Update failed. The previous Reader was restored."
             }

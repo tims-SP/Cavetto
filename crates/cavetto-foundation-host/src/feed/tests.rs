@@ -176,6 +176,25 @@ fn only_exact_legacy_reader_uses_two_distinct_confirmed_gestures_to_upgrade() ->
     let old_bytes = fs::read(dir.join("reader-progress.json")).unwrap();
     assert_eq!(app.feed.source, Source::Legacy);
     assert!(app.core.library_support(&old).is_err());
+    // Do not ask a user to trade a functioning connection for a chooser
+    // the current host cannot open. Its presence alone grants no access.
+    assert!(app.feed_state()["upgrade"].is_null());
+    assert!(request(
+        &mut app,
+        &mut rt,
+        "reader-feed-upgrade",
+        "review_feed_update"
+    )
+    .is_err());
+    let desktop = DesktopContext {
+        platform: "linux".into(),
+        provider_access_available: true,
+        file_picker_available: true,
+        ..Default::default()
+    };
+    app.set_desktop_context(&mut rt, desktop.clone())?;
+    assert_eq!(app.feed_state()["upgrade"], "available");
+    assert!(app.core.library_support(&old).is_err());
     assert!(request(
         &mut app,
         &mut rt,
@@ -226,6 +245,26 @@ fn only_exact_legacy_reader_uses_two_distinct_confirmed_gestures_to_upgrade() ->
         "review_feed_update",
     )?;
     app.apply_feed_request(&mut rt, review)?;
+    let stale = request(
+        &mut app,
+        &mut rt,
+        "reader-feed-confirm",
+        "confirm_feed_update",
+    )?;
+    let mut offline = desktop.clone();
+    offline.file_picker_available = false;
+    app.set_desktop_context(&mut rt, offline)?;
+    assert!(app.feed.review.is_none());
+    assert!(app.apply_feed_request(&mut rt, stale).is_err());
+    assert_eq!(app.core.manifest(APPS[READER])?.version, 1);
+    app.set_desktop_context(&mut rt, desktop)?;
+    let review = request(
+        &mut app,
+        &mut rt,
+        "reader-feed-upgrade",
+        "review_feed_update",
+    )?;
+    app.apply_feed_request(&mut rt, review)?;
     let confirm = request(
         &mut app,
         &mut rt,
@@ -233,6 +272,12 @@ fn only_exact_legacy_reader_uses_two_distinct_confirmed_gestures_to_upgrade() ->
         "confirm_feed_update",
     )?;
     app.apply_feed_request(&mut rt, confirm.clone())?;
+    // Sharing is a live permission. A static upgrade receipt must not claim
+    // it remains off after a subsequent user approval in Apps.
+    assert_eq!(
+        app.feed_state()["status"],
+        "Reader updated. You can now open a local feed."
+    );
     assert!(app.apply_feed_request(&mut rt, confirm).is_err());
     assert!(!old.is_live());
     assert_eq!(app.apps[&READER].target, old_vm);
