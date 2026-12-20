@@ -65,6 +65,23 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 
 ---
 
+### 同一 UI Kit 的原生和浏览器输入
+
+在 Linux 安装下节的 X11 测试依赖和 Chromium，按[目标工作流](../../.github/workflows/cavetto-core-target.yml)生成桌面 Host、CLI、Web Bridge、Rune Web 和 SpiderMonkey WASI 资源。两个进程都加载同一个 `dist/uikit-showcase.debug.js`。分别写入不同目录，保留失败时的截图。
+
+```sh
+python3 tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host \
+  --native-height 700 --expect-engine spidermonkey \
+  --screenshots-dir target/reports/linux/uikit-cli-screenshots --out target/reports/linux/uikit-cli-e2e-report.json
+python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-bridge \
+  --expect-engine spidermonkey \
+  --screenshots-dir target/reports/web/uikit-cli-screenshots --out target/reports/web/uikit-cli-e2e-report.json
+```
+
+[输入套件](../../tools/e2e/run-uikit-cli-suite.py)保留 58 次 CLI 操作和按视口需要执行的滚动。在两个隔离的 X11 桌面中，[锚点复查](../../tools/e2e/uikit_anchors.py)另外发送 10 次主键点击和 2 次 Esc。先点开 Tooltip 和 Popover，分别重按触发器、点右边缘外 2 个逻辑像素、按 Esc，逐次确认新的已绘制修订和浮层移除。原生坐标相对客户区，浏览器坐标包含窗口装饰和预览栏的实际偏移。
+
+[离线校验](../../tools/verify_core_targets.py)读取 `anchored-press.json`，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 12 幅截图。其他桌面依旧核对既有的 8 幅截图和 CLI 序列。复查早期 Rune 记录请在生成该记录的提交上使用对应校验器。
+
 ### Linux 合成效果和真实输入
 
 准备 Node、Rust、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 gdbus。GPU 组合还需 Vulkan 驱动，可使用 Mesa Lavapipe。先构建同一份源码，再让两个独立的 X11 桌面分别运行它。保留两份结果。

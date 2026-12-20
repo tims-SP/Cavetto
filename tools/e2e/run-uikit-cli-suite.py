@@ -4,7 +4,7 @@
 Drives a native Dev Host or the live Rune Chrome Preview (`cavetto-web-bridge` + `cavetto-rune-web-host`) exclusively
 through `cavetto-dev` CLI (`--ready-file`, `targets --prune`, `wait --ready`, cached
 `acquire`, `act`, `query`, `wait`, `capture --out`, `app status`, `app reload`,
-`cap list`, `trace`), plus real OS keyboard (`Tab`, `Escape`) events.
+`cap list`, `trace`), plus OS keyboard events and X11 pointer presses.
 """
 
 import argparse
@@ -21,12 +21,14 @@ from PIL import Image, ImageStat
 
 if __package__:
     from .dev_credentials import control_env, control_failure
+    from .uikit_anchors import run_anchors
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
         vector_pixels, verify_selections, visible_bounds,
     )
 else:
     from dev_credentials import control_env, control_failure
+    from uikit_anchors import run_anchors
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, Body, chart_pixels, separator_pixels,
         vector_pixels, verify_selections, visible_bounds,
@@ -512,6 +514,17 @@ def run_suite(args: argparse.Namespace) -> dict:
                     assert label["name"] == menu_actions[overlay_id], label
                     menu_receipts[overlay_id] = label["name"]
 
+            anchors = None
+            if use_xvfb:
+                from project_x11 import X11
+                anchors = run_anchors(
+                    X11(env, (chrome_proc or bridge_proc).pid),
+                    lambda name: run_cli(cli_bin, ready_file, "query", "--id", name)["data"],
+                    lambda path: capture_and_verify_png(cli_bin, ready_file, path),
+                    screenshots_dir,
+                    browser=None if native else reports["windowGeometry"],
+                )
+
             # Capture Sheet while open, then close
             act("showcase-open-sheet-btn")
             wait_bounds(cli_bin, ready_file, "showcase-sheet")
@@ -719,6 +732,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                 "observed_control_count": len(body.coverage),
                 "overlays_verified": len(overlay_flows) + 2,  # Dialog and Sheet have separate flows.
                 "menu_actions": menu_receipts,
+                "anchored_presses": anchors,
                 "selected_dates": selected_dates,
                 "tab_visits": tab_visits,
                 "motion_verified": {

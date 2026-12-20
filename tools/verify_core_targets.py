@@ -18,6 +18,7 @@ from PIL import Image, ImageStat
 if __package__:
     from .collect_standard_baseline import validate_measurements, validate_suite_cell
     from .e2e.effect_pixels import check_effect_pixels, validate_effect_stats
+    from .e2e.uikit_anchors import PANELS, verify_press
     from .e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
     from .e2e.foundation_motion import check_navigation, check_reader_progress
     from .e2e.foundation_pixels import reader_pixels
@@ -28,6 +29,7 @@ if __package__:
 else:
     from collect_standard_baseline import validate_measurements, validate_suite_cell
     from e2e.effect_pixels import check_effect_pixels, validate_effect_stats
+    from e2e.uikit_anchors import PANELS, verify_press
     from e2e.uikit_viewport import chart_pixels, separator_pixels, vector_pixels, verify_controls, verify_selections
     from e2e.foundation_motion import check_navigation, check_reader_progress
     from e2e.foundation_pixels import reader_pixels
@@ -288,6 +290,18 @@ def verify_cpu_capture(cell, raw):
     return {"filtered_edges": actual["filtered_edges"], "steps": 20}
 
 
+def verify_anchor_frames(z, prefix, result):
+    require(isinstance(result, dict) and set(result) == set(PANELS)
+            and result == read(z, prefix + "anchored-press"), "missing X11 overlay evidence")
+    for kind in PANELS:
+        proof = result[kind]
+        for state in ("open", "closed"):
+            screenshot(z, prefix + f"03-{kind}-{state}", proof["captures"][state])
+        with Image.open(io.BytesIO(z.read(prefix + f"03-{kind}-open.png"))) as opened, \
+                Image.open(io.BytesIO(z.read(prefix + f"03-{kind}-closed.png"))) as closed:
+            verify_press(kind, proof, opened, closed)
+
+
 def check_uikit(z, target):
     report = read(z, "uikit-cli-e2e-report")
     require(report["schema"] == "cavetto-uikit-cli-acceptance/v2", "unexpected UI Kit schema")
@@ -305,6 +319,11 @@ def check_uikit(z, target):
                                             "desktop_mobile", "hero_in_flight", "motion_lab", "separator", "vector"}
             and read(z, prefix + "matrix")["activeTarget"]["os"] == target, "UI Kit target")
     actions = log["actions"]
+    if target in ("linux", "web"):
+        require(report.get("display") == "Xvfb", "expected private X11 display")
+        verify_anchor_frames(z, prefix, report.get("anchored_presses"))
+    else:
+        require(report.get("anchored_presses") is None, "X11 evidence on non-X11 desktop")
     verify_menu_actions(actions, report["menu_actions"])
     verify_selections(actions, report["selected_dates"], report["tab_visits"])
     require(report["observed_control_count"] == len(report["observed_controls"]), "UI Kit control count")
@@ -346,8 +365,11 @@ def check_uikit(z, target):
     with Image.open(io.BytesIO(z.read(prefix + "05-vector.png"))) as image:
         require(vector_pixels(image, report["viewport"], observed["p0-vector-canvas"]) == report["vector"],
                 "custom paint output does not match the measured bounds")
+    anchors = report.get("anchored_presses") or {}
     return {"inputs": len(actions), "scrolls": len(log["scrolls"]), "overlays": report["overlays_verified"],
-            "screens": len(report["captures"]), "tween": tween}
+            "xtest_anchor_actions": sum(2 * len(panel["gestures"]) for panel in anchors.values()),
+            "screens": len(report["captures"]) + sum(len(panel["captures"]) for panel in anchors.values()),
+            "tween": tween}
 
 
 def check_replay(z, target):
