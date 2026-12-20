@@ -153,6 +153,41 @@ class NotesProject:
         return revision
 
 
+def project_artifact(project, profile, app_id="org.example.notes", *, guide=False):
+    """Match on-disk code to the inputs actually consumed by the public build."""
+    require(profile in ("debug", "release"), "unknown SDK build profile")
+    bundle = project.bundle if profile == "debug" else project.root / "dist/app.js"
+    manifest = json.loads(bundle.with_name(bundle.name + ".manifest.json").read_text())
+    fingerprint = sha256(bundle)
+    require(manifest["artifact_id"] == app_id and manifest["version"] == 1
+            and manifest["build_profile"] == profile and manifest["framework"] == "solid"
+            and manifest["artifact_digest"] == fingerprint, "wrong notes build")
+    inputs = {"src/main.tsx": sha256(project.source), "cavetto.json": sha256(project.root / "cavetto.json")}
+    for name, digest in inputs.items():
+        entries = [m["digest"] for m in manifest["modules"] if m["module_id"] == name]
+        # The notes scaffold imports its manifest as a module. Standalone
+        # guides can use the CLI config without importing it in TypeScript.
+        if guide and name == "cavetto.json" and not entries:
+            continue
+        require(entries == [digest], "wrong source or duplicate module: " + name)
+    if guide:
+        config = json.loads((project.root / "cavetto.json").read_text())
+        require(config["id"] == manifest["artifact_id"] and config["version"] == manifest["version"]
+                and config["name"] == manifest["name"] and config["permissions"] == manifest["capabilities"],
+                "guide build does not match cavetto.json")
+        mapping = bundle.with_name(bundle.name + ".map")
+        require(manifest["code_revision"] == "rev-" + fingerprint[:12], "revision does not identify this bundle")
+        if profile == "release":
+            require(manifest["sourcemap_file"] is None and manifest["sourcemap_digest"] is None
+                    and not mapping.exists() and b"sourceMappingURL=" not in bundle.read_bytes(),
+                    "release example contains a source map")
+        else:
+            require(manifest["sourcemap_file"] == mapping.name and manifest["sourcemap_digest"] == sha256(mapping),
+                    "debug example source map missing or stale")
+    return dict(source_sha256=inputs["src/main.tsx"], config_sha256=inputs["cavetto.json"],
+                bundle_sha256=fingerprint, revision=manifest["code_revision"])
+
+
 def run_guide(description, control, exercise):
     """Compile one published SDK example and use its controls on both real hosts."""
     import argparse
@@ -174,13 +209,23 @@ def run_guide(description, control, exercise):
         temp = Path(scratch)
         native = import_module("run-native-project").NativeNotes(args, temp)
         native.example(control)
+        source = sha256(native.source)
+        config = sha256(native.root / "cavetto.json")
+        native.run(["npm", "run", "build"])
+        release = project_artifact(native, "release", guide=True)
+        require(release["source_sha256"] == source and release["config_sha256"] == config,
+                "release guide inputs changed during the build")
+        native.record("guide-built", control=control, source_sha256=source,
+                      release_sha256=release["bundle_sha256"], config_sha256=release["config_sha256"])
         original_env = native.env
         with desktop(temp, native.env) as env:
             native.env = env
             with native.start("native", 1, False, controls=(control,)):
                 exercise(native, native.click, native.window.key, native.window.screenshot)
         native.env = original_env
-        inputs = sha256(native.source), sha256(native.bundle)
+        debug = project_artifact(native, "debug", guide=True)
+        require(debug["source_sha256"] == source and debug["config_sha256"] == release["config_sha256"],
+                "native guide inputs changed during the test")
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=args.executable)
             try:
@@ -190,5 +235,8 @@ def run_guide(description, control, exercise):
                              lambda path: web.page.screenshot(path=path))
             finally:
                 browser.close()
-        require(inputs == (sha256(web.source), sha256(web.bundle)), "The two hosts tested different artifacts")
-        native.record("same-project-passed", source_sha256=inputs[0], bundle_sha256=inputs[1])
+        require(project_artifact(web, "debug", guide=True) == debug,
+                "the two hosts tested different artifacts")
+        require(project_artifact(web, "release", guide=True) == release, "preview replaced release artifacts")
+        native.record("same-project-passed", source_sha256=source, bundle_sha256=debug["bundle_sha256"],
+                      release_sha256=release["bundle_sha256"])

@@ -12,7 +12,7 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(TOOLS / "e2e"), *sys.path]):
     suite = importlib.import_module("run-ecosystem")
-    from project_sdk import NotesProject, sha256
+    from project_sdk import NotesProject, project_artifact, sha256
 
 
 class ProjectChecks(unittest.TestCase):
@@ -56,6 +56,33 @@ class ProjectChecks(unittest.TestCase):
                 self.sidecar.write_text(json.dumps({**self.manifest, **change}))
                 with self.assertRaises(AssertionError):
                     suite.artifact(self.project, "debug")
+
+    def test_guide_verifies_source_maps_and_config_without_a_json_import(self):
+        self.config.write_text(json.dumps(dict(id="org.example.notes", name="Guide", version=1, permissions=[])))
+        mapping = self.project.bundle.with_suffix(".js.map")
+        mapping.write_text("{}")
+        modules = self.manifest["modules"][:1]
+        debug = dict(self.manifest, name="Guide", capabilities=[], modules=modules,
+                     code_revision="rev-" + sha256(self.project.bundle)[:12],
+                     sourcemap_file=mapping.name, sourcemap_digest=sha256(mapping))
+        self.sidecar.write_text(json.dumps(debug))
+        self.assertEqual(project_artifact(self.project, "debug", guide=True)["config_sha256"], sha256(self.config))
+        with self.assertRaisesRegex(AssertionError, "cavetto.json"):
+            suite.artifact(self.project, "debug")  # The notes app imports its configuration.
+        for change in ({"modules": []}, {"modules": self.manifest["modules"]}, {"name": "Other"},
+                       {"capabilities": ["storage.app"]}, {"code_revision": "rev-old"}, {"sourcemap_digest": ""}):
+            with self.subTest(field=list(change)):
+                self.sidecar.write_text(json.dumps({**debug, **change}))
+                with self.assertRaises(AssertionError):
+                    project_artifact(self.project, "debug", guide=True)
+        bundle = self.project.root / "dist/app.js"
+        bundle.write_text(self.project.bundle.read_text())
+        release = dict(debug, build_profile="release", sourcemap_file=None, sourcemap_digest=None)
+        bundle.with_suffix(".js.manifest.json").write_text(json.dumps(release))
+        self.assertEqual(project_artifact(self.project, "release", guide=True)["bundle_sha256"], sha256(bundle))
+        bundle.with_suffix(".js.map").write_text("{}")
+        with self.assertRaisesRegex(AssertionError, "source map"):
+            project_artifact(self.project, "release", guide=True)
 
     def test_second_host_never_reinstalls_or_silently_switches_packages(self):
         root = self.project.root

@@ -14,7 +14,7 @@ import re
 import tempfile
 
 from manager_x11 import portal_services
-from project_sdk import require, sha256, until
+from project_sdk import project_artifact, require, sha256, until
 from project_x11 import desktop
 
 NativeNotes = import_module("run-native-project").NativeNotes
@@ -40,19 +40,7 @@ def changed_template(source):
 
 
 def artifact(project, profile):
-    """Match on-disk code to the inputs actually consumed by the public build."""
-    bundle = project.bundle if profile == "debug" else project.root / "dist/app.js"
-    manifest = json.loads(bundle.with_name(bundle.name + ".manifest.json").read_text())
-    fingerprint = sha256(bundle)
-    require(manifest["artifact_id"] == registry.APP and manifest["version"] == 1
-            and manifest["build_profile"] == profile and manifest["framework"] == "solid"
-            and manifest["artifact_digest"] == fingerprint, "wrong notes build")
-    inputs = {"src/main.tsx": sha256(project.source), "cavetto.json": sha256(project.root / "cavetto.json")}
-    for name, digest in inputs.items():
-        entries = [m["digest"] for m in manifest["modules"] if m["module_id"] == name]
-        require(entries == [digest], "wrong source or duplicate module: " + name)
-    return dict(source_sha256=inputs["src/main.tsx"], config_sha256=inputs["cavetto.json"],
-                bundle_sha256=fingerprint, revision=manifest["code_revision"])
+    return project_artifact(project, profile, registry.APP)
 
 
 def shared_revision(native, web):
