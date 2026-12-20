@@ -169,6 +169,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - Linux 上通过 Rust 的 `socket2` 设置 TCP 选项，`resetAndDestroy()` 使用零延迟关闭。套接字与监听器的 `unref()` 只影响事件循环是否等待，连接仍占用配额。HTTP/2 服务端销毁会话时会取消活动流，并拒绝在对端收到 GOAWAY 之前已经发出的后续请求。
 - `console.table` 支持数组、对象、集合和 Map。SpiderMonkey 缺少非消耗式迭代器预览，表格会推进传入的 Map 或 Set 迭代器，二元数组值也可能被当成条目。控制台的 TTY 清屏和颜色在自定义输出流上验证。
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
+- [格式化对照](../../tools/node-compat/format-interop.mts) 比较 util.format、inspect 的稀疏数组尾部空位、额外属性、数组子类、类实例、无原型对象及参数校验。原型被显式置空后，SpiderMonkey 不再提供原始构造器名称，官方 test-util-format.js 在该断言仍失败。
 - [模块对照](../../tools/node-compat/module-interop.mts) 分别在开启和关闭 Source Map 时比对 22 种路径输入、配置状态、入口映射、调用位置及搜索路径。原生端读取宿主显式传入的 `NODE_OPTIONS=--enable-source-maps`，入口脚本只解析内联数据或应用私有文件。SpiderMonkey 保留原有堆栈格式。生成代码开关记录在配置中，未加载运行时生成的脚本。
 - 单独运行的 `test-find-package-json.js` 仍在动态加载嵌套 CJS 文件时失败。前面的参数校验和文件 URL 断言通过，后续 ESM、子进程、加载钩子等分支未完整验证。
 - 另行运行的 `test-util-format.js` 未通过，不计入 510 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。

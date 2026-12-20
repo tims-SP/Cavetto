@@ -53,10 +53,53 @@ export function display(value:unknown, options:InspectOptions):string {
   if(typeof value==="function" && !value.name && !options.showHidden && !Object.keys(value).length) return "[Function (anonymous)]";
   if(value && typeof value==="object" && options.customInspect===false && Object.getOwnPropertySymbols(value).length &&
       Object.getPrototypeOf(value)===Object.prototype) return shallow(value,options);
+  if (value && typeof value==="object" && options.customInspect!==false &&
+      (options.depth == null || options.depth >= 2) && flatInspectable(value,options)) return shallow(value,options);
   const result=legacyInspect(value,options);
   if(result.startsWith("{ ") && result.endsWith(" }") && result.includes("\n") && options.compact!==true)
     return "{\n  "+result.slice(2,-2)+"\n}";
   return result;
+}
+
+// Decide whether a value can be rendered one level deep without losing
+// information: flat arrays with holes or a subclass, null-prototype objects,
+// and class instances whose own enumerable fields are all primitives. Built-ins,
+// cycles, nested objects, accessors and custom inspection hooks fall back to
+// the legacy formatter.
+function flatInspectable(value:object,options:InspectOptions):boolean {
+  if (options.showHidden || options.colors || options.sorted || custom in value) return false;
+  if (Symbol.toStringTag in value || value instanceof Error || value instanceof RegExp ||
+      value instanceof Date || value instanceof Number || value instanceof String ||
+      value instanceof Boolean || ArrayBuffer.isView(value)) return false;
+  const proto=Object.getPrototypeOf(value);
+  const array=Array.isArray(value);
+  if (array) {
+    if (proto!==Array.prototype && proto!==null) {
+      const ctor=proto && Object.getOwnPropertyDescriptor(proto,"constructor")?.value;
+      if (typeof ctor!=="function" || ctor===Array) return false;
+    }
+    if (value.length > (options.maxArrayLength ?? 100)) return false;
+  } else if (proto!==null) {
+    if (proto===Object.prototype) return false;
+    const ctor=Object.getOwnPropertyDescriptor(proto,"constructor")?.value;
+    if (typeof ctor!=="function" || ctor===Object) return false;
+  }
+  let indexed=0;
+  for (const key of Reflect.ownKeys(value)) {
+    const d=Object.getOwnPropertyDescriptor(value,key);
+    if (!d?.enumerable) continue;
+    if (array && typeof key==="string" && /^(0|[1-9]\d*)$/.test(key) && Number(key)<value.length) {
+      indexed++;
+    } else if (array && typeof key==="string" && /^(0|[1-9]\d*)$/.test(key)) {
+      return false;
+    }
+    if (!("value" in d)) return false;
+    const item=d.value;
+    if (item===value) return false;
+    if (item && typeof item==="object") return false;
+  }
+  if (array && indexed===value.length && proto===Array.prototype) return false;
+  return true;
 }
 
 // At depth zero, collapse non-empty children without invoking their getters.
@@ -74,14 +117,16 @@ function shallow(value:object,options:InspectOptions):string {
     if(gap>0) fields.push("<"+gap+" empty item"+(gap>1?"s":"")+">");
   };
   const opts={...options,depth:0,colors:false};
+  let trailing=false;
   for(const key of Reflect.ownKeys(value)){
     const d=Object.getOwnPropertyDescriptor(value,key);
     if(!d?.enumerable) continue;
     let label="";
-    if(array && typeof key==="string" && String(Number(key))===key && Number(key)>=0 && Number(key)<value.length && Number.isInteger(+key)) {
-      skip(+key);
-      index=+key+1;
+    if(array && typeof key==="string" && /^(0|[1-9]\d*)$/.test(key) && Number(key)<value.length) {
+      skip(Number(key));
+      index=Number(key)+1;
     } else {
+      if(array && !trailing){skip(value.length);trailing=true;}
       label=(typeof key==="symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key)?key:display(key,opts))+": ";
     }
     const item:unknown=d.value;
@@ -90,7 +135,7 @@ function shallow(value:object,options:InspectOptions):string {
       (Array.isArray(item) ? "[Array]" : "[Object]") : display(item,opts);
     fields.push(label+text);
   }
-  if(array) skip(value.length);
+  if(array && !trailing) skip(value.length);
   if(!array && fields.join(", ").length+prefix.length+4>(options.breakLength??80))
     return prefix+"{\n  "+fields.join(",\n  ")+"\n}";
   return prefix+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
