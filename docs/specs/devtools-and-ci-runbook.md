@@ -161,6 +161,8 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 打包器从本轮 Cargo 的 JSON 输出识别唯一的 `cavetto` 可执行文件，核对工作区、包版本、桌面源码入口和产物路径。默认发布配置使用优化等级 3，关闭调试断言和测试模式，只启用 `bundled-desktop` 和 `spidermonkey`。Cargo 可以复用匹配的缓存。收到成功的 `build-finished` 后，打包器核对暂存副本的摘要再移除符号。单独执行 `cavetto --check` 只校验程序内嵌资源，无法确认构建配置或窗口是否可操作。
 
+开发套件默认开启 `control-server` 和引擎调试能力。本地无监听调试可以用 `--no-default-features --features devtools` 单独构建宿主。正式桌面用 `--no-default-features --features bundled-desktop`。打包器还在同一次 Cargo 构建中核对 SpiderMonkey 适配器的来源和特性，拒绝意外带入调试脚本、MCP 或其他可选依赖。暂存后的二进制还要检查引擎调试脚本标记。
+
 在未安装 Cavetto 的 Linux 机器上以普通用户运行。除上述窗口和开发依赖外，还要准备 `dpkg`、`desktop-file-validate`、`gio` 和 `xprop`。将同一构建的 portable 压缩包、Debian 包与 `SHA256SUMS` 放入单独目录。[Linux 安装工作流](../../.github/workflows/cavetto-linux-desktop.yml)从仓库构建发布版 CLI 和 SDK。已有产物时，可直接指定路径。
 
 ```sh

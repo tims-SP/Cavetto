@@ -109,6 +109,17 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             "filenames": [str(binary)], "executable": str(binary), "fresh": False,
         }
 
+    def engine_artifact(self, project):
+        engine = project / "crates/cavetto-spidermonkey"
+        manifest = self.file(engine / "Cargo.toml", b'[package]\nname = "cavetto-spidermonkey"\nversion = "0.1.0"')
+        source = self.file(engine / "src/lib.rs", b"pub struct Runtime;")
+        return {
+            "reason": "compiler-artifact", "package_id": "path+" + engine.as_uri() + "#0.1.0",
+            "manifest_path": str(manifest), "features": [], "fresh": True,
+            "target": {"name": "cavetto_spidermonkey", "kind": ["lib"], "crate_types": ["lib"],
+                       "src_path": str(source)},
+        }
+
     def test_target_directory_uses_cargo_working_directory(self):
         project = self.root / "nested" / "源码 100%\u2028测试"
         library = {"reason": "compiler-artifact", "target": {"name": "cavetto", "kind": ["lib"]}}
@@ -119,7 +130,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             target = project / (configured or "target")
             artifact = self.cargo_artifact(project, target)
             artifact["fresh"] = configured is None
-            events = "\n".join(json.dumps(e, ensure_ascii=False) for e in (library, artifact, other, done))
+            events = "\n".join(json.dumps(e, ensure_ascii=False)
+                               for e in (library, self.engine_artifact(project), artifact, other, done))
             with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
                   patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
                   patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
@@ -134,23 +146,51 @@ class LinuxDesktopPackageTests(unittest.TestCase):
     def test_success_exit_does_not_substitute_for_complete_cargo_metadata(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
         done = {"reason": "build-finished", "success": True}
         with patch.object(desktop, "ROOT", self.root):
             for messages in ([], [done], [artifact], [artifact, {"reason": "build-finished"}],
                              [artifact, {**done, "success": False}], [artifact, artifact, done],
                              [done, artifact], [artifact, done, done], [None, done]):
                 with self.subTest(events=messages), self.assertRaises(ValueError):
-                    desktop.cargo_release("\n".join(map(json.dumps, messages)), target)
+                    desktop.cargo_release("\n".join(map(json.dumps, [engine, *messages])), target)
             with self.assertRaises(ValueError):
                 desktop.cargo_release("not-json\n" + json.dumps(done), target)
+
+    def test_dependency_features_are_checked_even_when_the_desktop_flags_are_correct(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
+        done = {"reason": "build-finished", "success": True}
+        with patch.object(desktop, "ROOT", self.root):
+            def check(*dependencies):
+                rows = (*dependencies, artifact, done)
+                return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
+
+            for fresh in (True, False):
+                self.assertEqual(check({**engine, "fresh": fresh}), target / "release/cavetto")
+                for features in (["devtools"], ["node-compat"], None, ""):
+                    with self.subTest(features=features, fresh=fresh), self.assertRaisesRegex(ValueError, "features"):
+                        check({**engine, "fresh": fresh, "features": features})
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                check()
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                check(engine, engine)
+            with self.assertRaisesRegex(ValueError, "source"):
+                check({**engine, "manifest_path": artifact["manifest_path"]})
+            with self.assertRaisesRegex(ValueError, "source"):
+                check({**engine, "target": {**engine["target"], "src_path": artifact["target"]["src_path"]}})
+            with self.assertRaisesRegex(ValueError, "control server"):
+                check(engine, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
 
     def test_release_metadata_binds_executable_to_profile_features_and_entry(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
         done = {"reason": "build-finished", "success": True}
 
         def check(**overrides):
-            rows = ({**artifact, **overrides}, done)
+            rows = (engine, {**artifact, **overrides}, done)
             return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
         with patch.object(desktop, "ROOT", self.root):
@@ -202,6 +242,12 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         manifest = self.file("shell.js.manifest.json", b'{"build_profile":"release"}')
         binary = self.file("cavetto", b"ELF\0" + script.read_bytes() + b"\0" + manifest.read_bytes())
         desktop.verify_embedded(binary, [script, manifest])
+        original = binary.read_bytes()
+        for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
+            binary.write_bytes(original + b"\x00" + marker)
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "debugger"):
+                desktop.verify_embedded(binary, [script, manifest])
+        binary.write_bytes(original)
         manifest.write_bytes(b'{"build_profile":"debug"}')
         with self.assertRaisesRegex(ValueError, "shell.js.manifest.json"):
             desktop.verify_embedded(binary, [script, manifest])

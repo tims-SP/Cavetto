@@ -69,6 +69,7 @@ impl UiEventSink for JsQueue {
 }
 
 pub mod project;
+#[cfg(feature = "devtools")]
 pub mod replay_target;
 mod sm_host;
 
@@ -113,7 +114,7 @@ impl RuntimeBundle {
 }
 
 fn scope_debug_supported() -> bool {
-    cavetto_spidermonkey::devtools_supported()
+    cfg!(feature = "devtools") && cavetto_spidermonkey::devtools_supported()
 }
 
 pub mod mobile_bundles {
@@ -266,6 +267,7 @@ pub struct LiveBridge {
     pub host_input_tx: async_channel::Sender<HostInputJob>,
     pub ui_backend: Arc<dyn UiBackendHost>,
     ui_identity: cavetto_scene_mutation::ui_backend::UiBackendIdentity,
+    #[cfg(feature = "devtools")]
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
     pub bundle_source: BundleSource,
@@ -661,16 +663,19 @@ impl HostDriver for LiveBridge {
         }
     }
 
+    #[cfg(feature = "devtools")]
     fn set_debugger_lease(&self, remaining: Duration) {
         if let Some(ctrl) = self.sm_debug_ctrl.lock().as_ref() {
             ctrl.set_lease(remaining);
         }
     }
 
+    #[cfg(feature = "devtools")]
     fn take_debugger_expiry(&self) -> bool {
         self.sm_debug_ctrl.lock().as_ref().is_some_and(|ctrl| ctrl.take_expired_pause())
     }
 
+    #[cfg(feature = "devtools")]
     fn disconnect_debugger(&self, closing: bool) -> bool {
         if let Some(ctrl) = self.sm_debug_ctrl.lock().as_ref() {
             if closing {
@@ -682,6 +687,7 @@ impl HostDriver for LiveBridge {
         true
     }
 
+    #[cfg(feature = "devtools")]
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
         let Some(ctrl) = self.sm_debug_ctrl.lock().clone() else {
             return Ok(None);
@@ -693,6 +699,7 @@ impl HostDriver for LiveBridge {
         Ok(ctrl.take_pause_frames(Duration::from_millis(600)))
     }
 
+    #[cfg(feature = "devtools")]
     fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -706,6 +713,7 @@ impl HostDriver for LiveBridge {
         Ok(())
     }
 
+    #[cfg(feature = "devtools")]
     fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
         self.sm_debug_ctrl
             .lock()
@@ -713,6 +721,7 @@ impl HostDriver for LiveBridge {
             .and_then(|c| c.take_pending_pause())
     }
 
+    #[cfg(feature = "devtools")]
     fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -720,6 +729,16 @@ impl HostDriver for LiveBridge {
             .clone()
             .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
         ctrl.step_or_continue(action, Duration::from_secs(10))
+    }
+
+    #[cfg(not(feature = "devtools"))]
+    fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+        Err("UNSUPPORTED_CAPABILITY: this host has no debugger".into())
+    }
+
+    #[cfg(not(feature = "devtools"))]
+    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: this host has no debugger".into())
     }
 
     fn host_telemetry(&self) -> Value {
@@ -980,6 +999,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "ui.trajectory timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn read_provider_fields(&self, provider_id: Option<&str>) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -991,6 +1011,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "read_provider_fields timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn dispatch_state_edit(&self, provider_id: &str, field: &str, value: &Value) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -1006,6 +1027,7 @@ impl HostDriver for LiveBridge {
         Ok(val.get("readback").cloned().unwrap_or(val))
     }
 
+    #[cfg(feature = "devtools")]
     fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -1018,6 +1040,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "dispatch_store_action timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn install_host_override(&self, kind: &str, config: &Value) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -1030,6 +1053,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "install_host_override timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn remove_host_override(&self, id: &str) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -1044,11 +1068,11 @@ impl HostDriver for LiveBridge {
     fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
         cavetto_runtime::LiveHostCapabilities {
             interactive: true,
-            eval: true,
+            eval: cfg!(feature = "devtools"),
             source_reload: matches!(&self.bundle_source, BundleSource::FilePath { path, .. } if project::is_project(path)),
-            provider_edit: true,
-            store_dispatch: true,
-            replay: true,
+            provider_edit: cfg!(feature = "devtools"),
+            store_dispatch: cfg!(feature = "devtools"),
+            replay: cfg!(feature = "devtools"),
         }
     }
 
@@ -1056,6 +1080,7 @@ impl HostDriver for LiveBridge {
         true
     }
 
+    #[cfg(feature = "devtools")]
     fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -1068,6 +1093,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "eval_source_in_scene timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -1077,6 +1103,7 @@ impl HostDriver for LiveBridge {
         ctrl.eval_in_frame(frame_index, expression, Duration::from_secs(10))
     }
 
+    #[cfg(feature = "devtools")]
     fn debugger_snapshot(&self) -> Result<Value, String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -1086,6 +1113,7 @@ impl HostDriver for LiveBridge {
         ctrl.snapshot(Duration::from_secs(10))
     }
 
+    #[cfg(feature = "devtools")]
     fn debugger_set_variable_in_frame(
         &self,
         frame_index: u32,
@@ -1100,6 +1128,7 @@ impl HostDriver for LiveBridge {
         ctrl.set_variable_in_frame(frame_index, name, value, Duration::from_secs(10))
     }
 
+    #[cfg(feature = "devtools")]
     fn open_replay_target(
         &self,
         manifest: &Value,
@@ -1245,8 +1274,11 @@ pub fn start_host(
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     // Wakes are level-triggered. Commands and Scene deltas are not coalesced.
     let (wake_tx, wake_rx) = async_channel::bounded(1);
-    let inspector_holder = Arc::new(Mutex::new(Some(services.inspector.clone())));
-    let sm_debug_ctrl = Arc::new(Mutex::new(None));
+    #[cfg(feature = "devtools")]
+    let tools = sm_host::DevTools {
+        inspector: Arc::new(Mutex::new(Some(services.inspector.clone()))),
+        ..Default::default()
+    };
 
     let ui_backend_identity = ui_backend.identity();
     let (js_tx, engine_version, owner) = sm_host::spawn(
@@ -1254,9 +1286,9 @@ pub fn start_host(
         data_dir.join("apps"),
         shared.clone(),
         wake_tx,
-        inspector_holder,
-        Some(sm_debug_ctrl.clone()),
         sm_host::HostServices {
+            #[cfg(feature = "devtools")]
+            tools: tools.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
             source: Some(bundle_source.clone()),
         },
@@ -1269,7 +1301,8 @@ pub fn start_host(
         host_input_tx,
         ui_backend: ui_backend.clone(),
         ui_identity: ui_backend_identity.clone(),
-        sm_debug_ctrl,
+        #[cfg(feature = "devtools")]
+        sm_debug_ctrl: tools.control,
         metadata: Mutex::new(metadata),
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
@@ -1313,7 +1346,7 @@ pub fn start_host(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "devtools"))]
 mod tests {
     use super::replay_target::SpiderMonkeyReplayTarget;
     use cavetto_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayTargetSession};

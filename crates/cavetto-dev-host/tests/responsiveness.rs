@@ -3,11 +3,14 @@
 
 use cavetto_dev_host::{start_host, BundleSource, RuntimeBundle};
 use cavetto_dev_host::{JsCmd, JsQueue, SharedHostState};
+#[cfg(feature = "devtools")]
 use cavetto_rune_host_renderer::harness::OffscreenSurface;
 use cavetto_scene_mutation::ui_backend::NullUiBackend;
 use parking_lot::{Condvar, Mutex};
 use std::sync::{mpsc, Arc};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+#[cfg(feature = "devtools")]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 type Bundle = RuntimeBundle;
 
@@ -28,7 +31,11 @@ fn compile(source: &str) -> Bundle {
 }
 
 const SOURCE: &str = r#"
-        globalThis.__cavettoDispatchEvent = function() {};
+        globalThis.__cavettoDispatchEvent = function([event]) {
+            if (event.text === "probe") {
+                cavettoEmit(JSON.stringify([["attr",4,"label","input received"]]));
+            }
+        };
         cavettoEmit(JSON.stringify([
             ["create",1,"fragment","",""],
             ["create",2,"element","input",""],
@@ -137,10 +144,11 @@ fn application_owns_control_without_a_listener() {
     let session = runtime.session_snapshot();
     assert!(cavetto_runtime::discover_ready_targets(None).is_empty());
     assert_eq!(call("ui.observe")["sessionId"], session.session_id);
-    assert_eq!(
-        call("debug.targets.list")["data"]["targets"][0]["session_id"],
-        session.session_id
-    );
+    let targets = call("debug.targets.list");
+    let target = &targets["data"]["targets"][0];
+    assert_eq!(target["session_id"], session.session_id);
+    assert_eq!(target["scope_debug_supported"], cfg!(feature = "devtools"));
+    assert_eq!(target["source_breakpoints_supported"], cfg!(feature = "devtools"));
     let lease = call("session.lease.acquire")["data"]["lease_epoch"].clone();
 
     #[cfg(feature = "control-server")]
@@ -238,14 +246,45 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
         reply,
     })
     .unwrap();
-    result
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        shared.0.lock().scene.node(4).unwrap().attrs["label"],
-        "still running"
+    let response = result.recv_timeout(Duration::from_secs(3)).unwrap();
+    if cfg!(feature = "devtools") {
+        response.unwrap();
+        assert_eq!(shared.0.lock().scene.node(4).unwrap().attrs["label"], "still running");
+    } else {
+        assert!(response.unwrap_err().starts_with("UNSUPPORTED_CAPABILITY"));
+        assert!(shared.0.lock().scene.same_snapshot(&initial));
+    }
+
+    // Both builds must still dispatch into the live app after the rejected
+    // replacement, even when the host cannot inspect or evaluate its JS.
+    let scene = shared.0.lock().scene.clone();
+    let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
+        &scene,
+        2,
+        "input",
+        "main",
+        None,
+        None,
+        Some("probe".into()),
+        None,
+        None,
+        0,
+        &mut 0,
+        Some(1),
+        false,
+        0,
     );
+    assert!(!events.is_empty());
+    let (reply, result) = mpsc::channel();
+    tx.send(JsCmd::DispatchEvents {
+        native: false,
+        generation: 1,
+        events,
+        reply: Some(reply),
+    })
+    .unwrap();
+    result.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+    assert_eq!(shared.0.lock().scene.node(4).unwrap().attrs["label"], "input received");
 
     reload(compile(SOURCE)).unwrap();
     let fresh = shared.0.lock().scene.clone();
@@ -262,6 +301,7 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
     }
 }
 
+#[cfg(feature = "devtools")]
 #[test]
 #[ignore = "timed JS and offscreen input probe, run explicitly on an unloaded worker"]
 fn input_and_scroll_during_real_js_stalls() {

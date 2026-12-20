@@ -3,7 +3,8 @@
 mod delivery;
 use crate::JsCmd;
 use cavetto_scene_mutation::contract::HostEvent;
-use delivery::{cancel, native_input};
+pub(crate) use delivery::cancel;
+use delivery::native_input;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::VecDeque;

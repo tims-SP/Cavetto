@@ -848,7 +848,7 @@ impl HostDriver for WebProxyHostDriver {
             source_reload: self.project.is_some(),
             provider_edit: bundled,
             store_dispatch: bundled,
-            replay: bundled && cfg!(feature = "spidermonkey"),
+            replay: bundled && cfg!(feature = "devtools"),
         }
     }
 
@@ -880,7 +880,7 @@ impl HostDriver for WebProxyHostDriver {
         Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
     }
 
-    #[cfg(feature = "spidermonkey")]
+    #[cfg(feature = "devtools")]
     fn open_replay_target(
         &self,
         manifest: &Value,

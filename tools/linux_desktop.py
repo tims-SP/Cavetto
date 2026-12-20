@@ -103,15 +103,32 @@ def verify_inputs(verified_bundle):
 def verify_embedded(binary, assets):
     """Check the actual packaged bytes, including each manifest and the offline feed."""
     with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        # The inspector is a script compiled into the adapter. Stripping symbols
+        # must not hide an accidental development build in the staged payload.
+        for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
+            if image.find(marker) >= 0:
+                raise ValueError("SpiderMonkey debugger present in the desktop payload")
         for path in assets:
             data = path.read_bytes()
             if not data or path.is_symlink() or image.find(data) < 0:
                 raise ValueError(f"Missing or stale embedded release asset: {path.name}")
 
 
+def check_crate(artifact, crate, source_path):
+    manifest = release_input(f"crates/{crate}/Cargo.toml")
+    source = release_input(f"crates/{crate}/{source_path}")
+    version = tomllib.loads(manifest.read_text("utf-8"))["package"]["version"]
+    package = artifact.get("package_id")
+    if (not isinstance(package, str) or unquote(package) != f"path+file://{manifest.parent}#{version}"
+            or artifact.get("manifest_path") != str(manifest)
+            or artifact["target"].get("src_path") != str(source)):
+        raise ValueError(f"Cargo {crate} artifact comes from an unexpected source")
+
+
 def cargo_release(output, target_dir):
     """Bind the package to Cargo's actual desktop binary from this successful build."""
     artifact = None
+    engine = None
     finished = False
     # Other Unicode separators can occur in a valid path within one JSON record.
     for line in output.split("\n"):
@@ -128,22 +145,29 @@ def cargo_release(output, target_dir):
             target = event.get("target")
             if not isinstance(target, dict):
                 raise ValueError("Invalid Cargo target")
+            # Cargo unifies dependency features separately from the host's flags.
+            # Inspect this build's actual dependency, including cached artifacts.
+            if target.get("name") == "cavetto_spidermonkey":
+                if engine is not None:
+                    raise ValueError("Ambiguous SpiderMonkey adapters in Cargo messages")
+                if (target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]
+                        or event.get("features") != []):
+                    raise ValueError("Expected a minimal SpiderMonkey adapter without development features")
+                check_crate(event, "cavetto-spidermonkey", "src/lib.rs")
+                engine = event
+            if target.get("name") == "cavetto_dev_mcp":
+                raise ValueError("Unexpected development control server in the desktop build")
             if target.get("name") != "cavetto" or target.get("kind") != ["bin"]:
                 continue
             if artifact is not None:
                 raise ValueError("Ambiguous Cavetto desktop binaries in Cargo messages")
             artifact = event
-    if not finished or artifact is None:
+    if not finished or artifact is None or engine is None:
         raise ValueError("Incomplete Cargo desktop build receipt")
 
-    manifest = release_input("crates/cavetto-dev-host/Cargo.toml")
-    source = release_input("crates/cavetto-dev-host/src/bin/cavetto.rs")
-    version = tomllib.loads(manifest.read_text("utf-8"))["package"]["version"]
-    package = artifact.get("package_id")
+    check_crate(artifact, "cavetto-dev-host", "src/bin/cavetto.rs")
     target = artifact["target"]
-    if (not isinstance(package, str) or unquote(package) != f"path+file://{manifest.parent}#{version}"
-            or artifact.get("manifest_path") != str(manifest) or target.get("src_path") != str(source)
-            or target.get("crate_types") != ["bin"] or target.get("required-features") != ["bundled-desktop"]):
+    if target.get("crate_types") != ["bin"] or target.get("required-features") != ["bundled-desktop"]:
         raise ValueError("Cargo desktop artifact comes from an unexpected source")
     features = artifact.get("features")
     if (not isinstance(features, list) or len(features) != 2

@@ -15,7 +15,7 @@ pub(super) fn native_input(command: &JsCmd) -> bool {
     )
 }
 
-pub(super) fn cancel(command: JsCmd, reason: &str) {
+pub(crate) fn cancel(command: JsCmd, reason: &str) {
     fn reject<T>(reply: mpsc::Sender<Result<T, String>>, message: &str) {
         // These are unbounded reply channels. A departed caller is harmless.
         let _ = reply.send(Err(message.into()));

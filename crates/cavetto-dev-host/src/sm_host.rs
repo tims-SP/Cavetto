@@ -6,6 +6,7 @@ use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
 };
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
+#[cfg(feature = "devtools")]
 use cavetto_runtime::InspectorRegistry;
 use cavetto_foundation::{Sources, Workspace};
 use cavetto_scene_mutation::{
@@ -13,9 +14,10 @@ use cavetto_scene_mutation::{
     Scene,
 };
 use parking_lot::{Condvar, Mutex};
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(feature = "devtools")]
+use serde_json::Value;
 use std::{
-    ffi::CStr,
     path::PathBuf,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -137,8 +139,43 @@ pub(super) fn wait_for_reload(
     }
 }
 
-type Inspector = Arc<Mutex<Option<Arc<InspectorRegistry>>>>;
+#[cfg(feature = "devtools")]
 type InspectorUpdates = Vec<(String, Value)>;
+
+/// The bridge and VM owner share only the current target's debugger. A
+/// packaged runtime neither allocates these handles nor polls JS for updates.
+#[cfg(feature = "devtools")]
+#[derive(Clone, Default)]
+pub(super) struct DevTools {
+    pub inspector: Arc<Mutex<Option<Arc<InspectorRegistry>>>>,
+    pub control: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
+}
+
+#[cfg(feature = "devtools")]
+impl DevTools {
+    fn collect(&self, core: &mut Runtime, target: Target) -> Result<InspectorUpdates, String> {
+        if self.inspector.lock().is_none() {
+            return Ok(Vec::new());
+        }
+        let updates = core.dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
+        serde_json::from_str(&updates).map_err(|e| e.to_string())
+    }
+
+    fn publish(&self, generation: u64, updates: InspectorUpdates) {
+        let inspector = self.inspector.lock().clone();
+        if let Some(registry) = inspector {
+            for (module, value) in updates {
+                registry.register_module(
+                    module,
+                    "application_provider",
+                    &format!("gen-{generation}"),
+                    value,
+                    "live SpiderMonkey inspector",
+                );
+            }
+        }
+    }
+}
 
 /// A ready command gets one turn ahead of a due poll. Keep its deadline
 /// across turns so sustained queue activity cannot starve the task worker.
@@ -188,6 +225,8 @@ impl WorkspacePoll {
 
 #[derive(Default)]
 pub(super) struct HostServices {
+    #[cfg(feature = "devtools")]
+    pub tools: DevTools,
     pub input_observer: Option<cavetto_runtime::HostInputObserver>,
     pub source: Option<BundleSource>,
 }
@@ -204,13 +243,8 @@ struct App {
     generation: u64,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
-    inspector: Inspector,
-    debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
-}
-
-fn inspector_updates_for(core: &mut Runtime, target: Target) -> Result<InspectorUpdates, String> {
-    let updates = core.dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
-    serde_json::from_str(&updates).map_err(|e| e.to_string())
+    #[cfg(feature = "devtools")]
+    tools: DevTools,
 }
 
 impl App {
@@ -221,8 +255,9 @@ impl App {
         if self.target != target {
             self.picker.cancel();
             self.target = target;
-            if let Some(holder) = &self.debug_ctrl {
-                let mut current = holder.lock();
+            #[cfg(feature = "devtools")]
+            {
+                let mut current = self.tools.control.lock();
                 *current = None;
                 *current = Some(self.core.debug_control(target)?);
             }
@@ -318,38 +353,27 @@ impl App {
         Some(Duration::ZERO)
     }
 
-    fn inspector_updates(&mut self, target: Target) -> Result<InspectorUpdates, String> {
-        if self.inspector.lock().is_none() {
-            return Ok(Vec::new());
-        }
-        inspector_updates_for(&mut self.core, target)
-    }
-
     fn publish(&mut self, start: Option<Instant>) -> Result<(), String> {
         let timing = start.map(|t| (t, t.elapsed().as_micros() as u64));
-        let updates = self.inspector_updates(self.target)?;
-        self.publish_scene(self.scene()?, updates, timing);
+        #[cfg(feature = "devtools")]
+        let updates = self.tools.collect(&mut self.core, self.target)?;
+        self.publish_scene(
+            self.scene()?,
+            #[cfg(feature = "devtools")]
+            updates,
+            timing,
+        );
         Ok(())
     }
 
     fn publish_scene(
         &self,
         scene: &Scene,
-        updates: InspectorUpdates,
+        #[cfg(feature = "devtools")] updates: InspectorUpdates,
         timing: Option<(Instant, u64)>,
     ) {
-        let inspector = self.inspector.lock().clone();
-        if let Some(registry) = inspector {
-            for (module, value) in updates {
-                registry.register_module(
-                    module,
-                    "application_provider",
-                    &format!("gen-{}", self.generation),
-                    value,
-                    "live SpiderMonkey inspector",
-                );
-            }
-        }
+        #[cfg(feature = "devtools")]
+        self.tools.publish(self.generation, updates);
         super::publish(&self.shared, scene, self.generation, |state| {
             if let Some((start, us)) = timing {
                 state.time_dispatch(start, us);
@@ -358,7 +382,8 @@ impl App {
         let _ = self.wake.try_send(());
     }
 
-    fn call(&mut self, name: &'static CStr, input: Value) -> Result<Value, String> {
+    #[cfg(feature = "devtools")]
+    fn call(&mut self, name: &'static std::ffi::CStr, input: Value) -> Result<Value, String> {
         let start = Instant::now();
         let response = self.core.dev_call(self.target, name, input)?;
         self.publish(Some(start))?;
@@ -390,28 +415,25 @@ impl App {
                 Ok(self.scene()?.revision())
             }
             RuntimeBundle::Foundation(sources) if self.workspace.is_some() => {
-                let App {
-                    ref mut core,
-                    ref mut workspace,
-                    ref inspector,
-                    ..
-                } = *self;
-                let ws = workspace.as_mut().unwrap();
-                let has_inspector = inspector.lock().is_some();
-                let updates = ws.reload_with(core, sources, |rt, shell_target| {
-                    let updates = if has_inspector {
-                        inspector_updates_for(rt, shell_target)?
-                    } else {
-                        Vec::new()
-                    };
+                let ws = self.workspace.as_mut().unwrap();
+                #[cfg(feature = "devtools")]
+                let updates = ws.reload_with(&mut self.core, sources, |rt, shell_target| {
+                    let updates = self.tools.collect(rt, shell_target)?;
                     authorize()?;
                     Ok(updates)
                 })?;
+                #[cfg(not(feature = "devtools"))]
+                ws.reload_with(&mut self.core, sources, |_, _| authorize().map_err(String::from))?;
                 let target = ws.shell();
                 let scene_clone = ws.scene().clone();
                 self.bind_target(target)?;
                 self.generation = generation;
-                self.publish_scene(&scene_clone, updates, None);
+                self.publish_scene(
+                    &scene_clone,
+                    #[cfg(feature = "devtools")]
+                    updates,
+                    None,
+                );
                 Ok(scene_clone.revision())
             }
             _ => Err("reload cannot replace the host role".into()),
@@ -529,6 +551,7 @@ impl App {
             } => {
                 let _ = reply.send(self.reload(bundle, new_gen, &commit));
             }
+            #[cfg(feature = "devtools")]
             JsCmd::EvalSource {
                 source,
                 source_url,
@@ -538,9 +561,11 @@ impl App {
                 let out = self.core.dev_eval(self.target, source, &source_url);
                 let _ = reply.send(self.publish(Some(start)).and(out));
             }
+            #[cfg(feature = "devtools")]
             JsCmd::ReadProviders { provider_id, reply } => {
                 let _ = reply.send(self.call(c"__cavettoReadProviders", json!(provider_id)));
             }
+            #[cfg(feature = "devtools")]
             JsCmd::EditProvider {
                 provider_id,
                 field,
@@ -552,6 +577,7 @@ impl App {
                     json!({"providerId":provider_id, "field":field, "value":value}),
                 ));
             }
+            #[cfg(feature = "devtools")]
             JsCmd::DispatchStoreAction {
                 store_id,
                 action,
@@ -562,6 +588,7 @@ impl App {
                     json!({"storeId":store_id, "action":action}),
                 ));
             }
+            #[cfg(feature = "devtools")]
             JsCmd::InstallHostOverride {
                 kind,
                 mut config,
@@ -572,6 +599,7 @@ impl App {
                 }
                 let _ = reply.send(self.call(c"__cavettoInstallHostOverride", config));
             }
+            #[cfg(feature = "devtools")]
             JsCmd::RemoveHostOverride { id, reply } => {
                 let _ = reply.send(
                     self.call(c"__cavettoRemoveHostOverride", json!({"id":id}))
@@ -649,6 +677,7 @@ impl App {
                 })();
                 let _ = reply.send(res);
             }
+            #[cfg(feature = "devtools")]
             JsCmd::SetBreakpoint { file, line, reply } => {
                 let res = self
                     .core
@@ -657,8 +686,20 @@ impl App {
                     .and_then(|()| self.core.debug_sync(self.target));
                 let _ = reply.send(res);
             }
+            #[cfg(feature = "devtools")]
             JsCmd::DebugSync => {
                 let _ = self.core.debug_sync(self.target);
+            }
+            #[cfg(not(feature = "devtools"))]
+            command @ (JsCmd::EvalSource { .. }
+            | JsCmd::ReadProviders { .. }
+            | JsCmd::EditProvider { .. }
+            | JsCmd::DispatchStoreAction { .. }
+            | JsCmd::InstallHostOverride { .. }
+            | JsCmd::RemoveHostOverride { .. }
+            | JsCmd::SetBreakpoint { .. }
+            | JsCmd::DebugSync) => {
+                js_queue::cancel(command, "UNSUPPORTED_CAPABILITY: built without developer tools");
             }
             JsCmd::StorageUsage { reply } => {
                 let res = match &self.workspace {
@@ -732,8 +773,6 @@ pub(super) fn spawn(
     data_root: PathBuf,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
-    inspector: Inspector,
-    debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
     services: HostServices,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (mut tx, rx) = js_queue::channel();
@@ -766,8 +805,9 @@ pub(super) fn spawn(
                         (Some(app), target)
                     }
                 };
-                if let Some(ref holder) = debug_ctrl {
-                    *holder.lock() = core.debug_control(target).ok();
+                #[cfg(feature = "devtools")]
+                {
+                    *services.tools.control.lock() = core.debug_control(target).ok();
                 }
                 let mut app = App {
                     core,
@@ -781,8 +821,8 @@ pub(super) fn spawn(
                     generation: 1,
                     shared,
                     wake,
-                    inspector,
-                    debug_ctrl,
+                    #[cfg(feature = "devtools")]
+                    tools: services.tools,
                 };
                 app.publish(None)?;
                 Ok(app)
@@ -796,9 +836,8 @@ pub(super) fn spawn(
                         }
                         app.handle(command);
                     }
-                    if let Some(ref holder) = app.debug_ctrl {
-                        holder.lock().take();
-                    }
+                    #[cfg(feature = "devtools")]
+                    app.tools.control.lock().take();
                     if let Some(workspace) = app.workspace.take() {
                         workspace.close(&mut app.core);
                     }
@@ -938,6 +977,7 @@ mod reload_tests {
 
 #[cfg(all(
     test,
+    feature = "devtools",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 mod responsiveness {
@@ -983,9 +1023,10 @@ mod responsiveness {
             root.join("apps"),
             shared.clone(),
             wake,
-            inspector.clone(),
-            None,
-            super::HostServices::default(),
+            super::HostServices {
+                tools: DevTools { inspector: inspector.clone(), ..Default::default() },
+                ..Default::default()
+            },
         )
         .unwrap();
         let timeout = Duration::from_secs(3);
