@@ -25,7 +25,7 @@ pub(super) fn window(handle: &AppHandle<RuneView>) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "invalid captured frame".into())
 }
 
-struct ReadOnly;
+pub(super) struct ReadOnly;
 
 impl UiEventSink for ReadOnly {
     fn dispatch_events(
@@ -62,10 +62,6 @@ pub(super) fn render(
         Arc::new((Mutex::new(host), Condvar::new())),
         Arc::new(ReadOnly),
     );
-    // Resolve the same asynchronously decoded images before building a
-    // one-shot snapshot. The live Rune event loop must never wait here.
-    drop(super::renderer::render(&state));
-    state.images.settle_offscreen();
     let mut runtime = Runtime::new(
         state,
         view,
@@ -73,7 +69,18 @@ pub(super) fn render(
         Env::new(false, scale),
     );
     runtime.set_renderer_kind(rune::RendererKind::Cpu);
+    // Only layout materializes virtual rows. Wait for their actual handles
+    // here in the isolated CPU snapshot, never on the live window thread.
     runtime.frame(0.);
+    if super::images::Images::reserve_snapshot(&runtime) {
+        runtime.update(|_, tx| tx.instant());
+        runtime.frame(0.);
+    }
+    runtime.state.images.settle_offscreen();
+    if runtime.state.images.completed() {
+        runtime.update(|_, tx| tx.instant());
+        runtime.frame(0.);
+    }
     let pixels = runtime.capture_subtree_pixels("cavetto-surface")?;
     let (width, height) = pixels.size();
     FramePixels {

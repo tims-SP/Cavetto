@@ -2,13 +2,17 @@
 //! An image element must never fetch arbitrary URLs or open local paths.
 use super::renderer::Type;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use cavetto_scene_mutation::{Scene, SceneNode};
+use cavetto_scene_mutation::{contract::NodeCategory, Scene, SceneNode};
 use rune::{
     col,
     image::{probe_raster_with_format, RasterFormat},
     El, Image, ImageCache, ImageLimits, SurfaceFit, Waker,
 };
-use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PIXELS: u64 = 8 * 1024 * 1024;
@@ -67,18 +71,31 @@ struct Entry {
 /// list for unopened images. Reserve aggregate space before enqueuing work.
 pub(super) struct Images {
     cache: ImageCache,
+    wake: Waker,
+    constrained: Cell<bool>,
+    priority: RefCell<BTreeSet<u64>>,
+    retry: Cell<bool>,
     entries: RefCell<BTreeMap<u64, Entry>>,
 }
 
 impl Images {
     pub fn new(wake: Waker) -> Self {
         Self {
-            cache: ImageCache::new(wake),
+            cache: ImageCache::new(wake.clone()),
+            wake,
+            constrained: Cell::new(false),
+            priority: RefCell::default(),
+            retry: Cell::new(false),
             entries: RefCell::default(),
         }
     }
 
     pub fn sync(&mut self, scene: &Scene, reset: bool) {
+        if reset {
+            self.constrained.set(false);
+            self.priority.get_mut().clear();
+            self.retry.set(false);
+        }
         self.entries.get_mut().retain(|id, entry| {
             if reset {
                 return false;
@@ -98,13 +115,18 @@ impl Images {
     }
 
     pub fn completed(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.retry.take();
         for entry in self.entries.get_mut().values_mut().filter(|e| e.pending) {
             if let Some((image, _)) = &entry.raster {
-                if image.is_ready() || image.error().is_some() {
-                    entry.pending = false;
-                    changed = true;
+                if image.error().is_some() {
+                    entry.raster = None;
+                    entry.bytes = 0;
+                    entry.pixels = 0;
+                } else if !image.is_ready() {
+                    continue;
                 }
+                entry.pending = false;
+                changed = true;
             }
         }
         changed
@@ -120,14 +142,90 @@ impl Images {
         }
     }
 
+    /// Reserve slots from the offscreen layout without publishing window
+    /// evidence. Only a saturated snapshot needs this additional traversal.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn reserve_snapshot(rt: &rune::Runtime<super::RuneView>) -> bool {
+        let images = &rt.state.images;
+        if !images.constrained.get() {
+            return false;
+        }
+        let prefix = format!("cvt-{}-", rt.state.generation);
+        let viewport = rt.viewport();
+        let ids = rt.elements().into_iter().filter_map(|el| {
+            super::painted_rect(&el, viewport)?;
+            super::scene_id(&el, &prefix)
+        });
+        images.drawn(&rt.state.scene, ids);
+        images.retry.take()
+    }
+
+    /// Use the completed layout, so arriving rows never displace a later
+    /// sibling that is still in the viewport. Only overloaded views pay for
+    /// this scan, and only actual image IDs may reserve a slot.
+    pub(super) fn drawn(&self, scene: &Scene, visible: impl Iterator<Item = u64>) {
+        if !self.constrained.get() {
+            return;
+        }
+        let mut entries = self.entries.borrow_mut();
+        let mut keep = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        for id in visible {
+            if entries.contains_key(&id) {
+                keep.insert(id);
+            } else if missing.len() < MAX_IMAGES
+                && scene.node(id).is_some_and(|node| {
+                    NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::Image
+                })
+            {
+                missing.insert(id);
+            }
+        }
+        let mut priority = self.priority.borrow_mut();
+        if missing.is_empty() {
+            priority.clear();
+            self.retry.set(false);
+            return;
+        }
+        // A frame at the hard limit must settle, even if its visible images
+        // alone exceed that limit. Retry after releasing actual residents or
+        // changing the batch of missing rows on a fast scroll reversal.
+        let can_release = entries.len() != keep.len();
+        if !can_release && (priority.is_empty() || *priority == missing) {
+            return;
+        }
+        entries.retain(|id, _| keep.contains(id));
+        *priority = missing;
+        drop(entries);
+        drop(priority);
+        if !self.retry.replace(true) {
+            (self.wake)();
+        }
+    }
+
     fn get(&self, scene: &Scene, node: &SceneNode) -> Option<(Image, [u32; 2])> {
         let mut entries = self.entries.borrow_mut();
         if let Some(entry) = entries.get(&node.id) {
             return entry.raster.clone();
         }
-        if entries.len() >= MAX_IMAGES {
+        let priority = self.priority.borrow();
+        if !priority.is_empty() && !priority.contains(&node.id) {
             return None;
         }
+        // Invalid sources also cache a negative result to avoid re-parsing
+        // them every frame. Their slots must yield to a valid raster.
+        let replace = if entries.len() >= MAX_IMAGES {
+            let Some(id) = entries
+                .iter()
+                .find_map(|(id, e)| e.raster.is_none().then_some(*id))
+            else {
+                self.constrained.set(true);
+                return None;
+            };
+            Some(id)
+        } else {
+            None
+        };
         let mut entry = Entry {
             node: scene.nodes().get(&node.id)?.clone(),
             bytes: 0,
@@ -141,12 +239,17 @@ impl Images {
             if entries.values().map(|e| e.bytes).sum::<usize>() + bytes > MAX_BYTES * 2
                 || entries.values().map(|e| e.pixels).sum::<u64>() + pixels > MAX_PIXELS * 2
             {
+                self.constrained.set(true);
                 return None;
             }
             entry.bytes = bytes;
             entry.pixels = pixels;
             entry.raster = Some((self.cache.load_with_limits(encoded, LIMITS), size));
             entry.pending = true;
+        }
+        if let Some(id) = replace {
+            entry.raster.as_ref()?;
+            entries.remove(&id);
         }
         let result = entry.raster.clone();
         entries.insert(node.id, entry);
@@ -288,3 +391,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod viewport_tests;

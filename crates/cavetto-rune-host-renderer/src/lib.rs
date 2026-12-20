@@ -249,6 +249,36 @@ fn node_key(generation: u64, id: u64) -> String {
     format!("cvt-{generation}-{id}")
 }
 
+// Rune's visible rectangle accounts for ancestor clips. An unclipped
+// ancestor can still position a child completely outside the actual window.
+fn in_viewport([x, y, w, h]: [f32; 4], (width, height): (f32, f32)) -> Option<[f32; 4]> {
+    if ![x, y, w, h, width, height].into_iter().all(f32::is_finite) {
+        return None;
+    }
+    if w <= 0. || h <= 0. {
+        return None;
+    }
+    if x >= 0. && y >= 0. && x + w <= width && y + h <= height {
+        return Some([x, y, w, h]);
+    }
+    let left = x.max(0.);
+    let top = y.max(0.);
+    let right = (x + w).min(width);
+    let bottom = (y + h).min(height);
+    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+}
+
+fn painted_rect(el: &rune::ElementInfo, viewport: (f32, f32)) -> Option<[f32; 4]> {
+    if el.exiting || el.virtual_extent || !(el.opacity > 0. && el.layer_opacity > 0.) {
+        return None;
+    }
+    in_viewport(el.visible, viewport)
+}
+
+fn scene_id(el: &rune::ElementInfo, prefix: &str) -> Option<u64> {
+    el.key.as_deref()?.strip_prefix(prefix)?.parse().ok()
+}
+
 /// Public Rune view function shared by the platform entry points.
 pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
     // Rune invalidates views reading these values when a GPU becomes
@@ -302,9 +332,10 @@ pub fn frame_drawn_with_viewports(
     let prefix = format!("cvt-{}-", state.generation);
     let mut bounds = BTreeMap::new();
     let mut local = BTreeMap::new();
+    let viewport = rt.viewport();
     let mut presented = 0;
     rt.visit_layout(|el| {
-        if el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. {
+        if el.opacity > 0. && in_viewport(el.visible, viewport).is_some() {
             presented += 1;
         }
     });
@@ -323,20 +354,10 @@ pub fn frame_drawn_with_viewports(
             .as_deref()
             .is_some_and(|k| k.starts_with(shared_proxy::PREFIX))
         {
-            proxies += usize::from(
-                el.visible[2] > 0.
-                    && el.visible[3] > 0.
-                    && el.opacity > 0.
-                    && el.layer_opacity > 0.,
-            );
+            proxies += usize::from(painted_rect(&el, viewport).is_some());
             continue;
         }
-        let Some(id) = el
-            .key
-            .as_deref()
-            .and_then(|k| k.strip_prefix(&prefix))
-            .and_then(|k| k.parse::<u64>().ok())
-        else {
+        let Some(id) = scene_id(&el, &prefix) else {
             // An inner editor owns focus but must not replace the Scene
             // viewport's measured bounds with its moving document rectangle.
             if el.focused {
@@ -357,8 +378,7 @@ pub fn frame_drawn_with_viewports(
         let group_opacity = state
             .filters
             .group_opacity(&state.scene, id, el.layer_opacity);
-        let visible =
-            el.visible[2] > 0. && el.visible[3] > 0. && el.opacity > 0. && el.layer_opacity > 0.;
+        let painted = painted_rect(&el, viewport);
         local.insert(
             id,
             BoundsRect {
@@ -385,14 +405,14 @@ pub fn frame_drawn_with_viewports(
                 },
                 opacity: el.opacity * group_opacity,
                 corner_radii: [el.radius; 4],
-                visible,
+                visible: painted.is_some(),
                 z_index: 0,
                 virtualized_index: None,
             });
         }
-        if !visible {
+        let Some([x, y, width, height]) = painted else {
             continue;
-        }
+        };
         if let Some(out) = viewports.as_mut() {
             // Rune also resolves an ordinary child's key to its enclosing
             // viewport. Never publish that child as a separate wheel target.
@@ -415,7 +435,6 @@ pub fn frame_drawn_with_viewports(
         effects[0] += usize::from(el.blur > 0.);
         effects[1] += usize::from(el.backdrop_blur > 0.);
         effects[2] += usize::from(group_opacity < 1.);
-        let [x, y, width, height] = el.visible;
         bounds.insert(
             id,
             BoundsRect {
@@ -428,6 +447,7 @@ pub fn frame_drawn_with_viewports(
             },
         );
     }
+    state.images.drawn(&state.scene, bounds.keys().copied());
     state.effects.set(effects);
     state.drawn_proxies.set(proxies);
     if !snapshots.is_empty() {

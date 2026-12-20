@@ -83,12 +83,7 @@ impl OffscreenSurface {
             .into_iter()
             .find(|e| {
                 e.key.as_deref() == Some(&key)
-                    && !e.exiting
-                    && !e.virtual_extent
-                    && e.visible[2] > 0.
-                    && e.visible[3] > 0.
-                    && e.opacity > 0.
-                    && e.layer_opacity > 0.
+                    && super::painted_rect(e, self.runtime.viewport()).is_some()
             })
             .map(|e| e.rect)
     }

@@ -450,3 +450,46 @@ fn scroll_confirmation_requires_one_draw_and_no_extra_poll_or_activation() {
         }
     }
 }
+
+#[test]
+fn named_click_waits_for_the_target_to_enter_the_viewport() {
+    let (mut rt, sink) = fixture(false);
+    let action = json!({"targetId":"focus","action":"click"});
+    let mut scene = rt.state.scene.clone();
+    scene
+        .apply_batch(&[
+            json!(["attr", 2, "position", "absolute"]),
+            json!(["attr", 2, "left", 250]),
+            json!(["attr", 2, "top", 0]),
+        ])
+        .unwrap();
+    rt.state.shared.0.lock().scene = scene;
+    rt.update(|view, tx| {
+        view.refresh(true);
+        tx.instant();
+    });
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    {
+        let state = rt.state.shared.0.lock();
+        assert_eq!(state.local_bounds_by_node[&2].width, 120.);
+        assert!(!state.painted_bounds.contains_key(&2));
+    }
+    assert!(matches!(
+        drive(&mut rt, action.clone()),
+        Err(error) if error.contains("ELEMENT_NOT_LAID_OUT")
+    ));
+    assert!(sink.events.lock().is_empty());
+
+    // Only the leading 30 px become visible. The old uncut center at x=310
+    // is still outside. The visible center at x=265 must pass actual hit testing.
+    rt.set_viewport((280., 220.), 1.);
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    assert_eq!(rt.state.shared.0.lock().painted_bounds[&2].width, 30.);
+    let result = drive(&mut rt, action).unwrap();
+    assert_eq!(result.routed_node_id, Some(2));
+    assert!(result.listener_invoked);
+    assert_eq!(sink.events.lock().last().unwrap().event_type, "click");
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+}
