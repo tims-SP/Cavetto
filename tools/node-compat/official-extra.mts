@@ -426,11 +426,13 @@ try {
       tls.BENCH_HOST_CA = key("ca1-cert.pem");
       tls.BENCH_TLS_ALIASES = JSON.stringify({localhost:"agent1","example.org":"agent1"});
     }
+    // Preserve the upstream source directory inside the virtual namespace.
+    const sourceDir="/official-source/test/parallel";
     const outfile = join(dir,name);
     const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const contents = `const h=require("./official-common.cjs");
       try {
-        h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures");
+        h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures",${JSON.stringify(sourceDir)});
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
         ${entry}
@@ -438,8 +440,6 @@ try {
       } catch(e) {h.fail(e)}`;
     const data=join(dir,test);
     mkdirSync(data);
-    // Preserve the upstream source directory inside the virtual namespace.
-    const sourceDir="/official-source/test/parallel";
     const filename=sourceDir+"/"+name;
     const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify(sourceDir)};
     const entries=await config.literalWorkerEntries(source,text);
