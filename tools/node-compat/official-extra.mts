@@ -16,6 +16,25 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const headerListeners=new Set([
+  "diagnostics-channel-http2-client-stream-body-multiple-buffers",
+  "diagnostics-channel-http2-client-stream-body-multiple-buffers-and-strings",
+  "diagnostics-channel-http2-client-stream-body-no-chunks",
+  "diagnostics-channel-http2-client-stream-body-single-buffer",
+  "diagnostics-channel-http2-client-stream-body-single-string",
+  "diagnostics-channel-http2-client-stream-close",
+  "diagnostics-channel-http2-client-stream-close-error",
+  "diagnostics-channel-http2-client-stream-created",
+  "diagnostics-channel-http2-client-stream-error",
+  "diagnostics-channel-http2-client-stream-finish",
+  "diagnostics-channel-http2-client-stream-start",
+  "diagnostics-channel-http2-server-stream-close",
+  "diagnostics-channel-http2-server-stream-close-error",
+  "diagnostics-channel-http2-server-stream-created",
+  "diagnostics-channel-http2-server-stream-created-start-timing",
+  "diagnostics-channel-http2-server-stream-error",
+  "diagnostics-channel-http2-server-stream-finish",
+  "diagnostics-channel-http2-server-stream-start",
+
   "http2-status-code-invalid","http2-client-priority-before-connect",
   "http2-invalidheaderfield","http2-invalidheaderfields-client","http2-zero-length-header",
   "http2-server-set-header","http2-removed-header-stays-removed","http2-server-session-destroy","http2-session-destroy-stream-handler",

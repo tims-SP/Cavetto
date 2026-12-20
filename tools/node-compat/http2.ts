@@ -1,6 +1,10 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
+import {channel} from "./diagnostics.ts";
+import {received} from "./argument-errors.ts";
+import {resistAbort} from "./abort.ts";
+import {trackStream} from "./http2-diagnostics.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
@@ -20,14 +24,26 @@ export const constants = Object.freeze(require("./linux-constants.json").http2 a
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
 
+const onClientStreamCreatedChannel = channel("http2.client.stream.created");
+const onClientStreamStartChannel = channel("http2.client.stream.start");
+const onClientStreamBodyChunkSentChannel = channel("http2.client.stream.bodyChunkSent");
+const onClientStreamBodySentChannel = channel("http2.client.stream.bodySent");
+const onClientStreamFinishChannel = channel("http2.client.stream.finish");
+
+const reportBody=Symbol("reportBody");
 class ClientStream extends Duplex {
   readonly id:number;
   #chunks: Buffer[] = [];
+  #writes: {chunk:Buffer|string,encoding:string}[] = [];
   #size = 0;
   #trailers: ((pairs:Pair[])=>void)|undefined;
   deferred=false;
   rstCode=0;
-  constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) { super();this.id=id; }
+  constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) {
+    super({decodeStrings:false});
+    this.id=id;
+    trackStream(this,"client");
+  }
   priority() { priority(); }
   get sentHeaders() { return this.pushed ? undefined : this.headers; }
   sentTrailers?:Headers;
@@ -52,11 +68,27 @@ class ClientStream extends Duplex {
     submit(markPairs(fields,pairs));
   }
   override _read() { /* Native frames are pushed within the per-stream byte limit. */ }
-  override _write(chunk: Buffer, _encoding: string, done: (error?: Error) => void) {
-    this.#size += chunk.length;
+  override _write(chunk: Buffer|string, encoding: BufferEncoding, done: (error?: Error) => void) {
+    const bytes=typeof chunk==="string" ? Buffer.from(chunk,encoding) : Buffer.from(chunk);
+    this.#size += bytes.length;
     if (this.#size > 256 * 1024) return done(failure("ERR_HTTP2_OUT_OF_STREAMS"));
-    this.#chunks.push(Buffer.from(chunk));
+    this.#chunks.push(bytes);
+    if(onClientStreamBodyChunkSentChannel.hasSubscribers) {
+      this.#writes.push(typeof chunk==="string" ? {chunk,encoding} : {chunk:bytes,encoding:"buffer"});
+    }
     done();
+  }
+  [reportBody]() {
+    const writes=this.#writes;
+    this.#writes=[];
+    const first=writes[0];
+    if(first && onClientStreamBodyChunkSentChannel.hasSubscribers) {
+      const writev=writes.length>1;
+      const data=!writev ? first.chunk :
+        writes.every(x=>Buffer.isBuffer(x.chunk)) ? writes.map(x=>x.chunk) : writes;
+      onClientStreamBodyChunkSentChannel.publish({stream:this,writev,data,encoding:writev?"":first.encoding});
+    }
+    if(onClientStreamBodySentChannel.hasSubscribers) onClientStreamBodySentChannel.publish({stream:this});
   }
   override _final(done: (error?: Error) => void) {
     if(this.pushed) return done();
@@ -80,7 +112,10 @@ class ClientStream extends Duplex {
     }
     if ("headers" in result) {
       this.endAfterHeaders=result.endStream;
-      this.emit(this.pushed?"push":"response", receivedFields(result.headers,result.sensitive), result.endStream ? 5 : 4,rawFields(result.raw,result.order));
+      const ps=receivedFields(result.headers,result.sensitive);
+      const flags=result.endStream ? 5 : 4;
+      if(onClientStreamFinishChannel.hasSubscribers) onClientStreamFinishChannel.publish({stream:this,headers:ps,flags});
+      this.emit(this.pushed?"push":"response", ps, flags,rawFields(result.raw,result.order));
       return;
     }
     if ("data" in result) {
@@ -92,6 +127,8 @@ class ClientStream extends Duplex {
     if(!this.readableLength) this.read(0);
   }
 }
+
+Object.defineProperty(ClientStream,"name",{value:"ClientHttp2Stream"});
 
 class ClientSession extends EventEmitter {
   #id: number | undefined;
@@ -140,8 +177,11 @@ class ClientSession extends EventEmitter {
     if("promised" in result) {
       const stream=new ClientStream(this,result.promised,false,true,-id);
       this.#pending.set(id,stream);
+      const headers=receivedFields(result.promised,result.sensitive);
+      if(onClientStreamCreatedChannel.hasSubscribers) onClientStreamCreatedChannel.publish({stream,headers});
+      if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
       stream.end();
-      this.emit("stream",stream,receivedFields(result.promised,result.sensitive),4);
+      this.emit("stream",stream,headers,4);
       return;
     }
     const stream = this.#pending.get(id);
@@ -153,9 +193,13 @@ class ClientSession extends EventEmitter {
     this.#id = undefined;
     this.destroy(reason && !this.closed ? new Error(reason) : undefined);
   }
-  request(input: Input = {}, options: {endStream?: boolean;waitForTrailers?:boolean} = {}) {
+  request(input: Input = {}, options: {endStream?: boolean;waitForTrailers?:boolean;signal?:AbortSignal} = {}) {
     if (this.closed || this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
     if (this.#pending.size >= 16) throw failure("ERR_HTTP2_OUT_OF_STREAMS");
+    const {signal}=options;
+    if(signal && (typeof signal!=="object" || typeof signal.addEventListener!=="function" ||
+      typeof signal.removeEventListener!=="function" || typeof signal.aborted!=="boolean")) throw Object.assign(
+      new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),{code:"ERR_INVALID_ARG_TYPE"});
     const headers=requestFields(input,this.origin);
     validateFields(headers,"request",this.strict);
     const stream = new ClientStream(this, headers,!!options.waitForTrailers,false,this.#streamId);
@@ -166,6 +210,18 @@ class ClientSession extends EventEmitter {
       this.#queue.delete(stream);
       this.#finish();
     });
+    if(signal) {
+      const abort=()=>{
+        if(stream.destroyed) return;
+        stream.rstCode=constants.NGHTTP2_CANCEL;
+        stream.destroy(Object.assign(new Error("The operation was aborted",{cause:signal.reason}),
+          {code:"ABORT_ERR",name:"AbortError"}));
+      };
+      if(signal.aborted) abort();
+      else stream.once("close",resistAbort(signal,abort));
+    }
+    if(onClientStreamCreatedChannel.hasSubscribers) onClientStreamCreatedChannel.publish({stream,headers});
+    if(stream.destroyed) return stream;
     if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(String(headers[":method"] || "GET"))) {
       stream.endStream=true;
       stream.end();
@@ -175,7 +231,7 @@ class ClientSession extends EventEmitter {
     return stream;
   }
   submit(stream: ClientStream, body: string|undefined,trailers?:Pair[]) {
-    if (this.destroyed) return;
+    if (this.destroyed || stream.destroyed) return;
     if (this.connecting) { this.#queue.set(stream,[body,trailers]); return; }
     const {headers, id} = stream;
     if(!this.#pending.has(id)) return;
@@ -192,6 +248,7 @@ class ClientSession extends EventEmitter {
       }
       if(stream.deferred) {
         rpc("h2_request",this.#id,{id,finish:true,body,trailers});
+        stream[reportBody]();
         return;
       }
       stream.deferred=body===undefined;
@@ -202,6 +259,8 @@ class ClientSession extends EventEmitter {
       if(!target || /[\s\\/?#@]/.test(target)) throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
       const url=method==="CONNECT"?target:this.origin.protocol+"//"+target+path;
       rpc("h2_request",this.#id,{id,url,method,endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),body,trailers,deferred:stream.deferred});
+      if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
+      if(body!==undefined) stream[reportBody]();
     } catch (error) {
       stream.destroy(error instanceof Error ? error : new Error(String(error)));
     }

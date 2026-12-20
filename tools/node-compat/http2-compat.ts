@@ -2,6 +2,8 @@
 // Keep the HTTP/1 host adapter private. HTTP/2 users operate on one stream,
 // even when several requests share the same underlying TCP connection.
 import {Duplex, Readable, Stream} from "node:stream";
+import {channel} from "./diagnostics.ts";
+import {trackStream} from "./http2-diagnostics.ts";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
 import {validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse, type Server} from "node:http";
@@ -374,6 +376,13 @@ export class Http2ServerResponse extends Stream {
   uncork() { this.stream.uncork(); }
 }
 
+class ServerHttp2Stream extends Duplex {}
+Object.defineProperty(ServerHttp2Stream,"name",{value:"ServerHttp2Stream"});
+
+const serverStreamCreated=channel("http2.server.stream.created");
+const serverStreamStart=channel("http2.server.stream.start");
+const serverStreamFinish=channel("http2.server.stream.finish");
+
 export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input:IncomingMessage, output:ServerResponse, meta:Message) {
   const pseudo:Fields = {":method":meta.method};
   if(!input.headers.host && meta.authority) pseudo[":authority"]=meta.authority;
@@ -386,7 +395,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   let timer:ReturnType<typeof setTimeout>|undefined;
   let waitForTrailers=false;
   let finishTrailers:(()=>void)|undefined;
-  const stream=new Duplex({
+  const stream=new ServerHttp2Stream({
     read() { input.resume(); },
     write(chunk,encoding,done) {
       timer?.refresh();
@@ -406,6 +415,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       });
     },
     destroy(err,done) {
+      stream.rstCode ??= err ? 2 : 0;
       if(!output.writableFinished && !stream.writableEnded) {
         stream.emit("aborted");
         // Pass the reset reason to the native stream before discarding its slot.
@@ -477,6 +487,11 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     stream.sentHeaders=fields;
     waitForTrailers=!!options.waitForTrailers;
     output.flushHeaders();
+    if(serverStreamFinish.hasSubscribers) {
+      // READY | HEADERS_SENT, followed by HEAD_REQUEST and HAS_TRAILERS.
+      const flags=0x1 | 0x4 | (meta.method==="HEAD" ? 0x8 : 0) | (waitForTrailers ? 0x20 : 0);
+      serverStreamFinish.publish({stream,headers:fields,flags});
+    }
     if(options.endStream) stream.end();
     else if(meta.method==="HEAD" || [204,205,304].includes(status)) {
       process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
@@ -529,6 +544,9 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     if(!stream.headersSent || code!==0) stream.destroy();
     else stream.end();
   };
+  trackStream(stream,"server");
+  if(serverStreamCreated.hasSubscribers) serverStreamCreated.publish({stream,headers});
+  if(serverStreamStart.hasSubscribers) serverStreamStart.publish({stream,headers});
   if(meta.pushed) {
     const res=new Http2ServerResponse(stream);
     process.nextTick(meta.pushed,null,res);
