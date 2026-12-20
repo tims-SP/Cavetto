@@ -115,6 +115,25 @@ class ControlEnvTests(unittest.TestCase):
                 runner.verify(args, {"XDG_RUNTIME_DIR": tmp, TOKEN_ENV: secret}, root)
             self.assertNotIn(secret, str(failure.exception))
 
+    def test_classify_reload_stages_without_echoing_rpc_or_build_details(self):
+        secret = session_token()
+        paint = "committed gen-2: hot reload has no paint for the requested generation (gen-2 revision 91, "
+        for message, category in (
+            ("hot reload timed out before commit", "reload preparation timeout"),
+            (paint + "view deadline)", "reload view timeout"),
+            (paint + "draw deadline)", "reload draw timeout"),
+            ("hot reload gen-3 revision 48 was replaced before paint acknowledgement", "reload frame superseded"),
+            ("SpiderMonkey initialization budget exceeded", "engine initialization timeout"),
+            ("SpiderMonkey execution budget exceeded", "engine execution timeout"),
+            (paint + "unknown deadline)", None),
+            ("other private failure", None),
+        ):
+            payload = json.dumps({"error": {"code": "HOST_ERROR", "message": message + " " + secret}})
+            result = subprocess.CompletedProcess(["app", secret], 2, payload, "/private/" + secret)
+            suffix = ", " + category if category else ""
+            self.assertEqual(str(control_failure("app", result)), f"cavetto-dev app failed (exit 2, HOST_ERROR{suffix})")
+            self.assertEqual(str(control_failure("query", result)), "cavetto-dev query failed (exit 2, HOST_ERROR)")
+
     def test_transport_and_discovery_diagnostics_exclude_payloads(self):
         secret = session_token()
         for failure, detail in (("failed reaching ", "RPC transport failure"),

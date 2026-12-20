@@ -54,6 +54,22 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
                 if phrase in message:
                     details.append(category)
                     break
+        if command == "app" and code == "HOST_ERROR" and isinstance(message, str):
+            # Never forward a build path, engine diagnostic or generation
+            # identifier. Distinguish preparation from post-commit failures.
+            if "hot reload timed out before commit" in message:
+                details.append("reload preparation timeout")
+            elif "hot reload has no paint for the requested generation" in message:
+                if ", view deadline)" in message:
+                    details.append("reload view timeout")
+                elif ", draw deadline)" in message:
+                    details.append("reload draw timeout")
+            elif "was replaced before paint acknowledgement" in message:
+                details.append("reload frame superseded")
+            elif "SpiderMonkey initialization budget exceeded" in message:
+                details.append("engine initialization timeout")
+            elif "SpiderMonkey execution budget exceeded" in message:
+                details.append("engine execution timeout")
     stderr = result.stderr or ""
     if stderr.startswith("cavetto-dev error: failed reaching "):
         details.append("RPC transport failure")
