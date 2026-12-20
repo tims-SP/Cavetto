@@ -74,6 +74,10 @@ def observer(project):
 
 def exercise(project, click, key, capture):
     call = observer(project)
+    expected = project.check_capabilities(json.loads((project.root / "cavetto.json").read_text())["permissions"])
+    listing = call("capability.list")
+    require(listing["ok"] and listing["data"].get("project") == expected,
+            "Observer and CLI disagree about the active project")
     revision = json.loads(Path(str(project.bundle) + ".manifest.json").read_text())["code_revision"]
     jsx = project.source.read_text()
     for name in ("picker", "section"):

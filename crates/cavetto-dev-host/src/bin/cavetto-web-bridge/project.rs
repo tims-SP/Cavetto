@@ -6,6 +6,7 @@
 mod picker;
 
 use cavetto_core::execution::{Execution, SourceGeneration};
+use cavetto_runtime::protocol::ProjectCapabilities;
 use cavetto_runtime::{sourcemap::ParsedSourceMap, update::ArtifactManifest, CavettoRuntime};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -187,6 +188,16 @@ impl Project {
         self.watch.snapshot(generations.active.as_ref().map(|grant| grant.artifact.code_revision.as_str()))
     }
 
+    pub(super) fn active_project_capabilities(&self) -> Option<ProjectCapabilities> {
+        let generations = self.generations.lock();
+        let active = generations.active.as_ref()?;
+        Some(ProjectCapabilities {
+            app_id: active.artifact.artifact_id.clone(),
+            code_revision: active.artifact.code_revision.clone(),
+            declared: active.generation.declarations().to_vec(),
+        })
+    }
+
     pub(super) fn active_artifact(&self) -> Option<ArtifactManifest> {
         Some(self.generations.lock().active.as_ref()?.artifact.clone())
     }
@@ -299,6 +310,7 @@ mod tests {
         build(&dir, "org.example.notes", &["storage.app"]);
         let project = Project::open_at(&dir, dir.join("state")).unwrap();
         let first = project.stage(None, false).unwrap();
+        assert!(project.active_project_capabilities().is_none());
         let ticket = first["projectTicket"].as_str().unwrap();
         let prior;
         {
@@ -333,6 +345,10 @@ mod tests {
         assert!(project.generations.lock().storage(ticket, "set").is_some());
         build(&dir, "org.example.notes", &[]);
         let next = project.stage(Some("const boot = 1;"), true).unwrap();
+        let active = project.active_project_capabilities().unwrap();
+        assert_eq!(active.app_id, "org.example.notes");
+        assert_eq!(active.code_revision, map.code_revision);
+        assert_eq!(active.declared, ["storage.app"]);
         let next_ticket = next["projectTicket"].as_str().unwrap();
         {
             let mut generations = project.generations.lock();
@@ -343,6 +359,9 @@ mod tests {
             assert!(generations.storage(ticket, "get").is_none());
         }
         assert!(!prior.is_live());
+        let changed = project.active_project_capabilities().unwrap();
+        assert_eq!(changed.code_revision, active.code_revision);
+        assert!(changed.declared.is_empty());
         build(&dir, "org.example.notes", &["storage.app"]);
         let restored = project.stage(None, true).unwrap();
         let restored = restored["projectTicket"].as_str().unwrap();

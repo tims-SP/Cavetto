@@ -113,7 +113,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("motion.compare", "Compare baseline vs current MotionSnapshot"),
         ("motion.replay", "Replay deterministic motion/gesture trajectory"),
         ("scenario.run", "Execute declarative Scenario IR with multi-assertion outcomes and evidence verification"),
-        ("capability.list", "List Capability Registry descriptors, support probes, and permission states"),
+        ("capability.list", "List host support and permission states alongside the active SDK project declarations (not grants)"),
         ("capability.grant", "Grant capability authorization scope dynamically"),
         ("capability.revoke", "Revoke capability and terminate bound handles"),
         ("capability.invoke", "Invoke registered host capability (subject to default-deny permissions)"),

@@ -1887,10 +1887,15 @@ impl CavettoRuntime {
                     .into_iter()
                     .map(|(d, sup, state)| json!({"descriptor": d, "support": sup, "permission_state": state}))
                     .collect();
-                Ok((format!("{} registered capabilities", caps.len()), json!({
-                    "capabilities": caps,
-                    "file_dialog": self.capability_backend.file_dialog_report(),
-                }), vec![]))
+                Ok((
+                    format!("{} registered capabilities", caps.len()),
+                    json!({
+                        "capabilities": caps,
+                        "project": self.host.active_project_capabilities(),
+                        "file_dialog": self.capability_backend.file_dialog_report(),
+                    }),
+                    vec![],
+                ))
             }
             "capability.grant" => {
                 let s = {
@@ -6882,6 +6887,7 @@ mod tests {
         assert!(routes["support"]["status"].is_string());
         assert_eq!(provs["data"]["file_dialog"], routes);
         assert_eq!(capabilities["data"]["file_dialog"], routes);
+        assert_eq!(capabilities["data"].get("project"), Some(&Value::Null));
 
         let inv = rt.handle_request(RuntimeRequest {
             request_id: "plat-health".into(),

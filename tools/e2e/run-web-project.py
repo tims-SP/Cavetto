@@ -513,10 +513,12 @@ class Project(NotesProject):
             config.write_text(json.dumps({**json.loads(original), "permissions":[]}))
             self.next_generation(generation + 1)
             self.status("Storage unavailable")
+            self.check_capabilities([])
             self.record("storage-declaration-removed", message=self.node("note-status")["name"])
             config.write_text(original)
             self.next_generation(generation + 2)
             self.status("Restored v2")
+            self.check_capabilities(["storage.app"])
             require(self.node("note-input")["value"] == text, "permission change lost persisted data")
         with self.start(False):
             self.status("Restored v2")

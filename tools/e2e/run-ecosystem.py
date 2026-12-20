@@ -49,6 +49,7 @@ def artifact(project, profile):
 def shared_revision(native, web):
     build = artifact(native, "debug")
     for project in (web, native):
+        project.check_capabilities(["storage.app"])
         require(project.check_map("save-note", reverse=True) == build["revision"],
                 project.target + " did not load the same revision")
     require(artifact(web, "debug") == build, "bundle changed during host comparison")

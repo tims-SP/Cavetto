@@ -357,6 +357,8 @@ pub(crate) enum Input {
     },
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
     DebugSync,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    Inspector,
     Call {
         name: &'static CStr,
         argument: String,
@@ -930,8 +932,14 @@ pub(super) fn run(
         else {
             break;
         };
+        // Reading the initial inspector batch can execute getters and jobs.
+        // It must never activate a staged VM or deactivate an already live one.
         #[cfg(not(target_os = "wasi"))]
-        state.active.set(true);
+        match &input {
+            #[cfg(feature = "devtools")]
+            Input::Inspector => {}
+            _ => state.active.set(true),
+        }
         #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
         if let Some((node, begin)) = idle {
             node.borrow_mut().record_wait(begin);
@@ -981,6 +989,15 @@ pub(super) fn run(
             }
             #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
             Input::DebugSync => Ok(String::new()),
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::Inspector => call(
+                cx,
+                global,
+                c"__cavettoTakeInspectorUpdates",
+                "null",
+                result.handle_mut(),
+            )
+            .and_then(|_| value_string(cx, result.handle())),
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut())
                     .and_then(|_| value_string(cx, result.handle()))

@@ -107,6 +107,12 @@ impl SourceGeneration {
         &self.subject
     }
 
+    /// Manifest declarations of this generation, independent of runtime grants.
+    #[must_use]
+    pub fn declarations(&self) -> &[String] {
+        &self.declarations
+    }
+
     /// The same immutable manifest declarations that constrain this VM.
     /// A declaration never substitutes for a live subject or a runtime grant.
     #[must_use]

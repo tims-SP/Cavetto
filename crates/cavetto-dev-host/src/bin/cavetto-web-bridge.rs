@@ -357,6 +357,12 @@ impl HostDriver for WebProxyHostDriver {
         "rune"
     }
 
+    fn active_project_capabilities(
+        &self,
+    ) -> Option<cavetto_runtime::protocol::ProjectCapabilities> {
+        self.project.as_ref()?.active_project_capabilities()
+    }
+
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.project.as_ref()?.active_artifact()
     }

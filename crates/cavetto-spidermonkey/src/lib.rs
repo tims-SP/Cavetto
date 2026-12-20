@@ -57,6 +57,8 @@ pub use stencil::{StencilCacheFailure, StencilCacheStats};
 mod debug;
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 pub use debug::DebugControl;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+pub use native::InspectorUpdates;
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]

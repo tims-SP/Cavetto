@@ -77,6 +77,7 @@ mod sm_host;
 
 #[derive(Default)]
 struct BuildMetadata {
+    declarations: Vec<String>,
     artifact: Option<cavetto_runtime::update::ArtifactManifest>,
     map: Option<cavetto_runtime::sourcemap::ParsedSourceMap>,
 }
@@ -320,6 +321,18 @@ impl LiveBridge {
 impl HostDriver for LiveBridge {
     fn ui_backend_name(&self) -> &str {
         &self.ui_identity.backend_id
+    }
+
+    fn active_project_capabilities(
+        &self,
+    ) -> Option<cavetto_runtime::protocol::ProjectCapabilities> {
+        let metadata = self.metadata.lock();
+        let artifact = metadata.artifact.as_ref()?;
+        Some(cavetto_runtime::protocol::ProjectCapabilities {
+            app_id: artifact.artifact_id.clone(),
+            code_revision: artifact.code_revision.clone(),
+            declared: metadata.declarations.clone(),
+        })
     }
 
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {

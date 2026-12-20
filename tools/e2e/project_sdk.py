@@ -141,6 +141,16 @@ class NotesProject:
         require((process.returncode == 0) is (not rejected), f"cavetto-dev {args[0]} unexpected exit status")
         return response["error"] if rejected else response["data"]
 
+    def check_capabilities(self, declared):
+        """Check the active SDK declarations separately from host grants."""
+        config = json.loads((self.root / "cavetto.json").read_text())
+        revision = self.control("app", "update-status")["active_code_revision"]
+        project = self.control("cap", "list").get("project")
+        require(project == {"app_id": config["id"], "code_revision": revision, "declared": declared},
+                f"unexpected active SDK capabilities: {project}")
+        self.record("project-capabilities", **project)
+        return project
+
     def watch_result(self, outcome, *, after=-1, revision=None):
         """Wait for a terminal launcher result using only the public control interface."""
         def observed():

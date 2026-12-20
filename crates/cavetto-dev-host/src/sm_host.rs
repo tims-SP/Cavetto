@@ -42,10 +42,11 @@ impl BundleSource {
                 }
                 return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
                     script: Bundle::from_trusted_manifest(&app.manifest, app.source)?,
-                    declarations: app.info.capabilities,
+                    declarations: app.info.capabilities.clone(),
                     sandbox: None,
                     metadata: super::BuildMetadata {
                         artifact: Some(serde_json::from_str(&app.manifest).map_err(|e| e.to_string())?),
+                        declarations: app.info.capabilities,
                         map: app.source_map,
                     },
                 })));
@@ -141,7 +142,7 @@ pub(super) fn wait_for_reload(
 }
 
 #[cfg(feature = "devtools")]
-type InspectorUpdates = Vec<(String, Value)>;
+use cavetto_spidermonkey::InspectorUpdates;
 
 /// The bridge and VM owner share only the current target's debugger. A
 /// packaged runtime neither allocates these handles nor polls JS for updates.
@@ -158,8 +159,7 @@ impl DevTools {
         if self.inspector.lock().is_none() {
             return Ok(Vec::new());
         }
-        let updates = core.dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
-        serde_json::from_str(&updates).map_err(|e| e.to_string())
+        core.take_inspector_updates(target)
     }
 
     fn publish(&self, generation: u64, updates: InspectorUpdates) {
@@ -418,11 +418,31 @@ impl App {
                 let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
                 // Runtime::reload owns the entire single-instance replacement.
                 authorize()?;
-                let target = self.core.reload(self.target, bundle.script, &declarations)?;
+                #[cfg(feature = "devtools")]
+                let (target, updates) = if self.tools.inspector.lock().is_some() {
+                    self.core
+                        .reload_with_inspector(self.target, bundle.script, &declarations)?
+                } else {
+                    (
+                        self.core
+                            .reload(self.target, bundle.script, &declarations)?,
+                        Vec::new(),
+                    )
+                };
+                #[cfg(not(feature = "devtools"))]
+                let target = self
+                    .core
+                    .reload(self.target, bundle.script, &declarations)?;
                 self.bind_target(target)?;
                 self.generation = generation;
-                self.publish(None)?;
-                Ok(self.scene()?.revision())
+                let scene = self.scene()?;
+                self.publish_scene(
+                    scene,
+                    #[cfg(feature = "devtools")]
+                    updates,
+                    None,
+                );
+                Ok(scene.revision())
             }
             RuntimeBundle::Foundation(sources) if self.workspace.is_some() => {
                 let ws = self.workspace.as_mut().unwrap();

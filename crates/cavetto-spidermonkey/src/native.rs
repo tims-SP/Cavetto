@@ -95,6 +95,10 @@ impl AppStorage {
     }
 }
 
+/// Latest inspector values keyed by module for one application turn.
+#[cfg(feature = "devtools")]
+pub type InspectorUpdates = Vec<(String, serde_json::Value)>;
+
 struct Instance {
     target: Target,
     artifact_id: String,
@@ -348,7 +352,8 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start(target, bundle, declarations, Some(storage))
+        let app = self.prepare(target, bundle, declarations, Some(storage))?;
+        Ok(self.install(app))
     }
 
     /// Prepare the new generation before replacing the old one. Access is
@@ -359,6 +364,35 @@ impl Runtime {
         bundle: Bundle,
         declarations: &[&str],
     ) -> Result<Target, String> {
+        let app = self.prepare_reload(old, bundle, declarations)?;
+        Ok(self.install(app))
+    }
+
+    /// Collect the first inspector batch before retiring the current instance.
+    ///
+    /// # Errors
+    /// Identity, startup, inspector or early exit failures discard only the candidate.
+    #[cfg(feature = "devtools")]
+    pub fn reload_with_inspector(
+        &mut self,
+        old: Target,
+        bundle: Bundle,
+        declarations: &[&str],
+    ) -> Result<(Target, InspectorUpdates), String> {
+        let mut app = self.prepare_reload(old, bundle, declarations)?;
+        let updates = app.take_inspector_updates()?;
+        if app.worker.is_none() {
+            return Err("reload candidate exited during inspection".into());
+        }
+        Ok((self.install(app), updates))
+    }
+
+    fn prepare_reload(
+        &mut self,
+        old: Target,
+        bundle: Bundle,
+        declarations: &[&str],
+    ) -> Result<Instance, String> {
         let app = self.lookup(old)?;
         #[cfg(feature = "node-compat")]
         if app.node_observer.is_some() && (!bundle.requires_node() || self.node_apps.is_none()) {
@@ -372,7 +406,7 @@ impl Runtime {
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start(
+        self.prepare(
             Target { generation, ..old },
             bundle,
             declarations,
@@ -407,13 +441,14 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start_inner(
+        let app = self.prepare_inner(
             target,
             bundle,
             &["os.health", "storage.app"],
             sandbox_dir.map(AppStorage::Standalone),
             Some(config),
-        )
+        )?;
+        Ok(self.install(app))
     }
 
     #[cfg(feature = "node-compat")]
@@ -432,13 +467,14 @@ impl Runtime {
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start_inner(
+        let app = self.prepare_inner(
             Target { generation, ..old },
             bundle,
             &["os.health", "storage.app"],
             Some(sandbox_dir),
             Some(config),
-        )
+        )?;
+        Ok(self.install(app))
     }
 
     #[cfg(feature = "node-compat")]
@@ -541,13 +577,13 @@ impl Runtime {
         Ok(true)
     }
 
-    fn start(
+    fn prepare(
         &mut self,
         target: Target,
         bundle: Bundle,
         declarations: &[&str],
         sandbox_override: Option<AppStorage>,
-    ) -> Result<Target, String> {
+    ) -> Result<Instance, String> {
         #[cfg(feature = "node-compat")]
         {
             let config = if bundle.requires_node() {
@@ -559,25 +595,25 @@ impl Runtime {
             } else {
                 None
             };
-            self.start_inner(target, bundle, declarations, sandbox_override, config)
+            self.prepare_inner(target, bundle, declarations, sandbox_override, config)
         }
         #[cfg(not(feature = "node-compat"))]
         {
             if bundle.requires_node() {
                 return Err("Node application requires the node-compat host feature".into());
             }
-            self.start_inner(target, bundle, declarations, sandbox_override)
+            self.prepare_inner(target, bundle, declarations, sandbox_override)
         }
     }
 
-    fn start_inner(
+    fn prepare_inner(
         &mut self,
         target: Target,
         bundle: Bundle,
         declarations: &[&str],
         sandbox_override: Option<AppStorage>,
         #[cfg(feature = "node-compat")] node_config: Option<NodeConfig>,
-    ) -> Result<Target, String> {
+    ) -> Result<Instance, String> {
         let previous = self
             .instances
             .get(&target.instance)
@@ -861,8 +897,13 @@ impl Runtime {
                 ));
             }
         }
+        Ok(app)
+    }
+
+    fn install(&mut self, app: Instance) -> Target {
+        let target = app.target;
         self.instances.insert(target.instance, app);
-        Ok(target)
+        target
     }
 
     fn lookup(&self, target: Target) -> Result<&Instance, String> {
@@ -1000,44 +1041,76 @@ impl Runtime {
         )
     }
 
+    /// Drain the current inspector batch for the selected live instance.
+    ///
+    /// # Errors
+    /// Rejects a stale target, failed worker turn or malformed inspector batch.
+    #[cfg(feature = "devtools")]
+    pub fn take_inspector_updates(&mut self, target: Target) -> Result<InspectorUpdates, String> {
+        self.lookup_mut(target)?.take_inspector_updates()
+    }
+
     fn turn(&mut self, target: Target, payload: Input) -> Result<String, String> {
         let start = self.send(target, payload)?;
         self.receive(target, start)
     }
 
-    fn send(&mut self, target: Target, payload: Input) -> Result<Instant, String> {
-        let app = self
-            .instances
+    fn lookup_mut(&mut self, target: Target) -> Result<&mut Instance, String> {
+        self.instances
             .get_mut(&target.instance)
-            .filter(|a| a.target == target)
-            .ok_or("stale or closed application target")?;
+            .filter(|app| app.target == target)
+            .ok_or_else(|| "stale or closed application target".into())
+    }
+
+    fn send(&mut self, target: Target, payload: Input) -> Result<Instant, String> {
+        self.lookup_mut(target)?.send(payload)
+    }
+
+    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
+        self.lookup_mut(target)?.receive(start)
+    }
+
+    pub fn close(&mut self, target: Target) -> Result<(), String> {
+        self.lookup(target)?;
+        self.instances.remove(&target.instance);
+        Ok(())
+    }
+}
+
+impl Instance {
+    #[cfg(feature = "devtools")]
+    fn take_inspector_updates(&mut self) -> Result<InspectorUpdates, String> {
+        let start = self.send(Input::Inspector)?;
+        serde_json::from_str(&self.receive(start)?).map_err(|e| e.to_string())
+    }
+
+    fn send(&mut self, payload: Input) -> Result<Instant, String> {
         #[cfg(feature = "node-compat")]
-        if app.exit_code.is_some() {
+        if self.exit_code.is_some() {
             return Err("application exited".into());
         }
         // Transfer ownership for the turn instead of copying an entire Scene.
-        let worker = app
+        let worker = self
             .worker
             .as_ref()
             .ok_or("failed application requires reload")?;
-        let result = worker.send(std::mem::take(&mut app.scene), payload);
+        let result = worker.send(std::mem::take(&mut self.scene), payload);
         if result.is_err() {
-            app.generation.retire();
-            app.worker.take();
+            self.generation.retire();
+            self.worker.take();
         }
         result
     }
 
-    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
+    fn receive(&mut self, start: Instant) -> Result<String, String> {
         // Private send/receive pairs run under the same exclusive Runtime borrow.
-        let app = self.instances.get_mut(&target.instance).unwrap();
-        let worker = app.worker.as_ref().unwrap();
+        let worker = self.worker.as_ref().unwrap();
         match worker.receive(start) {
             Ok(completed) => {
-                app.scene = completed.scene;
+                self.scene = completed.scene;
                 #[cfg(feature = "node-compat")]
                 if let Some(code) = completed.exit_code {
-                    app.finish_exit(code);
+                    self.finish_exit(code);
                 }
                 completed.value
             }
@@ -1045,16 +1118,10 @@ impl Runtime {
                 // A thrown handler may already have changed JS state. Never
                 // keep delivering events to a diverged VM and Scene.
                 // Retain the identity only, so the host can recover via reload.
-                app.generation.retire();
-                app.worker.take();
+                self.generation.retire();
+                self.worker.take();
                 Err(error)
             }
         }
-    }
-
-    pub fn close(&mut self, target: Target) -> Result<(), String> {
-        self.lookup(target)?;
-        self.instances.remove(&target.instance);
-        Ok(())
     }
 }
