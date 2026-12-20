@@ -1,14 +1,13 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME).
 //! Validate geometry and pixels at the evidence boundary. A bad size must
 //! never wrap to a different u32, or silently select a window screenshot.
-use image::{GenericImageView, ImageFormat, ImageReader, Limits};
+use crate::visual::{decode_capture_png, MAX_CAPTURE_PIXELS as MAX_PIXELS};
+use image::GenericImageView;
 use serde::Deserialize;
 use serde_json::Value;
-use std::io::Cursor;
 
 type Invalid = (&'static str, String, bool);
 const MAX_AXIS: u32 = 16_384;
-const MAX_PIXELS: u64 = 16_777_216;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,17 +80,10 @@ pub(super) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), Invalid> {
             false,
         )
     };
-    let reader = || ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
-    let (w, h) = reader().into_dimensions().map_err(|_| invalid())?;
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return Err(invalid());
-    }
     // Reading only an IHDR would allow a partial transfer to become evidence.
-    let mut stream = reader();
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_PIXELS * 8);
-    stream.limits(limits);
-    Ok(stream.decode().map_err(|_| invalid())?.dimensions())
+    Ok(decode_capture_png(bytes)
+        .map_err(|_| invalid())?
+        .dimensions())
 }
 
 #[cfg(test)]

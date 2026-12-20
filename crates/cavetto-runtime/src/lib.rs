@@ -1192,7 +1192,7 @@ impl CavettoRuntime {
                         "width": width,
                         "height": height,
                         "scaleFactor": if web { geo.scale_factor } else { Some(geo.scale_factor.unwrap_or(1.0)) },
-                        "gpuRenderer": self.host.gpu_renderer_name(),
+                        "gpuRenderer": self.host.render_capture_renderer_name(),
                     }),
                     vec![],
                 ))
@@ -1235,7 +1235,7 @@ impl CavettoRuntime {
                 } else {
                     VisualProfile {
                         os: std::env::consts::OS.to_string(),
-                        gpu_renderer: Some(self.host.gpu_renderer_name()),
+                        gpu_renderer: Some(self.host.render_capture_renderer_name()),
                         width: actual_img.width(),
                         height: actual_img.height(),
                         scale_factor: p
@@ -1409,7 +1409,7 @@ impl CavettoRuntime {
                         max_mismatch_ratio: 0.0,
                         profile: Some(VisualProfile {
                             os: std::env::consts::OS.to_string(),
-                            gpu_renderer: Some(self.host.gpu_renderer_name()),
+                            gpu_renderer: Some(self.host.render_capture_renderer_name()),
                             width: decoded.width(),
                             height: decoded.height(),
                             scale_factor: p
@@ -8136,6 +8136,9 @@ mod tests {
                 Ok(self.png.lock().unwrap().clone())
             }
             fn gpu_renderer_name(&self) -> String {
+                "mock-window-adapter".into()
+            }
+            fn render_capture_renderer_name(&self) -> String {
                 "mock-wgpu-headless".into()
             }
             fn trigger_hot_reload(&self) -> Result<u64, String> {

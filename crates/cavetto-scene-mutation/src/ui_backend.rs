@@ -532,6 +532,11 @@ pub trait UiBackendHost: Send + Sync {
 
     fn gpu_renderer_name(&self) -> String;
 
+    /// Renderer used for `capture.render`. It may differ from the live window.
+    fn render_capture_renderer_name(&self) -> String {
+        self.gpu_renderer_name()
+    }
+
     fn run_window(
         &self,
         spec: UiWindowSpec,

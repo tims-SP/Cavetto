@@ -155,6 +155,10 @@ pub trait HostDriver: Send + Sync {
     fn gpu_renderer_name(&self) -> String {
         format!("{}-host", std::env::consts::OS)
     }
+    /// Renderer used for `capture.render`. It may differ from the live window.
+    fn render_capture_renderer_name(&self) -> String {
+        self.gpu_renderer_name()
+    }
     fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())
     }

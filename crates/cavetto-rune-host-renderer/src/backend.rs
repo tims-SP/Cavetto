@@ -138,6 +138,12 @@ impl UiBackendHost for RuneUiBackend {
             .map_or_else(|| "unknown".into(), |info| info.name)
     }
 
+    fn render_capture_renderer_name(&self) -> String {
+        // capture::render constructs a separate CPU Runtime. The adapter
+        // backing the native window is relevant only to frame readback.
+        "rune-cpu-offscreen".to_owned()
+    }
+
     fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
         let window = self.window.lock().clone().ok_or("no live Rune window")?;
         capture::window(&window)

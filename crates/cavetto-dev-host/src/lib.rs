@@ -406,6 +406,10 @@ impl HostDriver for LiveBridge {
         self.ui_backend.gpu_renderer_name()
     }
 
+    fn render_capture_renderer_name(&self) -> String {
+        self.ui_backend.render_capture_renderer_name()
+    }
+
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         // Wait for named hitboxes to catch up without blocking the UI. Pointer
         // input uses the visible snapshot. Neither may cross a generation.
