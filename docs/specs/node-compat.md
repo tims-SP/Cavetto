@@ -185,6 +185,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [Punycode 对照](../../tools/node-compat/punycode-interop.mts) 以 2.3.1 软件包适配 Node 的 2.1.0 内置接口。编码、解码、邮件域名及错误消息使用同一组输入。两个导入名称共享对象和每个应用上下文的首次警告状态。内部域名转换不触发该警告。只验证入口路径的包识别。
 - [访问器对照](../../tools/node-compat/inspect-getters-interop.mts) 验证 util 与 sys 共享的 inspect 在指定 getters 选项时如何访问实例、隐藏原型属性、遮蔽属性、异常与循环引用。未选择的 getter 不执行。清空实例原型后恢复旧类名的上游格式化断言仍未通过。
 - [URL 转换对照](../../tools/node-compat/url-convert-interop.mts) 验证文件 URL 的字符串和原始字节路径、UNC、非法转义、空选项和 HTTP 参数。相对路径对照使用与虚拟根相同的工作目录。纯转换不授予文件访问权限。
+- [正向断言](../../tools/node-compat/assert-custom-interop.mts) 和[反向断言](../../tools/node-compat/assert-negative-interop.mts) 覆盖默认与自定义消息、空字符串、错误身份及严格模式别名。[展开检查](../../tools/node-compat/inspect-expanded-interop.mts) 对照嵌套对象、数组空位、符号和附加属性。完整的长字符串、错误对象和多行差异仍需核对。
 - [深比较对照](../../tools/node-compat/assert-cycle-interop.mts) 验证双向循环引用、稀疏数组、包装类型、无效日期、正则位置和符号键。构建时核对锁定的 npm assert 比较器，依赖发生不匹配时终止构建。官方 `test-assert-first-line.js` 使用原始 CommonJS 夹具，验证 Unicode 标识符和长行的 `assert.ok` 消息。读取源文件沿用应用权限，文件不可用或超过 512 KiB 时保留通用消息。
 - [断言错误对照](../../tools/node-compat/assert-failure-interop.mts) 验证 `fail` 和 `ifError` 的错误消息、原错误身份和栈标题。[类型化数组对照](../../tools/node-compat/inspect-typed-interop.mts) 验证逐行显示、符号键、截断、浮点正负零，以及普通和共享缓冲区的有序部分匹配。完整的循环引用、差异输出与子类比较仍待验证。
 - [异步断言对照](../../tools/node-compat/assert-async-interop.mts) 覆盖 `assert` 和 `assert/strict` 共用的 `rejects`、`doesNotReject`，验证带有 then 和 catch 的对象、无效返回值、校验函数、错误身份和微任务顺序。官方测试适配器保留 `mustNotCall` 函数名称，回调被调用时仍抛出错误。

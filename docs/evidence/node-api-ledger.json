@@ -313,6 +313,7 @@
         "tools/node-compat/assert-promises.ts",
         "tools/node-compat/assert-failure.ts",
         "tools/node-compat/assert-ok.ts",
+        "tools/node-compat/assert-messages.ts",
         "tools/node-compat/build.cjs"
       ],
       "evidence": [
@@ -322,6 +323,8 @@
         "tools/node-compat/assert-async-interop.mts",
         "tools/node-compat/assert-failure-interop.mts",
         "tools/node-compat/assert-cycle-interop.mts",
+        "tools/node-compat/assert-custom-interop.mts",
+        "tools/node-compat/assert-negative-interop.mts",
         "tools/node-compat/assert-ok-interop.mts",
         "tools/node-compat/inspect-typed-interop.mts"
       ],
@@ -332,7 +335,7 @@
         "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
         "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
         "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
-        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
+        "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
@@ -355,6 +358,7 @@
         "tools/node-compat/assert-promises.ts",
         "tools/node-compat/assert-failure.ts",
         "tools/node-compat/assert-ok.ts",
+        "tools/node-compat/assert-messages.ts",
         "tools/node-compat/build.cjs"
       ],
       "evidence": [
@@ -364,6 +368,8 @@
         "tools/node-compat/assert-async-interop.mts",
         "tools/node-compat/assert-failure-interop.mts",
         "tools/node-compat/assert-cycle-interop.mts",
+        "tools/node-compat/assert-custom-interop.mts",
+        "tools/node-compat/assert-negative-interop.mts",
         "tools/node-compat/assert-ok-interop.mts",
         "tools/node-compat/inspect-typed-interop.mts"
       ],
@@ -374,7 +380,7 @@
         "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
         "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
         "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
-        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
+        "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
@@ -2140,7 +2146,7 @@
         "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
         "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
         "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
-        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
+        "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
@@ -2463,10 +2469,12 @@
         "tools/node-compat/format-interop.mts",
         "tools/node-compat/trace-sigint-interop.mts",
         "tools/node-compat/inspect-getters-interop.mts",
-        "tools/node-compat/inspect-typed-interop.mts"
+        "tools/node-compat/inspect-typed-interop.mts",
+        "tools/node-compat/inspect-expanded-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
+        "关闭 compact 和 customInspect 时嵌套数据对象及稀疏数组的缩进、排序、符号键和附加属性",
         "部分比较、格式转义、Unicode 替换、系统错误表、debounce 合并和取消、throttle 并发和时间窗口",
         "formatWithOptions 数字与颜色、格式占位符、JSON 循环和异常，字符串与数组 diff，aborted 监听和参数校验",
         "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区",
@@ -2477,7 +2485,7 @@
         "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
         "伪造 Date 原型与普通对象的分行显示",
         "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
-        "循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
+        "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
       ],
       "note": ""
     },
