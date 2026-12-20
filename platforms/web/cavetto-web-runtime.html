@@ -169,6 +169,9 @@
     content: "▾";
   }
   #cavetto-hud-summary {
+    /* Frame counters can replace their text between press and release.
+       Keep the enclosing button as the pointer target throughout. */
+    pointer-events: none;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

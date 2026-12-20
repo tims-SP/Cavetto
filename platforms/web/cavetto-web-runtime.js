@@ -2182,6 +2182,12 @@ async function main() {
     const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
     recordHostError({source:"rune", message, timestampMs:Date.now()});
   });
+  // Linux WebKit can present the previous CPU frame after a WebGL2 upload.
+  // Its user agent can claim macOS. Keep Rune's 2D uploader on this platform
+  // unless the host selected an uploader explicitly. WebGPU is independent.
+  if (navigator.platform.startsWith("Linux") && navigator.vendor === "Apple Computer, Inc.") {
+    globalThis.RUNE_CPU_GL ??= false;
+  }
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 
   initPreviewHud();

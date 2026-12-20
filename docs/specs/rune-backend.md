@@ -32,6 +32,8 @@ Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不�
 
 Rune 自动选择绘制路径，启动及设备切换期也会重新评估。CPU 光栅器上，适配器保留平移、等比缩放和直角旋转，省略不支持的一般仿射变换，使命中和绘制使用同一几何。GPU 就绪后从原始 Scene 恢复请求，使用 Rune 的图层模糊。软件 Vulkan 和物理 GPU 分别记载。
 
+Linux WebKit 的 WebGL2 上传可能让窗口停在上一帧。仅在该环境的 [Web Preview](../../platforms/web/cavetto-web-runtime.js) 中，CPU 帧默认通过 Canvas 2D 呈现。宿主显式指定的 `globalThis.RUNE_CPU_GL` 优先，WebGPU 的选择不变。用[浏览器渲染验收](../../tools/e2e/run-web-rendering.py)的 `--browser` 分别选择 `chromium`、`firefox` 或 `webkit`。滑块操作前后均先截页面，再读回 Rune 帧，逐像素核对轨道和数值区域，并确认两处分别发生变化。
+
 原生及浏览器窗口通过 [同一合成器](../../crates/cavetto-rune-host-renderer/src/compositor.rs) 处理 CPU 内容模糊。容器、行、列、按钮及画布在子树绘完后只采样各自隔离层的预乘色和透明度，以三次可分离均值滤波近似高斯，较小的亚像素半径用三点核。边界外补透明像素。应用已有的组透明度保持原值。普通图层通过低于 1 的相邻浮点透明度触发隔离，8 位颜色覆盖率保持不变，此适配不会写入 Motion 的透明度快照。
 
 每帧每个窗口累计处理至多 2,097,152 个设备像素，含滤镜边缘。逻辑和设备标准差都须在 0 以上且不超过 64。遇到预算不足、缺少隔离层、滚动区、编辑器、叶节点或未接入合成器的离屏环境时保留原内容。开发时检查 `render.stats` 的 `render_path`，其中 `adapted_transforms` 记录降级变换，`cpu_content_blurs` 只计实际完成的 CPU 合成回调，`omitted_content_blurs` 记录本次视图中未完成的 CPU 模糊请求，包含未进入可见绘制区的节点。仍需用窗口或浏览器截帧复核像素。模糊不承担敏感信息遮蔽，应用须移除无查看权限的节点。
