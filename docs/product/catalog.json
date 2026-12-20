@@ -17924,7 +17924,9 @@
           "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。",
           "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。",
           "6fc57bbd · Linux 构建环境，verify_rune_dependencies.py 核对全目标锁定依赖图。cargo test --locked -p cavetto-scene-mutation --lib 与 -p cavetto-runtime --lib 分别通过 47、45 项，覆盖过期布局与零面积观测。未计双端 GUI 验收。",
-          "bae4cb89 · Linux Xvfb 本地调试窗口，UI Kit v3 共 58 次 Host 操作、12 次滚动、12 次 XTest 输入与 12 帧截图。13 次绘制待定，随后观测到同代次新帧，原回执保留。上轮 v2 关闭对话框时修订 16、17 共用第 78 帧，维持未通过。见 docs/evidence/rune-linux-2026-12-20/uikit。尚缺同修订 Web 联验。"
+          "bae4cb89 · Linux Xvfb 本地调试窗口，UI Kit v3 共 58 次 Host 操作、12 次滚动、12 次 XTest 输入与 12 帧截图。13 次绘制待定，随后观测到同代次新帧，原回执保留。上轮 v2 关闭对话框时修订 16、17 共用第 78 帧，维持未通过。见 docs/evidence/rune-linux-2026-12-20/uikit。尚缺同修订 Web 联验。",
+          "本机签名 Foundation 双端各 5 次启动，JavaScript-C153.9.0，首版、故障更新与修复版打包输入一致。Linux 54 次控制、20 张窗口截图，Chromium 44 次控制、17 张画布截图。首次 Web 导航超时，后续通过。脚本批次不同，不能视作同一提交的联合验收。见 docs/evidence/rune-linux-2026-12-20/signed-checks.json。",
+          "同一示例 rev-aa60eb936019 在 Linux 和 Web Preview 分别完成 58 次动作、69 个控件标识及各 12 张截图。Web 使用优化的 Rune WASM，保留两次切换面板的绘制超时。调试工具未作同提交重建。见 docs/evidence/rune-linux-2026-12-20/scope.json。"
         ],
         "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
         "next": "在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。",
@@ -17953,10 +17955,11 @@
           "Chromium 156 CPU 路径 · OPFS、IndexedDB 各 3 次启动，每次 8 个 WASI Worker，每种存储共 40 次画布点击。755d9d0 媒体检查各 50 次点击、6 份原件。",
           "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。",
           "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。",
-          "6023c3d4 的运行时源码 · Chromium 156.0.8078.79 执行 crates/cavetto-spidermonkey/tests/browser.py chromium。Solid 与 Redux 的独立 Worker 均从 Light Mode 切到 Dark Mode，修订 1→2。该测试不含 Rune 画面与 OS 输入。"
+          "6023c3d4 的运行时源码 · Chromium 156.0.8078.79 执行 crates/cavetto-spidermonkey/tests/browser.py chromium。Solid 与 Redux 的独立 Worker 均从 Light Mode 切到 Dark Mode，修订 1→2。该测试不含 Rune 画面与 OS 输入。",
+          "docs/evidence/rune-linux-2026-12-20/ime/web/summary.json · 与原生共用 SDK、CLI 和 rev-291ccaa84ccb。Chromium 156、Fcitx5 GTK 3 候选窗口、提交、取消、撤销重做、保存及 HUD 重载后恢复通过。截图未确认预编辑拼音可见。Chromium 的 XIM 前端在纯 HTML 对照也出现夹杂字母。"
         ],
         "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
-        "next": "核对新 JS、独立应用、浏览器 GPU 和设备恢复。",
+        "next": "核对预编辑文字、独立应用、浏览器 GPU 和设备恢复。",
         "decisions": [
           "runtime",
           "debug"
@@ -17979,10 +17982,12 @@
           "002b484 · 并发编译与持久化探测。Chromium 断开后点击恢复，第二个预览页没有替换当前会话。",
           "c9eeb82 · 缺少 Worker/JS 时通过临时目录重新产出并验证 wasm-bindgen、16 个 ABI 和 SDK 导入，输出与 390beef4 完全一致。",
           "#174 · 50583506875 的 Linux Xvfb 两个场景通过，Chromium 等待 Rune 帧与 Worker 布局超时。其余四个平台被跳过。",
-          "a2e08eb1 · Chromium CPU 调试构建，UI Kit 第 3 帧首次绘制应用内容，耗时 36,642 毫秒。完成前四次操作后，切换集合面板时新帧晚于 1,200 毫秒预算。见 docs/evidence/rune-linux-2026-12-20/uikit/web-debug。该次伴随并行编译，不能代表生产启动性能。"
+          "a2e08eb1 · Chromium CPU 调试构建，UI Kit 第 3 帧首次绘制应用内容，耗时 36,642 毫秒。完成前四次操作后，切换集合面板时新帧晚于 1,200 毫秒预算。见 docs/evidence/rune-linux-2026-12-20/uikit/web-debug。该次伴随并行编译，不能代表生产启动性能。",
+          "优化 Web Rune WASM 搭配本机调试工具，Chromium CPU 上 UI Kit 首次观测到应用画面分别用时 21409 和 25406 毫秒，切换 tab-collections-btn 均未在原有 1200 毫秒内绘制新帧。见 docs/evidence/rune-linux-2026-12-20/web-release-failures/observations.json。",
+          "相同脚本 1ac9aeeb 与输入，单独运行 Chromium GUI 时 16428 毫秒观测到应用，随后 58 次动作均取得新帧。另一次诊断从开始等待到收到数据面板帧约 970、206、187 毫秒，未测物理呈现。1200 毫秒预算未变，负载影响待复测。见 docs/evidence/rune-linux-2026-12-20/uikit/web-release。"
         ],
         "limits": "未建立空载性能结论。",
-        "next": "从独立工具包复测空目录重建，区分初始启动与已有缓存。",
+        "next": "从独立工具包复测空目录重建，对照应用启动与首次进入集合面板的 CPU 绘制时间，独立复核冷启动、缓存和 GPU 路径。",
         "decisions": [
           "render",
           "runtime",
@@ -18008,10 +18013,11 @@
           "ee4e1b4 应对实窗退出后动效组未释放，保留显式全局组。按面板回收和同名交接已覆盖模块测试。",
           "05bae98 同一源码在 Linux 和 Chromium 各通过三轮切换，回收与过期事件拒绝有记录。像素复核发现 Web 代理向下错位 40px。docs/evidence/rune-linux-2026-12-19/remount/observed.json",
           "09f1c6b · 修正测试中遗漏父监听器冒泡的期望，明确区分 Target 和 Bubble。含非零原点的 Rune 渲染套件 92 项通过，待新版 Chromium 对照。",
-          "#174 · 156081654005 Web 卸载后 Motion 身份或轨迹非空，须区分活动对象与允许保留的终态诊断。"
+          "#174 · 156081654005 Web 卸载后 Motion 身份或轨迹非空，须区分活动对象与允许保留的终态诊断。",
+          "1ac9aeeb · docs/evidence/rune-linux-2026-12-20/remount/observations.json。Linux 与 Chromium CPU 同包各 3 轮，视口相差 40 px，过渡区域相对位置与 RGB 字节一致。重验 18 幅图，旧 Web 错位样本未通过。可拒绝跨轮帧回退、输入帧与绘制倒置、节点复用及替换截图。新检查下同包双端各三轮通过。本机未复现 #174 残留，原失败图状态不明。"
         ],
         "limits": "已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。",
-        "next": "验证过渡中动态移动外层容器，首帧代理可能沿用上帧原点。当前直接根挂载未复现。重建 Web 后与原生对照绘制、命中和长会话内存。",
+        "next": "保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移、长会话内存和相同提交的双端结果。",
         "decisions": [
           "render",
           "motion",
@@ -18036,7 +18042,8 @@
           "Node 24.24.0 下 npm run ci 含全部应用构建、协议、SDK 和 TypeScript 回归通过。",
           "12-19 23:52 至 12-20 00:09 UTC · Node 24.24.0 / npm 11.21.3 的 npm run ci 和调试 bundle 全量生成通过。运行中有前端变更，需以固定提交重测。",
           "#174 · 50583506842 首败包含 Linux library 首页计数、安装管理器拒绝错误密钥后重选、Web 动画布局与弹窗重开、重挂载。50583506800 的 select_row 首次采样没有变更。50583506835 仅文档通过。",
-          "aca62085 · Linux 本地 cargo run --locked -p cavetto-foundation-host --example library 保存及重启检查均通过。Web 调试版标准套件第二轮进入真实 TypeScript 操作，在 open-dialog-btn 失败。干净 CI、安装版与双端复验仍缺。"
+          "aca62085 · Linux 本地 cargo run --locked -p cavetto-foundation-host --example library 保存及重启检查均通过。Web 调试版标准套件第二轮进入真实 TypeScript 操作，在 open-dialog-btn 失败。干净 CI、安装版与双端复验仍缺。",
+          "本机优化 Web Rune WASM 的标准 Chromium 套件通过，UA 内存取样超时。Linux 与 Web 的签名流程各自通过。UI Kit 完整流程切换到数据面板两次超时，后续重试通过。c2654c9b 独立工作树的目录检查、496 项 Python 测试与 npm run ci 通过。未完成同提交干净 CI。"
         ],
         "limits": "本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。",
         "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
@@ -18566,10 +18573,11 @@
           "20:37 Host 0c34f606b3fd + CLI 06775f2e41db + SDK 658b52dadd50。X11 Xvfb / Fcitx5 XIM 拼音提交取消、选区、剪切粘贴、复合 Emoji、48ms 和 3ms 连续按键、Tab 保存，重载、重启与 1.5 倍重排通过。",
           "2a0b653 · xfwm4 实测宽度 320，早期 17b1179 下中文 XIM 有效。",
           "docs/evidence/rune-linux-2026-12-19/native-project.json · X11 选择、粘贴、中文合成、保存、重载、滚动与 1.5 倍配置下的重启恢复通过。",
-          "11903d5 · 新摘录工程以真实窗口和浏览器核对内容与焦点。"
+          "11903d5 · 新摘录工程以真实窗口和浏览器核对内容与焦点。",
+          "c812ba3b · docs/evidence/rune-linux-2026-12-20/ime/linux/summary.json。Xvfb、XTEST、Fcitx5 XIM，左右移光标隔开连续编辑后提交「你好」、取消第二次拼音输入、单次撤销及重做、保存和热重载通过。未移光标时连续删除和提交会合并为一次撤销。"
         ],
         "limits": "高 DPI、Wayland 组合输入与多语言键盘仍需验证。",
-        "next": "核对键盘命令、次键、真实输入法与撤销交错。",
+        "next": "核对键盘命令、次键、连续撤销和两端预编辑文字的可见性，复测 Wayland 与不同输入法。",
         "decisions": [
           "input"
         ]
@@ -18590,7 +18598,8 @@
           "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。",
           "12-20 00:02–00:11 UTC · 5e3640f9 四种无效连接退出 1，无 panic。Cage 内嵌 Wayland 中 Reader→Board→Files 保存 193 字节；断开后重启核验文件摘要及收藏。docs/evidence/rune-linux-2026-12-19/wayland/。",
           "ce2afa1 · docs/evidence/rune-linux-2026-12-19/wayland-native/。实际 Sway 会话中保存 193 字节，正常关闭 0、服务中断 1、重启读回退出 0。37 项测试通过。",
-          "22d0c3a · docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json。修复只传 WAYLAND_SOCKET 时的错误拒绝。五次真实 Wayland 进程 0/1/0/0/0，13 张画面；缺失、空、三个不可用组合均退出 1，--check 仍可无显示运行。"
+          "22d0c3a · docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json。修复只传 WAYLAND_SOCKET 时的错误拒绝。五次真实 Wayland 进程 0/1/0/0/0，13 张画面；缺失、空、三个不可用组合均退出 1，--check 仍可无显示运行。",
+          "docs/evidence/rune-linux-2026-12-20/wayland/summary.json · Debug 桌面在嵌套 Sway 1.10.1、Xvfb、Pixman 下五次真实 Wayland 启动。保存、断线、重开、失效 DISPLAY 和预连接套接字的退出码为 0/1/0/0/0，导出文件一致。继承套接字的 Files 截图未见导入和打开文件夹按钮，须核实后续呈现。"
         ],
         "limits": "调试版，嵌套 Sway 和 Xvfb，不含物理呈现。",
         "next": "在冻结 Release 的安装入口复测 X11 失效、Wayland 失效、预连接和中断后恢复。",
@@ -18747,7 +18756,8 @@
           "Node 24.24.0 台账覆盖 72 个模块、1480 个导出。Node 22.12.0 与 24.24.0 的独立 SDK 项目 Debug 与 Release 输出摘要相符。",
           "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json",
           "草案 #175 c0579b9b 基于 main。与 #174 6023c3d4 的 git merge-tree 检出 25 处文件冲突，涉及宿主、Worker、权限、构建及台账。该分支报告的样本与 Rune 分开记账。",
-          "#175 更新至 44469440，新增测试运行器能力。50590088532、50590088632、50590088635 成功，核心运行仅覆盖 Linux 与 Web，未在 Rune 上验证。与 6023c3d4 的合并冲突仍涉及 25 个文件。"
+          "#175 更新至 44469440，新增测试运行器能力。50590088532、50590088632、50590088635 成功，核心运行仅覆盖 Linux 与 Web，未在 Rune 上验证。与 6023c3d4 的合并冲突仍涉及 25 个文件。",
+          "#175 更新至 524511fd，新增 HTTP 代理、WebSocket、文件链接、Utf8Stream 与同步子进程适配。相对 aa141bef 共改动 50 个文件，与 #174 仍有 25 个文件冲突。工作流 50594799742、50594799720、50594799686 通过。分支记录 test-util-format.js 未通过，上游套件与六端权限仍须分别验证。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
         "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
@@ -19569,10 +19579,11 @@
           "b8939da · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json 163 条事件、59 张原始截图，修改后同一源码 288d61ad 贯穿 X11、Chromium 和 v1 发布，v1/v3 分别给 CLI 和独立桌面用户，3 次桌面正常退出。",
           "6acdc9b · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json。初次完整双接收环境有 163 事件、59 帧，五组离线验证通过，人工审查发现 M1-CJK。",
           "b1973fb · docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json，169 事件和 63 张画面。第 1 与第 3 版审核首帧至 4 秒后均可读。",
-          "ecosystem-0442 · 170 个事件，63 张截图。SDK 0426 同目录双宿主、受控签名分发、CLI 失败恢复和图形安装更新重启卸载，与 installation-0442 同一 ELF。"
+          "ecosystem-0442 · 170 个事件，63 张截图。SDK 0426 同目录双宿主、受控签名分发、CLI 失败恢复和图形安装更新重启卸载，与 installation-0442 同一 ELF。",
+          "docs/evidence/rune-linux-2026-12-20/ecosystem/summary.json · 同一工程双端热更新至 rev-741750a58515，170 个事件、63 张截图。临时签名及回环服务，CLI 走上传下载、故障恢复、升级、回退与两种卸载，桌面导入下载包、更新、重启两次、删除。Debug 桌面未正式安装，临时发布物未留存，旧版安装拒绝原因未独立确认。"
         ],
         "limits": "本地测试签名、回环服务。两名接收者独立，失败版本由 CLI 验证。非公网或六端验收。",
-        "next": "复测离线、网络中断、安装权限变化及宿主跨版本升级，继续逐项核对场景 A–F。",
+        "next": "留存测试包和公钥复验签名及拒绝降级原因，复测离线、网络中断、安装权限变化及宿主跨版本升级，核对场景 A–F。",
         "decisions": [
           "install",
           "documents",

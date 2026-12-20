@@ -1,0 +1,48 @@
+{
+  "before": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 0,
+    "drawn_content_blur_nodes": 0,
+    "drawn_frames": 209,
+    "drawn_group_opacity_nodes": 0,
+    "drawn_nodes": 83,
+    "first_frame_ms": 4161.646877,
+    "generation": 1,
+    "last_paint_gap_us": 253793,
+    "motion_gaps": 0,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 0,
+      "drawn_live_proxies": 0,
+      "omitted_content_blurs": 0,
+      "renderer": "cpu",
+      "tier": "SoftwareCpu"
+    },
+    "revision": 60,
+    "virtual_lists": [],
+    "visible_scene_nodes": 63
+  },
+  "during": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 0,
+    "drawn_content_blur_nodes": 0,
+    "drawn_frames": 213,
+    "drawn_group_opacity_nodes": 0,
+    "drawn_nodes": 86,
+    "first_frame_ms": 4161.646877,
+    "generation": 1,
+    "last_paint_gap_us": 347058,
+    "motion_gaps": 0,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 0,
+      "drawn_live_proxies": 1,
+      "omitted_content_blurs": 0,
+      "renderer": "cpu",
+      "tier": "SoftwareCpu"
+    },
+    "revision": 61,
+    "virtual_lists": [],
+    "visible_scene_nodes": 63
+  }
+}

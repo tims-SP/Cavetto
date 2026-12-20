@@ -1,0 +1,17 @@
+{
+  "scope": "Web Preview, Chromium CPU, optimized Rune WASM, debug tooling. Failures retained separately from later runs. No change to 1200 ms timeout.",
+  "uikit": {
+    "action": "tab-collections-btn",
+    "diagnostic": "RuntimeError: cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)"
+  },
+  "signed-chromium": {
+    "action": "nav-apps",
+    "diagnostic": "RuntimeError: cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout)"
+  },
+  "wasm": [
+    "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea  pkg/cavetto_rune_web_host_bg.wasm",
+    "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae  pkg/cavetto_spidermonkey.wasm",
+    "56bcb297268d6de839608001e9b0511dfe3a1e2afc9cc9326dbeba883b0ab972  pkg/cavetto_video.wasm",
+    "2b53ff48c10afce5f439f03af68468ad88040ab606859f1ca4f833c1c22493f0  pkg/cavetto_rune_web_host.js"
+  ]
+}

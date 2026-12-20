@@ -1,0 +1,162 @@
+{
+  "tooltip": {
+    "gestures": [
+      {
+        "dismiss": "trigger",
+        "open_click": [
+          302,
+          267
+        ],
+        "close_click": [
+          302,
+          267
+        ],
+        "before": 33,
+        "opened": 34,
+        "closed": 35
+      },
+      {
+        "dismiss": "outside",
+        "open_click": [
+          302,
+          267
+        ],
+        "close_click": [
+          335,
+          267
+        ],
+        "before": 35,
+        "opened": 36,
+        "closed": 37
+      },
+      {
+        "dismiss": "Escape",
+        "open_click": [
+          302,
+          267
+        ],
+        "close_click": null,
+        "before": 37,
+        "opened": 38,
+        "closed": 39
+      }
+    ],
+    "captures": {
+      "open": {
+        "path": "uikit-cli-screenshots/03-tooltip-open.png",
+        "bytes": 89216,
+        "size": [
+          1280,
+          1600
+        ],
+        "max_stddev": 13.36
+      },
+      "closed": {
+        "path": "uikit-cli-screenshots/03-tooltip-closed.png",
+        "bytes": 87311,
+        "size": [
+          1280,
+          1600
+        ],
+        "max_stddev": 13.21
+      }
+    },
+    "trigger": {
+      "coordinateSpace": "window-logical",
+      "height": 36.25,
+      "scaleFactor": 1.0,
+      "width": 61.671875,
+      "x": 271.609375,
+      "y": 249.0
+    },
+    "panel": {
+      "coordinateSpace": "window-logical",
+      "height": 25.75,
+      "scaleFactor": 1.0,
+      "width": 98.1875,
+      "x": 271.609375,
+      "y": 219.25
+    },
+    "ink_columns": 66
+  },
+  "popover": {
+    "gestures": [
+      {
+        "dismiss": "trigger",
+        "open_click": [
+          228,
+          267
+        ],
+        "close_click": [
+          228,
+          267
+        ],
+        "before": 39,
+        "opened": 40,
+        "closed": 41
+      },
+      {
+        "dismiss": "outside",
+        "open_click": [
+          228,
+          267
+        ],
+        "close_click": [
+          266,
+          267
+        ],
+        "before": 41,
+        "opened": 42,
+        "closed": 43
+      },
+      {
+        "dismiss": "Escape",
+        "open_click": [
+          228,
+          267
+        ],
+        "close_click": null,
+        "before": 43,
+        "opened": 44,
+        "closed": 45
+      }
+    ],
+    "captures": {
+      "open": {
+        "path": "uikit-cli-screenshots/03-popover-open.png",
+        "bytes": 88039,
+        "size": [
+          1280,
+          1600
+        ],
+        "max_stddev": 13.89
+      },
+      "closed": {
+        "path": "uikit-cli-screenshots/03-popover-closed.png",
+        "bytes": 87089,
+        "size": [
+          1280,
+          1600
+        ],
+        "max_stddev": 13.25
+      }
+    },
+    "trigger": {
+      "coordinateSpace": "window-logical",
+      "height": 36.25,
+      "scaleFactor": 1.0,
+      "width": 71.0625,
+      "x": 192.546875,
+      "y": 249.0
+    },
+    "panel": {
+      "coordinateSpace": "window-logical",
+      "height": 73.25,
+      "scaleFactor": 1.0,
+      "width": 203.59375,
+      "x": 192.546875,
+      "y": 289.25
+    },
+    "ink_columns": 132
+  }
+}
