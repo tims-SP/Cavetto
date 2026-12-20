@@ -142,28 +142,33 @@ function Control(props: PaneProps) {
 }
 
 export function WorkspaceSection(props: PaneProps) {
-  const section = () => props.state.workspace?.section;
+  // Rune stores scroll by the mounted node. A page change needs its own
+  // scroll container. Fresh activity, permission or theme data does not.
   return (
-    <column id={"workspace-" + section()} flex={1} minHeight={0} minWidth={0}
-      gap={18} padding={14} overflow="scroll">
-      <row align="center" justify="between" gap={8} flexShrink={0} flexWrap={true}>
-        <Heading>{sections.find(s => s.id === section())?.label}</Heading>
-        <Show when={section() === "apps" && props.state.workspace?.managerAvailable}>
-          <Show when={!props.state.workspace?.managerOpen} fallback={
-            <label id="apps-manager-open" role="status" color={theme().muted}>Manager open in this workspace</label>
-          }>
-            <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
-              Manage packages
-            </Action>
+    <Show when={props.state.workspace?.section} keyed>
+      {section => (
+        <column id={"workspace-" + section} flex={1} minHeight={0} minWidth={0}
+          gap={18} padding={14} overflow="scroll">
+          <row align="center" justify="between" gap={8} flexShrink={0} flexWrap={true}>
+            <Heading>{sections.find(s => s.id === section)?.label}</Heading>
+            <Show when={section === "apps" && props.state.workspace?.managerAvailable}>
+              <Show when={!props.state.workspace?.managerOpen} fallback={
+                <label id="apps-manager-open" role="status" color={theme().muted}>Manager open in this workspace</label>
+              }>
+                <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
+                  Manage packages
+                </Action>
+              </Show>
+            </Show>
+          </row>
+          <Show when={section === "apps"}>
+            <Apps state={props.state} request={props.request} />
           </Show>
-        </Show>
-      </row>
-      <Show when={section() === "apps"}>
-        <Apps state={props.state} request={props.request} />
-      </Show>
-      <Show when={section() === "activity"}><Activity state={props.state} request={props.request} /></Show>
-      <Show when={section() === "control"}><Control state={props.state} request={props.request} /></Show>
-      <Show when={section() === "settings"}><Settings state={props.state} request={props.request} /></Show>
-    </column>
+          <Show when={section === "activity"}><Activity state={props.state} request={props.request} /></Show>
+          <Show when={section === "control"}><Control state={props.state} request={props.request} /></Show>
+          <Show when={section === "settings"}><Settings state={props.state} request={props.request} /></Show>
+        </column>
+      )}
+    </Show>
   );
 }

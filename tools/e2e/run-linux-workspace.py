@@ -90,12 +90,20 @@ def review_settings(view):
             reveal("settings-privacy-apps")
             view.snapshot("privacy")
             view.click("settings-privacy-apps", "workspace-apps")
+            # Navigating out of a scrolled Settings page should land on the
+            # same connections as entering Apps from the top navigation.
+            status = view.node("provider-collect-status")[0]
+            require(status.get("bounds"), "Apps inherited an off-screen Settings position")
+            require(view.bounds(status) == view.report["connections"],
+                    "Review apps did not return to the start of App connections")
+            view.snapshot("review-apps")
             return
         if section == "services":
             view.node("settings-control-status", "Developer control")
         if section == "about":
             view.node("settings-platform", "Cavetto · Linux")
         reveal("settings-back")
+        view.snapshot("settings-" + section)
         view.click("settings-back", entry)
 
 
@@ -143,6 +151,7 @@ def drive(options, env, *, host, cli, **_):
             scroll_to_session(view)
             view.snapshot("control")
             view.click("nav-apps", "workspace-apps")
+            view.report["connections"] = view.bounds(view.node("provider-collect-status")[0])
             view.snapshot("apps")
             view.click("nav-activity", "workspace-activity")
             view.snapshot("activity")

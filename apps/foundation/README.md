@@ -59,7 +59,7 @@ python3 tools/e2e/run-linux-workspace.py --width 960 --height 680 --scale 1.5 \
   --feed tests/fixtures/foundation.xml --out "$reports/scaled"
 ```
 
-阅读测试使用默认欢迎文章，检查分屏标题、翻页、搜索与暂存操作。工作台测试使用中英文夹具，检查五个主入口、设置详情、键盘搜索、最近打开、两种主题和重启恢复。窗口测试不覆盖分发安装或长期运行。
+阅读测试使用默认欢迎文章，检查[分屏标题、翻页、搜索与暂存操作](../../docs/evidence/rune-linux-2026-12-19/workspace/reading/report.json)。工作台测试使用中英文夹具，检查五个主入口、设置详情、键盘搜索、最近打开、两种主题和重启恢复。进入设置底部的 **Review apps** 后，应能直接看到应用连接，与从顶部导航进入时相同。参见[窄窗操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/narrow-current/report.json)、[切页后的原图](../../docs/evidence/rune-linux-2026-12-19/workspace/narrow-current/review-apps.png)和[1.5 倍缩放记录](../../docs/evidence/rune-linux-2026-12-19/workspace/scaled-current/report.json)。窗口测试不覆盖分发安装或长期运行。
 
 ### Linux 桌面与签名应用的联动验收
 

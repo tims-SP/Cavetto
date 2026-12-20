@@ -192,6 +192,8 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
     act("nav-" + section, { action: "workspace", section });
     enter(section);
   };
+  const pageNode = (section: string) =>
+    operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "workspace-" + section)?.[1];
   enter("home");
   assert.ok(created("home-runtime") && contains("Linux · JavaScript"));
   assert.ok(contains("3 running") && contains("Unavailable"));
@@ -314,11 +316,16 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("apps-launch-0", null); // Removed surface must not keep a live listener.
   act("activity-open-files", { action: "files" });
   navigate("control");
+  const controlPage = pageNode("control");
+  assert.ok(controlPage);
   assert.ok(contains("Developer control is unavailable."));
   act("control-refresh", { action: "workspace", section: "control" });
   navigate("settings");
+  assert.ok(pageNode("settings"));
+  assert.notEqual(pageNode("settings"), controlPage, "A new page must not inherit the previous page's scroll offset");
   act("theme-light", { action: "appearance", theme: "light" });
   enter("settings", { theme: "light" });
+  assert.equal(pageNode("settings"), undefined, "A live update must keep the current page mounted");
   assert.ok(contains("Light theme"));
   const controls = operations.filter(op => op[0] === "attr" && op[2] === "theme" && op[3] === "light");
   assert.ok(controls.length >= 7, "navigation and settings actions must adopt light focus styling");
