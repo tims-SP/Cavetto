@@ -1080,7 +1080,8 @@
         "不要求生成或读取 V8 编译缓存格式",
         "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、异步加载钩子或 CLI 子进程的模块解析。",
         "JSON 包解析支持包内 main 和 index.json，未接入 exports 条件。",
-        "名称取自 Node 24.24.0 快照，限已注册内置模块，不提供运行时源码加载。"
+        "名称取自 Node 24.24.0 快照，限已注册内置模块，不提供运行时源码加载。",
+        "编译缓存仅限原生应用入口的 SpiderMonkey 受保护 stencil，按虚拟目录和产物归属，需要应用文件授权；不提供通用 JS 模块缓存"
       ],
       "source_refs": [
         "tools/node-compat/module.ts",
@@ -1093,7 +1094,9 @@
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
         "tools/node-compat/module-hooks.ts",
-        "tools/node-compat/module-json.ts"
+        "tools/node-compat/module-json.ts",
+        "tools/node-compat/compile-cache-host.ts",
+        "crates/cavetto-spidermonkey/src/stencil.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1105,7 +1108,8 @@
         "tools/node-compat/module-hooks-interop.mts",
         "tools/node-compat/module-resolution-interop.mts",
         "tools/node-compat/esm-interop.mts",
-        "tools/node-compat/web-esm.mjs"
+        "tools/node-compat/web-esm.mjs",
+        "tools/node-compat/compile-cache-interop.mts"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
@@ -1113,7 +1117,8 @@
         "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置",
         "registerHooks 同步链及注销、内建模块重定向、虚拟 JSON、Module.load 的 JSON 分支、缓存失效及加载失败后的恢复",
         "JSON 包入口与回退、搜索目录、清单错误、钩子顺序和缓存复用",
-        "syncBuiltinESMExports 刷新预打包的内置模块命名绑定、命名空间、删除及新增属性"
+        "syncBuiltinESMExports 刷新预打包的内置模块命名绑定、命名空间、删除及新增属性",
+        "三个真实 Node 控制项 enableCompileCache/flushCompileCache/getCompileCacheDir"
       ],
       "note": ""
     },
@@ -1341,7 +1346,8 @@
         "诊断报告只枚举应用连接和定时器，未提供 V8 堆、原生栈和共享库清单。信号使用应用内事件，reportOnFatalError 仅保留配置，未接入宿主崩溃处理。",
         "config 记录宿主提供的构建信息。参数清单用于查询 Node 24 的名称，未增加命令行执行能力。mainModule 描述预打包入口，moduleLoadList 记录预加载的公开模块。",
         "独立脚本通过 node_async 的空闲通知结束，常驻应用空闲时不退出。未验证依赖 --expose-gc 的回收时机。",
-        "process.kill 只查询和控制当前应用登记的活动子进程，仅支持信号 0、SIGTERM、SIGKILL、SIGHUP 和 SIGINT。"
+        "process.kill 只查询和控制当前应用登记的活动子进程，仅支持信号 0、SIGTERM、SIGKILL、SIGHUP 和 SIGINT。",
+        "process.reallyExit 仅终止当前应用实例，跳过监听器，不终止宿主进程"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1376,7 +1382,8 @@
         "tools/node-compat/module.ts",
         "tools/node-compat/linux-constants.json",
         "tools/node-compat/generate-constants.cjs",
-        "tools/node-compat/process-signals.ts"
+        "tools/node-compat/process-signals.ts",
+        "tools/node-compat/really-exit-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1392,7 +1399,8 @@
         "tools/node-compat/worker-child-fixture.cjs",
         "tools/node-compat/process-interop.mts",
         "tools/node-compat/worker-finalization-fixture.cjs",
-        "tools/node-compat/process-kill-interop.mts"
+        "tools/node-compat/process-kill-interop.mts",
+        "tools/node-compat/really-exit-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1408,7 +1416,8 @@
         "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
         "allowedNodeEnvironmentFlags 的别名、带值形式、只读集合及枚举。config 的只读属性、mainModule 与 require.main、moduleLoadList 的内置入口。",
         "finalization 的退出阶段、注销和 Worker 隔离。独立脚本 beforeExit 可安排定时器、微任务和网络监听，显式退出与无引用计时器单独核对。",
-        "子进程信号名称和编号、信号 0、参数错误及退出与关闭顺序"
+        "子进程信号名称和编号、信号 0、参数错误及退出与关闭顺序",
+        "process.reallyExit 终止当前应用实例并跳过退出监听器"
       ],
       "note": ""
     },
