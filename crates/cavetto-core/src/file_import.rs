@@ -2,6 +2,7 @@
 //! A host gesture requests the OS picker. No application-supplied path,
 //! ambient directory access or standing grant is part of this operation.
 use crate::{
+    execution::SourceGeneration,
     storage::{prepare_home_file, HomeEntry, PreparedHomeFile, StorageSpaces, MAX_HOME_FILE_BYTES},
     Core, Subject,
 };
@@ -22,13 +23,50 @@ use std::{
 /// Its only input is a lowercase extension, never the native path.
 pub type ImportLimit = fn(&str) -> Option<u64>;
 
+/// Upper bound for an RSS or Atom source, before any decoding.
+pub const FEED_BYTES: usize = 2 * 1024 * 1024;
+
+/// Shared RSS and Atom policy selected by the host. An application cannot
+/// supply file extensions or increase the byte budget.
+#[must_use]
+pub fn feed_limit(extension: &str) -> Option<u64> {
+    matches!(extension, "rss" | "atom" | "xml").then_some(FEED_BYTES as u64)
+}
+
+#[derive(Clone, Copy)]
 pub enum LibraryAction {
     Import(ImportLimit),
+    /// Return only the selected contents. No file is created in Home.
+    ReadOnly(ImportLimit),
     OpenFolder,
+}
+
+/// Ephemeral document contents. Do not include a chosen path in any result,
+/// and keep the contents out of traces and diagnostic formatting.
+#[derive(PartialEq, Eq)]
+pub struct SelectedDocument(Vec<u8>);
+
+impl std::fmt::Debug for SelectedDocument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SelectedDocument(..)")
+    }
+}
+
+impl SelectedDocument {
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LibraryResult {
+    Selected(SelectedDocument),
     Imported(HomeEntry),
     Opened,
     Cancelled,
@@ -49,13 +87,25 @@ pub enum LibraryError {
 
 use LibraryError as Error;
 
+#[derive(Clone)]
+enum Scope {
+    Installed(StorageSpaces),
+    Source(PathBuf),
+}
+
+enum Prepared {
+    Import(PreparedHomeFile),
+    Document(SelectedDocument),
+}
+
 /// One request, owned by one live application generation. Drop to cancel
 /// the OS interaction and discard any uncommitted background copy.
 pub struct LibraryRequest {
     subject: Subject,
     dialog: FileDialog,
     action: LibraryAction,
-    preparing: Option<Receiver<Result<PreparedHomeFile, Error>>>,
+    scope: Scope,
+    preparing: Option<Receiver<Result<Prepared, Error>>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -103,24 +153,16 @@ impl Core {
         subject: &Subject,
         action: LibraryAction,
     ) -> Result<LibraryRequest, Error> {
-        let gateway = self.library_gateway(subject)?;
-        let home = checked_directory(self.home_root())?;
-        let dialog = match action {
-            LibraryAction::Import(_) => gateway.select_file(subject.generation()),
-            LibraryAction::OpenFolder => gateway.open_folder(subject.generation(), &home),
-        }
-        .map_err(|_| Error::Unavailable)?;
-        Ok(LibraryRequest {
-            subject: subject.clone(),
-            dialog,
+        LibraryRequest::begin(
+            subject,
+            self.library_gateway(subject)?,
             action,
-            preparing: None,
-            cancelled: Arc::new(AtomicBool::new(false)),
-        })
+            Scope::Installed(self.spaces().clone()),
+        )
     }
 
-    /// Non-blocking observation. Import IO runs off the host thread. Only
-    /// the confirmed owner may publish a fully verified copy into Home.
+    /// Non-blocking observation. Only the same live, declared caller may
+    /// receive bytes or publish a fully verified copy into Home.
     ///
     /// # Errors
     /// A stale, denied, failed or conflicting request must be discarded.
@@ -128,53 +170,143 @@ impl Core {
         &self,
         request: &mut LibraryRequest,
     ) -> Result<Option<LibraryResult>, Error> {
-        let gateway = self.library_gateway(&request.subject)?;
-        let generation = request.subject.generation();
+        if !matches!(request.scope, Scope::Installed(_)) {
+            return Err(Error::Denied);
+        }
+        request.poll(self.library_gateway(&request.subject)?)
+    }
+}
+
+impl LibraryRequest {
+    /// Select one document for a trusted host's verified source generation.
+    /// The host supplies the protected profile directory and checks the
+    /// physical input. Application code may supply neither a path nor a UID.
+    ///
+    /// # Errors
+    /// Rejects missing declarations, stale generations and redirected roots.
+    pub fn begin_read_only(
+        source: &SourceGeneration,
+        excluded: &Path,
+        limit: ImportLimit,
+    ) -> Result<Self, Error> {
+        if !source.subject().is_live() || !source.declares("file.picker") {
+            return Err(Error::Denied);
+        }
+        let profile = checked_directory(excluded)?;
+        Self::begin(
+            source.subject(),
+            &source.gateway(),
+            LibraryAction::ReadOnly(limit),
+            Scope::Source(profile),
+        )
+    }
+
+    /// Check the same generation again when delivering a single result.
+    ///
+    /// # Errors
+    /// Rejects foreign or retired generations, revoked access and invalid files.
+    pub fn poll_read_only(
+        &mut self,
+        source: &SourceGeneration,
+    ) -> Result<Option<LibraryResult>, Error> {
+        if !matches!(self.scope, Scope::Source(_))
+            || !matches!(self.action, LibraryAction::ReadOnly(_))
+            || !source.declares("file.picker")
+            || source.subject() != &self.subject
+        {
+            return Err(Error::Denied);
+        }
+        self.poll(&source.gateway())
+    }
+
+    fn begin(
+        subject: &Subject,
+        gateway: &AppGateway,
+        action: LibraryAction,
+        scope: Scope,
+    ) -> Result<Self, Error> {
+        if !subject.is_live() {
+            return Err(Error::Denied);
+        }
+        let generation = subject.generation();
         gateway
-            .check_file_selection(generation, &request.dialog)
+            .file_dialog_support(generation)
             .map_err(|_| Error::Denied)?;
-        if let Some(worker) = &request.preparing {
+        let dialog = match action {
+            LibraryAction::Import(_) => gateway.select_file(generation),
+            LibraryAction::ReadOnly(_) => gateway.select_document(generation, subject.app()),
+            LibraryAction::OpenFolder => {
+                let Scope::Installed(spaces) = &scope else {
+                    return Err(Error::Denied);
+                };
+                gateway.open_folder(generation, &checked_directory(&spaces.home_root)?)
+            }
+        }
+        .map_err(|_| Error::Unavailable)?;
+        Ok(LibraryRequest {
+            subject: subject.clone(),
+            dialog,
+            action,
+            scope,
+            preparing: None,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    fn poll(&mut self, gateway: &AppGateway) -> Result<Option<LibraryResult>, Error> {
+        if !self.subject.is_live() {
+            return Err(Error::Denied);
+        }
+        let generation = self.subject.generation();
+        gateway
+            .check_file_selection(generation, &self.dialog)
+            .map_err(|_| Error::Denied)?;
+        if let Some(worker) = &self.preparing {
             let prepared = match worker.try_recv() {
                 Ok(prepared) => prepared?,
                 Err(mpsc::TryRecvError::Empty) => return Ok(None),
                 Err(mpsc::TryRecvError::Disconnected) => return Err(Error::Storage),
             };
-            let published = gateway
-                .commit_file_selection(generation, &mut request.dialog, || Ok(prepared.publish()))
+            let result = gateway
+                .commit_file_selection(generation, &mut self.dialog, || {
+                    Ok(match prepared {
+                        Prepared::Import(file) => file
+                            .publish()
+                            .map(LibraryResult::Imported)
+                            .map_err(|error| {
+                                map_storage_error(&error, Error::PublicationUnconfirmed)
+                            }),
+                        Prepared::Document(document) => Ok(LibraryResult::Selected(document)),
+                    })
+                })
                 .map_err(|_| Error::Denied)?;
-            return published
-                .map(|entry| Some(LibraryResult::Imported(entry)))
-                .map_err(|error| map_storage_error(&error, Error::PublicationUnconfirmed));
+            return result.map(Some);
         }
 
         match gateway
-            .poll_file_dialog(generation, &mut request.dialog)
+            .poll_file_dialog(generation, &mut self.dialog)
             .map_err(|_| Error::Unavailable)?
         {
             None => Ok(None),
             Some(FileDialogResult::Cancelled) => Ok(Some(LibraryResult::Cancelled)),
-            Some(FileDialogResult::Opened)
-                if matches!(request.action, LibraryAction::OpenFolder) =>
-            {
+            Some(FileDialogResult::Opened) if matches!(self.action, LibraryAction::OpenFolder) => {
                 Ok(Some(LibraryResult::Opened))
             }
             Some(FileDialogResult::Selected(path)) => {
-                let LibraryAction::Import(limit) = request.action else {
-                    return Err(Error::Denied);
-                };
-                let spaces = self.spaces().clone();
-                let subject = request.subject.clone();
-                let cancelled = request.cancelled.clone();
+                let action = self.action;
+                let scope = self.scope.clone();
+                let subject = self.subject.clone();
+                let cancelled = self.cancelled.clone();
                 let (send, response) = mpsc::channel();
                 thread::Builder::new()
                     .name("cavetto-file-import".into())
                     .spawn(move || {
                         let active = || subject.is_live() && !cancelled.load(Ordering::Acquire);
-                        let result = stage_selection(&spaces, &path, limit, active);
+                        let result = stage_selection(&scope, &path, action, active);
                         let _ = send.send(result);
                     })
                     .map_err(|_| Error::Unavailable)?;
-                request.preparing = Some(response);
+                self.preparing = Some(response);
                 Ok(None)
             }
             Some(FileDialogResult::Opened) => Err(Error::Denied),
@@ -191,11 +323,7 @@ fn checked_directory(path: &Path) -> Result<PathBuf, Error> {
     Ok(actual)
 }
 
-fn destination(
-    spaces: &StorageSpaces,
-    path: &Path,
-    limit: ImportLimit,
-) -> Result<(String, u64), Error> {
+fn destination(scope: &Scope, path: &Path, limit: ImportLimit) -> Result<(String, u64), Error> {
     if !path.is_absolute()
         || path.components().any(|part| match part {
             Component::RootDir | Component::Prefix(_) => false,
@@ -208,20 +336,29 @@ fn destination(
     {
         return Err(Error::InvalidFile);
     }
-    let system = checked_directory(&spaces.system_root)?;
-    let sandboxes = checked_directory(&spaces.sandbox_root)?;
-    let home = checked_directory(&spaces.home_root)?;
-    // The desktop profile also holds sibling installations, signing metadata,
-    // controller credentials and other private state outside the three roots.
-    let profile = system
-        .parent()
-        .filter(|parent| parent.parent().is_some() && Some(*parent) == sandboxes.parent());
-    if [system.as_path(), sandboxes.as_path(), home.as_path()]
-        .iter()
-        .any(|root| path.starts_with(root))
-        || profile.is_some_and(|parent| path.starts_with(parent))
-    {
-        return Err(Error::Denied);
+    match scope {
+        Scope::Source(profile) => {
+            if path.starts_with(checked_directory(profile)?) {
+                return Err(Error::Denied);
+            }
+        }
+        Scope::Installed(spaces) => {
+            let system = checked_directory(&spaces.system_root)?;
+            let sandboxes = checked_directory(&spaces.sandbox_root)?;
+            let home = checked_directory(&spaces.home_root)?;
+            // The desktop profile also holds sibling installations, signing metadata,
+            // controller credentials and other private state outside the three roots.
+            let profile = system
+                .parent()
+                .filter(|parent| parent.parent().is_some() && Some(*parent) == sandboxes.parent());
+            if [system.as_path(), sandboxes.as_path(), home.as_path()]
+                .iter()
+                .any(|root| path.starts_with(root))
+                || profile.is_some_and(|parent| path.starts_with(parent))
+            {
+                return Err(Error::Denied);
+            }
+        }
     }
     let name = path
         .file_name()
@@ -242,21 +379,31 @@ fn destination(
 }
 
 fn stage_selection(
-    spaces: &StorageSpaces,
+    scope: &Scope,
     path: &Path,
-    limit: ImportLimit,
+    action: LibraryAction,
     active: impl Fn() -> bool,
-) -> Result<PreparedHomeFile, Error> {
+) -> Result<Prepared, Error> {
     if !active() {
         return Err(Error::Denied);
     }
-    let (relative, max) = destination(spaces, path, limit)?;
+    let (LibraryAction::Import(limit) | LibraryAction::ReadOnly(limit)) = action else {
+        return Err(Error::Denied);
+    };
+    let (relative, max) = destination(scope, path, limit)?;
     let file = FileDialog::open_selected(path).map_err(|_| Error::InvalidFile)?;
     let content = read_selection(file, max, &active)?;
     if !active() {
         return Err(Error::Denied);
     }
+    if matches!(action, LibraryAction::ReadOnly(_)) {
+        return Ok(Prepared::Document(SelectedDocument(content)));
+    }
+    let Scope::Installed(spaces) = scope else {
+        return Err(Error::Denied);
+    };
     prepare_home_file(&spaces.home_root, &relative, &content)
+        .map(Prepared::Import)
         .map_err(|error| map_storage_error(&error, Error::Storage))
 }
 
@@ -331,6 +478,8 @@ mod tests {
         let profile = root.join("desktop");
         let spaces = StorageSpaces::unified(&profile);
         spaces.ensure_layout().unwrap();
+        let scope = Scope::Installed(spaces.clone());
+        let source = Scope::Source(profile.clone());
         for path in [
             profile.join("installed-apps/user/notes.txt"),
             profile.join("credentials.txt"),
@@ -338,7 +487,8 @@ mod tests {
             spaces.sandbox_root.join("app/private.txt"),
             spaces.home_root.join("already.txt"),
         ] {
-            assert_eq!(destination(&spaces, &path, text), Err(Error::Denied));
+            assert_eq!(destination(&source, &path, text), Err(Error::Denied));
+            assert_eq!(destination(&scope, &path, text), Err(Error::Denied));
         }
         for name in [
             ".hidden.txt",
@@ -349,18 +499,64 @@ mod tests {
             "../hidden.txt",
         ] {
             assert_eq!(
-                destination(&spaces, &root.join(name), text),
+                destination(&scope, &root.join(name), text),
                 Err(Error::InvalidFile)
             );
         }
         assert_eq!(
-            destination(&spaces, &root.join("movie.mp4"), text),
+            destination(&scope, &root.join("movie.mp4"), text),
             Err(Error::Unsupported)
         );
         assert_eq!(
-            destination(&spaces, &root.join("中文.TXT"), text),
+            destination(&scope, &root.join("中文.TXT"), text),
             Ok(("Imports/中文.TXT".into(), MAX_HOME_FILE_BYTES as u64))
         );
+    }
+
+    #[test]
+    fn feed_selections_are_bounded_and_do_not_leak_contents_in_diagnostics() {
+        for ext in ["rss", "atom", "xml"] {
+            assert_eq!(feed_limit(ext), Some(2 * 1024 * 1024));
+        }
+        for ext in ["html", "txt", "feed", "xml\n", "rss.zip"] {
+            assert_eq!(feed_limit(ext), None);
+        }
+        let selected = SelectedDocument(b"private".to_vec());
+        assert!(!format!("{selected:?}").contains("private"));
+        assert_eq!(selected.as_bytes(), b"private");
+        assert_eq!(selected.into_bytes(), b"private");
+    }
+
+    #[test]
+    fn document_requests_check_the_source_manifest_liveness_and_gateway_before_prompt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = |names: &[&str]| {
+            SourceGeneration::prepare(
+                "org.example.reader",
+                "installation",
+                1,
+                None,
+                tmp.path().join("profile"),
+                names,
+            )
+            .unwrap()
+            .0
+        };
+        let begin = |source: &SourceGeneration| {
+            LibraryRequest::begin_read_only(source, tmp.path(), feed_limit).err()
+        };
+        let undeclared = source(&["storage.app"]);
+        assert_eq!(begin(&undeclared), Some(Error::Denied));
+        drop(undeclared);
+        let mut declared = source(&["file.picker"]);
+        assert!(declared.declares("file.picker"));
+        declared
+            .gateway()
+            .set_os_denied(declared.subject().generation(), "file.picker", true)
+            .unwrap();
+        assert_eq!(begin(&declared), Some(Error::Denied));
+        declared.retire();
+        assert_eq!(begin(&declared), Some(Error::Denied));
     }
 
     #[test]

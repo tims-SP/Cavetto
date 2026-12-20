@@ -16,7 +16,7 @@ pub const QUEUE_LIMIT: usize = 16;
 pub struct Execution {
     subject: Subject,
     gateway: Arc<AppGateway>,
-    capabilities: Option<Vec<String>>,
+    capabilities: Option<Arc<[String]>>,
 }
 
 impl Execution {
@@ -59,6 +59,7 @@ impl Execution {
 /// Host ownership for a verified source release. The VM borrows only the
 /// restricted Execution endpoint. No second queue or Rust worker is started.
 pub struct SourceGeneration {
+    declarations: Arc<[String]>,
     subject: Subject,
     lifetime: Option<Arc<()>>,
     gateway: Arc<AppGateway>,
@@ -85,14 +86,16 @@ impl SourceGeneration {
         };
         let (subject, lifetime) = Subject::bind(app.into(), installation.into(), instance, version);
         let gateway = Arc::new(AppGateway::session(storage, subject.generation())?);
+        let declarations: Arc<[String]> = declarations.iter().map(|s| s.to_string()).collect();
         let endpoint = Execution {
             subject: subject.clone(),
             gateway: gateway.clone(),
-            capabilities: Some(declarations.iter().map(|s| s.to_string()).collect()),
+            capabilities: Some(declarations.clone()),
         };
         Ok((
             Self {
                 subject,
+                declarations,
                 lifetime: Some(lifetime),
                 gateway,
             },
@@ -103,6 +106,14 @@ impl SourceGeneration {
     pub fn subject(&self) -> &Subject {
         &self.subject
     }
+
+    /// The same immutable manifest declarations that constrain this VM.
+    /// A declaration never substitutes for a live subject or a runtime grant.
+    #[must_use]
+    pub fn declares(&self, capability: &str) -> bool {
+        self.declarations.iter().any(|id| id == capability)
+    }
+
     pub fn gateway(&self) -> Arc<AppGateway> {
         self.gateway.clone()
     }
@@ -181,7 +192,7 @@ impl Owner {
         let context = Execution {
             subject,
             gateway,
-            capabilities,
+            capabilities: capabilities.map(Arc::from),
         };
         std::thread::Builder::new()
             .name(format!("cavetto-{}", context.subject.app()))

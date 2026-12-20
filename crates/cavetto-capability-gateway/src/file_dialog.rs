@@ -32,6 +32,7 @@ pub enum InstallationFile {
 
 enum DialogOwner {
     Application(Arc<()>),
+    Document(Arc<()>, String),
     Installer(InstallationFile),
 }
 
@@ -87,7 +88,7 @@ impl FileDialog {
     pub fn installation_kind(&self) -> Option<InstallationFile> {
         match self.owner {
             DialogOwner::Installer(kind) => Some(kind),
-            DialogOwner::Application(_) => None,
+            DialogOwner::Application(_) | DialogOwner::Document(..) => None,
         }
     }
 
@@ -105,7 +106,7 @@ impl FileDialog {
 
     fn app_lease(&self) -> Result<&Arc<()>, String> {
         match &self.owner {
-            DialogOwner::Application(lease) => Ok(lease),
+            DialogOwner::Application(lease) | DialogOwner::Document(lease, _) => Ok(lease),
             DialogOwner::Installer(_) => Err("foreign file dialog".into()),
         }
     }
@@ -139,6 +140,30 @@ impl AppGateway {
             return Err("file chooser unavailable".into());
         }
         platform::start(DialogOwner::Application(lease), None)
+    }
+
+    /// Choose one document for the named application. The trusted host binds
+    /// the ID to the verified subject. User-supplied titles are never accepted.
+    ///
+    /// # Errors
+    /// Rejects invalid IDs, retired generations and unavailable pickers.
+    pub fn select_document(&self, generation: &str, app: &str) -> Result<FileDialog, String> {
+        let lease = self.file_dialog_lease(generation)?;
+        if app.len() > 128
+            || !app
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            || !app
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        {
+            return Err("invalid file recipient".into());
+        }
+        if !platform::support().select_file {
+            return Err("file chooser unavailable".into());
+        }
+        platform::start(DialogOwner::Document(lease, app.into()), None)
     }
 
     /// Reveal a directory chosen by the trusted Host. The caller must confine
@@ -284,6 +309,38 @@ mod tests {
             .unwrap();
         assert!(app
             .commit_file_selection::<()>("g", &mut selection, || panic!("replay"))
+            .is_err());
+    }
+
+    #[test]
+    fn document_prompts_only_accept_a_verified_id_and_cannot_grant_installs() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppGateway::session(dir.path().to_path_buf(), "g").unwrap();
+        for id in [
+            "",
+            "-file",
+            "Reader\nAllow",
+            "org.example/reader",
+            &"a".repeat(129),
+        ] {
+            assert_eq!(
+                app.select_document("g", id).err().as_deref(),
+                Some("invalid file recipient")
+            );
+        }
+        let mut request = dialog(DialogOwner::Document(
+            app.file_dialog_lease("g").unwrap(),
+            "org.example.reader".into(),
+        ));
+        assert!(request.poll_for_installation().is_err());
+        assert!(app.poll_file_dialog("other", &mut request).is_err());
+        assert!(matches!(
+            app.poll_file_dialog("g", &mut request),
+            Ok(Some(FileDialogResult::Selected(_)))
+        ));
+        app.revoke("g", "file.picker").unwrap();
+        assert!(app
+            .commit_file_selection::<()>("g", &mut request, || panic!("revoked"))
             .is_err());
     }
 

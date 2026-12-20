@@ -116,6 +116,7 @@ impl Workspace {
         let message = match self.core.poll_library_request(request) {
             Ok(None) => return false,
             Ok(Some(LibraryResult::Opened)) => "Opened Cavetto Home.".into(),
+            Ok(Some(LibraryResult::Selected(_))) => failure(LibraryError::Denied).into(),
             Ok(Some(LibraryResult::Cancelled)) => "Selection cancelled.".into(),
             Ok(Some(LibraryResult::Imported(entry))) => {
                 format!("Imported {} · {} bytes", entry.relative_path, entry.bytes)

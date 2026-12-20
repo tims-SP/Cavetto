@@ -33,24 +33,28 @@ pub(super) fn support() -> FileDialogSupport {
 }
 
 pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDialog, String> {
-    let labels = match &owner {
-        DialogOwner::Application(_) => ("Import a file into Cavetto Home", "Import"),
-        DialogOwner::Installer(InstallationFile::Package) => {
-            ("Select a Cavetto application package", "Select package")
-        }
+    let (title, accept) = match &owner {
+        DialogOwner::Document(_, app) => (format!("Open one document for {app}"), "Open"),
+        DialogOwner::Application(_) => ("Import a file into Cavetto Home".to_owned(), "Import"),
+        DialogOwner::Installer(InstallationFile::Package) => (
+            "Select a Cavetto application package".to_owned(),
+            "Select package",
+        ),
         DialogOwner::Installer(InstallationFile::RegistryAccess) => (
-            "Select access to a local Cavetto registry",
+            "Select access to a local Cavetto registry".to_owned(),
             "Select access file",
         ),
-        DialogOwner::Installer(InstallationFile::PublisherKey) => {
-            ("Select the publisher’s public key", "Select public key")
-        }
+        DialogOwner::Installer(InstallationFile::PublisherKey) => (
+            "Select the publisher’s public key".to_owned(),
+            "Select public key",
+        ),
     };
     let (send, response) = mpsc::sync_channel(1);
     let (cancel, mut cancelled) = oneshot::channel();
     let worker = thread::Builder::new()
         .name("cavetto-file-dialog".into())
         .spawn(move || {
+            let labels = (title.as_str(), accept);
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
