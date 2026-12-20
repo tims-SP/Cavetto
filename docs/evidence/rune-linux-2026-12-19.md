@@ -225,3 +225,12 @@ python3 -m unittest discover -s tools/tests -p test_ecosystem.py
 - [主动撤权](rune-linux-2026-12-19/workspace/connections/report.json)用内置欢迎文章。三次实际窗口关闭，26 次 XTEST 点击，复核撤权后重启、取消审核、重新授权及再撤权时文件保留。193 字节的欢迎文章与上面的外部测试源分开核对。
 - [默认与强制渲染路径](rune-linux-2026-12-19/effects/README.md)展示同一环境的区别。默认在本机选择 CPU。强制软件 Vulkan 首次露出混合图层时超过 5 秒，引擎公开的全量预热没有改善这项延时。未改变截止时间或改判成功。
 - [同源九包复验](rune-linux-2026-12-19/workspace/connections-current/report.json)使用 `987de4ce…` 开发宿主，补测无法读取安装清单时的引导和单文件计数。[输入记录](rune-linux-2026-12-19/workspace/connections-current/inputs.json)另列 `48da84bb…` 桌面资源逐字节比对结果。14 张截图中 3 张复用上一组的相同文件，已按路径逐件重算摘要。
+
+### 同一 UI Kit 工程与独立 SDK 示例
+
+- [同源交互记录](rune-linux-2026-12-19/anchors/observed.json)绑定调试包 `33ebca56…`、Linux 原生窗口与 Chromium 156。每端分别记录 58 个 CLI 输入、12 个窗口操作、12 张画面和 10 组浮层结果。原生窗口滚动 12 次，浏览器滚动 4 次。初次浏览器超时留在 `prior_web_attempts` 中，重测没有放宽单步期限。
+- [独立的中文摘录工程](rune-linux-2026-12-19/excerpts/excerpts.json)从打包的 SDK 创建，双端执行同一调试产物 `3099f682…`。除文字选择、复制粘贴、翻页和键盘焦点外，[直接 JSX 的定位对照](rune-linux-2026-12-19/excerpts/jsx-locations.json)检查标题卸载后的查询。两项运行均使用开发宿主，不能单独证明安装后的正式应用可用。
+
+### 桌面程序升级被中断
+
+[复测过程](rune-linux-2026-12-19/portable-upgrade/README.md)与[逐项结果](rune-linux-2026-12-19/portable-upgrade/summary.json)覆盖两份剥离符号的调试构建、三个 GIO 启动的窗口和九张画面。复制到 2,949,120 / 167,775,472 字节时终止升级。随后核对重试、入口修复、保护用户文件、回退读回和卸载后重装。这里中断的是桌面程序安装器，第三方应用更新另有独立验证。
