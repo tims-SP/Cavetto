@@ -120,9 +120,10 @@ export function SharedElement(props: SharedElementProps) {
   const elId = () => props.id || `shared-${props.sharedId || "item"}`;
 
   onSettled(() => {
-    if (!nodeRef) return;
+    const node = nodeRef;
+    if (!node) return;
     const id = elId();
-    registerSharedElement(nodeRef, {
+    registerSharedElement(node, {
       sharedId: props.sharedId,
       autoTransition: props.autoTransition,
       elementId: id,
@@ -130,9 +131,7 @@ export function SharedElement(props: SharedElementProps) {
       spring: props.spring || motion.spring.smooth,
     });
     return () => {
-      if (nodeRef) {
-        evictMotionElement(nodeRef, id, "SharedElement unmounted");
-      }
+      evictMotionElement(node, id, "SharedElement unmounted");
     };
   });
 

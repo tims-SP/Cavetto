@@ -6,6 +6,9 @@ const nodeMap=new Map();
 let detachedCandidates=[];
 let sceneToken={};
 const pendingMotion=new Map();
+const sharedEndpoints = new Map();
+let sharedDeclarations = new WeakMap();
+let dirtySharedEndpoints = false;
 const scalar=v=>typeof v==="function"?"[function]":v===undefined?null:v;
 function record(op){
   // A component may register Motion from its ref before its parent has
@@ -19,7 +22,16 @@ function record(op){
   ops.push(op);
 }
 export function currentGeneration(){return generation;}
-export function nextGeneration(){generation+=1;return generation;}
+function resetSharedElements() {
+  sharedEndpoints.clear();
+  sharedDeclarations = new WeakMap();
+  dirtySharedEndpoints = false;
+}
+export function nextGeneration() {
+  resetSharedElements();
+  generation += 1;
+  return generation;
+}
 class SceneNode{
   constructor(id,type,name,data,isVirtual){
     this._sceneToken=sceneToken;
@@ -89,6 +101,10 @@ function publishSubtree(node){
       if(current.listeners)for(const key of Object.keys(current.listeners)){
         if(current.listeners[key].size)record(["event",current.id,key,true]);
       }
+      // Solid can retain this node without re-running the ref. A weak
+      // declaration follows cached JSX without keeping a discarded node alive.
+      const shared = sharedDeclarations.get(current);
+      if (shared) publishShared(current.id, shared);
       const waiting=pendingMotion.get(current.id);
       if(waiting){
         for(const command of waiting)record(command);
@@ -105,12 +121,13 @@ function pruneDetachedSubtree(node){
     const current=stack.pop();
     if(!published(current))continue;
     nodeMap.delete(current.id);
+    sharedEndpoints.delete(current.id);
     for(let child=current._first;child;child=child._next)stack.push(child);
   }
 }
-const _sharedRegistry=new Map();
 export function resetScene(){
-  nextId=1;ops=[];sceneToken={};nodeMap.clear();_sharedRegistry.clear();pendingMotion.clear();
+  nextId=1;ops=[];sceneToken={};nodeMap.clear();pendingMotion.clear();
+  resetSharedElements();
   detachedCandidates=[];root=null;root=makeNode("fragment");publishSubtree(root);
   return root;
 }
@@ -129,6 +146,7 @@ function encodeUtf8Bytes(str){
   return new Uint8Array(out).buffer;
 }
 export function flush(){
+  pairSharedEndpoints();
   const batch=ops;ops=[];
   pendingMotion.clear();
   if(batch.length && globalThis.__CAVETTO_USE_BINARY__ && typeof globalThis.cavettoEmitBinary==="function"){
@@ -285,28 +303,86 @@ export function emitSharedTransition(opts={}){
     preset:toSpringPreset(opts.spring??opts.preset??"smooth"),
   }]);
 }
-export function registerSharedElement(node,opts={}){
-  const nid=typeof node==="number"?node:node?.id??null;
-  const sharedId=opts.sharedId?String(opts.sharedId):null;
-  const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"shared"));
-  registerMotionIdentity(node,{...opts,elementId,sharedId});
-  if(!sharedId||opts.autoTransition===false)return;
-  const prev=_sharedRegistry.get(sharedId);
-  _sharedRegistry.set(sharedId,elementId);
-  if(prev&&prev!==elementId){
-    emitSharedTransition({
-      nodeId:nid,
-      sharedId,
-      sourceElementId:prev,
-      targetElementId:elementId,
-      proxyKind:opts.proxyKind??"live_proxy",
-      preset:opts.spring??opts.preset??"smooth",
-    });
+// A SharedElement ref can settle before attach, or its ancestor can move in
+// this batch. Choose automatic pairs only when both still belong to the root.
+// Persistent entries are keyed by node ID and retire with their owner.
+function pairSharedEndpoints() {
+  if (!dirtySharedEndpoints) return;
+  dirtySharedEndpoints = false;
+  const previous = new Map();
+  for (const [id, endpoint] of sharedEndpoints) {
+    const node = nodeMap.get(id);
+    let owner = node;
+    while (owner?.parent) owner = owner.parent;
+    const { sharedId, elementId, proxyKind, preset } = endpoint.declaration;
+    if (!node || owner !== root || node.attrs?.id !== elementId ||
+        (node.attrs.sharedId ?? node.attrs.shared_id) !== sharedId) {
+      sharedEndpoints.delete(id);
+      continue;
+    }
+    const source = previous.get(sharedId);
+    if (endpoint.pending && source && source !== elementId) {
+      emitSharedTransition({
+        proxyKind,
+        preset,
+        nodeId: id,
+        sharedId,
+        sourceElementId: source,
+        targetElementId: elementId,
+      });
+    }
+    endpoint.pending = false;
+    previous.set(sharedId, elementId);
   }
 }
-export function evictMotionElement(node,elementId,reason="unmounted"){
-  const nid=typeof node==="number"?node:node?.id??null;
-  record(["motion",nid,{op:"evict_element",element_id:String(elementId),reason:String(reason)}]);
+
+function publishShared(id, declaration) {
+  registerMotionIdentity(id, declaration);
+  sharedEndpoints.delete(id);
+  if (id == null || !declaration.sharedId?.trim() || declaration.autoTransition === false) return;
+  sharedEndpoints.set(id, { declaration, pending: true });
+  dirtySharedEndpoints = true;
+}
+
+export function registerSharedElement(node, opts = {}) {
+  if (node?._sceneToken && node._sceneToken !== sceneToken) return;
+  const nid = typeof node === "number" ? node : node?.id ?? null;
+  const owner = typeof node === "number" ? nodeMap.get(nid) : node;
+  const declaration = {
+    elementId: String(opts.elementId ?? owner?.attrs?.id ?? (nid ? `node-${nid}` : "shared")),
+    sharedId: opts.sharedId ? String(opts.sharedId) : null,
+    sceneId: opts.sceneId,
+    scopeId: opts.scopeId,
+    source: opts.source,
+    autoTransition: opts.autoTransition,
+    proxyKind: opts.proxyKind ?? "live_proxy",
+    preset: opts.spring ?? opts.preset ?? "smooth",
+  };
+  if (owner) {
+    sharedDeclarations.set(owner, declaration);
+    if (!published(owner)) return;
+  }
+  publishShared(nid, declaration);
+}
+
+export function evictMotionElement(node, elementId, reason = "unmounted") {
+  if (node?._sceneToken && node._sceneToken !== sceneToken) return;
+  const nid = typeof node === "number" ? node : node?.id ?? null;
+  const key = String(elementId);
+  const owner = typeof node === "number" ? nodeMap.get(nid) : node;
+  if (nid == null) {
+    for (const current of nodeMap.values()) {
+      if (sharedDeclarations.get(current)?.elementId === key) {
+        sharedDeclarations.delete(current);
+        sharedEndpoints.delete(current.id);
+      }
+    }
+  } else {
+    if (sharedDeclarations.get(owner)?.elementId === key) sharedDeclarations.delete(owner);
+    if (sharedEndpoints.get(nid)?.declaration.elementId === key) sharedEndpoints.delete(nid);
+    if (owner && !published(owner)) return;
+  }
+  record(["motion", nid, { op: "evict_element", element_id: key, reason: String(reason) }]);
 }
 export function updateMotionEnvironment(opts={}){
   record(["motion",null,{

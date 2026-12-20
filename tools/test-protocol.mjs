@@ -3,7 +3,7 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
   setListener,swapListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
-  emitMotion,emitSharedTransition} from "../shared/scene.js";
+  emitMotion,emitSharedTransition,registerSharedElement,evictMotionElement,nextGeneration} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
 emitMotion(n,{trackId:"probe-fade",channel:"opacity",from:0,to:1,spring:"snappy"});
@@ -191,6 +191,119 @@ for(const kind of ["input","textarea"]){
   assert.deepEqual(flush(),[["remove",panel.id,action.id],["insert",root.id,action.id,null]]);
   const next=resetScene();
   assert.throws(()=>attach(next,panel),/another Scene/);
+}
+
+// Match automatic transitions against the final published Scene. An old
+// owner must neither start a session nor remove a newer owner of the key.
+{
+  const scene = resetScene();
+  const register = (id, sharedId, parent = scene, autoTransition) => {
+    const node = makeNode("element", "panel");
+    setAttr(node, "id", id);
+    setAttr(node, "sharedId", sharedId);
+    registerSharedElement(node, { sharedId, elementId: id, autoTransition });
+    if (parent) attach(parent, node);
+    return node;
+  };
+  const pairs = () => flush()
+    .filter(op => op[0] === "motion" && op[2]?.op === "shared_transition")
+    .map(([, , command]) => [command.source_element_id, command.target_element_id]);
+
+  for (let i = 0; i < 128; i++) {
+    const first = register(`item-${i}`, `book-${i}`);
+    assert.deepEqual(pairs(), []);
+    evictMotionElement(first, first.attrs.id);
+    detach(first);
+    flush();
+    assert.equal(findByNumericId(first.id), null);
+  }
+  for (let i = 0; i < 128; i++) {
+    const next = register(`new-${i}`, `book-${i}`);
+    assert.deepEqual(pairs(), [], "retired identity started a transition");
+    detach(next);
+    flush();
+  }
+
+  const parent = makeNode("element", "panel");
+  attach(scene, parent);
+  const a = register("a", "hero", parent);
+  assert.deepEqual(pairs(), []);
+  detach(parent);
+  const b = register("b", "hero");
+  attach(scene, parent);
+  assert.deepEqual(pairs(), [["a", "b"]], "same-batch move lost a live endpoint");
+  evictMotionElement(a, "a");
+  detach(parent);
+  const c = register("c", "hero");
+  assert.deepEqual(pairs(), [["b", "c"]], "old cleanup removed a replacement");
+  detach(c);
+  detach(b);
+  register("d", "hero");
+  assert.deepEqual(pairs(), [], "both previous endpoints detached in this batch");
+  register("manual", "hero", scene, false);
+  assert.deepEqual(pairs(), []);
+
+  register("not-in-tree", "missing", null);
+  register("real", "missing");
+  assert.deepEqual(pairs(), []);
+  const shell = makeNode("element", "panel");
+  register("nested", "nested-key", shell);
+  attach(scene, shell);
+  flush();
+  detach(shell);
+  flush();
+  register("other", "nested-key");
+  assert.deepEqual(pairs(), [], "detached subtree retained its registered child");
+  attach(scene, shell);
+  assert.deepEqual(pairs(), [["other", "nested"]], "remounted child lost its shared declaration");
+  const cached = register("cached", "cached-key", null);
+  flush();
+  attach(scene, cached);
+  const identities = () => flush().filter(([, , op]) =>
+    op?.op === "register_identity" && op.identity.element_id === "cached");
+  assert.equal(identities().length, 1, "initial ref registered before its node was published");
+  detach(cached);
+  flush();
+  attach(scene, cached);
+  assert.equal(identities().length, 1, "cached JSX must restore its identity exactly once");
+  detach(cached);
+  flush();
+  evictMotionElement(cached, "cached");
+  attach(scene, cached);
+  assert.equal(identities().length, 0, "disposed node restored an evicted declaration");
+  const replaced = register("replaced", "before");
+  flush();
+  setAttr(replaced, "sharedId", "after");
+  registerSharedElement(replaced, { sharedId: "after" });
+  register("old-target", "before");
+  register("new-target", "after");
+  assert.deepEqual(pairs(), [["replaced", "new-target"]]);
+  const renamed = register("renamed", "removed-attribute");
+  flush();
+  setAttr(renamed, "sharedId", null);
+  register("different-target", "removed-attribute");
+  assert.deepEqual(pairs(), [], "node without sharedId paired");
+  const hidden = register("hidden", "opt-out");
+  flush();
+  registerSharedElement(hidden.id, { sharedId: "opt-out", autoTransition: false });
+  register("manual-target", "opt-out");
+  assert.deepEqual(pairs(), []);
+  const active = register("active", "different");
+  flush();
+  evictMotionElement(active.id, "active");
+  register("after-eviction", "different");
+  assert.deepEqual(pairs(), []);
+  nextGeneration();
+  register("new-generation", "hero");
+  assert.deepEqual(pairs(), []);
+  const old = register("stale", "after-reset", resetScene());
+  flush();
+  const fresh = resetScene();
+  const current = register("stale", "after-reset", fresh);
+  assert.equal(current.id, old.id);
+  evictMotionElement(old, "stale");
+  register("other-after-reset", "after-reset", fresh);
+  assert.deepEqual(pairs(), [["stale", "other-after-reset"]], "previous scene cleared a reused numeric ID");
 }
 
 // Foundation Web bridge must route every new provider action and expose eight app slots.
