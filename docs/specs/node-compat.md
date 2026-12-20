@@ -185,6 +185,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [Punycode 对照](../../tools/node-compat/punycode-interop.mts) 以 2.3.1 软件包适配 Node 的 2.1.0 内置接口。编码、解码、邮件域名及错误消息使用同一组输入。两个导入名称共享对象和每个应用上下文的首次警告状态。内部域名转换不触发该警告。只验证入口路径的包识别。
 - [访问器对照](../../tools/node-compat/inspect-getters-interop.mts) 验证 util 与 sys 共享的 inspect 在指定 getters 选项时如何访问实例、隐藏原型属性、遮蔽属性、异常与循环引用。未选择的 getter 不执行。清空实例原型后恢复旧类名的上游格式化断言仍未通过。
 - [URL 转换对照](../../tools/node-compat/url-convert-interop.mts) 验证文件 URL 的字符串和原始字节路径、UNC、非法转义、空选项和 HTTP 参数。相对路径对照使用与虚拟根相同的工作目录。纯转换不授予文件访问权限。
+- [断言错误对照](../../tools/node-compat/assert-failure-interop.mts) 验证 `fail` 和 `ifError` 的错误消息、原错误身份和栈标题。[类型化数组对照](../../tools/node-compat/inspect-typed-interop.mts) 验证逐行显示、符号键、截断、浮点正负零，以及普通和共享缓冲区的有序部分匹配。完整的循环引用、差异输出与子类比较仍待验证。
 - [异步断言对照](../../tools/node-compat/assert-async-interop.mts) 覆盖 `assert` 和 `assert/strict` 共用的 `rejects`、`doesNotReject`，验证带有 then 和 catch 的对象、无效返回值、校验函数、错误身份和微任务顺序。官方测试适配器保留 `mustNotCall` 函数名称，回调被调用时仍抛出错误。
 - [Buffer 与 ArrayBuffer 对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 覆盖 `Buffer.from`、旧式调用和构造器的共享视图、偏移与长度转换、无效输入和伪造原型。旧式调用的弃用警告另行跟踪。Linux 官方文件 `assert-checktag` 和 `assert-deep-with-error` 对照内建对象标记以及错误原因缺失、显式 undefined 和嵌套错误的比较与差异输出。
 - [事件水位与逐行读取对照](../../tools/node-compat/event-watermarks-interop.mts) 验证 `events.on` 的高低水位、选项别名、等待中的读取和关闭后排空。`readline` 在同一个接口上复用异步迭代器，排队超过 1024 行时暂停输入，排空时恢复。Linux 官方文件另测嵌套迭代、空行、跨块回车和提前退出。这里只验证 `escapeCodeTimeout` 属性与参数校验，完整终端编辑仍待验证。

@@ -310,19 +310,24 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/assertions.ts",
         "tools/node-compat/assert-error.ts",
-        "tools/node-compat/assert-promises.ts"
+        "tools/node-compat/assert-promises.ts",
+        "tools/node-compat/assert-failure.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-p0-local-baseline.json",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/assert-async-interop.mts"
+        "tools/node-compat/assert-async-interop.mts",
+        "tools/node-compat/assert-failure-interop.mts",
+        "tools/node-compat/inspect-typed-interop.mts"
       ],
       "tested_surfaces": [
         "官方样本中可由纯 JS shim 执行的基础断言",
         "CallTracker 计数、错误报告及 Assert 解构行为",
         "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
-        "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序"
+        "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
+        "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
       ],
       "note": ""
     },
@@ -342,19 +347,24 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/assertions.ts",
         "tools/node-compat/assert-error.ts",
-        "tools/node-compat/assert-promises.ts"
+        "tools/node-compat/assert-promises.ts",
+        "tools/node-compat/assert-failure.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/assert-async-interop.mts"
+        "tools/node-compat/assert-async-interop.mts",
+        "tools/node-compat/assert-failure-interop.mts",
+        "tools/node-compat/inspect-typed-interop.mts"
       ],
       "tested_surfaces": [
         "strict 断言、throw 和异步 reject",
         "严格断言与扩展比较在同一应用实例共存",
         "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
-        "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序"
+        "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
+        "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
       ],
       "note": ""
     },
@@ -2110,14 +2120,16 @@
         "tools/node-compat/call-sites-interop.mts",
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/trace-sigint-interop.mts",
-        "tools/node-compat/inspect-getters-interop.mts"
+        "tools/node-compat/inspect-getters-interop.mts",
+        "tools/node-compat/inspect-typed-interop.mts"
       ],
       "tested_surfaces": [
         "旧别名与 util 共享实例",
         "共享 util 的格式化、差异比较和中止信号接口",
         "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理",
         "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
-        "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。"
+        "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
       ],
       "note": ""
     },
@@ -2439,7 +2451,8 @@
         "tools/node-compat/worker-services-fixture.cjs",
         "tools/node-compat/format-interop.mts",
         "tools/node-compat/trace-sigint-interop.mts",
-        "tools/node-compat/inspect-getters-interop.mts"
+        "tools/node-compat/inspect-getters-interop.mts",
+        "tools/node-compat/inspect-typed-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2451,7 +2464,8 @@
         "format 与 inspect 对类实例、无原型对象、稀疏数组尾部空位和额外属性的处理",
         "util 与 sys 共享 setTraceSigInt，验证重复开关、执行中与空闲时的 SIGINT、监听器先后顺序和 Worker 拒绝",
         "inspect 的 getter 选项、隐藏继承属性、接收者、属性遮蔽与循环引用。util 与 sys 共用实现。",
-        "伪造 Date 原型与普通对象的分行显示"
+        "伪造 Date 原型与普通对象的分行显示",
+        "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目"
       ],
       "note": ""
     },
