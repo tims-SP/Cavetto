@@ -2,6 +2,9 @@
 // Queue bursts of file operations per application, without raising the Rust
 // host's ceiling for native jobs or unread binary results.
 interface Request {
+  id:number;
+  op:string;
+  fd?:number;
   header:string;
   bytes:Uint8Array;
   start:(header:string,input:Uint8Array)=>void;
@@ -13,12 +16,56 @@ const maxBytes=8*1024*1024;
 
 export class FileQueue {
   #active=0;
+  #preparing=0;
   #bytes=0;
   #pending:Request[]=[];
-  get pending(){return this.#pending.length;}
+  // Native blocking jobs can finish out of order. In particular, Utf8Stream
+  // submits fsync immediately after write and closes in the fsync callback.
+  // Only wait on earlier writes to this descriptor. Later writes must not
+  // starve a flush, and unrelated files can still use the free slots.
+  #writes=new Map<number,number>();
+  #ready({id,op,fd}:Request) {
+    if(op==="fs.fd.sync" || op==="fs.fd.datasync" || op==="fs.fd.close"){
+      for(const [task,target] of this.#writes){
+        if(task<id && target===fd)return false;
+      }
+    }
+    return true;
+  }
+  get pending(){return this.#preparing + this.#pending.length;}
+
+  // Reserve the write before invoking the iterable. Collecting its chunks
+  // can itself need file operations, so never hold a native slot here.
+  async prepareWrite(
+    request: Omit<Request, "bytes"> & {fd: number},
+    collect: () => Promise<Uint8Array>,
+  ): Promise<void> {
+    if (this.pending >= maxPending) {
+      throw Object.assign(new Error("File request queue full"), {code: "ENOBUFS"});
+    }
+    this.#writes.set(request.id, request.fd);
+    try {
+      this.#preparing++;
+      let bytes: Uint8Array;
+      try {
+        bytes = await collect();
+      } finally {
+        this.#preparing--;
+      }
+      this.submit({...request, bytes});
+    } catch (error) {
+      this.#writes.delete(request.id);
+      this.#drain();
+      throw error;
+    }
+  }
+
   submit(request:Request) {
-    if(this.#active<maxActive){
+    if(this.#active<maxActive && this.#ready(request)){
       request.start(request.header,request.bytes);
+      if(request.fd!==undefined && (request.op==="fs.fd.write" || request.op==="fs.fd.writeFile")){
+        this.#writes.set(request.id,request.fd);
+      }
       this.#active++;
       return;
     }
@@ -32,13 +79,22 @@ export class FileQueue {
     this.#pending.push({...request,bytes:Uint8Array.from(bytes)});
     this.#bytes+=cost;
   }
-  complete() {
+  complete(id:number) {
+    this.#writes.delete(id);
     this.#active--;
-    while(this.pending && this.#active<maxActive) {
-      const request=this.#pending.shift()!;
+    this.#drain();
+  }
+  #drain() {
+    while(this.#pending.length && this.#active<maxActive) {
+      const index=this.#pending.findIndex(request=>this.#ready(request));
+      if(index===-1)break;
+      const request=this.#pending.splice(index,1)[0]!;
       this.#bytes-=request.bytes.byteLength+request.header.length*2;
       try {this.submit(request);}
-      catch(error) {request.reject(error);}
+      catch (error) {
+        this.#writes.delete(request.id);
+        request.reject(error);
+      }
     }
   }
 }

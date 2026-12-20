@@ -73,6 +73,16 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writevA(fd,buffers,position){
    return call('write',fd,[pos(position)],writevBytes(buffers)).then(bytesWritten=>({bytesWritten,buffers}));
  }
+ async function writeDescriptor(fd, data, options) {
+   const signal = options?.signal;
+   abort(signal);
+   // Keep the cancellation checkpoint for signalled writes. The input
+   // reservation already orders subsequent flushes before we yield.
+   const immediate = !signal && (typeof data === "string" || ArrayBuffer.isView(data));
+   const input = immediate ? dataBytes(data, options) : () => gather(data, options);
+   await taskAsync("fs.fd.writeFile", [id(fd)], input, () => abort(signal));
+   abort(signal);
+ }
  class FileHandle extends EventEmitter{
    #fd;#closePromise;#pending=new Set();
    constructor(fd){super();this.#fd=id(fd)}
@@ -90,7 +100,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    sync(){return this.#run(async fd=>{await call('sync',fd)})}
    datasync(){return this.#run(async fd=>{await call('datasync',fd)})}
    readFile(o){return this.#run(async fd=>{abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
-   writeFile(d,o){return this.#run(async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
+   writeFile(d,o){return this.#run(fd => writeDescriptor(fd, d, o))}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    close(){
      if(this.#closePromise)return this.#closePromise;
@@ -165,8 +175,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeFile(p,d,o);
  promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):appendFile(p,d,o);
  fs.readFile=(p,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrap(()=>typeof p==='number'?call('readFile',p).then(v=>output(v,o)):promises.readFile(p,o),cb)};
- fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
- fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
+ fs.writeFile=(p,d,o,cb)=>{if(typeof o==="function"){cb=o;o=undefined}wrapVoid(()=>typeof p==="number"?writeDescriptor(p,d,o):promises.writeFile(p,d,o),cb)};
+ fs.appendFile=(p,d,o,cb)=>{if(typeof o==="function"){cb=o;o=undefined}wrapVoid(()=>typeof p==="number"?writeDescriptor(p,d,o):promises.appendFile(p,d,o),cb)};
  // Stream adapters use the public callback hooks when replaced by the app.
  // Keep the direct Rust-owned buffer path for unmodified reads.
  const nativeRead=fs.read;

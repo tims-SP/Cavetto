@@ -32,7 +32,13 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-error",
   "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
-  "crypto-prime", "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
+  "crypto-pqc-keygen-ml-kem",
+  "crypto-pqc-key-objects-ml-kem",
+  "mark-promise-handled",
+  "crypto-dh-constructor", "crypto-dh-generate-keys", "crypto-dh-errors", "crypto-dh-group-setters",
+  "crypto-dh-known-groups", "crypto-dh-padding", "crypto-dh-shared", "crypto-dh-modp2",
+  "crypto-dh-modp2-views", "crypto-dh-curves", "crypto-dh-odd-key", "crypto-dh",
+  "crypto-pkcs12", "crypto-prime", "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",
@@ -238,6 +244,12 @@ const harness: Plugin = {
     // provider version. Probe the actual Rust-backed capability instead.
     // Never install a synthetic process.versions.openssl in the application.
     b.onResolve({filter:/^\.\.\/common\/crypto$/},arg=>{
+      if(/test-crypto-pqc-(keygen|key-objects)-ml-kem\.js$/.test(arg.importer))
+        return {path:"ml-kem",namespace:"extra-crypto-capability"};
+      if(/test-crypto-dh(-(errors|known-groups|odd-key|curves))?\.js$/.test(arg.importer))
+        return {path:"dh",namespace:"extra-crypto-capability"};
+      if(arg.importer.endsWith("/test-crypto-pkcs12.js"))
+        return {path:"pkcs12",namespace:"extra-crypto-capability"};
       if(/test-(crypto-mac(-errors|-vectors)?|webcrypto-(keygen-kmac|sign-verify-kmac|kmac-empty-output))\.js$/.test(arg.importer))
         return {path:"mac",namespace:"extra-crypto-capability"};
       if(/test-(crypto-argon2|webcrypto-derivebits-argon2)\.js$/.test(arg.importer))
@@ -245,7 +257,17 @@ const harness: Plugin = {
     });
     b.onLoad({filter:/.*/,namespace:"extra-crypto-capability"},args=>({contents:`
       const c=process.getBuiltinModule("crypto");
+      // Run the stricter legacy-format rejection assertion on the Rust provider.
+      if(${args.path==="pkcs12"})exports.hasOpenSSL3=typeof c.parsePKCS12==="function";
       exports.hasOpenSSL=(major,minor)=>{
+        if(${args.path==="ml-kem"}){
+          if(major!==3||minor!==5)throw Error("Unexpected ML-KEM feature guard");
+          return c.generateKeyPairSync("ml-kem-768").publicKey.asymmetricKeyType==="ml-kem-768";
+        }
+        if(${args.path==="dh"}){
+          if(major!==3||minor!==undefined)throw Error("Unexpected DH feature guard");
+          return typeof c.getDiffieHellman==="function"&&typeof c.createDiffieHellman==="function";
+        }
         if(${args.path==="mac"}){
           if(major!==3||minor!==undefined)throw Error("Unexpected MAC feature guard");
           return typeof c.getMacs==="function"&&typeof c.createMac==="function"&&c.getMacs().length>0;
@@ -333,6 +355,22 @@ try {
     for (const match of text.matchAll(/fixtures\.readKey\(['"]([\w.-]+)['"]/g)) {
       const file = "keys/"+match[1];
       Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
+    if(test==="crypto-pqc-key-objects-ml-kem"){
+      for(const size of [512,768,1024]){
+        const names=["public","private","private_seed_only","private_priv_only"]
+          .map(suffix=>"ml_kem_"+size+"_"+suffix+".pem");
+        for(const file of [...names,"ml-kem-"+size+".json"]){
+          Object.assign(fixtures,{["keys/"+file]:readFileSync(join(checkout,"test/fixtures/keys",file),"base64")});
+        }
+      }
+    }
+    // PKCS#12 tests also pass fixture names indirectly via option objects.
+    if (test === "crypto-pkcs12") {
+      for (const match of text.matchAll(/name:\s*['"]([\w.-]+\.pfx)['"]/g)) {
+        const file = "keys/"+match[1];
+        Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+      }
     }
     // Install only the pinned test identity in the loopback host. The
     // application still has to match the certificate and key fingerprints.

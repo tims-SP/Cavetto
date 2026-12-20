@@ -52,7 +52,10 @@ module.exports=function createAdapters({sync,bytes,buffer,invalid,error,secretIn
        e.code='ERR_OSSL_DATA_NOT_MULTIPLE_OF_BLOCK_LENGTH';
        e.reason=e.message='data not multiple of block length';
      }else if(e.code==='ERR_OSSL_BAD_DECRYPT')e.reason=e.message='bad decrypt';
-     else if(e.code==='ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH')e.reason=e.message='wrong final block length';
+     else if(e.code==='ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH'){
+       e.library='Provider routines';
+       e.reason=e.message='wrong final block length';
+     }
      throw e;
    }
    this.#id=undefined;clean?.unregister(this);

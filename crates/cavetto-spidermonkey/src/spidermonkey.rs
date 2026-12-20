@@ -656,6 +656,7 @@ pub(super) fn run(
             (c"__cavettoNodeRead", node_read, 3),
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
+            (c"__cavettoMarkPromise", mark_promise, 1),
             (c"structuredClone", structured_clone, 1),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
         ] {
@@ -708,6 +709,7 @@ pub(super) fn run(
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoNodeExit", node_exit, 1),
+            (c"__cavettoMarkPromise", mark_promise, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
             // SAFETY: Global and context are live on this worker's owner thread.
@@ -725,6 +727,7 @@ pub(super) fn run(
                 5,
             ),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
+            (c"__cavettoMarkPromise", mark_promise, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
             // SAFETY: `cx` and the rooted `global` are live in the application
@@ -1683,6 +1686,7 @@ fn crypto_operation(
     let lease = if matches!(
         op,
         "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive"
+            | "asym.encapsulate" | "asym.decapsulate"
     ) {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
         Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
@@ -1748,6 +1752,36 @@ fn crypto_operation(
         }
     }
 }
+// Marking a promise must not consult user-defined .then or Symbol.species.
+// SAFETY: This JSNative is registered only on a Node realm. JSAPI provides
+// the owning context and its live argument vector for the entire call.
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe extern "C" fn mark_promise(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    fn handle(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+        args.rval().set(mozjs::jsval::BooleanValue(false));
+        let value = args.get(0).get();
+        if value.is_object() {
+            rooted!(&in(cx) let object = value.to_object());
+            // SAFETY: The object is rooted in this realm and IsPromiseObject
+            // checks its native class before we change the rejection tracker.
+            if unsafe { api::IsPromiseObject(object.handle()) } {
+                // SAFETY: The checked promise remains rooted across JSAPI's
+                // notification of the owning runtime's rejection tracker.
+                if !unsafe { api::SetAnyPromiseIsHandled(cx, object.handle()) } {
+                    return Err("Failed to mark promise as handled".into());
+                }
+                args.rval().set(mozjs::jsval::BooleanValue(true));
+            }
+        }
+        Ok(())
+    }
+    // SAFETY: The native call frame is live and callback contains Rust panics.
+    unsafe { callback(cx, argc, vp, handle) }
+}
+
 // SAFETY: Registered as a JS native function; SpiderMonkey passes a non-null
 // live context and a valid `(argc, vp)` argument vector on the owning thread
 // for the duration of the call.

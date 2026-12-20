@@ -4,6 +4,18 @@
 const assert=require("assert").strict;
 const {once}=require("events");
 const {Worker,parentPort,isMainThread,BroadcastChannel,locks,postMessageToThread}=require("worker_threads");
+// Marking must neither read .then nor construct a derived promise.
+const {markPromiseAsHandled}=process.getBuiltinModule("util");
+assert.equal(markPromiseAsHandled,process.getBuiltinModule("sys").markPromiseAsHandled);
+const settled=Promise.reject("handled");
+Object.defineProperty(settled,"then",{get(){throw Error("observed then")}});
+Object.defineProperty(settled,"constructor",{get(){throw Error("observed species")}});
+assert.equal(markPromiseAsHandled(settled),undefined);
+assert.equal(markPromiseAsHandled(settled),undefined);
+const pending=Promise.withResolvers();
+markPromiseAsHandled(pending.promise);
+pending.reject("handled");
+assert.throws(()=>markPromiseAsHandled({then(){}}),{code:"ERR_INVALID_ARG_TYPE"});
 const bus=new BroadcastChannel("cross-thread");
 assert.equal(locks,navigator.locks);
 if(!isMainThread) {

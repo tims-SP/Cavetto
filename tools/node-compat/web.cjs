@@ -5,6 +5,9 @@ const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{Asyn
 require('./encoding-smoke.cjs');
 const check=(v,m)=>{if(!v)throw Error(m)};
 check(require("node:module").isBuiltin("crypto") && !require("module").isBuiltin("fs"), "WASI module limits");
+const handledPromise=Promise.reject(123);
+Object.defineProperty(handledPromise,"then",{get(){throw Error("observed then")}});
+check(require("node:util").markPromiseAsHandled(handledPromise)===undefined,"WASI handled promise");
 check(require("path") === require("node:path"), "WASI alias");
 (async()=>{const start=Date.now();let seen=0;let ee=new EventEmitter();ee.once('x',()=>seen++);ee.emit('x');ee.emit('x');check(seen===1,'events');
  const a=new ArrayBuffer(8),v=Buffer.from(a);v[1]=99;check(new Uint8Array(a)[1]===99,'Buffer alias');
@@ -26,8 +29,25 @@ check(require("path") === require("node:path"), "WASI alias");
  const password=await crypto.subtle.importKey('raw-secret',Buffer.from(argon.message),'Argon2d',false,['deriveBits']);
  const tag=await crypto.subtle.deriveBits({...argon,name:'Argon2d',nonce:Buffer.from(argon.nonce)},password,512);
  check(crypto.argon2Sync('argon2d',argon).toString('hex')===argonExpected&&Buffer.from(tag).toString('hex')===argonExpected,'native Argon2d');
+ let fipsError;
+ try{crypto.setFips(1)}catch(error){fipsError=error.code}
+ check(crypto.getFips()===0&&fipsError==="ERR_CRYPTO_FIPS_UNAVAILABLE","WASI provider state");
+ let invalidPfx;
+ try{crypto.parsePKCS12(Buffer.from("not a bundle"))}catch(error){invalidPfx=error.code}
+ check(invalidPfx==="ERR_CRYPTO_OPERATION_FAILED","WASI PKCS#12 validation");
  const prime=crypto.generatePrimeSync(32,{bigint:true,add:12n,rem:11n});
  check(prime%12n===11n&&crypto.checkPrimeSync(prime)&&!crypto.checkPrimeSync(1n),'WASI prime checks');
+ for(const variant of ['x25519','ml-kem-768']){
+  const {publicKey,privateKey}=crypto.generateKeyPairSync(variant,{});
+  const {sharedKey,ciphertext}=crypto.encapsulate(publicKey);
+  const opened=await new Promise((resolve,reject)=>crypto.decapsulate(privateKey,ciphertext,(error,key)=>error?reject(error):resolve(key)));
+  check(opened.equals(sharedKey),'WASI KEM '+variant);
+ }
+ const dhPeer=crypto.getDiffieHellman('modp14');
+ const dhLocal=crypto.createDiffieHellman(dhPeer.getPrime(),dhPeer.getGenerator());
+ const dhPublic=dhLocal.generateKeys('base64');
+ const dhOther=dhPeer.generateKeys('hex');
+ check(dhPeer.computeSecret(dhPublic,'base64','hex')===dhLocal.computeSecret(dhOther,'hex','hex'),'WASI MODP14 exchange');
  const ecdh=crypto.ECDH('prime256v1');
  const compressedPoint=ecdh.generateKeys('buffer','compressed');
  check(crypto.ECDH.convertKey(compressedPoint,'prime256v1','buffer','hex','hybrid')===ecdh.getPublicKey('hex','hybrid'),'WASI SEC1 conversion');

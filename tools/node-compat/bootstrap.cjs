@@ -73,7 +73,7 @@ Object.assign(events, {
 });
 const readline = require("./readline.ts");
 
-const util = require("util");
+const util = Object.assign(require("util"),require("./handled-promise.ts"));
 const formatting = require("./util-format.ts");
 if (!__CAVETTO_WEB__) {
   const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");

@@ -102,6 +102,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     globalThis.process=require('./pure-process.cjs');
     globalThis.Buffer=require('buffer').Buffer;
     globalThis.crypto=require('crypto').webcrypto;
+    const util=Object.assign(require("util"),require("./handled-promise.ts"));
     require('worker_threads');
     require('./worker-sqlite-provider.ts');
     process.getBuiltinModule=id=>{
@@ -109,6 +110,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
       if(id==="node:sqlite")return require('node:sqlite');
       switch(id.replace(/^node:/,"")){
         case "worker_threads":return require("worker_threads");
+        case "util":case "sys":return util;
         case "process":return process;
         case "crypto":return require("crypto");
         case "buffer":return require("buffer");

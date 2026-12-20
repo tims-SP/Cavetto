@@ -30,8 +30,10 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
     }
 }
 
+mod dh;
 mod mac;
 mod primes;
+mod pfx;
 
 trait HashState: Send {
     fn update(&mut self, input: &[u8]);
@@ -170,6 +172,7 @@ pub(crate) struct AsymEntry {
     weight: usize,
 }
 pub(super) struct CryptoTable {
+    dh: HashMap<u64, dh::Exchange>,
     asym: HashMap<u64, AsymEntry>,
     ciphers: super::node_cipher::CipherTable,
     signatures: HashMap<u64, Zeroizing<Vec<u8>>>,
@@ -185,6 +188,7 @@ impl CryptoTable {
         Self {
             ciphers: super::node_cipher::CipherTable::new(metrics.clone()),
             keys: HashMap::new(),
+            dh: HashMap::new(),
             asym: HashMap::new(),
             signatures: HashMap::new(),
             signature_bytes: 0,
@@ -253,7 +257,7 @@ impl CryptoTable {
         {
             return Err("EINVAL: key parameters".into());
         }
-        if self.keys.len() + self.asym.len() >= 16384
+        if self.keys.len() + self.asym.len() + self.dh.len() >= 16384
             || bytes.len() > 64 * 1024
             || self.key_bytes + bytes.len() > 16 * 1024 * 1024
         {
@@ -351,7 +355,7 @@ impl CryptoTable {
     fn insert_asym_arc(&mut self, key: Arc<AsymKey>, spec: &Value) -> TaskResult {
         key.check_spec(spec)?;
         let weight = key.weight();
-        if self.keys.len() + self.asym.len() >= 16384 || self.key_bytes + weight > 16 * 1024 * 1024
+        if self.keys.len() + self.asym.len() + self.dh.len() >= 16384 || self.key_bytes + weight > 16 * 1024 * 1024
         {
             return Err("ENOBUFS: crypto key budget".into());
         }
@@ -498,6 +502,8 @@ impl CryptoTable {
             "asym.verify" => "verify",
             "asym.encrypt" => "encrypt",
             "asym.decrypt" => "decrypt",
+            "asym.encapsulate" => "encapsulateBits",
+            "asym.decapsulate" => "decapsulateBits",
             "asym.derive" => "deriveBits",
             _ => return Err("EINVAL: asymmetric operation".into()),
         };
@@ -574,6 +580,7 @@ impl CryptoTable {
     ) -> TaskResult {
         let id = args[0].as_u64().unwrap_or(0);
         match op {
+            _ if op.starts_with("dh.") => self.dh_operation(op, args, a, b),
             "cipher.new" => {
                 let name = args["name"].as_str().ok_or("EINVAL: cipher name")?;
                 let enc = args["encrypt"].as_bool().ok_or("EINVAL: cipher mode")?;
@@ -644,6 +651,7 @@ impl CryptoTable {
                 stateless("hkdf", &args[1], k.bytes.as_slice(), a, b, &[])
             }
             "spkac.verify" | "spkac.public" | "spkac.challenge" => node_asymmetric::spkac::run(op, a),
+            "pkcs12.parse" => self.parse_pkcs12(a, b),
             "asym.import" => self.insert_asym(node_asymmetric::import(args, a)?, args),
             "asym.generate" => self.generated_pair(args, &node_asymmetric::generate(args)?),
             "asym.web_public" => {
@@ -721,7 +729,8 @@ impl CryptoTable {
                     args["passphraseB64"].as_str(),
                 )
             }
-            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive" => self
+            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive"
+            | "asym.encapsulate" | "asym.decapsulate" => self
                 .asym_key(
                     args["id"].as_u64().unwrap_or(0),
                     op,
@@ -730,6 +739,8 @@ impl CryptoTable {
                         "asym.sign" => "sign",
                         "asym.verify" => "verify",
                         "asym.encrypt" => "encrypt",
+                        "asym.encapsulate" => "encapsulateBits",
+                        "asym.decapsulate" => "decapsulateBits",
                         "asym.derive" => "deriveBits",
                         _ => "decrypt",
                     },
@@ -822,6 +833,7 @@ impl CryptoTable {
             }
             "key.drop" => {
                 self.drop_asym(id);
+                self.drop_dh(id);
                 if let Some(k) = self.keys.remove(&id) {
                     self.key_bytes -= k.bytes.len();
                     self.metrics
@@ -872,7 +884,7 @@ impl Drop for CryptoTable {
             .fetch_sub(self.states.len() + self.signatures.len(), Ordering::Relaxed);
         self.metrics
             .active_crypto_keys
-            .fetch_sub(self.keys.len() + self.asym.len(), Ordering::Relaxed);
+            .fetch_sub(self.keys.len() + self.asym.len() + self.dh.len(), Ordering::Relaxed);
     }
 }
 pub(super) fn fill(out: &mut [u8]) -> Result<(), String> {

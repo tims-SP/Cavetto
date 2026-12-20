@@ -47,6 +47,7 @@ mod dsa_keys;
 pub(super) mod spkac;
 #[cfg(target_os = "linux")]
 mod okp448;
+mod kem;
 #[cfg(target_os = "linux")]
 mod pbes2;
 #[cfg(target_os = "linux")]
@@ -60,6 +61,7 @@ const X25519_OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.110")
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Kind {
+    MlKem(kem::Variant),
     #[cfg(target_os = "linux")]
     Dsa,
     Rsa,
@@ -107,10 +109,16 @@ impl Kind {
             Self::X448 => (X448_OID, None),
             Self::Ed25519 => (ED, None),
             Self::X25519 => (X25519_OID, None),
+            Self::MlKem(v) => (v.oid(), None),
         };
         AlgorithmIdentifierRef { oid, parameters }
     }
     fn from_algorithm(a: AlgorithmIdentifierRef<'_>) -> R<Self> {
+        if a.parameters.is_none() {
+            if let Some(v) = kem::Variant::from_oid(a.oid) {
+                return Ok(Self::MlKem(v));
+            }
+        }
         match a.oid {
             RSA if a.parameters.is_none() || a.parameters == Some(AnyRef::NULL) => Ok(Self::Rsa),
             EC => match a
@@ -145,6 +153,7 @@ impl Kind {
             Self::X448 => "x448",
             Self::Ed25519 => "ed25519",
             Self::X25519 => "x25519",
+            Self::MlKem(v) => v.name(),
         }
     }
     fn curve(self) -> &'static str {
@@ -160,6 +169,7 @@ impl Kind {
             Self::X448 => "X448",
             Self::Ed25519 => "Ed25519",
             Self::X25519 => "X25519",
+            Self::MlKem(v) => v.name(),
             #[cfg(target_os = "linux")]
             Self::Dsa => "",
             Self::Rsa => "",
@@ -184,6 +194,8 @@ impl Kind {
     }
 }
 enum Private {
+    MlKem(Zeroizing<[u8; 64]>),
+    MlKemExpanded(Zeroizing<Vec<u8>>),
     #[cfg(target_os = "linux")]
     Dsa(Box<dsa::SigningKey>),
     Rsa,
@@ -361,6 +373,7 @@ impl AsymKey {
 
     fn from_public(kind: Kind, raw: &[u8]) -> R<Self> {
         let public = match kind {
+            Kind::MlKem(v) => v.validate(raw)?,
             #[cfg(target_os = "linux")]
             Kind::Dsa => return Err(invalid(())),
             Kind::Rsa => {
@@ -436,6 +449,7 @@ impl AsymKey {
         let mut rsa_private: Option<RsaPrivateKey> = None;
         let mut agreement: Option<Agreement> = None;
         let (private, public, canonical) = match kind {
+            Kind::MlKem(v) => v.private(der, p.private_key)?,
             #[cfg(target_os = "linux")]
             Kind::Dsa => return Err(invalid(())),
             Kind::Rsa => {
@@ -640,7 +654,7 @@ impl AsymKey {
             #[cfg(target_os = "linux")]
             Kind::Ed448 | Kind::X448 => json!({}),
             Kind::Ed25519 => json!({}),
-            Kind::X25519 => json!({}),
+            Kind::X25519 | Kind::MlKem(_) => json!({}),
         };
         json!({"type":if self.private(){"private"}else{"public"},"kind":if self.pss_spki.is_some() { "rsa-pss" } else { self.kind.name() },"curve":self.kind.curve(),"details":details})
     }
@@ -784,6 +798,15 @@ impl AsymKey {
                 _ => Err("ENOTSUP: key export encoding".into()),
             };
         }
+        if typ == "raw-seed" || (format == "jwk" && matches!(self.private, Some(Private::MlKemExpanded(_)))) {
+            if let Some(Private::MlKem(seed)) = &self.private {
+                if self.export_der.is_none() {
+                    return Err("EACCES: key is nonextractable".into());
+                }
+                return body(seed.to_vec());
+            }
+            return Err("ERR_CRYPTO_OPERATION_FAILED: key does not have an available seed".into());
+        }
         if format == "jwk" {
             return body(serde_json::to_vec(&self.jwk()?).map_err(invalid)?);
         }
@@ -924,6 +947,7 @@ impl AsymKey {
     fn jwk(&self) -> R<Value> {
         let b = |v: &[u8]| URL_SAFE_NO_PAD.encode(v);
         let mut j = match self.kind {
+            Kind::MlKem(v) => json!({"kty":"AKP","alg":v.name().to_ascii_uppercase(),"pub":b(&self.public)}),
             Kind::Rsa => {
                 let k = pkcs1::RsaPublicKey::from_der(&self.public).map_err(invalid)?;
                 json!({"kty":"RSA","n":b(k.modulus.as_bytes()),"e":b(k.public_exponent.as_bytes())})
@@ -1000,6 +1024,10 @@ impl AsymKey {
                         .map_err(invalid)?
                         .as_bytes()))
                 }
+                Kind::MlKem(_) => match &self.private {
+                    Some(Private::MlKem(seed)) => j["priv"] = json!(b(seed.as_ref())),
+                    _ => return Err(invalid(())),
+                },
                 Kind::X25519 => match &self.agreement {
                     Some(Agreement::X25519(s)) => j["d"] = json!(b(&s.to_bytes())),
                     _ => return Err("EACCES: key is nonextractable".into()),
@@ -1009,6 +1037,9 @@ impl AsymKey {
         Ok(j)
     }
     pub(super) fn operation(&self, op: &str, args: &Value, data: &[u8], sig: &[u8]) -> TaskResult {
+        if matches!(op, "asym.encapsulate" | "asym.decapsulate") {
+            return kem::operation(self, op, data);
+        }
         #[cfg(target_os = "linux")]
         if self.kind == Kind::Dsa {
             return dsa_keys::operation(self, op, args, data, sig);
@@ -1110,7 +1141,7 @@ impl AsymKey {
             Kind::Ed25519 => hash.is_empty(),
             #[cfg(target_os = "linux")]
             Kind::X448 => return Err(agreement_signature_error(hash)),
-            Kind::X25519 => return Err(agreement_signature_error(hash)),
+            Kind::X25519 | Kind::MlKem(_) => return Err(agreement_signature_error(hash)),
         };
         if !valid {
             return Err("ENOTSUP: signature algorithm or padding parameters".into());
@@ -1128,6 +1159,7 @@ impl AsymKey {
                 .ok_or("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: private key required")?;
             let rng = SystemRandom::new();
             let out = match k {
+                Private::MlKem(_) | Private::MlKemExpanded(_) => return Err(agreement_signature_error(hash)),
                 Private::Rsa => {
                     let key = self
                         .rsa_private
@@ -1695,6 +1727,24 @@ fn from_jwk(raw: &[u8], spec: &Value) -> R<AsymKey> {
     }
     let parsed = WipeJson(serde_json::from_slice(raw).map_err(invalid)?);
     let j = &parsed.0;
+    if j["kty"] == "AKP" && spec["algorithm"] == "NODE" {
+        let variant = j["alg"].as_str().and_then(kem::Variant::parse).ok_or_else(|| invalid(()))?;
+        if j["alg"] != variant.name().to_ascii_uppercase() {
+            return Err(invalid(()));
+        }
+        let public = URL_SAFE_NO_PAD.decode(j["pub"].as_str().ok_or_else(|| invalid(()))?).map_err(invalid)?;
+        let kind = Kind::MlKem(variant);
+        if let Some(raw) = j.get("priv") {
+            let seed = Zeroizing::new(URL_SAFE_NO_PAD.decode(raw.as_str().ok_or_else(|| invalid(()))?).map_err(invalid)?);
+            let der = variant.encode_seed(&seed)?;
+            let key = AsymKey::from_private(kind, &der, spec["extractable"] == true)?;
+            if key.public != public {
+                return Err(invalid(()));
+            }
+            return Ok(key);
+        }
+        return AsymKey::from_public(kind, &public);
+    }
     let private = j.get("d").is_some();
     if spec["algorithm"] != "NODE" {
         if j["ext"] == false && spec["extractable"] == true {
@@ -2115,6 +2165,11 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
                 };
                 AsymKey::from_private(kind, &wrap_private(kind, bytes)?, extractable)?
             }
+            "raw-seed" if spec["algorithm"] == "NODE" && spec["type"] == "private" => {
+                let v = spec["curve"].as_str().and_then(kem::Variant::parse).ok_or_else(|| invalid(()))?;
+                let der = v.encode_seed(bytes)?;
+                AsymKey::from_private(Kind::MlKem(v), &der, extractable)?
+            }
             "raw" => {
                 let kind = match spec["curve"].as_str() {
                     Some("P-256") => Kind::P256,
@@ -2129,6 +2184,9 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
                     Some("X25519") => Kind::X25519,
                     Some("Ed25519") if spec["algorithm"] == "NODE" => Kind::Ed25519,
                     _ if spec["algorithm"] == "ED25519" => Kind::Ed25519,
+                    Some(name) if spec["algorithm"] == "NODE" => Kind::MlKem(
+                        kem::Variant::parse(name).ok_or("ENOTSUP: raw key curve")?,
+                    ),
                     _ => return Err("ENOTSUP: raw key curve".into()),
                 };
                 if spec["type"] == "private" {
@@ -2211,6 +2269,9 @@ fn finish_import(k: AsymKey, spec: &Value) -> R<AsymKey> {
     Ok(k)
 }
 pub(super) fn generate(spec: &Value) -> R<Zeroizing<Vec<u8>>> {
+    if let Some(v) = spec["curve"].as_str().and_then(kem::Variant::parse) {
+        return v.generate();
+    }
     if let Some(bits) = spec["modulusLength"].as_u64() {
         if !(2048..=4096).contains(&bits) {
             return Err("ERR_OUT_OF_RANGE: RSA key size policy 2048-4096".into());
