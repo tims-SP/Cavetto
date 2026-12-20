@@ -1,0 +1,59 @@
+{
+  "platform": "Linux x86_64",
+  "cpuQuotaCores": 4,
+  "host": "cavetto-dev-host",
+  "desktop": "Xvfb + xfwm4",
+  "input": "XTEST",
+  "environment": {
+    "RUNE_CPU_FIRST": "only",
+    "VK_DRIVER_FILES": "/dev/null",
+    "VK_ICD_FILENAMES": "/dev/null",
+    "LIBGL_ALWAYS_SOFTWARE": "1"
+  },
+  "mpvOnPath": false,
+  "fixtureGenerator": "ffmpeg 7.1.5-0+deb13u1",
+  "audio": "ALSA file PCM to a private FIFO with null slave",
+  "hostBase": "ee4e1b45de648782d7e638fb28aab0e8d9a76383",
+  "hostOverridesSha256": {
+    "crates/cavetto-core/src/storage.rs": "38eb7e80f7605f91194c162b0674a00a45f81c2619102f77321e825ebe605dfe",
+    "crates/cavetto-dev-host/src/sm_host.rs": "7b8b6b5e67be4479b8170b69f49ad98abb4c146d776c0e8dceb288ab90dda466",
+    "crates/cavetto-dev-host/src/sm_host/media_tick.rs": "d87e952b8adae21d456cd1da16ee4db580b765c245c7dd8f634e63ae1a27f5aa",
+    "crates/cavetto-foundation-host/src/lib.rs": "db133e2fc055f49ea8c5756d0057876b6fff6c29c048d5e593f0cf65719a0eea",
+    "crates/cavetto-foundation-host/src/video_binding_tests.rs": "a933a9bcc94a04d009b65e4020dda161db064d92d18f31dc1f398bb23eb360c4"
+  },
+  "debugVideoSourceSha256": "4d0a5fd6bb98bd1d3bc48fe841cee0eea4c23e645a241496bde89fdf20939ddb",
+  "trials": {
+    "release": {
+      "startUtc": "2026-12-20T03:21:16Z",
+      "reportUtc": "2026-12-20T03:26:06Z",
+      "loadAtStart": [
+        13.45,
+        12.78,
+        9.63
+      ],
+      "driverSha256": {
+        "tools/e2e/audio_probe.py": "9976f7c1ac2464ca137f3916aeb439365f368868bc6b5ab9894c2224830329c6",
+        "tools/e2e/run-linux-media.py": "82be9fc6e5d386742576d79949df9b2541dea811784155db5f7dd24c3ef6fb3a",
+        "tools/e2e/media_scenario.py": "06d3f5de9489272bb42a60f80af4548c68c81f0578c784e5d4774ab1b1cecaa5",
+        "tools/e2e/foundation_x11.py": "e097b9132222d50b765779e835e995e6bb7b57f7faf94b7e4e526755541975a8"
+      },
+      "reportSha256": "3f598b4e7acc690c5ebc75cbf709cc15759711a6917708c7e81f10871090ad39"
+    },
+    "debug": {
+      "startUtc": "2026-12-20T03:26:13Z",
+      "reportUtc": "2026-12-20T03:29:20Z",
+      "loadAtStart": [
+        13.4,
+        15.86,
+        12.11
+      ],
+      "driverSha256": {
+        "tools/e2e/audio_probe.py": "9976f7c1ac2464ca137f3916aeb439365f368868bc6b5ab9894c2224830329c6",
+        "tools/e2e/run-linux-media.py": "82be9fc6e5d386742576d79949df9b2541dea811784155db5f7dd24c3ef6fb3a",
+        "tools/e2e/media_scenario.py": "06d3f5de9489272bb42a60f80af4548c68c81f0578c784e5d4774ab1b1cecaa5",
+        "tools/e2e/foundation_x11.py": "e097b9132222d50b765779e835e995e6bb7b57f7faf94b7e4e526755541975a8"
+      },
+      "reportSha256": "20a787001b25a6b1290fb5d9fc89e84e1bfee12d50c15bfbc5db6c871a62e40e"
+    }
+  }
+}

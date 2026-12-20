@@ -1,0 +1,1018 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 1152,
+  "height": 1050,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "8819257fa9c84b3df5cd024ef472f006fde86f00ede9ddd23b86d2c273c58d3b",
+    "cavetto-dev": "49696fbe102ea25dc016ad04e12b82bd4fc1e744856f9630475be7531cd7c95b",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "4ef5fdaf06329b7b23ceb019d7c26dcfe18eb5c9d7bc2143eb8b2b1149d4d237",
+    "shell-deck.js": "d52fab5b418b0ca08fcc7df4cc55484ebc5e9f7b881ebf64655f39de89932ccc",
+    "feed-reader.js": "2a3f5446f9ba3fc4225426daa5f9260677c15824aad5b7409248eaa4797261bf",
+    "staging-board.js": "36c6528437d54c02673b8b0f9c50015de5ef530f2a854f343b3ce659fc5fc07d",
+    "file-manager.js": "25c9e51715380074a1e369339be935a845b821b82e825abbe557ff34ad6a3df0",
+    "home.js": "16c6cbf5d6f23c069623893df16b3bc18fe0b0b2d854320996f7479093cd2175",
+    "images.js": "b2ce82a3a61884bca01b87e97585fc5b5e76f353462c54edb17534d3677d9e80",
+    "books.js": "346e1abdd664d355f60b5281fd42aec2b3a63c4dd01477a2598516c779c43977",
+    "video.js": "e6c756afd4a26db72a6556f60e3e593e74bd38f2ae7b51f284f1f7c062c3164e"
+  },
+  "captures": {
+    "failure": "9b12c52bcba41fb9d0c7758d7d8f818be081aa9d483027b32f0b8d84822d2aa1"
+  },
+  "clicks": [
+    {
+      "id": "nav-video",
+      "point": [
+        625,
+        254
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005,
+        183
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        493
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        349
+      ],
+      "before": 8,
+      "committed": 10,
+      "observed": "video-position"
+    }
+  ],
+  "exits": [],
+  "player": "inline",
+  "audioTarget": "ALSA null + FIFO",
+  "audio": {
+    "started": {
+      "samples": 46441920,
+      "nonzero_samples": 133192,
+      "invalid_samples": 0
+    }
+  },
+  "frames": [],
+  "videoSamples": {},
+  "timeline": [
+    {
+      "time": 0.0457,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 13,
+        "js_dispatch_seq": 5,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 154568,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9497,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 1.6797,
+      "kind": "play",
+      "data": {
+        "started": {
+          "samples": 46441920,
+          "nonzero_samples": 133192,
+          "invalid_samples": 0
+        }
+      }
+    },
+    {
+      "time": 1.6798,
+      "kind": "cycle",
+      "data": 0
+    },
+    {
+      "time": 1.8093,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 17,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 251098,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 67,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 1.9017,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "0.6s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 10
+      }
+    },
+    {
+      "time": 2.0335,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 10,
+        "id": null
+      }
+    },
+    {
+      "time": 2.2522,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 2.3503,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 19,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 236131,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 2.5109,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "1.7s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 11
+      }
+    },
+    {
+      "time": 2.6261,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 11
+      }
+    },
+    {
+      "time": 2.9037,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 20,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 347439,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 3.0262,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "1.7s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 11
+      }
+    },
+    {
+      "time": 3.1511,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 11
+      }
+    },
+    {
+      "time": 3.2795,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 22,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 221368,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 3.439,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "2.8s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 12
+      }
+    },
+    {
+      "time": 3.5323,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 12
+      }
+    },
+    {
+      "time": 3.5932,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 24,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 158857,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 3.6493,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "2.8s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 12
+      }
+    },
+    {
+      "time": 3.7401,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 12
+      }
+    },
+    {
+      "time": 3.8252,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 26,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 102021,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 3.9033,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "2.8s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 12
+      }
+    },
+    {
+      "time": 4.0047,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 12
+      }
+    },
+    {
+      "time": 4.2105,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 28,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 184400,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 4.3541,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "2.8s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 12
+      }
+    },
+    {
+      "time": 4.4313,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 12
+      }
+    },
+    {
+      "time": 4.5447,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 31,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 120528,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 4.6453,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "4.0s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 13
+      }
+    },
+    {
+      "time": 4.7835,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 13
+      }
+    },
+    {
+      "time": 4.9358,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 33,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 271044,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 5.1813,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "4.0s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.337,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.4928,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 36,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 165538,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 5.5869,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "4.0s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.7059,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 14
+      }
+    },
+    {
+      "time": 5.8022,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 39,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 106779,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 5.8707,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "5.1s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 14
+      }
+    },
+    {
+      "time": 5.9463,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 14
+      }
+    },
+    {
+      "time": 6.0197,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 41,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 113123,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 6.1098,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "5.1s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 14
+      }
+    },
+    {
+      "time": 6.2048,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": "Pause",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 35.5,
+          "scaleFactor": 1.0,
+          "width": 58.640625,
+          "x": 36.0,
+          "y": 518.75
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 14
+      }
+    },
+    {
+      "time": 6.2947,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 43,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 127098,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 6.4214,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "5.1s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 14
+      }
+    },
+    {
+      "time": 6.5048,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 45,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 1,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 105722,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 9981,
+          "max_wait_us": 10144,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    }
+  ],
+  "clientSizes": [
+    [
+      1152,
+      1050
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window"
+}
