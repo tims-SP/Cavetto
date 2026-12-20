@@ -299,7 +299,7 @@ async function verifyVideo() {
   await video.click("video-play");
   await video.load({ ...state, playlist: [b], current: b.id, opening: true });
   video.rendered("Opening…");
-  video.rendered("From Home · a.srt");
+  video.rendered("File to load · a.srt");
   video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
   await video.click("video-forward");
@@ -313,12 +313,13 @@ async function verifyVideo() {
   await video.click("video-playlist-next", { action: "video_next" });
   await video.load({ ...state, playlist: [a, b], current: a.id });
   video.rendered("Current · a.mp4");
+  video.rendered("Subtitles for a.mp4");
   await video.click("video-select", { action: "video_select", id: b.id });
   await video.click("video-playlist-previous", { action: "video_previous" });
   await video.click("video-next");
   video.rendered("In playlist · a.mp4");
   await video.click("video-caption-next");
-  video.rendered("From Home · b.vtt");
+  video.rendered("File to load · b.vtt");
   await video.click("video-subtitle", { action: "video_subtitle_file", path: "b.vtt" });
   await video.load({ ...state, playlist: [a, b], current: a.id, subtitle_files: [], subtitle_loaded: true });
   video.rendered("Subtitles loaded");

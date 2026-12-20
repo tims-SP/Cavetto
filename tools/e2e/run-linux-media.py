@@ -267,7 +267,8 @@ class NativeMedia(FoundationWindow):
 
     def verify_video(self):
         self.released()
-        self.node("video-caption-file", "From Home · captions.srt")
+        self.node("video-subtitle-target", "Subtitles for a.mp4")
+        self.node("video-caption-file", "File to load · captions.srt")
         self.click("video-subtitle", "video-subtitle-state", "Subtitles loaded")
         self.click("video-clear-subtitle", "video-status", "Subtitles cleared")
         self.node("video-subtitle-state", "Load a subtitle file")
