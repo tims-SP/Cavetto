@@ -51,6 +51,8 @@ const cases = selection.length ? selection : [
   "domexception-cause", "domexception-subclass",
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
+  "perf-hooks-resourcetiming", "perf-hooks-resourcetiming-attributes",
+  "performance-resourcetimingbuffersize", "performance-resourcetimingbufferfull",
   "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
   "repl-tab-complete-on-editor-mode", "wasi-options-validation",
 ];

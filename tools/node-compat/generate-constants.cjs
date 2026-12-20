@@ -15,6 +15,7 @@ const included = {...fs.constants, ...os.errno, ...os.signals, ...os.dlopen, ...
 const extra = Object.fromEntries(Object.entries(numbers(constants)).filter(([k]) => !(k in included)));
 const spec = {
   fs: numbers(fs.constants), os, extra,
+  performance: {...require("node:perf_hooks").constants},
   systemErrors: [...require('node:util').getSystemErrorMap()],
   zlib: Object.fromEntries(Object.entries(numbers(zlib.constants)).filter(([,v]) => Number.isFinite(v))),
   zlibExports: Object.keys(numbers(zlib)).filter(k => k in zlib.constants),

@@ -657,6 +657,7 @@ pub(super) fn run(
         let opts =
             CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);
         evaluate_script(cx, global, &boot, result.handle_mut(), opts).map_err(|_| exception(cx))?;
+        node.borrow_mut().finish_bootstrap();
     }
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     if state.child.is_some() {
@@ -841,6 +842,14 @@ pub(super) fn run(
         if state.unhandled.get() != 0 {
             return Err("unhandled Promise rejection".into());
         }
+        // This realm is idle while the owner is waiting for the next turn.
+        // Do not count synchronous I/O or work performed by the JS job queue.
+        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+        let idle = state
+            .host
+            .as_ref()
+            .and_then(|host| host.node.as_ref())
+            .map(|node| (node, std::time::Instant::now()));
         let Some((scene, input)) = next(Completed {
             #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
             exit_code: None,
@@ -852,6 +861,10 @@ pub(super) fn run(
         };
         #[cfg(not(target_os = "wasi"))]
         state.active.set(true);
+        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+        if let Some((node, begin)) = idle {
+            node.borrow_mut().record_wait(begin);
+        }
         state.scene.replace(scene);
         #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
         sync_inspector_debug(cx, state, true);

@@ -104,6 +104,9 @@ pub(super) struct NodeHost {
     pub server: NodeServer,
     pub crypto: super::node_crypto::CryptoTable,
     start: Instant,
+    loop_start: Option<Instant>,
+    idle: Duration,
+    bootstrap_complete: Option<Duration>,
 }
 impl NodeHost {
     pub fn new(
@@ -121,8 +124,20 @@ impl NodeHost {
             tasks,
             server,
             start: Instant::now(),
+            loop_start: None,
+            idle: Duration::ZERO,
+            bootstrap_complete: None,
         }
     }
+    pub(super) fn finish_bootstrap(&mut self) {
+        self.bootstrap_complete = Some(self.start.elapsed());
+    }
+
+    pub(super) fn record_wait(&mut self, begin: Instant) {
+        self.loop_start.get_or_insert(begin);
+        self.idle += begin.elapsed();
+    }
+
     pub fn write(&self, id: u64, cb: u64, data: &[u8]) -> bool {
         if self.io.contains(id) || id < super::node_server::SERVER_ID_BASE {
             self.io.write(id, cb, data)
@@ -220,6 +235,16 @@ impl NodeHost {
                     "egid": effective.as_raw(),
                     "euid": rustix::process::geteuid().as_raw(),
                     "groups": groups.iter().map(|gid| gid.as_raw()).collect::<Vec<_>>(),
+                })
+            }
+            "loop_timing" => {
+                let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
+                let active = self.loop_start.map(|begin| begin.elapsed().saturating_sub(self.idle));
+                json!({
+                    "loopStart": self.loop_start.map(|begin| ms(begin.duration_since(self.start))).unwrap_or(-1.0),
+                    "bootstrapComplete": self.bootstrap_complete.map(ms).unwrap_or(-1.0),
+                    "idle": ms(self.idle),
+                    "active": active.map(ms).unwrap_or(0.0),
                 })
             }
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),

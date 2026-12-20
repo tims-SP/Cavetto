@@ -24,6 +24,26 @@ export function display(value:unknown, options:InspectOptions):string {
       if(result!==value) return display(result,{...options,customInspect:false});
     }
   }
+  // The legacy formatter ignores symbol-based inspection hooks nested
+  // in arrays. Preserve descriptors and let it handle sparse or cyclic data.
+  if (Array.isArray(value) && value.length && options.customInspect !== false &&
+      !options.showHidden && value.length <= (options.maxArrayLength ?? 100) &&
+      (options.depth == null || options.depth > 0)) {
+    const elements: unknown[] = [];
+    for (let i=0;i<value.length;i++) {
+      const d = Object.getOwnPropertyDescriptor(value,i);
+      if (!d || !("value" in d) || d.value === value) break;
+      elements.push(d.value);
+    }
+    if (elements.length === value.length && Object.keys(value).length === value.length &&
+        elements.every(item=>item && typeof item === "object" && custom in item)) {
+      const opts = {...options,depth:options.depth == null ? options.depth : options.depth-1};
+      const fields = elements.map(item=>display(item,opts));
+      const inline = "[ " + fields.join(", ") + " ]";
+      if (!inline.includes("\n") && inline.length <= (options.breakLength ?? 80)) return inline;
+      return "[\n  " + fields.join(",\n").replaceAll("\n","\n  ") + "\n]";
+    }
+  }
   if (typeof value==="symbol") return String(value);
   if (typeof value==="bigint" || typeof value==="number") {
     const text = numeric(value,options);
