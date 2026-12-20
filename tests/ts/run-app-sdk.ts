@@ -268,6 +268,8 @@ try {
   assert(interactions, "Published SDK must include the interactive draft editor");
   const preferences = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][2]?.[1];
   assert(preferences, "Published SDK must include the preferences example");
+  const plan = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][3]?.[1];
+  assert(plan, "Published SDK must include the calendar example");
   npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
   assert.equal(fs.readFileSync(main, "utf8"), source);
 
@@ -420,12 +422,47 @@ try {
   assert.equal(choices.attribute("preview", "fontSize"), 16);
   assert.equal(choices.instanceCount("preview"), 1, "Do not recreate panel JSX while reading Tabs.items");
 
+  fs.writeFileSync(main, plan);
+  npm(project, buildDebug);
+  const dates = await run(debug, undefined, "daily-pages");
+  const bar = () => (dates.attribute("daily-pages", "paintCommands") as { h: number }[])[4]?.h;
+  assert.equal(bar(), 104);
+  assert.equal(dates.attribute("reading-month-day-26", "selected"), true);
+  assert.equal(dates.attribute("reading-month-day-27", "disabled"), true);
+  assert.equal(dates.instanceCount("reading-month-day-30"), 0);
+  await dates.click("reading-month-day-27");
+  assert.equal(dates.attribute("choose-date", "label"), "2024-02-26");
+  await dates.click("reading-month-day-29");
+  assert.equal(dates.attribute("choose-date", "label"), "2024-02-29");
+  assert.equal(bar(), 116);
+  assert.equal(dates.instanceCount("reading-month-day-29"), 1, "Selection remounted the focused date");
+  await dates.click("reading-month-next");
+  assert.equal(dates.attribute("reading-month-day-31", "name"), "2024-03-31");
+  assert.equal(dates.attribute("reading-month-day-29", "selected"), false);
+  await dates.click("reading-month-prev");
+  await dates.click("reading-month-prev");
+  await dates.click("reading-month-prev");
+  assert.equal(dates.attribute("reading-month-day-31", "name"), "2023-12-31");
+  assert.equal(dates.attribute("choose-date", "label"), "2024-02-29");
+  await dates.click("choose-date");
+  await dates.click("choose-date-calendar-next");
+  await dates.click("choose-date-cancel");
+  assert.equal(dates.attribute("choose-date", "label"), "2024-02-29");
+  assert.equal(dates.owner("choose-date-calendar-day-1"), undefined);
+  await dates.click("choose-date");
+  assert.equal(dates.attribute("choose-date-calendar-day-29", "selected"), true);
+  await dates.click("choose-date-calendar-next");
+  await dates.click("choose-date-calendar-day-1");
+  assert.equal(dates.attribute("choose-date", "label"), "2024-03-01");
+  assert.equal(dates.attribute("reading-month-day-1", "selected"), true);
+  assert.equal(bar(), 4);
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
-  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft and preferences guides");
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences and calendar guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

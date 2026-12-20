@@ -34,7 +34,7 @@
     { "name": "Command", "group": "collections", "primitives": ["column", "input", "scroll", "button"] },
     { "name": "ContextMenu", "group": "overlays", "primitives": ["overlay_scope", "column", "button"] },
     { "name": "DataTable", "group": "data_content", "primitives": ["column", "row", "virtual_list", "button", "label"] },
-    { "name": "DatePicker", "group": "data_content", "primitives": ["column", "label", "button"] },
+    { "name": "DatePicker", "group": "data_content", "primitives": ["column", "row", "label", "button", "overlay_scope"] },
     { "name": "Dialog", "group": "overlays", "primitives": ["overlay_scope", "column", "label"] },
     { "name": "Direction", "group": "base", "primitives": ["panel"] },
     { "name": "Drawer", "group": "overlays", "primitives": ["overlay_scope", "column"] },

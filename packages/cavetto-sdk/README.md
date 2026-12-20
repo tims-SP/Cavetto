@@ -204,6 +204,62 @@ mount(Preferences);
 
 拖动滑块时先预览位置，松开后更新正文，取消拖动保留原值。轨道有焦点时，方向键逐步调整，Home 和 End 到达两端。按钮可以执行相同的增减操作，达到边界后对应按钮停用。最后一个间隔可以小于 step，本例中从 1.5 调到 1.55 即达最大值。范围上下限必须为有限数值，max 大于 min，step 必须为正数且能改变端点值。无效配置会显示错误。继续按 Tab 进入选项卡，左右键切换正文和注释。
 
+## 选择阅读计划的截止日期
+
+把下面的示例复制到 src/main.tsx。示例从闰年的二月开始，演示每月 27 日不可选的业务规则。每列表示计划在五个等长时段末累计读到的页数。切换月份只改变视图。选中日期才更新页数。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount } from "@cavetto/sdk";
+import { Calendar, Chart, DatePicker, Label } from "@cavetto/sdk/ui";
+import { themes } from "@cavetto/sdk/tokens";
+
+type Day = { year: number; month: number; day: number };
+
+function ReadingPlan() {
+  const [date, setDate] = createSignal<Day>({ year: 2024, month: 2, day: 26 });
+  const [page, setPage] = createSignal({ year: 2024, month: 2 });
+
+  function choose(next: Day) {
+    setDate(next);
+    setPage({ year: next.year, month: next.month });
+  }
+  const closed = (day: Day) => day.day === 27;
+  const target = () => date().day * 4;
+
+  return (
+    <column width="full" height="full" overflow="scroll" padding={16} align="center"
+      background={themes.light.background} color={themes.light.foreground}>
+      <column width={268} gap={10}>
+        <label fontSize={20} fontWeight="bold">月度阅读计划</label>
+        <Label>从每月一日起，每天阅读四页</Label>
+        <DatePicker id="choose-date" theme="light" locale="zh-CN"
+          date={date()} onDateChange={choose} isDateDisabled={closed} />
+        <Calendar id="reading-month" theme="light" locale="zh-CN"
+          year={page().year} month={page().month}
+          onMonthChange={(year, month) => setPage({ year, month })}
+          date={date()} onDateChange={choose} isDateDisabled={closed} />
+        <Label id="goal">{"本月累计目标 " + target() + " 页"}</Label>
+        <row justify="center">
+          <column width={202}>
+            <Chart id="daily-pages" name="五个阶段的累计页数"
+              values={[1, 2, 3, 4, 5].map(i => Math.round(target() * i / 5))} />
+          </column>
+        </row>
+      </column>
+    </column>
+  );
+}
+
+mount(ReadingPlan);
+~~~
+
+1. 用 Tab 进入日历。左右键逐日移动并跳过禁用日期，上下键沿同一星期列移动。Home 和 End 定位本行，配合 Ctrl 或 Command 定位整月。月初和月末使用上个月、下个月按钮翻页。
+2. 选中 2 月 29 日，累计目标应从 104 页变为 116 页。打开上方的日期选择按钮，浏览别的月份后按 Esc 或取消。原日期和图表应保持不变。再选中 3 月 1 日，两个控件应同时更新。
+3. 日期用本地公历的 year、month、day 表示。年份范围 1 到 9999，月份从 1 到 12。没有给定初值时显示当前本地月份，不预选日期。日历不把日期转换为午夜时间戳。locale 可选 en 或 zh-CN，默认分别从周日或周一开始。weekStartsOn 接受 0 到 6，0 代表周日。
+
+Calendar 和 DatePicker 支持相同的 date 和 onDateChange。提供 date 时应用负责更新它，null 表示未选择。省略 date 可使用组件内部状态，用 defaultDate 设置初值。配对传入 year、month 与 onMonthChange 可控制翻页。只读的月份不显示为可翻页。isDateDisabled 接收完整日期，disabled 停用整个控件。旧的 Calendar.selectedDay、onSelectDay 与 DatePicker.value、onChange 仍适用于只处理日号的表单。需要跨月或区分年份时使用完整日期。
+
 ## 产物边界
 
 - 调试构建写入 dist/app.debug.js、同名 .map 与 .manifest.json。源码映射包含源码，供本地调试使用。

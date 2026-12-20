@@ -10,10 +10,8 @@ interface TableColumn { header: string; key: string; }
 type TableRow = Record<string, unknown>;
 interface TableProps extends BaseProps { columns?: TableColumn[] | undefined; rows?: TableRow[] | undefined; }
 interface DataTableProps extends TableProps { onSort?: ((key: string) => void) | undefined; }
-interface CalendarProps extends BaseProps { monthLabel?: string | undefined; selectedDay?: number | undefined; onSelectDay?: ((day: number) => void) | undefined; }
-interface DatePickerProps extends BaseProps { value?: number | undefined; onChange?: ((value: number) => void) | undefined; }
 interface PaginationProps extends BaseProps { page?: number | undefined; totalPages?: number | undefined; onPageChange?: ((page: number) => void) | undefined; }
-interface ChartProps extends BaseProps { values?: number[] | undefined; }
+interface ChartProps extends BaseProps { name?: string | undefined; values?: readonly number[] | undefined; }
 interface BubbleProps extends BaseProps { text?: unknown; }
 interface CodeBlockProps extends BaseProps { code?: unknown; }
 interface TraceSpan { name: string; status: string; }
@@ -115,35 +113,7 @@ export function DataTable(props: DataTableProps) {
   );
 }
 
-const WEEK_DAYS = [1, 2, 3, 4, 5, 6, 7];
-
-/** UI Kit primitive for the `Calendar` component. */
-export function Calendar(props: CalendarProps) {
-  return (
-    <column id={props.id} gap={4} padding={8} borderColor={themes.dark.border} borderWidth={1} radius={6}>
-      <label fontWeight="semibold">{props.monthLabel || "December 2026"}</label>
-      <row gap={2}>
-        <For each={WEEK_DAYS}>
-          {(d: number) => (
-            <button size="sm" variant={props.selectedDay === d ? "default" : "outline"} onClick={() => props.onSelectDay?.(d)}>
-              {String(d)}
-            </button>
-          )}
-        </For>
-      </row>
-    </column>
-  );
-}
-
-/** UI Kit primitive for the `DatePicker` component. */
-export function DatePicker(props: DatePickerProps) {
-  return (
-    <column id={props.id} gap={4}>
-      <label>{props.value ? `Selected Day: ${props.value}` : "Pick a date"}</label>
-      <Calendar selectedDay={props.value} onSelectDay={props.onChange} />
-    </column>
-  );
-}
+export { Calendar, DatePicker } from "./calendar";
 
 /** UI Kit primitive for the `Pagination` component. */
 export function Pagination(props: PaginationProps) {
@@ -159,19 +129,20 @@ export function Pagination(props: PaginationProps) {
 
 /** UI Kit primitive for the `Chart` component. */
 export function Chart(props: ChartProps) {
-  const values = () => props.values || [24, 52, 38, 76, 61];
-  const cmds = createMemo(() =>
-    values().map((v: number, i: number) => ({
-      kind: "rect",
-      x: 12 + i * 38,
-      y: Math.max(8, 130 - v),
-      w: 26,
-      h: Math.min(122, v),
-      color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
-      radius: 4,
-    }))
-  );
-  return <custom_paint id={props.id} paintCommands={cmds()} />;
+  const commands = createMemo(() => {
+    const values = props.values ?? [];
+    const max = values.reduce((high, value) => Number.isFinite(value) ? Math.max(high, value) : high, 122);
+    return values.flatMap((value, index) => {
+      if (!(value > 0 && Number.isFinite(value))) return [];
+      const height = value * (122 / max);
+      return [{
+        kind: "rect", x: 12 + index * 38, y: 130 - height, w: 26, h: height,
+        color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
+        radius: Math.min(4, height / 2),
+      }];
+    });
+  });
+  return <custom_paint id={props.id} name={props.name} paintCommands={commands()} />;
 }
 
 /** UI Kit primitive for the `Bubble` component. */
