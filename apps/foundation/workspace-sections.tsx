@@ -1,9 +1,12 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, For, Show } from "solid-js";
-import { Action, Heading, theme } from "./app.tsx";
+import { Action, applications, Heading, theme } from "./app.tsx";
 import { Apps, type AppsProps } from "./workspace-apps.tsx";
 import { Settings } from "./workspace-settings.tsx";
-import { Box, providerVersion, runtimeLabel, sections, type Mounted, type PaneProps, type Task } from "./workspace-ui.tsx";
+import {
+  Box, canOpenApplication, providerVersion, runtimeIdentity, runtimeLabel, sections,
+  type Mounted, type PaneProps, type Task,
+} from "./workspace-ui.tsx";
 
 const phases: Record<string, string> = {
   waiting: "Waiting for the library", preparing: "Preparing", committing: "Writing", verifying: "Verifying",
@@ -160,6 +163,8 @@ function Activity(props: PaneProps) {
 
 function Control(props: PaneProps) {
   const info = () => props.state.workspace;
+  const destination = (name: string) =>
+    applications.find(item => item.id === name && canOpenApplication(props.state, item.id));
   return (
     <column gap={16} flexShrink={0}>
       <Box title="Current session">
@@ -179,13 +184,26 @@ function Control(props: PaneProps) {
         <For each={info()?.apps || []}>
           {(app: Mounted) => (
             <row align="center" gap={10} flexWrap={true}>
-              <column flexGrow={1} minWidth={0} width={200} gap={4}>
+              <column flexGrow={1} minWidth={194} gap={4}>
                 <Heading level={3}>{app.name + " · " + providerVersion(app)}</Heading>
-                <Show when={app.generation}>
-                  <label fontSize={13} color={theme().muted}>{"Generation " + app.generation?.slice(0, 8)}</label>
+                <Show when={runtimeIdentity(app)}>
+                  {identity => (
+                    <label id={"control-identity-" + app.name} fontSize={13} color={theme().muted}>
+                      {identity()}
+                    </label>
+                  )}
                 </Show>
               </column>
-              <label color={theme().muted}>{app.visible ? "On screen" : app.running ? "Running" : "Stopped"}</label>
+              <label id={"control-status-" + app.name} color={theme().muted}>
+                {app.visible ? "On screen" : app.running ? "Running" : "Stopped"}
+              </label>
+              <Show when={destination(app.name)} keyed>
+                {item => (
+                  <Action id={"control-open-" + item.id} compact onClick={() => props.request(item.id)}>
+                    {"Open " + item.label}
+                  </Action>
+                )}
+              </Show>
             </row>
           )}
         </For>

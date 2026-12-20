@@ -2,7 +2,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, DestinationAction, Heading, theme } from "./app.tsx";
-import { Box, providerVersion, type Connection, type PaneProps } from "./workspace-ui.tsx";
+import { Box, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
   installedSearch: { term: string } | null;
@@ -215,8 +215,12 @@ function BuiltInApps(props: PaneProps) {
                     <column id={"builtin-details-" + item.id} gap={6} padding={10} radius={10} background={theme().group}>
                       <Heading level={3}>{item.label}</Heading>
                       <label color={theme().ink}>{app().running ? "Running" : "Stopped"}</label>
-                      <Show when={app().generation}>
-                        <label color={theme().muted} fontSize={13}>{"Generation " + app().generation}</label>
+                      <Show when={runtimeIdentity(app())}>
+                        {identity => (
+                          <label id={"builtin-identity-" + item.id} color={theme().muted} fontSize={13}>
+                            {identity()}
+                          </label>
+                        )}
                       </Show>
                       <Show when={props.state.workspace?.access?.links}>
                         {links => (

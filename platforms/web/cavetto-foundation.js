@@ -1411,7 +1411,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       return {
         name:index === 0 ? shell : NAMES[index],
         version:Number.isSafeInteger(manifest.version) ? manifest.version : 0,
-        generation:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
+        codeRevision:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
       };
     });
     return {

@@ -178,11 +178,15 @@ def drive(options, browser, *, host, cli, boots, **_):
             if name == "apps":
                 node("apps-manager-unavailable")
                 assert not canvas.read("apps-manage")
+                reader = click("builtin-info-reader", "builtin-identity-reader", "Code revision rev-")["name"]
+                click("builtin-info-reader", "nav-reader")
             elif name == "control":
                 node("control-runtime", boots[-1]["engine"])
                 node("control-availability", "is available")
                 previous = node("control-revision")[0]["name"]
                 assert click("control-refresh", "control-revision")["name"] != previous
+                assert node("control-identity-reader")[0]["name"] == reader
+                assert not canvas.read("control-open-shell") and not canvas.read("control-open-home")
             canvas.snapshot("workspace-" + name)
         settings_routes()
         node("appearance-summary", "Dark theme")
@@ -193,6 +197,8 @@ def drive(options, browser, *, host, cli, boots, **_):
         first = click("nav-reader", "article-title")["name"]
         second = click("article-next", "article-title")["name"]
         assert first and second and first != second, "Use a feed with two distinct titles"
+        assert click("nav-control", "control-identity-reader")["name"] == reader
+        click("control-open-reader", "article-title", second)
         click("collect", "board-title", second)
         click("nav-files", "files-import")
         assert not canvas.read("files-open-home")

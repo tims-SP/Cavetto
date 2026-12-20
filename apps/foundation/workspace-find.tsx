@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Dialog, Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, theme } from "./app.tsx";
-import { sections, type PaneProps } from "./workspace-ui.tsx";
+import { canOpenApplication, sections, type PaneProps } from "./workspace-ui.tsx";
 
 // Keep the command set local and closed. A search term may narrow this list,
 // but it can never become an action, an app ID or a privileged approval.
@@ -16,12 +16,8 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   const [query, setQuery] = createSignal("");
   const results = createMemo(() => {
     const text = query().trim().toLowerCase();
-    const { unavailable, disabled, failed } = props.state;
     return destinations.filter(({ id, label, page }) =>
-      label.toLowerCase().includes(text) && (page || (
-        !unavailable?.includes(id) && !disabled?.includes(id) && !failed?.includes(id)
-        && props.state.workspace?.apps?.some(app => app.name === id && app.running)
-      )));
+      label.toLowerCase().includes(text) && (page || canOpenApplication(props.state, id)));
   });
   const change = (value: boolean) => {
     setOpen(value);
