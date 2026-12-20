@@ -1,5 +1,6 @@
 //! Connect the regular Rune and Dev Runtime control paths to an actual Runtime instance.
 mod desktop;
+mod picker;
 use desktop::Desktop;
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
@@ -196,6 +197,7 @@ struct App {
     target: Target,
     workspace: Option<Workspace>,
     desktop: Desktop,
+    picker: picker::Picker,
     poll: WorkspacePoll,
     input_observer: Option<cavetto_runtime::HostInputObserver>,
     data_root: PathBuf,
@@ -217,6 +219,7 @@ impl App {
     // advancing the host generation or disturbing mounted providers.
     fn bind_target(&mut self, target: Target) -> Result<(), String> {
         if self.target != target {
+            self.picker.cancel();
             self.target = target;
             if let Some(holder) = &self.debug_ctrl {
                 let mut current = holder.lock();
@@ -243,7 +246,24 @@ impl App {
 
     fn next_command(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
         loop {
-            let Some(workspace) = self.workspace.as_mut() else { return rx.recv().ok() };
+            let Some(workspace) = self.workspace.as_mut() else {
+                if self.picker.pending() {
+                    let result = self.picker.tick(&mut self.core, self.target);
+                    if let Err(error) = result.and_then(|changed| {
+                        if changed { self.publish(None) } else { Ok(()) }
+                    }) {
+                        self.record_publish_error(error);
+                    }
+                }
+                if !self.picker.pending() {
+                    return rx.recv().ok();
+                }
+                match rx.recv_timeout(picker::POLL_INTERVAL) {
+                    Ok(command) => return Some(command),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                }
+            };
             let revision = workspace.scene().revision();
             let wait = self.desktop.tick(workspace, &mut self.core);
             if workspace.scene().revision() != revision {
@@ -460,7 +480,13 @@ impl App {
                             let target = workspace.shell();
                             self.bind_target(target).and(result)
                         }
-                        None => self.core.dispatch(self.target, &events),
+                        None => {
+                            let trusted = native && reply.is_none()
+                                && events.first().is_some_and(|e| e.event_type == "click")
+                                && self.core.scene(self.target).is_ok_and(|scene|
+                                    crate::desktop::matches_visible_click(&self.shared.0.lock(), scene, generation, &events));
+                            self.picker.dispatch(&mut self.core, self.target, &events, trusted)
+                        }
                     };
                     // Record accepted user dispatch only after coalescing and
                     // generation checks. RPC input has its own operation trace.
@@ -720,6 +746,7 @@ pub(super) fn spawn(
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
                 let desktop = Desktop::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
+                let picker = picker::Picker::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
                 drop(services.source);
                 let spaces = Workspace::native_spaces(root, system_root)?;
                 let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
@@ -747,6 +774,7 @@ pub(super) fn spawn(
                     target,
                     workspace,
                     desktop,
+                    picker,
                     poll: WorkspacePoll::default(),
                     input_observer: services.input_observer,
                     data_root,
