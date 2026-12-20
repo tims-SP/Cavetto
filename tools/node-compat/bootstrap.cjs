@@ -196,6 +196,7 @@ if (!__CAVETTO_WEB__) {
   const {rpc}=require("./bridge.cjs");
   maps.installSourceMaps(rpc("entry_map"));
   require("./call-sites.ts").installCallSites(rpc("entry_name"),filename,maps);
+  require("./exception-capture.ts").installDomainCallSites(require("./call-sites.ts").getCallSites);
   require("./compile-cache-host.ts").setup((op, ...args) => rpc(op, ...args));
   if (process.env.NODE_COMPILE_CACHE && process.env.NODE_DISABLE_COMPILE_CACHE !== "1") {
     modules.module.enableCompileCache();

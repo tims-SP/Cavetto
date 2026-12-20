@@ -1,10 +1,13 @@
 // Spec: docs/specs/node-compat.md
+type CallSites = typeof import("./call-sites.ts").getCallSites;
 type Capture = (error:unknown)=>void;
 let callback:Capture|null = null;
 let domainOrigin:string|undefined;
 let reporter:Capture|undefined;
+let callSitesGetter:CallSites|undefined;
 
 export function installReporter(write:Capture) { reporter=write; }
+export function installDomainCallSites(getter:CallSites) { callSitesGetter=getter; }
 
 export function hasUncaughtExceptionCaptureCallback() { return callback !== null; }
 function received(value:unknown) {
@@ -38,7 +41,19 @@ export function loadDomain() {
     throw Object.assign(new Error("A callback was registered through process.setUncaughtExceptionCaptureCallback(), which is mutually exclusive with using the `domain` module"),
       {code:"ERR_DOMAIN_CALLBACK_NOT_AVAILABLE"});
   }
-  domainOrigin ??= new Error().stack ?? "";
+  domainOrigin ??= captureOrigin();
+}
+
+function captureOrigin() {
+  try {
+    const frames = (callSitesGetter?.() ?? []).map((frame) => {
+      const name = typeof frame.functionName === "string" ? frame.functionName : "";
+      const script = typeof frame.scriptName === "string" ? frame.scriptName : "";
+      return "    at "+(name ? name+" (" : "")+script+":"+frame.lineNumber+":"+frame.columnNumber+(name ? ")" : "");
+    });
+    if (frames.length) return frames.join("\n");
+  } catch {}
+  try { return new Error().stack ?? ""; } catch { return ""; }
 }
 
 // Only dispatch exceptions escaping the current callback. Continuing the
