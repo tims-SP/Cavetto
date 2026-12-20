@@ -1,18 +1,40 @@
 // Node API semantics only. The trusted native provider owns listening,
 // HTTP framing, connection lifecycle, quotas, and revocation.
 const {EventEmitter}=require('events'),{Buffer}=require('buffer'),b=require('./bridge.cjs');
+const dc=require('./diagnostics.ts');
+const onRequestStartChannel=dc.channel('http.server.request.start');
+const onResponseCreatedChannel=dc.channel('http.server.response.created');
+const onResponseFinishChannel=dc.channel('http.server.response.finish');
+function traceRequest(server,request,response){
+ const socket=request.socket;
+ if(onResponseCreatedChannel.hasSubscribers)onResponseCreatedChannel.publish({request,response});
+ if(onRequestStartChannel.hasSubscribers)onRequestStartChannel.publish({request,response,socket,server});
+ response.once('finish',()=>{
+  if(onResponseFinishChannel.hasSubscribers)onResponseFinishChannel.publish({request,response,socket,server});
+ });
+}
 const fail=(code,message)=>Object.assign(Error(message),{code});
 const {markPairs}=require('./http2-headers.ts');
 const {validationFlags}=require('./http-validation.ts');
 const checkingInterval=Symbol.for('cavetto.http.connectionsCheckingInterval');
 module.exports=function install(http){
  const {IncomingMessage,OutgoingMessage,STATUS_CODES}=http;
- class RequestSocket extends EventEmitter{
-  constructor(id,m){super();this.id=id;this.destroyed=false;this.readable=true;this.writable=true;
-   for(const k of ['remoteAddress','remotePort','localAddress','localPort','encrypted'])this[k]=m[k];
+ // Hyper owns the connection. Keep its HTTP request ID separate from the
+ // TCP resource table, including for sockets exposed by the connection event.
+ class RequestSocket extends (require('./net.cjs').Socket){
+  constructor(id,m){
+   super();
+   this.id=id;
+   this._adoptEndpoints(m);
+   this.encrypted=m.encrypted;
    if(m.encrypted)this.servername=m.servername??false;
-   if(m.remoteAddress)this.remoteFamily=m.remoteAddress.includes(':')?'IPv6':'IPv4';
-   if(m.localAddress)this.localFamily=m.localAddress.includes(':')?'IPv6':'IPv4'}
+  }
+  get pending(){return false}
+  get localAddress(){return this._local?.address}
+  get localFamily(){return this._local?.family}
+  get localPort(){return this._local?.port}
+  _connect(){throw fail('EISCONN','Socket is already connected')}
+  _read(){ /* HTTP framing owns this socket's input. */ }
   get writableHighWaterMark(){return this._httpMessage?.writableHighWaterMark??65536}
   get writableCorked(){return this._httpMessage?.writableCorked??0}
   cork(){this._httpMessage?.cork()}
@@ -357,6 +379,7 @@ module.exports=function install(http){
     req.rawHeaders=info.headers.slice();
     req.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;
     res=new (this.options.ServerResponse||ServerResponse)(req);res._validation=this._validation;
+    traceRequest(this,req,res);
     if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
      res.writeHead(400,{Connection:'close'});res.end();return;
     }
@@ -427,6 +450,7 @@ module.exports=function install(http){
     req.complete=true;if(m.rawTrailers?.length)req._receiveTrailers(m.rawTrailers);if(data)req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));req.push(null);
    }
    if(this._http2)return this.dispatch(req,res,m);
+   traceRequest(this,req,res);
    if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
     res.writeHead(400,{Connection:'close'});res.end();return;
    }

@@ -1,6 +1,11 @@
 // HTTP/1.1 client semantics on the scoped TCP/TLS provider. The
 // separate native listener uses Hyper; no redirect policy or proxy bypass.
 const {Writable}=require('stream'),{Buffer}=require('buffer');
+const dc=require('./diagnostics.ts');
+const onClientRequestCreatedChannel=dc.channel('http.client.request.created');
+const onClientRequestStartChannel=dc.channel('http.client.request.start');
+const onClientRequestErrorChannel=dc.channel('http.client.request.error');
+const onClientResponseFinishChannel=dc.channel('http.client.response.finish');
 const context=require('./async-context.cjs');
 const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
 const {HTTPParser}=require('http-parser-js');
@@ -189,6 +194,7 @@ class OutgoingMessage extends Writable {
  }
 }
 class ClientRequest extends OutgoingMessage {
+ get finished(){return this.writableEnded}
  constructor(o,callback){
   super();
   if(typeof o==='string'||o instanceof URL)o=parseOptions(o,undefined,'http:');
@@ -230,7 +236,12 @@ class ClientRequest extends OutgoingMessage {
     this.once('close',()=>signal.removeEventListener('abort',onAbort));
    }
   }
+  this.on(require('events').errorMonitor,error=>{
+   if(onClientRequestErrorChannel.hasSubscribers)onClientRequestErrorChannel.publish({request:this,error});
+  });
+  if(onClientRequestCreatedChannel.hasSubscribers)onClientRequestCreatedChannel.publish({request:this});
   if(!this.destroyed){
+   if(onClientRequestStartChannel.hasSubscribers)process.nextTick(()=>onClientRequestStartChannel.publish({request:this}));
    this.#connection=this.#open();
    this.#connection.catch(e=>this.destroy(e));
   }
@@ -444,6 +455,7 @@ class ClientRequest extends OutgoingMessage {
           if(reusable)socket.emit('free');else socket.destroy();
         });
       });
+      if(onClientResponseFinishChannel.hasSubscribers)onClientResponseFinishChannel.publish({request:this,response:res});
       this.emit('response',res);
       return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
    };
