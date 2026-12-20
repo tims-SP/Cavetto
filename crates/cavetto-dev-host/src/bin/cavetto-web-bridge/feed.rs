@@ -14,7 +14,8 @@ const UNAVAILABLE: &str = "The local Reader could not process this file. Try aga
 
 pub(super) struct Reader {
     pub records: Value,
-    pub explicit: bool,
+    explicit: bool,
+    installed: bool,
     parser: Arc<Semaphore>,
 }
 
@@ -40,6 +41,7 @@ impl Reader {
         Ok(Some(Arc::new(Self {
             records,
             explicit: args.feed.is_some(),
+            installed: args.installation.is_some(),
             parser: Arc::new(Semaphore::new(1)),
         })))
     }
@@ -55,6 +57,14 @@ impl Reader {
     pub async fn parse(&self, xml: Vec<u8>) -> Result<Vec<u8>, (&'static str, &'static str)> {
         if self.explicit {
             return Err(("403 Forbidden", "Reader is using the requested feed."));
+        }
+        // A verified release identifies the publisher. Its article.read@1
+        // contract does not itself grant a browser file selection.
+        if self.installed {
+            return Err((
+                "403 Forbidden",
+                "This installation has no local Reader picker grant.",
+            ));
         }
         if xml.is_empty() || xml.len() > LIMIT {
             return Err(("400 Bad Request", INVALID));
@@ -90,6 +100,7 @@ mod tests {
         let reader = Reader {
             records: json!([]),
             explicit: false,
+            installed: false,
             parser: Arc::new(Semaphore::new(1)),
         };
         let valid = br#"<rss version="2.0"><channel><title>News</title><item><title>Chosen</title><description>Story</description></item></channel></rss>"#;
@@ -123,6 +134,14 @@ mod tests {
         shell.web_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let welcome = Reader::load(&shell).unwrap().unwrap();
         assert_eq!(welcome.source(), "welcome");
+        shell.installation = Some("installed".into());
+        let installed = Reader::load(&shell).unwrap().unwrap();
+        assert_eq!(installed.records, welcome.records);
+        assert_eq!(
+            installed.parse(Vec::new()).await.unwrap_err().0,
+            "403 Forbidden"
+        );
+        shell.installation = None;
         shell.feed = Some(shell.web_root.join("tests/fixtures/foundation.xml"));
         let fixed = Reader::load(&shell).unwrap().unwrap();
         assert_eq!(fixed.source(), "override");

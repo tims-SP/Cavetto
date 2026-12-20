@@ -51,8 +51,18 @@ def exercise(project):
             status("Choosing")
             project.expect_state("pick-feed", "enabled", False)
 
+        button = page.locator('[role="document"]').get_by_role("button", name="选择本地订阅文件", exact=True)
+
+        def expect_trigger():
+            project.expect_state("pick-feed", "enabled", True)
+            until(lambda: button.evaluate("el => el === document.activeElement"), "trigger focus", timeout=5)
+
         def choose(name, content, expected, *, keyboard=False):
-            project.pointer("pick-feed")
+            if keyboard:
+                button.focus(timeout=5000)
+                page.keyboard.press("Enter")
+            else:
+                project.pointer("pick-feed")
             confirm()
             previous = len(dialogs)
             with page.expect_file_chooser(timeout=12000) as event:
@@ -67,6 +77,9 @@ def exercise(project):
                                   {"name": name, "mimeType": "application/xml", "buffer": content})
             status(expected)
             require(not modal.is_visible(), "prompt still open")
+            if keyboard:
+                expect_trigger()
+                project.record("trigger-restored", result=expected)
 
         status("Ready")
         project.check_map("pick-feed", reverse=True)
@@ -83,17 +96,18 @@ def exercise(project):
         status("CANCELLED")
         # Use the accessible button reflected from Rune, then actual key
         # events. No synthetic HTMLElement.click() can approve this prompt.
+        project.expect_state("pick-feed", "enabled", True)
+        button.focus(timeout=5000)
         for key in ("Enter", "Space"):
-            project.expect_state("pick-feed", "enabled", True)
-            button = page.locator('[role="document"]').get_by_role("button", name="选择本地订阅文件", exact=True)
-            button.focus(timeout=5000)
             page.keyboard.press(key)
             confirm()
             require(page.locator("#cavetto-picker-cancel").evaluate("el => el === document.activeElement"),
                     "the dialog did not start on its safe action")
             page.keyboard.press(key)
             status("CANCELLED")
-            project.record("accessible-picker", key=key)
+            # Space must activate the same control without refocusing it.
+            expect_trigger()
+            project.record("accessible-picker", key=key, trigger_restored=True)
         choose(None, None, "CANCELLED")
         choose("bad.xml", b"\xff", "INVALID_ENCODING")
         choose("private.txt", SAMPLE.encode(), "INVALID_FILE")

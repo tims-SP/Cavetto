@@ -566,8 +566,10 @@ async function checkedArticles(records) {
     const {reader, text} = item ?? {};
     const {id, title, pages} = reader ?? {};
     if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || result.has(id) ||
-        typeof title !== "string" || typeof text !== "string" || !text.startsWith(title + "\n") ||
-        !Array.isArray(pages) || !pages.length || !pages.every(page => typeof page === "string") ||
+        typeof title !== "string" || title.length > 2048 || Array.from(title).length > 1024 ||
+        typeof text !== "string" || !text.startsWith(title + "\n") ||
+        !Array.isArray(pages) || !pages.length || pages.length > Math.ceil((256 << 10) / 320) ||
+        !pages.every(page => typeof page === "string" && page.length <= 640 && Array.from(page).length <= 320) ||
         !text.endsWith("\n\n" + pages.join("") + "\n")) throw Error("Invalid article");
     const bytes = encoder.encode(text);
     if (bytes.length > (256 << 10) || await digest(bytes) !== id) throw Error("Damaged article");
@@ -971,7 +973,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   const library = await openLibrary(boot.installation);
   let entries = new Map(boot.feed.map(item => [item.reader.id, item]));
   let feedTask = null, feedStatus = "", feedSource = boot.feedSource;
-  const canOpenFeed = feedSource === "welcome" && localFiles &&
+  const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
     ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
     ["http:", "https:"].includes(location.protocol);
   if (canOpenFeed) {
@@ -1225,6 +1227,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     if (feedSource) {
       const notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
+        boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
       value.feed = {source:feedSource, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
     }
