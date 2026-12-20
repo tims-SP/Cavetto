@@ -78,7 +78,7 @@ const common={
  printSkipMessage(message){console.log('1..0 # Skipped: '+message)},
  mustNotMutateObjectDeep,
  mustCall:must,mustCallAtLeast:(fn,n)=>must(fn,n,true),
- mustNotCall:(msg)=>()=>{throw Error(msg||'mustNotCall callback invoked')},
+ mustNotCall:(msg)=>function mustNotCall(){throw Error(msg||'mustNotCall callback invoked')},
  mustSucceed:(fn,n)=>must(function(e,...args){assert.ifError(e);return fn?.apply(this,args)},n),
  expectsError:(expected,n)=>must(e=>{assert.throws(()=>{throw e},expected);return true},n),
  getArrayBufferViews({buffer,byteOffset,byteLength}){
