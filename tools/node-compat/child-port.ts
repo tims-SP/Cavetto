@@ -1,6 +1,10 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
 import {EventEmitter} from "node:events";
+import {connect,deliver,busy,type Reply} from "./thread-services.ts";
+export {BroadcastChannel} from "./broadcast.ts";
+export {locks} from "./web-locks.ts";
+export {postMessageToThread} from "./thread-services.ts";
 import {encodeMessage} from "./thread-message.ts";
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
@@ -10,6 +14,7 @@ const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadControl?: (op: string, message?: string) => unknown[];
   __cavettoThreadReceive: (message: unknown) => void;
+  __cavettoThreadService: (frame:Reply)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -31,14 +36,19 @@ export function setEnvironmentData(key: unknown, value?: unknown) {
 let count = 0;
 let closed = false;
 let size = 0;
+function transmit(kind:"post"|"service",text:string) {
+  if (count >= 128 || size + text.length > 262144) throw new Error("Worker outbox full");
+  post(kind,text);
+  ++count;
+  size+=text.length;
+}
+Object.setPrototypeOf(process,EventEmitter.prototype);
+connect(threadId,frame=>transmit("service",encodeMessage(frame)));
+host.__cavettoThreadService=deliver;
 class ParentPort extends EventEmitter {
   postMessage(value: unknown, transfer: readonly unknown[] = []) {
     if (closed) return;
-    const text = encodeMessage(value, transfer);
-    if (count >= 128 || size + text.length > 262144) throw new Error("Worker outbox full");
-    post("post", text);
-    ++count;
-    size += text.length;
+    transmit("post",encodeMessage(value,transfer));
   }
   close() { closed = true; }
 }
@@ -47,6 +57,9 @@ host.__cavettoThreadReceive = message => { parentPort.emit("message", message); 
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const done = closed || !parentPort.listenerCount("message");
+  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy();
+  if (idle()) process.emit("beforeExit",0);
+  const done=idle();
+  if(done) process.emit("exit",0);
   return JSON.stringify({done, messages: []});
 };

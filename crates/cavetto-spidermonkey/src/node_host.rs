@@ -248,7 +248,8 @@ impl NodeHost {
                 })
             }
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),
-            "worker_start" | "worker_post" | "worker_stop" | "worker_ref" => self
+            "worker_start" | "worker_post" | "worker_service" | "worker_stop" | "worker_ref"
+            | "broadcast_ref" => self
                 .threads
                 .op(op, id, a, packet, &self.crypto)
                 .map_err(|error| error.to_string())?,

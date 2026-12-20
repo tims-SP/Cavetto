@@ -151,6 +151,7 @@ jobs:
           node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
           node tools/node-compat/histogram-interop.mts "$exe" > results/node-compat/histogram-interop.json
           node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json
+          node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
           node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'

@@ -121,7 +121,12 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 return Err("cannot decode worker key metadata".into());
             }
         }
-        "post" => {
+        "post" | "service" => {
+            let kind = if op == "service" {
+                "service"
+            } else {
+                "message"
+            };
             let msg = string_arg(cx, args, 1)?;
             if msg.len() > 262144 {
                 return Err("ENOBUFS: worker message".into());
@@ -129,7 +134,7 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
             let value: Json = serde_json::from_str(&msg).map_err(|e| e.to_string())?;
             child
                 .sender
-                .try_send(json!(["message", value]))
+                .try_send(json!([kind, value]))
                 .map_err(|_| "ENOBUFS: worker outbox")?;
             child.wake.notify();
         }

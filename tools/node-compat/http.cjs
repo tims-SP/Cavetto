@@ -185,3 +185,5 @@ const request=(input,o,cb)=>requestFor('http:',input,o,cb);
 function get(...args){const r=request(...args);r.end();return r}
 module.exports={isValidHeaderName,isValidHeaderValue,maxHeaderSize:16384,request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue};
 Object.assign(module.exports,require('./http-server.cjs')(module.exports));
+const {MessageEvent,CloseEvent}=require("./message-events.ts");
+Object.assign(module.exports,{MessageEvent,CloseEvent});

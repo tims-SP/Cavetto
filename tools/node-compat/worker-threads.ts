@@ -1,6 +1,12 @@
 // Spec: docs/specs/node-compat.md
 import {EventEmitter} from "node:events";
 
+import type {Request} from "./thread-services.ts";
+import {service,disconnect} from "./thread-hub.ts";
+import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
+export {BroadcastChannel};
+export {locks} from "./web-locks.ts";
+export {postMessageToThread} from "./thread-services.ts";
 import {checkTransfer} from "./clone-policy";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 export const isMainThread = true;
@@ -112,7 +118,8 @@ for(const [ctor,name] of [[MessagePort,"MessagePort"],[MessageChannel,"MessageCh
   Object.defineProperty(ctor,"name",{value:name,configurable:true});
   Object.defineProperty(ctor.prototype,"constructor",{value:ctor,configurable:true,writable:true});
 }
-export function receiveMessageOnPort(port: MessagePort) {
+export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
+  if(port instanceof BroadcastChannel) return receiveBroadcast(port);
   if (!(port instanceof MessagePort)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
   return queues.get(port)?.shift();
 }
@@ -142,7 +149,9 @@ export class Worker extends EventEmitter {
     }, options.transferList);
     startWorker(this.#id, filename, input, ids, buffers);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
+      if (kind === "service") return service(this.#id,value as Request);
       if (kind === "exit") {
+        disconnect(this.#id);
         workerEvents.delete(this.#id);
         this.#id = -1;
       }

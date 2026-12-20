@@ -18,9 +18,16 @@ use std::{
     time::Duration,
 };
 
+// Preserve ordering with normal messages without interpreting user data as
+// a broadcast subscription or a lock request.
+enum Inbox {
+    Message(String),
+    Service(String),
+}
+
 struct Child {
     reference: TaskReference,
-    tx: Option<SyncSender<String>>,
+    tx: Option<SyncSender<Inbox>>,
     rx: Option<Receiver<Value>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
@@ -52,6 +59,7 @@ pub(super) struct Threads {
     engine: JSEngineHandle,
     entries: BTreeMap<String, String>,
     children: BTreeMap<u64, Child>,
+    broadcast_ref: Option<TaskReference>,
     wake: Arc<Wake>,
 }
 
@@ -80,6 +88,7 @@ impl Threads {
             entries,
             metrics,
             children: BTreeMap::new(),
+            broadcast_ref: None,
             wake,
         })
     }
@@ -149,6 +158,14 @@ impl Threads {
                     },
                 );
             }
+            "broadcast_ref" => {
+                let active = args[1].as_bool().context("EINVAL: broadcast ref")?;
+                if active && self.broadcast_ref.is_none() {
+                    self.broadcast_ref = Some(TaskReference::new(&self.metrics));
+                } else if !active {
+                    self.broadcast_ref = None;
+                }
+            }
             "worker_ref" => {
                 if let Some(child) = self.children.get_mut(&id) {
                     child
@@ -156,11 +173,26 @@ impl Threads {
                         .set(args[1].as_bool().context("EINVAL: worker ref")?);
                 }
             }
-            "worker_post" => {
-                if let Some(sender) = self.children.get(&id).and_then(|c| c.tx.as_ref()) {
-                    if let Err(mpsc::TrySendError::Full(_)) = sender.try_send(payload(1)?) {
-                        bail!("ENOBUFS: worker inbox full");
+            "worker_post" | "worker_service" => {
+                let service = op == "worker_service";
+                let sent = if let Some(sender) = self.children.get(&id).and_then(|c| c.tx.as_ref())
+                {
+                    let text = payload(1)?;
+                    let item = if service {
+                        Inbox::Service(text)
+                    } else {
+                        Inbox::Message(text)
+                    };
+                    match sender.try_send(item) {
+                        Ok(()) => true,
+                        Err(mpsc::TrySendError::Full(_)) => bail!("ENOBUFS: worker inbox full"),
+                        Err(mpsc::TrySendError::Disconnected(_)) => false,
                     }
+                } else {
+                    false
+                };
+                if service {
+                    return Ok(Value::Bool(sent));
                 }
             }
             "worker_stop" => {
@@ -216,7 +248,7 @@ fn run_child(
     engine: JSEngineHandle,
     source: String,
     data: String,
-    incoming: Receiver<String>,
+    incoming: Receiver<Inbox>,
     outgoing: &SyncSender<Value>,
     stopped: &AtomicBool,
     wake: &Wake,
@@ -256,7 +288,10 @@ fn run_child(
             break;
         }
         let Ok(message) = incoming.recv() else { break };
-        call(c"__cavettoThreadReceive", message)?;
+        match message {
+            Inbox::Message(value) => call(c"__cavettoThreadReceive", value)?,
+            Inbox::Service(value) => call(c"__cavettoThreadService", value)?,
+        };
     }
     Ok(())
 }
