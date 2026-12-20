@@ -382,6 +382,26 @@ try {
     // Install only the pinned test identity in the loopback host. The
     // application still has to match the certificate and key fingerprints.
     const tls:Record<string,string> = {};
+    if (["tls-server-setkeycert","tls-alpn-server-client","tls-socket-constructor-alpn-options-parsing"].includes(test)) {
+      const key=(file:string)=>readFileSync(join(checkout,"test/fixtures/keys",file),"utf8");
+      const dynamic=test==="tls-alpn-server-client";
+      const primary=dynamic?"agent2":"agent1";
+      const peer=test==="tls-server-setkeycert"?"agent2":primary;
+      tls.BENCH_SERVER_CERT=key(primary+"-cert.pem");
+      tls.BENCH_SERVER_KEY=key(primary+"-key.pem");
+      tls.BENCH_HOST_CA=dynamic?tls.BENCH_SERVER_CERT:key("ca1-cert.pem");
+      tls.BENCH_TLS_ALIASES=JSON.stringify({localhost:peer,"127.0.0.1":peer});
+      if (dynamic) {
+        for (const file of ["agent2-key.pem","agent2-cert.pem"]) {
+          Object.assign(fixtures,{["keys/"+file]:Buffer.from(key(file)).toString("base64")});
+        }
+      }
+      if (test==="tls-server-setkeycert") {
+        tls.BENCH_SNI_CERT=key("agent2-cert.pem");
+        tls.BENCH_SNI_KEY=key("agent2-key.pem");
+        tls.BENCH_HOST_CA+="\n"+tls.BENCH_SNI_CERT;
+      }
+    }
     if (test.startsWith("tls-") && text.includes("rsa_cert.crt")) {
       const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
       tls.BENCH_SERVER_CERT = key("rsa_cert.crt");
