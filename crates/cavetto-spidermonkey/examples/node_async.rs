@@ -54,6 +54,16 @@ fn main() -> Result<(), String> {
     if env::var("BENCH_SOURCE_MAPS").as_deref() == Ok("1") {
         fixture.insert("NODE_OPTIONS".to_owned(), "--enable-source-maps".to_owned());
     }
+    if child {
+        match fs::read("environment.json") {
+            Ok(bytes) => {
+                fixture = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                fs::remove_file("environment.json").map_err(|e| e.to_string())?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     let local = (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
         .then_some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
     let endpoint = if child || env::var("BENCH_DENY").as_deref() == Ok("1") {

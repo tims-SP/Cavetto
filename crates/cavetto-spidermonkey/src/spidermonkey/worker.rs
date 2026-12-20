@@ -258,21 +258,27 @@ impl Worker {
         Ok(start)
     }
 
-    pub(crate) fn receive(
+    pub(crate) fn receive(&self, start: Instant) -> Reply {
+        self.receive_with_wait(start, || Duration::ZERO)
+    }
+
+    pub(crate) fn receive_with_wait(
         &self,
         #[cfg_attr(not(feature = "devtools"), allow(unused_mut))] mut start: Instant,
+        native_wait: impl Fn() -> Duration,
     ) -> Reply {
         loop {
+            let budget = self.budget.saturating_add(native_wait());
             #[cfg(feature = "devtools")]
             let wait_for = if self.debug.is_paused_flag() {
                 Duration::from_millis(50)
             } else {
-                self.budget
+                budget
                     .saturating_sub(start.elapsed())
                     .min(Duration::from_millis(50))
             };
             #[cfg(not(feature = "devtools"))]
-            let wait_for = self.budget.saturating_sub(start.elapsed());
+            let wait_for = budget.saturating_sub(start.elapsed());
 
             match self.replies.recv_timeout(wait_for) {
                 Ok(result) => return result,
@@ -285,7 +291,8 @@ impl Worker {
                         start = Instant::now();
                         continue;
                     }
-                    if start.elapsed() >= self.budget {
+                    // A native wait can begin after recv_timeout was armed.
+                    if start.elapsed() >= self.budget.saturating_add(native_wait()) {
                         self.interrupt.request();
                         return Err("SpiderMonkey execution budget exceeded".into());
                     }

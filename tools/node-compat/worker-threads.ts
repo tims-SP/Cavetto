@@ -164,7 +164,7 @@ export class Worker extends EventEmitter {
     const {data, buffers, ids} = startup ?? packWorkerData(value);
     const variables=workerEnvironment(options.env,rpc);
     const input = encodeMessage({
-      variables,
+      filename,variables,
       id: this.#id, name:this.#name, data, environment: Array.from(environment),
       ...(startup ? {tickets:startup.frame.tickets} : {}),
     });

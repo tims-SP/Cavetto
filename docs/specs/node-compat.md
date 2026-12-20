@@ -74,7 +74,7 @@ npm run test:node:engine
 - **HTTP 连接关闭**。server.close 停止接受连接，等已有连接关闭后发出 close。保留服务器标识以便在此期间调用 closeAllConnections。原生 HTTP/1.1 在请求进行中读到对端写半关闭时为已排队的响应保留最多 100 毫秒，随后通知客户端断开。此时限有别于长期保留半关闭连接。响应完成时由 Writable 统一通知关闭，写入失败时回调收到原始错误。
 - **回环连接**。宿主将 `listen` 和 `endpoint` 同时设为同一回环地址的端口 0 时，应用可连接自己当前代次仍在监听的端口。其他应用、其他代次和任意本机端口仍需单独授权。普通 HTTP 关闭允许正在发送的响应完成，撤权会中止连接。请求支持 AbortSignal。写满声明的 Content-Length 后可在调用 end() 前收到响应，连接仍限单个请求。服务端按检查间隔处理已解析请求的套接字空闲超时，异步关闭后释放定时器。底层读写仍受宿主期限约束。HTTPS 只协商 HTTP/1.1，证书和密钥必须匹配宿主配置，客户端验证证书链和主机名。TLS 由 rustls 提供。Linux 自有监听器的服务端身份和宿主信任配置为同一张自签名证书时，客户端精确匹配证书，校验自签名、用途、有效期和服务名称，握手验证私钥持有证明。其他连接使用 CA 链验证。即使传入 `rejectUnauthorized: false` 也会校验证书。此时 Linux 当前代自有回环服务可以使用宿主在 `NodeConfig.local_tls_aliases` 配置的精确名称映射。原始 SNI 保持不变，同时验证宿主指定的叶证书、证书链与映射后的名称。应用仍看到 `authorized === false` 和原始名称不匹配错误。
 - **流式请求与本地套接字**。分块上传可在写入结束前接收响应，服务端按读取需求接收数据，总量上限 8 MiB。普通请求体缓冲上限 1 MiB。回环连接可绑定同族回环源地址。Linux 宿主可同时授予应用文件访问和 `NodeConfig.unix_listen` 指定的套接字路径。监听器固定父目录与套接字，应用只能连接当前代次拥有的监听器。关闭时检查文件身份，保留被替换的同名文件。
-- **Worker 环境变量**。默认在创建时复制应用的 process.env。显式传入 env 对象会替换继承内容，并将值转成字符串。传入 worker_threads.SHARE_ENV 后，主线程和选择共享的工作线程同步读写同一份应用环境。Rust 仅在单次操作中持锁，不修改宿主进程环境。另测的 test-worker-process-env.js 依赖工作线程中的 child_process.spawnSync，当前未能打包，不计入通过数。
+- **Worker 环境变量**。默认在创建时复制应用的 process.env。显式传入 env 对象会替换继承内容，并将值转成字符串。传入 worker_threads.SHARE_ENV 后，主线程和选择共享的工作线程同步读写同一份应用环境。Rust 仅在单次操作中持锁，不修改宿主进程环境。工作线程启动应用子进程时可传递调用时的虚拟环境快照或显式替换环境。
 
 - **跨线程移交**。通过 Worker 启动参数的 transferList、Worker.postMessage 或 parentPort.postMessage 显式移交尚未使用的 BoundSocket。每次移交成功后发送端失效。子线程可返还或关闭句柄，也可用它启动服务器。宿主按线程管理预留句柄、监听器和连接，使用原有的 Rust 网络实现。收发按需分块，每块最多 24 KiB，半关闭由子线程的双工流处理。线程退出时宿主释放剩余资源。子线程尚不能自行绑定端口或拨号。
 
@@ -105,6 +105,8 @@ npm run test:node:engine
 - **诊断报告**。Linux 的 process.report 支持配置、快照和应用私有目录写入。报告通过既有 Rust 资源接口读取 CPU 和内存，列出应用侧的套接字、监听器与定时器。excludeEnv 隐藏应用环境，excludeNetwork 移除网络接口列表。宿主进程环境、V8 堆、原生堆栈和共享库清单不在报告内。信号触发仅限应用事件，未捕获异常仅覆盖宿主事件回调与 nextTick。reportOnFatalError 仅保存配置。上游配置用例的启动参数由测试入口映射到相应公开属性，未验证 Node CLI。
 - **客户端上传**。无显式 Content-Length 的非空请求体使用分块传输。套接字保留写入视图并按最多 1 MiB 一片的方式交给 Rust。首个响应提前结束时，仍有积压写入的连接不会被复用。固定长度的客户端请求仍有限额，服务端的接收限额不变。
 - **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。暂不支持共享文件偏移、任意脚本路径、IPC 通道或 `cluster.fork`。
+- **工作线程启动应用子进程**。Linux 上的预打包 Worker 允许通过 spawnSync 和 execFileSync 启动宿主指定的应用入口，参数必须与授权一致。主线程和工作线程共用四个进程名额。每轮仅单独计算已启动子进程的原生等待时间，累计最多五秒，JavaScript 执行预算不变。工作线程仍不能启动外部程序或异步子进程。专用宿主需在启动应用前读取并移除临时目录下可选的 environment.json，将字符串键值对填入 NodeConfig.env。操作系统环境保持清空。
+
 - **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。`cluster` 支持主进程设置、事件和 Worker 包装，未接入 fork、子进程 IPC 或多进程端口调度。工作线程的逻辑名称通过启动数据传入。
 - **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。DOMException 的顶层结构化克隆保留消息、名称、代码及堆栈。不可克隆标记检查数据属性，未覆盖访问器动态返回的嵌套对象。标记不可转移的对象会拒绝转移，一般转移列表仍未实现。
 - **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。Web 端仅注册 33 个模块，排除原生文件、网络、定时器、Worker、子进程、SQLite 等能力。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
@@ -129,13 +131,13 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，42 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
 
 - 单独运行 `test-net-boundsocket.js`。当前云主机允许普通用户绑定端口 1，原版 Node 不能触发该文件预期的 EACCES。在使用默认低端口权限的独立 Linux 网络命名空间中，原版 Node 和应用都以普通用户身份通过原文件。见[复跑命令](../../tools/node-compat/README.md)。
-- 新增的 [455 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、共享环境、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。两个运行时均通过这 455 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
+- 新增的 [456 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。两个运行时均通过这 456 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
 - Linux 上通过 Rust 的 `socket2` 设置 TCP 选项，`resetAndDestroy()` 使用零延迟关闭。套接字与监听器的 `unref()` 只影响事件循环是否等待，连接仍占用配额。HTTP/2 服务端销毁会话时会取消活动流，并拒绝在对端收到 GOAWAY 之前已经发出的后续请求。
 - `console.table` 支持数组、对象、集合和 Map。SpiderMonkey 缺少非消耗式迭代器预览，表格会推进传入的 Map 或 Set 迭代器，二元数组值也可能被当成条目。控制台的 TTY 清屏和颜色在自定义输出流上验证。
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
 - [模块对照](../../tools/node-compat/module-interop.mts) 分别在开启和关闭 Source Map 时比对 22 种路径输入、配置状态、入口映射、调用位置及搜索路径。原生端读取宿主显式传入的 `NODE_OPTIONS=--enable-source-maps`，入口脚本只解析内联数据或应用私有文件。SpiderMonkey 保留原有堆栈格式。生成代码开关记录在配置中，未加载运行时生成的脚本。
 - 单独运行的 `test-find-package-json.js` 仍在动态加载嵌套 CJS 文件时失败。前面的参数校验和文件 URL 断言通过，后续 ESM、子进程、加载钩子等分支未完整验证。
-- 另行运行的 `test-util-format.js` 未通过，不计入 455 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
+- 另行运行的 `test-util-format.js` 未通过，不计入 456 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
 - Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
 - 原生 `fs` 和 `fs/promises` 在应用目录内支持硬链接、符号链接及读取链接目标。路径限 UTF-8。虚拟绝对链接在磁盘上使用相对目标，跨目录层级移动后可能失效。Linux 通过 rustix 执行 `chown`、`fchown`、`lchown` 及 `FileHandle.chown`，遵循系统权限。多硬链接普通文件不允许修改所有权。与 Node 24 Linux 一致，`fs.lchmod`、`fs.lchmodSync` 的值为 `undefined`，Promise 版本拒绝并报告 `ERR_METHOD_NOT_IMPLEMENTED`。
 - 原生 `fs.Utf8Stream` 保留 Node.js v24.24.0 的 [MIT 许可流实现](../../tools/node-compat/vendor/node/UPSTREAM.md)。构建时注入参数校验、计时器和应用内的 `fs`。Rust 继续管理文件描述符和刷新，同步重试等待 100 ms。每个应用同时提交最多 8 项异步文件操作，等待队列另限 256 项和 8 MiB。扩展测试覆盖部分写入、重试、重新打开、定时刷新和子进程输出。

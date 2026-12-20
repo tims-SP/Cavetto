@@ -14,8 +14,10 @@ const here=import.meta.dirname;
 const dir=mkdtempSync(join(tmpdir(),"cavetto-workers-"));
 const outfile=join(dir,"entry.js");
 const define={__filename:JSON.stringify("/entry.cjs")};
-function run(cmd:string,args:string[],listen=false) {
-  const r=spawnSync(cmd,args,{encoding:"utf8",timeout:10000,env:{...process.env,BENCH_DENY:"1",BENCH_OFFICIAL_LISTEN:listen?"1":"0"}});
+function run(cmd:string,args:string[],listen=false,entry=false) {
+  const r=spawnSync(cmd,args,{encoding:"utf8",timeout:10000,env:{...process.env,
+    BENCH_NODE_ENTRY_ARGV:entry?JSON.stringify(["/entry.cjs","child"]):undefined,
+    BENCH_DENY:"1",BENCH_OFFICIAL_LISTEN:listen?"1":"0"}});
   const output=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
   assert.ok(r.status===0 && output,r.error?.message??(r.stdout+r.stderr).slice(0,1250));
   return JSON.parse(output) as {status:string};
@@ -26,7 +28,7 @@ async function compare(name:string,listen=false) {
   const banner={js:"// cavetto-workers "+JSON.stringify({"/entry.cjs":child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
   await build({...config.base,entryPoints:[source],outfile,define,banner,plugins:[config.app]});
   const reference=run(process.execPath,[source]);
-  const actual=run(resolve(exe),[join(here,"dist/bootstrap.js"),outfile,dir],listen);
+  const actual=run(resolve(exe),[join(here,"dist/bootstrap.js"),outfile,dir],listen,name==="worker-child-fixture.cjs");
   assert.equal(reference.status,"PASS");
   assert.deepEqual(actual,reference);
   console.log(JSON.stringify(actual));
@@ -35,4 +37,5 @@ try {
   await compare("worker-services-fixture.cjs");
   await compare("worker-net-fixture.cjs",true);
   await compare("worker-env-fixture.cjs");
+  if(process.platform==="linux") await compare("worker-child-fixture.cjs");
 } finally {rmSync(dir,{recursive:true,force:true});}

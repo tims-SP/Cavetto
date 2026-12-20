@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
-import {rpc,taskSync} from "./bridge.cjs";
+import {runSync} from "./command-provider.ts";
 import {commandLine,decode,failure,normalize,signalName,type Options,type Result} from "./command-options";
 
 export function spawnSync(file:string,args:string[]|Options=[],options:Options={}) {
@@ -15,24 +15,10 @@ export function spawnSync(file:string,args:string[]|Options=[],options:Options={
     options={...requested,stdio:"pipe"};
     if(!Array.isArray(args)) args=[];
   }
-  const {argv,options:opts}=normalize(self?"cavetto":file,args,options);
+  const {argv,options:opts}=normalize(self?"cavetto":file,args,options,self);
   let result:Result;
   try {
-    if(redirect!==undefined) taskSync("fs.fd.stat",[redirect]);
-    result=self?rpc("entry_spawn_sync",argv,opts.timeout||5000,opts.maxBuffer??262144)
-      :rpc("child_spawn_sync",file,argv,opts.timeout||5000,opts.maxBuffer??262144);
-    // The child never inherits an app descriptor. Deliver to the still
-    // authorized file only after its process and output checks complete.
-    if(redirect!==undefined && !result.error) {
-      const bytes=Buffer.from(result.stdout??"","base64");
-      let offset=0;
-      while(offset<bytes.length) {
-        const written:number=taskSync("fs.fd.write",[redirect,null],bytes.subarray(offset));
-        if(!written) throw failure("EIO");
-        offset+=written;
-      }
-      taskSync("fs.fd.sync",[redirect]);
-    }
+    result=runSync(file,argv,opts,redirect);
   } catch(err) {
     result={error:(err as NodeJS.ErrnoException).code??"EIO"};
   }

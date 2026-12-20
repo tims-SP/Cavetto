@@ -52,6 +52,10 @@ impl ClonePacket {
 }
 
 pub(crate) struct Init {
+    #[cfg(target_os = "linux")]
+    pub wait: Arc<crate::node_io::CommandWait>,
+    #[cfg(target_os = "linux")]
+    pub entry: Option<Arc<crate::node_io::WorkerEntry>>,
     pub environment: Option<Arc<SharedEnvironment>>,
     pub packet: Option<ClonePacket>,
     pub keys: Vec<AsymEntry>,
@@ -60,6 +64,10 @@ pub(crate) struct Init {
 }
 
 pub(super) struct Child {
+    #[cfg(target_os = "linux")]
+    wait: Arc<crate::node_io::CommandWait>,
+    #[cfg(target_os = "linux")]
+    entry: Option<Arc<crate::node_io::WorkerEntry>>,
     environment: Option<Arc<SharedEnvironment>>,
     packet: RefCell<Option<ClonePacket>>,
     descriptors: Json,
@@ -74,6 +82,10 @@ impl Child {
         let mut table = CryptoTable::new(metrics.clone());
         let descriptors = table.adopt_worker_keys(init.keys)?;
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            entry: init.entry,
+            #[cfg(target_os = "linux")]
+            wait: init.wait,
             environment: init.environment,
             packet: RefCell::new(init.packet),
             descriptors,
@@ -96,6 +108,19 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
     // SAFETY: The output slot remains rooted throughout the native call.
     let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
     match op.as_str() {
+        #[cfg(target_os = "linux")]
+        "entry_spawn_sync" => {
+            let response = if let Some(entry) = &child.entry {
+                let message = string_arg(cx, args, 1)?;
+                let request: Json = serde_json::from_str(&message).map_err(|e| e.to_string())?;
+                entry.spawn_sync(&request, &child.wait)
+            } else {
+                json!({"error":"EACCES"})
+            };
+            if !parse_json(cx, &response.to_string(), rval) {
+                return Err("cannot decode worker process result".into());
+            }
+        }
         "env" => {
             let environment = child
                 .environment

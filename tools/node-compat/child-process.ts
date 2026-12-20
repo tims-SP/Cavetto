@@ -8,7 +8,7 @@ import { bind } from "./async-context.cjs";
 
 import {fileURLToPath} from "./url-helpers.ts";
 import {promisify} from "node:util";
-import {commandLine,decode,failure,normalize,signalName,type Options,type Result} from "./command-options";
+import {entryEnvironment,commandLine,decode,failure,normalize,signalName,type Options,type Result} from "./command-options";
 export {spawnSync,execSync,execFileSync} from "./command-sync";
 
 type Callback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
@@ -47,7 +47,7 @@ export class ChildProcess extends EventEmitter {
   }
   #start(file:string,args:string[],options:Options,callback?:Callback) {
     const entry=file===process.execPath;
-    const {argv,options:opts}=normalize(entry?"cavetto":file,args,options);
+    const {argv,options:opts}=normalize(entry?"cavetto":file,args,options,entry);
     options=opts;
     const {signal,encoding="utf8",stdio}=options;
     const output=(data:Buffer)=>decode(data,encoding);
@@ -83,7 +83,7 @@ export class ChildProcess extends EventEmitter {
     try {
       const timeout=options.timeout || 5000;
       const limit=options.maxBuffer ?? 262144;
-      const launch:{id:number,pid:number}=entry ? rpc("entry_spawn",argv,timeout,limit)
+      const launch:{id:number,pid:number}=entry ? rpc("entry_spawn",argv,timeout,limit,entryEnvironment(opts))
         : rpc("child_spawn",file,argv,timeout,limit);
       this.#id=launch.id;
       this.pid=launch.pid;

@@ -29,6 +29,8 @@ pub(super) use tcp::NetworkRef;
 mod explicit_ca;
 #[cfg(target_os = "linux")]
 mod process;
+#[cfg(target_os = "linux")]
+pub(crate) use process::{CommandWait, WorkerEntry};
 pub const PROCESS_CAPABILITY: &str = "process.exec.fixed";
 pub(super) use datagram::scope as udp_scope;
 pub const UDP_CAPABILITY: &str = "network.udp.datagram";
@@ -691,6 +693,8 @@ pub struct NodeIo {
     fixed_udp: std::sync::Weak<tokio::net::UdpSocket>,
     local_udp: HashMap<u64, Arc<datagram::LocalPeer>>,
     #[cfg(target_os = "linux")]
+    process_slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(target_os = "linux")]
     children: HashMap<u64, process::Running>,
     timers: HashMap<u64, Timer>,
     next: u64,
@@ -758,6 +762,8 @@ impl NodeIo {
             udp_id: None,
             fixed_udp: std::sync::Weak::new(),
             local_udp: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            process_slots: Arc::new(tokio::sync::Semaphore::new(process::MAX_CHILDREN)),
             #[cfg(target_os = "linux")]
             children: HashMap::new(),
             timers: HashMap::new(),
@@ -1225,7 +1231,7 @@ impl NodeIo {
                 #[cfg(target_os = "linux")]
                 Event::Child(id, result) => {
                     if let Some(child) = self.children.remove(&id) {
-                        out.push(json!(["child", id, child.finish(self, result)]));
+                        out.push(json!(["child", id, child.finish(&self.launcher(), result)]));
                     }
                 }
                 Event::Accepted(id, socket, info) => {

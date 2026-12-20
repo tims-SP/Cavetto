@@ -137,6 +137,14 @@ impl NodeHost {
         server: NodeServer,
         threads: super::node_threads::Threads,
     ) -> Self {
+        #[cfg(target_os = "linux")]
+        let threads = {
+            let mut threads = threads;
+            if let Some(NodeEntry::Parent { source, argv }) = &config.entry {
+                threads.entry = Some(io.worker_entry(&config.bootstrap, source, argv));
+            }
+            threads
+        };
         Self {
             crypto: super::node_crypto::CryptoTable::new(io.metrics.binary.clone()),
             threads,
@@ -210,12 +218,7 @@ impl NodeHost {
                 let Some(NodeEntry::Parent { argv, source }) = &self.config.entry else {
                     return Err("EACCES: application re-entry not granted".into());
                 };
-                if argv.is_empty() || json!(argv) != a[0] {
-                    return Err("EACCES: child arguments not granted".into());
-                }
-                let timeout = a[1].as_u64().unwrap_or(5000);
-                let limit = a[2].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(262144);
-                self.io.spawn_entry(&self.config.bootstrap, source, argv, timeout, limit, op == "entry_spawn_sync")
+                self.io.spawn_entry(&self.config.bootstrap, source, argv, a, op == "entry_spawn_sync")
                     .map_err(|_| "EACCES: cannot start child application")?
             }
             "native_crypto_extensions" => json!(cfg!(target_os = "linux")),

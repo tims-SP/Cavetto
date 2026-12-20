@@ -97,6 +97,8 @@ impl SharedEnvironment {
 }
 
 pub(super) struct Threads {
+    #[cfg(target_os = "linux")]
+    pub(super) entry: Option<Arc<super::node_io::WorkerEntry>>,
     metrics: Arc<Metrics>,
     engine: JSEngineHandle,
     entries: BTreeMap<String, String>,
@@ -129,6 +131,8 @@ impl Threads {
         Ok(Self {
             engine,
             entries,
+            #[cfg(target_os = "linux")]
+            entry: None,
             metrics,
             children: BTreeMap::new(),
             environment: None,
@@ -184,6 +188,10 @@ impl Threads {
                 let (tx, incoming) = mpsc::sync_channel(16);
                 let (outgoing, rx) = mpsc::sync_channel(128);
                 let init = Init {
+                    #[cfg(target_os = "linux")]
+                    entry: self.entry.clone(),
+                    #[cfg(target_os = "linux")]
+                    wait: Arc::default(),
                     environment: if args[4] == true {
                         Some(
                             self.environment
@@ -321,6 +329,8 @@ fn run_child(
     stopped: &AtomicBool,
     wake: &Wake,
 ) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let wait = init.wait.clone();
     let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
         .map_err(anyhow::Error::msg)?;
     let send = |value| {
@@ -329,11 +339,16 @@ fn run_child(
         Ok::<_, anyhow::Error>(())
     };
     let call = |name, argument| {
+        #[cfg(target_os = "linux")]
+        wait.reset();
         let started = worker
             .send(Default::default(), Input::Call { name, argument })
             .map_err(anyhow::Error::msg)?;
-        worker
-            .receive(started)
+        #[cfg(target_os = "linux")]
+        let reply = worker.receive_with_wait(started, || wait.elapsed());
+        #[cfg(not(target_os = "linux"))]
+        let reply = worker.receive(started);
+        reply
             .map_err(anyhow::Error::msg)?
             .value
             .map_err(anyhow::Error::msg)

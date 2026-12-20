@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
@@ -13,10 +14,9 @@ import {encodeMessage} from "./thread-message.ts";
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
-  __cavettoThreadControl?: (op: string, message?: string) => unknown[];
   __cavettoThreadReceive: (message: unknown) => void;
   __cavettoThreadService: (frame:Reply|NetReply|Transfer)=>void;
   __cavettoThreadTake: () => string;
@@ -26,10 +26,9 @@ export const isMainThread = false;
 export const isInternalThread = false;
 export const threadName = input.name ?? "WorkerThread";
 export const threadId = input.id;
-const control = host.__cavettoThreadControl;
-delete host.__cavettoThreadControl;
-if (!control) throw new Error("Worker channel unavailable");
 const post = control;
+process.execPath="/cavetto";
+process.argv=[process.execPath,input.filename];
 process.env=input.variables===null
   ? environment({},request=>post("env",JSON.stringify(request)))
   : environment(Object.fromEntries(input.variables));

@@ -188,7 +188,7 @@ const cases = selection.length ? selection : [
   "event-target", "worker-message-event", "broadcastchannel-custom-inspect",
   "worker-broadcastchannel-wpt", "diagnostics-channel-web-locks",
   "worker-messaging-errors-handler", "worker-messaging-errors-invalid", "worker-messaging-errors-timeout",
-  "worker-process-env-shared", "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
+  "worker-process-env", "worker-process-env-shared", "worker-thread-name", "worker-message-transfer-port-mark-as-untransferable",
   "worker-message-mark-as-uncloneable", "worker-message-port-constructor",
   "worker-message-port-receive-message", "global-domexception",
   "domexception-cause", "domexception-subclass",
@@ -337,7 +337,7 @@ try {
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
-          test==="fs-write-stream-patch-open"?JSON.stringify([filename,"child"]):undefined,
+          (test==="fs-write-stream-patch-open" || test==="worker-process-env")?JSON.stringify([filename,"child"]):undefined,
         BENCH_UNIX_BINDINGS:test==="net-boundsocket" ? JSON.stringify([
           ...["addr","server","src","dst","reconnect","reconnect-src"].map(suffix=>"/official-tmp/node.sock-"+suffix),
           "\0node-test-boundsocket.{pid}",

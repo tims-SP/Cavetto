@@ -3,6 +3,7 @@
 import {Buffer} from "node:buffer";
 
 export type Options = {
+  env?:NodeJS.ProcessEnv;
   timeout?:number;
   maxBuffer?:number;
   signal?:AbortSignal;
@@ -22,7 +23,12 @@ function noNull(value:string,name:string) {
   if(value.includes("\0")) invalid(name,"ERR_INVALID_ARG_VALUE");
   return value;
 }
-export function normalize(file:string,args:string[]|Options,options:Options) {
+export function entryEnvironment(options:Options) {
+  const env=options.env??process.env;
+  const entries=Object.entries(env).filter(([,value])=>value!==undefined);
+  return Object.fromEntries(entries.map(([key,value])=>[noNull(key,"env"),noNull(String(value),"env")]));
+}
+export function normalize(file:string,args:string[]|Options,options:Options,entry=false) {
   if(typeof file!=="string") invalid("file");
   if(!file) invalid("file","ERR_INVALID_ARG_VALUE");
   noNull(file,"file");
@@ -43,6 +49,10 @@ export function normalize(file:string,args:string[]|Options,options:Options) {
   if(encoding && encoding!=="buffer" && !Buffer.isEncoding(encoding)) throw failure("ERR_UNKNOWN_ENCODING");
   if(!/^[a-zA-Z0-9_.-]+$/.test(file) || shell || (stdio!=null && stdio!=="pipe" && stdio!=="ignore")) throw failure("EACCES");
   const allowed=["timeout","maxBuffer","encoding","signal","stdio","shell"];
+  if(entry) {
+    allowed.push("env");
+    if(options.env!=null && typeof options.env!=="object") invalid("options.env");
+  }
   if(Object.keys(options).some(key=>!allowed.includes(key))) throw failure("EACCES");
   return {file,argv,options};
 }
