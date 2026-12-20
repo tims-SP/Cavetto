@@ -83,8 +83,20 @@ for (const entry of workerEntries) {
   if (!entry.startsWith("./") || Object.hasOwn(workers, entry)) throw new Error("Expected a unique ./worker path");
   workers[entry] = await compat.workerSource(entry);
 }
-const banner = workerEntries.length ? {js: "// cavetto-workers " + JSON.stringify(workers)
+const workerBanner = workerEntries.length ? {js: "// cavetto-workers " + JSON.stringify(workers)
   .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")} : {};
+const mainFlags = args.filter(arg => arg === "--node-main" || arg.startsWith("--node-main="));
+if (mainFlags.some(arg => !arg.startsWith("--node-main=./"))) {
+  throw new Error("Expected --node-main=./path flag");
+}
+const mainEntries = mainFlags.map(arg => arg.slice(12));
+if (mainEntries.length && (webNode || !compat || (nodeTargets?.size ?? selected.length) !== 1)) {
+  throw new Error("Node main entries require exactly one native Node application");
+}
+const mainBannerText = mainEntries.length ? await compat.mainBanner(mainEntries) : "";
+const banner = workerBanner.js && mainBannerText
+  ? {js: workerBanner.js + "\n" + mainBannerText}
+  : mainBannerText ? {js: mainBannerText} : workerBanner;
 await fs.mkdir("dist",{recursive:true});
 for(const [name,entry,plugins] of selected){
  const enableNode = Boolean(compat && (!nodeTargets || nodeTargets.has(name)));

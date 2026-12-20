@@ -112,6 +112,41 @@ async function buildBootstrap(web = false) {
     define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
     plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
+async function mainBanner(entries) {
+  if (!Array.isArray(entries)) throw new TypeError("Expected main entry list");
+  const cwd = process.cwd();
+  const realCwd = fs.realpathSync(cwd);
+  const seen = new Set();
+  const checked = [];
+  for (const entry of entries) {
+    if (typeof entry !== "string") throw new TypeError("Expected main entry path string");
+    const rest = entry.startsWith("./") ? entry.slice(2) : "";
+    if (!rest || rest.includes("\\") || path.posix.isAbsolute(rest) || path.posix.normalize(rest) !== rest ||
+      rest.split("/").some(part => !part || part === "." || part === "..")) {
+      throw new Error("Expected a normalized ./relative main entry: " + entry);
+    }
+    if (seen.has(entry)) throw new Error("Duplicate main entry: " + entry);
+    seen.add(entry);
+    const ext = path.posix.extname(entry);
+    if (ext !== ".cjs" && ext !== ".mjs") throw new Error("Main entry must be .cjs or .mjs: " + entry);
+    const absolute = path.resolve(cwd, entry);
+    let real;
+    try { real = fs.realpathSync(absolute); } catch { throw new Error("Main entry not found: " + entry); }
+    if (!real.startsWith(realCwd + path.sep)) throw new Error("Main entry escapes cwd: " + entry);
+    if (!fs.statSync(real).isFile()) throw new Error("Main entry must be a file: " + entry);
+    checked.push([entry, absolute, ext]);
+  }
+  const rows = [];
+  for (const [entry, absolute, ext] of checked) {
+    const result = await esbuild.build({...base, entryPoints: [absolute], plugins: [app],
+      format: "cjs", write: false, bundle: true, sourcemap: false, logLevel: "silent"});
+    const code = result.outputFiles[0].text.replace(/^#![^\n\r]*(\r?\n|$)/, "");
+    rows.push("[" + JSON.stringify(entry) + "," + JSON.stringify(ext === ".mjs" ? "module" : "commonjs") +
+      ",function(exports,require,module,__filename,__dirname){" + code + "\n}]");
+  }
+  if (!rows.length) return "";
+  return "globalThis.__cavettoInstallMainEntries([" + rows.join(",") + "]);";
+}
 // Worker inputs are compiled separately and covered by the parent bundle digest.
 // They run in isolated SpiderMonkey realms without ambient host callbacks.
 /** @param {string} entry
@@ -186,7 +221,7 @@ async function literalWorkerEntries(entry, text) {
   }
   return entries;
 }
-module.exports = {base, app, webApp, buildBootstrap, workerSource,literalWorkerEntries};
+module.exports = {base, app, webApp, buildBootstrap, mainBanner, workerSource,literalWorkerEntries};
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;
