@@ -17,21 +17,29 @@ if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") 
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
   "http2-compat-aborted", "http2-compat-client-upload-reject",
-  "http2-compat-expect-handling", "http2-compat-get-headers",
+  "http2-compat-errors", "http2-compat-expect-continue",
+  "http2-compat-expect-continue-check", "http2-compat-expect-handling",
+  "http2-compat-get-headers", "http2-compat-method-connect",
   "http2-compat-serverrequest", "http2-compat-serverrequest-end",
   "http2-compat-serverrequest-headers", "http2-compat-serverrequest-host",
   "http2-compat-serverrequest-pause", "http2-compat-serverrequest-pipe",
-  "http2-compat-serverrequest-settimeout", "http2-compat-serverresponse",
-  "http2-compat-serverresponse-close", "http2-compat-serverresponse-drain",
-  "http2-compat-serverresponse-end", "http2-compat-serverresponse-end-after-statuses-without-body",
-  "http2-compat-serverresponse-finished", "http2-compat-serverresponse-flushheaders",
-  "http2-compat-serverresponse-headers", "http2-compat-serverresponse-headers-send-date",
+  "http2-compat-serverrequest-settimeout", "http2-compat-serverrequest-trailers",
+  "http2-compat-serverresponse", "http2-compat-serverresponse-close",
+  "http2-compat-serverresponse-createpushresponse", "http2-compat-serverresponse-destroy",
+  "http2-compat-serverresponse-drain", "http2-compat-serverresponse-end",
+  "http2-compat-serverresponse-end-after-statuses-without-body", "http2-compat-serverresponse-finished",
+  "http2-compat-serverresponse-flushheaders", "http2-compat-serverresponse-headers",
+  "http2-compat-serverresponse-headers-after-destroy", "http2-compat-serverresponse-headers-send-date",
   "http2-compat-serverresponse-settimeout", "http2-compat-serverresponse-statuscode",
   "http2-compat-serverresponse-statusmessage", "http2-compat-serverresponse-statusmessage-property",
   "http2-compat-serverresponse-statusmessage-property-set", "http2-compat-serverresponse-trailers",
   "http2-compat-serverresponse-write", "http2-compat-serverresponse-writehead",
   "http2-compat-serverresponse-writehead-array", "http2-compat-short-stream-client-server",
-  "http2-compat-socket-destroy-delayed",
+  "http2-compat-socket", "http2-compat-socket-destroy-delayed",
+  "http2-compat-socket-set", "http2-compat-write-early-hints",
+  "http2-compat-write-early-hints-invalid-argument-type", "http2-compat-write-early-hints-invalid-argument-value",
+  "http2-compat-write-early-hints-invalid-header", "http2-compat-write-head-after-close",
+  "http2-compat-write-head-destroyed", "http2-compat-write-information",
   "report-config", "http-agent-reuse-drained-socket-only",
   "http-agent-abort-controller", "http-agent-close", "http-agent-destroyed-socket",
   "http-agent-error-on-idle", "http-agent-false",
@@ -173,6 +181,8 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    // The socket test inspects the live session timer via this internal key.
+    b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
     b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));

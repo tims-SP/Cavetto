@@ -1600,6 +1600,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "getrandom 0.4.3",
+ "h2",
  "hkdf",
  "hmac 0.12.1",
  "http-body",

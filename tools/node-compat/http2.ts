@@ -1,29 +1,45 @@
 // Spec: docs/specs/node-compat.md
-// Hyper owns framing, flow control and connection state. Delivery to JS is bounded.
+// Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
 import {nextId, rpc, sockets} from "./bridge.cjs";
-import {Server} from "node:http";
-import {dispatch, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {Server,validateHeaderName,validateHeaderValue} from "node:http";
+import {dispatch, disconnected, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
 
 type Headers = Record<string, string | number>;
 type Result = {headers: Headers; endStream: boolean} |
-  {error: string} | {data:string} | {trailers:Headers|null};
+  {error: string; code?:string} | {information:Headers} | {data:string} | {trailers:Headers|null};
 type Options = {rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
 export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
 
 class ClientStream extends Duplex {
-  readonly id = nextId();
+  readonly id:number;
   #chunks: Buffer[] = [];
   #size = 0;
-  constructor(readonly session: ClientSession, readonly headers: Headers) { super(); }
+  #trailers: ((pairs:[string,string][])=>void)|undefined;
+  deferred=false;
+  constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed=false,id=nextId()) { super();this.id=id; }
+  sendTrailers(fields:Headers) {
+    const submit=this.#trailers;
+    if (!submit) throw failure("ERR_HTTP2_TRAILERS_NOT_READY");
+    const pairs:[string,string][]=[];
+    for (const [name,value] of Object.entries(fields)) {
+      validateHeaderName(name);
+      for(const item of Array.isArray(value) ? value : [value]) {
+        validateHeaderValue(name,String(item));
+        pairs.push([name.toLowerCase(),String(item)]);
+      }
+    }
+    this.#trailers=undefined;
+    submit(pairs);
+  }
   override _read() { /* Native frames are pushed within the per-stream byte limit. */ }
   override _write(chunk: Buffer, _encoding: string, done: (error?: Error) => void) {
     this.#size += chunk.length;
@@ -32,16 +48,27 @@ class ClientStream extends Duplex {
     done();
   }
   override _final(done: (error?: Error) => void) {
+    if(this.pushed) return done();
     const body = Buffer.concat(this.#chunks).toString("base64");
     this.#chunks = [];
-    this.session.submit(this, body);
-    done();
+    if (this.waitForTrailers && this.listenerCount("wantTrailers")) {
+      this.#trailers=pairs=>{ this.session.submit(this,body,pairs);done(); };
+      this.emit("wantTrailers");
+    } else {
+      this.session.submit(this,body);
+      done();
+    }
   }
   deliver(result: Result) {
     if (this.destroyed) return;
-    if ("error" in result) { this.destroy(new Error(result.error)); return; }
+    if ("error" in result) { this.destroy(Object.assign(new Error(result.error),{code:result.code})); return; }
+    if ("information" in result) {
+      if (result.information[":status"]===100) this.emit("continue");
+      this.emit("headers",result.information,4);
+      return;
+    }
     if ("headers" in result) {
-      this.emit("response", result.headers, result.endStream ? 5 : 4);
+      this.emit(this.pushed?"push":"response", result.headers, result.endStream ? 5 : 4);
       return;
     }
     if ("data" in result) {
@@ -57,7 +84,7 @@ class ClientStream extends Duplex {
 class ClientSession extends EventEmitter {
   #id: number | undefined;
   #pending = new Map<number, ClientStream>();
-  #queue = new Map<ClientStream, string>();
+  #queue = new Map<ClientStream, [string|undefined,[string,string][]|undefined]>();
   closed = false;
   destroyed = false;
   connecting = true;
@@ -77,11 +104,18 @@ class ClientSession extends EventEmitter {
   }
   hostConnected() {
     this.connecting = false;
-    for (const [stream, body] of this.#queue) this.submit(stream, body);
+    for (const [stream, args] of this.#queue) this.submit(stream,...args);
     this.#queue.clear();
     this.emit("connect", this);
   }
-  hostResponse([id, result]: [number, Result]) {
+  hostResponse([id, result]: [number, Result|{promised:Headers}]) {
+    if("promised" in result) {
+      const stream=new ClientStream(this,result.promised,false,true,-id);
+      this.#pending.set(id,stream);
+      stream.end();
+      this.emit("stream",stream,result.promised,4);
+      return;
+    }
     const stream = this.#pending.get(id);
     if ("trailers" in result || "error" in result) this.#pending.delete(id);
     stream?.deliver(result);
@@ -91,10 +125,10 @@ class ClientSession extends EventEmitter {
     this.#id = undefined;
     this.destroy(reason && !this.closed ? new Error(reason) : undefined);
   }
-  request(headers: Headers = {}, options: {endStream?: boolean} = {}) {
+  request(headers: Headers = {}, options: {endStream?: boolean;waitForTrailers?:boolean} = {}) {
     if (this.closed || this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
     if (this.#pending.size >= 16) throw failure("ERR_HTTP2_OUT_OF_STREAMS");
-    const stream = new ClientStream(this, {...headers});
+    const stream = new ClientStream(this, {...headers},!!options.waitForTrailers);
     this.#pending.set(stream.id, stream);
     stream.once("close", () => {
       this.#pending.delete(stream.id);
@@ -103,13 +137,16 @@ class ClientSession extends EventEmitter {
     });
     if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(String(headers[":method"] || "GET"))) {
       stream.end();
+    } else if(String(headers.expect).toLowerCase()==="100-continue") {
+      this.submit(stream,undefined);
     }
     return stream;
   }
-  submit(stream: ClientStream, body: string) {
+  submit(stream: ClientStream, body: string|undefined,trailers?:[string,string][]) {
     if (this.destroyed) return;
-    if (this.connecting) { this.#queue.set(stream, body); return; }
+    if (this.connecting) { this.#queue.set(stream,[body,trailers]); return; }
     const {headers, id} = stream;
+    if(!this.#pending.has(id)) return;
     const path = String(headers[":path"] ?? "/");
     const fields = Object.create(null);
     for (const [name, value] of Object.entries(headers)) {
@@ -119,9 +156,14 @@ class ClientSession extends EventEmitter {
       if (!path.startsWith("/") || (headers[":authority"] && headers[":authority"] !== this.origin.host)) {
         throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
       }
-      rpc("h2_request", this.#id, {
-        id, url: this.origin.origin + path, method: headers[":method"] ?? "GET", headers: fields, body,
-      });
+      if(stream.deferred) {
+        rpc("h2_request",this.#id,{id,finish:true,body,trailers});
+        return;
+      }
+      stream.deferred=body===undefined;
+      const method=headers[":method"] ?? "GET";
+      const url=method==="CONNECT"?this.origin.host:this.origin.origin+path;
+      rpc("h2_request",this.#id,{id,url,method,headers:fields,body,trailers,deferred:stream.deferred});
     } catch (error) {
       stream.destroy(error instanceof Error ? error : new Error(String(error)));
     }
@@ -169,7 +211,7 @@ type Handler = (req: Http2ServerRequest, res: Http2ServerResponse) => void;
 function server(tls: boolean, options: Options | Handler = {}, listener?: Handler) {
   if (typeof options === "function") { listener = options; options = {}; }
   if (options.key || options.cert) throw failure("EACCES");
-  const instance = Object.assign(new Server(), {_tls: tls, _http2: true, dispatch});
+  const instance = Object.assign(new Server(), {_tls: tls, _http2: true, dispatch, _disconnected: disconnected});
   if (listener) instance.on("request", listener);
   return instance;
 }

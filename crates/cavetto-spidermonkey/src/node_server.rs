@@ -1,4 +1,4 @@
-//! Scoped native HTTP/1 and HTTP/2 listener. Hyper owns parsing, framing and persistence;
+//! Scoped native HTTP/1 and HTTP/2 listener. Hyper and h2 own wire framing;
 //! the JS adapter owns Node request/response semantics. No JSAPI on reactor
 //! threads. Native listener and response resources are bounded and cancellable.
 use super::node_io::{Acceptor, Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
@@ -33,6 +33,7 @@ use tokio_rustls::TlsAcceptor;
 #[cfg(target_os = "linux")]
 mod unix;
 mod field_case;
+mod http2;
 pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
@@ -192,11 +193,18 @@ struct ReplyHead {
     headers: hyper::HeaderMap,
     rejection: Option<Chunk>,
 }
+struct Interim {
+    bytes: Vec<u8>,
+    status: u16,
+    headers: hyper::HeaderMap,
+}
 type Trailers = Arc<Mutex<Option<hyper::HeaderMap>>>;
 struct RequestSlot {
+    h2: Option<Arc<http2::Parent>>,
     // HTTP/1 abort tears down the transport. HTTP/2 only cancels this stream.
     close_on_abort: Option<watch::Sender<bool>>,
-    interim: Option<mpsc::Sender<Vec<u8>>>,
+    interim: Option<mpsc::Sender<Interim>>,
+    reset: Option<Arc<AtomicU64>>,
     trailers: Trailers,
     grant: Arc<ListenerGrant>,
     head: Option<oneshot::Sender<ReplyHead>>,
@@ -332,8 +340,8 @@ fn latin1(v: &[u8]) -> String {
     v.iter().map(|x| char::from(*x)).collect()
 }
 // One frame per readable-stream demand. Do not drain an unbounded body into JS.
-async fn read_upload(
-    mut body: Incoming,
+async fn read_upload<B: Body<Data = Bytes> + Unpin>(
+    mut body: B,
     mut requests: mpsc::Receiver<()>,
     id: u64,
     events: Events,
@@ -368,8 +376,10 @@ async fn read_upload(
     Ok(())
 }
 
-async fn service(
-    mut req: Request<Incoming>,
+async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
+    mut req: Request<B>,
+    h2_reply: Option<Arc<http2::Parent>>,
+    reset: Option<Arc<AtomicU64>>,
     close_on_abort: Option<watch::Sender<bool>>,
     busy: Arc<()>,
     mut writer: Option<Box<dyn AsyncWrite + Send + Unpin>>,
@@ -389,9 +399,9 @@ async fn service(
         return reject(StatusCode::FORBIDDEN);
     }
     // This is an origin HTTP server, not CONNECT/forward proxy.
-    if req.method() == hyper::Method::CONNECT
-        || (req.version() != hyper::Version::HTTP_2
-            && (req.uri().scheme().is_some() || req.uri().authority().is_some()))
+    if req.version() != hyper::Version::HTTP_2
+        && (req.method() == hyper::Method::CONNECT
+            || req.uri().scheme().is_some() || req.uri().authority().is_some())
     {
         return reject(StatusCode::BAD_REQUEST);
     }
@@ -433,7 +443,8 @@ async fn service(
     if lengths > 1 || lengths > 0 && req.headers().contains_key(hyper::header::TRANSFER_ENCODING) {
         return reject(StatusCode::BAD_REQUEST);
     }
-    let streaming = req.headers().contains_key(hyper::header::TRANSFER_ENCODING);
+    let streaming = req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
+        || (h2_reply.is_some() && !req.body().is_end_stream());
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
         bytes: Vec::new(),
@@ -475,12 +486,13 @@ async fn service(
         input: input.clone(),
     };
     let (head_tx, mut head_rx) = oneshot::channel();
-    let (interim_tx, mut notices) = mpsc::channel::<Vec<u8>>(16);
+    let (interim_tx, mut notices) = mpsc::channel::<Interim>(16);
     let (tx, rx) = mpsc::channel(8);
     let (abort, mut aborted) = watch::channel(false);
     let raw = prefix.and_then(|data| original_fields(&data, &parts.headers))
         .unwrap_or_else(|| flat_fields(&parts.headers));
-    let meta = json!({"server":server,"connection":connection,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let stream_id = h2_reply.as_ref().map(|r| r.id);
+    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
         let output = input.clone();
@@ -505,7 +517,9 @@ async fn service(
     let trailers = Arc::new(Mutex::new(None));
     let slot = RequestSlot {
         close_on_abort,
-        interim: writer.is_some().then_some(interim_tx),
+        h2: h2_reply.clone(),
+        interim: (writer.is_some() || h2_reply.is_some()).then_some(interim_tx),
+        reset,
         trailers: trailers.clone(),
         read_credit,
         grant: grant.clone(),
@@ -520,16 +534,22 @@ async fn service(
     if events.send(Event::Request(rid, meta, slot)).is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE);
     }
-    // HTTP/1.1 informational responses precede the final Hyper head. Drain
+    // Informational responses precede the final response. Drain
     // already accepted notices in order, under the same deadline and grant.
     let wait_head = async {
         loop {
             tokio::select! {
                 biased;
-                Some(bytes) = notices.recv() => {
-                    let output = writer.as_mut()?;
-                    output.write_all(&bytes).await.ok()?;
-                    output.flush().await.ok()?;
+                Some(notice) = notices.recv() => {
+                    if let Some(reply) = &h2_reply {
+                        let mut response = Response::builder().status(notice.status).body(()).ok()?;
+                        *response.headers_mut() = notice.headers;
+                        reply.sender.lock().unwrap_or_else(|e|e.into_inner()).send_informational(response).ok()?;
+                    } else {
+                        let output = writer.as_mut()?;
+                        output.write_all(&notice.bytes).await.ok()?;
+                        output.flush().await.ok()?;
+                    }
                 }
                 head = &mut head_rx => return head.ok(),
             }
@@ -700,11 +720,16 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     header_deadline: Duration,
 ) {
     let connection = id();
+    if h2 {
+        let _guard = ConnectionGuard(events.clone(), server, connection);
+        http2::serve(stream, connection, server, local, peer, encrypted, grant, events, metrics, lease).await;
+        return;
+    }
     let active = Arc::new(());
-    let prefix = Arc::new(Mutex::new((!h2).then(Vec::new)));
+    let prefix = Arc::new(Mutex::new(Some(Vec::new())));
     let first = prefix.clone();
     let (stop_socket, mut socket_cancel) = watch::channel(false);
-    let _connection = if !h2 {
+    let _connection = {
         let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
             "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
         let control = ConnectionControl {
@@ -713,8 +738,8 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             stop: stop_socket.clone(),
         };
         if events.send(Event::Connection(server, connection, meta, control)).is_err() { return; }
-        Some(ConnectionGuard(events.clone(), server, connection))
-    } else { None };
+        ConnectionGuard(events.clone(), server, connection)
+    };
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
     // An ordinary close drains in-flight replies. Revocation always wins.
@@ -743,7 +768,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let io = Arc::new(Mutex::new(stream));
     let response_io = io.clone();
     let activity = Arc::downgrade(&active);
-    let casing = (!h2).then(field_case::Writer::default);
+    let casing = Some(field_case::Writer::default());
     let names = casing.as_ref().map(|writer| writer.names.clone());
     let svc = service_fn(move |req: Request<Incoming>| {
         let writer = if req.version() == hyper::Version::HTTP_11 {
@@ -754,7 +779,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         };
         let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).take();
         let field_names = names.clone();
-        let close_on_abort = (!h2).then(|| stop_socket.clone());
+        let close_on_abort = Some(stop_socket.clone());
         let busy = active.clone();
         let grant = grant.clone();
         let events = events.clone();
@@ -763,24 +788,12 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         async move {
             Ok::<_, Infallible>(
                 service(
-                    req, close_on_abort, busy, writer, prefix, field_names, connection, server, local, peer, encrypted, grant, events, metrics, lease,
+                    req, None, None, close_on_abort, busy, writer, prefix, field_names, connection, server, local, peer, encrypted, grant, events, metrics, lease,
                 )
                 .await,
             )
         }
     });
-    if h2 {
-        let mut builder =
-            hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
-        builder
-            // HTTP/2 responses honor the per-stream sendDate setting in JS.
-            .auto_date_header(false)
-            .max_concurrent_streams(32)
-            .max_header_list_size(32768);
-        let conn = builder.serve_connection(TokioIo::new(HttpTransport::new(io, prefix)), svc);
-        drive_connection!(conn);
-        return;
-    }
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
@@ -1301,6 +1314,7 @@ impl NodeServer {
             103 => "Early Hints",
             _ => "unknown",
         };
+        let mut headers = hyper::HeaderMap::new();
         let mut bytes = format!("HTTP/1.1 {status} {reason}\r\n").into_bytes();
         let pairs = pairs.as_array().ok_or("EINVAL: informational headers")?;
         if pairs.len() > 100 {
@@ -1319,7 +1333,8 @@ impl NodeServer {
             }
             let value = text.chars().map(|c| u8::try_from(c as u32))
                 .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: invalid field")?;
-            hyper::header::HeaderValue::from_bytes(&value).map_err(|_| "EINVAL: invalid field")?;
+            let checked = hyper::header::HeaderValue::from_bytes(&value).map_err(|_| "EINVAL: invalid field")?;
+            if slot.reset.is_some() { headers.append(field, checked); }
             bytes.extend_from_slice(name.as_bytes());
             bytes.extend_from_slice(b": ");
             bytes.extend_from_slice(&value);
@@ -1327,7 +1342,7 @@ impl NodeServer {
         }
         bytes.extend_from_slice(b"\r\n");
         slot.interim.as_ref().ok_or("ENOTSUP: HTTP/1.1 required")?
-            .try_send(bytes).map_err(|_| "ENOBUFS: interim response queue".into())
+            .try_send(Interim { bytes, status: status as u16, headers }).map_err(|_| "ENOBUFS: interim response queue".into())
     }
     pub fn close_connections(&self, server: u64, idle_only: bool) {
         for control in self.connections.values() {
@@ -1367,8 +1382,9 @@ impl NodeServer {
             Ok(false)
         }
     }
-    pub fn abort(&mut self, id: u64) -> bool {
+    pub fn abort(&mut self, id: u64, reason: u32) -> bool {
         if let Some(r) = self.requests.remove(&id) {
+            if let Some(reset) = r.reset { reset.store(u64::from(reason) + 1, Ordering::Release); }
             if let Some(stop) = r.close_on_abort {
                 stop.send_replace(true);
             }

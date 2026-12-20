@@ -240,7 +240,7 @@ module.exports=function install(http){
   _destroy(e,cb){
    if(!this.finished&&this._id!==undefined){
     this.req._abortController?.abort();
-    b.rpc('http_abort',this._id);
+    b.rpc('http_abort',this._id,this._http2Reset);
    }
    // Injected Duplex write errors belong to the socket. The write/end
    // callbacks receive the error without a second response error event.
@@ -379,6 +379,12 @@ module.exports=function install(http){
    if(socket&&!socket.destroyed){socket.destroyed=true;socket.readable=socket.writable=false;socket.emit('close',false)}
   }
   _closed(){for(const k of this._incoming.keys())this._disconnected(k);clearInterval(this[checkingInterval]);this._connections.clear();this.listening=false;this._address=null;this._id=null;this.emit('close')}
+  _pushResponse(output,m,fields,callback){
+   const [id,streamId]=b.rpc('h2_push',output._id,fields);
+   const rawHeaders=Object.entries(fields).filter(([key])=>!key.startsWith(':')).flat();
+   this._request(id,{...m,streamId,rawHeaders,method:fields[':method']||'GET',
+    url:fields[':path']||'/',body:0,streaming:false,pushed:callback});
+  }
   _request(id,m){
    const req=new (this.options.IncomingMessage||IncomingMessage)();
    const incoming=this._incoming.get(m.connection);

@@ -200,7 +200,7 @@ mod http2;
 mod websocket;
 mod proxy;
 enum Command {
-    Http2(Value, tokio::sync::OwnedSemaphorePermit),
+    Http2(Value, Option<tokio::sync::OwnedSemaphorePermit>),
     Write(u64, Payload),
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
@@ -752,11 +752,13 @@ impl NodeIo {
         if request.to_string().len() > 384 * 1024 {
             return Err("EFBIG: HTTP/2 request exceeds budget".into());
         }
-        let permit = self
-            .h2_limit
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?;
+        // A deferred upload finishes an admitted stream and cannot open a new one.
+        let permit = if request["finish"] == true {
+            None
+        } else {
+            Some(self.h2_limit.clone().try_acquire_owned()
+                .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?)
+        };
         socket
             .tx
             .try_send(Command::Http2(request.clone(), permit))

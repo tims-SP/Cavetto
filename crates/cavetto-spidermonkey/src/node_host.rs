@@ -462,7 +462,7 @@ impl NodeHost {
                 self.server.close_connections(id, a[1].as_bool().unwrap_or(false));
                 Value::Null
             }
-            "http_abort" => json!(self.server.abort(id)),
+            "http_abort" => json!(self.server.abort(id, a[1].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0))),
             "can_bind_loopback" => json!(self.io.can_bind_loopback(a[0].as_str().ok_or("EINVAL: address")?)?),
             "connect" => {
                 let host = a[0].as_str().ok_or("host required")?;
@@ -487,6 +487,7 @@ impl NodeHost {
                     &self.server
                 )?)
             }
+            "h2_push" => self.server.push(id, &a[1])?,
             "h2_request" => {
                 self.io.h2_request(id, &a[1])?;
                 Value::Null

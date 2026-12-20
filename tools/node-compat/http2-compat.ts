@@ -5,21 +5,28 @@ import {Duplex, Readable, Stream} from "node:stream";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
 import {validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse, type Server} from "node:http";
+import {kTimeout} from "./timer-key.ts";
 import {received} from "./argument-errors.ts";
 
 type Value = string | number | string[];
 type Fields = Record<string, Value>;
 type Done = (error?: Error | null) => void;
-type Message = {method:string; url:string; encrypted:boolean; authority?:string};
+type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
+type Message = {pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string};
 type ResponseOptions = {sendDate?:boolean; endStream?:boolean};
 type Http2Stream = Duplex & {
+  id:number;
+  session:ServerSession;
   respond(headers:Fields, options?:ResponseOptions):void;
   sendTrailers(headers:Fields):void;
+  additionalHeaders(fields:Fields):void;
+  pushResponse(fields:Fields,cb:PushCallback):void;
   setTimeout(ms:number, callback?:()=>void):void;
   close(code?:number, callback?:()=>void):void;
   socket:Socket;
   headersSent:boolean;
   rstCode?:number;
+  closedByUser?:boolean;
 };
 
 function error(code:string, message:string, Kind:ErrorConstructor = Error) {
@@ -40,25 +47,62 @@ function field(name:string, value:Value) {
   return name.trim().toLowerCase();
 }
 
+class ServerSession extends Stream {
+  [kTimeout]:ReturnType<typeof setTimeout>|undefined;
+  constructor(readonly socket:Socket) { super(); }
+  setTimeout(ms:number,cb?:()=>void) {
+    if(!Number.isSafeInteger(ms)||ms<0) throw error("ERR_OUT_OF_RANGE","Invalid socket timeout",RangeError);
+    clearTimeout(this[kTimeout]);
+    if(cb) this.once("timeout",cb);
+    this[kTimeout]=ms ? setTimeout(()=>this.emit("timeout"),ms) : undefined;
+    return this;
+  }
+}
+const sessions=new WeakMap<Server,Map<number,ServerSession>>();
+export function disconnected(this:Server,connection:number) {
+  const active=sessions.get(this);
+  const session=active?.get(connection);
+  if(session) {
+    clearTimeout(session[kTimeout]);
+    active?.delete(connection);
+    session.emit("close");
+  }
+}
+function sessionFor(server:Server,connection:number,socket:Socket) {
+  let active=sessions.get(server);
+  if(!active) { active=new Map(); sessions.set(server,active); }
+  let session=active.get(connection);
+  if(!session) {
+    session=new ServerSession(socket);
+    active.set(connection,session);
+    server.emit("session",session);
+  }
+  return session;
+}
+const mapped=new Set(["on","once","off","emit","addListener","removeListener","destroy","destroyed","end","readable","writable"]);
+function allowSocketAccess(key:PropertyKey) {
+  if(["read","write","pause","resume"].includes(String(key)))
+    throw error("ERR_HTTP2_NO_SOCKET_MANIPULATION","HTTP/2 sockets should not be directly manipulated (e.g. read and written)");
+}
+
 function socketFor(stream:Http2Stream, socket:Socket) {
-  // The Node compatibility socket exposes transport metadata but cannot
-  // read or write raw frames on a multiplexed connection.
+  // Expose connection metadata, but route events and destruction to one stream.
   return new Proxy(socket,{
     getPrototypeOf:()=>NetSocket.prototype,
     get(target,key) {
-      if (key === "readable" || key === "writable" || key === "destroyed") return stream[key];
-      if (key === "destroy") return (err?:Error)=>{
-        // A completed response can still have its final DATA frame queued.
-        if(err || !stream.writableEnded) stream.destroy(err);
-        return stream.socket;
-      };
-      if (key === "setTimeout") return stream.setTimeout.bind(stream);
-      if (["read","write","end","pause","resume"].includes(String(key))) {
-        throw error("ERR_HTTP2_NO_SOCKET_MANIPULATION","HTTP/2 sockets should not be directly manipulated (e.g. read and written)");
-      }
-      const value = Reflect.get(target,key);
-      return typeof value === "function" ? value.bind(target) : value;
+      allowSocketAccess(key);
+      if(key==="connecting") return false;
+      if(key==="address") return ()=>({address:target.localAddress,family:target.localFamily,port:target.localPort});
+      if(key==="destroy" && stream.writableEnded) return ()=>stream.socket;
+      const owner=key==="setTimeout" ? stream.session : mapped.has(String(key)) ? stream : target;
+      const value=Reflect.get(owner,key);
+      return typeof value==="function"?value.bind(owner):value;
     },
+    set(target,key,value) {
+      allowSocketAccess(key);
+      const owner=key==="setTimeout" ? stream.session : mapped.has(String(key)) ? stream : target;
+      return Reflect.set(owner,key,value);
+    }
   });
 }
 
@@ -87,9 +131,10 @@ export class Http2ServerRequest extends Readable {
     this.#rawHeaders=rawHeaders;
     stream.on("timeout",()=>this.emit("timeout"));
     stream.on("data",(chunk:Buffer)=>{ if(!this.push(chunk)) stream.pause(); });
-    stream.on("trailers",(headers:Fields)=>{
+    stream.on("trailers",(headers:Fields,raw?:string[])=>{
       Object.assign(this.trailers,headers);
-      for (const [key,value] of Object.entries(headers)) this.rawTrailers.push(key,String(value));
+      if(raw) this.rawTrailers.push(...raw);
+      else for (const [key,value] of Object.entries(headers)) this.rawTrailers.push(key,String(value));
     });
     stream.once("end",()=>{
       this.#complete=true;
@@ -149,8 +194,13 @@ export class Http2ServerResponse extends Stream {
     this.#stream=stream;
     stream.on("timeout",()=>this.emit("timeout"));
     stream.on("drain",()=>this.emit("drain"));
-    stream.once("finish",()=>{this.#ended=this.#finished=true; this.emit("finish");});
-    stream.once("close",()=>this.emit("close"));
+    const finish=()=>{
+      if(this.#finished) return;
+      this.#ended=this.#finished=true;
+      this.emit("finish");
+    };
+    stream.once("finish",finish);
+    stream.once("close",()=>{finish(); this.emit("close");});
   }
   get writableEnded() { return this.finished; }
   get writableFinished() { return this.#finished; }
@@ -215,10 +265,40 @@ export class Http2ServerResponse extends Stream {
     this.stream.respond(this.#fields,{sendDate:this.sendDate});
     return this;
   }
+  writeInformation(status:number,headers:Fields={}) {
+    if(!Number.isInteger(status)||status<100||status>199||status===101)
+      throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
+    if(this.headersSent || this.destroyed || this.finished) return false;
+    const fields:Fields=Object.create(null);
+    for(const [name,value] of Object.entries(headers)) fields[field(name,value)]=value;
+    fields[":status"]=status;
+    this.stream.additionalHeaders(fields);
+    return true;
+  }
+  createPushResponse(headers:Fields,cb:PushCallback) {
+    if(typeof cb!=="function") throw error("ERR_INVALID_ARG_TYPE","Expected a callback",TypeError);
+    if(this.destroyed || this.finished) {
+      process.nextTick(cb,error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed"));
+      return;
+    }
+    this.stream.pushResponse(headers,cb);
+  }
+  writeContinue() { return this.writeInformation(100); }
+  writeEarlyHints(hints:Fields,cb?:()=>void) {
+    if(!hints || typeof hints!=="object" || Array.isArray(hints))
+      throw error("ERR_INVALID_ARG_TYPE","Expected a hints object",TypeError);
+    const links=Array.isArray(hints.link)?hints.link:[hints.link];
+    if(hints.link===undefined || !links.length) return;
+    for(const link of links) {
+      if(typeof link!=="string" || !/^<[^<>\s]+>(?:;[^,\r\n]*)?$/.test(link))
+        throw error("ERR_INVALID_ARG_VALUE","Invalid link",TypeError);
+    }
+    if(this.writeInformation(103,{...hints,link:links.join(", ")}) && cb) process.nextTick(cb);
+  }
   flushHeaders() { if(!this.headersSent) this.writeHead(this.statusCode); }
   write(chunk:Uint8Array|string, encoding?:BufferEncoding|Done, cb?:Done) {
     if(typeof encoding==="function") {cb=encoding;encoding=undefined;}
-    if(this.stream.rstCode!==undefined) {
+    if(this.stream.closedByUser) {
       if(cb) process.nextTick(cb,error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed"));
       return false;
     }
@@ -233,7 +313,7 @@ export class Http2ServerResponse extends Stream {
   end(chunk?:Uint8Array|string|Done, encoding?:BufferEncoding|Done, cb?:Done) {
     if(typeof chunk==="function") {cb=chunk;chunk=undefined;}
     if(typeof encoding==="function") {cb=encoding;encoding=undefined;}
-    if(this.finished) { if(cb) process.nextTick(cb); return this; }
+    if(this.finished || this.destroyed) { if(cb) process.nextTick(cb); return this; }
     this.flushHeaders();
     if(Object.keys(this.#trailers).length) this.stream.sendTrailers(this.#trailers);
     this.#ended=true;
@@ -241,7 +321,13 @@ export class Http2ServerResponse extends Stream {
     else this.stream.end(cb);
     return this;
   }
-  destroy(error?:Error) { this.stream.destroy(error);return this; }
+  destroy(error?:Error) {
+    if(!this.destroyed) {
+      this.stream.rstCode=error?2:0;
+      this.stream.destroy();
+    }
+    return this;
+  }
   setTimeout(ms:number, cb?:()=>void) { if(cb) this.once("timeout",cb); this.stream.setTimeout(ms);return this; }
   cork() { this.stream.cork(); }
   uncork() { this.stream.uncork(); }
@@ -255,20 +341,34 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
   let timer:ReturnType<typeof setTimeout>|undefined;
   const stream=new Duplex({
     read() { input.resume(); },
-    write(chunk,encoding,done) { timer?.refresh(); output.write(chunk,encoding,done); },
+    write(chunk,encoding,done) {
+      timer?.refresh();
+      stream.session[kTimeout]?.refresh();
+      output.write(chunk,encoding,done);
+    },
     final(done) { output.end(done); },
     destroy(err,done) {
       if(!output.writableFinished && !stream.writableEnded) {
         stream.emit("aborted");
-        output.destroy();
+        // Pass the reset reason to the native stream before discarding its slot.
+        Object.assign(output,{_http2Reset:stream.rstCode ?? (err?2:0)});
+        // A write acknowledged by the compatibility stream must reach h2
+        // before a subsequent reset discards unsubmitted DATA.
+        if(output.writableLength && !output.destroyed) {
+          output.write(Buffer.alloc(0),()=>output.destroy());
+        } else output.destroy();
       }
       if(!input.complete) input.destroy();
       done(err);
     },
   }) as Http2Stream;
-  input.on("data",(chunk:Buffer)=>{ timer?.refresh(); if(!stream.push(chunk)) input.pause(); });
+  input.on("data",(chunk:Buffer)=>{
+    timer?.refresh();
+    stream.session[kTimeout]?.refresh();
+    if(!stream.push(chunk)) input.pause();
+  });
   input.once("end",()=>{
-    if(input.rawTrailers.length) stream.emit("trailers",input.trailers);
+    if(input.rawTrailers.length) stream.emit("trailers",input.trailers,input.rawTrailers);
     stream.push(null);
   });
   input.once("aborted",()=>stream.destroy());
@@ -276,7 +376,26 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
   output.once("close",()=>{
     if(!output.writableFinished && !stream.destroyed) stream.destroy();
   });
-  stream.socket=socketFor(stream,input.socket);
+  stream.id=meta.streamId;
+  stream.session=sessionFor(this,meta.connection,input.socket);
+  Object.assign(stream.session.socket,{_server:this});
+  stream.socket=socketFor(stream,stream.session.socket);
+  stream.pushResponse=(fields,cb)=>{
+    if(meta.pushed || (fields[":authority"] && fields[":authority"]!==headers[":authority"]) ||
+        (fields[":scheme"] && fields[":scheme"]!==headers[":scheme"])) {
+      process.nextTick(cb,error("ERR_HTTP2_PUSH_DISABLED","Invalid push target"));
+      return;
+    }
+    const values:Fields=Object.create(null);
+    for(const [key,value] of Object.entries(fields)) {
+      if(key.startsWith(":")) values[key]=value;
+      else values[field(key,value)]=String(value);
+    }
+    try {
+      (this as Server & {_pushResponse:(out:ServerResponse,m:Message,h:Fields,done:PushCallback)=>void})
+        ._pushResponse(output,meta,values,cb);
+    } catch(err) { process.nextTick(cb,err); }
+  };
   Object.defineProperty(stream,"headersSent",{get:()=>output.headersSent});
   stream.respond=(fields={},options={})=>{
     const {":status":status=200,...rest}=fields;
@@ -289,6 +408,10 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
     }
   };
   stream.sendTrailers=fields=>output.addTrailers(fields);
+  stream.additionalHeaders=fields=>{
+    const {":status":status,...values}=fields;
+    output.writeInformation(Number(status),values);
+  };
   function resetTimer() {
     clearTimeout(timer);
     timer=undefined;
@@ -306,16 +429,28 @@ export function dispatch(this:Server, input:IncomingMessage, output:ServerRespon
   };
   stream.close=(code=0,cb)=>{
     if(cb) stream.once("close",cb);
+    stream.closedByUser=true;
     stream.rstCode=code;
-    stream.end();
+    if(!stream.headersSent || code!==0) stream.destroy();
+    else stream.end();
   };
+  if(meta.pushed) {
+    const res=new Http2ServerResponse(stream);
+    process.nextTick(meta.pushed,null,res);
+    return;
+  }
   if(this.emit("stream",stream,headers,0,raw) && !this.listenerCount("request")) return;
   const req=new Http2ServerRequest(stream,headers,{},raw);
   const res=new Http2ServerResponse(stream);
   res.req=req;
+  if(meta.method==="CONNECT") {
+    if(!this.emit("connect",req,res)) { res.statusCode=405;res.end(); }
+    return;
+  }
   if(headers.expect) {
     if(String(headers.expect).toLowerCase()==="100-continue") {
       if(this.emit("checkContinue",req,res)) return;
+      res.writeContinue();
     } else {
       if(!this.emit("checkExpectation",req,res)) { res.statusCode=417;res.end(); }
       return;

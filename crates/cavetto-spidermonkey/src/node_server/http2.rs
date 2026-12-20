@@ -1,0 +1,287 @@
+//! HTTP/2 keeps its SendResponse handle until all informational heads drain.
+//! Each stream uses the same scoped request slots and credit pump as HTTP/1.
+use super::*;
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use h2::{Reason, RecvStream, SendStream};
+use std::future::poll_fn;
+
+struct Upload(RecvStream);
+
+impl Body for Upload {
+    type Data = Bytes;
+    type Error = h2::Error;
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_end_stream()
+    }
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        match std::task::ready!(self.0.poll_data(cx)) {
+            Some(Ok(data)) => {
+                // read_upload polls only with an outstanding JS read credit.
+                self.0.flow_control().release_capacity(data.len())?;
+                Poll::Ready(Some(Ok(Frame::data(data))))
+            }
+            Some(Err(e)) => Poll::Ready(Some(Err(e))),
+            None => {
+                let trailers = std::task::ready!(self.0.poll_trailers(cx))?;
+                Poll::Ready(trailers.map(|fields| Ok(Frame::trailers(fields))))
+            }
+        }
+    }
+}
+
+fn reason(reset: &AtomicU64) -> Option<Reason> {
+    reset
+        .load(Ordering::Acquire)
+        .checked_sub(1)
+        .map(|code| Reason::from(code as u32))
+}
+
+async fn send_body(mut output: SendStream<Bytes>, mut body: ReplyBody, reset: Arc<AtomicU64>) {
+    loop {
+        let frame = tokio::select! {
+            _ = poll_fn(|cx| output.poll_reset(cx)) => return,
+            next = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)) => next,
+        };
+        if let Some(code) = reason(&reset) {
+            output.send_reset(code);
+            return;
+        }
+        match frame {
+            Some(Ok(frame)) => match frame.into_data() {
+                Ok(mut data) => {
+                    while !data.is_empty() {
+                        output.reserve_capacity(data.len());
+                        let Some(Ok(n)) = poll_fn(|cx| output.poll_capacity(cx)).await else {
+                            return;
+                        };
+                        let chunk = data.split_to(n.min(data.len()));
+                        if output.send_data(chunk, false).is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(frame) => {
+                    if let Ok(fields) = frame.into_trailers() {
+                        let _ = output.send_trailers(fields);
+                    }
+                    return;
+                }
+            },
+            Some(Err(_)) => {
+                output.send_reset(Reason::INTERNAL_ERROR);
+                return;
+            }
+            None => {
+                let _ = output.send_data(Bytes::new(), true);
+                return;
+            }
+        }
+    }
+}
+
+pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: I,
+    connection: u64,
+    server: u64,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
+    encrypted: bool,
+    grant: Arc<ListenerGrant>,
+    events: Events,
+    metrics: Arc<Metrics>,
+    lease: Arc<SocketLease>,
+) {
+    let mut cancel = grant.cancel.subscribe();
+    let mut stop = grant.stop_accepting.subscribe();
+    let mut builder = h2::server::Builder::new();
+    builder
+        .max_concurrent_streams(32)
+        .max_header_list_size(32768);
+    let mut conn = tokio::select! {
+        _=cancelled(&mut cancel)=>return,
+        _=cancelled(&mut stop)=>return,
+        handshake=tokio::time::timeout(IO_TIMEOUT,builder.handshake::<_,Bytes>(stream))=>match handshake {
+            Ok(Ok(conn))=>conn, _=>return,
+        },
+    };
+    let mut draining = false;
+    let mut tasks = FuturesUnordered::new();
+    let deadline = tokio::time::sleep(IO_TIMEOUT);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            biased;
+            _=cancelled(&mut cancel)=>return,
+            _=cancelled(&mut stop), if !draining=>{
+                draining=true;
+                deadline.as_mut().reset(tokio::time::Instant::now()+IO_TIMEOUT);
+                conn.graceful_shutdown();
+            },
+            _=&mut deadline, if draining=>return,
+            Some(_)=tasks.next(), if !tasks.is_empty()=>{},
+            item=conn.accept()=>{
+                let Some(Ok((req,mut reply)))=item else {return};
+                if tasks.len()>=32 {
+                    reply.send_reset(Reason::REFUSED_STREAM);
+                    continue;
+                }
+                let grant=grant.clone();
+                let events=events.clone();
+                let metrics=metrics.clone();
+                let weak=Arc::downgrade(&lease);
+                tasks.push(async move {
+                    let reply=Arc::new(Parent{
+                        id:reply.stream_id().as_u32(),
+                        uri:req.uri().clone(),
+                        sender:Mutex::new(reply)
+                    });
+                    let reset=Arc::new(AtomicU64::new(0));
+                    let response=service(req.map(Upload),Some(reply.clone()),Some(reset.clone()),None,Arc::new(()),
+                        None,None,None,connection,server,local,peer,encrypted,grant,events,metrics,weak).await;
+                    if let Some(code)=reason(&reset) {
+                        reply.sender.lock().unwrap_or_else(|e|e.into_inner()).send_reset(code);
+                        return;
+                    }
+                    let (mut parts,body)=response.into_parts();
+                    parts.headers.remove(hyper::header::CONNECTION);
+                    let end=body.is_end_stream();
+                    let result=reply.sender.lock().unwrap_or_else(|e|e.into_inner())
+                        .send_response(Response::from_parts(parts,()),end);
+                    if let Ok(out)=result {
+                        if !end { let _=tokio::time::timeout(IO_TIMEOUT,send_body(out,body,reset)).await; }
+                    }
+                });
+            }
+        }
+    }
+}
+
+// h2 permits PUSH_PROMISE both before and after the final response head.
+// Only synchronous calls on the sender are made under the lock.
+pub(super) struct Parent {
+    pub(super) id: u32,
+    uri: hyper::Uri,
+    pub(super) sender: Mutex<h2::server::SendResponse<Bytes>>,
+}
+
+impl NodeServer {
+    pub fn push(&mut self, parent: u64, request: &Value) -> Result<Value, String> {
+        let slot = self
+            .requests
+            .get(&parent)
+            .filter(|s| s.valid())
+            .ok_or("ERR_HTTP2_INVALID_STREAM")?;
+        let original = slot.h2.as_ref().ok_or("ERR_HTTP2_PUSH_DISABLED")?;
+        if self
+            .requests
+            .values()
+            .filter(|s| s.reset.is_some() && s.h2.is_none())
+            .count()
+            >= 16
+        {
+            return Err("ERR_HTTP2_OUT_OF_STREAMS".into());
+        }
+        let method = request[":method"].as_str().unwrap_or("GET");
+        let path = request[":path"].as_str().unwrap_or("/");
+        if !matches!(method, "GET" | "HEAD")
+            || !path.starts_with('/')
+            || request.to_string().len() > 16384
+        {
+            return Err("ERR_HTTP2_INVALID_PSEUDOHEADER".into());
+        }
+        let mut uri = original.uri.clone().into_parts();
+        uri.path_and_query = Some(path.parse().map_err(|_| "ERR_HTTP2_INVALID_PSEUDOHEADER")?);
+        let uri = hyper::Uri::from_parts(uri).map_err(|_| "ERR_HTTP2_INVALID_PSEUDOHEADER")?;
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .version(hyper::Version::HTTP_2);
+        for (key, value) in request.as_object().ok_or("ERR_INVALID_ARG_TYPE")? {
+            if !key.starts_with(':') {
+                builder =
+                    builder.header(key, value.as_str().ok_or("ERR_HTTP2_INVALID_HEADER_VALUE")?);
+            }
+        }
+        let promise = builder
+            .body(())
+            .map_err(|_| "ERR_HTTP2_INVALID_HEADER_VALUE")?;
+        let mut sender = original
+            .sender
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_request(promise)
+            .map_err(|_| "ERR_HTTP2_PUSH_DISABLED")?;
+        let stream = sender.stream_id().as_u32();
+        let rid = id();
+        let (head, rx) = oneshot::channel::<ReplyHead>();
+        let (output, data) = mpsc::channel(8);
+        let (abort, mut stopped) = watch::channel(false);
+        let reset = Arc::new(AtomicU64::new(0));
+        let trailers = Arc::new(Mutex::new(None));
+        let input = Arc::new(Mutex::new(None));
+        let grant = slot.grant.clone();
+        let mut cancel = grant.cancel.subscribe();
+        self.metrics
+            .active_http_requests
+            .fetch_add(1, Ordering::AcqRel);
+        let guard = RequestGuard {
+            _busy: Arc::new(()),
+            id: rid,
+            metrics: self.metrics.clone(),
+            events: self.events.clone(),
+            finished: false,
+            input: input.clone(),
+        };
+        let body = ReplyBody {
+            trailers: Some(trailers.clone()),
+            immediate: None,
+            rx: Some(data),
+            guard: Some(guard),
+            grant: Some(grant.clone()),
+            abort: Some(stopped.clone()),
+            events: Some(self.events.clone()),
+            id: rid,
+        };
+        self.requests.insert(
+            rid,
+            RequestSlot {
+                h2: None,
+                close_on_abort: None,
+                interim: None,
+                reset: Some(reset.clone()),
+                trailers,
+                grant,
+                head: Some(head),
+                pending_head: None,
+                output: Some(output),
+                read_credit: None,
+                body: input,
+                abort,
+                upgrade: None,
+                lease: slot.lease.clone(),
+            },
+        );
+        self.runtime.spawn(async move {
+            let serve=async {
+                let head=tokio::select!{
+                    _=cancelled(&mut stopped)=>{sender.send_reset(reason(&reset).unwrap_or(Reason::CANCEL));return;}
+                    _=poll_fn(|cx|sender.poll_reset(cx))=>return,
+                    ready=rx=>match ready {Ok(h)=>h,Err(_)=>return},
+                };
+                let mut response=Response::new(());
+                *response.status_mut()=head.status;
+                *response.headers_mut()=head.headers;
+                if let Ok(out)=sender.send_response(response,false) {send_body(out,body,reset).await;}
+            };
+            tokio::select! {
+                _=cancelled(&mut cancel)=>{},
+                _=tokio::time::timeout(IO_TIMEOUT,serve)=>{},
+            }
+        });
+        Ok(json!([rid, stream]))
+    }
+}

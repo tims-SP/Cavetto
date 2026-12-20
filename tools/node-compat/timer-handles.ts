@@ -76,6 +76,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
     ref() { return this.#reference(true); }
     unref() { return this.#reference(false); }
+    get _idleTimeout() { return this.#delay; }
     get _destroyed() { return !this.#resource; }
     hasRef() { return this.#referenced; }
     activeName() {

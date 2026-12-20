@@ -1020,7 +1020,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "限授权端点。客户端请求体缓冲后发送，响应按帧交付，单流请求及响应正文分别限 256 KiB。暂不支持 CONNECT、服务器推送、1xx 响应、完整会话控制和独立握手。"
+        "限宿主授权端点。客户端每流请求及响应正文各限 256 KiB。服务端推送限同源 GET 或 HEAD。CONNECT 由应用处理，不自动连接其他端点。尚不支持 performServerHandshake 与完整会话控制。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1031,7 +1031,10 @@
         "tools/node-compat/http2-compat.ts",
         "tools/node-compat/http-server.cjs",
         "crates/cavetto-spidermonkey/src/node_server.rs",
-        "tools/node-compat/linux-constants.json"
+        "tools/node-compat/linux-constants.json",
+        "crates/cavetto-spidermonkey/src/node_server/http2.rs",
+        "tools/node-compat/timer-key.ts",
+        "tools/node-compat/timer-handles.ts"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
@@ -1041,7 +1044,8 @@
       "tested_surfaces": [
         "受权 h2c 与 TLS ALPN 服务端和客户端，三路并发流",
         "默认设置、打包与解包、范围和自定义设置校验",
-        "Http2ServerRequest 与 Http2ServerResponse 的伪首部、状态码、分次写入、尾字段、流超时和关闭，客户端在正文结束前接收响应头和数据帧"
+        "Http2ServerRequest 与 Http2ServerResponse 的伪首部、状态码、分次写入、尾字段、流超时和关闭，客户端在正文结束前接收响应头和数据帧",
+        "48 个上游 http2-compat 文件覆盖客户端请求尾字段、真实 1xx、100-continue、103、CONNECT 事件、同源推送、重置与关闭、代理套接字和超时"
       ],
       "note": ""
     },
