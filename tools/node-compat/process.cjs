@@ -161,4 +161,11 @@ proc.exit = function exit(code) {
 };
 const uid = rpc("uid");
 if (uid !== null) proc.getuid = () => rpc("uid");
+// Only the native Node host dispatches these events after ticks and jobs.
+if (typeof terminateInstance === "function") {
+  Object.defineProperties(globalThis,{
+    __cavettoNodeUnhandledRejection: {value:(reason,promise)=>proc.emit("unhandledRejection",reason,promise)},
+    __cavettoNodeRejectionHandled: {value:(_reason,promise)=>proc.emit("rejectionHandled",promise)},
+  });
+}
 module.exports = proc;

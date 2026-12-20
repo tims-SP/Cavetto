@@ -50,6 +50,10 @@ pub(super) struct AsyncContext {
     current: RefCell<Root>,
     empty: RefCell<Root>,
     queued: RefCell<VecDeque<(usize, Root)>>,
+    #[cfg(not(target_os = "wasi"))]
+    rejections: RefCell<VecDeque<(Root, bool)>>,
+    #[cfg(not(target_os = "wasi"))]
+    notifying: RefCell<VecDeque<(Root, bool)>>,
     count: Cell<usize>,
     cleanup: RefCell<VecDeque<(Box<Heap<*mut JSFunction>>, Root)>>,
     tracer_installed: Cell<bool>,
@@ -84,6 +88,10 @@ impl AsyncContext {
             current: RefCell::new(root(ptr::null_mut())),
             empty: RefCell::new(root(ptr::null_mut())),
             queued: RefCell::default(),
+            #[cfg(not(target_os = "wasi"))]
+            rejections: RefCell::default(),
+            #[cfg(not(target_os = "wasi"))]
+            notifying: RefCell::default(),
             count: Cell::new(0),
             cleanup: RefCell::default(),
             tracer_installed: Cell::new(false),
@@ -168,6 +176,11 @@ impl AsyncContext {
                 ptr::from_ref(state).cast_mut().cast(),
             );
         }
+        #[cfg(not(target_os = "wasi"))]
+        {
+            self.rejections.borrow_mut().clear();
+            self.notifying.borrow_mut().clear();
+        }
         self.cleanup.borrow_mut().clear();
         self.queued.borrow_mut().clear();
         self.current.replace(root(ptr::null_mut()));
@@ -175,6 +188,74 @@ impl AsyncContext {
         api::SetJobQueue(cx, ptr::null_mut());
         glue::DeleteJobQueue(self.queue.replace(ptr::null_mut()));
     }
+    // Never call application code from the engine rejection tracker. A handler
+    // attached during the same checkpoint cancels the pending notification.
+    #[cfg(not(target_os = "wasi"))]
+    pub(super) fn track_rejection(&self, promise: *mut JSObject, handled: bool) {
+        if handled {
+            for queue in [&self.rejections, &self.notifying] {
+                let mut pending = queue.borrow_mut();
+                if let Some(index) = pending.iter().position(|(item, _)| item.get() == promise) {
+                    pending.remove(index);
+                    return;
+                }
+            }
+        }
+        self.rejections
+            .borrow_mut()
+            .push_back((root(promise), handled));
+    }
+
+    // Keep the current batch rooted across callbacks. New rejections wait until
+    // the next tick and promise queues have both drained again.
+    #[cfg(not(target_os = "wasi"))]
+    pub(super) fn notify_rejections(
+        &self,
+        cx: &mut JSContext,
+        global: mozjs::rust::HandleObject,
+    ) -> Result<bool, String> {
+        use mozjs::{
+            gc::ValueArray,
+            jsapi::HandleValueArray,
+            jsval::{ObjectValue, UndefinedValue},
+        };
+        if self.rejections.borrow().is_empty() {
+            return Ok(false);
+        }
+        self.notifying.swap(&self.rejections);
+        loop {
+            let next = self.notifying.borrow_mut().pop_front();
+            let Some((target, handled)) = next else { break };
+            rooted!(&in(cx) let promise = target.get());
+            rooted!(&in(cx) let mut reason = UndefinedValue());
+            rooted!(&in(cx) let mut result = UndefinedValue());
+            // SAFETY: The queue traces rejected promises until they are moved onto
+            // this thread's root stack. All handles are local to the single app realm.
+            unsafe {
+                api::JS_GetPromiseResult(promise.handle(), reason.handle_mut());
+                rooted!(&in(cx) let args = ValueArray::new([reason.get(), ObjectValue(promise.get())]));
+                let name = if handled {
+                    c"__cavettoNodeRejectionHandled"
+                } else {
+                    c"__cavettoNodeUnhandledRejection"
+                };
+                if !api::JS_CallFunctionName(
+                    cx,
+                    global,
+                    name.as_ptr(),
+                    &HandleValueArray::from(&args),
+                    result.handle_mut(),
+                ) {
+                    return Err(exception(cx));
+                }
+            }
+            if !handled && !(result.get().is_boolean() && result.get().to_boolean()) {
+                return Err("unhandled Promise rejection".into());
+            }
+        }
+        Ok(true)
+    }
+
     fn record(&self, cx: *mut RawJSContext) -> Result<(), String> {
         // SAFETY: `cx` is the live context passed in by the job-queue callback
         // owner, and this JSAPI call only reads its microtask bookkeeping.
@@ -244,6 +325,15 @@ unsafe extern "C" fn trace(trc: *mut JSTracer, data: *mut c_void) {
     let a = (&*data.cast::<State>()).async_context.as_ref().unwrap();
     a.current.borrow().trace(trc);
     a.empty.borrow().trace(trc);
+    #[cfg(not(target_os = "wasi"))]
+    for (promise, _) in a
+        .rejections
+        .borrow()
+        .iter()
+        .chain(a.notifying.borrow().iter())
+    {
+        promise.trace(trc);
+    }
     for (_, r) in a.queued.borrow().iter() {
         r.trace(trc);
     }

@@ -340,13 +340,22 @@ unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
 unsafe extern "C" fn track_rejection(
     _: *mut RawJSContext,
     _: bool,
-    _: js::HandleObject,
+    _promise: js::HandleObject,
     status: js::PromiseRejectionHandlingState,
     data: *mut c_void,
 ) {
     // SAFETY: the runtime passes the `State` pointer registered as its
     // rejection callback data, which stays alive for the runtime lifetime.
-    let count = unsafe { &(*data.cast::<State>()).unhandled };
+    let state = unsafe { &*data.cast::<State>() };
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if let Some(queue) = &state.async_context {
+        queue.track_rejection(
+            _promise.get(),
+            matches!(status, js::PromiseRejectionHandlingState::Handled),
+        );
+        return;
+    }
+    let count = &state.unhandled;
     count.set(match status {
         js::PromiseRejectionHandlingState::Unhandled => count.get().saturating_add(1),
         js::PromiseRejectionHandlingState::Handled => count.get().saturating_sub(1),
@@ -976,7 +985,14 @@ fn drain_jobs(
                 return Err(exception(cx));
             }
             if !first && !(ticks.get().is_boolean() && ticks.get().to_boolean()) {
-                return Ok(());
+                let Some(queue) = &_state.async_context else {
+                    return Ok(());
+                };
+                if !queue.notify_rejections(cx, _global)? {
+                    return Ok(());
+                }
+                first = true;
+                continue;
             }
             first = false;
             // SAFETY: This checkpoint owns the live context and has no native borrows.
