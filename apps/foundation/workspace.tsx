@@ -4,7 +4,7 @@ import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
 import { WorkspaceSection } from "./workspace-sections.tsx";
-import { Box, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
+import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
   deck: boolean;
@@ -56,21 +56,15 @@ function AppSwitcher(props: ShellProps) {
 function SessionSummary(props: PaneProps) {
   const session = () => props.state.workspace;
   const providers = () => session()?.apps ?? [];
-  const counts = () => {
-    const apps = providers();
-    const running = apps.filter(app => app.running).length;
-    const shown = apps.filter(app => app.visible).length;
-    return running + " running" + (apps.every(app => app.visible !== undefined) ? " · " + shown + " in layout" : "");
-  };
   return (
     <Box title="Current session">
       <label id="home-runtime" color={theme().ink} width="full" fontSize={14}>
-        {[session()?.platform, session()?.engine].filter(Boolean).join(" · ")}
+        {runtimeLabel(session())}
       </label>
       <Show when={providers().length}>
         <row align="center" justify="between" flexWrap={true} gap={8}>
           <label color={theme().muted} fontSize={14}>Built-in apps</label>
-          <label id="home-running" color={theme().ink} fontSize={14}>{counts()}</label>
+          <label id="home-running" color={theme().ink} fontSize={14}>{runningSummary(providers())}</label>
         </row>
       </Show>
       <row align="center" justify="between" flexWrap={true} gap={8}>

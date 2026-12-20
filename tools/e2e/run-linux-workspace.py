@@ -69,6 +69,36 @@ def search(view, title):
     view.report["keys"] = ["reader", "Tab", "Return", "Escape"]
 
 
+def review_settings(view):
+    """All secondary entries must lead to a view or back to the list."""
+    def reveal(name):
+        def fully_visible():
+            bounds = view.node(name)[0].get("bounds")
+            return bounds and bounds["height"] >= 25
+        if not fully_visible():
+            width, height = view.client
+            view.window.active()
+            view.window.command("mousemove", "--window", view.window.wid, width // 2, height // 2,
+                                "click", "--repeat", 12, "--delay", 80, 5)
+            until(fully_visible, f"settings shortcut {name}", timeout=30)
+
+    for section in ("runtime", "services", "about", "privacy"):
+        entry = "settings-open-" + section
+        reveal(entry)
+        view.click(entry, "settings-view-" + section)
+        if section == "privacy":
+            reveal("settings-privacy-apps")
+            view.snapshot("privacy")
+            view.click("settings-privacy-apps", "workspace-apps")
+            return
+        if section == "services":
+            view.node("settings-control-status", "Developer control")
+        if section == "about":
+            view.node("settings-platform", "Cavetto · Linux")
+        reveal("settings-back")
+        view.click("settings-back", entry)
+
+
 def reader(view, name, mixed):
     if mixed:
         view.node("article-body", "测试文章。")
@@ -118,6 +148,7 @@ def drive(options, env, *, host, cli, **_):
             view.snapshot("activity")
             view.click("nav-settings", "workspace-settings")
             view.snapshot("settings")
+            review_settings(view)
             view.click("nav-home", "nav-reader")
             search(view, title)
             reader(view, "reader-dark", mixed)

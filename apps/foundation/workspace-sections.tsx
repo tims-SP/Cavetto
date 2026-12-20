@@ -2,7 +2,8 @@
 import { createSignal, For, Show } from "solid-js";
 import { Action, Heading, theme } from "./app.tsx";
 import { Apps } from "./workspace-apps.tsx";
-import { Box, providerVersion, sections, type Mounted, type PaneProps, type Task } from "./workspace-ui.tsx";
+import { Settings } from "./workspace-settings.tsx";
+import { Box, providerVersion, runtimeLabel, sections, type Mounted, type PaneProps, type Task } from "./workspace-ui.tsx";
 
 const phases: Record<string, string> = {
   waiting: "Waiting for the library", preparing: "Preparing", committing: "Writing", verifying: "Verifying",
@@ -110,7 +111,7 @@ function Control(props: PaneProps) {
     <column gap={16} flexShrink={0}>
       <Box title="Current session">
         <label id="control-runtime" color={theme().ink}>
-          {[info()?.platform, info()?.engine].filter(Boolean).join(" · ")}
+          {runtimeLabel(info())}
         </label>
         <label id="control-availability" color={theme().muted}>
           {info()?.controlAvailable ? "Developer control is available." : "Developer control is unavailable."}
@@ -135,44 +136,6 @@ function Control(props: PaneProps) {
             </row>
           )}
         </For>
-      </Box>
-    </column>
-  );
-}
-
-function Settings(props: PaneProps) {
-  const active = () => props.state.workspace?.theme || "dark";
-  return (
-    <column gap={14} flexShrink={0}>
-      <Box title="Appearance">
-        <label id="appearance-summary" color={theme().muted}>
-          {active() === "light" ? "Light theme" : "Dark theme"}
-        </label>
-        <row gap={6} flexWrap={true}>
-          <Action id="theme-dark" primary={active() === "dark"}
-            onClick={() => props.request("appearance", { theme: "dark" })}>Dark</Action>
-          <Action id="theme-light" primary={active() === "light"}
-            onClick={() => props.request("appearance", { theme: "light" })}>Light</Action>
-        </row>
-        <Show when={props.state.workspace?.prefsError}>
-          <label id="appearance-error" color={theme().bad}>Cannot save appearance. Check profile access.</label>
-        </Show>
-      </Box>
-      <Box title="App layout">
-        <row gap={6} flexWrap={true}>
-          <For each={[["columns", "Tabs"], ["rows", "Sidebar"], ["deck", "Split deck"]] as const}>
-            {choice => (
-              <Action id={"settings-" + choice[0]} primary={props.state.skin === choice[0]}
-                onClick={() => props.request("switch_skin", { skin: choice[0] })}>{choice[1]}</Action>
-            )}
-          </For>
-        </row>
-      </Box>
-      <Box title="Storage">
-        <label fontSize={13} color={theme().muted}>Browse Cavetto Home and check file and app storage.</label>
-        <row>
-          <Action id="settings-files" onClick={() => props.request("files")}>Open Files</Action>
-        </row>
       </Box>
     </column>
   );

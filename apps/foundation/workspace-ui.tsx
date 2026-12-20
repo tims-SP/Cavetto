@@ -86,6 +86,22 @@ export function Box(props: { title: string; children?: unknown }) {
   );
 }
 
+const platforms = new Map([
+  ["linux", "Linux"], ["windows", "Windows"], ["macos", "macOS"],
+  ["android", "Android"], ["ios", "iOS"], ["web", "Web"],
+]);
+
+export function runtimeLabel(session?: ShellState["workspace"]) {
+  const platform = session?.platform || "";
+  return [platforms.get(platform) || platform, session?.engine].filter(Boolean).join(" · ");
+}
+
+export function runningSummary(apps: readonly Mounted[]) {
+  const running = apps.filter(app => app.running).length;
+  const shown = apps.filter(app => app.visible).length;
+  return running + " running" + (apps.every(app => app.visible !== undefined) ? " · " + shown + " in layout" : "");
+}
+
 export function providerVersion(app: Mounted | undefined) {
   if (!app) return "Unavailable";
   if (app.version) return "Version " + app.version;

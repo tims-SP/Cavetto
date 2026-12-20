@@ -10,7 +10,7 @@
 - **Apps** 显示内置应用和当前宿主提供的安装清单。可选内置应用被停用、卸载或加载失败时，分别提供启用、重新安装或重试入口。附加应用的查找按名称或应用 ID 匹配。**Details** 展示经宿主确认的发布者公钥指纹、签名包摘要和应用声明的能力。权限声明不代表已经授权。内置应用详情还可查看运行状态和关联的授权。首次扫描期间显示检查状态。**Running in this workspace** 仅表示当前工作台启动的独立窗口还在运行，关闭窗口后可再次打开。若提示部分安装记录无法读取或验签，先检查本机配置目录的访问权限，重新进入 **Apps**。仍然缺失时，使用受信安装管理器核查应用包和发布者。桌面安装管理器需要宿主支持。
 - **Activity** 显示最近保存结果和宿主提供的任务记录。每页显示 8 项，选 **Show issues** 查看失败、重名或结果不明的记录。已经完成的记录不保证文件当前仍然可读。进入 **Files** 查看最近回执，任务仍可取消时可在此取消。
 - **Control** 显示本次会话的引擎、场景版本和运行中的应用。控制服务可用性由宿主报告，页面不暴露令牌。
-- **Settings** 可选择深色或浅色，切换标签页、侧栏和分屏布局，或进入 **Files** 查看空间使用量。移动端使用底部导航。实际控件能力取决于宿主和视窗。
+- **Settings** 的 **Appearance** 可选择深色或浅色，**General** 可切换标签页、侧栏和分屏布局。通过 **Storage & data** 打开文件或查看保存历史。向下滚动可从 **Privacy & security** 进入应用权限详情，在 **Runtime & resources** 查看当前平台、引擎与内置应用数量，在 **Services & connections** 核对开发控制和安装管理器是否可用，或从 **About & recovery** 查看 Shell 版本并核查中断后的保存与安装状态。点击 **Back to settings** 返回分类列表。打开设置不会授予应用权限。移动端使用底部导航。
 
 ### 管理桌面上的应用连接
 
@@ -43,6 +43,23 @@ cargo test --locked -p cavetto-foundation
 ```
 
 这些命令验证组件行为和 Rust 组合。窗口、平台输入和签名安装需要单独验收。当前状态以[产品目录](../../docs/product/feature-catalog.md)为准。
+
+### Linux 工作台真实交互验收
+
+安装 Linux 宿主依赖、Noto CJK 字体、Python 与 Pillow、Xvfb、xauth、xfwm4、D-Bus、xprop、xdotool 和 ImageMagick。从仓库根目录执行以下命令。每个测试独立创建虚拟 X11 桌面，使用 XTEST 发送鼠标和键盘输入，记录实际客户区尺寸、程序与应用摘要、操作和窗口原图。这里的 `release` 指应用 JS 构建，默认宿主和 CLI 来自 `target/debug`。
+
+```sh
+node tools/build.mjs --all --profile=release
+cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli --bins
+reports=$(mktemp -d)
+python3 tools/e2e/run-linux-reading.py --out "$reports/reading"
+python3 tools/e2e/run-linux-workspace.py --width 320 --height 568 \
+  --feed tests/fixtures/foundation.xml --out "$reports/narrow"
+python3 tools/e2e/run-linux-workspace.py --width 960 --height 680 --scale 1.5 \
+  --feed tests/fixtures/foundation.xml --out "$reports/scaled"
+```
+
+阅读测试使用默认欢迎文章，检查分屏标题、翻页、搜索与暂存操作。工作台测试使用中英文夹具，检查五个主入口、设置详情、键盘搜索、最近打开、两种主题和重启恢复。窗口测试不覆盖分发安装或长期运行。
 
 ### Linux 桌面与签名应用的联动验收
 
