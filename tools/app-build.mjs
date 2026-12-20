@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** @param {Uint8Array} bytes */
+/** @param {Uint8Array | string} bytes */
 function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -178,7 +178,11 @@ async function publish(directory, files) {
  * @param {{
  *   entry: string, output: string, artifactId: string, framework: string, profile: string,
  *   app?: { name: string, version: number, permissions: readonly string[] },
- *   acceptedModules?: readonly string[], configBytes?: Uint8Array
+ *   acceptedModules?: readonly string[], configBytes?: Uint8Array,
+ *   node?: {
+ *     plugin: (record: (id: string, contents: string) => void) => import("esbuild").Plugin,
+ *     banner: Record<string, string>
+ *   }
  * }} options
  * @returns {Promise<void>}
  */

@@ -16,9 +16,16 @@ const { outputFiles } = require('esbuild').buildSync({
   entryPoints: [require.resolve('./host-globals.cjs')], platform: 'browser',
   bundle: true, write: false, format: 'cjs',
 });
-const guestModule = { exports: {} };
-new Function('module', 'exports', outputFiles[0].text)(guestModule, guestModule.exports);
-guestModule.exports.installEncoding();
+const fs = require('node:fs');
+const path = require('node:path');
+const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cavetto-encoding-'));
+try {
+  const entry = path.join(directory, 'adapter.cjs');
+  fs.writeFileSync(entry, outputFiles[0].contents, { flag: 'wx' });
+  require(entry).installEncoding();
+} finally {
+  fs.rmSync(directory, { recursive: true, force: true });
+}
 const { Buffer: guest, TextEncoder: GuestEncoder } = globalThis;
 assert.notEqual(guest, reference);
 assert.notEqual(GuestEncoder, NativeEncoder);

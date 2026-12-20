@@ -68,6 +68,8 @@ impl UiEventSink for JsQueue {
     }
 }
 
+#[cfg(feature = "node-compat")]
+mod node_selection;
 pub mod project;
 #[cfg(feature = "devtools")]
 pub mod replay_target;
@@ -1236,7 +1238,35 @@ pub fn start_host(
     data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
 ) -> Result<HostRuntimeInit, String> {
+    start_host_with_node_selection(
+        bundle_source,
+        framework,
+        profile,
+        data_dir,
+        ui_backend,
+        None,
+    )
+}
+
+/// Start a development host with an explicit Node selection from the launcher.
+///
+/// # Errors
+/// Rejects a bundle outside the launch selection or a failed host startup.
+pub fn start_host_with_node_selection(
+    bundle_source: BundleSource,
+    framework: String,
+    profile: String,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+    selection: Option<&str>,
+) -> Result<HostRuntimeInit, String> {
+    #[cfg(not(feature = "node-compat"))]
+    if selection.is_some() {
+        return Err("Node selection requires the node-compat host feature".into());
+    }
     let mut bundle = bundle_source.load_bundle()?;
+    #[cfg(feature = "node-compat")]
+    let node_artifacts = bundle.selected_node_artifacts(&profile, selection)?;
     let metadata = bundle.take_metadata();
     let framework = match &bundle {
         RuntimeBundle::Foundation(_) => "foundation".to_owned(),
@@ -1283,6 +1313,8 @@ pub fn start_host(
         shared.clone(),
         wake_tx,
         sm_host::HostServices {
+            #[cfg(feature = "node-compat")]
+            node_artifacts,
             #[cfg(feature = "devtools")]
             tools: tools.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),

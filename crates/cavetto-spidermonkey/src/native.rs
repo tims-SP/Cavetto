@@ -848,6 +848,13 @@ impl Runtime {
         #[cfg(feature = "node-compat")]
         if let Some(code) = startup.exit_code {
             app.finish_exit(code);
+            // Initial scripts can expose a terminal frame. A reload must
+            // produce a bindable worker, even when recovering after an exit.
+            if previous.is_some() {
+                return Err(format!(
+                    "reload candidate exited during startup (code {code})"
+                ));
+            }
         }
         self.instances.insert(target.instance, app);
         Ok(target)

@@ -61,7 +61,12 @@ test("Node selection cannot be lost or widened on a prebuilt application", () =>
     assert.deepEqual(nativePlan([...args, "--node-compat=books"]).nodeFlags, ["--node-compat=books"]);
     const plan = nativePlan(["--node-compat=feed-reader", "--node-worker=./worker.ts"]);
     assert.equal(plan.nodeFlags.length, 2);
-    assert.ok(plan.hostArgs.every(arg => !arg.startsWith("--node-")));
+    assert.deepEqual(plan.hostArgs.filter(arg => arg.startsWith("--node-")), ["--node-compat=feed-reader"]);
+    assert.ok(nativePlan([...args, "--node-compat"]).hostArgs.includes("--node-compat=books"));
+    assert.throws(() => nativePlan([...args, "--profile=debug", "--node-compat=books"]), /Node/);
+    writeFileSync(bundle + ".manifest.json", JSON.stringify({ artifact_id: "books:debug:extra", node_compat: true }));
+    assert.throws(() => nativePlan([...args, "--node-compat=books"]), /Node/);
+    assert.throws(() => nativePlan([...args, "--node-compat"]), /Node/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -517,7 +517,14 @@ fn start_vm(
         }
         Some(_) => {}
     }
-    runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(app)?)
+    let target = runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(app)?)?;
+    // A script can exit after publishing a valid final scene. Only live
+    // providers may be mounted, including optional restores and skin probes.
+    if let Err(error) = runtime.subject(target) {
+        runtime.close(target)?;
+        return Err(error);
+    }
+    Ok(target)
 }
 
 fn activate_core_app(core: &mut Core, app: &str) -> Result<Subject, String> {

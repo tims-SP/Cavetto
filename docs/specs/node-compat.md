@@ -48,7 +48,7 @@
 
 ### 原生实例退出
 
-`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
+`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。原生重载候选在启动时退出，不能顶替原实例，即使原实例已退出。Foundation 只挂载存活的提供方，恢复失败时回滚安装或启用状态，可选皮肤退出时回退到标准外壳。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
 
 ## 2. 阶段策略与密码学选型（R8–R13）
 
@@ -66,7 +66,7 @@ npm run preview:web -- --node-compat=feed-reader
 npm run test:node:engine
 ```
 
-- **开发入口**。Linux 和 Web Preview 在同一次构建中仅为所选目标写入 `node_compat`，保留现有源码映射和模块摘要。重复选项、空目标、SDK 项目模式与签名安装模式下的 Node 参数会报错。原生独立包的显式目标须匹配清单身份，重新加载不能扩大初次启动时的授权范围。
+- **开发入口**。Linux 和 Web Preview 在同一次构建中仅为所选目标写入 `node_compat`，保留现有源码映射和模块摘要。重复选项、空目标、SDK 项目模式与签名安装模式下的 Node 参数会报错。原生开发入口把所选应用传给宿主。独立包即使只传 `--node-compat`，也会在构建宿主前锁定所读应用名。原生宿主按实际加载的完整产物身份和构建配置核对选择，未选择时默认拒绝。重载以首次通过验证的产物身份为上限，不能从新清单扩大权限。
 - **分发限制**。Foundation v1 签名格式无法保存 Node 运行要求。打包器拒绝带此要求的应用和皮肤。开发宿主的选项不会赋予已安装的包额外权限。
 - **构建与加载**。可用逗号列出多个应用，单独传 `--node-compat` 会为全部选中目标启用。构建器将静态 npm 依赖打包进应用，`import` 与 `require` 共用每个实例的内建模块表。`createRequire` 只解析当前表内的模块，不从文件系统读取源码。`node:sqlite`、`node:test` 和 `node:test/reporters` 须带前缀。
 - **宿主与权限**。manifest 的 `node_compat` 只表示申请。原生宿主须编译 `node-compat` 并调用 `Runtime::configure_node_apps`，由受信任的宿主按应用选择 `NodeConfig`。开发宿主使用 `NodeConfig::sandboxed`，只授予应用私有文件，[Foundation](../../apps/foundation/app.tsx) 使用 Core 安装分配的沙箱。网络目标、监听、DNS、UDP、服务端证书及外部命令须由宿主另外配置。就绪通知按应用和代次投递，宿主调用 `pump_node_ready` 处理完成事件，关闭或替换后的通知失效。
