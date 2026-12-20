@@ -689,7 +689,7 @@
       "platform_limits": [],
       "restrictions": [
         "复用 AsyncLocalStorage 和事件分发，未实现整个进程的未捕获异常恢复。",
-        "反向加载异常的调用点使用 SpiderMonkey 的函数名与打包文件位置，和 Node 堆栈不同。"
+        "反向加载冲突的错误码与首个命名加载函数的调用位置已对齐，启用 sourcemap 时报告原始用户位置，整段原始堆栈仍不完全相同。"
       ],
       "source_refs": [
         "tools/node-compat/domain.ts",
@@ -698,11 +698,12 @@
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/domain-stack-interop.mts"
       ],
       "tested_surfaces": [
         "成员和嵌套栈管理、bind/intercept、EventEmitter 隐式归属与错误转发",
-        "异常捕获回调和 domain 的加载互斥，反向加载时的堆栈格式另行诊断",
+        "异常捕获回调和 domain 的加载互斥，反向加载冲突定位首个命名加载函数，启用 sourcemap 时报告原始用户位置",
         "members 的原型描述符和新实例的初始成员列表"
       ],
       "note": ""
