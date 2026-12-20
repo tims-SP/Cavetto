@@ -2,7 +2,7 @@
 // Independent from the frozen 142-file baseline. Use the upstream files intact.
 import {execFileSync, spawnSync} from "node:child_process";
 import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
-import {join, resolve} from "node:path";
+import {dirname, join, resolve} from "node:path";
 import {networkInterfaces,tmpdir} from "node:os";
 import {build, type Plugin} from "esbuild";
 import config from "./build.cjs";
@@ -426,6 +426,7 @@ try {
       .replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")}:undefined;
     const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
       plugins:[harness,config.app]};
+    const sourceMaps = !esm && text.includes("__filename") && text.includes(".stack");
     if (esm) {
       // Resolve ESM and top-level await together, then run the self-contained
       // entry in an async scope on the classic-script host.
@@ -433,9 +434,22 @@ try {
       const [file] = outputFiles;
       if (!file || outputFiles.length !== 1) throw Error("Expected a single bundled entry");
       writeFileSync(outfile, "(async () => {\n"+file.text+"\n})();");
-    } else await build(bundle);
+    } else {
+      if (!sourceMaps) await build(bundle);
+      else {
+        const {outputFiles} = await build({...bundle,write:false,sourcemap:"inline",sourcesContent:false});
+        const [file] = outputFiles;
+        if (!file || outputFiles.length !== 1) throw Error("Expected a single bundled entry");
+        const match = file.text.match(/\/\/# sourceMappingURL=data:application\/json;base64,([^\s]+)\s*$/);
+        if (!match) throw Error("Expected an inline source map");
+        const map = JSON.parse(Buffer.from(match[1]!, "base64").toString("utf8"));
+        map.sources = map.sources.map((src:string)=>resolve(dirname(outfile),src)===resolve(source)?filename:src);
+        writeFileSync(outfile,file.text.slice(0,match.index)+"//# sourceMappingURL=data:application/json;base64,"+Buffer.from(JSON.stringify(map)).toString("base64")+"\n");
+      }
+    }
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_SOURCE_MAPS:sourceMaps?"1":undefined,
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
           (test==="fs-write-stream-patch-open" || test==="worker-process-env")?JSON.stringify([filename,"child"]):undefined,
         BENCH_UNIX_BINDINGS:test==="net-boundsocket" ? JSON.stringify([

@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-type CallSites = typeof import("./call-sites.ts").getCallSites;
+type CallSites = typeof import("./call-sites.ts").getDomainFrames;
 type Capture = (error:unknown)=>void;
 let callback:Capture|null = null;
 let domainOrigin:string|undefined;

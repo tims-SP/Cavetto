@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {invalidType} from "./module-errors.ts";
 import type {findSourceMap, getSourceMapsSupport} from "./source-map-cache.ts";
+import {fileURLToPath} from "./url-helpers.ts";
 
 type Frame = [string, number, string, number, number];
 const host = globalThis as typeof globalThis & {
@@ -29,6 +30,30 @@ function rangeError(value:number):never {
     {code:"ERR_OUT_OF_RANGE"});
 }
 
+function mapFrames(frames:Frame[], applyMap:boolean, preserveName:boolean) {
+  return frames.map(([functionName,id,file,lineNumber,columnNumber])=>{
+    const scriptName = entry?.name === file ? entry.file : file;
+    if (applyMap && entry?.name === file) {
+      const row = entry.maps.findSourceMap(scriptName)?.findEntry(lineNumber-1,columnNumber-1);
+      if (row?.originalSource && row.originalLine !== undefined && row.originalColumn !== undefined) {
+        const column = row.originalColumn+1;
+        let source = row.originalSource;
+        if (preserveName && source.startsWith("file:")) {
+          try { source = fileURLToPath(source); }
+          catch {}
+        }
+        return Object.assign(Object.create(null), {
+          functionName:preserveName ? functionName : row.name || functionName, scriptName:source,
+          lineNumber:row.originalLine+1, column, columnNumber:column,
+        });
+      }
+    }
+    return Object.assign(Object.create(null), {
+      functionName,scriptId:String(id),scriptName,lineNumber,columnNumber,column:columnNumber,
+    });
+  });
+}
+
 export function getCallSites(frameCount:unknown = 10, options?:unknown) {
   if (options === undefined && typeof frameCount === "object") {
     options = frameCount;
@@ -48,21 +73,11 @@ export function getCallSites(frameCount:unknown = 10, options?:unknown) {
   if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > 200) rangeError(frameCount);
   if (!capture) throw new Error("Missing native stack capture");
   const frames = capture(frameCount);
-  const applyMap = sourceMap ?? entry?.maps.getSourceMapsSupport().enabled;
-  return frames.map(([functionName,id,file,lineNumber,columnNumber])=>{
-    const scriptName = entry?.name === file ? entry.file : file;
-    if (applyMap && entry?.name === file) {
-      const row = entry.maps.findSourceMap(scriptName)?.findEntry(lineNumber-1,columnNumber-1);
-      if (row?.originalSource && row.originalLine !== undefined && row.originalColumn !== undefined) {
-        const column = row.originalColumn+1;
-        return Object.assign(Object.create(null), {
-          functionName:row.name || functionName, scriptName:row.originalSource,
-          lineNumber:row.originalLine+1, column, columnNumber:column,
-        });
-      }
-    }
-    return Object.assign(Object.create(null), {
-      functionName,scriptId:String(id),scriptName,lineNumber,columnNumber,column:columnNumber,
-    });
-  });
+  const applyMap = typeof sourceMap === "boolean" ? sourceMap : !!entry?.maps.getSourceMapsSupport().enabled;
+  return mapFrames(frames, applyMap, false);
+}
+
+export function getDomainFrames() {
+  if (!capture) throw new Error("Missing native stack capture");
+  return mapFrames(capture(10), true, true);
 }
