@@ -471,7 +471,8 @@ try {
       const payload = Buffer.from(JSON.stringify(map)).toString("base64");
       writeFileSync(outfile,js.text+"\n//# sourceMappingURL=data:application/json;base64,"+payload+"\n");
     } else await build(bundle);
-    const clusterEntry=test.startsWith("cluster-") && text.includes("cluster.fork");
+    const clusterSupervisor=test==="cluster-fork-windowsHide";
+    const clusterEntry=!clusterSupervisor && test.startsWith("cluster-") && text.includes("cluster.fork");
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_EXEC_ARGV:(permissionExec ? flags.includes("--allow-child-process")
@@ -479,9 +480,10 @@ try {
           ? JSON.stringify([filename,"replaced"]) : undefined,
         BENCH_CREDENTIALS:["process-euid-egid","process-uid-gid","process-initgroups","process-setgroups"].includes(test)?"1":"0",
         BENCH_SOURCE_MAPS:sourceMaps?"1":undefined,
+        BENCH_CLUSTER_PRIMARY:clusterSupervisor?"1":"0",
         BENCH_CLUSTER_LISTEN:clusterEntry?"1":"0",
         BENCH_CLUSTER:clusterEntry?"1":"0",
-        BENCH_NODE_ENTRY_ARGV:clusterEntry?JSON.stringify([filename]):test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
+        BENCH_NODE_ENTRY_ARGV:clusterSupervisor?JSON.stringify([filename,"--cluster"]):clusterEntry?JSON.stringify([filename]):test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):
           (test==="fs-write-stream-patch-open" || test==="worker-process-env")?JSON.stringify([filename,"child"]):undefined,
         BENCH_UNIX_BINDINGS:test==="net-boundsocket" ? JSON.stringify([
           ...["addr","server","src","dst","reconnect","reconnect-src"].map(suffix=>"/official-tmp/node.sock-"+suffix),

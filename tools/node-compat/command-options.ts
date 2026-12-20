@@ -8,8 +8,9 @@ export type Options = {
   maxBuffer?:number;
   signal?:AbortSignal;
   encoding?:BufferEncoding | "buffer" | null;
-  stdio?:"ignore" | "pipe" | ["ignore",number,"pipe"];
+  stdio?:"ignore" | "pipe" | ["ignore",number,"pipe"] | ["ignore","ignore","ignore","ipc"];
   shell?:false;
+  detached?:boolean;
 };
 export type Result = {pid?:number, error?:string, code?:number|null, signal?:number|null, stdout?:string, stderr?:string};
 
@@ -28,7 +29,7 @@ export function entryEnvironment(options:Options) {
   const entries=Object.entries(env).filter(([,value])=>value!==undefined);
   return Object.fromEntries(entries.map(([key,value])=>[noNull(key,"env"),noNull(String(value),"env")]));
 }
-export function normalize(file:string,args:string[]|Options,options:Options,entry=false) {
+export function normalize(file:string,args:string[]|Options,options:Options,entry=false,allowIpc=false) {
   if(typeof file!=="string") invalid("file");
   if(!file) invalid("file","ERR_INVALID_ARG_VALUE");
   noNull(file,"file");
@@ -47,14 +48,17 @@ export function normalize(file:string,args:string[]|Options,options:Options,entr
   }
   if(signal!=null && !(signal instanceof AbortSignal)) invalid("options.signal");
   if(encoding && encoding!=="buffer" && !Buffer.isEncoding(encoding)) throw failure("ERR_UNKNOWN_ENCODING");
-  if(!/^[a-zA-Z0-9_.-]+$/.test(file) || shell || (stdio!=null && stdio!=="pipe" && stdio!=="ignore")) throw failure("EACCES");
+  const entryIpc=allowIpc && entry && Array.isArray(stdio) && stdio.length===4 && stdio[0]==="ignore" && stdio[1]==="ignore" && stdio[2]==="ignore" && stdio[3]==="ipc";
+  if(!/^[a-zA-Z0-9_.-]+$/.test(file) || shell || (stdio!=null && stdio!=="pipe" && stdio!=="ignore" && !entryIpc)) throw failure("EACCES");
   const allowed=["timeout","maxBuffer","encoding","signal","stdio","shell"];
   if(entry) {
     allowed.push("env");
+    if(entryIpc) allowed.push("detached");
     if(options.env!=null && typeof options.env!=="object") invalid("options.env");
+    if(options.detached!=null && typeof options.detached!=="boolean") invalid("options.detached");
   }
   if(Object.keys(options).some(key=>!allowed.includes(key))) throw failure("EACCES");
-  return {file,argv,options};
+  return {file,argv,options,entryIpc};
 }
 
 // exec accepts simple command lines. Quotes and escapes group literal argv

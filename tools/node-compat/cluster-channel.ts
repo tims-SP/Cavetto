@@ -53,6 +53,19 @@ export function notifyListening(address:{family:string,address:string,port:numbe
 
 export function installClusterChild(): number {
   const id: unknown = rpc("cluster_id");
+  if(id===-1){
+    // A spawned primary has an upstream process channel but no worker id.
+    // Only message/disconnect listeners should keep that channel referenced.
+    attachCluster(process,0);
+    const watched=(name:string|symbol)=>name==="message" || name==="disconnect";
+    process.on("newListener",name=>{if(watched(name)) rpc("primary_ref",true);});
+    process.on("removeListener",name=>{
+      if(watched(name) && !process.listenerCount("message") && !process.listenerCount("disconnect")){
+        rpc("primary_ref",false);
+      }
+    });
+    return 0;
+  }
   if (typeof id !== "number" || id <= 0) return 0;
   attachCluster(process as unknown as ClusterTarget, 0);
   rpc("cluster_send", 0, ["online"]);

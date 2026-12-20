@@ -48,15 +48,15 @@ export class ChildProcess extends EventEmitter {
   }
   #start(file:string,args:string[],options:Options,callback?:Callback,clusterId?:number) {
     const entry=file===process.execPath;
-    const {argv,options:opts}=normalize(entry?"cavetto":file,args,options,entry);
+    const {argv,options:opts,entryIpc}=normalize(entry?"cavetto":file,args,options,entry,true);
     options=opts;
     const {signal,encoding="utf8",stdio}=options;
     const output=(data:Buffer)=>decode(data,encoding);
     this.spawnfile=file;
     this.spawnargs=[file,...argv];
-    this.stdout=stdio==="ignore"?null:new Readable({read() {}});
-    this.stderr=stdio==="ignore"?null:new Readable({read() {}});
-    this.stdio=[this.stdin,this.stdout,this.stderr];
+    this.stdout=stdio==="ignore"||entryIpc?null:new Readable({read() {}});
+    this.stderr=stdio==="ignore"||entryIpc?null:new Readable({read() {}});
+    this.stdio=entryIpc?[null,null,null,null]:[this.stdin,this.stdout,this.stderr];
     const out=this.stdout, err=this.stderr;
     const abort = () => this.kill();
     // Capture the host-owned pid locally: the public pid is mutable and may be
@@ -91,6 +91,7 @@ export class ChildProcess extends EventEmitter {
       const limit=options.maxBuffer ?? 262144;
       const launch:{id:number,pid:number}=clusterId!==undefined
         ? rpc("cluster_spawn",argv,timeout,limit,entryEnvironment(opts),clusterId)
+        : entryIpc ? rpc("entry_ipc_spawn",argv,timeout,limit,entryEnvironment(opts))
         : entry ? rpc("entry_spawn",argv,timeout,limit,entryEnvironment(opts))
         : rpc("child_spawn",file,argv,timeout,limit);
       this.#id=launch.id;
@@ -98,7 +99,7 @@ export class ChildProcess extends EventEmitter {
       launchPid=launch.pid;
       this.pid=launch.pid;
       launched(launch.pid, launch.id);
-      if(clusterId!==undefined) require("./cluster-channel.ts").attachCluster(this,launch.id);
+      if(clusterId!==undefined || entryIpc) require("./cluster-channel.ts").attachCluster(this,launch.id);
     } catch (error) {
       const code = (error as {code?:string}).code ?? "EIO";
       queueMicrotask(() => finish({error:code}));
