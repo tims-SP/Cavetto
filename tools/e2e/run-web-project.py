@@ -201,10 +201,10 @@ class Project(NotesProject):
             return item and item.get("value") == text
         until(matches, "complete text accepted by the application", timeout=25)
 
-    def next_generation(self, previous):
+    def next_generation(self, previous, *, control="save-note"):
         until(lambda: self.state()["generation"] == previous + 1, "a single generation change")
-        self.node("save-note")
-        self.check_map()
+        self.node(control)
+        self.check_map(control)
         self.check_worker(replaced=True)
         state = self.state()
         require(state["generation"] == previous + 1, "generation changed while inspecting reload")
