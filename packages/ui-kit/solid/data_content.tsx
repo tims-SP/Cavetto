@@ -4,13 +4,11 @@ import { themes } from "../tokens.js";
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ScrollAreaProps extends BaseProps { height?: number | string | undefined; width?: number | string | undefined; }
 interface SidebarProps extends BaseProps { collapsed?: boolean | undefined; width?: number | undefined; }
-interface CarouselProps extends BaseProps { items?: unknown[] | undefined; index?: number | undefined; onIndexChange?: ((index: number) => void) | undefined; }
 interface ResizableProps extends BaseProps { split?: number | undefined; left?: unknown; right?: unknown; }
 interface TableColumn { header: string; key: string; }
 type TableRow = Record<string, unknown>;
 interface TableProps extends BaseProps { columns?: TableColumn[] | undefined; rows?: TableRow[] | undefined; }
 interface DataTableProps extends TableProps { onSort?: ((key: string) => void) | undefined; }
-interface PaginationProps extends BaseProps { page?: number | undefined; totalPages?: number | undefined; onPageChange?: ((page: number) => void) | undefined; }
 interface ChartProps extends BaseProps { name?: string | undefined; values?: readonly number[] | undefined; }
 interface BubbleProps extends BaseProps { text?: unknown; }
 interface CodeBlockProps extends BaseProps { code?: unknown; }
@@ -34,19 +32,6 @@ export function Sidebar(props: SidebarProps) {
     <column id={props.id} width={props.collapsed ? 56 : props.width || 220} background={themes.dark.card} color={themes.dark.cardForeground} padding={8} gap={6}>
       {props.children}
     </column>
-  );
-}
-
-/** UI Kit primitive for the `Carousel` component. */
-export function Carousel(props: CarouselProps) {
-  const items = () => props.items || [];
-  const idx = () => Math.max(0, Math.min(items().length - 1, props.index ?? 0));
-  return (
-    <row id={props.id} gap={8} align="center">
-      <button size="sm" onClick={() => props.onIndexChange?.(Math.max(0, idx() - 1))}>Prev</button>
-      <panel flex={1}>{items()[idx()]}</panel>
-      <button size="sm" onClick={() => props.onIndexChange?.(Math.min(items().length - 1, idx() + 1))}>Next</button>
-    </row>
   );
 }
 
@@ -114,18 +99,7 @@ export function DataTable(props: DataTableProps) {
 }
 
 export { Calendar, DatePicker } from "./calendar";
-
-/** UI Kit primitive for the `Pagination` component. */
-export function Pagination(props: PaginationProps) {
-  const page = () => props.page ?? 1;
-  return (
-    <row id={props.id} role="navigation" gap={6}>
-      <button size="sm" onClick={() => props.onPageChange?.(Math.max(1, page() - 1))}>Prev</button>
-      <label>{`Page ${page()} / ${props.totalPages ?? 1}`}</label>
-      <button size="sm" onClick={() => props.onPageChange?.(Math.min(props.totalPages ?? 1, page() + 1))}>Next</button>
-    </row>
-  );
-}
+export { Carousel, Pagination } from "./navigation";
 
 /** UI Kit primitive for the `Chart` component. */
 export function Chart(props: ChartProps) {

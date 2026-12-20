@@ -139,7 +139,7 @@ export function Popover(props: PopoverProps) {
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
-        {props.children}
+        <column padding={12} gap={8}>{props.children}</column>
       </OverlaySurface>
     </column>
   );
@@ -155,7 +155,9 @@ export function Tooltip(props: TooltipProps) {
         open={props.open} onOpenChange={props.onOpenChange}
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
-        <label fontSize={11}>{props.content}</label>
+        <column padding={6}>
+          <label fontSize={11}>{props.content}</label>
+        </column>
       </OverlaySurface>
     </column>
   );
