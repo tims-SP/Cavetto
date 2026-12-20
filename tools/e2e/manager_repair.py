@@ -1,6 +1,7 @@
 """Separate recovery scenario for the signed-app manager, always in a disposable profile."""
 
 from copy import copy
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -108,7 +109,29 @@ def alternate(driver):
     return changed, candidate
 
 
-def verify_repair(driver, path, damaged, disabled):
+def read_review(driver, path, damaged, stage):
+    driver.click("Verify package")
+    driver.read(stage, "Repair app", "Cancel", conditions=("Signature verified", PRIMARY, "Version 1",
+                "Restore the exact installed file", "storage app"))
+    fingerprint(driver.screen.image, driver.publisher, driver.env)
+    require(archive_state(path) == damaged, "Review changed the file before approval")
+    driver.record("trusted-fingerprint", version=1, sha256=driver.publisher)
+
+
+def replace_fault(path, damaged):
+    """Exercise the identity check even when a replacement has exactly the same bytes."""
+    prior = path.stat()
+    require(path.resolve() == path and prior.st_nlink == 1 and 0 < prior.st_size < OVERSIZED_BYTES
+            and archive_state(path) == damaged, "Expected the reviewed small damaged file")
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        replacement = Path(temp) / "copy.bin"
+        shutil.copyfile(path, replacement)
+        replacement.replace(path)
+    require(not os.path.samestat(prior, path.stat()) and archive_state(path) == damaged,
+            "Expected a new file identity and unchanged bytes")
+
+
+def verify_repair(driver, path, damaged, disabled, *, oversized):
     """Both a valid update and a same-version build with a different digest must fail."""
     driver.offer("wrong-version", 2, repair=True)
     reject(driver, "update", path, damaged, driver.versions[2])
@@ -119,12 +142,15 @@ def verify_repair(driver, path, damaged, disabled):
     reject(driver, "same-version", path, damaged, candidate)
     driver.pick_archive(driver.archive(1))
     driver.read("original", "Verify package", conditions=("Journal 1", "publisher pub"))
-    driver.click("Verify package")
-    driver.read("review", "Repair app", "Cancel", conditions=("Signature verified", "Version 1",
-                "Restore the exact installed file", "storage app"))
-    fingerprint(driver.screen.image, driver.screen.text, driver.publisher, driver.env)
-    require(archive_state(path) == damaged, "Review changed the file before approval")
-    driver.record("trusted-fingerprint", version=1, sha256=driver.publisher)
+    read_review(driver, path, damaged, "review")
+    if not oversized:
+        replace_fault(path, damaged)
+        driver.click("Repair app")
+        driver.read("expired", "Verify package", conditions=("installation changed", "review the repair again"),
+                    missing=("Repair app",))
+        require(archive_state(path) == damaged, "A stale approval changed the replacement file")
+        driver.record("expired-review-rejected", same_bytes=True, changed_identity=True)
+        read_review(driver, path, damaged, "review-again")
     driver.click("Repair app")
     driver.read("repaired", "Manage", "Install or update",
                 conditions=("App repaired", "Disabled", "Field Journal", "Pocket Scribe"))
@@ -158,7 +184,7 @@ def repair(driver, *, oversized=False):
                     conditions=("Unavailable installations", "Pocket Scribe", "original signed package"))
         launch(driver, "unaffected", neighbor)
         require(archive_state(path) == damaged, "Opening an unrelated app changed the damaged file")
-        verify_repair(driver, path, damaged, disabled)
+        verify_repair(driver, path, damaged, disabled, oversized=oversized)
         shutil.copyfile(path, evidence / "restored.cavetto")
         driver.change("enabled", "Enable", "No permissions will be granted", "App enabled",
                       under=primary["name"])

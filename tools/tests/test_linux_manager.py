@@ -83,18 +83,33 @@ class ManagerScreenTest(unittest.TestCase):
         expected = "0123456789abcdef" * 4
         with patch.object(x11, "ocr", return_value="") as recognize:
             grouped = " ".join(expected[i:i + 8] for i in range(0, 64, 8))
-            self.assertTrue(x11.matches_digest(line, expected, {}, text=grouped))
-            recognize.assert_not_called()
+            recognize.return_value = grouped
+            self.assertTrue(x11.matches_digest(line, expected, {}))
+            recognize.assert_called_once()
             # A one-digit error must never be accepted, wherever it occurs.
             for index in range(64):
                 wrong = expected[:index] + ("0" if expected[index] != "0" else "1") + expected[index + 1:]
                 recognize.return_value = wrong
-                self.assertFalse(x11.matches_digest(line, expected, {}, text=wrong), index)
-            for value in (expected[:63], expected + "0", expected[:32] + "\n" + expected[32:], ""):
+                self.assertFalse(x11.matches_digest(line, expected, {}), index)
+            for value in (expected[:63], expected + "0", expected[:32] + "\n" + expected[32:],
+                          expected + "\n" + expected, ""):
                 recognize.return_value = value
-                self.assertFalse(x11.matches_digest(line, expected, {}, text=value))
+                self.assertFalse(x11.matches_digest(line, expected, {}))
             with self.assertRaises(AssertionError):
-                x11.matches_digest(line, expected[:-1], {}, text=expected[:-1])
+                x11.matches_digest(line, expected[:-1], {})
+
+    def test_wide_review_uses_only_the_fingerprint_field(self):
+        image = Image.new("L", (860, 660), 255)
+        expected = "0123456789abcdef" * 4
+        image.paste(0, (32, 198, 828, 229))
+        with patch.object(x11, "matches_digest", return_value=False) as read:
+            with self.assertRaisesRegex(AssertionError, "fingerprint"):
+                x11.fingerprint(image, expected, {})
+            field, actual, _ = read.call_args.args
+            self.assertEqual(actual, expected)
+            self.assertEqual(field.size, (796, 31))
+            self.assertEqual(field.getextrema(), (0, 0))
+            self.assertEqual(read.call_args.kwargs, {"wrapped": False})
 
     def test_non_hex_ocr_glyphs_only(self):
         line = Image.new("L", (160, 12))
@@ -114,13 +129,13 @@ class ManagerScreenTest(unittest.TestCase):
         expected = "0123456789abcdef" * 4
         wrapped = f"{expected[:24]}\n{expected[24:48]}\n{expected[48:]}"
         with patch.object(x11, "ocr", return_value=wrapped) as recognize:
-            x11.fingerprint(image, "", expected, {})
+            x11.fingerprint(image, expected, {})
             self.assertEqual(recognize.call_args.args[2], 6)
             for invalid in (wrapped[:-1], wrapped[1:], wrapped[:-1] + "0", expected,
                             f"{expected[:25]}\n{expected[25:]}"):
                 recognize.return_value = invalid
                 with self.subTest(text=invalid), self.assertRaises(AssertionError):
-                    x11.fingerprint(image, expected, expected, {})
+                    x11.fingerprint(image, expected, {})
 
     def test_controls_follow_window_layout_and_ignore_card_borders(self):
         for top in (40, 122):
@@ -146,6 +161,40 @@ class ManagerScreenTest(unittest.TestCase):
 
 
 class InstallationStateTest(unittest.TestCase):
+    def test_broken_copy_is_offered_then_original_is_selected_unchanged(self):
+        with tempfile.TemporaryDirectory() as root:
+            driver = object.__new__(manager.Manager)
+            driver.files = Path(root)
+            source = driver.archive(1)
+            source.write_bytes(b"original test package")
+            key = manager.sha256(source)
+            driver.versions = {1: dict(digest=key)}
+            driver.read, driver.click, driver.record, driver.state = Mock(), Mock(), Mock(), Mock()
+            driver.pick_archive = Mock()
+            driver.reject_broken_copy(1)
+            broken = driver.files / "Broken.cavetto"
+            self.assertEqual([c.args[0] for c in driver.pick_archive.call_args_list], [broken, source])
+            self.assertEqual(manager.sha256(source), key)
+            self.assertEqual(broken.read_bytes()[:-1], source.read_bytes()[:-1])
+            self.assertEqual(broken.read_bytes()[-1] ^ source.read_bytes()[-1], 1)
+            driver.state.assert_called_once_with(0)
+            driver.record.assert_called_once_with("corrupt-copy-rejected", version=1, original=key,
+                                                  damaged=manager.sha256(broken))
+
+    def test_replacing_a_reviewed_file_preserves_its_bytes_but_changes_identity(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root).resolve() / "fixture"
+            path.write_bytes(b"damaged")
+            observed = recovery.archive_state(path)
+            first = path.stat()
+            recovery.replace_fault(path, observed)
+            self.assertNotEqual(path.stat().st_ino, first.st_ino)
+            self.assertEqual(recovery.archive_state(path), observed)
+            path.write_bytes(b"changed")
+            with self.assertRaises(AssertionError):
+                recovery.replace_fault(path, observed)
+            self.assertEqual(path.read_bytes(), b"changed")
+
     def test_ambiguous_test_archive_is_never_damaged(self):
         with tempfile.TemporaryDirectory() as root:
             files = Path(root).resolve()

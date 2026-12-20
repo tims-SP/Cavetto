@@ -108,14 +108,37 @@ class Manager:
         compact = (320, 568)
         self.window.resize(*compact)
         self.screen.read(self.window, "compact-review", conditions=terms, size=compact)
-        fingerprint(self.screen.image, self.screen.text, self.publisher, self.env)
+        fingerprint(self.screen.image, self.publisher, self.env)
         self.window.command("mousemove", "--window", self.window.wid, 174, 425,
                             "click", "--repeat", 6, "--delay", 100, 5)
         self.screen.read(self.window, "compact-actions", size=compact, buttons=("Cancel", label))
         self.record("compact", width=compact[0], height=compact[1], fingerprint=self.publisher)
         self.window.resize(*regular)
         self.screen.read(self.window, "restored-review", size=regular, buttons=(label,), conditions=terms)
-        fingerprint(self.screen.image, self.screen.text, self.publisher, self.env)
+        fingerprint(self.screen.image, self.publisher, self.env)
+
+    def reject_broken_copy(self, version):
+        # Keep the original and its independent key intact. Change exactly
+        # one byte in a private copy offered through the real file picker.
+        source = self.archive(version)
+        broken = self.files / "Broken.cavetto"
+        shutil.copyfile(source, broken)
+        with broken.open("r+b") as archive:
+            archive.seek(-1, 2)
+            last = archive.read(1)
+            archive.seek(-1, 2)
+            archive.write(bytes([last[0] ^ 1]))
+        original = self.versions[version]["digest"]
+        require(sha256(source) == original and sha256(broken) != original, "Could not prepare the broken copy")
+        self.pick_archive(broken)
+        self.read("broken-copy", "Verify package", conditions=("Broken cavetto", "publisher pub"))
+        self.click("Verify package")
+        self.read("broken-copy-rejected", "Choose package", conditions=("verification failed",),
+                  missing=("Trust and install",))
+        self.state(0)
+        self.record("corrupt-copy-rejected", version=version, original=original, damaged=sha256(broken))
+        self.pick_archive(source)
+        self.read("original-files", "Verify package", conditions=(f"Journal {version}", "publisher pub"))
 
     def offer(self, stage, version, *, repair=False):
         self.click("Install, update or repair" if repair else "Install or update")
@@ -134,18 +157,20 @@ class Manager:
             self.state(0)
         self.pick("Choose public key", KEY_PICKER, self.keys)
         self.read(stage + "-files", "Verify package", conditions=("publisher pub",))
+        if stage == "install":
+            self.reject_broken_copy(version)
         self.click("Verify package")
 
     def review(self, stage, version, *, previous=None, retained=False):
         self.offer(stage, version)
         label = "Trust and update" if previous else "Trust and install"
-        terms = ["Signature verified", f"Version {version}", "storage app"]
+        terms = ["Signature verified", self.versions[version]["id"], f"Version {version}", "storage app"]
         if previous:
             terms.append(f"replaces version {previous}")
         if retained:
             terms.append("private data retained")
         self.read(stage + "-review", label, conditions=terms)
-        fingerprint(self.screen.image, self.screen.text, self.publisher, self.env)
+        fingerprint(self.screen.image, self.publisher, self.env)
         if stage == "install":
             self.compact_review(terms, label)
         self.record("trusted-fingerprint", version=version, sha256=self.publisher)

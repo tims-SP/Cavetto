@@ -256,7 +256,7 @@ def text_point(image, label, env):
                 return (x + right + w) // 2, y + h // 2
 
 
-def matches_digest(row, expected, env, *, text="", wrapped=False):
+def matches_digest(row, expected, env, *, wrapped=False):
     """Read a full SHA-256 from a captured field. Never accept a partial match."""
     require(re.fullmatch("[0-9a-f]{64}", expected), "Expected a full lowercase SHA-256")
 
@@ -270,10 +270,8 @@ def matches_digest(row, expected, env, *, text="", wrapped=False):
             # At 320 px each row contains whole groups of eight hex digits.
             return (len(lines) >= 2 and all(len(line) % 8 == 0 for line in lines)
                     and "".join(lines) == expected)
-        return expected in lines
+        return lines == [expected]
 
-    if matches(text):
-        return True
     line = ImageOps.autocontrast(ImageOps.invert(row.convert("L")))
     # Binarizing before enlargement can separate narrow neighboring digits.
     binary = line.point(lambda value: 255 if value > 141 else 0)
@@ -286,12 +284,12 @@ def matches_digest(row, expected, env, *, text="", wrapped=False):
     return False
 
 
-def fingerprint(image, text, expected, env):
-    # Only use the isolated field when matching multiple rows. Keep
-    # headings and descriptions out of the cropped field at 1x scale.
+def fingerprint(image, expected, env):
+    # Read the actual fingerprint field at 1x scale. A title or other
+    # page text must never substitute for a missing or incorrect key.
     narrow = image.size == (320, 568)
     row = image.crop((32, 218, 288, 281) if narrow else (32, 198, image.width - 32, 229))
-    require(matches_digest(row, expected, env, text="" if narrow else text, wrapped=narrow),
+    require(matches_digest(row, expected, env, wrapped=narrow),
             "The complete displayed publisher fingerprint could not be verified")
 
 
@@ -359,7 +357,7 @@ class Screen:
                 else:
                     return None
             self.save(name, self.path)
-            self.image, self.text, self.controls = image, "\n".join(readings), controls
+            self.image, self.controls = image, controls
             self.positions = positions
             return True
         try:
