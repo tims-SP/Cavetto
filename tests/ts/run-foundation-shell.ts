@@ -146,6 +146,32 @@ function verifyReader() {
   legacy.update({ articles: [a, b] });
   legacy.act("article-next", null);
   legacy.act("collect", { action: "collect", id: "b" });
+  assert.ok(!legacy.created("reader-open-feed"));
+  const local = provider("feed-reader");
+  const data = { source: "welcome", pending: false, canOpen: true, notice: "Stored locally." };
+  local.update({ articles: [a, b], feed: data });
+  assert.ok(local.created("reader-source-menu"));
+  local.act("article-next", null);
+  local.act("reader-source-menu", null);
+  assert.ok(local.created("reader-open-feed") && local.contains("Stored locally."));
+  local.act("reader-open-feed", { action: "open_feed" });
+  local.update({ articles: [a, b], feed: { ...data, pending: true } });
+  local.act("reader-open-feed", null);
+  local.update({ articles: [a, b], feed: { ...data, status: "Selection cancelled." } });
+  assert.ok(local.contains("Selection cancelled."));
+  local.act("collect", { action: "collect", id: "b" });
+  local.update({ articles: [a, b, { ...b, id: "c" }], feed: { ...data, source: "local" } });
+  assert.ok(local.contains("Local feed"));
+  local.act("collect", { action: "collect", id: "a" });
+  local.update({ articles: [a], feed: { ...data, source: "override" } });
+  assert.ok(local.contains("Session feed") && !local.created("reader-open-feed"));
+  local.update({ articles: [a], feed: { ...data, canOpen: false, upgrade: "available" } });
+  local.act("reader-feed-upgrade", { action: "review_feed_update" });
+  local.update({ articles: [a], feed: { ...data, canOpen: false, upgrade: "confirm" } });
+  assert.ok(local.created("reader-feed-policy"));
+  local.act("reader-feed-cancel", { action: "cancel_feed_update" });
+  local.act("reader-feed-confirm", { action: "confirm_feed_update" });
+  assert.deepEqual(local.warnings, []);
 }
 
 function verifyBoard() {

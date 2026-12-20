@@ -2,7 +2,7 @@
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { Show, createSignal } from "solid-js";
+import { Show, createMemo, createSignal } from "solid-js";
 
 interface Article {
   id: string;
@@ -10,7 +10,17 @@ interface Article {
   pages?: string[];
 }
 
+interface LocalFeed {
+  source: "welcome" | "local" | "override";
+  canOpen: boolean;
+  pending: boolean;
+  notice?: string;
+  status?: string;
+  upgrade?: "available" | "confirm";
+}
+
 interface FeedState {
+  feed?: LocalFeed;
   articles: Article[];
   collectBlocked?: boolean;
   trackProgress?: boolean;
@@ -20,7 +30,13 @@ interface FeedState {
 start<FeedState>({ articles: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
   const [titles, setTitles] = createSignal(false);
-  const [cursor, setCursor] = createSignal<{ id: string; page: number }>();
+  const [sources, setSources] = createSignal(false);
+  const feed = () => state().feed;
+  // Keep the cursor through theme and permission updates, but never apply
+  // a previous collection's article index to a replacement feed.
+  const identity = createMemo(() => state().articles.map(entry => entry.id).join("."));
+  const [selected, setCursor] = createSignal<{ id: string; page: number; feed: string }>();
+  const cursor = () => selected()?.feed === identity() ? selected() : undefined;
   const index = () => Math.max(0, state().articles.findIndex(entry => entry.id === cursor()?.id));
   const page = () => {
     const selected = cursor();
@@ -40,7 +56,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const select = (target: number, nextPage: number) => {
     const entry = state().articles[target];
     if (!entry || nextPage < 0 || nextPage >= (entry.pages?.length || 1)) return;
-    setCursor({ id: entry.id, page: nextPage });
+    setCursor({ id: entry.id, page: nextPage, feed: identity() });
     if (state().trackProgress) request("read_progress", { id: entry.id, page: nextPage });
   };
   const move = (delta: number) => {
@@ -52,12 +68,54 @@ start<FeedState>({ articles: [] }, (state, request) => {
     <column id="reader" gap={12} minWidth={0} width="full" flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Feed reader</Heading>
+        <Show when={feed()}>
+          <Action id="reader-source-menu" compact disabled={!!feed()?.pending || feed()?.upgrade === "confirm"}
+            onClick={() => { setTitles(false); setSources(!sources()); }}>
+            {sources() ? "Close" : "Source"}
+          </Action>
+        </Show>
         <Show when={resume()}>
           {saved => <Action id="article-resume" onClick={() => select(saved().index, saved().page)}>
             Continue reading
           </Action>}
         </Show>
       </row>
+      <Show when={sources() && feed()}>
+        <column id="reader-feed" width="full" minWidth={0} gap={8} padding={10} radius={12} background={theme().group}>
+          <label id="reader-feed-source" width="full" fontWeight="bold" color={theme().ink}>
+            {feed()?.source === "override" ? "Session feed" : feed()?.source === "local" ? "Local feed" : "Welcome feed"}
+          </label>
+          <Show when={feed()?.notice}>
+            <label id="reader-feed-notice" width="full" color={theme().muted}>{feed()?.notice}</label>
+          </Show>
+          <Show when={feed()?.upgrade === "available"}>
+            <Action id="reader-feed-upgrade" compact onClick={() => request("review_feed_update")}>
+              Enable local feeds
+            </Action>
+          </Show>
+          <Show when={feed()?.upgrade === "confirm"}>
+            <label id="reader-feed-policy" width="full" color={theme().warn}>
+              Reader will ask you to choose one file at a time. The update keeps your data and turns off sharing with Board.
+              To share again, allow Reader in Apps.
+            </label>
+            <row gap={8} flexWrap={true}>
+              <Action id="reader-feed-cancel" compact onClick={() => request("cancel_feed_update")}>Cancel</Action>
+              <Action id="reader-feed-confirm" compact primary onClick={() => request("confirm_feed_update")}>
+                Update Reader
+              </Action>
+            </row>
+          </Show>
+          <Show when={feed()?.canOpen && !feed()?.upgrade && feed()?.source !== "override"}>
+            <Action id="reader-open-feed" compact primary disabled={!!feed()?.pending}
+              onClick={() => request("open_feed")}>
+              {feed()?.pending ? "Choosing file…" : "Open feed"}
+            </Action>
+          </Show>
+          <Show when={feed()?.status}>
+            <label id="reader-feed-status" width="full" color={theme().ink}>{feed()?.status}</label>
+          </Show>
+        </column>
+      </Show>
       <Show when={article()} fallback={
         <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
       }>

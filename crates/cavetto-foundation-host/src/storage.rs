@@ -31,20 +31,18 @@ pub fn read_feed(path: &Path) -> Result<Vec<Article>, String> {
 }
 
 pub fn parse_selected_feed(xml: &[u8]) -> Result<Vec<Article>, String> {
-    if xml.len() > LIMIT as usize {
-        return Err("Feed exceeds 2 MiB.".into());
-    }
-    std::str::from_utf8(xml)
-        .ok()
-        .and_then(|text| parse_feed(text).ok())
-        .ok_or_else(|| "Choose a valid UTF-8 RSS or Atom feed with 1–64 articles.".into())
+    let channel = cavetto_host_feeds::read_local_feed(xml)?;
+    articles(channel).map_err(|_| "Choose distinct articles up to 256 KiB each.".into())
 }
 
 pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
     if xml.len() > LIMIT as usize {
         return Err("feed exceeds 2 MiB".into());
     }
-    let channel = cavetto_host_feeds::parse_foundation("feed.xml", xml.as_bytes())?;
+    articles(cavetto_host_feeds::parse_foundation("feed.xml", xml.as_bytes())?)
+}
+
+fn articles(channel: cavetto_host_feeds::Channel) -> Result<Vec<Article>, String> {
     let mut out = Vec::new();
     if channel.stories.len() > 64 {
         return Err("feed exceeds 64 articles".into());
