@@ -5,8 +5,8 @@ import {existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 
-const executable = resolve(process.argv[2] ?? "");
-if (!executable || process.versions.node !== "24.24.0") throw Error("Expected node_strip98 and Node.js 24.24.0");
+if (!process.argv[2] || process.versions.node !== "24.24.0") throw Error("Expected node_async and Node.js 24.24.0");
+const executable = resolve(process.argv[2]);
 const work = mkdtempSync(join(tmpdir(), "cavetto-strip-"));
 const appStorage = join(work, "app");
 mkdirSync(appStorage, {recursive: true});
