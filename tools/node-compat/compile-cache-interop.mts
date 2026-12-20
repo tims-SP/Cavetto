@@ -21,12 +21,17 @@ const prelude = `const m = process.getBuiltinModule("module");
 const fs = process.getBuiltinModule("fs");
 const path = process.getBuiltinModule("path");
 const base = path.resolve("cache-root");`;
-const enableBody = `const inactiveFlush = m.flushCompileCache();
+const enableBody = `fs.mkdirSync(base, {recursive: true});
+const marker = path.join(base, "preserved.txt");
+const markerText = "preexisting marker";
+fs.writeFileSync(marker, markerText);
+const inactiveFlush = m.flushCompileCache();
 const before = m.getCompileCacheDir();
 const enabled = m.enableCompileCache({directory: base});
 const enabledDir = m.getCompileCacheDir();
 const repeat = m.enableCompileCache({directory: base});
 const flushUndefined = [m.flushCompileCache() === undefined, m.flushCompileCache() === undefined];
+const markerPreserved = fs.existsSync(marker) && fs.readFileSync(marker, "utf8") === markerText;
 report({
   status: "PASS",
   inactiveFlush: inactiveFlush === undefined,
@@ -38,6 +43,7 @@ report({
   parentIsBase: typeof enabledDir === "string" && path.dirname(enabledDir) === base,
   dirIsVersioned: typeof enabledDir === "string" && path.basename(enabledDir).length > 0,
   dirCreated: typeof enabledDir === "string" && fs.existsSync(enabledDir),
+  markerPreserved,
   repeatStatus: repeat.status,
   repeatDirectory: repeat.directory,
   repeatSame: repeat.directory === enabledDir,
@@ -79,26 +85,53 @@ report({
 const hit = join(work, "hit.cjs");
 writeFileSync(hit, `${report}
 report({status: "PASS"});`);
+const nativeNegative = join(work, "native-negative.cjs");
+writeFileSync(nativeNegative, `${report}
+try {
+${prelude}
+const dirBefore = m.getCompileCacheDir();
+let writeAccess = "";
+try { fs.writeFileSync(path.join(process.cwd(), "probe.txt"), "x"); }
+catch (error) { writeAccess = String(error?.code ?? error?.message ?? error); }
+const res = m.enableCompileCache(base);
+const dirAfter = m.getCompileCacheDir();
+const flush = m.flushCompileCache();
+report({
+  status: "PASS",
+  nodeCompileCache: process.env.NODE_COMPILE_CACHE ?? null,
+  benchVisible: Object.prototype.hasOwnProperty.call(process.env, "BENCH_CACHE_DIR"),
+  dirBeforeUndefined: dirBefore === undefined,
+  writeEacces: writeAccess === "EACCES",
+  enableStatus: res.status,
+  dirAfterUndefined: dirAfter === undefined,
+  flushUndefined: flush === undefined,
+});
+} ${fail}`);
 
 type Packet = Record<string, unknown>;
 type Engine = "node" | "native";
 
-function spawnRun(cmd: string, args: string[], env: Record<string, string> = {}, cwd = work) {
+function spawnRun(cmd: string, args: string[], env: Record<string, string> = {}, cwd = work, nativeAppFiles?: string) {
   const clean: Record<string, string> = {...(process.env as Record<string, string>)};
   for (const key of ["PRE_FILE", "NODE_COMPILE_CACHE", "NODE_DISABLE_COMPILE_CACHE", "NODE_OPTIONS", "BENCH_CACHE_METRICS", "BENCH_CACHE_DIR", "BENCH_DISABLE_CACHE"]) delete clean[key];
+  const envValues: Record<string, string> = {...clean, BENCH_DENY: "1", BENCH_APP_FILES: "1", ...env};
+  if (nativeAppFiles !== undefined) {
+    if (nativeAppFiles === "") delete envValues.BENCH_APP_FILES;
+    else envValues.BENCH_APP_FILES = nativeAppFiles;
+  }
   const r = spawnSync(cmd, args, {
     cwd, encoding: "utf8", timeout: 30000,
-    env: {...clean, BENCH_DENY: "1", BENCH_APP_FILES: "1", ...env},
+    env: envValues,
   });
   assert.equal(r.status, 0, `${cmd}: ${r.error?.message ?? (r.stdout + r.stderr).slice(0, 2000)}`);
   return r;
 }
 
-function run(engine: Engine, file: string, opts: {cwd?: string, env?: Record<string, string>, metrics?: boolean} = {}) {
+function run(engine: Engine, file: string, opts: {cwd?: string, env?: Record<string, string>, metrics?: boolean, nativeAppFiles?: string} = {}) {
   const cmd = engine === "node" ? process.execPath : resolve(executable);
   const args = engine === "node" ? [file] : [bootstrap, file, appStorage];
   const env: Record<string, string> = opts.metrics ? {...opts.env, BENCH_CACHE_METRICS: "1"} : {...opts.env};
-  const r = spawnRun(cmd, args, env, opts.cwd ?? work);
+  const r = spawnRun(cmd, args, env, opts.cwd ?? work, opts.nativeAppFiles);
   const output = r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
   assert.ok(output, `missing result line: ${(r.stdout ?? "").slice(0, 1500)}`);
   const packet = JSON.parse(JSON.parse(output).payload) as Packet;
@@ -116,10 +149,26 @@ function cleanDir(name: string) {
 }
 
 try {
+  const nativeNegativeDir = cleanDir("native-negative");
+  const envCacheDir = join(nativeNegativeDir, "env-cache");
+  const nativeDenied = run("native", nativeNegative, {
+    cwd: nativeNegativeDir,
+    env: {BENCH_CACHE_DIR: envCacheDir},
+    nativeAppFiles: "",
+  });
+  const n = nativeDenied.packet;
+  assert.equal(n.nodeCompileCache, envCacheDir);
+  assert.equal(n.benchVisible, false);
+  assert.equal(n.dirBeforeUndefined, true);
+  assert.equal(n.writeEacces, true);
+  assert.equal(n.enableStatus, 0);
+  assert.equal(n.dirAfterUndefined, true);
+  assert.equal(n.flushUndefined, true);
+  assert.equal(existsSync(envCacheDir), false);
+
   for (const engine of ["node", "native"] as Engine[]) {
     const dir = cleanDir(`${engine}-manual`);
     mkdirSync(join(dir, "cache-root"));
-    writeFileSync(join(dir, "cache-root", "marker"), "keep");
     const {packet} = run(engine, main, {cwd: dir});
     assert.equal(packet.inactiveFlush, true);
     assert.equal(packet.beforeIsUndefined, true);
@@ -129,6 +178,7 @@ try {
     assert.equal(packet.parentIsBase, true);
     assert.equal(packet.dirIsVersioned, true);
     assert.equal(packet.dirCreated, true);
+    assert.equal(packet.markerPreserved, true);
     assert.equal(packet.repeatStatus, 2);
     assert.equal(packet.repeatDirectory, packet.enabledDir);
     assert.equal(packet.repeatSame, true);
