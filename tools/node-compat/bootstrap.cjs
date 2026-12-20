@@ -122,6 +122,7 @@ if (!__CAVETTO_WEB__) {
     constants, fs, "fs/promises": fs.promises,
     http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
     repl: require("./repl.ts"),
+    wasi: require("./wasi.ts"),
     child_process: require("./child-process.ts"),
     cluster: require("./cluster.ts").cluster,
     dgram: require("./dgram.ts"), dns, "dns/promises": dns.promises,

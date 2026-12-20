@@ -309,7 +309,44 @@ async function timeline() {
   assert.equal(performance.getEntriesByName("duration").length, 0);
 }
 
+function wasiImports() {
+  const {WASI} = process.getBuiltinModule("wasi");
+  const wasi = new WASI({version:"preview1",args:["α","b"],env:{key:"value"},returnOnExit:true});
+  const memory = new WebAssembly.Memory({initial:1});
+  const api = wasi.wasiImport;
+  assert.equal(Reflect.get(wasi.getImportObject(),"wasi_snapshot_preview1"),api);
+  assert.throws(()=>api.args_sizes_get(0,4),{code:"ERR_WASI_NOT_STARTED"});
+  const instance = {exports:{memory,_start(){
+    assert.equal(api.args_sizes_get(0,4),0);
+    const view = new DataView(memory.buffer);
+    assert.equal(view.getUint32(0,true),2);
+    assert.equal(view.getUint32(4,true),5);
+    assert.equal(api.args_get(8,24),0);
+    assert.equal(view.getUint32(12,true),27);
+    assert.equal(Buffer.from(memory.buffer,24,5).toString(),"α\0b\0");
+    assert.equal(api.environ_get(32,36),0);
+    assert.equal(Buffer.from(memory.buffer,36,10).toString(),"key=value\0");
+    assert.equal(api.clock_time_get(0,0n,48),0);
+    assert.ok(view.getBigUint64(48,true)>0n);
+    assert.equal(api.args_sizes_get(65536,4),61);
+    memory.grow(1);
+    assert.equal(api.random_get(65536,16),0);
+    assert.equal(api.args_sizes_get(65536,4),0);
+    assert.equal(new DataView(memory.buffer).getUint32(65536,true),2);
+    api.proc_exit(7);
+    assert.fail("proc_exit returned");
+  }}};
+  assert.equal(wasi.start(instance),7);
+  assert.throws(()=>wasi.initialize(instance),{code:"ERR_WASI_ALREADY_STARTED"});
+  const reactor = new WASI({version:"unstable"});
+  assert.equal(Reflect.get(reactor.getImportObject(),"wasi_unstable"),reactor.wasiImport);
+  let initialized = false;
+  reactor.initialize({exports:{memory,_initialize(){ initialized = true; }}});
+  assert.ok(initialized);
+}
+
 async function commonRuntime() {
+  wasiImports();
   const mod = require("node:module") as typeof import("node:module");
   const source = new mod.SourceMap({version:3, file:"a.js", sources:["file.ts"], names:["f"],
     mappings:"AAAAA,CACE",sourcesContent:["let a = 0;"],sourceRoot:""});

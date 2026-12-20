@@ -11,8 +11,8 @@
 ## 摘要
 
 - 参考内置模块：72 个；参考公开顶层导出：1480 个。
-- Cavetto 当前运行时 registry 声明：53 / 72 个模块（对应参考导出名称 1370 / 1480；不是兼容率）。
-- 模块状态分布：已实测 0，部分实现 53，未实现 1，明确不支持 18，未验证 0。
+- Cavetto 当前运行时 registry 声明：54 / 72 个模块（对应参考导出名称 1371 / 1480；不是兼容率）。
+- 模块状态分布：已实测 0，部分实现 54，未实现 0，明确不支持 18，未验证 0。
 - 目标阶段分布：`out_of_scope` 18，`R10` 2，`R10.6` 1，`R10.7` 1，`R11.1` 1，`R11.2` 4，`R11.3` 3，`R11.4` 1，`R11.5` 4，`R11.6` 1，`R11.7` 12，`R11.8` 2，`R12.3` 1，`R13` 12，`R8` 1，`R9.1` 1，`R9.2` 1，`R9.3` 2，`R9.4` 2，`R9.5` 1，`R9.6` 1。
 - 台账原则：每个模块必须盘点；显式 `unsupported`/未实现/未验证不计入兼容；行为证据记录在模块行和机器台账中，不通过伪造成功或跳过测试提高通过率。
 
@@ -99,7 +99,7 @@
 | `util/types` | — | 是 | 部分实现 (`partial`) | `R11.7` | 43 | 已测：isUint8Array 识别 Buffer<br>使用 npm util.types，未验证所有类型判断；排除 V8 External 的特有表示和判定 | `tools/node-compat/bootstrap.cjs`<br>`tools/node-compat/builtin-registry.json`<br>`tools/node-compat/portable-smoke.ts` |
 | `v8` | — | 否 | 明确不支持 (`unsupported`) | `out_of_scope` | 23 | 排除 V8 引擎接口，包括堆、快照、序列化格式、覆盖率、Promise 钩子与运行参数 | `docs/specs/node-compat.md` |
 | `vm` | — | 否 | 明确不支持 (`unsupported`) | `out_of_scope` | 10 | 排除执行上下文、脚本编译、隔离模块及动态求值接口，保持应用 CSP | `docs/specs/node-compat.md`<br>`tools/node-compat/README.md` |
-| `wasi` | — | 否 | 未实现 (`unimplemented`) | `R13` | 1 | WASI 实验性接口；按运行模型评估，当前未实现 | `docs/specs/node-compat.md` |
+| `wasi` | — | 是 | 部分实现 (`partial`) | `R13` | 1 | 已测：选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码<br>接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。<br>平台限制：浏览器 WASI 暂不注册 | `tools/node-compat/wasi.ts`<br>`tools/node-compat/official-extra.mts`<br>`tools/node-compat/portable-smoke.ts` |
 | `worker_threads` | — | 是 | 部分实现 (`partial`) | `R11.6` | 21 | 已测：预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本；线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象<br>Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息限 JSON，未实现 transferList；排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义；线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。<br>平台限制：浏览器 WASI 暂不注册 | `tools/node-compat/worker-threads.ts`<br>`tools/node-compat/child-port.ts`<br>`tools/node-compat/worker-data.ts`<br>`crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs`<br>`crates/cavetto-spidermonkey/src/node_threads.rs`<br>`tools/node-compat/clone-policy.ts`<br>`tools/node-compat/thread-message.ts`<br>`tools/node-compat/bridge.cjs`<br>`crates/cavetto-spidermonkey/src/node_io.rs`<br>`docs/specs/node-compat.md`<br>`tools/node-compat/README.md`<br>`tests/node/application.ts`<br>`crates/cavetto-spidermonkey/tests/node_application.rs`<br>`tools/node-compat/official-extra.mts` |
 | `zlib` | — | 是 | 部分实现 (`partial`) | `R10.6` | 154 | 已测：一次性压缩/解压与输出预算；流式分块预算与取消；有界单次 Brotli、Zstd 压缩和解压；Brotli 字典、Zstd 压缩等级、Deflate 构造与 flush、maxOutputLength、零字节输入<br>原生 flate2 单次压缩和共享 JS 流式子集，单次输出上限 8 MiB，流式上限 64 MiB。支持 level 0 刷新及残缺 gzip 帧重置错误；原生 Brotli 和 Zstd 支持有界单次操作及末尾输出的 Transform。输入含字典及输出各限 8 MiB，不支持中途 flush 或全部调优参数 | `crates/cavetto-spidermonkey/src/node_io.rs`<br>`tools/node-compat/zlib.cjs`<br>`tools/node-compat/zlib-native.cjs`<br>`crates/cavetto-spidermonkey/src/node_tasks.rs`<br>`tools/node-compat/codec-options.ts`<br>`tools/node-compat/linux-constants.json`<br>`tools/node-compat/README.md`<br>`docs/evidence/node-r4-final.json`<br>`crates/cavetto-spidermonkey/tests/node_fs.rs`<br>`tools/node-compat/official-baseline.cjs`<br>`tools/node-compat/official-cohorts.json` |
 

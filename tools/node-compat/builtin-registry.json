@@ -58,6 +58,7 @@
     "cluster",
     "domain",
     "repl",
+    "wasi",
     "node:sea"
   ],
   "registered": [
@@ -113,6 +114,7 @@
     "cluster",
     "domain",
     "repl",
+    "wasi",
     "node:sea"
   ]
 }

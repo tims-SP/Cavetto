@@ -7,12 +7,12 @@
   "summary": {
     "reference_builtin_modules": 72,
     "reference_public_exports": 1480,
-    "runtime_registered_modules": 53,
-    "runtime_registered_reference_export_names": 1370,
+    "runtime_registered_modules": 54,
+    "runtime_registered_reference_export_names": 1371,
     "by_status": {
       "tested": 0,
-      "partial": 53,
-      "unimplemented": 1,
+      "partial": 54,
+      "unimplemented": 0,
       "unsupported": 18,
       "unverified": 0
     },
@@ -1949,19 +1949,26 @@
     "wasi": {
       "canonical": "wasi",
       "alias_of": null,
-      "registered_in_runtime": false,
-      "status": "unimplemented",
+      "registered_in_runtime": true,
+      "status": "partial",
       "target_phase": "R13",
       "reference_export_count": 1,
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "WASI 实验性接口；按运行模型评估，当前未实现"
+        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/wasi.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码"
+      ],
       "note": ""
     },
     "worker_threads": {

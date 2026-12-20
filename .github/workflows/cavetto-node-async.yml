@@ -133,6 +133,7 @@ jobs:
           path: node-official
           sparse-checkout: |
             test/parallel
+            test/wasi
             test/common
             test/fixtures
       - name: Official Node source baseline (stratified sample)

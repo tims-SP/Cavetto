@@ -52,6 +52,7 @@ const cases = selection.length ? selection : [
   "structuredClone-domexception", "btoa-atob",
   "global-encoder",
   "repl-definecommand", "repl-end-emits-exit", "repl-reset-event",
+  "wasi-options-validation",
 ];
 const harness: Plugin = {
   name: "extra-upstream-helpers",
@@ -74,7 +75,7 @@ try {
   for (const test of cases) {
     if (!/^[a-z0-9_-]+$/i.test(test)) throw Error("Invalid case");
     const name = 'test-'+test+'.js';
-    const source = resolve(checkout,"test/parallel",name);
+    const source = resolve(checkout,"test",test.startsWith("wasi-") ? "wasi" : "parallel",name);
     const text = readFileSync(source,"utf8");
     const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
     // These two reference flags do not enable any engine API in the bundle.
