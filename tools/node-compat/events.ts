@@ -102,24 +102,34 @@ function maxListenerTarget(target: unknown): target is EventTarget {
     typeof (target as EventTarget).addEventListener === "function" &&
     typeof (target as EventTarget).removeEventListener === "function";
 }
-function validateMaxListeners(count: unknown, name: string) {
+function invalidTarget(name: string, value: unknown) {
+  const kind = typeof value;
+  const received = value === null ? "null" : kind !== "object" && kind !== "function"
+    ? `type ${kind} (${String(value)})`
+    : `an instance of ${(value as {constructor?: {name?: string}}).constructor?.name ?? "Object"}`;
+  return Object.assign(new TypeError(
+    `The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received}`),
+    {code: "ERR_INVALID_ARG_TYPE"});
+}
+function validateMaxListeners(count: unknown) {
   if (typeof count !== "number") {
-    throw Object.assign(new TypeError(`${name} must be a number`), {code: "ERR_INVALID_ARG_TYPE"});
+    throw Object.assign(new TypeError(
+      `The "setMaxListeners" argument must be of type number. Received type ${typeof count} (${typeof count === "string" ? `'${count}'` : String(count)})`),
+      {code: "ERR_INVALID_ARG_TYPE"});
   }
-  if (!Number.isInteger(count)) {
-    throw Object.assign(new RangeError(`${name} must be an integer`), {code: "ERR_OUT_OF_RANGE"});
-  }
-  if (count < 0) {
-    throw Object.assign(new RangeError(`${name} must be a non-negative integer`), {code: "ERR_OUT_OF_RANGE"});
+  if (!(count >= 0)) {
+    throw Object.assign(new RangeError(
+      `The value of "setMaxListeners" is out of range. It must be >= 0. Received ${String(count)}`),
+      {code: "ERR_OUT_OF_RANGE"});
   }
 }
 export function getMaxListeners(target: Emitter) {
   if (target instanceof EventEmitter) return target.getMaxListeners();
-  if (!maxListenerTarget(target)) throw new TypeError("target must be an EventEmitter or EventTarget");
+  if (!maxListenerTarget(target)) throw invalidTarget("emitter", target);
   return targetMaxListeners.get(target) ?? (target instanceof AbortSignal ? 0 : EventEmitter.defaultMaxListeners);
 }
 export function setMaxListeners(count: number, ...targets: Emitter[]) {
-  validateMaxListeners(count, "count");
+  validateMaxListeners(count);
   if (!targets.length) {
     EventEmitter.defaultMaxListeners = count;
     return;
@@ -127,7 +137,7 @@ export function setMaxListeners(count: number, ...targets: Emitter[]) {
   for (const target of targets) {
     if (target instanceof EventEmitter) target.setMaxListeners(count);
     else if (maxListenerTarget(target)) targetMaxListeners.set(target, count);
-    else throw new TypeError("target must be an EventEmitter or EventTarget");
+    else throw invalidTarget("eventTargets", target);
   }
 }
 
