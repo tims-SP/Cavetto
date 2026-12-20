@@ -112,13 +112,15 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
   const {url,importAttributes}=resolution;
   const compiled=mod?.filename && url.startsWith("file:") ? mainEntry(mod.filename) : undefined;
   let selected=false;
-  const format=resolution.format ?? compiled?.format ?? (url.startsWith("node:")?"builtin":url.endsWith(".json")?"json":undefined);
+  const format=resolution.format ?? compiled?.format ?? (url.startsWith("node:")?"builtin":url.endsWith(".json")?"json":url.endsWith(".node")?"addon":undefined);
   function fallback(target:string,context:{format?:string|undefined}):LoadResult {
     if(target.startsWith("node:"))return {source:null,format:"builtin"};
     if(compiled && target===url && context.format===compiled.format){
       selected=true;
       return {format:compiled.format,source:null};
     }
+    if(context.format==="addon" && target.startsWith("file:") && target.endsWith(".node"))
+      return {source:null,format:"addon"};
     if(context.format==="json" || target.endsWith(".json"))return readJSON(target);
     throw Object.assign(new Error("Unsupported module format for "+target),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
   }
@@ -130,6 +132,10 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
       throw Object.assign(new Error("No such built-in module: "+url),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
     }
     return host.__cavettoNodeModules[key];
+  }
+  if((result.format??format)==="addon" && mod?.filename && url.startsWith("file:") && result.source==null){
+    process.dlopen(mod,mod.filename);
+    return mod.exports;
   }
   if(selected && compiled && mod?.filename && result.source==null && (result.format??format)===compiled.format){
     // Only the build-time factory may execute. A hook supplying source text

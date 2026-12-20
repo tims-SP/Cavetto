@@ -62,6 +62,14 @@ function emitWarning(warning, options = {}, code) {
     if (!proc.emit("warning", error)) console.warn(String(error));
   });
 }
+// Rune does not grant applications a native addon ABI. Match Node's
+// disabled-addon mode, including rejection before coercing guest arguments.
+function dlopen() {
+  throw Object.assign(new Error("Cannot load native addon because loading addons is disabled."), {
+    code: "ERR_DLOPEN_DISABLED",
+  });
+}
+Object.defineProperty(dlopen,"name",{value:"dlopen",configurable:true});
 function getBuiltinModule(id) {
   if (typeof id !== "string") {
     throw Object.assign(new TypeError("expected a module name"), {code: "ERR_INVALID_ARG_TYPE"});
@@ -115,7 +123,7 @@ const proc = Object.assign(new EventEmitter(), {
       throw Object.assign(error,{path:directory,dest:path,syscall:"chdir"});
     }
   },
-  uptime: () => rpc("now") / 1000, hrtime, emitWarning, getBuiltinModule,
+  uptime: () => rpc("now") / 1000, hrtime, emitWarning, getBuiltinModule, dlopen,
 });
 let exitCode;
 let exiting = false;

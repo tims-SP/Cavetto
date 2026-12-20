@@ -29,9 +29,12 @@ function readManifest(fs:FS, manifest:string):Record<string,unknown> {
   if(!data || typeof data!=="object" || Array.isArray(data))invalidPackage(manifest);
   return data as Record<string,unknown>;
 }
-// A package directory resolves through its manifest main, then index.json.
-// Nested main paths are walked one segment at a time so a directory main can
-// itself fall back to its own index.json without recursing.
+// Only resolve files visible in the application. Do not open a native
+// library here. The extension handler is subject to the process policy.
+function moduleFile(fs:FS, target:string):string|undefined {
+  const files=target.endsWith(".json")||target.endsWith(".node")?[target]:[target+".json",target+".node"];
+  for(const file of files)if(isFile(fs,file))return fs.realpathSync(file);
+}
 function packageEntry(fs:FS, dir:string):string|undefined {
   const manifest=posix.join(dir,"package.json");
   if(isFile(fs,manifest)){
@@ -41,22 +44,20 @@ function packageEntry(fs:FS, dir:string):string|undefined {
       const target=posix.resolve(dir,main);
       if(target!==dir && (target+"/").startsWith(dir+"/")){
         if(mainEntry(target))return target;
-        const direct=target.endsWith(".json")?target:target+".json";
-        if(isFile(fs,direct))return fs.realpathSync(direct);
+        const found=moduleFile(fs,target);
+        if(found)return found;
         if(isDirectory(fs,target)){
-          const nested=posix.join(target,"index.json");
-          if(isFile(fs,nested))return fs.realpathSync(nested);
+          const nested=moduleFile(fs,posix.join(target,"index"));
+          if(nested)return nested;
         }
       }
     }
   }
-  const index=posix.join(dir,"index.json");
-  if(isFile(fs,index))return fs.realpathSync(index);
+  return moduleFile(fs,posix.join(dir,"index"));
 }
 function resolvePath(fs:FS, path:string):string|undefined {
-  if(path.endsWith(".json"))return isFile(fs,path)?fs.realpathSync(path):undefined;
-  const file=path+".json";
-  if(isFile(fs,file))return fs.realpathSync(file);
+  const found=moduleFile(fs,path);
+  if(found)return found;
   if(isDirectory(fs,path))return packageEntry(fs,path);
 }
 export function findModuleFile(id:string, roots:string[]) {
