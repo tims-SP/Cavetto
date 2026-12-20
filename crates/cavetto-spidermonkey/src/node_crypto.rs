@@ -30,6 +30,8 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
     }
 }
 
+mod mac;
+
 trait HashState: Send {
     fn update(&mut self, input: &[u8]);
     fn finish(self: Box<Self>) -> Vec<u8>;
@@ -221,6 +223,7 @@ impl CryptoTable {
         let extractable = args[1].as_bool().ok_or("EINVAL: key extractability")?;
         let allowed: &[&str] = match algorithm {
             "HMAC" => &["sign", "verify"],
+            "KMAC128" | "KMAC256" if bytes.len() >= 4 => &["sign", "verify"],
             "CHACHA20-POLY1305" if bytes.len() == 32 => {
                 &["encrypt", "decrypt", "wrapKey", "unwrapKey"]
             }
@@ -280,7 +283,11 @@ impl CryptoTable {
     pub fn key_material(&self, id: u64, op: &str, usage: &str) -> Result<CryptoLease, String> {
         let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
         let valid = match (k.algorithm.as_str(), op, usage) {
-            ("HMAC", "hmac", "sign")
+            ("KMAC128", "kmac128", "sign")
+            | ("KMAC128", "kmac128.verify", "verify")
+            | ("KMAC256", "kmac256", "sign")
+            | ("KMAC256", "kmac256.verify", "verify")
+            | ("HMAC", "hmac", "sign")
             | ("HMAC", "hmac.verify", "verify")
             | ("CHACHA20-POLY1305", "chacha20-poly1305.encrypt", "encrypt" | "wrapKey")
             | ("CHACHA20-POLY1305", "chacha20-poly1305.decrypt", "decrypt" | "unwrapKey")
@@ -606,6 +613,18 @@ impl CryptoTable {
                     k.bytes.len() == l.bytes.len() && bool::from(k.bytes.ct_eq(l.bytes.as_slice()))
                 ))
             }
+            "mac.new" => {
+                let key = if args[0].is_null() {
+                    a
+                } else {
+                    let key = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                    if key.algorithm != "NODE-SECRET" {
+                        return Err("EACCES: Node MAC key".into());
+                    }
+                    key.bytes.as_slice()
+                };
+                self.insert(mac::create(args, key, b, c)?)
+            }
             "hmac.key.new" => {
                 let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
                 if k.algorithm != "NODE-SECRET" {
@@ -885,11 +904,17 @@ pub(super) fn stateless(
             fill(&mut out)?;
             body(out)
         }
-        "digest" | "hmac" | "hmac.verify" => {
-            let mut s = state(algorithm(args)?, (op != "digest").then_some(b))?;
+        "digest" | "hmac" | "hmac.verify" | "kmac128" | "kmac128.verify" | "kmac256" | "kmac256.verify" => {
+            let mut s = if op.starts_with("kmac") {
+                // Bind the variant to the leased key, never to caller-supplied metadata.
+                let name = op.strip_suffix(".verify").unwrap_or(op);
+                mac::create(&json!([null, name, args[0]]), b, aad, &[])?
+            } else {
+                state(algorithm(args)?, (op != "digest").then_some(b))?
+            };
             s.update(a);
             let output = s.finish();
-            if op == "hmac.verify" {
+            if op.ends_with(".verify") {
                 // The message and tag are from the same job submission. Never
                 // return a computed MAC to a caller with a verify-only key.
                 return empty(json!(bool::from(output.as_slice().ct_eq(c))));

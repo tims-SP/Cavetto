@@ -582,6 +582,7 @@
         "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商",
         "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。",
         "Certificate 解析 SPKAC，验证 RSA、P-256/SHA-256、P-384/SHA-384 和 Ed25519 签名。secureHeapUsed 只报告无安全堆时的状态。",
+        "createMac 的 11 个名称复用 Rust 密钥表、摘要和 AEAD。CMAC 和 GMAC 仅支持 AES，GMAC 遵守 AEAD 缓冲上限。KMAC 的原生和 WebCrypto 入口共享实现。",
         "Argon2 采用 rust-argon2 3.0 的 Argon2 v1.3，按现有 scrypt 工作预算折算为 2,000,000 KiB·轮。原生任务池调度，WASI 在当前 Worker 执行。"
       ],
       "source_refs": [
@@ -607,6 +608,9 @@
         "tools/node-compat/tls-peer-interop.mts",
         "crates/cavetto-spidermonkey/src/node_asymmetric/spkac.rs",
         "tools/node-compat/certificate-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_crypto/mac.rs",
+        "tools/node-compat/crypto-mac.ts",
+        "tools/node-compat/mac-interop.mts",
         "tools/node-compat/crypto-argon2.ts",
         "tools/node-compat/crypto-uuid.ts",
         "tools/node-compat/argon2-interop.mts"

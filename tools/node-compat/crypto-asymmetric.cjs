@@ -395,7 +395,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  }
  function webParams(a,k){
   const n=name(a);
-  if(!['HMAC','ECDSA','ED25519','ED448','RSA-PSS','RSASSA-PKCS1-V1_5'].includes(n))
+  if(!['HMAC','KMAC128','KMAC256','ECDSA','ED25519','ED448','RSA-PSS','RSASSA-PKCS1-V1_5'].includes(n))
    throw dom('NotSupportedError','Unrecognized algorithm name');
   if(n==='ED448'&&a.context!==undefined){
    const context=bytes(a.context);

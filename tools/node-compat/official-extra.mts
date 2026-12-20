@@ -30,6 +30,8 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-bundled-subset",
   "tls-get-ca-certificates-default",
   "tls-get-ca-certificates-error",
+  "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
+  "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
   "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
@@ -232,16 +234,22 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
-    // These two files gate their public API assertions on the reference
+    // These files gate their public API assertions on the reference
     // provider version. Probe the actual Rust-backed capability instead.
     // Never install a synthetic process.versions.openssl in the application.
     b.onResolve({filter:/^\.\.\/common\/crypto$/},arg=>{
+      if(/test-(crypto-mac(-errors|-vectors)?|webcrypto-(keygen-kmac|sign-verify-kmac|kmac-empty-output))\.js$/.test(arg.importer))
+        return {path:"mac",namespace:"extra-crypto-capability"};
       if(/test-(crypto-argon2|webcrypto-derivebits-argon2)\.js$/.test(arg.importer))
         return {path:"argon2",namespace:"extra-crypto-capability"};
     });
-    b.onLoad({filter:/.*/,namespace:"extra-crypto-capability"},()=>({contents:`
+    b.onLoad({filter:/.*/,namespace:"extra-crypto-capability"},args=>({contents:`
       const c=process.getBuiltinModule("crypto");
       exports.hasOpenSSL=(major,minor)=>{
+        if(${args.path==="mac"}){
+          if(major!==3||minor!==undefined)throw Error("Unexpected MAC feature guard");
+          return typeof c.getMacs==="function"&&typeof c.createMac==="function"&&c.getMacs().length>0;
+        }
         if(major!==3||minor!==2)throw Error("Unexpected Argon2 feature guard");
         return typeof c.argon2==="function" && typeof c.argon2Sync==="function";
       };
@@ -258,7 +266,7 @@ const harness: Plugin = {
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
     b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));
     b.onLoad({filter:/.*/,namespace:"extra-inspect"}, () => ({
-      contents:'module.exports={customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
+      contents:'module.exports={encodingsMap:Object.fromEntries(["ascii","utf8","base64","utf16le","latin1","hex","buffer","base64url"].map(k=>[k,k])),customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
     }));
     b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
       ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));

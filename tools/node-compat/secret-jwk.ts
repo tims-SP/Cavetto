@@ -8,6 +8,7 @@ function reject(message: string): never {
 }
 function identifier(algorithm: Algorithm, length: number) {
   if (algorithm.name.toUpperCase() === "CHACHA20-POLY1305") return "C20P";
+  if (algorithm.name === "KMAC128" || algorithm.name === "KMAC256") return "K" + algorithm.name.slice(4);
   if (algorithm.name === "HMAC") {
     const hash = algorithm.hash?.name;
     return hash === "SHA-1" ? "HS1" : "HS" + hash?.slice(4);
@@ -20,7 +21,7 @@ export function readSecret(jwk: JsonWebKey, algorithm: Algorithm, extractable: b
   const bytes = Buffer.from(jwk.k, "base64url");
   if (bytes.toString("base64url") !== jwk.k) reject("Invalid key encoding");
   if (jwk.ext === false && extractable) reject('JWK "ext" Parameter and extractable mismatch');
-  if (jwk.use !== undefined && jwk.use !== (algorithm.name === "HMAC" ? "sig" : "enc")) reject('Invalid JWK "use" Parameter');
+  if (jwk.use !== undefined && jwk.use !== (["HMAC","KMAC128","KMAC256"].includes(algorithm.name) ? "sig" : "enc")) reject('Invalid JWK "use" Parameter');
   if (jwk.alg !== undefined && jwk.alg !== identifier(algorithm, bytes.length)) reject('JWK "alg" does not match the requested algorithm');
   const ops = jwk.key_ops;
   if (ops !== undefined) {
