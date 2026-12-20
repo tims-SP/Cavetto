@@ -1481,6 +1481,7 @@
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/async_context.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
         "crates/cavetto-spidermonkey/src/native.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs",
@@ -1519,6 +1520,7 @@
         "tools/node-compat/module-json.ts"
       ],
       "evidence": [
+        "tools/node-compat/rejection-interop.mts",
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "crates/cavetto-spidermonkey/tests/node_application.rs",
@@ -1540,6 +1542,7 @@
         "tools/node-compat/addon-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 显式 Node 实例的 unhandledRejection、rejectionHandled、同轮取消、原始拒绝值和 Promise 身份及批量时序",
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
         "原生应用实例的 exitCode、exit 事件、退出后停止调度、实例隔离及重载",
         "非交互标准输出和错误流的文件描述符，输出使用宿主日志",
