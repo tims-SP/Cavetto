@@ -1,0 +1,27 @@
+{
+  "artifacts": [],
+  "data": {
+    "artifact": {
+      "artifact_id": "art-dbb6ea3dd5bd2919",
+      "byte_size": 58615,
+      "generation_id": "gen-1",
+      "kind": "frame_png",
+      "mime_type": "image/png",
+      "operation_id": "cli-89c9c5a7-a336-4da6-94ed-40b6e8c97cf1",
+      "relative_key": "objects/db/dbb6ea3dd5bd2919def0f49082e6cf47c2d4bcb1c16fbc93a9335c020b0eb038",
+      "session_id": "sess-b4c42b9b-e0f2-4aea-8c65-27e664731340",
+      "sha256": "dbb6ea3dd5bd2919def0f49082e6cf47c2d4bcb1c16fbc93a9335c020b0eb038"
+    },
+    "captureSource": "window_frame",
+    "height": 700,
+    "savedPath": "uikit-cli-screenshots/04-desktop-mobile.png",
+    "width": 1280
+  },
+  "diagnostics": [],
+  "ok": true,
+  "operationId": "cli-89c9c5a7-a336-4da6-94ed-40b6e8c97cf1",
+  "schemaVersion": "0.2",
+  "sessionId": "sess-b4c42b9b-e0f2-4aea-8c65-27e664731340",
+  "status": "completed",
+  "summary": "captured 58615 bytes frame artifact art-dbb6ea3dd5bd2919"
+}

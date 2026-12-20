@@ -3,13 +3,14 @@ import copy
 import hashlib
 import io
 import json
+from pathlib import Path
 import unittest
 import zipfile
 
 from PIL import Image, ImageDraw
 
 from tools.e2e.uikit_anchors import PANELS, verify_press
-from tools.verify_core_targets import verify_anchor_frames
+from tools.verify_core_targets import check_uikit, verify_anchor_frames
 
 
 def frame(kind, *, outside=False, open_panel=True):
@@ -88,3 +89,26 @@ class AnchorTest(unittest.TestCase):
                         verify_anchor_frames(archive, "", result)
                 else:
                     verify_anchor_frames(archive, "", result)
+
+    def test_same_debug_app_on_linux_and_chromium(self):
+        directory = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/anchors"
+        observed = json.loads((directory / "observed.json").read_text())
+        routes = {}
+        for target in ("linux", "web"):
+            with self.subTest(target=target):
+                snapshot = observed[target]
+                self.assertEqual(snapshot["inputs"]["dist/uikit-showcase.debug.js"], observed["bundle_sha256"])
+                self.assertEqual(snapshot["inputs"]["dist/uikit-showcase.debug.js.manifest.json"],
+                                 observed["source_manifest_sha256"])
+                root = directory / target
+                with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+                    for path in root.rglob("*"):
+                        if path.is_file():
+                            archive.writestr(path.relative_to(root).as_posix(), path.read_bytes())
+                    self.assertEqual(check_uikit(archive, target), snapshot["result"])
+                    routes[target] = [
+                        step["routedPublicId"]
+                        for step in json.loads(archive.read("uikit-cli-screenshots/inputs.json"))["actions"]
+                    ]
+        self.assertEqual(set(routes), {"linux", "web"})
+        self.assertEqual(routes["linux"], routes["web"])
