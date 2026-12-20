@@ -3,6 +3,11 @@ import {
   TextEncoder as Encoder, TextDecoder as Decoder, TextEncoderStream as EncodingStream
 } from "@exodus/bytes/encoding.js";
 
+// Read the intrinsic TypedArray brand across realms. Neither an own
+// Symbol.toStringTag nor a clamped byte view is a Uint8Array destination.
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag
+)!.get!;
 const custom = Symbol.for("nodejs.util.inspect.custom");
 function invalidThis(name: string): never {
   throw Object.assign(new TypeError('Value of "this" must be of type '+name), {code:"ERR_INVALID_THIS"});
@@ -27,6 +32,12 @@ export class TextEncoder {
   }
   encodeInto(text: string, destination: Uint8Array) {
     if (!this || typeof this !== "object" || !(#codec in this)) invalidThis("TextEncoder");
+    if (typeof text !== "string" || typedArrayName.call(destination) !== "Uint8Array") {
+      const message = typeof text !== "string"
+        ? 'The "src" argument must be of type string'
+        : 'The "dest" argument must be an instance of Uint8Array';
+      throw Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+    }
     return this.#codec.encodeInto(text,destination);
   }
   [custom]() {

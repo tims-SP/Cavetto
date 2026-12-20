@@ -26,6 +26,16 @@ assert.equal(reference.from, nativeFrom);
 assert.equal(reference.prototype.toString, nativeDecode);
 const encoder = new GuestEncoder();
 const native = new NativeEncoder();
+// The smoke module above runs on reference globals. Check both implementations
+// explicitly, including a destination that spoofs Symbol.toStringTag.
+for (const [text, dst] of [
+  [null, new Uint8Array(1)], ['x', new Uint8ClampedArray(1)],
+  ['x', {}], ['x', { [Symbol.toStringTag]: 'Uint8Array' }],
+]) {
+  for (const codec of [native, encoder]) {
+    assert.throws(() => codec.encodeInto(text, dst), {name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE'});
+  }
+}
 
 const seed = 5211;
 let state = seed;
