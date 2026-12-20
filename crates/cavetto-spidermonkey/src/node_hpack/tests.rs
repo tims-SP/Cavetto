@@ -39,11 +39,26 @@ fn never_indexed_duplicate_survives_continuation_and_table_reuse() {
 
 #[tokio::test]
 async fn repeated_literal_moves_without_changing_dynamic_indices() {
+    reordered_after(&[], 0).await;
+}
+
+#[tokio::test]
+async fn fragmented_information_does_not_consume_final_order() {
+    let mut prefix = frame(1, 0, 1, b"\x08\x03");
+    prefix.extend(frame(9, 4, 1, b"103"));
+    prefix.extend(frame(1, 4, 1, b"\x08\x03102"));
+    reordered_after(&prefix, 2).await;
+}
+
+async fn reordered_after(prefix: &[u8], interim: usize) {
     let (sender, mut reader) = tokio::io::duplex(2);
     let (mut writer, marks) = observe(sender, true);
     let mut fields = HeaderMap::new();
     for (k, v) in [("a", "1"), ("a", "2"), ("b", "3")] {
         fields.append(k, HeaderValue::from_static(v));
+    }
+    for _ in 0..interim {
+        marks.interim(1);
     }
     marks.send(1, &["a".into(), "b".into(), "a".into()], &fields, false);
     // Status 200, incremental a:1, never indexed a:2 (index 62),
@@ -56,7 +71,7 @@ async fn repeated_literal_moves_without_changing_dynamic_indices() {
     let mut result = Vec::new();
     let ((), n) = tokio::join!(
         async {
-            for part in wire.chunks(2) {
+            for part in prefix.chunks(2).chain(wire.chunks(2)) {
                 writer.write_all(part).await.expect("short write");
             }
             writer.shutdown().await.expect("shutdown");
@@ -64,6 +79,8 @@ async fn repeated_literal_moves_without_changing_dynamic_indices() {
         reader.read_to_end(&mut result)
     );
     assert_eq!(n.expect("read"), result.len());
+    assert!(result.starts_with(prefix));
+    let result = &result[prefix.len()..];
     let len = 9 + result[2] as usize;
     assert_eq!(&result[len..], [data, follow].concat());
     let mut decoder = Decoder::new(4096, LIST_LIMIT);

@@ -7,7 +7,7 @@ import {Duplex} from "node:stream";
 import {bindDuplex, type Transport} from "./http2-duplex.ts";
 import {rpc, sockets, servers} from "./bridge.cjs";
 import {Server,validateHeaderName,validateHeaderValue} from "node:http";
-import {dispatch, disconnected, sessionFor, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {dispatch, priority, disconnected, sessionFor, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
@@ -28,6 +28,7 @@ class ClientStream extends Duplex {
   deferred=false;
   rstCode=0;
   constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) { super();this.id=id; }
+  priority() { priority(); }
   get sentHeaders() { return this.pushed ? undefined : this.headers; }
   sentTrailers?:Headers;
   endAfterHeaders=false;
@@ -181,7 +182,7 @@ class ClientSession extends EventEmitter {
     const path = String(headers[":path"] ?? "/");
     const pairs:[string,string][]=[];
     for (const [name, value] of Object.entries(headers)) {
-      if (!name.startsWith(":")) {
+      if (name && !name.startsWith(":") && value!==undefined) {
         for(const item of Array.isArray(value)?value:[value]) pairs.push([name,String(item)]);
       }
     }

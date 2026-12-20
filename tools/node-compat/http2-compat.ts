@@ -5,6 +5,7 @@ import {Duplex, Readable, Stream} from "node:stream";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
 import {validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse, type Server} from "node:http";
+import {rpc} from "./bridge.cjs";
 import {kTimeout} from "./timer-key.ts";
 import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
@@ -17,6 +18,7 @@ type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pu
 type ResponseOptions = {waitForTrailers?:boolean; sendDate?:boolean; endStream?:boolean};
 type Http2Stream = Duplex & FileMethods & {
   id:number;
+  priority:typeof priority;
   session:ServerSession;
   respond(headers:Input, options?:ResponseOptions):void;
   endAfterHeaders:boolean;
@@ -34,6 +36,14 @@ type Http2Stream = Duplex & FileMethods & {
   rstCode?:number;
   closedByUser?:boolean;
 };
+
+let warnedPriority=false;
+export function priority() {
+  if(warnedPriority) return;
+  warnedPriority=true;
+  process.emitWarning("http2Stream.priority is longer supported after priority signalling was deprecated in RFC 9113",
+    "DeprecationWarning","DEP0194");
+}
 
 function error(code:string, message:string, Kind:ErrorConstructor = Error) {
   return Object.assign(new Kind(message),{code});
@@ -61,7 +71,20 @@ class ServerSession extends Stream {
   destroyed=false;
   get encrypted() { return !!(this.socket as Socket & {encrypted?:boolean}).encrypted; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
-  constructor(readonly socket:Socket,readonly supplied=false) { super(); }
+  constructor(readonly socket:Socket,readonly connection:number,readonly supplied=false) { super(); }
+  close(callback?:()=>void) {
+    if(callback) this.once("close",callback);
+    if(this.closed) return;
+    this.closed=true;
+    rpc("http_end_connection",this.connection);
+  }
+  destroy(reason?:Error) {
+    if(this.destroyed) return;
+    this.destroyed=this.closed=true;
+    clearTimeout(this[kTimeout]);
+    rpc("http_destroy_connection",this.connection);
+    if(reason) process.nextTick(()=>this.emit("error",reason));
+  }
   setTimeout(ms:number,cb?:()=>void) {
     if(!Number.isSafeInteger(ms)||ms<0) throw error("ERR_OUT_OF_RANGE","Invalid socket timeout",RangeError);
     clearTimeout(this[kTimeout]);
@@ -86,7 +109,7 @@ export function sessionFor(server:Server,connection:number,socket:Socket,announc
   if(!active) { active=new Map(); sessions.set(server,active); }
   let session=active.get(connection);
   if(!session) {
-    session=new ServerSession(socket,!announce);
+    session=new ServerSession(socket,connection,!announce);
     active.set(connection,session);
     if(announce) server.emit("session",session);
   }
@@ -241,7 +264,12 @@ export class Http2ServerResponse extends Stream {
   getHeaders():Fields { return Object.assign(Object.create(null),this.#fields); }
   setHeader(name:string,value:Value) {
     this.#check();
-    this.#fields[field(name,value)]=value;
+    const key=field(name,value);
+    if(key==="connection") {
+      process.emitWarning("The provided connection header is not valid, the value will be dropped from the header and will never be in use.","UnsupportedWarning");
+      return this;
+    }
+    this.#fields[key]=value;
     return this;
   }
   appendHeader(name:string,value:Value) {
@@ -435,20 +463,22 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     } catch(err) { process.nextTick(cb,err); }
   };
   Object.defineProperty(stream,"headersSent",{get:()=>output.headersSent});
+  stream.priority=priority;
   stream.respond=(input={},options={})=>{
     const fields=snapshot(input);
     validateFields(fields,"response",this.strictSingleValueFields);
-    fields[":status"] ??= 200;
+    const status=Number(fields[":status"] ?? 200)|0;
+    if(status<200 || status>599) throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
+    fields[":status"]=status;
     if(options.sendDate!==false && !Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
       fields.date=new Date().toUTCString();
     }
-    const status=fields[":status"];
-    output.writeHead(Number(status),outgoing(fields));
+    output.writeHead(status,outgoing(fields));
     stream.sentHeaders=fields;
     waitForTrailers=!!options.waitForTrailers;
     output.flushHeaders();
     if(options.endStream) stream.end();
-    else if(meta.method==="HEAD" || [204,205,304].includes(Number(status))) {
+    else if(meta.method==="HEAD" || [204,205,304].includes(status)) {
       process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
     }
   };

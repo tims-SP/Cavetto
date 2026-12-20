@@ -115,6 +115,15 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             Ok(Ok(conn))=>conn, _=>return,
         },
     };
+    let (drain, mut session_close)=watch::channel(false);
+    let (stop_socket, mut session_destroy)=watch::channel(false);
+    let active=Arc::new(());
+    // Supplied duplexes already have their own control channel.
+    let supplied=grant.listener.is_none();
+    if !supplied {
+        let control=ConnectionControl {server,active:Arc::downgrade(&active),drain,stop:stop_socket};
+        if events.send(Event::Connection(server,connection,Value::Null,control)).is_err(){return;}
+    }
     let mut draining = false;
     let mut tasks = FuturesUnordered::new();
     let deadline = tokio::time::sleep(IO_TIMEOUT);
@@ -123,7 +132,24 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         tokio::select! {
             biased;
             _=cancelled(&mut cancel)=>return,
-            _=cancelled(&mut stop), if !draining=>{
+            _=cancelled(&mut session_destroy), if !supplied=>{
+                // Reset in-flight requests too. poll_closed alone will never
+                // drain streams that arrived before the peer saw GOAWAY.
+                drop(tasks);
+                conn.graceful_shutdown();
+                let _=tokio::time::timeout(IO_TIMEOUT, async {
+                    while let Some(Ok((_, mut reply))) = conn.accept().await {
+                        reply.send_reset(Reason::CANCEL);
+                    }
+                }).await;
+                return;
+            },
+            _=async {
+                tokio::select! {
+                    _=cancelled(&mut stop)=>{},
+                    _=cancelled(&mut session_close), if !supplied=>{},
+                }
+            }, if !draining=>{
                 draining=true;
                 deadline.as_mut().reset(tokio::time::Instant::now()+IO_TIMEOUT);
                 conn.graceful_shutdown();
@@ -144,15 +170,17 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 let order=marks.order(reply.stream_id().as_u32(),crate::node_hpack::Kind::Request);
                 let marks=marks.clone();
                 let sensitive=marks.take(reply.stream_id().as_u32(),crate::node_hpack::Kind::Request,req.headers());
+                let busy=active.clone();
                 tasks.push(async move {
                     let reply=Arc::new(Parent{
+                        connection,
                         id:reply.stream_id().as_u32(),
                         uri:req.uri().clone(),
                         sensitive, order, ended, marks,
                         sender:Mutex::new(reply)
                     });
                     let reset=Arc::new(AtomicU64::new(0));
-                    let response=service(req.map(|body|Upload(body,reply.marks.clone())),Some(reply.clone()),Some(reset.clone()),None,Arc::new(()),
+                    let response=service(req.map(|body|Upload(body,reply.marks.clone())),Some(reply.clone()),Some(reset.clone()),None,busy,
                         None,None,None,connection,server,local,peer,encrypted,grant,events,metrics,weak).await;
                     if let Some(code)=reason(&reset) {
                         reply.sender.lock().unwrap_or_else(|e|e.into_inner()).send_reset(code);
@@ -175,6 +203,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 // h2 permits PUSH_PROMISE both before and after the final response head.
 // Only synchronous calls on the sender are made under the lock.
 pub(super) struct Parent {
+    pub(super) connection: u64,
     pub(super) id: u32,
     pub(super) sensitive: Vec<String>,
     pub(super) order: Vec<String>,

@@ -1,7 +1,7 @@
 //! Scoped native HTTP/1 and HTTP/2 listener. Hyper and h2 own wire framing;
 //! the JS adapter owns Node request/response semantics. No JSAPI on reactor
 //! threads. Native listener and response resources are bounded and cancellable.
-use super::node_io::{Acceptor, Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
+use super::node_io::{NetworkRef, Acceptor, Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
 use bytes::Bytes;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use cavetto_evidence_store::ExecutionContext;
@@ -118,6 +118,7 @@ struct BoundListener {
     _guard: ListenerGuard,
 }
 struct ListenerGuard {
+    _reference: Arc<NetworkRef>,
     metrics: Arc<Metrics>,
     events: Events,
     listener: u64,
@@ -901,6 +902,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     }
 }
 struct Listener {
+    reference: Weak<NetworkRef>,
     #[cfg(target_os = "linux")]
     unix: Option<Weak<std::fs::File>>,
     tcp: Option<(SocketAddr, Weak<tokio::net::TcpListener>)>,
@@ -1123,9 +1125,11 @@ impl NodeServer {
         };
         let listener = Arc::new(listener);
         let sid = id();
+        let reference=Arc::new(NetworkRef::new(&self.metrics));
         self.listeners.insert(
             sid,
             Listener {
+                reference:Arc::downgrade(&reference),
                 #[cfg(target_os = "linux")]
                 unix: None,
                 tcp: Some((local, Arc::downgrade(&listener))),
@@ -1138,6 +1142,7 @@ impl NodeServer {
         let bound = BoundListener {
             socket: listener,
             _guard: ListenerGuard {
+                _reference:reference,
                 metrics: metrics.clone(),
                 events: events.clone(),
                 listener: sid,
@@ -1157,6 +1162,7 @@ impl NodeServer {
                 let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone();
                 tokio::spawn(async move{
                     if stream.set_nodelay(true).is_err(){return}
+                    if raw.is_some(){lease.attach(&stream);}
                     let metadata = || json!({
                         "server": sid, "remoteAddress":peer.ip().to_string(), "remotePort":peer.port(),
                         "remoteFamily": if peer.is_ipv4(){"IPv4"}else{"IPv6"},
@@ -1201,6 +1207,11 @@ impl NodeServer {
         Ok(
             json!({"id":sid,"address":local.ip().to_string(),"port":local.port(),"family":if local.is_ipv4(){"IPv4"}else{"IPv6"}}),
         )
+    }
+    pub fn reference(&self, id:u64, active:bool) {
+        if let Some(guard)=self.listeners.get(&id).and_then(|s|s.reference.upgrade()) {
+            guard.set(active);
+        }
     }
     pub fn close(&mut self, id: u64) -> bool {
         if let Some(listener) = self.listeners.get(&id) {
@@ -1442,8 +1453,25 @@ impl NodeServer {
             bytes.extend_from_slice(b"\r\n");
         }
         bytes.extend_from_slice(b"\r\n");
-        slot.interim.as_ref().ok_or("ENOTSUP: HTTP/1.1 required")?
-            .try_send(Interim { bytes, status: status as u16, headers }).map_err(|_| "ENOBUFS: interim response queue".into())
+        let permit = slot.interim.as_ref().ok_or("ENOTSUP: HTTP/1.1 required")?
+            .try_reserve().map_err(|_| "ENOBUFS: interim response queue")?;
+        if let Some(parent) = &slot.h2 {
+            parent.marks.interim(parent.id);
+        }
+        permit.send(Interim { bytes, status: status as u16, headers });
+        Ok(())
+    }
+    pub fn destroy_connection(&self, id: u64) {
+        if let Some(connection) = self.connections.get(&id) {
+            // Flush stream cancellations before GOAWAY closes the transport.
+            for parent in self.requests.values().filter_map(|r| r.h2.as_ref()) {
+                if parent.connection == id {
+                    parent.sender.lock().unwrap_or_else(|e| e.into_inner())
+                        .send_reset(h2::Reason::CANCEL);
+                }
+            }
+            connection.stop.send_replace(true);
+        }
     }
     pub fn end_connection(&self, id: u64) {
         if let Some(connection) = self.connections.get(&id) {
@@ -1543,7 +1571,7 @@ impl NodeServer {
             match event {
                 Event::Connection(server, id, info, control) => {
                     self.connections.insert(id, control);
-                    if self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                    if !info.is_null() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
                         out.push(json!(["http_connection", server, [id, info]]));
                     }
                 }

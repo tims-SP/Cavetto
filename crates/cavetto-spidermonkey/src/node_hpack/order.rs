@@ -13,7 +13,13 @@ use std::{
 use tokio::io::AsyncWrite;
 
 #[derive(Clone, Default)]
-pub(super) struct Plans(Arc<Mutex<VecDeque<(u32, Plan)>>>);
+pub(super) struct Plans(Arc<Mutex<VecDeque<Pending>>>);
+
+struct Pending {
+    stream: u32,
+    informational: usize,
+    final_plan: Option<Plan>,
+}
 
 struct Plan {
     // Each entry is the desired position and, for a repeated field, the
@@ -67,17 +73,50 @@ impl Plans {
         {
             return;
         }
+        self.enqueue(id, Some(Plan { positions }));
+    }
+
+    pub(super) fn interim(&self, id: u32) {
+        self.enqueue(id, None);
+    }
+
+    // A final response can be queued before the transport writes its 1xx
+    // predecessors. Account for the latter separately on each stream.
+    fn enqueue(&self, stream: u32, plan: Option<Plan>) {
         let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if queue.len() == 64 {
-            queue.pop_front();
+        if let Some(entry) = queue.iter_mut().find(|p| p.stream == stream) {
+            if let Some(plan) = plan {
+                entry.final_plan = Some(plan);
+            } else {
+                entry.informational = entry.informational.saturating_add(1);
+            }
+        } else if queue.len() < 64 {
+            queue.push_back(Pending {
+                stream,
+                informational: usize::from(plan.is_none()),
+                final_plan: plan,
+            });
         }
-        queue.push_back((id, Plan { positions }));
     }
 
     fn take(&self, stream: u32) -> Option<Plan> {
         let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let index = queue.iter().position(|(key, _)| *key == stream)?;
-        queue.remove(index).map(|(_, plan)| plan)
+        let index = queue.iter().position(|p| p.stream == stream)?;
+        let entry = &mut queue[index];
+        if entry.informational != 0 {
+            entry.informational -= 1;
+            if entry.informational == 0 && entry.final_plan.is_none() {
+                queue.remove(index);
+            }
+            return None;
+        }
+        queue.remove(index)?.final_plan
+    }
+    fn reset(&self, stream: u32) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| p.stream != stream);
     }
 }
 
@@ -205,8 +244,17 @@ impl Writer {
                 }
                 let h = &self.header;
                 self.remaining = u32::from_be_bytes([0, h[0], h[1], h[2]]) as usize;
-                if h[3] == 1 && h[4] & !1 == END_HEADERS && self.remaining <= 16384 {
-                    self.plan = id(&h[5..]).and_then(|key| self.plans.take(key));
+                // A fragmented block still consumes one HEADERS position.
+                // CONTINUATION frames and oversized blocks pass through.
+                if let Some(stream) = id(&h[5..]) {
+                    if h[3] == 1 {
+                        let plan = self.plans.take(stream);
+                        if h[4] & !1 == END_HEADERS && self.remaining <= 16384 {
+                            self.plan = plan;
+                        }
+                    } else if h[3] == 3 {
+                        self.plans.reset(stream);
+                    }
                 }
             }
             if let Some(plan) = &self.plan {

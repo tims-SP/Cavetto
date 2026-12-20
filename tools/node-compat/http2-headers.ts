@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {validateHeaderName} from "./vendor/gjsify-http/validators.ts";
 import {sensitiveHeaders} from "./http2-settings.ts";
 
 const sequence=new WeakMap<Fields,string[]>();
@@ -31,8 +32,8 @@ export function wireOrder(fields:Fields) {
   const keys=Object.keys(fields);
   const pseudo=keys.filter(k=>k.startsWith(":"));
   const raw=sequence.get(fields);
-  const ordinary=raw ? raw.filter(k=>!k.startsWith(":")) :
-    keys.filter(k=>!k.startsWith(":")).flatMap(k=>{
+  const ordinary=raw ? raw.filter(k=>k && !k.startsWith(":")) :
+    keys.filter(k=>k && !k.startsWith(":")).flatMap(k=>{
       const value=fields[k];
       return Array.isArray(value) ? value.map(()=>k.toLowerCase()) : k.toLowerCase();
     });
@@ -101,12 +102,19 @@ const single=new Set([
   "range","referer","retry-after","tk","upgrade-insecure-requests","user-agent",
   "x-content-type-options",
 ]);
+const connectionFields=new Set(["connection","upgrade","proxy-connection","transfer-encoding","keep-alive","http2-settings"]);
 const pseudo=new Set([":method",":scheme",":authority",":path",":protocol"]);
 
 export function validateFields(fields:Fields, kind:"request"|"response"|"trailers", strict=true) {
   const seen=new Set<string>();
   for(const [key,value] of Object.entries(fields)) {
     const k=key.toLowerCase();
+    if(!key) continue;
+    if(!k.startsWith(":")) validateHeaderName(key);
+    if(connectionFields.has(k) || (k==="te" && String(value)!=="trailers")) {
+      throw Object.assign(TypeError('HTTP/1 Connection specific headers are forbidden: "'+k+'"'),
+        {code:"ERR_HTTP2_INVALID_CONNECTION_HEADERS"});
+    }
     if(k.startsWith(":") && !(kind==="request" ? pseudo.has(k) : kind==="response" && k===":status")) {
       throw Object.assign(TypeError('"'+key+'" is an invalid pseudoheader or is used incorrectly'),
         {code:"ERR_HTTP2_INVALID_PSEUDOHEADER"});
@@ -124,7 +132,7 @@ export function validateFields(fields:Fields, kind:"request"|"response"|"trailer
 export function outgoing(fields:Fields) {
   const out:Fields=Object.create(null);
   for(const [key,value] of Object.entries(fields)) {
-    if(key.startsWith(":")) continue;
+    if(!key || key.startsWith(":")) continue;
     const k=key.toLowerCase(),prev=out[k];
     if(prev===undefined) out[k]=value;
     else out[k]=[prev,value].flat().map(String);

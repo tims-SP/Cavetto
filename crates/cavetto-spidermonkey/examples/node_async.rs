@@ -114,8 +114,7 @@ fn main() -> Result<(), String> {
         .is_ok_and(|v| v["status"] == "OFFICIAL_BODY_DONE");
     let idle = |snap: &serde_json::Value| {
         snap["active_tasks"] == 0
-            && snap["active_sockets"] == 0
-            && snap["active_listeners"] == 0
+            && snap["referenced_network"] == 0
             && snap["active_http_requests"] == 0
             && snap["referenced_timers"] == 0
             && snap["queued_bytes"] == 0

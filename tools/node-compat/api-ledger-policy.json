@@ -917,7 +917,8 @@
         "crates/cavetto-spidermonkey/src/node_hpack.rs",
         "crates/cavetto-spidermonkey/src/node_hpack/order.rs",
         "tools/node-compat/http2-headers.ts",
-        "tools/node-compat/bridge.cjs"
+        "tools/node-compat/bridge.cjs",
+        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
@@ -933,7 +934,8 @@
         "48 个上游 http2-compat 文件覆盖客户端请求尾字段、真实 1xx、100-continue、103、CONNECT 事件、同源推送、重置与关闭、代理套接字和超时",
         "performServerHandshake、createConnection、手动 connection 事件、重复绑定、写入背压和双方关闭。对照 HTTP/2 前言和两次 POST 的流编号及正文长度",
         "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放",
-        "双向敏感首部、重复字段与原始顺序、默认伪头、单值校验、1xx、sentHeaders、endAfterHeaders 和双向尾字段"
+        "双向敏感首部、重复字段与原始顺序、默认伪头、单值校验、1xx、sentHeaders、endAfterHeaders 和双向尾字段",
+        "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话"
       ],
       "note": ""
     },
@@ -1062,7 +1064,8 @@
         "TCP 只允许已授权的端点。每代可监听一个数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
         "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径，客户端只连接本代监听的套接字",
         "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
-        "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。"
+        "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。",
+        "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 尚未实现。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -1072,7 +1075,8 @@
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/bridge.cjs",
-        "tools/node-compat/blob-storage.ts"
+        "tools/node-compat/blob-storage.ts",
+        "crates/cavetto-spidermonkey/src/node_io/tcp.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1091,7 +1095,8 @@
         "地址族和连接尝试超时选择参数校验",
         "跟踪 TCP 监听和双向连接，未暂停的套接字接收对端关闭事件",
         "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截",
-        "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件"
+        "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件",
+        "Linux TCP 流量类别读写、连接前后重置、重复重置，以及监听器和带超时连接的 ref/unref 生命周期"
       ],
       "note": ""
     },

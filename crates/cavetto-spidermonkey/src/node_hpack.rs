@@ -40,6 +40,10 @@ pub(crate) enum Kind {
 }
 
 impl Marks {
+    pub(crate) fn interim(&self, stream: u32) {
+        self.1.interim(stream);
+    }
+
     pub(crate) fn send(
         &self,
         stream: u32,

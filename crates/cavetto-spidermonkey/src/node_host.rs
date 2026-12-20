@@ -427,6 +427,11 @@ impl NodeHost {
                 [a[5].as_u64().unwrap_or(0), a[6].as_u64().unwrap_or(0)],
                 a[7].as_u64().unwrap_or(0),
             )?,
+            "server_ref" => {
+                self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
+                Value::Null
+            }
+            "socket_option" => self.io.socket_option(id,a[1].as_str().ok_or("EINVAL: socket option")?,&a[2])?,
             "server_close" => json!(self.server.close(id)),
             "http_head" => {
                 if let Some(ticket) = self.server.head(
@@ -461,6 +466,10 @@ impl NodeHost {
             }
             "http_close_connections" => {
                 self.server.close_connections(id, a[1].as_bool().unwrap_or(false));
+                Value::Null
+            }
+            "http_destroy_connection" => {
+                self.server.destroy_connection(id);
                 Value::Null
             }
             "http_end_connection" => {
