@@ -1558,7 +1558,8 @@
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
-        "tools/node-compat/path-glob.ts"
+        "tools/node-compat/path-glob.ts",
+        "tools/node-compat/path-compat.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1567,7 +1568,8 @@
       ],
       "tested_surfaces": [
         "POSIX 和 Windows 路径子模块身份、normalize、join、format",
-        "matchesGlob 的 Windows、POSIX 语法和两者隔离"
+        "matchesGlob 的 Windows、POSIX 语法和两者隔离",
+        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。"
       ],
       "note": ""
     },
@@ -1585,7 +1587,8 @@
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
-        "tools/node-compat/path-glob.ts"
+        "tools/node-compat/path-glob.ts",
+        "tools/node-compat/path-compat.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1594,7 +1597,8 @@
       ],
       "tested_surfaces": [
         "POSIX 和 Windows 路径子模块身份、normalize、join、format",
-        "matchesGlob 的 POSIX 通配符"
+        "matchesGlob 的 POSIX 通配符",
+        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。"
       ],
       "note": ""
     },
@@ -1612,7 +1616,8 @@
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
-        "tools/node-compat/path-glob.ts"
+        "tools/node-compat/path-glob.ts",
+        "tools/node-compat/path-compat.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1621,7 +1626,8 @@
       ],
       "tested_surfaces": [
         "POSIX 和 Windows 路径子模块身份、normalize、join、format",
-        "matchesGlob 的 Windows 通配符"
+        "matchesGlob 的 Windows 通配符",
+        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。"
       ],
       "note": ""
     },
@@ -1821,10 +1827,12 @@
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/querystring-interop.mts"
       ],
       "tested_surfaces": [
-        "escape、非有限 maxKeys、多字符分隔符"
+        "escape、非有限 maxKeys、多字符分隔符",
+        "编解码别名共享函数、重复键、限制、空值、自定义回调参数和调用顺序、解码异常回退"
       ],
       "note": ""
     },
