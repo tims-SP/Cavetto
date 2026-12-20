@@ -176,3 +176,6 @@ Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,
 });
 Object.defineProperty(globalThis, "require", {value: modules.module.createRequire("/app/index.js")});
+if (!__CAVETTO_WEB__) {
+  require("./source-map-cache.ts").installSourceMaps(require("./bridge.cjs").rpc("entry_map"));
+}

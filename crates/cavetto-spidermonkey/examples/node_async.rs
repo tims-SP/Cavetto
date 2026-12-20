@@ -37,7 +37,7 @@ fn main() -> Result<(), String> {
     macro_rules! report {
         ($($arg:tt)*) => { if !child { println!($($arg)*); } }
     }
-    let fixture: BTreeMap<String, String> = [
+    let mut fixture: BTreeMap<String, String> = [
         "BENCH_DRIVER",
         "BENCH_PORT",
         "BENCH_PASSWORD",
@@ -51,6 +51,9 @@ fn main() -> Result<(), String> {
     .map(|k| (k.to_owned(), env::var(k).unwrap_or_default()))
     .filter(|(_, v)| !v.is_empty())
     .collect();
+    if env::var("BENCH_SOURCE_MAPS").as_deref() == Ok("1") {
+        fixture.insert("NODE_OPTIONS".to_owned(), "--enable-source-maps".to_owned());
+    }
     let local = (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
         .then_some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
     let endpoint = if child || env::var("BENCH_DENY").as_deref() == Ok("1") {

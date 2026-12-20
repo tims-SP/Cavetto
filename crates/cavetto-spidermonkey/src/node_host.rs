@@ -124,6 +124,7 @@ pub(super) struct NodeHost {
     loop_start: Option<Instant>,
     idle: Duration,
     bootstrap_complete: Option<Duration>,
+    entry_map: Option<Value>,
 }
 impl NodeHost {
     pub fn new(
@@ -144,8 +145,28 @@ impl NodeHost {
             loop_start: None,
             idle: Duration::ZERO,
             bootstrap_complete: None,
+            entry_map: None,
         }
     }
+    // Only the explicitly supplied application environment controls source maps.
+    // Pass metadata as data through the bootstrap channel, never as JS source.
+    pub(super) fn prepare_entry_map(&mut self, name: &str, source: &str) {
+        let Some(options) = self.config.env.get("NODE_OPTIONS") else { return };
+        if !options.split_ascii_whitespace().any(|flag| flag == "--enable-source-maps") {
+            return;
+        }
+        let Some(url) = source.lines().rev().find_map(|line| {
+            let line = line.trim();
+            let body = line.strip_prefix("//#").or_else(|| line.strip_prefix("/*#"))?;
+            let value = body.trim_start().strip_prefix("sourceMappingURL=")?;
+            value.trim_end_matches("*/").split_whitespace().next()
+        }) else { return };
+        let lengths: Vec<_> = source.split(['\n', '\u{2028}', '\u{2029}'])
+            .map(|line| line.encode_utf16().count())
+            .collect();
+        self.entry_map = Some(json!({"name": name, "url": url, "lengths": lengths}));
+    }
+
     pub(super) fn finish_bootstrap(&mut self) {
         self.bootstrap_complete = Some(self.start.elapsed());
     }
@@ -175,6 +196,7 @@ impl NodeHost {
         let id = a[0].as_u64().unwrap_or(0);
         Ok(match op {
             "env" => json!(self.config.env),
+            "entry_map" => self.entry_map.take().unwrap_or(Value::Null),
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),

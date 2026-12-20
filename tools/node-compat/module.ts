@@ -1,6 +1,8 @@
 // Spec: docs/specs/node-compat.md
 // Static application modules are bundled by esbuild. Dynamic access is restricted
 // to the host registry and never reads or compiles source at runtime.
+import {fileURLToPath} from "./url-helpers.ts";
+import {invalidType} from "./module-errors.ts";
 declare const __CAVETTO_BUILTINS__: string[];
 
 const names = new Set(__CAVETTO_BUILTINS__);
@@ -30,6 +32,30 @@ function resolve(id: string): string {
   return id;
 }
 
+// No host prefix or home directory is inherited by the application.
+let searchRoots:string[] = [];
+export const globalPaths:string[] = [];
+export function _initPaths() {
+  searchRoots = (process.env.NODE_PATH ?? "").split(":").filter(Boolean);
+  globalPaths.splice(0, globalPaths.length, ...searchRoots);
+}
+_initPaths();
+
+function lookupPaths(filename:string, request:string) {
+  if (typeof request !== "string") throw invalidType("request", "string", request);
+  if (isBuiltin(request)) return null;
+  const file = filename.startsWith("file:") ? fileURLToPath(filename) : filename;
+  let dir = posix.dirname(file.endsWith("/") ? file+"index.js" : file);
+  if (/^\.{1,2}(?:\/|$)/.test(request)) return [dir];
+  const paths:string[] = [];
+  for (;;) {
+    if (posix.basename(dir) !== "node_modules") paths.push(posix.join(dir, "node_modules"));
+    if (dir === posix.dirname(dir)) break;
+    dir = posix.dirname(dir);
+  }
+  return paths.concat(searchRoots);
+}
+
 export function createRequire(filename: string | URL) {
   const file = typeof filename === "string" ? filename : filename instanceof URL ? filename.href : "";
   if (!/^(?:\/|[a-z]:[\\/]|file:\/\/\/)/i.test(file)) {
@@ -45,7 +71,7 @@ export function createRequire(filename: string | URL) {
     }
     return host.__cavettoNodeModules[key];
   };
-  return Object.assign(load, {resolve: Object.assign(resolve, {paths: (id: string) => isBuiltin(id) ? null : []})});
+  return Object.assign(load, {resolve: Object.assign((id:string) => resolve(id), {paths: (id: string) => lookupPaths(file,id)})});
 }
 
 import {posix} from "node:path";
@@ -73,3 +99,9 @@ export class Module {
   get parent() {return this.#parent;}
   require(id: string) {return createRequire(this.filename ?? "/index.js")(id);}
 }
+// The builtin preload phase ends when the realm publishes its registry.
+Object.defineProperty(Module.prototype, "isPreloading", {
+  get: () => !Object.hasOwn(globalThis, "__cavettoNodeModules"),
+});
+export {findPackageJSON} from "./package-json.ts";
+export {getSourceMapsSupport, setSourceMapsSupport, findSourceMap} from "./source-map-cache.ts";

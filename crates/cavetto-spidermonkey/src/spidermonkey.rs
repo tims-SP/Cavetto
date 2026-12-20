@@ -653,6 +653,7 @@ pub(super) fn run(
                 return Err(exception(cx));
             }
         }
+        node.borrow_mut().prepare_entry_map(&name, &source);
         let boot = node.borrow().config.bootstrap.clone();
         let opts =
             CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);

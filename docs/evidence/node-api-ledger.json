@@ -1118,22 +1118,31 @@
       "restrictions": [
         "仅 registry 内置模块和静态打包，不提供任意文件动态加载",
         "不要求生成或读取 V8 编译缓存格式",
-        "SourceMap 接受显式数据。未自动装载调试映射或动态求值模块源码。"
+        "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、动态加载器或 CLI 子进程的模块解析。"
       ],
       "source_refs": [
         "tools/node-compat/module.ts",
         "tools/node-compat/build.cjs",
-        "tools/node-compat/source-map.ts"
+        "tools/node-compat/source-map.ts",
+        "tools/node-compat/module-errors.ts",
+        "tools/node-compat/package-json.ts",
+        "tools/node-compat/url-helpers.ts",
+        "tools/node-compat/source-map-cache.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tests/node/application.ts",
         "crates/cavetto-spidermonkey/tests/node_application.rs",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/module-interop.mts"
       ],
       "tested_surfaces": [
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
-        "Module 的子模块关系及内置模块引用、CommonJS 包装字符串、SourceMap 正向查找"
+        "Module 的子模块关系及内置模块引用、CommonJS 包装字符串、SourceMap 正向查找",
+        "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置"
       ],
       "note": ""
     },
@@ -1475,7 +1484,8 @@
         "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
         "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。",
         "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
-        "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。"
+        "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。",
+        "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1490,7 +1500,9 @@
         "tools/node-compat/command-sync.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "crates/cavetto-spidermonkey/src/node_io/process.rs",
-        "tools/node-compat/exception-capture.ts"
+        "tools/node-compat/exception-capture.ts",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/source-map-cache.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1498,7 +1510,8 @@
         "crates/cavetto-spidermonkey/tests/node_application.rs",
         "tools/node-compat/official-extra.mts",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/module-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1506,7 +1519,8 @@
         "非交互标准输出和错误流的文件描述符，输出使用宿主日志",
         "CPU 与线程用量、内存限制与 RSS、环境属性、工作目录、umask、事件与活跃资源",
         "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
-        "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退"
+        "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退",
+        "sourceMapsEnabled 与 setSourceMapsEnabled、应用入口启动选项和 module 共享状态"
       ],
       "note": ""
     },

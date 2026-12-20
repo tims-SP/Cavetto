@@ -16,6 +16,7 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const hasIPv6 = Object.values(networkInterfaces()).some(entries=>entries?.some(e=>e.internal && e.address==="::1"));
 const cases = selection.length ? selection : [
+  "module-globalpaths-nodepath", "module-setsourcemapssupport", "process-setsourcemapsenabled",
   "dgram-bind-sync", "dgram-connect-sync", "dgram-setTTL", "dgram-multicast-setTTL",
   "dgram-setBroadcast", "dgram-multicast-loopback", "dgram-createSocket-type", "dgram-sendto",
   "dgram-connect-send-callback-buffer", "dgram-connect-send-callback-buffer-length",
@@ -124,7 +125,7 @@ const harness: Plugin = {
       contents:args.path.endsWith("/tmpdir") ?
         'const path="/official-tmp";module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={fixturesDir:"/official-fixtures",path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
+        ? 'module.exports={fixturesDir:"/official-fixtures",fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/official-fixtures",...names)),path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
@@ -153,7 +154,11 @@ try {
     const referenceOutput = readFileSync(log,"utf8");
     const cycles=join(checkout,"test/fixtures/cycles/root.js");
     const needsCycle=text.includes("fixtures.path('/cycles/root.js')") || text.includes("fixtures.path('cycles')");
-    const fixtures = needsCycle ? {"cycles/root.js":readFileSync(cycles,"base64")} :
+    const fixtures = text.includes("packages/root-types-field") ?
+      Object.fromEntries(["index.js","package.json"].map(file => {
+        const path = "packages/root-types-field/"+file;
+        return [path,readFileSync(join(checkout,"test/fixtures",path),"base64")];
+      })) : needsCycle ? {"cycles/root.js":readFileSync(cycles,"base64")} :
       text.includes("fixtures.fixturesDir") ? {"x.txt":readFileSync(join(checkout,"test/fixtures/x.txt"),"base64")} :
       test === "perf-hooks-histogram-qrde-oracle" ?
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
