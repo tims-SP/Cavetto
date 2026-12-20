@@ -12,7 +12,7 @@ P1,crypto,顶层,generatePrime,公开接口,尚缺名称,核验整数类型、�
 P1,crypto,顶层,generatePrimeSync,公开接口,尚缺名称,核验整数类型、结果、异步完成和输入错误
 P1,crypto,顶层,DiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,DiffieHellmanGroup,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
-P1,crypto,顶层,ECDH,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,ECDH,公开接口,已补齐名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,createDiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,createDiffieHellmanGroup,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
 P1,crypto,顶层,getDiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商

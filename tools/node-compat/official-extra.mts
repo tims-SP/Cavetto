@@ -32,7 +32,7 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-error",
   "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
-  "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
+  "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",

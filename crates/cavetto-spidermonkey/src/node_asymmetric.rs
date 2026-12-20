@@ -200,6 +200,7 @@ enum Agreement {
     P256(p256::SecretKey),
     P384(p384::SecretKey),
     K256(k256::SecretKey),
+    Brainpool(bp256::r1::SecretKey),
     P521(p521::SecretKey),
     X25519(x25519_dalek::StaticSecret),
 }
@@ -504,6 +505,7 @@ impl AsymKey {
                 let key = bp256::r1::SecretKey::from_pkcs8_der(der).map_err(invalid)?;
                 let public = key.public_key().to_sec1_bytes().into_vec();
                 let der = Zeroizing::new(key.to_pkcs8_der().map_err(invalid)?.as_bytes().to_vec());
+                agreement = Some(Agreement::Brainpool(key));
                 (Private::Brainpool, public, der)
             }
             Kind::K256 => {
@@ -787,9 +789,16 @@ impl AsymKey {
         }
         if !self.private()
             && typ == "raw-compressed"
-            && matches!(self.kind, Kind::P256 | Kind::P384 | Kind::P521 | Kind::K256)
+            && matches!(self.kind, Kind::P256 | Kind::P384 | Kind::P521 | Kind::K256 | Kind::Brainpool)
         {
-            let raw = if self.kind == Kind::P256 {
+            let raw = if self.kind == Kind::Brainpool {
+                use elliptic_curve::sec1::ToSec1Point;
+                elliptic_curve::PublicKey::<bp256::BrainpoolP256r1>::from_sec1_bytes(&self.public)
+                    .map_err(invalid)?
+                    .to_sec1_point(true)
+                    .as_bytes()
+                    .to_vec()
+            } else if self.kind == Kind::P256 {
                 p256::PublicKey::from_sec1_bytes(&self.public)
                     .map_err(invalid)?
                     .to_encoded_point(true)
@@ -821,6 +830,7 @@ impl AsymKey {
                 Some(Agreement::P256(s)) => s.to_bytes().to_vec(),
                 Some(Agreement::P384(s)) => s.to_bytes().to_vec(),
                 Some(Agreement::K256(s)) => s.to_bytes().to_vec(),
+                Some(Agreement::Brainpool(s)) => s.to_bytes().to_vec(),
                 Some(Agreement::P521(s)) => s.to_bytes().to_vec(),
                 Some(Agreement::X25519(s)) => Zeroizing::new(s.to_bytes().to_vec()).to_vec(),
                 None => {
@@ -1265,6 +1275,13 @@ impl AsymKey {
             Some(Agreement::P384(s)) => {
                 let p = p384::PublicKey::from_sec1_bytes(peer).map_err(invalid)?;
                 p384::elliptic_curve::ecdh::diffie_hellman(s.to_nonzero_scalar(), p.as_affine())
+                    .raw_secret_bytes()
+                    .to_vec()
+            }
+            Some(Agreement::Brainpool(s)) => {
+                let p = elliptic_curve::PublicKey::<bp256::BrainpoolP256r1>::from_sec1_bytes(peer)
+                    .map_err(invalid)?;
+                elliptic_curve::ecdh::diffie_hellman(s.to_nonzero_scalar(), p.as_affine())
                     .raw_secret_bytes()
                     .to_vec()
             }
@@ -2103,6 +2120,7 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
                     Some("P-256") => Kind::P256,
                     Some("P-384") => Kind::P384,
                     Some("secp256k1") => Kind::K256,
+                    Some("brainpoolP256r1") if spec["algorithm"] == "NODE" => Kind::Brainpool,
                     Some("P-521") => Kind::P521,
                     #[cfg(target_os = "linux")]
                     Some("Ed448") => Kind::Ed448,
@@ -2115,6 +2133,11 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
                 };
                 if spec["type"] == "private" {
                     let der = match kind {
+                        Kind::Brainpool => {
+                            use bp256::pkcs8::EncodePrivateKey as _;
+                            let secret = bp256::r1::SecretKey::from_slice(bytes).map_err(invalid)?;
+                            Zeroizing::new(secret.to_pkcs8_der().map_err(invalid)?.as_bytes().to_vec())
+                        }
                         Kind::P256 => Zeroizing::new(
                             p256::SecretKey::from_slice(bytes)
                                 .map_err(invalid)?

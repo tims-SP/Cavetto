@@ -481,41 +481,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   try{id=await keyOp(info.id,'deriveKey','asym.derive',{curve:curveName(info),length:bits/8},peer,undefined,undefined,undefined,description.args)}catch(e){throw dom('OperationError',e.message)}
   return adoptKey(id,description);
  }
- class ECDH{
-  #curve;#priv=0;#pub=0;
-  constructor(curve){
-   const c=({prime256v1:'P-256',secp256r1:'P-256','P-256':'P-256',secp384r1:'P-384','P-384':'P-384','secp256k1':'secp256k1','secp521r1':'P-521','P-521':'P-521'})[curve];
-   if(!c)throw error('ERR_CRYPTO_INVALID_CURVE','Invalid EC curve name');
-   this.#curve=c;
-  }
-  #dropAll(){for(const id of [this.#priv,this.#pub])if(id){try{sync('key.drop',[id])}catch{}}this.#priv=this.#pub=0}
-  #track(id){keyClean?.register(this,id);return id}
-  #setPair(d){this.#dropAll();this.#priv=this.#track(d.privateKey.id);this.#pub=this.#track(d.publicKey.id)}
-  generateKeys(encoding,format){
-   const d=sync('asym.generate',{...nodeSpec('any','pkcs8'),curve:this.#curve});
-   this.#setPair(d);
-   return encoding?this.getPublicKey(encoding,format):this.getPublicKey();
-  }
-  setPrivateKey(key,encoding){const raw=bytes(key,encoding),d=sync('asym.import',{...nodeSpec('private','raw'),curve:this.#curve},raw);const pub=sync('asym.public',[d.id]);for(const id of [this.#priv,this.#pub])if(id)try{sync('key.drop',[id])}catch{}this.#priv=this.#track(d.id);this.#pub=this.#track(pub.id);return this}
-  setPublicKey(key,encoding){const raw=bytes(key,encoding),d=sync('asym.import',{...nodeSpec('public','raw'),curve:this.#curve},raw);if(this.#pub)try{sync('key.drop',[this.#pub])}catch{}this.#pub=this.#track(d.id);return this}
-  getPublicKey(encoding,format){
-   if(!this.#pub)throw error('ERR_CRYPTO_OPERATION_FAILED','No keys generated');
-   if(format!==undefined&&!['compressed','uncompressed','hybrid'].includes(format))throw invalid('Invalid public key format');
-   const typ=format==='compressed'?'raw-compressed':'raw';
-   const b=buffer(sync('asym.export',{id:this.#pub,format:'der',type:typ}));
-   return encoding?b.toString(encoding):b;
-  }
-  getPrivateKey(encoding){if(!this.#priv)throw error('ERR_CRYPTO_OPERATION_FAILED','No keys generated');const b=buffer(sync('asym.export',{id:this.#priv,format:'der',type:'raw'}));return encoding?b.toString(encoding):b}
-  computeSecret(other,inputEncoding,outputEncoding){
-   if(!this.#priv)throw error('ERR_CRYPTO_OPERATION_FAILED','No keys generated');
-   if(other===undefined)throw invalid('otherPublicKey required');
-   const peer=typeof other==='string'?Buffer.from(other,inputEncoding):bytes(other);
-   const full=curveBytes(this.#curve);
-   let out;try{out=buffer(sync('asym.derive',{id:this.#priv,params:{curve:this.#curve,length:full}},bytes(peer)))}catch(e){throw error('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE',e.message)}
-   return outputEncoding?out.toString(outputEncoding):out;
-  }
- }
- function createECDH(curve){return new ECDH(curve)}
+ const ecdh=require('./crypto-ecdh.ts').ecdhProvider({sync,bytes,keyClean});
  function diffieHellman(options,cb){
   if(!options||typeof options!=='object')throw invalid('options must be an object');
   const priv=info(options.privateKey),pub=info(options.publicKey);
@@ -530,5 +496,5 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  class Sign extends Signature {constructor(hash,options){super(hash,true,options)}}
  class Verify extends Signature {constructor(hash,options){super(hash,false,options)}}
  const {callable}=require('./crypto-options.ts');
- return {workerId:k=>info(k)?.id,workerAdopt:(d,s)=>s.algorithm==='NODE'?new AsymmetricKey(d):webAdopt(d,s),isAsym,webImport,webExport,webPublic,webParams,webSign,webVerify,webGenerate,webDeriveBits,webDeriveKey,node:{createPrivateKey,createPublicKey,Sign:callable(Sign),Verify:callable(Verify),createSign:(h,o)=>new Sign(h,o),createVerify:(h,o)=>new Verify(h,o),sign,verify,publicEncrypt,privateDecrypt,privateEncrypt,publicDecrypt,generateKeyPair,generateKeyPairSync,createECDH,diffieHellman,getCurves:()=>["brainpoolP256r1","prime256v1","secp256k1","secp384r1","secp521r1"],constants}};
+ return {workerId:k=>info(k)?.id,workerAdopt:(d,s)=>s.algorithm==='NODE'?new AsymmetricKey(d):webAdopt(d,s),isAsym,webImport,webExport,webPublic,webParams,webSign,webVerify,webGenerate,webDeriveBits,webDeriveKey,node:{createPrivateKey,createPublicKey,Sign:callable(Sign),Verify:callable(Verify),createSign:(h,o)=>new Sign(h,o),createVerify:(h,o)=>new Verify(h,o),sign,verify,publicEncrypt,privateDecrypt,privateEncrypt,publicDecrypt,generateKeyPair,generateKeyPairSync,...ecdh,diffieHellman,constants}};
 };
