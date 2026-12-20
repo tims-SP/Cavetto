@@ -26,6 +26,15 @@ const headerListeners=new Set([
   "http2-single-headers-validation-disabled",
 ]);
 const cases = selection.length ? selection : [
+  "tls-get-ca-certificates-bundled",
+  "tls-get-ca-certificates-bundled-subset",
+  "tls-get-ca-certificates-default",
+  "tls-get-ca-certificates-error",
+  "tls-set-default-ca-certificates-basic",
+  "tls-set-default-ca-certificates-error",
+  "tls-set-default-ca-certificates-mixed-types",
+  "tls-set-default-ca-certificates-array-buffer",
+  "tls-set-default-ca-certificates-recovery",
   "tls-check-server-identity", "tls-basic-validations", "tls-alpn-protocols-validation", "tls-session-timeout-errors",
   "net-boundsocket-transfer-worker",
   "net-socket-tos", "net-connect-reset", "net-connect-reset-after-destroy",
@@ -220,6 +229,7 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    b.onResolve({filter:/^\.\.\/common\/(crypto|tls)$/},arg=>({path:resolve(checkout,"test/common",arg.path.split("/").at(-1)+".js")}));
     b.onResolve({filter:/^_http_agent$/},()=>({path:"_http_agent",namespace:"extra-agent"}));
     b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));
     b.onResolve({filter:/^internal\/http$/},()=>({path:join(here,"http-symbols.ts")}));
@@ -263,7 +273,7 @@ try {
       ["--report-exclude-env","excludeEnv"],["--report-exclude-network","excludeNetwork"],
     ]);
     const reportSettings = flags.flatMap(flag=>reports.has(flag)?[reports.get(flag)!]:[]);
-    if (flags.some(flag=>!reports.has(flag)&&!["--no-warnings","--expose-internals"].includes(flag))) throw Error("Unsupported flags: "+name);
+    if (flags.some(flag=>!reports.has(flag)&&!["--no-warnings","--expose-internals","--no-use-openssl-ca","--no-use-system-ca"].includes(flag))) throw Error("Unsupported flags: "+name);
     // Pipes themselves add a PipeWrap to getActiveResourcesInfo. Redirect
     // output to a regular file so that the reference sees no extra handles.
     const log = join(dir,name+".log");
@@ -297,6 +307,12 @@ try {
     // Install only the pinned test identity in the loopback host. The
     // application still has to match the certificate and key fingerprints.
     const tls:Record<string,string> = {};
+    if (test.startsWith("tls-") && text.includes("agent8-key.pem")) {
+      const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
+      tls.BENCH_SERVER_CERT = key("agent8-cert.pem");
+      tls.BENCH_SERVER_KEY = key("agent8-key.pem");
+      tls.BENCH_HOST_CA = key("fake-startcom-root-cert.pem");
+    }
     if (test.startsWith("https-") && text.includes("agent1-key.pem")) {
       const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
       tls.BENCH_SERVER_CERT = key("agent1-cert.pem");
@@ -346,7 +362,7 @@ try {
         BENCH_DNS_HOSTS:test.startsWith("net-") ? "localhost" : process.env.BENCH_DNS_HOSTS,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:(test.startsWith("dgram-") || test==="net-boundsocket") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:(test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:(tls.BENCH_SERVER_CERT || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

@@ -1993,7 +1993,8 @@
         "宿主授权端点和信任根。显式 ca 须匹配宿主 PEM。Linux 使用 rustls，宿主为自有监听器同时配置信任和服务端身份的同一张自签名证书时使用精确证书匹配。会话和证书细节不完整",
         "TLS 身份由 Rust 持有，不向 JS 暴露密钥",
         "rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链。Linux 的 Unix 域套接字仍需要有效的服务器名称",
-        "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。"
+        "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。",
+        "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -2007,7 +2008,10 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/tls-identity.ts",
         "tools/node-compat/net-address.ts",
-        "tools/node-compat/url-helpers.ts"
+        "tools/node-compat/url-helpers.ts",
+        "tools/node-compat/tls-ca.ts",
+        "crates/cavetto-spidermonkey/src/node_io/trust.rs",
+        "tools/node-compat/x509.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2017,7 +2021,8 @@
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
         "tools/node-compat/tls-interop.mts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/tls-ca-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
@@ -2027,7 +2032,8 @@
         "convertALPNProtocols 对 HTTP/1.1 协议列表的编码",
         "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
         "checkServerIdentity 的 DNS、IP、IDNA、通配符、CN 回退、引号与错误字段，SecureContext 构造、ALPN 与会话时间校验",
-        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性"
+        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性",
+        "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝"
       ],
       "note": ""
     },

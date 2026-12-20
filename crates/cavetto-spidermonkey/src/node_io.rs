@@ -5,7 +5,7 @@ use cavetto_evidence_store::ExecutionContext;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
-    io::{BufReader, Result as IoResult},
+    io::Result as IoResult,
     net::SocketAddr,
     pin::Pin,
     sync::{
@@ -24,6 +24,7 @@ use tokio::{
 use tokio_rustls::{client::TlsStream, TlsConnector};
 mod datagram;
 mod tcp;
+mod trust;
 pub(super) use tcp::NetworkRef;
 #[cfg(target_os = "linux")]
 mod explicit_ca;
@@ -215,7 +216,7 @@ enum Command {
     Write(u64, Payload),
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
-    Upgrade(String),
+    Upgrade(String, Option<Arc<rustls::ClientConfig>>),
     End,
 }
 struct Timer {
@@ -375,7 +376,7 @@ impl Acceptor {
         let result = tokio::select! {
             biased;
             _ = cancelled(&mut rx) => Err("EACCES: accepted socket revoked".into()),
-            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, None, &mut commands) => result,
+            result = drive_socket(&resource, Stream::Accepted(Box::new(stream)), None, &mut commands) => result,
         };
         if let Err(error) = result {
             resource.error = error;
@@ -559,7 +560,7 @@ async fn run_socket(
                 .await
                 .map_err(|error| error.to_string());
         }
-        drive_socket(&resource, stream, tls_config, Some(local), &mut commands).await
+        drive_socket(&resource, stream, Some(local), &mut commands).await
     };
     let result = tokio::select! {biased;_=cancelled(&mut cancel)=>Err("EACCES: capability revoked or closed".into()),r=result=>r};
     if let Err(e) = result {
@@ -569,7 +570,6 @@ async fn run_socket(
 async fn drive_socket(
     resource: &Resource,
     stream: Stream,
-    tls_config: Option<Arc<rustls::ClientConfig>>,
     local: Option<SocketAddr>,
     commands: &mut mpsc::Receiver<Command>,
 ) -> Result<(), String> {
@@ -588,19 +588,19 @@ async fn drive_socket(
     let mut pending: VecDeque<(u64, Payload, usize)> = VecDeque::new();
     let mut completed = vec![];
     let mut flush_needed = false;
-    let mut upgrade: Option<String> = None;
+    let mut upgrade = None;
     enum Written {
         Bytes(usize),
         Flushed,
     }
     loop {
         if pending.is_empty() && !flush_needed {
-            if let Some(name) = upgrade.take() {
+            if let Some((name, config)) = upgrade.take() {
                 let stream = reader.unsplit(writer);
                 let Stream::Tcp(tcp) = stream else {
                     return Err("already encrypted".into());
                 };
-                let stream = handshake(tcp, tls_config.clone(), name).await?;
+                let stream = handshake(tcp, config, name).await?;
                 let info = stream.tls_info();
                 (reader, writer) = tokio::io::split(stream);
                 resource.emitter.send(Event::Connected(id, info, local));
@@ -625,7 +625,7 @@ async fn drive_socket(
           None=>return Ok::<(),String>(()),
           Some(Command::Resume)=>resume=true,
           Some(Command::Write(cb,p))=>{if ending{return Err("write after end".into())}if p.data.is_empty(){resource.emitter.send(Event::Write(id,cb))}else{pending.push_back((cb,p,0));}}
-          Some(Command::Upgrade(name))=>{upgrade=Some(name);resume=false;}
+          Some(Command::Upgrade(name,config))=>{upgrade=Some((name,config));resume=false;}
           Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
           Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
           Some(Command::End)=>ending=true
@@ -661,7 +661,6 @@ async fn run_upgrade(
             &resource,
             Stream::Upgraded(Box::new(hyper_util::rt::TokioIo::new(stream))),
             None,
-            None,
             &mut commands,
         )
         .await
@@ -677,8 +676,8 @@ pub struct NodeIo {
     permissions: Arc<DynamicPermissionEngine>,
     ctx: ExecutionContext,
     endpoint: Option<SocketAddr>,
-    tls: Option<Arc<rustls::ClientConfig>>,
-    host_ca: Arc<str>,
+    host_trust: trust::Trust,
+    default_trust: Option<trust::Trust>,
     #[cfg(target_os = "linux")]
     direct_identity: bool,
     #[cfg(target_os = "linux")]
@@ -702,6 +701,11 @@ pub struct NodeIo {
     read_data: HashMap<u64, Vec<u8>>,
 }
 impl NodeIo {
+    fn trust(&self, explicit: Option<&str>) -> &trust::Trust {
+        if explicit.is_some() { &self.host_trust }
+        else { self.default_trust.as_ref().unwrap_or(&self.host_trust) }
+    }
+
     pub fn new(
         runtime: Handle,
         permissions: Arc<DynamicPermissionEngine>,
@@ -711,28 +715,6 @@ impl NodeIo {
         #[cfg(target_os = "linux")] local_identity: Option<&str>,
         #[cfg(target_os = "linux")] aliases: std::collections::BTreeMap<String, String>,
     ) -> Result<Self, String> {
-        let tls = if ca.is_empty() {
-            None
-        } else {
-            let mut roots = rustls::RootCertStore::empty();
-            for c in rustls_pemfile::certs(&mut BufReader::new(ca.as_bytes())) {
-                roots
-                    .add(c.map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            }
-            if roots.is_empty() {
-                return Err("empty trust root".into());
-            }
-            Some(Arc::new(
-                rustls::ClientConfig::builder_with_provider(Arc::new(
-                    super::node_crypto::tls_provider(),
-                ))
-                .with_safe_default_protocol_versions()
-                .map_err(|e| e.to_string())?
-                .with_root_certificates(roots)
-                .with_no_client_auth(),
-            ))
-        };
         let wake = Arc::new(Wake::default());
         let metrics = Arc::new(Metrics::default());
         let (tx, rx) = mpsc::channel(MAX_EVENTS);
@@ -746,12 +728,12 @@ impl NodeIo {
             permissions,
             ctx,
             endpoint,
-            host_ca: Arc::from(ca),
+            host_trust: trust::Trust::new(ca)?,
+            default_trust: None,
             #[cfg(target_os = "linux")]
             local_aliases: explicit_ca::aliases(local_identity, aliases).map_err(|e| e.to_string())?,
             #[cfg(target_os = "linux")]
             direct_identity: !ca.is_empty() && local_identity.is_some_and(|cert| cert.trim() == ca.trim()),
-            tls,
             wake,
             metrics,
             emitter,
@@ -888,8 +870,9 @@ impl NodeIo {
         if self.sockets.len() >= MAX_SOCKETS {
             return Err("EMFILE: socket budget".into());
         }
+        let trust = self.trust(ca);
         if let Some(pem) = ca {
-            if tls.is_none() || http2 || pem.trim().is_empty() || pem.trim() != self.host_ca.trim() {
+            if tls.is_none() || http2 || pem.trim().is_empty() || pem.trim() != trust.bundle.trim() {
                 return Err("EACCES: requested TLS trust roots do not match host configuration".into());
             }
         }
@@ -898,19 +881,19 @@ impl NodeIo {
             // On Linux the supplied host trust bundle also applies when the
             // caller uses the default CA option. rustls validates DNS and IP
             // identities, including legacy certificates without SANs.
-            explicit_ca: (!http2 && !self.host_ca.is_empty() && (ca.is_some() || bound.is_some()))
+            explicit_ca: (!http2 && !trust.bundle.is_empty() && (ca.is_some() || bound.is_some()))
                 .then(|| {
                     let alias = if bound.is_some() && allow_local_alias && !self.direct_identity {
                         self.local_aliases.get(&name.to_ascii_lowercase()).cloned()
                     } else {
                         None
                     };
-                    (self.host_ca.clone(), bound.is_some() && self.direct_identity, alias)
+                    (trust.bundle.clone(), bound.is_some() && self.direct_identity, alias)
                 }),
             name,
         });
+        let mut tls_config = trust.config.clone();
         let (id,resource,commands,rx)=self.outbound(TCP_CAPABILITY,&scope,"tcp")?;
-        let mut tls_config = self.tls.clone();
         if http2 {
             if let Some(config) = &mut tls_config {
                 Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()];
@@ -970,11 +953,12 @@ impl NodeIo {
         if self.sockets.len()>=MAX_SOCKETS || self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: Unix socket budget".into());
         }
-        if tls.is_some() && (self.host_ca.is_empty() || ca.is_some_and(|pem|pem.trim()!=self.host_ca.trim())) {
+        let trust = self.trust(ca);
+        if tls.is_some() && (trust.bundle.is_empty() || ca.is_some_and(|pem|pem.trim()!=trust.bundle.trim())) {
             return Err("EACCES: Unix TLS requires host-approved trust roots".into());
         }
+        let roots=trust.bundle.clone();
         let (id,mut resource,mut commands,mut cancel)=self.outbound(super::node_server::UNIX_LISTEN,path,"unix.connect")?;
-        let roots=self.host_ca.clone();
         let direct=self.direct_identity;
         self.runtime.spawn(async move {
             let (socket,owner)=match source {
@@ -999,7 +983,7 @@ impl NodeIo {
                     resource.emitter.send(Event::Connected(id, Value::Null, None));
                     Stream::Accepted(Box::new(socket))
                 };
-                drive_socket(&resource,stream,None,None,&mut commands).await
+                drive_socket(&resource,stream,None,&mut commands).await
             };
             let result=tokio::select! {
                 biased;
@@ -1155,7 +1139,7 @@ impl NodeIo {
         let cmd = match op {
             "upgrade" => {
                 s.read_credit = false;
-                Command::Upgrade(name.into())
+                Command::Upgrade(name.into(), self.default_trust.as_ref().unwrap_or(&self.host_trust).config.clone())
             }
             "end" => Command::End,
             _ => return false,
