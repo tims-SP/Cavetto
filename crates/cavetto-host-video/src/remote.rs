@@ -1,6 +1,6 @@
 //! Remote input is explicit. Never pass pasted URLs to a shell, mpv's
 //! automatic playlist/network handlers, or a redirect-selected origin.
-use crate::err;
+use crate::{captions, err, CAPTION_LIMIT};
 use serde_json::json;
 use std::io::{Read, Seek, Write};
 use std::process::Stdio;
@@ -10,7 +10,6 @@ use tempfile::NamedTempFile;
 use url::Url;
 
 const VIDEO_LIMIT: u64 = 512 * 1024 * 1024;
-pub const CAPTION_LIMIT: u64 = 512 * 1024;
 
 pub enum Reply {
     Video(NamedTempFile, String),
@@ -72,17 +71,6 @@ pub fn fetch(input: String, caption: bool, cancel: &AtomicBool) -> Result<Reply,
         return Err("Use a direct MP4, WebM or Matroska file".into());
     }
     Ok(Reply::Video(file, host))
-}
-
-pub fn captions(data: Vec<u8>) -> Result<String, String> {
-    if data.len() > CAPTION_LIMIT as usize || data.contains(&0) {
-        return Err("Use text subtitles up to 512 KiB".into());
-    }
-    let text = String::from_utf8(data).map_err(|_| "Use UTF-8 subtitles")?;
-    if !text.contains("-->") {
-        return Err("Expected SRT or WebVTT cues".into());
-    }
-    Ok(text)
 }
 
 /// Optional user-invoked mDNS discovery and receiver control. Never serve a

@@ -13,7 +13,7 @@ role = "受控视频远程媒体、字幕、投屏会话与 mpv 播放控制能�
   contracts = ["CTR-APP-ECOSYSTEM-ARCH"]
   concepts = ["CON-FOUNDATION-SLICE"]
 
-[dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking","rustls-tls-native-roots"] }
 serde_json = "1"
 tempfile = "3"
